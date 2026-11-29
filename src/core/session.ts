@@ -7,6 +7,7 @@ import type {
   StartedExecutionItem,
   TokenUsage,
   ToolExecutionItem,
+  TurnCompletion,
   TurnMetrics,
 } from "../kernel/events.ts"
 import { createInputId, createTurnId } from "../kernel/ids.ts"
@@ -45,8 +46,6 @@ import {
 } from "./session-io.ts"
 import {
   type ExecutionContext,
-  type SessionTask,
-  type SessionTaskRunner,
   TaskCleanupError,
   type TaskOutcome,
   type TaskSettlement,
@@ -74,6 +73,24 @@ export type SessionSnapshot = Readonly<{
   context: ContextSnapshot
   configuration?: SessionConfigurationSnapshot
   activeTurnId?: string
+}>
+
+export type SessionTask = Readonly<{
+  run(
+    session: Session,
+    execution: ExecutionContext,
+  ): Promise<TurnCompletion | undefined>
+  // Escalation after cooperative cancellation; run still owns its finally.
+  abort?(): Promise<void>
+}>
+
+export type SessionTaskRunner = Readonly<{
+  createTask(snapshot: SessionSnapshot, input: TurnInput): SessionTask
+  prepareSteering?(
+    snapshot: SessionSnapshot,
+    input: TurnInput,
+  ): SessionConfigurationSnapshot | undefined
+  dispose?(): void | Promise<void>
 }>
 
 export type ExecutionRecord =

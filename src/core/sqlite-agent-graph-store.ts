@@ -1,6 +1,6 @@
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { closeSqliteDatabase, openSqliteDatabase } from "./sqlite.ts"
+import { closeSqliteDatabase, openSqliteDatabase } from "../kernel/sqlite.ts"
 import { isGeneratedSessionId } from "../kernel/ids.ts"
 import type { AgentGraphStore, ThreadSpawnEdge } from "./agent-graph-store.ts"
 

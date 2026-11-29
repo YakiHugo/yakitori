@@ -1,4 +1,4 @@
-import type { ContextExcerpt } from "../core/input-context.ts"
+import type { ContextExcerpt } from "../protocol/input-context.ts"
 
 // Only request hydration serializes provenance. Stored user text and execution
 // projections keep the typed attachments independently of the user's message.

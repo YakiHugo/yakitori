@@ -6,7 +6,7 @@ import {
   isServerControlResponse,
   type ServerControlCommand,
   type ServerControlResponse,
-} from "./server-control.ts"
+} from "../protocol/server-control.ts"
 
 export type ServerProcess = {
   readonly child: ChildProcess

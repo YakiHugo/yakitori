@@ -14,10 +14,8 @@ import type {
   McpRpcResponses,
 } from "../../src/server/rpc/mcp-methods.ts"
 import { INVALID_PARAMS } from "../../src/server/rpc/messages.ts"
-import {
-  type RpcMethodContext,
-  rpcMethods,
-} from "../../src/server/rpc/methods.ts"
+import type { RpcMethodContext } from "../../src/server/rpc/method-types.ts"
+import { rpcMethods } from "../../src/server/rpc/methods.ts"
 
 async function withMcpService(
   run: (fixture: {

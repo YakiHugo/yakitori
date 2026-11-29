@@ -7,9 +7,8 @@ import type {
 import { createItemId, createSessionId, createTurnId } from "../kernel/ids.ts"
 import { AgentThread } from "./agent-thread.ts"
 import type { GitInfo, ModelContextSettings, StoredThread } from "./rollout.ts"
-import { Session } from "./session.ts"
+import { Session, type SessionTaskRunner } from "./session.ts"
 import { SessionStatus } from "./session-io.ts"
-import type { SessionTaskRunner } from "./session-task.ts"
 import {
   type CreateThreadMetadata,
   PersistContext,

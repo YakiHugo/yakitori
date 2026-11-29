@@ -2,7 +2,7 @@ import { WebSocket } from "ws"
 import type {
   RpcMethodParams,
   RpcMethodResponses,
-} from "../../src/server/rpc/methods.ts"
+} from "../../src/protocol/rpc-methods.ts"
 
 export async function createChatGPTRpcClient(baseUrl: string) {
   const ws = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/rpc`)

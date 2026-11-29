@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { closeSqliteDatabase, openSqliteDatabase } from "./sqlite.ts"
+import { closeSqliteDatabase, openSqliteDatabase } from "../kernel/sqlite.ts"
 import {
   createGoalId,
   GoalStatus,

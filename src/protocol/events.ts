@@ -1,3 +1,7 @@
+import type { EventMetadata, ModelSelection } from "./event-primitives.ts"
+export type { EventMetadata, ModelSelection } from "./event-primitives.ts"
+import type { JsonValue } from "./json.ts"
+export type { JsonObject, JsonValue } from "./json.ts"
 import type { ImageAttachment } from "./asset-types.ts"
 import type {
   ModelAssistantTextBlock,
@@ -39,18 +43,6 @@ export type EventType = (typeof EventType)[keyof typeof EventType]
 export type InputRole = (typeof InputRole)[keyof typeof InputRole]
 
 export type ItemStatus = (typeof ItemStatus)[keyof typeof ItemStatus]
-
-export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | readonly JsonValue[]
-  | { readonly [key: string]: JsonValue }
-
-export type JsonObject = { readonly [key: string]: JsonValue }
-
-export type EventMetadata = JsonObject
 
 export type TextContent = Readonly<{
   kind: "text"
@@ -107,13 +99,6 @@ export type TurnMetrics = {
   readonly toolDurationMs: number
   readonly averageTimeToFirstTokenMs?: number
   readonly latency?: TurnLatency
-}
-
-export type ModelSelection = {
-  readonly provider: string
-  readonly model: string
-  readonly effort?: string
-  readonly speed?: string
 }
 
 export type SessionCreatedEvent = {

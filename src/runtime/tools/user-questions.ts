@@ -1,4 +1,4 @@
-import { parseUserQuestions } from "../../kernel/user-interaction.ts"
+import { parseUserQuestions } from "../../protocol/user-interaction.ts"
 import { plainToolName } from "./tool-name.ts"
 import type { RuntimeTool } from "./types.ts"
 

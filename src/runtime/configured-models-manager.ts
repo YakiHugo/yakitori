@@ -25,7 +25,8 @@ import {
   NonChatModelError,
 } from "./model-kind.ts"
 import { modelVisibleByDefault } from "./model-policy.ts"
-import type { ModelSelectionInput, ModelsManager } from "./models-manager.ts"
+import type { ModelSelection } from "../protocol/event-primitives.ts"
+import type { ModelsManager } from "./models-manager.ts"
 import type { ConfiguredModel, ProviderPreset } from "./provider-presets.ts"
 
 export class ModelNotConfiguredError extends Error {
@@ -190,7 +191,7 @@ export function createConfiguredModelsManager(input: {
     )
   }
 
-  const requireModel = (selection: ModelSelectionInput) => {
+  const requireModel = (selection: ModelSelection) => {
     if (selection.provider !== input.provider) {
       throw new Error(
         `Models manager for ${input.provider} cannot resolve provider ${selection.provider}.`,

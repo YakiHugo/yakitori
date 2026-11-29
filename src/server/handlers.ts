@@ -1,6 +1,6 @@
 import { realpath, stat } from "node:fs/promises"
 import type { AgentThread } from "../core/agent-thread.ts"
-import { assetSourceKey, isAssetSource } from "../core/asset-types.ts"
+import { assetSourceKey, isAssetSource } from "../protocol/asset-types.ts"
 import { isGoalStatus, type ThreadGoal } from "../core/goal.ts"
 import type {
   RolloutItem,
@@ -26,6 +26,9 @@ import {
 import { InvalidImageDataError } from "../kernel/image-metadata.ts"
 import {
   AttachmentConflictError,
+  type RolloutAssets,
+} from "../core/rollout-assets.ts"
+import {
   createRequestId,
   type EventMetadata,
   type InputContent,
@@ -37,7 +40,6 @@ import {
   isYakitoriError,
   type ModelSelection,
   RevertReason,
-  type RolloutAssets,
   type StoredEventEnvelope,
   type TokenUsage,
   YakitoriErrorCode,
@@ -47,6 +49,7 @@ import type {
   LiveSessionSnapshot,
   SessionActivityResponse,
   SessionInputStatusResponse,
+  SessionCompletedNotification,
 } from "../protocol/rpc-methods.ts"
 import type { SessionTurnsResponse } from "../protocol/session-turns.ts"
 import type { AgentSummary } from "../runtime/agent-control.ts"
@@ -104,7 +107,6 @@ import {
   QueuedItemService,
   QueuedSessionArchivedError,
 } from "./queued-item-service.ts"
-import type { SessionCompletedNotification } from "./rpc/methods.ts"
 import {
   mapRolloutEvent,
   modelUserInputContent,

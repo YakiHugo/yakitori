@@ -1,8 +1,5 @@
-import {
-  type AssetSource,
-  assetHttpUrl,
-  isAssetRolloutId,
-} from "./asset-types.ts"
+import { type AssetSource, assetHttpUrl } from "./asset-types.ts"
+import { isStorageKey } from "./storage-key.ts"
 
 export function requireAssetBaseUrl(value: string): string {
   const valid = assetHttpUrl(value)
@@ -23,7 +20,7 @@ export function rolloutAssetUrl(
   if ("url" in file) return assetHttpUrl(file.url)
   const segments = file.path.split("/")
   if (
-    !isAssetRolloutId(file.rolloutId) ||
+    !isStorageKey(file.rolloutId) ||
     !["tools", "attachments"].includes(segments[0] ?? "") ||
     segments.length < 3 ||
     segments.some(

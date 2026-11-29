@@ -5,7 +5,7 @@ import {
   closeSqliteDatabase,
   openSqliteDatabase,
   openReadOnlySqliteDatabase,
-} from "../core/sqlite.ts"
+} from "../kernel/sqlite.ts"
 import { isDeepStrictEqual } from "node:util"
 import type { PreparedAttachments } from "../core/rollout-assets.ts"
 import type { UserAttachment } from "../protocol/asset-types.ts"

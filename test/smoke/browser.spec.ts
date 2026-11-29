@@ -13,7 +13,7 @@ import type {
   WorkspaceBrowserShowRequest,
   WorkspaceBrowserShowResult,
   WorkspaceBrowserState,
-} from "../../src/desktop/workspace-browser-types.ts"
+} from "../../src/protocol/workspace-browser.ts"
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import {
   computerPreviewCatalog,

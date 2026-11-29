@@ -1,4 +1,4 @@
-import type { AssetSource } from "../../src/core/asset-types.ts"
+import type { AssetSource } from "../../src/protocol/asset-types.ts"
 import type {
   ModelContentBlock,
   ModelFailure,

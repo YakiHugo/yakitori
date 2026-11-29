@@ -2,7 +2,7 @@ import {
   isServerControlRequest,
   type ServerControlRequest,
   type ServerControlResponse,
-} from "../desktop/server-control.ts"
+} from "../protocol/server-control.ts"
 import type { OperationalFailureReporter } from "./operational-errors.ts"
 import { reportOperationalFailure } from "./operational-errors.ts"
 import type { RequestGate } from "./request-gate.ts"

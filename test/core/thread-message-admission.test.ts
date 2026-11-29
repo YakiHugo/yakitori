@@ -6,10 +6,8 @@ import type { AgentThread } from "../../src/core/agent-thread.ts"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { RolloutItem } from "../../src/core/rollout.ts"
 import type { TurnInput } from "../../src/core/session-io.ts"
-import type {
-  SessionTaskRunner,
-  TurnControl,
-} from "../../src/core/session-task.ts"
+import type { SessionTaskRunner } from "../../src/core/session.ts"
+import type { TurnControl } from "../../src/core/session-task.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import type { ThreadStore } from "../../src/core/thread-store.ts"
 import { createUserInput } from "../../src/core/user-input.ts"

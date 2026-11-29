@@ -1,3 +1,4 @@
+import type { ModelSelection } from "../protocol/event-primitives.ts"
 import type { ConfiguredModel } from "../protocol/providers.ts"
 import {
   type EffectiveModel,
@@ -21,13 +22,6 @@ import {
 import { isChatModel, NonChatModelError } from "./model-kind.ts"
 import { modelVisibleByDefault } from "./model-policy.ts"
 
-export type ModelSelectionInput = Readonly<{
-  provider: string
-  model: string
-  effort?: string
-  speed?: string
-}>
-
 // Mirrors Codex's ModelsManager boundary: callers read one provider-scoped
 // catalog owner instead of consulting the bundled catalog independently.
 // Cached catalogs revalidate in the background; cold or explicitly forced
@@ -44,9 +38,9 @@ export type ModelsManager = {
   ): Promise<readonly CatalogModel[]>
   subscribe?(listener: () => void): () => void
   status?(): Readonly<{ fetchedAt?: number; error?: string }>
-  resolve(selection: ModelSelectionInput): ResolvedModel
-  validate(selection: ModelSelectionInput): void
-  capacity(selection: ModelSelectionInput): ModelCapacity | undefined
+  resolve(selection: ModelSelection): ResolvedModel
+  validate(selection: ModelSelection): void
+  capacity(selection: ModelSelection): ModelCapacity | undefined
 }
 
 export type DiscoveredModel = Omit<
@@ -247,7 +241,7 @@ export function createDiscoveringModelsManager(input: {
     if (cache === undefined || options?.force) await (await task)?.saveTask
   }
   const readManager = (snapshot: typeof cache): ModelsManager => {
-    const resolve = (selection: ModelSelectionInput) => {
+    const resolve = (selection: ModelSelection) => {
       requireProvider(input.provider, selection.provider)
       const discovered = snapshot?.models.get(selection.model.toLowerCase())
       if (discovered && !isChatModel(discovered))
@@ -311,7 +305,7 @@ export function createStaticModelsManager(
       model,
     ]),
   )
-  const resolve = (selection: ModelSelectionInput): EffectiveModel => {
+  const resolve = (selection: ModelSelection): EffectiveModel => {
     requireProvider(provider, selection.provider)
     return {
       ...known.get(selection.model.toLowerCase()),

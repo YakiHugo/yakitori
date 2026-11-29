@@ -1,7 +1,7 @@
 import type { AgentThread } from "../core/agent-thread.ts"
 import { createGoalId, GoalStatus, type ThreadGoal } from "../core/goal.ts"
 import type { ThreadMetadata } from "../core/rollout.ts"
-import type { SessionTaskRunner } from "../core/session-task.ts"
+import type { SessionTaskRunner } from "../core/session.ts"
 import type { SessionIdleCause } from "../core/session-io.ts"
 import type { SqliteGoalStore } from "../core/sqlite-goal-store.ts"
 import { createUserInput } from "../core/user-input.ts"

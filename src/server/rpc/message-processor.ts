@@ -47,16 +47,18 @@ import {
   SERVER_OVERLOADED,
   serializeJsonRpcMessage,
 } from "./messages.ts"
+import type {
+  InitializeParams,
+  InitializeResponse,
+} from "../../protocol/rpc-methods.ts"
+import { parseInitializeParams } from "./initialize.ts"
 import {
-  type InitializeParams,
-  type InitializeResponse,
-  parseInitializeParams,
   type RpcMethodContext,
   type RpcMethodDefinition,
   RpcMethodError,
   type RpcMethodOutcome,
-  rpcMethods,
-} from "./methods.ts"
+} from "./method-types.ts"
+import { rpcMethods } from "./methods.ts"
 import {
   type PendingServerRequest,
   PendingServerRequests,

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { loadLocalEnvFile, resolveYakitoriHome } from "./env-file.ts"
+import { loadLocalEnvFile, resolveYakitoriHome } from "../kernel/env-file.ts"
 import { runYakitoriServerProcess } from "./server-process.ts"
 
 loadLocalEnvFile(".env")

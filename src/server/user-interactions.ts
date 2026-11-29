@@ -17,7 +17,7 @@ import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation"
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv"
 import type { ThreadStore } from "../core/thread-store.ts"
 import { createUserInput } from "../core/user-input.ts"
-import { parseUserQuestions } from "../kernel/user-interaction.ts"
+import { parseUserQuestions } from "../protocol/user-interaction.ts"
 import type { ApplicationResult } from "./application-result.ts"
 import type { ServerHandlers } from "./handlers.ts"
 import type {

@@ -54,7 +54,7 @@ import type { RolloutBudgetConfig } from "../runtime/rollout-budget.ts"
 import type { SkillConfiguration } from "../runtime/skills.ts"
 import type { ShellEnvironmentPolicy } from "../runtime/user-shell-env.ts"
 import { ConfigurationError } from "./config-errors.ts"
-import { resolveYakitoriHome } from "./env-file.ts"
+import { resolveYakitoriHome } from "../kernel/env-file.ts"
 import { mcpServersFromConfig } from "./mcp-configuration.ts"
 import type { ApiUserModelPreference } from "./protocol.ts"
 import {

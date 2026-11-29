@@ -4,7 +4,7 @@ import {
   BrowserControlError,
   type BrowserOwner,
 } from "../protocol/desktop-browser.ts"
-import type { WorkspaceBrowserShowResult } from "./workspace-browser-types.ts"
+import type { WorkspaceBrowserShowResult } from "../protocol/workspace-browser.ts"
 
 type PendingShow = {
   owner: BrowserOwner

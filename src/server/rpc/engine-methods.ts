@@ -3,7 +3,7 @@ import type { EngineRpcParams } from "../../protocol/engine.ts"
 import { inputContentText, isInputContent } from "../../protocol/user-input.ts"
 import { type EngineRegistry, EngineRegistryError } from "../engine-registry.ts"
 import { INVALID_PARAMS, METHOD_NOT_FOUND } from "./messages.ts"
-import { type RpcMethodDefinition, RpcMethodError } from "./methods.ts"
+import { type RpcMethodDefinition, RpcMethodError } from "./method-types.ts"
 
 function string(params: Record<string, unknown>, key: string): string {
   const value = params[key]

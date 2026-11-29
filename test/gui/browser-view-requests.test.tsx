@@ -3,7 +3,7 @@ import type {
   WorkspaceBrowserShowRequest,
   WorkspaceBrowserShowResult,
   WorkspaceBrowserState,
-} from "../../src/desktop/workspace-browser-types.ts"
+} from "../../src/protocol/workspace-browser.ts"
 import { connectBrowserViewRequests } from "../../src/gui/browser-view-requests.ts"
 import { useAppStore } from "../../src/gui/store/app-store.ts"
 import {

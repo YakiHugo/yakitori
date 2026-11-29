@@ -2,7 +2,7 @@ import type {
   CompletionNotificationRequest,
   NotificationDeliveryResult,
   NotificationPermissionState,
-} from "../desktop/completion-notification-types.ts"
+} from "../protocol/completion-notifications.ts"
 import { translators } from "./i18n/messages.ts"
 import { getLocale } from "./i18n/use-translation.ts"
 import type { AppRpcClient } from "./lib/rpc-client.ts"

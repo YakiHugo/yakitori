@@ -1,7 +1,7 @@
 import type {
   WorkspaceBrowserBridge,
   WorkspaceBrowserShowRequest,
-} from "../desktop/workspace-browser-types.ts"
+} from "../protocol/workspace-browser.ts"
 import { useAppStore } from "./store/app-store.ts"
 import {
   selectWorkspacePresentation,

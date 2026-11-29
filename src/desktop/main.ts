@@ -6,7 +6,7 @@ import {
   BrowserControlError,
   type DesktopBrowser,
 } from "../protocol/desktop-browser.ts"
-import { loadLocalEnvFile, resolveYakitoriHome } from "../server/env-file.ts"
+import { loadLocalEnvFile, resolveYakitoriHome } from "../kernel/env-file.ts"
 import { registerAppUpdates } from "./app-update-bridge.ts"
 import { registerAttachmentImporter } from "./attachment-importer.ts"
 import { registerClipboardWriter } from "./clipboard-writer.ts"
