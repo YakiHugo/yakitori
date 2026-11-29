@@ -1,6 +1,6 @@
 import type { SessionSidebarStore } from "./session-sidebar-store.ts"
 import type { StoredThread } from "../core/rollout.ts"
-import type { SessionSidebar } from "../core/session-sidebar.ts"
+import type { SessionSidebar } from "./session-sidebar.ts"
 import type { ThreadManager } from "../core/thread-manager.ts"
 import type { ThreadStore } from "../core/thread-store.ts"
 import type { RolloutAssets } from "../core/rollout-assets.ts"

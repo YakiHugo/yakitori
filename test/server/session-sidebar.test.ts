@@ -3,7 +3,7 @@ import {
   changeSessionSidebar,
   emptySessionSidebar,
   parseSidebarChange,
-} from "../../src/core/session-sidebar.ts"
+} from "../../src/server/session-sidebar.ts"
 
 const sessions = [{ id: "session_a", updatedAt: "2026-09-01" }]
 

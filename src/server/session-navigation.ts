@@ -1,5 +1,5 @@
 import { isJsonObject } from "../kernel/events.ts"
-import type { ThreadMetadata } from "./rollout.ts"
+import type { ThreadMetadata } from "../core/rollout.ts"
 
 // Each user Session keeps its own stable identity, including explicit forks.
 export function sessionEntries<T extends ThreadMetadata>(

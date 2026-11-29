@@ -1,5 +1,5 @@
 import { assetSourceKey } from "../protocol/asset-types.ts"
-import { parseSidebarChange } from "../core/session-sidebar.ts"
+import { parseSidebarChange } from "./session-sidebar.ts"
 import {
   inputContentAttachments,
   replaceInputAttachments,

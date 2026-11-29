@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { SidebarChange } from "../../src/core/session-sidebar.ts"
+import type { SidebarChange } from "../../src/server/session-sidebar.ts"
 import { App } from "../../src/gui/app.tsx"
 import {
   createExecutionViewState,

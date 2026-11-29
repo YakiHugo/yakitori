@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { JsonlThreadStore } from "../core/jsonl-thread-store.ts"
 import { atomicWrite, durableRemove, pathExists } from "../core/rollout-io.ts"
 import { acquireOwnedLock, releaseOwnedLock } from "../core/file-lock.ts"
-import { sessionEntries } from "../core/session-navigation.ts"
+import { sessionEntries } from "./session-navigation.ts"
 import {
   changeSessionSidebar,
   compareSectionSessions,
@@ -15,7 +15,7 @@ import {
   type SessionSidebar,
   type SessionPresentation,
   type SidebarChange,
-} from "../core/session-sidebar.ts"
+} from "./session-sidebar.ts"
 import {
   compareThreadSummaries,
   threadCursor,

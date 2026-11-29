@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { SessionSidebar } from "../../src/core/session-sidebar.ts"
+import type { SessionSidebar } from "../../src/server/session-sidebar.ts"
 import type { InputDraft } from "../../src/core/user-input.ts"
 import { Composer } from "../../src/gui/components/composer.tsx"
 import { skillMentionText } from "../../src/gui/components/prompt-document.ts"

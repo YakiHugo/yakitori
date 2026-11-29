@@ -24,7 +24,7 @@ import type { SessionTurnsResponse } from "../../protocol/session-turns.ts"
 
 import { realpath, stat } from "node:fs/promises"
 import { basename, dirname, isAbsolute, normalize } from "node:path"
-import type { SessionSidebar } from "../../core/session-sidebar.ts"
+import type { SessionSidebar } from "../session-sidebar.ts"
 import { isYakitoriError, YakitoriErrorCode } from "../../kernel/index.ts"
 import {
   projectChangedMethod,
