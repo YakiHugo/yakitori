@@ -40,8 +40,8 @@ import {
   createSubscriptionConnections,
   type SubscriptionConnections,
 } from "./subscription-connections.ts"
-import { type UserConfigStore } from "./user-config.ts"
-import { type YakitoriApplicationOptions } from "./application-options.ts"
+import type { UserConfigStore } from "./user-config.ts"
+import type { YakitoriApplicationOptions } from "./application-options.ts"
 // Sources own cache freshness; this worker revalidates idle connections too.
 const MODELS_REFRESH_INTERVAL_MS = 300_000
 

@@ -96,7 +96,7 @@ export class RolloutProjectionCoordinator {
       if (this.#closed) throw new Error("Thread store is closed.")
       await this.withThreadSearchProjection(threadId, async () => {
         // A Thread can be created after the directory snapshot above.
-        if (await pathExists(join(this.#root, "threads", threadId + ".json")))
+        if (await pathExists(join(this.#root, "threads", `${threadId}.json`)))
           return
         this.searchProjection.delete(threadId)
         this.searchProjectionErrors.delete(threadId)
@@ -167,7 +167,7 @@ export class RolloutProjectionCoordinator {
         // histories until catch-up has published their complete projection.
         if (
           isMissing(error) &&
-          !(await pathExists(join(this.#root, "threads", threadId + ".json")))
+          !(await pathExists(join(this.#root, "threads", `${threadId}.json`)))
         ) {
           this.searchProjection.delete(threadId)
           this.searchProjectionErrors.delete(threadId)
@@ -347,7 +347,7 @@ export class RolloutProjectionCoordinator {
     metadata: ThreadMetadata,
   ): Promise<RolloutProjectionStamp> {
     const [metadataStat, rolloutStat] = await Promise.all([
-      stat(join(this.#root, "threads", metadata.id + ".json")),
+      stat(join(this.#root, "threads", `${metadata.id}.json`)),
       stat(join(this.#root, "rollouts", metadata.rolloutId, "rollout.jsonl")),
     ])
     return {

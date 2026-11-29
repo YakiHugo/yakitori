@@ -1,22 +1,22 @@
 import { dirname, isAbsolute, resolve } from "node:path"
-import { type StoredThread } from "../core/index.ts"
+import type { StoredThread } from "../core/index.ts"
 import type { SessionTaskRunner } from "../core/session.ts"
 import { settleTaskResources } from "../core/session-task.ts"
-import { createRolloutAssets } from "../core/rollout-assets.ts"
+import type { createRolloutAssets } from "../core/rollout-assets.ts"
 import { computerUseServerName } from "../protocol/connections.ts"
 import { mcpStatusChangedMethod } from "../protocol/rpc-wire.ts"
 import {
   type AgentModelOverrides,
   AgentModelSelectionError,
 } from "../runtime/agent-model-selection.ts"
-import { GoalRuntime } from "../runtime/extensions/goal-runtime.ts"
+import type { GoalRuntime } from "../runtime/extensions/goal-runtime.ts"
 import {
   type AgentRuntime,
   type ApprovalPolicy,
   createDefaultTools,
   createHookRunner,
   createMcpExtension,
-  createPermissionGate,
+  type createPermissionGate,
   createToolRegistry,
   createTurnProcessor,
   createUserShellEnv,
@@ -24,9 +24,9 @@ import {
   type ProviderRegistry,
   type UserShellEnv,
 } from "../runtime/index.ts"
-import { createMcpOAuth } from "../runtime/extensions/mcp-oauth.ts"
-import { type SkillsSource } from "../runtime/extensions/skills.ts"
-import { createThreadCollaboration } from "../runtime/thread-collaboration.ts"
+import type { createMcpOAuth } from "../runtime/extensions/mcp-oauth.ts"
+import type { SkillsSource } from "../runtime/extensions/skills.ts"
+import type { createThreadCollaboration } from "../runtime/thread-collaboration.ts"
 import type {
   ToolExecutionContext,
   ToolFailure,
@@ -35,25 +35,25 @@ import { rolloutAssetUrl } from "../protocol/asset-url.ts"
 import { createBrowserActTool } from "./browser-act-tool.ts"
 import { createBrowserInspectTool } from "./browser-inspect-tool.ts"
 import { createBrowserWaitTool } from "./browser-wait-tool.ts"
-import { ComputerControl, type ComputerUseOwner } from "./computer-control.ts"
-import { BrowserControl } from "./browser-control.ts"
+import type { ComputerControl, ComputerUseOwner } from "./computer-control.ts"
+import type { BrowserControl } from "./browser-control.ts"
 import { computerInternalTool, computerModelTools } from "./computer-use.ts"
-import { createModelRouter, ModelRouteError } from "./model-router.ts"
+import { type createModelRouter, ModelRouteError } from "./model-router.ts"
 import { createModelSourceTool } from "./model-source-tools.ts"
 import {
   type OperationalFailureReporter,
   reportOperationalFailure,
 } from "./operational-errors.ts"
-import { createProviderService } from "./provider-service.ts"
-import { createSessionTitleGenerator } from "./session-title.ts"
+import type { createProviderService } from "./provider-service.ts"
+import type { createSessionTitleGenerator } from "./session-title.ts"
 import { sideChatInstructions } from "./side-chat.ts"
-import { type ProjectStore } from "./sqlite-project-store.ts"
-import {
-  type ConfigurationSnapshot,
-  type UserConfigStore,
+import type { ProjectStore } from "./sqlite-project-store.ts"
+import type {
+  ConfigurationSnapshot,
+  UserConfigStore,
 } from "./user-config.ts"
-import { createElicitationBroker } from "./user-interactions.ts"
-import { type YakitoriApplicationOptions } from "./application-options.ts"
+import type { createElicitationBroker } from "./user-interactions.ts"
+import type { YakitoriApplicationOptions } from "./application-options.ts"
 import { resolveProjectConfigRoot } from "./session-workspace.ts"
 export function createSessionTurnFactory({
   options,

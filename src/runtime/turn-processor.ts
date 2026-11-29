@@ -17,9 +17,9 @@ import type {
 } from "./extensions/skills.ts"
 import { createToolRegistry } from "./tools/registry.ts"
 import { createTurnLoop } from "./turn-loop.ts"
-import {
-  type PreparedStepContext,
-  type TurnLoopOptions,
+import type {
+  PreparedStepContext,
+  TurnLoopOptions,
 } from "./turn-loop-options.ts"
 
 export type TurnProcessorOptions = Omit<

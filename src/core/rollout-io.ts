@@ -1,7 +1,7 @@
 import { constants } from "node:fs"
 import { open, readFile, rename, rm, stat, truncate } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
-import { type RolloutRecordLocation } from "./display-window.ts"
+import type { RolloutRecordLocation } from "./display-window.ts"
 import type { HistoryPosition, StoredRolloutItem } from "./rollout.ts"
 import {
   normalizeStoredModelContent,

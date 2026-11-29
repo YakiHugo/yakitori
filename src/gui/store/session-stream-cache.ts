@@ -1,7 +1,7 @@
 import type { ApiSessionDetail } from "../../protocol/application.ts"
 import type { QueuedInput } from "../../protocol/input-queue.ts"
 import { type ExecutionViewState, executionEntries } from "../execution-view.ts"
-import { turnHistoryPage } from "../lib/session-turn-history.ts"
+import type { turnHistoryPage } from "../lib/session-turn-history.ts"
 import { BackgroundSessionStreams } from "./background-session-streams.ts"
 
 export type SessionSelection = {

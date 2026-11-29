@@ -1,14 +1,14 @@
 import type { DesktopBrowser } from "../protocol/desktop-browser.ts"
-import {
-  type ShellEnvironmentPolicy,
-  type StreamFn,
-  type UserShellEnv,
+import type {
+  ShellEnvironmentPolicy,
+  StreamFn,
+  UserShellEnv,
 } from "../runtime/index.ts"
-import { type SkillsSource } from "../runtime/extensions/skills.ts"
-import { type AcpEngineConfiguration } from "./engine-configuration.ts"
-import { type ModelDirectory } from "./model-directory.ts"
-import { type OperationalFailureReporter } from "./operational-errors.ts"
-import { type ModelProviderPlugin } from "./provider-plugins.ts"
+import type { SkillsSource } from "../runtime/extensions/skills.ts"
+import type { AcpEngineConfiguration } from "./engine-configuration.ts"
+import type { ModelDirectory } from "./model-directory.ts"
+import type { OperationalFailureReporter } from "./operational-errors.ts"
+import type { ModelProviderPlugin } from "./provider-plugins.ts"
 
 export type YakitoriApplicationOptions = Readonly<{
   desktopBrowser?: DesktopBrowser

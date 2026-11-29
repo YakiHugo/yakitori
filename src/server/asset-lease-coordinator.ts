@@ -1,13 +1,13 @@
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
-import { JsonlThreadStore } from "../core/index.ts"
+import type { JsonlThreadStore } from "../core/index.ts"
 import { createRolloutAssets } from "../core/rollout-assets.ts"
 import { readPdf } from "../runtime/tools/read-pdf.ts"
 import {
   type AttachmentUploads,
   createAttachmentUploads,
 } from "./attachment-uploads.ts"
-import { EngineRegistry } from "./engine-registry.ts"
+import type { EngineRegistry } from "./engine-registry.ts"
 
 export async function createAssetLeaseCoordinator(
   threadStore: JsonlThreadStore,

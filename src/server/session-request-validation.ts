@@ -24,7 +24,7 @@ import {
 } from "./operational-errors.ts"
 import { ApiErrorCode } from "./protocol.ts"
 import { ApiBoundaryError, invalidInput } from "./thread-handler-errors.ts"
-import { type SessionCreateDefaults } from "./session-handler-contract.ts"
+import type { SessionCreateDefaults } from "./session-handler-contract.ts"
 const sessionListOrder = "updated_at_desc"
 const maxCancelReasonLength = 512
 

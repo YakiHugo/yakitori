@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises"
 import { isAbsolute, relative, sep } from "node:path"
-import { type ProjectStore } from "./sqlite-project-store.ts"
+import type { ProjectStore } from "./sqlite-project-store.ts"
 
 function containsDirectory(root: string, directory: string): boolean {
   const pathFromRoot = relative(root, directory)
