@@ -19,6 +19,7 @@ import {
   createSidebarRevisions,
   createSidebarStore,
   projectGoal,
+  withSidebarPresentation,
 } from "./sidebar-store.ts"
 import {
   readThreadScopeValue,
@@ -360,7 +361,6 @@ export function createSessionContext(
 
   const sidebarStore = createSidebarStore(revisions, {
     read: get,
-    setSelected: (selectedSession) => set({ selectedSession }),
     setMessage: (message) => set({ message }),
     markAction: (key, active) =>
       set((state) => {
@@ -370,9 +370,20 @@ export function createSessionContext(
         return { inFlightActions }
       }),
     runTask,
-    preloadRunningSession,
-    loadDraftSkills,
-    startNewSession: (id) => get().startNewSession(id),
+    activeSessionDiscovered: preloadRunningSession,
+    projectsLoaded: (id) => {
+      if (get().selection.sessionId === undefined) loadDraftSkills(id)
+    },
+    projectOpened: (id) => get().startNewSession(id),
+  })
+
+  sidebarStore.subscribe((navigation, previous) => {
+    if (navigation.sidebar === previous.sidebar) return
+    const selected = get().selectedSession
+    if (selected)
+      set({
+        selectedSession: withSidebarPresentation(selected, navigation.sidebar),
+      })
   })
 
   return {

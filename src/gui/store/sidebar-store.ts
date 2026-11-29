@@ -162,7 +162,8 @@ function projectSidebarSession(
   sidebar: SessionSidebar,
   sessionId: string,
   cachedSession?: ApiSessionSummary,
-): Partial<NavigationSnapshot> {
+): Pick<SidebarData, "sidebar"> &
+  Partial<Pick<SidebarData, "sessionsByProject">> {
   const session = findCachedSession(state, sessionId) ?? cachedSession
   if (session === undefined) return { sidebar }
   const projected = withSidebarPresentation(session, sidebar)
@@ -187,12 +188,7 @@ function projectSidebarSession(
       return [key, { ...settled, sessions }]
     }),
   )
-  const selectedSession =
-    state.selectedSession !== undefined &&
-    state.selectedSession.id === session.id
-      ? withSidebarPresentation(state.selectedSession, sidebar)
-      : state.selectedSession
-  return { sidebar, sessionsByProject, selectedSession }
+  return { sidebar, sessionsByProject }
 }
 
 export function findCachedSession(
@@ -210,7 +206,7 @@ export function findCachedSession(
     : undefined
 }
 
-function withSidebarPresentation<T extends ApiSessionSummary>(
+export function withSidebarPresentation<T extends ApiSessionSummary>(
   session: T,
   sidebar: SessionSidebar,
 ): T {
@@ -411,10 +407,9 @@ type SidebarHost = {
     message: string | undefined
     inFlightActions: ReadonlySet<string>
   }
-  setSelected(session: ApiSessionDetail | undefined): void
   setMessage(message: string | undefined): void
   markAction(key: string, active: boolean): void
-  startNewSession(projectId: string): void
+  projectOpened(projectId: string): void
   runTask(
     task: () => Promise<void>,
     isCurrent?: () => boolean,
@@ -422,8 +417,8 @@ type SidebarHost = {
     tracksBusy?: boolean,
     options?: { preserveInputRecoveryNotice?: boolean },
   ): Promise<boolean>
-  preloadRunningSession(id: string): void
-  loadDraftSkills(projectId: string | undefined): void
+  activeSessionDiscovered(id: string): void
+  projectsLoaded(projectId: string | undefined): void
 }
 export function createSidebarStore(
   revisions: ReturnType<typeof createSidebarRevisions>,
@@ -436,7 +431,7 @@ export function createSidebarStore(
     summarySnapshots,
     summaryReadRevisions,
   } = revisions
-  const { runTask, preloadRunningSession, loadDraftSkills } = host
+  const { runTask } = host
   return create<SidebarStore>()((set, get) => {
     const snapshot = () => ({
       ...get(),
@@ -448,15 +443,12 @@ export function createSidebarStore(
       id: string,
       cached?: ApiSessionSummary,
     ) {
-      const result = projectSidebarSession(
+      return projectSidebarSession(
         { ...state, selectedSession: host.read().selectedSession },
         sidebar,
         id,
         cached,
       )
-      const { selectedSession, ...navigation } = result
-      if ("selectedSession" in result) host.setSelected(selectedSession)
-      return navigation
     }
     let projectReadRevision = 0
     // Sidebar mutations are serialized through this chain so rapid pin/move
@@ -656,7 +648,7 @@ export function createSidebarStore(
                     ),
                   ),
                 }))
-                if (summary.active) preloadRunningSession(sessionId)
+                if (summary.active) host.activeSessionDiscovered(sessionId)
               },
               isCurrent,
               false,
@@ -783,7 +775,7 @@ export function createSidebarStore(
                 session.active &&
                 (selectedId !== undefined || session !== loaded[0])
               )
-                preloadRunningSession(session.id)
+                host.activeSessionDiscovered(session.id)
             }
             applied = true
           },
@@ -827,16 +819,6 @@ export function createSidebarStore(
               {},
             )
             if (revision !== revisions.sidebarReadRevision) return
-            const selected = host.read().selectedSession
-            if (selected) {
-              const {
-                archived: _,
-                sectionId: __,
-                sectionPosition: ___,
-                ...session
-              } = selected
-              host.setSelected({ ...session, ...sidebar.entries[session.id] })
-            }
             set({ sidebar })
           },
           () => revision === revisions.sidebarReadRevision,
@@ -934,8 +916,7 @@ export function createSidebarStore(
               collapsedProjects,
             }
           })
-          if (host.read().selection.sessionId === undefined)
-            loadDraftSkills(get().currentProject)
+          host.projectsLoaded(get().currentProject)
         } catch (error) {
           if (revision !== projectReadRevision) return
           // Servers without a project store answer not_found; the switcher
@@ -992,7 +973,7 @@ export function createSidebarStore(
           }))
           persistCollapsedProjects(get().collapsedProjects)
           globalThis.localStorage.setItem("yakitori.project", project.id)
-          host.startNewSession(project.id)
+          host.projectOpened(project.id)
         })
         host.markAction("project-open", false)
         return completed
