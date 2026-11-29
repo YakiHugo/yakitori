@@ -260,6 +260,14 @@ export function createSessionTurnFactory({
                     )
                     .map((tool) => ({
                       ...tool,
+                      approvalRequirement:
+                        typeof tool.approvalRequirement === "object" &&
+                        tool.approvalRequirement.kind === "approval"
+                          ? {
+                              ...tool.approvalRequirement,
+                              action: "computer_control",
+                            }
+                          : tool.approvalRequirement,
                       supportsParallelToolCalls: false,
                       async execute(input, context) {
                         const refusal = claimComputer(context)

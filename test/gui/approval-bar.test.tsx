@@ -2,7 +2,12 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { ApprovalBar } from "../../src/gui/components/approval-bar.tsx"
+import { PermissionCell } from "../../src/gui/components/cells/permission-cell.tsx"
+import { usePreferencesStore } from "../../src/gui/store/preferences-store.ts"
+import {
+  ApprovalBar,
+  ApprovalRequests,
+} from "../../src/gui/components/approval-bar.tsx"
 import {
   createExecutionViewState,
   reduceExecutionView,
@@ -22,6 +27,89 @@ afterEach(() => {
 })
 
 describe("approval bar", () => {
+  it("uses the same localized action title in pending requests and history", () => {
+    const language = usePreferencesStore.getState().language
+    usePreferencesStore.setState({ language: "zh-CN" })
+    try {
+      const entry = {
+        toolCallId: "tool_1",
+        kind: "permission",
+        state: "resolved",
+        behavior: "allow",
+        turnId: "turn_1",
+        permissionRequestId: "permission_1",
+        action: "browser_file_upload",
+        subject: "note.txt",
+      } as const
+      render(
+        <>
+          <ApprovalRequests
+            pending={[entry]}
+            isResolving={() => false}
+            onResolve={() => {}}
+          />
+          <PermissionCell entry={entry} />
+        </>,
+      )
+      const group = screen.getByRole("group", {
+        name: "权限请求 · 浏览器文件上传：note.txt",
+      })
+      expect(
+        within(group).getByText("允许网页读取所选的本机文件。"),
+      ).toBeTruthy()
+      expect(screen.getAllByText("权限请求 · 浏览器文件上传")).toHaveLength(2)
+    } finally {
+      cleanup()
+      usePreferencesStore.setState({ language })
+    }
+  })
+
+  it("localizes the built-in MCP warning and preserves custom reasons", () => {
+    const language = usePreferencesStore.getState().language
+    usePreferencesStore.setState({ language: "zh-CN" })
+    try {
+      const customReason = "This tool will remove the selected deployment."
+      render(
+        <ApprovalRequests
+          pending={[
+            {
+              turnId: "turn_1",
+              permissionRequestId: "permission_1",
+              action: "mcp_tool",
+              subject: "demo/remove",
+              reason:
+                "The MCP server marks this tool as potentially destructive.",
+            },
+            {
+              turnId: "turn_1",
+              permissionRequestId: "permission_2",
+              action: "mcp_tool",
+              subject: "demo/cleanup",
+              reason: customReason,
+            },
+          ]}
+          isResolving={() => false}
+          onResolve={() => {}}
+        />,
+      )
+      const builtin = screen.getByRole("group", {
+        name: "权限请求 · MCP 工具：demo/remove",
+      })
+      expect(
+        within(builtin).getByText(
+          "该 MCP 服务已将此工具标记为可能具有破坏性。",
+        ),
+      ).toBeTruthy()
+      const custom = screen.getByRole("group", {
+        name: "权限请求 · MCP 工具：demo/cleanup",
+      })
+      expect(within(custom).getByText(customReason)).toBeTruthy()
+    } finally {
+      cleanup()
+      usePreferencesStore.setState({ language })
+    }
+  })
+
   it("routes allow and deny clicks through the store action", async () => {
     const user = userEvent.setup()
     const resolvePermission = vi.fn(

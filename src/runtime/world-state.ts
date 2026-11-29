@@ -100,7 +100,7 @@ function permissionSection(
       const text =
         policy === "always_approve"
           ? "Tool approval requests are automatically approved. Commands run with the host user's authority and are not sandboxed. Follow the user's authorization and task scope."
-          : "File tools are automatically approved. Shell command execution requires approval through the tool permission gate. Submit the tool call to request approval; do not claim it ran before the result. Commands are not sandboxed."
+          : "File changes and web_fetch are automatically approved. Running shell commands, operating browser tabs (including file uploads), controlling desktop apps, or calling MCP tools without a read-only hint requires approval. Submit the tool call to request approval; do not claim it ran before the result. Commands are not sandboxed."
       return [
         createWorldStateFragment(
           WorldStateSectionId.Permissions,

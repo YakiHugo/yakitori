@@ -128,17 +128,18 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
     exposure: "deferred",
     supportsParallelToolCalls: false,
     approvalRequirement(input) {
-      const action = isJsonObject(input) ? String(input.action) : "operate"
+      if (!isJsonObject(input) || input.action !== "upload") {
+        return {
+          kind: "approval",
+          action: "browser_action",
+          subject: `Browser: ${isJsonObject(input) ? String(input.action) : "operate"}`,
+        }
+      }
       return {
         kind: "approval",
-        action: "command_execution",
-        subject:
-          action === "upload" && isJsonObject(input)
-            ? `Browser: provide local files to tab ${String(input.tabId).slice(0, 256)}, ref ${String(input.ref).slice(0, 32)}`
-            : `Browser: ${action}`,
-        ...(isJsonObject(input) &&
-        input.action === "upload" &&
-        Array.isArray(input.paths)
+        action: "browser_file_upload",
+        subject: `Browser: provide local files to tab ${String(input.tabId).slice(0, 256)}, ref ${String(input.ref).slice(0, 32)}`,
+        ...(Array.isArray(input.paths)
           ? {
               reason:
                 (input.directory === true

@@ -65,6 +65,27 @@ export const zhCNTranscript = {
     "文本不完整，正在等待已保存的输出。",
   Patch: "补丁",
   "PDF preview unavailable": "PDF 预览不可用",
+  "Command execution": "执行命令",
+  "Runs a command with the host user’s access to files, processes, and the network.":
+    "以当前系统用户的权限运行命令，可访问文件、进程和网络。",
+  "File change": "修改文件",
+  "Changes files with the host user’s permissions.":
+    "以当前系统用户的权限修改文件。",
+  "Network fetch": "获取网络内容",
+  "Sends a request to the specified URL.": "向指定网址发送请求。",
+  "Browser action": "浏览器操作",
+  "Operates a managed browser tab.": "操作受管理的浏览器标签页。",
+  "Browser file upload": "浏览器文件上传",
+  "Lets the page read the selected local files.":
+    "允许网页读取所选的本机文件。",
+  "Computer control": "桌面控制",
+  "Can control local apps, send input, and access the clipboard.":
+    "可控制本机应用、发送输入并访问剪贴板。",
+  "MCP tool": "MCP 工具",
+  "The MCP server marks this tool as potentially destructive.":
+    "该 MCP 服务已将此工具标记为可能具有破坏性。",
+  "Calls an MCP tool that may change external state.":
+    "调用可能更改外部状态的 MCP 工具。",
   "Permission · {0}": "权限请求 · {0}",
   "Preview unavailable": "预览不可用",
   "Provider refusal": "服务商拒绝",
