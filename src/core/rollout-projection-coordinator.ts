@@ -421,7 +421,8 @@ export class RolloutProjectionCoordinator {
   }
   close() {
     this.stopRepairs()
-    return (this.#closePromise ??= this.#drain())
+    this.#closePromise ??= this.#drain()
+    return this.#closePromise
   }
   async #drain() {
     const errors: unknown[] = []
