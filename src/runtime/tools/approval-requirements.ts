@@ -11,7 +11,6 @@ export function fileChangeApprovalRequirement(
     kind: "approval",
     action: "file_change",
     ...subjectFrom(input, "path"),
-    reason: "This tool changes files using the host user's authority.",
   }
 }
 

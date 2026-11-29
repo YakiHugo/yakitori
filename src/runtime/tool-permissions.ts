@@ -13,7 +13,10 @@ export function resolveToolPermissionRequest(
   if (requirement.kind === "none" || policy === "always_approve") {
     return undefined
   }
-  if (requirement.action === "file_change") {
+  if (
+    requirement.action === "file_change" ||
+    requirement.action === "network_fetch"
+  ) {
     return undefined
   }
   return {

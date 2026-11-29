@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
 import type { JsonObject, JsonValue } from "../../kernel/index.ts"
+import { destructiveMcpToolReason } from "../../protocol/permissions.ts"
 import { computerUseServerName } from "../../protocol/connections.ts"
 import {
   McpClient,
@@ -683,9 +684,11 @@ function runtimeTool(
         ? { kind: "none" }
         : {
             kind: "approval",
-            action: "command_execution",
+            action: "mcp_tool",
             subject: `${serverName}/${tool.name}`,
-            reason: "The MCP tool may have external side effects.",
+            ...(tool.annotations?.destructiveHint === true
+              ? { reason: destructiveMcpToolReason }
+              : {}),
           },
     async execute(input, context) {
       markUsed(context)

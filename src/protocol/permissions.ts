@@ -12,6 +12,9 @@ export type AgentStatus =
     }>
   | { readonly errored: string }
 
+export const destructiveMcpToolReason =
+  "The MCP server marks this tool as potentially destructive."
+
 export type SessionPermissionReason = {
   readonly kind: string
   readonly message?: string

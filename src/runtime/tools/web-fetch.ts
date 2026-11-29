@@ -51,7 +51,12 @@ export function createWebFetchTool(
     toolName: plainToolName("web_fetch"),
     description:
       "Fetch a specific http(s) URL and return its content as text. Read-only. HTML is converted to markdown with links resolved against the page URL. Redirects to a different origin are not followed; call web_fetch again with the redirect URL instead. Binary content types are not supported. Not a search tool — use it only when you already have a URL.",
-    approvalRequirement: noToolApprovalRequired,
+    approvalRequirement(input) {
+      const parsed = parseWebFetchInput(input)
+      return parsed.ok
+        ? { kind: "approval", action: "network_fetch", subject: parsed.url.href }
+        : noToolApprovalRequired
+    },
     effect: "observe",
     supportsParallelToolCalls: true,
     describeExecution: webFetchExecution,

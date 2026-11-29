@@ -176,8 +176,6 @@ export const zhCNShell = {
   Resuming: "正在继续",
   Retry: "重试",
   "Retry search": "重新搜索",
-  "Runs with host user authority (files, process, network).":
-    "以当前系统用户的权限运行，可访问文件、进程和网络。",
   Save: "保存",
   "Search archived conversations": "搜索已归档的对话",
   "Search failed": "搜索失败",

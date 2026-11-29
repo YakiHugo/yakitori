@@ -73,6 +73,13 @@ it("names local-file disclosures in browser approval and refuses a context-depen
   })
   if (typeof tool.approvalRequirement !== "function")
     throw new Error("Missing browser approval.")
+  expect(
+    await tool.approvalRequirement({ action: "click", ref: "e1" }, context),
+  ).toMatchObject({
+    kind: "approval",
+    action: "browser_action",
+    subject: "Browser: click",
+  })
   const upload = {
     action: "upload",
     ref: "e1",
@@ -83,7 +90,7 @@ it("names local-file disclosures in browser approval and refuses a context-depen
     await tool.approvalRequirement({ ...upload, tabId: target.tabId }, context),
   ).toMatchObject({
     kind: "approval",
-    action: "command_execution",
+    action: "browser_file_upload",
     subject: expect.stringContaining("selected, ref e1"),
     reason: expect.stringMatching(/recursively.*\/workspace\/files/),
   })

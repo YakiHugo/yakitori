@@ -741,7 +741,7 @@ describe("finalized tool router", () => {
       apply_patch: "file_change",
       exec_command: "command_execution",
       write_stdin: "none",
-      web_fetch: "none",
+      web_fetch: "network_fetch",
       web_search: "none",
       request_user_input_async: "none",
       update_plan: "none",
@@ -858,6 +858,7 @@ function identifiedTool(
 }
 
 function approvalInput(name: string) {
+  if (name === "web_fetch") return { url: "https://example.com/" }
   if (name === "exec_command") return { cmd: "git status" }
   if (name === "write_file") return { path: "a.txt", content: "value" }
   if (name === "edit_file") {

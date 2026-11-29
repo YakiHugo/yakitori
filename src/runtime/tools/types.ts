@@ -20,7 +20,14 @@ export type ToolSearchMetadata = Readonly<{
   source?: string
 }>
 
-export type ToolApprovalAction = "command_execution" | "file_change"
+export type ToolApprovalAction =
+  | "file_change"
+  | "command_execution"
+  | "network_fetch"
+  | "browser_action"
+  | "browser_file_upload"
+  | "computer_control"
+  | "mcp_tool"
 
 export type ToolApprovalRequirement =
   | Readonly<{ kind: "none" }>

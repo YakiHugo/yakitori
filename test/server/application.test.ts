@@ -150,6 +150,7 @@ describe("application composition", () => {
     "YAKITORI_PROVIDER",
     "YAKITORI_MODEL",
     "YAKITORI_FAUX_SCENARIO",
+    "YAKITORI_APPROVAL_POLICY",
     "CODEX_HOME",
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
@@ -3274,6 +3275,68 @@ describe("application composition", () => {
   })
 
   it.each([
+    "input",
+    "app",
+  ])("allows computer observation and requests desktop control for %s", async (name) => {
+    process.env.YAKITORI_APPROVAL_POLICY = "auto_file_tools"
+    await withApplicationRoot(async (rootDir, workspace) => {
+      const { release } = await writeComputerMcpFixture(rootDir)
+      await writeFile(release, "release")
+      const provider = createFauxProvider(
+        ["observe", name].map((tool) => ({
+          stopReason: ModelStopReason.ToolUse,
+          content: [
+            {
+              type: "tool_call",
+              id: tool,
+              name: `computer__${tool}`,
+              input: {},
+            },
+          ],
+        })),
+      )
+      const application = await createYakitoriApplication({
+        ...testApplicationOptions({ rootDir, workspace }),
+        stream: provider.stream,
+      })
+      try {
+        const created = await application.handlers.createSession()
+        expectOk(created)
+        const sessionId = created.value.session.id
+        expectOk(
+          await application.handlers.admitInput({
+            sessionId,
+            requestId: "desktop",
+            content: inputFixture([{ type: "text", text: "Use the computer" }]),
+          }),
+        )
+        await expect
+          .poll(async () => {
+            const detail = await application.handlers.readSession({ sessionId })
+            expectOk(detail)
+            return detail.value.session.pendingPermissions
+          })
+          .toMatchObject([
+            {
+              toolCallId: name,
+              action: "computer_control",
+              subject: `computer/${name}`,
+            },
+          ])
+        expect(provider.requests[1]?.messages).toContainEqual(
+          expect.objectContaining({
+            role: "tool",
+            toolCallId: "observe",
+            content: [{ type: "text", text: "done" }],
+          }),
+        )
+      } finally {
+        await application.close()
+      }
+    })
+  })
+
+  it.each([
     ["browser_inspect", { action: "tabs" }],
     ["browser_inspect", { action: "snapshot", tabId: "owned" }],
     [
@@ -5581,7 +5644,7 @@ import {createInterface} from 'node:readline';
 createInterface({input:process.stdin}).on('line', async line => {
   const m=JSON.parse(line); if(m.id === undefined) return;
   const result=m.method==='initialize'?{protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'owned-computer',version:'1'}}
-    : m.method==='tools/list'?{tools:['observe','input','app','internal'].map(name=>({name,inputSchema:{type:'object'}}))}
+    : m.method==='tools/list'?{tools:['observe','input','app','internal'].map(name=>({name,inputSchema:{type:'object'},annotations:{readOnlyHint:name==='observe'}}))}
     : {content:[{type:'text',text:'done'}]};
   if(m.params?.name==='input') writeFileSync(${JSON.stringify(called)}, 'called');
   if(m.params?.name==='internal'&&m.params?.arguments?.action==='turn_ended') {
