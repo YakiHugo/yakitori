@@ -71,7 +71,7 @@ type YakitoriHttpServerCommonOptions = {
   // reach every connected client through the processor's broadcast.
   readonly onMessageProcessor?: (
     processor: Pick<MessageProcessor, "broadcastNotification">,
-  ) => void
+  ) => void | (() => void)
   readonly userAgent?: string
   readonly diagnostics?: () => Readonly<Record<string, number>>
 }
@@ -179,7 +179,8 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
         ? {}
         : { diagnostics: options.diagnostics }),
     })
-  options.onMessageProcessor?.(messageProcessor)
+  const unsubscribe = options.onMessageProcessor?.(messageProcessor)
+  if (unsubscribe) server.once("close", unsubscribe)
   attachWebsocketRpcTransport(server, {
     processor: messageProcessor,
     reportOperationalFailure: reporter,
