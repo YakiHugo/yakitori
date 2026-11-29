@@ -1,4 +1,4 @@
-import type { SessionSidebar } from "../../src/server/session-sidebar.ts"
+import type { SessionSidebar } from "../../src/protocol/sidebar.ts"
 import type {
   SessionStream,
   SessionStreamHandlers,

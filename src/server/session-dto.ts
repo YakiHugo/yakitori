@@ -6,19 +6,21 @@ import type {
   StoredThread,
   ThreadSummary,
 } from "../core/rollout.ts"
+import type { RolloutAssets } from "../core/rollout-assets.ts"
 import { sessionCacheExpiry } from "../core/session-cache-expiry.ts"
-import type { ThreadStore } from "../core/thread-store.ts"
 import { advanceThreadStatus } from "../core/thread-status.ts"
+import type { ThreadStore } from "../core/thread-store.ts"
 import {
   inputContentAttachments,
   inputContentText,
 } from "../core/user-input.ts"
-import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { InputContent, TokenUsage } from "../kernel/index.ts"
+import type { SessionPresentation } from "../protocol/sidebar.ts"
 import type { ApiSessionDetail, ApiSessionSummary } from "./protocol.ts"
-import { invalidInput } from "./thread-handler-errors.ts"
 import type { ThreadServerHandlerOptions } from "./session-handler-contract.ts"
 import { notFound } from "./session-request-validation.ts"
+import { invalidInput } from "./thread-handler-errors.ts"
+
 function mapSessionStatus(
   thread: ThreadSummary,
   options?: ThreadServerHandlerOptions,
@@ -43,7 +45,7 @@ function mapSessionStatus(
 }
 
 export function mapThreadSummary(
-  thread: ThreadSummary,
+  thread: ThreadSummary & SessionPresentation,
   liveProjects: ReadonlySet<string> | undefined,
   goal?: ThreadGoal,
   options?: ThreadServerHandlerOptions,
@@ -109,7 +111,7 @@ export async function mapStoredThread(
     (await options.store.readThreadSummary(stored.metadata.id))
   if (cachedSummary === undefined)
     throw notFound(`Session ${stored.metadata.id} was not found.`)
-  const summary: ThreadSummary = {
+  const summary = {
     ...cachedSummary,
     ...(await options.sidebar.presentation(stored.metadata.id)),
     seq: Math.max(0, threadSeq(stored) - 1),

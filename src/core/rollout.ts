@@ -243,9 +243,6 @@ export type StoredThread = {
 export type ThreadSummary = ThreadMetadata &
   ThreadStatusProjection &
   Readonly<{
-    archived?: boolean
-    sectionId?: string
-    sectionPosition?: number
     seq: number
   }>
 

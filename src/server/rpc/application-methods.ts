@@ -1,12 +1,6 @@
-import {
-  adaptHandlerResult,
-  invalidParams,
-  isRecord,
-  requireParamsRecord,
-  type RpcMethodContext,
-  type RpcMethodDefinition,
-  RpcMethodError,
-} from "./method-types.ts"
+import { realpath, stat } from "node:fs/promises"
+import { basename, dirname, isAbsolute, normalize } from "node:path"
+import { isYakitoriError, YakitoriErrorCode } from "../../kernel/index.ts"
 import type {
   ProjectChangedNotification,
   ProjectChangeType,
@@ -20,19 +14,17 @@ import type {
   SessionUnsubscribeParams,
   SidebarChangedNotification,
 } from "../../protocol/rpc-methods.ts"
-import type { SessionTurnsResponse } from "../../protocol/session-turns.ts"
-
-import { realpath, stat } from "node:fs/promises"
-import { basename, dirname, isAbsolute, normalize } from "node:path"
-import type { SessionSidebar } from "../session-sidebar.ts"
-import { isYakitoriError, YakitoriErrorCode } from "../../kernel/index.ts"
 import {
   projectChangedMethod,
   sidebarChangedMethod,
 } from "../../protocol/rpc-wire.ts"
-import { createSkillsLoader, type SkillMetadata } from "../../runtime/extensions/skills.ts"
+import type { SessionTurnsResponse } from "../../protocol/session-turns.ts"
+import type { SessionSidebar } from "../../protocol/sidebar.ts"
+import {
+  createSkillsLoader,
+  type SkillMetadata,
+} from "../../runtime/extensions/skills.ts"
 import type { ApplicationResult } from "../application-result.ts"
-import type { ServerHandlers } from "../session-handler-contract.ts"
 import type { QueuedInput } from "../input-queue.ts"
 import {
   type ApiAdmitInputResponse,
@@ -63,6 +55,7 @@ import {
   type ApiUpdateProjectResponse,
   type ApiUpdateUserModelPreferenceResponse,
 } from "../protocol.ts"
+import type { ServerHandlers } from "../session-handler-contract.ts"
 import {
   InvalidProjectCursorError,
   isGeneratedProjectId,
@@ -71,6 +64,15 @@ import {
 import { requireUserModelPreference } from "../user-model-preference.ts"
 import { readWorkspaceFile, WorkspaceError } from "../workspace.ts"
 import { INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND } from "./messages.ts"
+import {
+  adaptHandlerResult,
+  invalidParams,
+  isRecord,
+  type RpcMethodContext,
+  type RpcMethodDefinition,
+  RpcMethodError,
+  requireParamsRecord,
+} from "./method-types.ts"
 import type { RequestSerializationScope } from "./serialization.ts"
 
 function parseSessionSubscribeParams(params: unknown): SessionSubscribeParams {

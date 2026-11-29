@@ -1,8 +1,24 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { acquireOwnedLock, releaseOwnedLock } from "../core/file-lock.ts"
 import { JsonlThreadStore } from "../core/jsonl-thread-store.ts"
 import { atomicWrite, durableRemove, pathExists } from "../core/rollout-io.ts"
-import { acquireOwnedLock, releaseOwnedLock } from "../core/file-lock.ts"
+import { isRecord } from "../core/rollout-schema.ts"
+import {
+  compareThreadSummaries,
+  startAfterThreadCursor,
+  threadCursor,
+} from "../core/thread-search.ts"
+import type {
+  ThreadStore,
+  ThreadStoreListInput,
+  ThreadStoreSearchInput,
+} from "../core/thread-store.ts"
+import type {
+  SessionPresentation,
+  SessionSidebar,
+  SidebarChange,
+} from "../protocol/sidebar.ts"
 import { sessionEntries } from "./session-navigation.ts"
 import {
   changeSessionSidebar,
@@ -12,21 +28,7 @@ import {
   sectionSessionCursor,
   sessionInView,
   startAfterSectionCursor,
-  type SessionSidebar,
-  type SessionPresentation,
-  type SidebarChange,
 } from "./session-sidebar.ts"
-import {
-  compareThreadSummaries,
-  threadCursor,
-  startAfterThreadCursor,
-} from "../core/thread-search.ts"
-import type {
-  ThreadStore,
-  ThreadStoreListInput,
-  ThreadStoreSearchInput,
-} from "../core/thread-store.ts"
-import { isRecord } from "../core/rollout-schema.ts"
 
 export function createSessionStorage(root: string) {
   const store: JsonlThreadStore = new JsonlThreadStore({

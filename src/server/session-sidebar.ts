@@ -1,19 +1,11 @@
+import { randomUUID } from "node:crypto"
+import { createYakitoriError, YakitoriErrorCode } from "../kernel/errors.ts"
 import type {
   SessionPresentation,
   SessionSidebar,
   SidebarChange,
   SidebarSection,
 } from "../protocol/sidebar.ts"
-
-export type {
-  SessionPresentation,
-  SessionSidebar,
-  SidebarChange,
-  SidebarSection,
-} from "../protocol/sidebar.ts"
-
-import { randomUUID } from "node:crypto"
-import { createYakitoriError, YakitoriErrorCode } from "../kernel/errors.ts"
 
 export function emptySessionSidebar(): SessionSidebar {
   return { sections: [], entries: {} }

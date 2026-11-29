@@ -1,53 +1,51 @@
-import type { SessionSidebarStore } from "./session-sidebar-store.ts"
 import type { StoredThread } from "../core/rollout.ts"
-import type { SessionSidebar } from "./session-sidebar.ts"
+import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { ThreadManager } from "../core/thread-manager.ts"
 import type { ThreadStore } from "../core/thread-store.ts"
-import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { StoredEventEnvelope } from "../kernel/index.ts"
 import type {
   LiveSessionSnapshot,
   SessionActivityResponse,
-  SessionInputStatusResponse,
   SessionCompletedNotification,
+  SessionInputStatusResponse,
 } from "../protocol/rpc-methods.ts"
 import type { SessionTurnsResponse } from "../protocol/session-turns.ts"
+import type { SessionSidebar } from "../protocol/sidebar.ts"
 import type { AgentSummary } from "../runtime/agent-control.ts"
 import type { GoalRuntime } from "../runtime/extensions/goal-runtime.ts"
+import type { SkillMetadata } from "../runtime/extensions/skills.ts"
 import type {
   RuntimePermissionReason,
   RuntimePermissionRequest,
 } from "../runtime/permission-gate.ts"
-import type { SkillMetadata } from "../runtime/extensions/skills.ts"
 import type { ApplicationResult } from "./application-result.ts"
 import type { InputQueue, QueuedInput } from "./input-queue.ts"
 import type { OperationalFailureReporter } from "./operational-errors.ts"
 import type {
-  ApiClearGoalResponse,
-  ApiReadGoalResponse,
-  ApiResumeTurnResponse,
-  ApiSetGoalResponse,
-} from "./protocol.ts"
-import type {
   ApiAdmitInputResponse,
   ApiCancelInputResponse,
   ApiCancelTurnResponse,
+  ApiClearGoalResponse,
   ApiCompactSessionResponse,
   ApiCreateSessionResponse,
   ApiDeleteSessionResponse,
   ApiListAgentsResponse,
   ApiListSessionsResponse,
   ApiListSkillsResponse,
+  ApiReadGoalResponse,
   ApiReadSessionEventsResponse,
   ApiReadSessionResponse,
   ApiReadUsageResponse,
   ApiResolvePermissionResponse,
+  ApiResumeTurnResponse,
   ApiRevertSessionResponse,
   ApiSearchSessionOccurrencesResponse,
   ApiSearchSessionsResponse,
   ApiSessionSummary,
+  ApiSetGoalResponse,
   ApiSteerInputResponse,
 } from "./protocol.ts"
+import type { SessionSidebarStore } from "./session-sidebar-store.ts"
 import type { SessionTitleGenerator } from "./session-title.ts"
 import type { ProjectStore } from "./sqlite-project-store.ts"
 

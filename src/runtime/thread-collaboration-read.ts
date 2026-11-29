@@ -54,14 +54,14 @@ export function createThreadReader(input: {
   store: ThreadStore
   getThreadManager: () => ThreadManager
 }) {
-  const summary = (thread: ThreadSummary) => ({
+  const summary = (thread: ThreadSummary, archived: boolean) => ({
     threadId: thread.id,
     ...(thread.title === undefined ? {} : { title: thread.title }),
     updatedAt: thread.updatedAt,
     ...(thread.workingDirectory === undefined
       ? {}
       : { workingDirectory: thread.workingDirectory }),
-    archived: thread.archived ?? false,
+    archived,
     active:
       input.getThreadManager().getThread(thread.id)?.snapshot().activeTurnId !==
       undefined,
@@ -90,7 +90,7 @@ export function createThreadReader(input: {
         })
         return {
           threads: result.matches.map((match) => ({
-            ...summary(match.summary),
+            ...summary(match.summary, archived),
             snippet: match.snippet,
             ...(match.location === undefined
               ? {}
@@ -111,7 +111,7 @@ export function createThreadReader(input: {
         ...(cursor === undefined ? {} : { cursor }),
       })
       return {
-        threads: result.threads.map(summary),
+        threads: result.threads.map((thread) => summary(thread, archived)),
         truncated: result.nextCursor !== undefined,
         ...(result.nextCursor === undefined
           ? {}
