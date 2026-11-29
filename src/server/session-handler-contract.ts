@@ -46,64 +46,66 @@ import type { SessionSidebarStore } from "./session-sidebar-store.ts"
 import type { SessionTitleGenerator } from "./session-title.ts"
 import type { ProjectStore } from "./sqlite-project-store.ts"
 
-export type SessionCreateDefaults = {
-  readonly workingDirectory: string
-  readonly mateId: string
-  readonly mateRevisionId: string
-}
+export type SessionCreateDefaults = Readonly<{
+  workingDirectory: string
+  mateId: string
+  mateRevisionId: string
+}>
 
-export type ThreadServerHandlerOptions = {
-  readonly goals?: GoalRuntime
-  readonly manager: ThreadManager
-  readonly discardThread?: (threadId: string) => Promise<void>
-  readonly sidebar: SessionSidebarStore
-  readonly store: ThreadStore
-  readonly listAgents?: (
-    stored: StoredThread,
-  ) => Promise<readonly AgentSummary[]>
-  readonly eventHub?: {
+export type ThreadServerHandlerOptions = Readonly<{
+  goals?: GoalRuntime
+  manager: ThreadManager
+  discardThread?: (threadId: string) => Promise<void>
+  sidebar: SessionSidebarStore
+  store: ThreadStore
+  listAgents?: (stored: StoredThread) => Promise<readonly AgentSummary[]>
+  eventHub?: {
     publishDurable(events: readonly StoredEventEnvelope[]): void
     publishTransient(
       event: import("../runtime/live-events.ts").LiveSessionEvent,
     ): void
     resetSession(sessionId: string): void
   }
-  readonly sessionDefaults?: SessionCreateDefaults
-  readonly resolvePermission?: (input: {
-    readonly sessionId: string
-    readonly turnId: string
-    readonly permissionRequestId: string
-    readonly behavior: "allow" | "deny"
-    readonly reason?: RuntimePermissionReason
-  }) => boolean
-  readonly listPendingPermissions?: (
+  sessionDefaults?: SessionCreateDefaults
+  resolvePermission?: (
+    input: Readonly<{
+      sessionId: string
+      turnId: string
+      permissionRequestId: string
+      behavior: "allow" | "deny"
+      reason?: RuntimePermissionReason
+    }>,
+  ) => boolean
+  listPendingPermissions?: (
     sessionId: string,
   ) => readonly RuntimePermissionRequest[]
-  readonly maxInputBytes?: number
-  readonly availableProviders?: readonly string[]
-  readonly prepareModelRouting?: () => Promise<void>
+  maxInputBytes?: number
+  availableProviders?: readonly string[]
+  prepareModelRouting?: () => Promise<void>
   // Fire-and-forget first-input title naming; absent in tests/embedders
   // without a model directory.
-  readonly sessionTitle?: SessionTitleGenerator
-  readonly rolloutAssets?: RolloutAssets
-  readonly releaseDraftRolloutAssets?: (rolloutIds: readonly string[]) => void
+  sessionTitle?: SessionTitleGenerator
+  rolloutAssets?: RolloutAssets
+  releaseDraftRolloutAssets?: (rolloutIds: readonly string[]) => void
   // Lists the skills the runtime would discover for a session's working
   // directory. Absent in tests and embedders without skill discovery.
-  readonly listSessionSkills?: (input: {
-    readonly sessionId: string
-    readonly workingDirectory: string
-    readonly projectId?: string
-  }) => Promise<readonly SkillMetadata[]>
+  listSessionSkills?: (
+    input: Readonly<{
+      sessionId: string
+      workingDirectory: string
+      projectId?: string
+    }>,
+  ) => Promise<readonly SkillMetadata[]>
   // Enables projectId on session create/list and orphan suppression on reads.
-  readonly projectStore?: ProjectStore
-  readonly inputQueue?: InputQueue
-  readonly inputQueueDatabasePath?: string
-  readonly notifyQueueChanged?: (sessionId: string) => void
-  readonly reportOperationalFailure?: OperationalFailureReporter
-  readonly onRootTurnCompleted?: (event: SessionCompletedNotification) => void
-  readonly notifySidebarChanged?: (sessionId: string) => void
-  readonly notifySessionHistoryReset?: (sessionId: string) => void
-}
+  projectStore?: ProjectStore
+  inputQueue?: InputQueue
+  inputQueueDatabasePath?: string
+  notifyQueueChanged?: (sessionId: string) => void
+  reportOperationalFailure?: OperationalFailureReporter
+  onRootTurnCompleted?: (event: SessionCompletedNotification) => void
+  notifySidebarChanged?: (sessionId: string) => void
+  notifySessionHistoryReset?: (sessionId: string) => void
+}>
 
 export type ServerHandlers = {
   listAgents(input: unknown): Promise<ApplicationResult<ApiListAgentsResponse>>

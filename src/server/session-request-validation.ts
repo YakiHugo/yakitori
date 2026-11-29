@@ -45,15 +45,15 @@ export function requireCreateSessionRequest(input: unknown) {
 }
 
 export async function applySessionCreateDefaults(
-  request: {
-    readonly title?: string
-    readonly workingDirectory?: string
-    readonly projectId?: string
-    readonly mateId?: string
-    readonly mateRevisionId?: string
-    readonly parentSessionId?: string
-    readonly metadata?: EventMetadata
-  },
+  request: Readonly<{
+    title?: string
+    workingDirectory?: string
+    projectId?: string
+    mateId?: string
+    mateRevisionId?: string
+    parentSessionId?: string
+    metadata?: EventMetadata
+  }>,
   defaults: SessionCreateDefaults | undefined,
 ) {
   if (defaults === undefined) return request
@@ -312,7 +312,7 @@ export function requireSteerInputRequest(
 export function optionalModelSelectionField(
   record: Record<string, unknown>,
   field: string,
-): { readonly modelSelection?: ModelSelection } {
+): Readonly<{ modelSelection?: ModelSelection }> {
   const value = record[field]
   if (value === undefined) return {}
   if (!isRecord(value)) {
@@ -595,7 +595,7 @@ function optionalSessionIdField(
 function optionalInputRoleField(
   record: Record<string, unknown>,
   field: string,
-): { readonly role?: InputRole } {
+): Readonly<{ role?: InputRole }> {
   if (record[field] === undefined) return {}
   if (isInputRole(record[field])) return { role: record[field] }
   throw invalidInput(`${field} must be a valid input role.`, {
@@ -606,7 +606,7 @@ function optionalInputRoleField(
 function optionalMetadataField(
   record: Record<string, unknown>,
   field: string,
-): { readonly metadata?: EventMetadata } {
+): Readonly<{ metadata?: EventMetadata }> {
   if (record[field] === undefined) return {}
   if (isJsonObject(record[field])) return { metadata: record[field] }
   throw invalidInput(`${field} must be a JSON object.`, {

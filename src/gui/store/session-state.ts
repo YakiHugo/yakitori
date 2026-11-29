@@ -70,7 +70,7 @@ export type SessionStoreData = {
   // Stored sequence before the loaded transcript. Absent once the start is loaded.
   historyBefore: number | undefined
   historyMatch: HistoryMatch | undefined
-  selection: { readonly sessionId?: string }
+  selection: Readonly<{ sessionId?: string }>
   sessionSelectionIntentRevision: number
   sessionHistoryRevisions: Record<string, number>
   selectedSession: ApiSessionDetail | undefined
@@ -193,12 +193,14 @@ export function createInitialSessionState(): SessionStoreData {
   }
 }
 
-export function resolveEffectiveModel(input: {
-  readonly sessionCurrent: ModelSelection | undefined
-  readonly userPreference: ApiUserModelPreference | undefined
-  readonly defaultProvider: string | undefined
-  readonly defaultModel: string | undefined
-}): ModelSelection | undefined {
+export function resolveEffectiveModel(
+  input: Readonly<{
+    sessionCurrent: ModelSelection | undefined
+    userPreference: ApiUserModelPreference | undefined
+    defaultProvider: string | undefined
+    defaultModel: string | undefined
+  }>,
+): ModelSelection | undefined {
   if (input.sessionCurrent) return input.sessionCurrent
   if (input.userPreference) return input.userPreference
   if (!input.defaultProvider || !input.defaultModel) return undefined

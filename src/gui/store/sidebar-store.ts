@@ -74,7 +74,7 @@ export type SidebarStore = SidebarData & {
   addProject(path: string, name?: string): Promise<boolean>
   updateProject(
     projectId: string,
-    input: { readonly name?: string; readonly roots?: readonly string[] },
+    input: Readonly<{ name?: string; roots?: readonly string[] }>,
   ): Promise<boolean>
   removeProject(projectId: string): Promise<boolean>
   toggleProjectPinned(projectId: string): Promise<boolean>
@@ -461,7 +461,7 @@ export function createSidebarStore(
     const pendingSidebarSessionIds = new Set<string>()
     const pendingSidebarPins = new Map<
       string,
-      { readonly sectionId: string | null }
+      Readonly<{ sectionId: string | null }>
     >()
     const confirmedSidebarPins = new Set<string>()
     const supersededSidebarPins = new Set<string>()

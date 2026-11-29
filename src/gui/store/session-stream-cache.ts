@@ -4,12 +4,12 @@ import { type ExecutionViewState, executionEntries } from "../execution-view.ts"
 import type { turnHistoryPage } from "../lib/session-turn-history.ts"
 import { BackgroundSessionStreams } from "./background-session-streams.ts"
 
-export type SessionSelection = {
-  readonly revision: number
-  readonly sessionId: string
-  readonly apiBase: string
-  readonly historyRevision: number
-}
+export type SessionSelection = Readonly<{
+  revision: number
+  sessionId: string
+  apiBase: string
+  historyRevision: number
+}>
 
 export type EarlierHistoryPage = Readonly<{
   selection: SessionSelection

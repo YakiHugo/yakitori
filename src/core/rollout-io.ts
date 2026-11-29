@@ -14,15 +14,15 @@ export type PendingWrite = {
   needsRecovery: boolean
 }
 
-type PhysicalRolloutRecord = {
-  readonly entry: StoredRolloutItem
-  readonly startByteOffset: number
-  readonly endByteOffset: number
-}
+type PhysicalRolloutRecord = Readonly<{
+  entry: StoredRolloutItem
+  startByteOffset: number
+  endByteOffset: number
+}>
 
 export async function readPhysicalRollout(
   path: string,
-  expected: { readonly rolloutId: string; readonly threadId?: string },
+  expected: Readonly<{ rolloutId: string; threadId?: string }>,
   position?: HistoryPosition,
   locations?: Map<number, RolloutRecordLocation>,
 ): Promise<readonly StoredRolloutItem[]> {
@@ -279,7 +279,7 @@ export function isMissing(error: unknown): boolean {
   return (
     error instanceof Error &&
     "code" in error &&
-    (error as Error & { readonly code?: string }).code === "ENOENT"
+    (error as Error & Readonly<{ code?: string }>).code === "ENOENT"
   )
 }
 

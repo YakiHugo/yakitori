@@ -447,10 +447,10 @@ export function createSessionEventCoordinator(
     }
   }
 
-  type PromotedContent = {
-    readonly content: InputContent
-    readonly rollback: (() => Promise<void>) | undefined
-  }
+  type PromotedContent = Readonly<{
+    content: InputContent
+    rollback: (() => Promise<void>) | undefined
+  }>
 
   const promoteRequestAttachments = async (
     rolloutId: string,

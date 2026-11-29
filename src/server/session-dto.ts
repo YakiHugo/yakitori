@@ -92,7 +92,7 @@ export async function mapStoredThread(
 ): Promise<ApiSessionDetail> {
   const rollout = stored.rollout.map((record) => record.item)
   const contexts = rollout.filter(
-    (item): item is Extract<RolloutItem, { readonly type: "turn_context" }> =>
+    (item): item is Extract<RolloutItem, Readonly<{ type: "turn_context" }>> =>
       item.type === "turn_context",
   )
   const counts =
@@ -163,7 +163,7 @@ export async function mapStoredThread(
 // NULL` UPDATE, which a JSONL rollout cannot perform.
 export async function liveProjectIds(
   options: ThreadServerHandlerOptions,
-  threads: readonly { readonly projectId?: string }[],
+  threads: readonly Readonly<{ projectId?: string }>[],
 ): Promise<Set<string> | undefined> {
   const store = options.projectStore
   if (store === undefined) return undefined

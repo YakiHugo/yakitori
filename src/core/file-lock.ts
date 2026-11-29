@@ -80,6 +80,6 @@ export function hasErrorCode(error: unknown, code: string): boolean {
   return (
     error instanceof Error &&
     "code" in error &&
-    (error as Error & { readonly code?: string }).code === code
+    (error as Error & Readonly<{ code?: string }>).code === code
   )
 }

@@ -30,33 +30,35 @@ type WithoutExecution<T> = T extends (
   ? (...args: A) => R
   : never
 
-export async function consumeModelStream(input: {
-  readonly discardOutput?: (itemIds: readonly string[]) => void
-  readonly request: ModelRequest
-  readonly toolPolicy?: "chat_only" | undefined
-  readonly stream: StreamFn
-  readonly itemId?: string
-  readonly emitModelStream?: WithoutExecution<Session["emitModelStream"]>
-  readonly emitHostedTool?: WithoutExecution<Session["emitItemStarted"]>
-  readonly emitWarning?: WithoutExecution<Session["emitWarning"]>
-  readonly onOperationalFailure: TurnLoopOperationalFailureReporter | undefined
-  readonly onOutputItem?: (
-    content: readonly ModelContentBlock[],
-    itemId: string,
-    native?: readonly ModelNativeItem[],
-  ) => Promise<void>
-  readonly attempt?: ReturnType<typeof createModelAttemptTracker>
-  readonly recordModelAttempt?: (
-    attempt: import("../core/rollout.ts").ModelAttemptRecord,
-  ) => Promise<void>
-  readonly wireApi?: ModelWireApi | undefined
-  readonly onFirstToken?: () => void
-  readonly onRetry?: (committedOutput: boolean, nextAttempt: number) => void
-  readonly onUsage: (usage: ModelUsage) => void | Promise<void>
-  readonly setActiveStream: (
-    stream: AsyncIterator<ModelStreamEvent> | undefined,
-  ) => void
-}): Promise<ModelResponse> {
+export async function consumeModelStream(
+  input: Readonly<{
+    discardOutput?: (itemIds: readonly string[]) => void
+    request: ModelRequest
+    toolPolicy?: "chat_only" | undefined
+    stream: StreamFn
+    itemId?: string
+    emitModelStream?: WithoutExecution<Session["emitModelStream"]>
+    emitHostedTool?: WithoutExecution<Session["emitItemStarted"]>
+    emitWarning?: WithoutExecution<Session["emitWarning"]>
+    onOperationalFailure: TurnLoopOperationalFailureReporter | undefined
+    onOutputItem?: (
+      content: readonly ModelContentBlock[],
+      itemId: string,
+      native?: readonly ModelNativeItem[],
+    ) => Promise<void>
+    attempt?: ReturnType<typeof createModelAttemptTracker>
+    recordModelAttempt?: (
+      attempt: import("../core/rollout.ts").ModelAttemptRecord,
+    ) => Promise<void>
+    wireApi?: ModelWireApi | undefined
+    onFirstToken?: () => void
+    onRetry?: (committedOutput: boolean, nextAttempt: number) => void
+    onUsage: (usage: ModelUsage) => void | Promise<void>
+    setActiveStream: (
+      stream: AsyncIterator<ModelStreamEvent> | undefined,
+    ) => void
+  }>,
+): Promise<ModelResponse> {
   const attempt =
     input.attempt ??
     (input.recordModelAttempt === undefined

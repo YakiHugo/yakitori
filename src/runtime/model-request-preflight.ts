@@ -2,15 +2,17 @@ import type { ResponseItemEnvelope } from "../core/rollout.ts"
 import { estimateHistoryTokens } from "./models/model-request-budget.ts"
 import type { StepContext } from "./tools/spec-plan.ts"
 
-export function assessModelRequest(input: {
-  readonly history: readonly ResponseItemEnvelope[]
-  readonly activeContextTokens: number | undefined
-  readonly autoCompactPrefillTokens: number | undefined
-  readonly historyAnchorItemId: string | undefined
-  readonly baselineProvider: string | undefined
-  readonly baselineModel: string | undefined
-  readonly step: StepContext
-}): Readonly<{ shouldCompact: boolean; activeTokens: number }> {
+export function assessModelRequest(
+  input: Readonly<{
+    history: readonly ResponseItemEnvelope[]
+    activeContextTokens: number | undefined
+    autoCompactPrefillTokens: number | undefined
+    historyAnchorItemId: string | undefined
+    baselineProvider: string | undefined
+    baselineModel: string | undefined
+    step: StepContext
+  }>,
+): Readonly<{ shouldCompact: boolean; activeTokens: number }> {
   const anchorIndex =
     input.historyAnchorItemId === undefined
       ? -1
