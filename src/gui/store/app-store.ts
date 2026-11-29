@@ -70,52 +70,23 @@ import {
   turnHistoryPage,
 } from "../lib/session-turn-history.ts"
 import { questionAnswerMemory } from "../question-answer-memory.ts"
-import {
-  BackgroundSessionStreams,
-  type RetainedSessionStream,
-} from "./background-session-streams.ts"
+import { type RetainedSessionStream } from "./background-session-streams.ts"
 import {
   readThreadScopeValue,
   removeThreadScope,
   writeThreadScopeValue,
 } from "./thread-scope-store.ts"
 import { useWorkspaceStore } from "./workspace-store.ts"
-
-type SessionSelection = {
-  readonly revision: number
-  readonly sessionId: string
-  readonly apiBase: string
-  readonly historyRevision: number
-}
-
+import {
+  type SessionSelection,
+  type EarlierHistoryPage,
+  executionViewKey,
+  createSessionStreamCache,
+} from "./session-stream-cache.ts"
 const createDraftThreadId = (): string => `draft_${crypto.randomUUID()}`
 const firstInputDraftSessionId = "draft_first_input"
 const unsentProjectKey = (projectId: string | undefined): string =>
   projectId ?? ""
-
-// In-memory transcript for sessions the user has already opened. Switching
-// back can reuse it while its subscription is still connected.
-const executionViews = new Map<
-  string,
-  Readonly<{
-    execution: ExecutionViewState
-    selectedSession: ApiSessionDetail | undefined
-    queuedItems: readonly QueuedInput[]
-    historyBefore?: number
-  }>
->()
-const backgroundStreams = new BackgroundSessionStreams((key) => {
-  executionViews.delete(key)
-})
-
-type EarlierHistoryPage = Readonly<{
-  selection: SessionSelection
-  rolloutId: string | undefined
-  before: number
-  response: Promise<ReturnType<typeof turnHistoryPage>>
-}>
-let earlierHistoryPage: EarlierHistoryPage | undefined
-const earlierHistoryLoads = new Map<string, EarlierHistoryPage>()
 
 export type HistoryMatch = Readonly<{
   sessionId: string
@@ -123,30 +94,6 @@ export type HistoryMatch = Readonly<{
   title?: string
   summary?: ApiSessionSummary
 }>
-
-function executionViewKey(apiBase: string, sessionId: string): string {
-  return `${apiBase}\0${sessionId}`
-}
-
-function rememberExecutionView(state: AppStoreData): void {
-  const sessionId = state.selection.sessionId
-  if (sessionId === undefined) return
-  if (
-    state.execution.lastSeq === 0 &&
-    executionEntries(state.execution).length === 0
-  )
-    return
-  const key = executionViewKey(state.apiBase, sessionId)
-  executionViews.delete(key)
-  executionViews.set(key, {
-    execution: state.execution,
-    selectedSession: state.selectedSession,
-    queuedItems: state.queuedItems,
-    ...(state.historyBefore === undefined
-      ? {}
-      : { historyBefore: state.historyBefore }),
-  })
-}
 
 export type SessionDraft = Readonly<{
   content: InputDraft | undefined
@@ -211,6 +158,7 @@ export type ProviderSettingsPage =
     }>
 
 export type AppStoreData = {
+  streamCache: ReturnType<typeof createSessionStreamCache>
   sidebar: SessionSidebar
   collapsedSections: Record<string, boolean>
   apiBase: string
@@ -413,12 +361,9 @@ function subscriptionUsageLoading(
 }
 
 export function createInitialAppState(): AppStoreData {
-  backgroundStreams.clear()
-  executionViews.clear()
-  earlierHistoryPage = undefined
-  earlierHistoryLoads.clear()
   const newSessionThreadId = createDraftThreadId()
   return {
+    streamCache: createSessionStreamCache(),
     sidebar: { sections: [], entries: {} },
     collapsedSections: initialCollapsedFlags("yakitori.collapsedSections"),
     apiBase: initialApiBase(),
@@ -476,9 +421,15 @@ export function createInitialAppState(): AppStoreData {
   }
 }
 
-let activeTaskCount = 0
-
 export const useAppStore = create<AppStore>()((set, get, store) => {
+  let activeTaskCount = 0
+  store.subscribe((state, previous) => {
+    if (
+      previous.streamCache !== state.streamCache ||
+      previous.apiBase !== state.apiBase
+    )
+      previous.streamCache.clear()
+  })
   const sessionListRevisions: Record<string, number> = {}
   // Snapshot identity distinguishes a later clear from an earlier null goal.
   const goalSnapshots = new Map<string, Readonly<{ goal: ThreadGoal | null }>>()
@@ -773,8 +724,8 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
     const before = get().historyBefore
     const rolloutId = get().selectedSession?.rolloutId
     if (!selection || before === undefined || rolloutId === undefined) return
-    if (earlierHistoryPage && isCurrentEarlierPage(earlierHistoryPage))
-      return earlierHistoryPage
+    const cached=get().streamCache.earlierHistoryPage
+    if(cached && isCurrentEarlierPage(cached))return cached
     const response = getAppRpcClient(selection.apiBase)
       .request("session/turns/list", {
         sessionId: selection.sessionId,
@@ -793,7 +744,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
       before,
       response,
     }
-    earlierHistoryPage = page
+    get().streamCache.earlierHistoryPage = page
     return page
   }
   const activityLoads = new Map<string, Promise<void>>()
@@ -963,9 +914,9 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
       const selected = state.selection.sessionId === sessionId
       if (!selected) {
         const key = executionViewKey(state.apiBase, sessionId)
-        const cached = executionViews.get(key)
+        const cached = get().streamCache.executionViews.get(key)
         if (cached !== undefined)
-          executionViews.set(key, {
+          get().streamCache.executionViews.set(key, {
             ...cached,
             execution: restoring.reduce(
               (execution, steer) =>
@@ -1127,7 +1078,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
     const state = get()
     const selected = state.selection.sessionId === sessionId
     const key = executionViewKey(state.apiBase, sessionId)
-    const cached = executionViews.get(key)
+    const cached = get().streamCache.executionViews.get(key)
     const execution = selected ? state.execution : cached?.execution
     if (execution === undefined) return
     const ids = questionIds ?? execution.pendingQuestionIds
@@ -1142,7 +1093,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
     })
     if (selected) set({ execution: next })
     else if (cached !== undefined)
-      executionViews.set(key, { ...cached, execution: next })
+      get().streamCache.executionViews.set(key, { ...cached, execution: next })
   }
 
   const restoreUncommittedAdmission = (
@@ -1153,8 +1104,9 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
     const execution =
       state.selection.sessionId === sessionId
         ? state.execution
-        : executionViews.get(executionViewKey(state.apiBase, sessionId))
-            ?.execution
+        : get().streamCache.executionViews.get(
+            executionViewKey(state.apiBase, sessionId),
+          )?.execution
     if (execution?.admittedRequestIds[requestId]) return
     const admission = inputRecoveryMemory.readAdmissionByRequestId(
       get().apiBase,
@@ -1171,9 +1123,9 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
       const selected = state.selection.sessionId === sessionId
       if (!selected) {
         const key = executionViewKey(state.apiBase, sessionId)
-        const cached = executionViews.get(key)
+        const cached = get().streamCache.executionViews.get(key)
         if (cached !== undefined)
-          executionViews.set(key, {
+          get().streamCache.executionViews.set(key, {
             ...cached,
             execution: reduceExecutionView(cached.execution, {
               type: "input_pending_discarded",
@@ -1265,14 +1217,14 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
       closeStream()
       return
     }
-    rememberExecutionView(state)
+    get().streamCache.rememberExecutionView(state)
     const key = executionViewKey(state.apiBase, sessionId)
-    const view = executionViews.get(key)
+    const view = get().streamCache.executionViews.get(key)
     if (view === undefined) {
       closeStream()
       return
     }
-    backgroundStreams.park(
+    get().streamCache.backgroundStreams.park(
       key,
       stream,
       runningSessionIds.has(sessionId) ||
@@ -1289,11 +1241,11 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
   ): void => {
     const cacheKey = executionViewKey(apiBase, sessionId)
     historyRevisions.set(cacheKey, historyRevision(apiBase, sessionId) + 1)
-    if (earlierHistoryPage?.selection.sessionId === sessionId)
-      earlierHistoryPage = undefined
-    earlierHistoryLoads.delete(sessionId)
-    backgroundStreams.drop(cacheKey)
-    executionViews.delete(cacheKey)
+    if (get().streamCache.earlierHistoryPage?.selection.sessionId === sessionId)
+      get().streamCache.earlierHistoryPage = undefined
+    get().streamCache.earlierHistoryLoads.delete(sessionId)
+    get().streamCache.backgroundStreams.drop(cacheKey)
+    get().streamCache.executionViews.delete(cacheKey)
     summarySnapshots.delete(sessionId)
     summaryReadRevisions.set(
       sessionId,
@@ -1485,15 +1437,15 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
     const viewKey = executionViewKey(selection.apiBase, selection.sessionId)
     const parkedView = (source: SessionStream) =>
       isCurrentHistory(selection) &&
-      backgroundStreams.get(viewKey)?.source === source
-        ? executionViews.get(viewKey)
+      get().streamCache.backgroundStreams.get(viewKey)?.source === source
+        ? get().streamCache.executionViews.get(viewKey)
         : undefined
     const dropParkedStream = (source: SessionStream): void => {
-      if (backgroundStreams.get(viewKey)?.source === source)
-        backgroundStreams.drop(viewKey)
+      if (get().streamCache.backgroundStreams.get(viewKey)?.source === source)
+        get().streamCache.backgroundStreams.drop(viewKey)
     }
     const updateParkedActivity = (execution: ExecutionViewState): void => {
-      backgroundStreams.updateActivity(
+      get().streamCache.backgroundStreams.updateActivity(
         viewKey,
         !ready ||
           execution.activeTurnId !== undefined ||
@@ -1572,7 +1524,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
                 ? withGoal(response.session, latestGoal.goal)
                 : response.session
             if (parked !== undefined) {
-              executionViews.set(viewKey, {
+              get().streamCache.executionViews.set(viewKey, {
                 queuedItems: parked.queuedItems,
                 execution,
                 selectedSession,
@@ -1848,7 +1800,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
                 parked.selectedSession,
                 event,
               )
-              executionViews.set(viewKey, {
+              get().streamCache.executionViews.set(viewKey, {
                 ...parked,
                 execution,
                 selectedSession: session,
@@ -1930,7 +1882,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
                 parked.selectedSession,
                 event,
               )
-              executionViews.set(viewKey, {
+              get().streamCache.executionViews.set(viewKey, {
                 ...parked,
                 execution,
                 selectedSession,
@@ -2010,12 +1962,12 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         },
       }
       if (preload) {
-        executionViews.set(viewKey, {
+        get().streamCache.executionViews.set(viewKey, {
           execution: createExecutionViewState(),
           selectedSession: undefined,
           queuedItems: [],
         })
-        backgroundStreams.park(viewKey, controls, true)
+        get().streamCache.backgroundStreams.park(viewKey, controls, true)
       } else {
         foregroundStream = controls
         set({ stream: source })
@@ -2035,8 +1987,9 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
     const state = get()
     if (
       state.selection.sessionId === sessionId ||
-      backgroundStreams.get(executionViewKey(state.apiBase, sessionId)) !==
-        undefined
+      get().streamCache.backgroundStreams.get(
+        executionViewKey(state.apiBase, sessionId),
+      ) !== undefined
     )
       return
     connectEvents(
@@ -2199,12 +2152,13 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
           const active = new Set(activeSessionIds)
           runningSessionIds = active
           const prefix = `${get().apiBase}\0`
-          for (const [key, view] of executionViews) {
+          for (const [key, view] of get().streamCache.executionViews) {
             if (!key.startsWith(prefix)) continue
-            backgroundStreams.updateActivity(
+            get().streamCache.backgroundStreams.updateActivity(
               key,
               active.has(key.slice(prefix.length)) ||
-                backgroundStreams.get(key)?.ready() === false ||
+                get().streamCache.backgroundStreams.get(key)?.ready() ===
+                  false ||
                 view.execution.activeTurnId !== undefined,
             )
           }
@@ -2946,7 +2900,10 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
           ),
           ...summarySnapshots.keys(),
           ...summaryReadRevisions.keys(),
-          ...[...executionViews.keys(), ...recoveredDrafts.keys()]
+          ...[
+            ...get().streamCache.executionViews.keys(),
+            ...recoveredDrafts.keys(),
+          ]
             .filter((key) => key.startsWith(prefix))
             .map((key) => key.slice(prefix.length)),
           ...inputRecoveryMemory
@@ -2971,7 +2928,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
             key,
             (state.selectedSession?.id === sessionId
               ? state.selectedSession
-              : (executionViews.get(key)?.selectedSession ??
+              : (get().streamCache.executionViews.get(key)?.selectedSession ??
                 findCachedSession(state, sessionId))
             )?.rolloutId,
           )
@@ -3143,8 +3100,8 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         removeThreadScope(removedThreadId)
         removeThreadScope(`${get().apiBase}:${removedThreadId}`)
         const viewKey = executionViewKey(get().apiBase, sessionId)
-        backgroundStreams.drop(viewKey)
-        executionViews.delete(viewKey)
+        get().streamCache.backgroundStreams.drop(viewKey)
+        get().streamCache.executionViews.delete(viewKey)
         releaseUnsentSession(sessionId)
         unpublishedSessionIds.delete(sessionId)
         if (get().selection.sessionId === sessionId) {
@@ -3366,13 +3323,14 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
       try {
         await page.response
         const current = isCurrentEarlierPage(page)
-        if (!current && earlierHistoryPage === page)
-          earlierHistoryPage = undefined
+        if (!current && get().streamCache.earlierHistoryPage === page)
+          get().streamCache.earlierHistoryPage = undefined
         return current
       } catch {
         // A speculative read can be retried by the demand path, which owns
         // user-visible history errors.
-        if (earlierHistoryPage === page) earlierHistoryPage = undefined
+        if (get().streamCache.earlierHistoryPage === page)
+          get().streamCache.earlierHistoryPage = undefined
         return false
       }
     },
@@ -3432,9 +3390,9 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
       const { selection, before } = page
       const sessionId = selection.sessionId
       const key = `history:${sessionId}`
-      const loading = earlierHistoryLoads.get(sessionId)
+      const loading = get().streamCache.earlierHistoryLoads.get(sessionId)
       if (loading && isCurrentEarlierPage(loading)) return false
-      earlierHistoryLoads.set(sessionId, page)
+      get().streamCache.earlierHistoryLoads.set(sessionId, page)
       set((state) => ({
         inFlightActions: new Set(state.inFlightActions).add(key),
       }))
@@ -3449,14 +3407,16 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         }
         options?.beforePrepend?.()
         if (!isCurrentEarlierPage(page)) return false
-        if (earlierHistoryPage === page) earlierHistoryPage = undefined
+        if (get().streamCache.earlierHistoryPage === page)
+          get().streamCache.earlierHistoryPage = undefined
         set({
           historyBefore: response.historyBefore,
           execution: prependSessionTurns(get().execution, response.turns),
         })
         return true
       } catch (error) {
-        if (earlierHistoryPage === page) earlierHistoryPage = undefined
+        if (get().streamCache.earlierHistoryPage === page)
+          get().streamCache.earlierHistoryPage = undefined
         if (isCurrentEarlierPage(page)) {
           set({
             message: errorMessage(error, "Could not load earlier messages."),
@@ -3464,10 +3424,13 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         }
         return false
       } finally {
-        if (earlierHistoryPage === page && !isCurrentEarlierPage(page))
-          earlierHistoryPage = undefined
-        if (earlierHistoryLoads.get(sessionId) === page) {
-          earlierHistoryLoads.delete(sessionId)
+        if (
+          get().streamCache.earlierHistoryPage === page &&
+          !isCurrentEarlierPage(page)
+        )
+          get().streamCache.earlierHistoryPage = undefined
+        if (get().streamCache.earlierHistoryLoads.get(sessionId) === page) {
+          get().streamCache.earlierHistoryLoads.delete(sessionId)
           set((state) => {
             const inFlightActions = new Set(state.inFlightActions)
             inFlightActions.delete(key)
@@ -3556,7 +3519,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
       }
       parkSelectedStream()
       const key = executionViewKey(get().apiBase, sessionId)
-      const storedView = executionViews.get(key)
+      const storedView = get().streamCache.executionViews.get(key)
       const isOutdated =
         storedView !== undefined &&
         summary !== undefined &&
@@ -3577,16 +3540,18 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         )
       const cached =
         storedView !== undefined &&
-        backgroundStreams.get(key)?.ready() === true &&
+        get().streamCache.backgroundStreams.get(key)?.ready() === true &&
         storedView.execution.lastSeq > 0 &&
         !isOutdated &&
         !needsAdmissionHistory
           ? storedView
           : undefined
-      if (cached === undefined) backgroundStreams.drop(key)
+      if (cached === undefined) get().streamCache.backgroundStreams.drop(key)
       const retained =
-        cached === undefined ? undefined : backgroundStreams.take(key)
-      executionViews.delete(key)
+        cached === undefined
+          ? undefined
+          : get().streamCache.backgroundStreams.take(key)
+      get().streamCache.executionViews.delete(key)
       queueReadRevision += 1
       const selection = {
         revision: get().sessionSelectionIntentRevision + 1,
@@ -3639,8 +3604,9 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
       const execution =
         state.selection.sessionId === sessionId
           ? state.execution
-          : executionViews.get(executionViewKey(state.apiBase, sessionId))
-              ?.execution
+          : get().streamCache.executionViews.get(
+              executionViewKey(state.apiBase, sessionId),
+            )?.execution
       if (
         execution === undefined ||
         execution.pendingQuestionIds.includes(toolCallId) ||
@@ -3933,7 +3899,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
               const execution =
                 get().selection.sessionId === selection.sessionId
                   ? get().execution
-                  : executionViews.get(
+                  : get().streamCache.executionViews.get(
                       executionViewKey(selection.apiBase, selection.sessionId),
                     )?.execution
               // Evidence about the preceding Turn cannot reject a new Turn
