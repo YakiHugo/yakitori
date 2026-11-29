@@ -6,6 +6,8 @@ import type {
   State,
   Tokenizer,
 } from "micromark-util-types"
+// remark-parse declares the parser extension fields on unified’s Data.
+import type {} from "remark-parse"
 import type { Plugin } from "unified"
 
 const tokenize: Tokenizer = function (effects, ok, nok) {

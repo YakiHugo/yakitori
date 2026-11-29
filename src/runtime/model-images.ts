@@ -1,4 +1,4 @@
-import type { RolloutAssetReference } from "../core/asset-types.ts"
+import type { RolloutAssetReference } from "../protocol/asset-types.ts"
 import type {
   ModelMessage,
   ModelTarget,

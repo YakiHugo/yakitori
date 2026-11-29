@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "./events.ts"
+import type { JsonObject, JsonValue } from "../protocol/json.ts"
 
 export function jsonValuesEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true

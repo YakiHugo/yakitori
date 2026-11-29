@@ -19,9 +19,8 @@ import type {
   AttachmentBytesInput,
   RolloutAssets,
 } from "../core/rollout-assets.ts"
-import { Session, type SessionSnapshot } from "../core/session.ts"
+import { Session, type SessionSnapshot, type SessionTaskRunner } from "../core/session.ts"
 import type { TurnInputSubmission } from "../core/session-io.ts"
-import type { SessionTaskRunner } from "../core/session-task.ts"
 import type { SessionRolloutStore } from "../core/thread-store.ts"
 import {
   inputContentAttachments,

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   WorkspaceBrowserBridge,
   WorkspaceBrowserViewport,
-} from "../../src/desktop/workspace-browser-types.ts"
+} from "../../src/protocol/workspace-browser.ts"
 import { BrowserPanel } from "../../src/gui/components/browser-panel.tsx"
 
 const capturedPage = "data:image/png;base64,captured-page"

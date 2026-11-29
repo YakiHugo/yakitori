@@ -3,7 +3,7 @@ import type {
   ImageAttachment,
   ImageDetail,
 } from "./asset-types.ts"
-import type { JsonObject } from "./events.ts"
+import type { JsonObject } from "./json.ts"
 import type { AssistantTextPurpose } from "./model-output.ts"
 
 // Portable conversation records belong to Session persistence. Providers adapt

@@ -1,6 +1,6 @@
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { closeSqliteDatabase, openSqliteDatabase } from "../core/sqlite.ts"
+import { closeSqliteDatabase, openSqliteDatabase } from "../kernel/sqlite.ts"
 import { createYakitoriError, YakitoriErrorCode } from "../kernel/errors.ts"
 
 // First-class Project entity store (C8-D2, Codex convergence): the entity

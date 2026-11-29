@@ -1,12 +1,8 @@
 import { isDeepStrictEqual } from "node:util"
 import type { ResponseItemEnvelope, TurnContextItem } from "../core/rollout.ts"
-import type { Session, TurnCompletion } from "../core/session.ts"
+import type { Session, SessionTaskRunner, TurnCompletion } from "../core/session.ts"
 import type { TurnInput } from "../core/session-io.ts"
-import type {
-  ExecutionContext,
-  SessionTaskRunner,
-  TurnControl,
-} from "../core/session-task.ts"
+import type { ExecutionContext, TurnControl } from "../core/session-task.ts"
 import { settleTaskResources, TaskCleanupError } from "../core/session-task.ts"
 import {
   inputSource,
@@ -22,12 +18,12 @@ import {
   type ModelMessage,
   type ModelSelection,
   type ModelTransportPolicy,
-  type RolloutAssets,
   type SessionConfigurationSnapshot,
   type StartedExecutionItem,
   type TokenUsage,
   type TurnLatency,
 } from "../kernel/index.ts"
+import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { AgentConfiguration } from "../protocol/configuration.ts"
 import { answerTextParts, modelOutputItemId } from "../protocol/model-output.ts"
 import type { AgentControl } from "./agent-control.ts"
@@ -182,7 +178,7 @@ export type TurnLoopOptions = Readonly<{
   resolveShellName?: () => Promise<string>
   now?: () => Date
   assetUrl?: (
-    source: import("../core/asset-types.ts").RolloutAssetReference,
+    source: import("../protocol/asset-types.ts").RolloutAssetReference,
   ) => string | undefined
   rolloutAssets?: RolloutAssets
   onOperationalFailure?: TurnLoopOperationalFailureReporter

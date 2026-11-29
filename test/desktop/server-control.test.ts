@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   isServerControlRequest,
   isServerControlResponse,
-} from "../../src/desktop/server-control.ts"
+} from "../../src/protocol/server-control.ts"
 
 const pdf = {
   name: "report.pdf",

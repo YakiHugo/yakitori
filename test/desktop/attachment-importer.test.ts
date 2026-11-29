@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { registerAttachmentImporter } from "../../src/desktop/attachment-importer.ts"
-import type { ServerControlCommand } from "../../src/desktop/server-control.ts"
+import type { ServerControlCommand } from "../../src/protocol/server-control.ts"
 import type { ServerProcess } from "../../src/desktop/server-process.ts"
 import type { UserAttachment } from "../../src/kernel/events.ts"
 

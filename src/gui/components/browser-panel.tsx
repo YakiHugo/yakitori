@@ -15,8 +15,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type {
   WorkspaceBrowserSelection,
   WorkspaceBrowserState,
-} from "../../desktop/workspace-browser-types.ts"
-import { normalizeBrowserUrl } from "../../desktop/workspace-browser-url.ts"
+} from "../../protocol/workspace-browser.ts"
+import { normalizeBrowserUrl } from "../../protocol/workspace-browser-url.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useAppStore } from "../store/app-store.ts"
 

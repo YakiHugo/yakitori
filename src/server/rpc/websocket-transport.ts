@@ -2,7 +2,7 @@ import type { IncomingMessage, Server } from "node:http"
 import type { Duplex } from "node:stream"
 import { WebSocket, WebSocketServer } from "ws"
 import { websocketRpcPath } from "../../protocol/rpc-wire.ts"
-import { isAllowedCorsOrigin } from "../http.ts"
+import { isAllowedCorsOrigin } from "../cors.ts"
 import {
   consoleOperationalFailureReporter,
   type OperationalFailureReporter,

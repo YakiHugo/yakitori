@@ -29,7 +29,7 @@ vi.mock("electron", async () => {
     dialog: {},
   }
 })
-vi.mock("../../src/server/env-file.ts", () => ({
+vi.mock("../../src/kernel/env-file.ts", () => ({
   loadLocalEnvFile: vi.fn(),
   resolveYakitoriHome: () => "/tmp",
 }))

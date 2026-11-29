@@ -13,9 +13,9 @@ export type {
   ModelToolContentBlock,
 } from "../protocol/conversation.ts"
 
-import type { JsonObject, JsonValue } from "../kernel/events.ts"
+import type { JsonObject, JsonValue } from "../protocol/json.ts"
 import type { ReasoningFormat } from "../protocol/model-output.ts"
-import type { ContextExcerpt } from "./input-context.ts"
+import type { ContextExcerpt } from "../protocol/input-context.ts"
 export type ModelReasoningBlock = Readonly<{
   type: "reasoning"
   text: string

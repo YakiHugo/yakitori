@@ -17,12 +17,10 @@ import {
   ThreadManager,
   type ThreadStore,
 } from "../core/index.ts"
-import {
-  type SessionTaskRunner,
-  settleTaskResources,
-} from "../core/session-task.ts"
+import type { SessionTaskRunner } from "../core/session.ts"
+import { settleTaskResources } from "../core/session-task.ts"
 import { SqliteGoalStore } from "../core/sqlite-goal-store.ts"
-import { createRolloutAssets } from "../kernel/index.ts"
+import { createRolloutAssets } from "../core/rollout-assets.ts"
 import {
   createMateKernel,
   createSqliteMateStore,
@@ -86,7 +84,7 @@ import type {
 } from "../runtime/tools/types.ts"
 import { createAccountRuntime } from "./account-runtime.ts"
 import { readAccountUsage } from "./account-usage.ts"
-import { requireAssetBaseUrl, rolloutAssetUrl } from "./asset-url.ts"
+import { requireAssetBaseUrl, rolloutAssetUrl } from "../protocol/asset-url.ts"
 import {
   type AttachmentUploads,
   createAttachmentUploads,
@@ -112,7 +110,7 @@ import {
   readAcpEngineConfiguration,
 } from "./engine-configuration.ts"
 import { EngineRegistry } from "./engine-registry.ts"
-import { resolveYakitoriHome } from "./env-file.ts"
+import { resolveYakitoriHome } from "../kernel/env-file.ts"
 import { createSessionEventHub } from "./event-hub.ts"
 import {
   createThreadServerHandlers,
@@ -1289,7 +1287,7 @@ export async function createYakitoriApplication(
             ? {}
             : {
                 assetUrl: (
-                  source: import("../core/asset-types.ts").RolloutAssetReference,
+                  source: import("../protocol/asset-types.ts").RolloutAssetReference,
                 ) => rolloutAssetUrl(source, assetBaseUrl),
               }),
           approvalPolicy,

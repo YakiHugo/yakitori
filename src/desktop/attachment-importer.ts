@@ -7,9 +7,9 @@ import {
   isImageAttachment,
   isPdfAttachment,
   type UserAttachment,
-} from "../kernel/events.ts"
-import { isStorageKey } from "../kernel/ids.ts"
-import { rolloutAssetUrl } from "../server/asset-url.ts"
+} from "../protocol/asset-types.ts"
+import { isStorageKey } from "../protocol/storage-key.ts"
+import { rolloutAssetUrl } from "../protocol/asset-url.ts"
 import { requireTrustedSender } from "./resource-opener.ts"
 import type { ServerProcess } from "./server-process.ts"
 

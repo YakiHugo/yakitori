@@ -1,8 +1,4 @@
-import type {
-  SessionConfigurationSnapshot,
-  TurnCompletion,
-} from "../kernel/events.ts"
-import type { Session, SessionSnapshot } from "./session.ts"
+import type { TurnCompletion } from "../kernel/events.ts"
 import type { TurnInput } from "./session-io.ts"
 
 export type TurnControl = Readonly<{
@@ -17,24 +13,6 @@ export type ExecutionContext = Readonly<{
   executionId: string
   input: TurnInput
   signal: AbortSignal
-}>
-
-export type SessionTask = Readonly<{
-  run(
-    session: Session,
-    execution: ExecutionContext,
-  ): Promise<TurnCompletion | undefined>
-  // Escalation after cooperative cancellation; run still owns its finally.
-  abort?(): Promise<void>
-}>
-
-export type SessionTaskRunner = Readonly<{
-  createTask(snapshot: SessionSnapshot, input: TurnInput): SessionTask
-  prepareSteering?(
-    snapshot: SessionSnapshot,
-    input: TurnInput,
-  ): SessionConfigurationSnapshot | undefined
-  dispose?(): void | Promise<void>
 }>
 
 export class TaskCleanupError extends Error {

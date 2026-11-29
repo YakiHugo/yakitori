@@ -1,4 +1,4 @@
-import { type AssetSource, assetHttpUrl } from "../core/asset-types.ts"
+import { type AssetSource, assetHttpUrl } from "../protocol/asset-types.ts"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import { InvalidImageDataError } from "../kernel/image-metadata.ts"
 import type {

@@ -1,7 +1,7 @@
 import { BrowserControlError } from "../../protocol/desktop-browser.ts"
 import { isJsonObject } from "../../protocol/json.ts"
 import { INTERNAL_ERROR, INVALID_PARAMS } from "./messages.ts"
-import { type RpcMethodDefinition, RpcMethodError } from "./methods.ts"
+import { type RpcMethodDefinition, RpcMethodError } from "./method-types.ts"
 
 export const browserTakeoverMethod: RpcMethodDefinition = {
   method: "browser/takeover",

@@ -2,8 +2,8 @@ import {
   isImageAttachment,
   isPdfAttachment,
   type UserAttachment,
-} from "../kernel/events.ts"
-import { isStorageKey } from "../kernel/ids.ts"
+} from "./asset-types.ts"
+import { isStorageKey } from "./storage-key.ts"
 
 type AttachmentImportTarget = Readonly<{
   sessionId?: string

@@ -6,7 +6,7 @@ import type {
 
 export type { ModelFailureKind } from "../protocol/model-failure.ts"
 
-import type { AssetSource, RolloutAssetReference } from "../core/asset-types.ts"
+import type { AssetSource, RolloutAssetReference } from "../protocol/asset-types.ts"
 import type {
   JsonObject,
   ModelAssistantMessage,

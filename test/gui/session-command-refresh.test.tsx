@@ -6,7 +6,7 @@ import {
   createInitialAppState,
   useAppStore,
 } from "../../src/gui/store/app-store.ts"
-import type { McpStatusChangedNotification } from "../../src/server/rpc/methods.ts"
+import type { McpStatusChangedNotification } from "../../src/protocol/rpc-methods.ts"
 
 const { request, changes } = vi.hoisted(() => ({
   request: vi.fn<(method: string, params: object) => Promise<unknown>>(),

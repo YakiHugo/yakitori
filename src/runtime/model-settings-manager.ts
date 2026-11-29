@@ -9,11 +9,8 @@ import {
 } from "./effective-model.ts"
 import { type CatalogModel, resolveFallbackModel } from "./model-catalog.ts"
 import { NonChatModelError } from "./model-kind.ts"
-import {
-  captureModelsManager,
-  type ModelSelectionInput,
-  type ModelsManager,
-} from "./models-manager.ts"
+import { captureModelsManager, type ModelsManager } from "./models-manager.ts"
+import type { ModelSelection } from "../protocol/event-primitives.ts"
 
 // Settings project the same effective record for listing and execution. They
 // never mutate provider discovery data or the provider's persisted catalog.
@@ -26,7 +23,7 @@ export function createModelSettingsManager(
       ([key]) => key.toLowerCase() === id.toLowerCase(),
     )?.[1]
   const effective = (
-    selection: ModelSelectionInput,
+    selection: ModelSelection,
     listed?: CatalogModel,
     models = source,
   ): EffectiveModel => {

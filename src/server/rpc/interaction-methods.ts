@@ -10,7 +10,7 @@ import {
   adaptHandlerResult,
   type RpcMethodDefinition,
   RpcMethodError,
-} from "./methods.ts"
+} from "./method-types.ts"
 
 export const interactionMethods: readonly RpcMethodDefinition[] = [
   "session/question/answer",

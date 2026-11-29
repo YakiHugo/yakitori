@@ -14,7 +14,7 @@ import {
   readComputerUseStatus,
 } from "../computer-use.ts"
 import { INTERNAL_ERROR, INVALID_PARAMS } from "./messages.ts"
-import { type RpcMethodDefinition, RpcMethodError } from "./methods.ts"
+import { type RpcMethodDefinition, RpcMethodError } from "./method-types.ts"
 
 const connectionMethods: readonly RpcMethodDefinition[] = (
   [

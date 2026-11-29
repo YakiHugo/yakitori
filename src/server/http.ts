@@ -1,3 +1,4 @@
+import { isAllowedCorsOrigin } from "./cors.ts"
 import { readFile, realpath } from "node:fs/promises"
 import {
   createServer,
@@ -6,7 +7,7 @@ import {
 } from "node:http"
 import { extname, join, resolve, sep } from "node:path"
 import { pipeline } from "node:stream/promises"
-import type { RolloutAssets } from "../kernel/index.ts"
+import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { ModelRoutePreviewer } from "../protocol/model-routing.ts"
 import type { AttachmentUploads } from "./attachment-uploads.ts"
 import type { ChatGPTConnections } from "./chatgpt-connections.ts"
@@ -553,20 +554,6 @@ function applyCorsHeaders(
 function requestOrigin(request: IncomingMessage): string | undefined {
   if (typeof request.headers.origin === "string") return request.headers.origin
   return undefined
-}
-
-export function isAllowedCorsOrigin(origin: string): boolean {
-  try {
-    const url = new URL(origin)
-    return (
-      url.protocol === "http:" &&
-      (url.hostname === "127.0.0.1" ||
-        url.hostname === "localhost" ||
-        url.hostname === "[::1]")
-    )
-  } catch {
-    return false
-  }
 }
 
 type Route =

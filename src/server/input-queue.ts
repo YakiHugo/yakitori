@@ -3,7 +3,7 @@ import type { QueuedInput } from "../protocol/input-queue.ts"
 export type { QueuedInput } from "../protocol/input-queue.ts"
 
 import type { DatabaseSync } from "node:sqlite"
-import { closeSqliteDatabase, openSqliteDatabase } from "../core/sqlite.ts"
+import { closeSqliteDatabase, openSqliteDatabase } from "../kernel/sqlite.ts"
 import type { TurnInput } from "../core/session-io.ts"
 import { readStoredInputContent } from "../core/user-input.ts"
 import { createInputId } from "../kernel/ids.ts"

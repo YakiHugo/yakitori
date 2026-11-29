@@ -5,7 +5,7 @@ export type {
 
 import type { ChatGPTConnections } from "../chatgpt-connections.ts"
 import { ConfigurationError } from "../config-errors.ts"
-import type { RpcMethodDefinition } from "./methods.ts"
+import type { RpcMethodDefinition } from "./method-types.ts"
 
 export const chatGPTMethods: readonly RpcMethodDefinition[] = [
   {

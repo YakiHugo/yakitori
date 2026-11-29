@@ -7,7 +7,7 @@ import {
   closeSqliteDatabase,
   openReadOnlySqliteDatabase,
   openSqliteDatabase,
-} from "../../src/core/sqlite.ts"
+} from "../../src/kernel/sqlite.ts"
 
 it.each([
   ["durable", 2, 0],

@@ -12,7 +12,7 @@ import {
 } from "../../kernel/events.ts"
 import { SideChatError, type SideChatService } from "../side-chat.ts"
 import { INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND } from "./messages.ts"
-import { type RpcMethodDefinition, RpcMethodError } from "./methods.ts"
+import { type RpcMethodDefinition, RpcMethodError } from "./method-types.ts"
 
 function string(params: Record<string, unknown>, key: string): string {
   const value = params[key]

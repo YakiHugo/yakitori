@@ -1,7 +1,7 @@
 import type {
   ServerControlRequest,
   ServerControlResponse,
-} from "../desktop/server-control.ts"
+} from "../protocol/server-control.ts"
 import {
   createYakitoriApplication,
   type YakitoriApplication,

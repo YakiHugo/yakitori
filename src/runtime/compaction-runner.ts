@@ -13,10 +13,10 @@ import {
   createCompactionId,
   isModelMessage,
   type KernelError,
-  type RolloutAssets,
   type SessionConfigurationSnapshot,
   type StartedExecutionItem,
 } from "../kernel/index.ts"
+import type { RolloutAssets } from "../core/rollout-assets.ts"
 import { readAssetSource } from "./asset-media.ts"
 import {
   buildCompactionRequest,

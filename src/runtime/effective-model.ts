@@ -9,7 +9,7 @@ import {
   requireInstructionProfileId,
 } from "./model-catalog.ts"
 import { mergeModelEfforts } from "./model-effort.ts"
-import type { ModelSelectionInput } from "./models-manager.ts"
+import type { ModelSelection } from "../protocol/event-primitives.ts"
 
 // One published record supplies both execution facts and the model directory.
 // Projections below must not merge a second, independently resolved model.
@@ -164,7 +164,7 @@ export function effectiveModelCapacity(
 
 export function validateEffectiveModel(
   model: EffectiveModel,
-  selection: ModelSelectionInput,
+  selection: ModelSelection,
 ): void {
   if (
     selection.effort !== undefined &&

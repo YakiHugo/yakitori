@@ -1,5 +1,5 @@
 import type { AgentConfiguration } from "../protocol/configuration.ts"
-import type { SessionTaskRunner } from "../core/session-task.ts"
+import type { SessionTaskRunner } from "../core/session.ts"
 import type { JsonValue } from "../kernel/index.ts"
 import {
   createGoalSection,

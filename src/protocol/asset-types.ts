@@ -1,3 +1,5 @@
+import { isStorageKey } from "./storage-key.ts"
+
 export type RolloutAssetReference = Readonly<{
   rolloutId: string
   path: string
@@ -26,10 +28,6 @@ export type PdfAttachment = Readonly<{
 
 export type UserAttachment = ImageAttachment | PdfAttachment
 
-export function isAssetRolloutId(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value)
-}
-
 export function isAssetSource(value: unknown): value is AssetSource {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return false
@@ -39,7 +37,7 @@ export function isAssetSource(value: unknown): value is AssetSource {
     : Object.keys(source).every(
         (key) => key === "rolloutId" || key === "path",
       ) &&
-        isAssetRolloutId(source.rolloutId) &&
+        isStorageKey(source.rolloutId) &&
         typeof source.path === "string"
 }
 
