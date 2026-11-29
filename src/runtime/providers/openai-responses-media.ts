@@ -63,7 +63,7 @@ function placeholderBudget(
               block.type === "image"
                 ? {
                     type: "image",
-                    mediaType: "image/png",
+                    mediaType: "image/png" as const,
                     data: "",
                     detail: block.detail ?? "high",
                   }

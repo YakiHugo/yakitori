@@ -73,6 +73,12 @@ function boundaryViolation(
       allowed.map((dir) => `src/${dir}/`).join(", ") || "its own modules only"
     return `src/${owner}/ may depend on ${choices}. Put cross-process contracts in src/protocol/, portable projections in src/shared/, and backend primitives in src/kernel/.`
   }
+  if (
+    dirname(file) === resolve(root, "runtime") &&
+    file !== resolve(root, "runtime/index.ts") &&
+    target?.startsWith(resolve(root, "runtime/providers") + sep)
+  )
+    return "Route concrete providers through the model services. The runtime entry point may re-export their public API."
   if (owner !== "desktop" && /^electron(?:\/|$)/.test(name))
     return "Electron APIs belong in src/desktop/. Expose a protocol contract to other hosts."
   if (

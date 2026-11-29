@@ -15,7 +15,10 @@ import {
   createAgentControl,
 } from "../../src/runtime/agent-control.ts"
 import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
-import { HookEvent, type HookRunner } from "../../src/runtime/extensions/hooks.ts"
+import {
+  HookEvent,
+  type HookRunner,
+} from "../../src/runtime/extensions/hooks.ts"
 import { createSessionExecutionPolicy } from "../../src/runtime/limits.ts"
 import type {
   ModelDocumentBlock,
@@ -49,7 +52,7 @@ import {
   type RuntimeTool,
   type ToolRegistry,
 } from "../../src/runtime/tools/registry.ts"
-import type { TurnLoopOperationalFailure } from "../../src/runtime/turn-loop.ts"
+import type { TurnLoopOperationalFailure } from "../../src/runtime/turn-loop-options.ts"
 import {
   createTurnProcessor,
   type TurnProcessorOptions,

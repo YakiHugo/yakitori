@@ -231,7 +231,7 @@ async function* streamGemini(
                 ...message,
                 content: message.content.map((block) =>
                   block.type === "image"
-                    ? { type: "image", mediaType: "image/png", data: "" }
+                    ? { type: "image", mediaType: "image/png" as const, data: "" }
                     : block,
                 ),
               }

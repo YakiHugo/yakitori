@@ -16,11 +16,11 @@ import type {
   SkillsSource,
 } from "./extensions/skills.ts"
 import { createToolRegistry } from "./tools/registry.ts"
+import { createTurnLoop } from "./turn-loop.ts"
 import {
-  createTurnLoop,
   type PreparedStepContext,
   type TurnLoopOptions,
-} from "./turn-loop.ts"
+} from "./turn-loop-options.ts"
 
 export type TurnProcessorOptions = Omit<
   TurnLoopOptions,

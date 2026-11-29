@@ -9,7 +9,7 @@ import {
   type SkillMcpServer,
   type SkillsSource,
 } from "./skills.ts"
-import type { PreparedStepContext } from "../turn-loop.ts"
+import type { PreparedStepContext } from "../turn-loop-options.ts"
 
 export function createSkillsExtension(
   options: Readonly<{
