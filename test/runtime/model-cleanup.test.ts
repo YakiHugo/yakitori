@@ -9,12 +9,12 @@ import { SessionStatus } from "../../src/core/session-io.ts"
 import { TaskCleanupError } from "../../src/core/session-task.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
 import {
   createModelRequestStream,
   ModelStreamCleanupError,
-} from "../../src/runtime/model-request.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/models/model-request.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 

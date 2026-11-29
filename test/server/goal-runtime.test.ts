@@ -8,7 +8,7 @@ import type {
   ModelRequest,
   ModelResponse,
   StreamFn,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import type { UserShellEnv } from "../../src/runtime/user-shell-env.ts"
 import {
   createYakitoriApplication,

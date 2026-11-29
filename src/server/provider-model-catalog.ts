@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import type { ConfiguredModel } from "../runtime/provider-presets.ts"
+import type { ConfiguredModel } from "../runtime/models/provider-presets.ts"
 import { ConfigurationError } from "./config-errors.ts"
 import {
   type ApiConfiguredProvider,

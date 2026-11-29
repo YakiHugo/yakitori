@@ -9,7 +9,7 @@ import type {
   ModelRequest,
   ModelResponse,
   StreamFn,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import {
   createYakitoriApplication,

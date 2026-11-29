@@ -3,24 +3,24 @@ import {
   readCodexLogin,
   resolveCodexAccessToken,
   resolveCodexAccountIdentity,
-} from "../runtime/codex-credentials.ts"
+} from "../runtime/providers/codex-credentials.ts"
 import {
   codexAccountScope,
   createCodexProvider,
-} from "../runtime/codex-provider.ts"
-import { resolveGrokModelCredentials } from "../runtime/grok-credentials.ts"
-import { createGrokProvider } from "../runtime/grok-provider.ts"
+} from "../runtime/providers/codex-provider.ts"
+import { resolveGrokModelCredentials } from "../runtime/providers/grok-credentials.ts"
+import { createGrokProvider } from "../runtime/providers/grok-provider.ts"
 import {
   CODEX_CATALOG_CLIENT_VERSION,
   discoverCodexModels,
-} from "../runtime/model-discovery.ts"
+} from "../runtime/models/model-discovery.ts"
 import {
   createModelProvider,
   type ModelProvider,
-} from "../runtime/model-provider.ts"
-import { createFileModelsCacheStore } from "../runtime/models-cache-store.ts"
-import { createDiscoveringModelsManager } from "../runtime/models-manager.ts"
-import { resolveProviderBackend } from "../runtime/provider-backend.ts"
+} from "../runtime/models/model-provider.ts"
+import { createFileModelsCacheStore } from "../runtime/models/models-cache-store.ts"
+import { createDiscoveringModelsManager } from "../runtime/models/models-manager.ts"
+import { resolveProviderBackend } from "../runtime/models/provider-backend.ts"
 import { ConfigurationError } from "./config-errors.ts"
 
 // External credentials are a bound source, never a fallback to an environment

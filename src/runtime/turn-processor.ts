@@ -4,17 +4,17 @@ import type { JsonValue } from "../kernel/index.ts"
 import {
   createGoalSection,
   createProjectInstructionsSection,
-} from "./native-context-sections.ts"
+} from "./models/native-context-sections.ts"
 import {
   createProjectInstructionsLoader,
   type loadProjectInstructions,
 } from "./project-instructions.ts"
-import { createSkillsExtension } from "./skills-extension.ts"
+import { createSkillsExtension } from "./extensions/skills-extension.ts"
 import type {
   SkillConfiguration,
   SkillMcpServer,
   SkillsSource,
-} from "./skills.ts"
+} from "./extensions/skills.ts"
 import { createToolRegistry } from "./tools/registry.ts"
 import {
   createTurnLoop,

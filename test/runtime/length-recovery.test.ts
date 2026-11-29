@@ -8,9 +8,9 @@ import {
   ModelStopReason,
   type ModelStreamEvent,
   type StreamFn,
-} from "../../src/runtime/model.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/models/model.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import {
   createToolRegistry,
   plainToolName,

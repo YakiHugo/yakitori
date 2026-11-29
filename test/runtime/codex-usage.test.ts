@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import {
   parseCodexUsage,
   readCodexUsage,
-} from "../../src/runtime/codex-usage.ts"
+} from "../../src/runtime/providers/codex-usage.ts"
 
 describe("Codex subscription usage", () => {
   it("maps primary, secondary, and additional quota windows", () => {

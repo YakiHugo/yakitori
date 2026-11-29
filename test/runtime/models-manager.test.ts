@@ -2,13 +2,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createFileModelsCacheStore } from "../../src/runtime/models-cache-store.ts"
+import { createFileModelsCacheStore } from "../../src/runtime/models/models-cache-store.ts"
 import {
   captureModelsManager,
   createDiscoveringModelsManager,
   type DiscoveredModel,
   type PersistedModelsCache,
-} from "../../src/runtime/models-manager.ts"
+} from "../../src/runtime/models/models-manager.ts"
 
 describe("discovering models manager", () => {
   it.each([

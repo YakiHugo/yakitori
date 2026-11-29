@@ -4,7 +4,7 @@ import {
   type StreamFn,
   type UserShellEnv,
 } from "../runtime/index.ts"
-import { type SkillsSource } from "../runtime/skills.ts"
+import { type SkillsSource } from "../runtime/extensions/skills.ts"
 import { type AcpEngineConfiguration } from "./engine-configuration.ts"
 import { type ModelDirectory } from "./model-directory.ts"
 import { type OperationalFailureReporter } from "./operational-errors.ts"

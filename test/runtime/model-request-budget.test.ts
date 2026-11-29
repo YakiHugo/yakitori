@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
-import type { ModelRequest } from "../../src/runtime/model.ts"
+import type { ModelRequest } from "../../src/runtime/models/model.ts"
 import {
   estimateHistoryTokens,
   estimateModelRequestBudget,
-} from "../../src/runtime/model-request-budget.ts"
+} from "../../src/runtime/models/model-request-budget.ts"
 
 describe("complete model request budgeting", () => {
   it("includes hosted tools and structured output controls in the prepared budget", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
-import { ModelStopReason } from "../../src/runtime/model.ts"
+import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { createThreadServerHandlers } from "../../src/server/handlers.ts"

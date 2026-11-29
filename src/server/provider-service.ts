@@ -5,8 +5,8 @@ import type {
   ProviderModelSettings,
   ProviderWriteInput,
 } from "../protocol/providers.ts"
-import { createModelSettingsManager } from "../runtime/model-settings-manager.ts"
-import type { ProviderRegistry } from "../runtime/provider-registry.ts"
+import { createModelSettingsManager } from "../runtime/models/model-settings-manager.ts"
+import type { ProviderRegistry } from "../runtime/models/provider-registry.ts"
 import {
   requireModelSettingsProvider,
   requireProviderModelSettings,
@@ -19,14 +19,14 @@ export type {
 
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
-import { ModelNotConfiguredError } from "../runtime/configured-models-manager.ts"
+import { ModelNotConfiguredError } from "../runtime/models/configured-models-manager.ts"
 import {
   createProviderContinuationScope,
   type ModelProvider,
   providerPresets,
 } from "../runtime/index.ts"
-import { NonChatModelError } from "../runtime/model-kind.ts"
-import type { ConfiguredModel } from "../runtime/provider-presets.ts"
+import { NonChatModelError } from "../runtime/models/model-kind.ts"
+import type { ConfiguredModel } from "../runtime/models/provider-presets.ts"
 import { ConfigurationError } from "./config-errors.ts"
 import { createConfiguredProvider } from "./configured-provider.ts"
 import {
@@ -69,7 +69,7 @@ export type ProviderService = {
   discover(
     input: ProviderWriteInput,
   ): Promise<
-    readonly import("../runtime/provider-presets.ts").ConfiguredModel[]
+    readonly import("../runtime/models/provider-presets.ts").ConfiguredModel[]
   >
   reload(): Promise<Readonly<Record<string, ModelProvider>>>
   refreshModels(id: string): Promise<ProviderConfigurationResponse>

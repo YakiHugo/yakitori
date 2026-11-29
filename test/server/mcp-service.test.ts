@@ -6,8 +6,8 @@ import { expect, it } from "vitest"
 import {
   createMcpConnectionManager,
   type McpServerConfig,
-} from "../../src/runtime/mcp-connection-manager.ts"
-import { createMcpOAuth } from "../../src/runtime/mcp-oauth.ts"
+} from "../../src/runtime/extensions/mcp-connection-manager.ts"
+import { createMcpOAuth } from "../../src/runtime/extensions/mcp-oauth.ts"
 import { createMcpService } from "../../src/server/mcp-service.ts"
 import type {
   McpRpcParams,

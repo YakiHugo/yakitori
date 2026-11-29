@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { parseRetryAfterMs } from "../../src/runtime/retry-after.ts"
+import { parseRetryAfterMs } from "../../src/runtime/models/retry-after.ts"
 
 describe("parseRetryAfterMs", () => {
   it("prefers provider millisecond precision", () => {

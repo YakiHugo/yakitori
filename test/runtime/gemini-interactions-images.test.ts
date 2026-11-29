@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
-import type { ModelMessage, ModelRequest } from "../../src/runtime/model.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+import type { ModelMessage, ModelRequest } from "../../src/runtime/models/model.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { jpegImageBase64, pngImageBase64 } from "../fixtures/images.ts"
 

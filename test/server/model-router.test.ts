@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import type { ConfiguredModel } from "../../src/protocol/providers.ts"
-import { createConfiguredModelsManager } from "../../src/runtime/configured-models-manager.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import {
   type AccountModelSource,
   createModelRouter,

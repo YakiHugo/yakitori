@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
 
 const request: ModelRequest = {
   target: {

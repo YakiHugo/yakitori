@@ -1,5 +1,5 @@
 import type { JsonValue } from "../../kernel/index.ts"
-import type { ModelToolDefinition } from "../model.ts"
+import type { ModelToolDefinition } from "../models/model.ts"
 import type { ToolSearchMetadata } from "./types.ts"
 
 type SearchDocument = Readonly<{

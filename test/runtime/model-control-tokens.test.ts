@@ -2,8 +2,8 @@ import { expect, it } from "vitest"
 import {
   ModelStopReason,
   type ModelStreamEvent,
-} from "../../src/runtime/model.ts"
-import { cleanModelTextStream } from "../../src/runtime/model-control-tokens.ts"
+} from "../../src/runtime/models/model.ts"
+import { cleanModelTextStream } from "../../src/runtime/models/model-control-tokens.ts"
 
 it("emits the same visible text for every split of supported control tokens", async () => {
   const raw =

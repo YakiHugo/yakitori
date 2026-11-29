@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
-import { ModelStopReason, type StreamFn } from "../../src/runtime/model.ts"
+import { ModelStopReason, type StreamFn } from "../../src/runtime/models/model.ts"
 import { createYakitoriApplication } from "../../src/server/application.ts"
 import {
   createElicitationBroker,

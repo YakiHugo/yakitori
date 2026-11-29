@@ -2,15 +2,15 @@ import { createServer } from "node:http"
 import Anthropic from "@anthropic-ai/sdk"
 import { expect, it } from "vitest"
 import { isJsonObject, type JsonObject } from "../../src/kernel/index.ts"
-import { anthropicMessagesProfile } from "../../src/runtime/anthropic-messages-profiles.ts"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import { createGeminiProvider } from "../../src/runtime/gemini-provider.ts"
+import { anthropicMessagesProfile } from "../../src/runtime/providers/anthropic-messages-profiles.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import { createGeminiProvider } from "../../src/runtime/providers/gemini-provider.ts"
 import type {
   ModelNativeItem,
   ModelRequest,
   StreamFn,
-} from "../../src/runtime/model.ts"
-import { createOpenAIProvider } from "../../src/runtime/openai-provider.ts"
+} from "../../src/runtime/models/model.ts"
+import { createOpenAIProvider } from "../../src/runtime/providers/openai-provider.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 
 const apis: ModelNativeItem["wireApi"][] = [

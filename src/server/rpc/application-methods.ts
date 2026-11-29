@@ -30,7 +30,7 @@ import {
   projectChangedMethod,
   sidebarChangedMethod,
 } from "../../protocol/rpc-wire.ts"
-import { createSkillsLoader, type SkillMetadata } from "../../runtime/skills.ts"
+import { createSkillsLoader, type SkillMetadata } from "../../runtime/extensions/skills.ts"
 import type { ApplicationResult } from "../application-result.ts"
 import type { ServerHandlers } from "../session-handler-contract.ts"
 import type { QueuedInput } from "../input-queue.ts"

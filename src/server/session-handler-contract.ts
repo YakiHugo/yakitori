@@ -13,12 +13,12 @@ import type {
 } from "../protocol/rpc-methods.ts"
 import type { SessionTurnsResponse } from "../protocol/session-turns.ts"
 import type { AgentSummary } from "../runtime/agent-control.ts"
-import type { GoalRuntime } from "../runtime/goal-runtime.ts"
+import type { GoalRuntime } from "../runtime/extensions/goal-runtime.ts"
 import type {
   RuntimePermissionReason,
   RuntimePermissionRequest,
 } from "../runtime/permission-gate.ts"
-import type { SkillMetadata } from "../runtime/skills.ts"
+import type { SkillMetadata } from "../runtime/extensions/skills.ts"
 import type { ApplicationResult } from "./application-result.ts"
 import type { InputQueue, QueuedInput } from "./input-queue.ts"
 import type { OperationalFailureReporter } from "./operational-errors.ts"

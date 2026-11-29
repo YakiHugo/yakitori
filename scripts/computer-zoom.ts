@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import type { McpClient } from "../src/runtime/mcp-client.ts"
+import type { McpClient } from "../src/runtime/extensions/mcp-client.ts"
 
 type Control = ReturnType<McpClient["bindTool"]>
 

@@ -1,12 +1,12 @@
 import sharp from "sharp"
 import { afterEach, expect, it, vi } from "vitest"
-import { createAnthropicTurnTransport } from "../../src/runtime/anthropic-provider.ts"
-import { anthropicCodeModels } from "../../src/runtime/anthropic-models.ts"
+import { createAnthropicTurnTransport } from "../../src/runtime/providers/anthropic-provider.ts"
+import { anthropicCodeModels } from "../../src/runtime/providers/anthropic-models.ts"
 import type {
   ModelImageBlock,
   ModelRequest,
   ModelStreamEvent,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 

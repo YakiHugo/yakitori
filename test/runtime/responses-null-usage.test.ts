@@ -1,8 +1,8 @@
 import OpenAI from "openai"
 import { describe, expect, it } from "vitest"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
-import { createOpenAIProvider } from "../../src/runtime/openai-provider.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
+import { createOpenAIProvider } from "../../src/runtime/providers/openai-provider.ts"
 
 const request: ModelRequest = {
   target: {

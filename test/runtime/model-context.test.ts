@@ -3,7 +3,7 @@ import type { ResponseItemEnvelope } from "../../src/core/rollout.ts"
 import {
   retainCompactionUserMessages,
   retainRemoteCompactionMessages,
-} from "../../src/runtime/model-context.ts"
+} from "../../src/runtime/models/model-context.ts"
 
 describe("local compaction user history", () => {
   it("retains PDFs atomically in the remote budget while local retention remains text-only", () => {

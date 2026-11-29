@@ -4,11 +4,11 @@ import {
   type ModelMessage,
   type ModelToolResultMessage,
 } from "../../src/kernel/index.ts"
-import { toAnthropicMessages } from "../../src/runtime/anthropic-provider.ts"
-import { toChatCompletionsMessages } from "../../src/runtime/chat-completions-provider.ts"
-import { toGeminiContents } from "../../src/runtime/gemini-provider.ts"
-import { adaptImagesForModel } from "../../src/runtime/model-images.ts"
-import { toOpenAIInput } from "../../src/runtime/openai-provider.ts"
+import { toAnthropicMessages } from "../../src/runtime/providers/anthropic-provider.ts"
+import { toChatCompletionsMessages } from "../../src/runtime/providers/chat-completions-provider.ts"
+import { toGeminiContents } from "../../src/runtime/providers/gemini-provider.ts"
+import { adaptImagesForModel } from "../../src/runtime/models/model-images.ts"
+import { toOpenAIInput } from "../../src/runtime/providers/openai-provider.ts"
 import { finalizeToolContent } from "../../src/runtime/tools/result-output.ts"
 import { messageContent } from "../fixtures/model-history.ts"
 

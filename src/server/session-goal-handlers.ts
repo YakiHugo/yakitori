@@ -1,6 +1,6 @@
 import { isGoalStatus } from "../core/goal.ts"
 import { PersistContext } from "../core/thread-store.ts"
-import type { SetGoalInput } from "../runtime/goal-runtime.ts"
+import type { SetGoalInput } from "../runtime/extensions/goal-runtime.ts"
 import { invalidInput } from "./thread-handler-errors.ts"
 import type {
   ThreadServerHandlerOptions,

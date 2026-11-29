@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 import type { JsonValue, ToolExecutionDescriptor } from "../../kernel/index.ts"
 import type { AgentModelOverrides } from "../agent-model-selection.ts"
-import type { ModelToolDefinition, ToolWireProtocol } from "../model.ts"
+import type { ModelToolDefinition, ToolWireProtocol } from "../models/model.ts"
 import type { UserShellEnv } from "../user-shell-env.ts"
 import { createApplyPatchTool } from "./apply-patch.ts"
 import { createEditFileTool } from "./edit-file.ts"

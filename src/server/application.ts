@@ -30,7 +30,7 @@ import {
   sidebarChangedMethod,
   sideChatChangedMethod,
 } from "../protocol/rpc-wire.ts"
-import { GoalRuntime } from "../runtime/goal-runtime.ts"
+import { GoalRuntime } from "../runtime/extensions/goal-runtime.ts"
 import {
   type AgentRuntime,
   type ApprovalPolicy,
@@ -42,9 +42,9 @@ import {
   type ProviderRegistry,
   type RuntimeLock,
 } from "../runtime/index.ts"
-import { createMcpOAuth } from "../runtime/mcp-oauth.ts"
-import { modelRoutingRequirements } from "../runtime/model-routing-requirements.ts"
-import { createLocalSkillsSource } from "../runtime/skills.ts"
+import { createMcpOAuth } from "../runtime/extensions/mcp-oauth.ts"
+import { modelRoutingRequirements } from "../runtime/models/model-routing-requirements.ts"
+import { createLocalSkillsSource } from "../runtime/extensions/skills.ts"
 import { createThreadCollaboration } from "../runtime/thread-collaboration.ts"
 import { requireAssetBaseUrl } from "../protocol/asset-url.ts"
 import { ComputerControl } from "./computer-control.ts"

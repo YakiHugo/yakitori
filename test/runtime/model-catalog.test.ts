@@ -5,7 +5,7 @@ import {
   resolveModel,
   resolveModelWireEffort,
   validateModelSelection,
-} from "../../src/runtime/model-catalog.ts"
+} from "../../src/runtime/models/model-catalog.ts"
 
 describe("model catalog context windows", () => {
   it("exposes Astra through both transports with their own verified limits", () => {

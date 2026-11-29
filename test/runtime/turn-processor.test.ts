@@ -14,8 +14,8 @@ import {
   type AgentControl,
   createAgentControl,
 } from "../../src/runtime/agent-control.ts"
-import { createConfiguredModelsManager } from "../../src/runtime/configured-models-manager.ts"
-import { HookEvent, type HookRunner } from "../../src/runtime/hooks.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
+import { HookEvent, type HookRunner } from "../../src/runtime/extensions/hooks.ts"
 import { createSessionExecutionPolicy } from "../../src/runtime/limits.ts"
 import type {
   ModelDocumentBlock,
@@ -24,20 +24,20 @@ import type {
   ModelResponse,
   ModelStreamEvent,
   StreamFn,
-} from "../../src/runtime/model.ts"
-import { ModelStopReason } from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
+import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import {
   createModelProvider,
   type ModelClient,
-} from "../../src/runtime/model-provider.ts"
-import { toolContentText } from "../../src/runtime/model-tool-content.ts"
+} from "../../src/runtime/models/model-provider.ts"
+import { toolContentText } from "../../src/runtime/models/model-tool-content.ts"
 import {
   createModelsManagerCapture,
   createStaticModelsManager,
   type ModelsManager,
-} from "../../src/runtime/models-manager.ts"
+} from "../../src/runtime/models/models-manager.ts"
 import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import type { RolloutBudgetConfig } from "../../src/runtime/rollout-budget.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { createThreadCollaboration } from "../../src/runtime/thread-collaboration.ts"

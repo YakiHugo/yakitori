@@ -5,7 +5,7 @@ import sharp from "sharp"
 import { afterEach, expect, it, vi } from "vitest"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import {
   createToolRegistry,
   plainToolName,

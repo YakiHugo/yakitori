@@ -10,9 +10,9 @@ import {
 } from "../../../src/kernel/events.ts"
 import { createSessionId } from "../../../src/kernel/ids.ts"
 import type { JsonValue } from "../../../src/kernel/index.ts"
-import { toAnthropicMessages } from "../../../src/runtime/anthropic-provider.ts"
-import { toolContentText } from "../../../src/runtime/model-tool-content.ts"
-import { toOpenAIInput } from "../../../src/runtime/openai-provider.ts"
+import { toAnthropicMessages } from "../../../src/runtime/providers/anthropic-provider.ts"
+import { toolContentText } from "../../../src/runtime/models/model-tool-content.ts"
+import { toOpenAIInput } from "../../../src/runtime/providers/openai-provider.ts"
 import { mcpResult } from "../../../src/runtime/tools/mcp-result.ts"
 import { createReadFileTool } from "../../../src/runtime/tools/read-file.ts"
 import {

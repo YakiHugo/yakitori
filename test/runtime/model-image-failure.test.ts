@@ -1,8 +1,8 @@
 import { pngImageBase64 } from "../fixtures/images.ts"
 import { describe, expect, it } from "vitest"
-import { createGeminiProvider } from "../../src/runtime/gemini-provider.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
+import { createGeminiProvider } from "../../src/runtime/providers/gemini-provider.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
 
 const png = Buffer.from(pngImageBase64, "base64")
 

@@ -4,7 +4,7 @@ export type { AgentSummary } from "../protocol/agents.ts"
 
 import type { AgentStatus } from "../core/session-io.ts"
 import type { TurnCompletion } from "../kernel/events.ts"
-import type { ForkedModelContext } from "./model-context.ts"
+import type { ForkedModelContext } from "./models/model-context.ts"
 import { RolloutBudget, type RolloutBudgetConfig } from "./rollout-budget.ts"
 import {
   type AgentModelOverrides,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { createStaticModelsManager } from "../../src/runtime/models-manager.ts"
+import { createStaticModelsManager } from "../../src/runtime/models/models-manager.ts"
 import {
   createTurnContext,
   SessionConfiguration,

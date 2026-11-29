@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
-import { createConfiguredModelsManager } from "../../src/runtime/configured-models-manager.ts"
-import { discoveredModelKind } from "../../src/runtime/model-kind.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
+import { discoveredModelKind } from "../../src/runtime/models/model-kind.ts"
 
 it.each([
   ["whisper-1", "other"],

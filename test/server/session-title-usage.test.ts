@@ -4,8 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, expect, it } from "vitest"
-import type { StreamFn } from "../../src/runtime/model.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
+import type { StreamFn } from "../../src/runtime/models/model.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
 import { createSessionTitleGenerator } from "../../src/server/session-title.ts"
 
 it("durably accounts title provider usage without creating a user turn", async () => {

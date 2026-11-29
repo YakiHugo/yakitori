@@ -19,7 +19,7 @@ import {
 import {
   type ProviderPreset,
   providerPresets,
-} from "../../src/runtime/provider-presets.ts"
+} from "../../src/runtime/models/provider-presets.ts"
 import type { ApiConfiguredProvider } from "../../src/server/provider-configuration.ts"
 import type { SubscriptionConnection } from "../../src/server/subscription-connections.ts"
 

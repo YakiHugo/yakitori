@@ -14,7 +14,7 @@ import {
 import { release, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
-import { McpClient } from "../src/runtime/mcp-client.ts"
+import { McpClient } from "../src/runtime/extensions/mcp-client.ts"
 import { verifyComputerCapabilities } from "./computer-capabilities.ts"
 import {
   bindComputerFixture,

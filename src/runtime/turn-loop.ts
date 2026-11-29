@@ -28,13 +28,13 @@ import type { AgentConfiguration } from "../protocol/configuration.ts"
 import { answerTextParts, modelOutputItemId } from "../protocol/model-output.ts"
 import type { AgentControl } from "./agent-control.ts"
 import type { AgentModelOverrides } from "./agent-model-selection.ts"
-import { readAssetSource } from "./asset-media.ts"
+import { readAssetSource } from "./models/asset-media.ts"
 import {
   type BackgroundCompaction,
   canCompactPrefix,
   createBackgroundCompaction,
 } from "./background-compaction.ts"
-import { isPortableChatOnlyNative } from "./chat-only-native.ts"
+import { isPortableChatOnlyNative } from "./models/chat-only-native.ts"
 import { buildCompactionRequest, isContextOverflowError } from "./compaction.ts"
 import {
   type CompactionRunInput,
@@ -42,10 +42,10 @@ import {
   compactModelHandoff,
   completeCompactionItem,
 } from "./compaction-runner.ts"
-import { ModelNotConfiguredError } from "./configured-models-manager.ts"
+import { ModelNotConfiguredError } from "./models/configured-models-manager.ts"
 import { observeEnvironment } from "./environment-context.ts"
 import { isAbortError, ModelFailureError } from "./errors.ts"
-import { HookEvent, type HookRunner } from "./hooks.ts"
+import { HookEvent, type HookRunner } from "./extensions/hooks.ts"
 import {
   createRunnerTimingPolicy,
   createSessionExecutionPolicy,
@@ -64,23 +64,23 @@ import {
   type ModelUsage,
   type ModelWireApi,
   type StreamFn,
-} from "./model.ts"
-import { createModelAttemptTracker } from "./model-attempt.ts"
-import { createCompactionReplacementHistory } from "./model-context.ts"
-import { completeToolCallHistory, envelope } from "./model-history.ts"
-import { prepareModelMedia } from "./model-media.ts"
-import type { ModelClient, ModelClientSession } from "./model-provider.ts"
-import { ModelStreamCleanupError } from "./model-request.ts"
+} from "./models/model.ts"
+import { createModelAttemptTracker } from "./models/model-attempt.ts"
+import { createCompactionReplacementHistory } from "./models/model-context.ts"
+import { completeToolCallHistory, envelope } from "./models/model-history.ts"
+import { prepareModelMedia } from "./models/model-media.ts"
+import type { ModelClient, ModelClientSession } from "./models/model-provider.ts"
+import { ModelStreamCleanupError } from "./models/model-request.ts"
 import {
   estimateHistoryTokens,
   estimateModelRequestBudget,
-} from "./model-request-budget.ts"
+} from "./models/model-request-budget.ts"
 import {
   prepareModelRequestPlan,
   validateChatOnlyRequest,
-} from "./model-request-plan.ts"
-import { modelRoutingRequirements } from "./model-routing-requirements.ts"
-import { consumeModelWarmup } from "./model-warmup.ts"
+} from "./models/model-request-plan.ts"
+import { modelRoutingRequirements } from "./models/model-routing-requirements.ts"
+import { consumeModelWarmup } from "./models/model-warmup.ts"
 import { createPermissionGate, type PermissionGate } from "./permission-gate.ts"
 import {
   type ApprovalPolicy,
@@ -163,7 +163,7 @@ export type TurnLoopOptions = Readonly<{
   baseInstructions?: string
   // Host-scoped constraints are reattached after compaction and never inherited
   // from another Session's conversation history.
-  additionalInstructions?: import("./model.ts").ModelSystemSection
+  additionalInstructions?: import("./models/model.ts").ModelSystemSection
   modelContextWindowTokens?: number
   modelAutoCompactTokenLimit?: number
   modelAutoCompactTokenLimitScope?: import("../kernel/index.ts").AutoCompactTokenLimitScope
@@ -337,7 +337,7 @@ export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
           : options.readModelTransport(),
       )
       const resolveConfiguration = (
-        models: import("./models-manager.ts").ModelsManager | undefined,
+        models: import("./models/models-manager.ts").ModelsManager | undefined,
       ) => {
         return snapshot.configuration === undefined
           ? SessionConfiguration.create(

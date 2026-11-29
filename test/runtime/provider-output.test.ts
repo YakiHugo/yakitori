@@ -1,22 +1,22 @@
 import Anthropic from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 import { describe, expect, it } from "vitest"
-import { toAnthropicMessages } from "../../src/runtime/anthropic-provider.ts"
+import { toAnthropicMessages } from "../../src/runtime/providers/anthropic-provider.ts"
 import {
   type ModelRequest,
   ModelStopReason,
   type ModelStreamEvent,
   type StreamFn,
-} from "../../src/runtime/model.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
+} from "../../src/runtime/models/model.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
 import {
   createOpenAIProvider,
   toOpenAIInput,
-} from "../../src/runtime/openai-provider.ts"
+} from "../../src/runtime/providers/openai-provider.ts"
 import {
   grokResponsesProfile,
   type OpenAIResponsesProfile,
-} from "../../src/runtime/openai-responses-profiles.ts"
+} from "../../src/runtime/providers/openai-responses-profiles.ts"
 import { persistModelMessages } from "../support/persist-model-messages.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 

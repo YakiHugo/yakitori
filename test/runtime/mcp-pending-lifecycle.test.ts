@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { createMcpConnectionManager } from "../../src/runtime/mcp-connection-manager.ts"
+import { createMcpConnectionManager } from "../../src/runtime/extensions/mcp-connection-manager.ts"
 
 for (const replacement of [false, true]) {
   it(`${replacement ? "replaces" : "removes"} a pending optional connection without leaving its process alive`, async () => {

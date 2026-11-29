@@ -2,7 +2,7 @@ import { crc32 } from "node:zlib"
 import { pngImageBase64 } from "../fixtures/images.ts"
 import { expect, it } from "vitest"
 import sharp from "sharp"
-import { prepareModelImage } from "../../src/runtime/prepare-model-image.ts"
+import { prepareModelImage } from "../../src/runtime/models/prepare-model-image.ts"
 import { inspectImageBytes } from "../../src/kernel/image-metadata.ts"
 
 it.each([

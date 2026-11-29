@@ -33,7 +33,7 @@ async function fixture(registryResponse = "stable") {
   const source = join(root, "source.app")
   const commands = join(root, "commands.jsonl")
   const target = join(applications, "Yakitori.app")
-  const catalogVersionPath = join(root, "src/runtime/codex-client-version.json")
+  const catalogVersionPath = join(root, "src/runtime/providers/codex-client-version.json")
   await mkdir(tools)
   await mkdir(join(root, "src/runtime"), { recursive: true })
   await writeFile(catalogVersionPath, '{"clientVersion":"1.0.0"}\n')
@@ -61,7 +61,7 @@ if (command === "pnpm" && args[0] === "package") {
   if (process.env.FAIL_BUILD === "1") process.exit(1);
   const app = join(process.cwd(), "release/mac-arm64/Yakitori.app");
   cpSync(process.env.PACKAGE_FIXTURE, app, {recursive: true});
-  const catalogVersion = join(process.cwd(), "src/runtime/codex-client-version.json");
+  const catalogVersion = join(process.cwd(), "src/runtime/providers/codex-client-version.json");
   if (existsSync(catalogVersion)) cpSync(catalogVersion, join(app, "Contents/codex-client-version.json"));
 }
 if (command === "gh" && args[1] === "list") console.log(JSON.stringify([{databaseId: 1, headSha: "1234567"}]));

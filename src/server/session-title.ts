@@ -7,7 +7,7 @@ import type {
   ModelTarget,
   ModelUsage,
   StreamFn,
-} from "../runtime/model.ts"
+} from "../runtime/models/model.ts"
 import type { OperationalFailureReporter } from "./operational-errors.ts"
 import {
   consoleOperationalFailureReporter,

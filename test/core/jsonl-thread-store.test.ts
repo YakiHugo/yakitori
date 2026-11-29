@@ -32,9 +32,9 @@ import {
   kernelErrorFromUnknown,
   YakitoriErrorCode,
 } from "../../src/kernel/errors.ts"
-import { createAnthropicTurnTransport } from "../../src/runtime/anthropic-provider.ts"
+import { createAnthropicTurnTransport } from "../../src/runtime/providers/anthropic-provider.ts"
 import { ModelFailureError } from "../../src/runtime/errors.ts"
-import type { ModelStreamEvent } from "../../src/runtime/model.ts"
+import type { ModelStreamEvent } from "../../src/runtime/models/model.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { requireStoredAssetSource } from "../support/asset-source.ts"
 import { MemoryThreadStore } from "./memory-thread-store.ts"

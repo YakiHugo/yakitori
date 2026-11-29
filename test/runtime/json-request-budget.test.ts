@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import {
   jsonRequestByteLength,
   JsonRequestBudgetError,
-} from "../../src/runtime/json-request-budget.ts"
+} from "../../src/runtime/models/json-request-budget.ts"
 
 describe("plain JSON request byte budget", () => {
   const shared = { text: "same object, distinct wire occurrences" }

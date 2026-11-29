@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { parseKimiUsage, readKimiUsage } from "../../src/runtime/kimi-usage.ts"
+import { parseKimiUsage, readKimiUsage } from "../../src/runtime/providers/kimi-usage.ts"
 
 describe("Kimi subscription usage", () => {
   it("maps the weekly summary and rolling quota windows", () => {

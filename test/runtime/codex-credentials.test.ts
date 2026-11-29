@@ -6,7 +6,7 @@ import {
   createCodexAuthProvider,
   readCodexLogin,
   resolveCodexAccessToken,
-} from "../../src/runtime/codex-credentials.ts"
+} from "../../src/runtime/providers/codex-credentials.ts"
 
 const chatgptAuth = {
   auth_mode: "chatgpt",

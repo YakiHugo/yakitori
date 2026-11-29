@@ -13,7 +13,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { isDeepStrictEqual, parseArgs } from "node:util"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
-import { McpClient } from "../src/runtime/mcp-client.ts"
+import { McpClient } from "../src/runtime/extensions/mcp-client.ts"
 import {
   bindComputerFixture,
   prepareComputerFixture,

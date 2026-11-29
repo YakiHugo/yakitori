@@ -1,15 +1,15 @@
 import type OpenAI from "openai"
 import { expect, it } from "vitest"
 import type { ProviderModelSettings } from "../../src/protocol/providers.ts"
-import { createConfiguredModelsManager } from "../../src/runtime/configured-models-manager.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import { createModelSettingsManager } from "../../src/runtime/model-settings-manager.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { createModelSettingsManager } from "../../src/runtime/models/model-settings-manager.ts"
 import {
   createDiscoveringModelsManager,
   type DiscoveredModel,
-} from "../../src/runtime/models-manager.ts"
-import { createOpenAIProvider } from "../../src/runtime/openai-provider.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/models/models-manager.ts"
+import { createOpenAIProvider } from "../../src/runtime/providers/openai-provider.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { withSDKResponse } from "../support/sdk-response.ts"
 
 it("keeps provider data, app visibility, and user overrides independent through refresh", async () => {

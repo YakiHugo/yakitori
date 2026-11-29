@@ -3,8 +3,8 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
-import { providerPresets } from "../../src/runtime/provider-presets.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createModelSourceTool } from "../../src/server/model-source-tools.ts"
 import {
   providerConfigValue,

@@ -7,7 +7,7 @@ import {
   createHookRunner,
   HookEvent,
   hookHandlerHash,
-} from "../../src/runtime/hooks.ts"
+} from "../../src/runtime/extensions/hooks.ts"
 
 function runnerFor(command: string, timeoutMs = 10_000, asynchronous = false) {
   const handler = {

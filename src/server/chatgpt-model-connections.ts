@@ -3,17 +3,17 @@ import {
   chatGPTPlanIdentity,
   createChatGPTPlanProvider,
   discoverChatGPTPlanModels,
-} from "../runtime/chatgpt-plan-provider.ts"
-import { createConfiguredModelsManager } from "../runtime/configured-models-manager.ts"
+} from "../runtime/providers/chatgpt-plan-provider.ts"
+import { createConfiguredModelsManager } from "../runtime/models/configured-models-manager.ts"
 import { ModelFailureError } from "../runtime/errors.ts"
 import {
   createModelProvider,
   type ModelProvider,
-} from "../runtime/model-provider.ts"
+} from "../runtime/models/model-provider.ts"
 import {
   createModelsManagerCapture,
   type ModelsManager,
-} from "../runtime/models-manager.ts"
+} from "../runtime/models/models-manager.ts"
 import { ChatGPTCredentialStoreError } from "./chatgpt-credential-store.ts"
 
 export class ChatGPTModelCatalogError extends Error {

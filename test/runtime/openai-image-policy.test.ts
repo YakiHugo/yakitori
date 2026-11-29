@@ -5,19 +5,19 @@ import type {
   ModelImageBlock,
   ModelMessage,
   ModelRequest,
-} from "../../src/runtime/model.ts"
-import { prepareModelMedia } from "../../src/runtime/model-media.ts"
+} from "../../src/runtime/models/model.ts"
+import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
 import {
   OPENAI_IMAGE_REQUEST_SAFETY_BYTES,
   prepareOpenAIImage,
   validateOpenAIImageRequest,
-} from "../../src/runtime/openai-image-policy.ts"
-import { createOpenAIProvider } from "../../src/runtime/openai-provider.ts"
+} from "../../src/runtime/providers/openai-image-policy.ts"
+import { createOpenAIProvider } from "../../src/runtime/providers/openai-provider.ts"
 import {
   codexResponsesProfile,
   type OpenAIResponsesProfile,
-} from "../../src/runtime/openai-responses-profiles.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/providers/openai-responses-profiles.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { captureStepContext } from "../../src/runtime/tools/spec-plan.ts"

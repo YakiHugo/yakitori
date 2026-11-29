@@ -18,16 +18,16 @@ import { PersistContext } from "../../src/core/thread-store.ts"
 import { createMateKernel } from "../../src/mates/mate-kernel.ts"
 import { createSqliteMateStore } from "../../src/mates/sqlite-mate-store.ts"
 import { BrowserControlError } from "../../src/protocol/desktop-browser.ts"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import codexRelease from "../../src/runtime/codex-client-version.json" with {
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import codexRelease from "../../src/runtime/providers/codex-client-version.json" with {
   type: "json",
 }
-import { createConfiguredModelsManager } from "../../src/runtime/configured-models-manager.ts"
-import { type ModelRequest, ModelStopReason } from "../../src/runtime/model.ts"
-import { listCatalogModels } from "../../src/runtime/model-catalog.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import { toolContentText } from "../../src/runtime/model-tool-content.ts"
-import type { SkillsSnapshot, SkillsSource } from "../../src/runtime/skills.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
+import { type ModelRequest, ModelStopReason } from "../../src/runtime/models/model.ts"
+import { listCatalogModels } from "../../src/runtime/models/model-catalog.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { toolContentText } from "../../src/runtime/models/model-tool-content.ts"
+import type { SkillsSnapshot, SkillsSource } from "../../src/runtime/extensions/skills.ts"
 import {
   createYakitoriApplication,
   resolveWorkspaceDirectory,

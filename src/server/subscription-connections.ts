@@ -3,7 +3,7 @@ import type { SubscriptionConnection } from "../protocol/providers.ts"
 export type { SubscriptionConnection } from "../protocol/providers.ts"
 
 import { type ChildProcess, spawn } from "node:child_process"
-import { LoginRequiredError } from "../runtime/login-required.ts"
+import { LoginRequiredError } from "../runtime/models/login-required.ts"
 import { ConfigurationError } from "./config-errors.ts"
 
 export type SubscriptionConnections = {

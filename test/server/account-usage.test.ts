@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest"
-import { providerServices } from "../../src/runtime/provider-services.ts"
+import { providerServices } from "../../src/runtime/models/provider-services.ts"
 import { readAccountUsage } from "../../src/server/account-usage.ts"
 
 it("does not send a compatible endpoint's key to a service billing API", async () => {

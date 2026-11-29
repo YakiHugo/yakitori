@@ -7,7 +7,7 @@ import {
   resolveModel,
   type StreamFn,
 } from "../runtime/index.ts"
-import { providerServices } from "../runtime/provider-services.ts"
+import { providerServices } from "../runtime/models/provider-services.ts"
 import { createAccountRuntime } from "./account-runtime.ts"
 import { readAccountUsage } from "./account-usage.ts"
 import {

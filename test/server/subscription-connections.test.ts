@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { setImmediate as nextTurn } from "node:timers/promises"
 import { afterEach, expect, it, vi } from "vitest"
 import { deferred } from "./rpc/testkit.ts"
-import { LoginRequiredError } from "../../src/runtime/login-required.ts"
+import { LoginRequiredError } from "../../src/runtime/models/login-required.ts"
 import {
   createSubscriptionConnections,
   type SubscriptionConnections,

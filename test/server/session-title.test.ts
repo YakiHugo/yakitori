@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { createThreadServerHandlers } from "../../src/server/handlers.ts"
@@ -218,7 +218,7 @@ describe("session title generator", () => {
   it("skips silently when the model call fails or the text is empty", async () => {
     const failing = vi.fn(() => {
       throw new Error("boom")
-    }) as unknown as import("../../src/runtime/model.ts").StreamFn
+    }) as unknown as import("../../src/runtime/models/model.ts").StreamFn
     const generator = createSessionTitleGenerator({
       sidebar: store.sidebar,
       stream: failing,

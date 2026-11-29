@@ -2,7 +2,7 @@ import { crc32 } from "node:zlib"
 import sharp from "sharp"
 import { describe, expect, it } from "vitest"
 import { InvalidImageDataError } from "../../src/kernel/image-metadata.ts"
-import { prepareKimiImageBytes } from "../../src/runtime/kimi-image-policy.ts"
+import { prepareKimiImageBytes } from "../../src/runtime/providers/kimi-image-policy.ts"
 
 function png(width: number, height: number) {
   return sharp({

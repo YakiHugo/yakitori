@@ -5,11 +5,11 @@ import type {
   ModelRequest,
   ModelStreamEvent,
   StreamFn,
-} from "../../src/runtime/model.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import { ModelStreamCleanupError } from "../../src/runtime/model-request.ts"
-import { createStaticModelsManager } from "../../src/runtime/models-manager.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/models/model.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { ModelStreamCleanupError } from "../../src/runtime/models/model-request.ts"
+import { createStaticModelsManager } from "../../src/runtime/models/models-manager.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 
 it.each([
   "refresh",

@@ -9,7 +9,7 @@ import {
   type AgentModelOverrides,
   AgentModelSelectionError,
 } from "../runtime/agent-model-selection.ts"
-import { GoalRuntime } from "../runtime/goal-runtime.ts"
+import { GoalRuntime } from "../runtime/extensions/goal-runtime.ts"
 import {
   type AgentRuntime,
   type ApprovalPolicy,
@@ -24,8 +24,8 @@ import {
   type ProviderRegistry,
   type UserShellEnv,
 } from "../runtime/index.ts"
-import { createMcpOAuth } from "../runtime/mcp-oauth.ts"
-import { type SkillsSource } from "../runtime/skills.ts"
+import { createMcpOAuth } from "../runtime/extensions/mcp-oauth.ts"
+import { type SkillsSource } from "../runtime/extensions/skills.ts"
 import { createThreadCollaboration } from "../runtime/thread-collaboration.ts"
 import type {
   ToolExecutionContext,
@@ -555,7 +555,7 @@ export function resolveSessionMcpServers(
   snapshot: ConfigurationSnapshot,
   workingDirectory: string,
 ): Readonly<
-  Record<string, import("../runtime/mcp-connection-manager.ts").McpServerConfig>
+  Record<string, import("../runtime/extensions/mcp-connection-manager.ts").McpServerConfig>
 > {
   return Object.fromEntries(
     Object.entries(snapshot.configuration.mcpServers ?? {}).map(

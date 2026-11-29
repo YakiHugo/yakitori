@@ -6,7 +6,7 @@ import type {
   StoredThread,
   ThreadMetadata,
 } from "../../src/core/rollout.ts"
-import { toolContentText } from "../../src/runtime/model-tool-content.ts"
+import { toolContentText } from "../../src/runtime/models/model-tool-content.ts"
 import { messageContent } from "../fixtures/model-history.ts"
 
 it("preserves agent provenance in live and restored model history without changing stored text", () => {

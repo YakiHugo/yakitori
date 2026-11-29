@@ -14,7 +14,7 @@ import {
   getSkillDependencyDiagnostics,
   loadExplicitSkillInstructions,
   renderSkillsCatalog,
-} from "../../src/runtime/skills.ts"
+} from "../../src/runtime/extensions/skills.ts"
 
 it.each([
   "PATH",

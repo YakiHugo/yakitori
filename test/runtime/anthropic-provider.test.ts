@@ -3,19 +3,19 @@ import { describe, expect, it } from "vitest"
 import {
   genericMessagesProfile,
   kimiCodeMessagesProfile,
-} from "../../src/runtime/anthropic-messages-profiles.ts"
+} from "../../src/runtime/providers/anthropic-messages-profiles.ts"
 import {
   fromAnthropicMessage,
   toAnthropicMessages,
   toAnthropicTools,
-} from "../../src/runtime/anthropic-provider.ts"
+} from "../../src/runtime/providers/anthropic-provider.ts"
 import {
   type ModelRequest,
   ModelStopReason,
   type ModelStreamEvent,
-} from "../../src/runtime/model.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
-import { toOpenAIInput } from "../../src/runtime/openai-provider.ts"
+} from "../../src/runtime/models/model.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
+import { toOpenAIInput } from "../../src/runtime/providers/openai-provider.ts"
 import { pngImageBytes } from "../fixtures/images.ts"
 import { withSDKResponse } from "../support/sdk-response.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"

@@ -11,7 +11,7 @@ import {
   type ModelRequest,
   ModelStopReason,
   type StreamFn,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import {
   createYakitoriApplication,
   type YakitoriApplication,

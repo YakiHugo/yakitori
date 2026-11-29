@@ -5,8 +5,8 @@ export type { McpServerSummary } from "../protocol/connections.ts"
 import type {
   McpConnectionManager,
   McpServerConfig,
-} from "../runtime/mcp-connection-manager.ts"
-import type { McpOAuth } from "../runtime/mcp-oauth.ts"
+} from "../runtime/extensions/mcp-connection-manager.ts"
+import type { McpOAuth } from "../runtime/extensions/mcp-oauth.ts"
 
 export class McpServiceError extends Error {}
 

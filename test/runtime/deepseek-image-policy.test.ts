@@ -1,12 +1,12 @@
 import sharp from "sharp"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import { deepseekImagePolicy } from "../../src/runtime/deepseek-image-policy.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import { deepseekImagePolicy } from "../../src/runtime/providers/deepseek-image-policy.ts"
 import type {
   ModelImageBlock,
   ModelRequest,
   ModelStreamEvent,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 
 const endpoint = "https://api.deepseek.com"

@@ -10,10 +10,10 @@ import {
   reduceExecutionView,
 } from "../../src/gui/execution-view.ts"
 import { createRequestId } from "../../src/kernel/ids.ts"
-import { ModelStopReason, type StreamFn } from "../../src/runtime/model.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import { createStaticModelsManager } from "../../src/runtime/models-manager.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+import { ModelStopReason, type StreamFn } from "../../src/runtime/models/model.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { createStaticModelsManager } from "../../src/runtime/models/models-manager.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createReadFileTool } from "../../src/runtime/tools/read-file.ts"
 import {
   createToolRegistry,

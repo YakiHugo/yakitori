@@ -7,7 +7,7 @@ import {
   createProviderRegistry,
   type ModelRequest,
 } from "../../src/runtime/index.ts"
-import { providerPresets } from "../../src/runtime/provider-presets.ts"
+import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
 import { ConfigurationError } from "../../src/server/config-errors.ts"
 import { createModelSourceTool } from "../../src/server/model-source-tools.ts"
 import {
