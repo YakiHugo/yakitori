@@ -25,14 +25,12 @@ import type {
   ApiAdmitInputResponse,
   ApiCancelInputResponse,
   ApiCancelTurnResponse,
-  ApiClearGoalResponse,
   ApiCompactSessionResponse,
   ApiCreateSessionResponse,
   ApiDeleteSessionResponse,
   ApiListAgentsResponse,
   ApiListSessionsResponse,
   ApiListSkillsResponse,
-  ApiReadGoalResponse,
   ApiReadSessionEventsResponse,
   ApiReadSessionResponse,
   ApiReadUsageResponse,
@@ -42,7 +40,6 @@ import type {
   ApiSearchSessionOccurrencesResponse,
   ApiSearchSessionsResponse,
   ApiSessionSummary,
-  ApiSetGoalResponse,
   ApiSteerInputResponse,
 } from "./protocol.ts"
 import type { SessionSidebarStore } from "./session-sidebar-store.ts"
@@ -109,9 +106,6 @@ export type ThreadServerHandlerOptions = {
 }
 
 export type ServerHandlers = {
-  readGoal(input: unknown): Promise<ApplicationResult<ApiReadGoalResponse>>
-  setGoal(input: unknown): Promise<ApplicationResult<ApiSetGoalResponse>>
-  clearGoal(input: unknown): Promise<ApplicationResult<ApiClearGoalResponse>>
   listAgents(input: unknown): Promise<ApplicationResult<ApiListAgentsResponse>>
   readSidebar(): Promise<ApplicationResult<SessionSidebar>>
   updateSidebar(input: unknown): Promise<ApplicationResult<SessionSidebar>>

@@ -1,7 +1,3 @@
-import {
-  createSessionStorage,
-  type SessionSidebarStore,
-} from "./session-sidebar-store.ts"
 import { mkdir, realpath, stat } from "node:fs/promises"
 import { basename, join } from "node:path"
 import packageJson from "../../package.json" with { type: "json" }
@@ -11,8 +7,8 @@ import {
   ThreadManager,
   type ThreadStore,
 } from "../core/index.ts"
-import { SqliteGoalStore } from "../core/sqlite-goal-store.ts"
 import type { createRolloutAssets } from "../core/rollout-assets.ts"
+import { SqliteGoalStore } from "../core/sqlite-goal-store.ts"
 import {
   createMateKernel,
   createSqliteMateStore,
@@ -20,6 +16,7 @@ import {
   type MateProjection,
   type SqliteMateStore,
 } from "../mates/index.ts"
+import { requireAssetBaseUrl } from "../protocol/asset-url.ts"
 import { computerUseServerName } from "../protocol/connections.ts"
 import {
   goalChangedMethod,
@@ -31,6 +28,8 @@ import {
   sideChatChangedMethod,
 } from "../protocol/rpc-wire.ts"
 import { GoalRuntime } from "../runtime/extensions/goal-runtime.ts"
+import { createMcpOAuth } from "../runtime/extensions/mcp-oauth.ts"
+import { createLocalSkillsSource } from "../runtime/extensions/skills.ts"
 import {
   type AgentRuntime,
   type ApprovalPolicy,
@@ -42,30 +41,45 @@ import {
   type ProviderRegistry,
   type RuntimeLock,
 } from "../runtime/index.ts"
-import { createMcpOAuth } from "../runtime/extensions/mcp-oauth.ts"
 import { modelRoutingRequirements } from "../runtime/models/model-routing-requirements.ts"
-import { createLocalSkillsSource } from "../runtime/extensions/skills.ts"
 import { createThreadCollaboration } from "../runtime/thread-collaboration.ts"
-import { requireAssetBaseUrl } from "../protocol/asset-url.ts"
-import { ComputerControl } from "./computer-control.ts"
+import type { YakitoriApplicationOptions } from "./application-options.ts"
+import { createAssetLeaseCoordinator } from "./asset-lease-coordinator.ts"
 import { BrowserControl } from "./browser-control.ts"
+import { ComputerControl } from "./computer-control.ts"
 import { ComputerPreviewService } from "./computer-preview.ts"
 import { readAcpEngineConfiguration } from "./engine-configuration.ts"
 import { EngineRegistry } from "./engine-registry.ts"
 import { createSessionEventHub } from "./event-hub.ts"
 import { createThreadServerHandlers } from "./handlers.ts"
-import type {
-  ServerHandlers,
-  SessionCreateDefaults,
-} from "./session-handler-contract.ts"
 import { createYakitoriHttpServer } from "./http.ts"
 import { createMcpService, McpServiceError } from "./mcp-service.ts"
 import {
   consoleOperationalFailureReporter,
   reportOperationalFailure,
 } from "./operational-errors.ts"
+import { createProviderRuntime } from "./provider-runtime.ts"
 import type { RequestGate } from "./request-gate.ts"
+import { createSessionEventCoordinator } from "./session-event-coordinator.ts"
+import {
+  createSessionGoalService,
+  type SessionGoalService,
+} from "./session-goal-handlers.ts"
+import type {
+  ServerHandlers,
+  SessionCreateDefaults,
+  ThreadServerHandlerOptions,
+} from "./session-handler-contract.ts"
+import {
+  createSessionStorage,
+  type SessionSidebarStore,
+} from "./session-sidebar-store.ts"
 import { createSessionTitleGenerator } from "./session-title.ts"
+import {
+  createSessionTurnFactory,
+  resolveSessionMcpServers,
+} from "./session-turn-factory.ts"
+import { resolveProjectConfigRoot } from "./session-workspace.ts"
 import { createSideChatService, type SideChatService } from "./side-chat.ts"
 import {
   createSqliteProjectStore,
@@ -76,14 +90,7 @@ import {
   createElicitationBroker,
   createSessionInteractions,
 } from "./user-interactions.ts"
-import type { YakitoriApplicationOptions } from "./application-options.ts"
-import { createProviderRuntime } from "./provider-runtime.ts"
-import { createAssetLeaseCoordinator } from "./asset-lease-coordinator.ts"
-import { resolveProjectConfigRoot } from "./session-workspace.ts"
-import {
-  createSessionTurnFactory,
-  resolveSessionMcpServers,
-} from "./session-turn-factory.ts"
+
 const defaultMateProfile = {
   instructions:
     "You are Yakitori's default Mate. Keep changes small, reversible, and well tested.",
@@ -97,6 +104,7 @@ const serverUserAgent = `${packageJson.name}/${packageJson.version}`
 
 export type YakitoriApplication = {
   readonly sideChats: SideChatService
+  readonly goals: SessionGoalService
   readonly handlers: ServerHandlers
   readonly mateKernel: MateKernel
   readonly mateDatabasePath: string
@@ -473,7 +481,7 @@ export async function createYakitoriApplication(
       })
     })
 
-    const handlers = createThreadServerHandlers({
+    const handlerOptions: ThreadServerHandlerOptions = {
       sidebar,
       manager: threadManager,
       goals: goalRuntime,
@@ -531,7 +539,10 @@ export async function createYakitoriApplication(
         return discovered.skills
       },
       reportOperationalFailure: reporter,
-    })
+    }
+    const coordinator = createSessionEventCoordinator(handlerOptions)
+    const handlers = createThreadServerHandlers(handlerOptions, coordinator)
+    const sessionGoals = createSessionGoalService(handlerOptions, coordinator)
     closeHandlersForCleanup = handlers.close
     const interactions = createSessionInteractions(
       threadStore,
@@ -602,6 +613,7 @@ export async function createYakitoriApplication(
     let closePromise: Promise<void> | undefined
     return {
       sideChats,
+      goals: sessionGoals,
       handlers,
       mateKernel,
       mateDatabasePath,
@@ -626,6 +638,7 @@ export async function createYakitoriApplication(
           interactions,
           sideChats,
           eventHub,
+          goals: sessionGoals,
           handlers,
           projectStore: ownedProjectStore,
           providers,

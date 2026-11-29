@@ -426,20 +426,20 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     () => ({ kind: "global", name: "usage-read" }),
     (handlers) => handlers.readUsage(),
   ),
-  handlerEntry<ApiReadGoalResponse>(
-    "goal/read",
-    sessionSharedReadScope,
-    (handlers, params) => handlers.readGoal(params),
-  ),
-  handlerEntry<ApiSetGoalResponse>(
-    "goal/set",
-    sessionScope,
-    (handlers, params) => handlers.setGoal(params),
-  ),
-  handlerEntry<ApiClearGoalResponse>(
-    "goal/clear",
-    sessionScope,
-    (handlers, params) => handlers.clearGoal(params),
+  ...(["read", "set", "clear"] as const).map(
+    (action): RpcMethodDefinition => ({
+      method: `goal/${action}`,
+      scope: action === "read" ? sessionSharedReadScope : sessionScope,
+      async invoke(params, context) {
+        if (!context.goals) throw unavailable(`goal/${action}`)
+        const response = await context.goals[action](params)
+        return {
+          result: adaptHandlerResult<
+            ApiReadGoalResponse | ApiSetGoalResponse | ApiClearGoalResponse
+          >(response),
+        }
+      },
+    }),
   ),
   {
     method: "sidebar/update",

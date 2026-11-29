@@ -551,23 +551,20 @@ describe("application composition", () => {
       )
       const first = application.createHttpServer()
       const second = application.createHttpServer()
-      const clients = await Promise.all(
-        [first, second].map(async (server) =>
-          createRpcTestClient(await listen(server)),
-        ),
-      )
+      const [firstClient, secondClient] = await Promise.all([
+        listen(first).then(createRpcTestClient),
+        listen(second).then(createRpcTestClient),
+      ])
       try {
         const created = await application.handlers.createSession()
         expectOk(created)
         const sessionId = created.value.session.id
-        expectOk(
-          await application.handlers.setGoal({
-            sessionId,
-            objective: "First objective",
-            status: "paused",
-          }),
-        )
-        for (const client of clients) {
+        await firstClient.request("goal/set", {
+          sessionId,
+          objective: "First objective",
+          status: "paused",
+        })
+        for (const client of [firstClient, secondClient]) {
           await vi.waitFor(() =>
             expect(
               client.frames
@@ -578,18 +575,16 @@ describe("application composition", () => {
             ]),
           )
         }
-        clients[1]?.close()
+        secondClient.close()
         await closeServer(second)
-        expectOk(
-          await application.handlers.setGoal({
-            sessionId,
-            objective: "Updated objective",
-            status: "paused",
-          }),
-        )
+        await firstClient.request("goal/set", {
+          sessionId,
+          objective: "Updated objective",
+          status: "paused",
+        })
         await vi.waitFor(() =>
           expect(
-            clients[0]?.frames
+            firstClient.frames
               .map((frame) => JSON.parse(frame))
               .filter((frame) => frame.method === "goal/changed"),
           ).toMatchObject([
@@ -598,7 +593,7 @@ describe("application composition", () => {
           ]),
         )
       } finally {
-        for (const client of clients) client.close()
+        for (const client of [firstClient, secondClient]) client.close()
         await Promise.all(
           [first, second].filter((server) => server.listening).map(closeServer),
         )

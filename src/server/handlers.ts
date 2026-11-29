@@ -1,5 +1,3 @@
-import { assetSourceKey } from "../protocol/asset-types.ts"
-import { parseSidebarChange } from "./session-sidebar.ts"
 import {
   inputContentAttachments,
   replaceInputAttachments,
@@ -11,68 +9,69 @@ import {
   isKernelEvent,
   isRequestId,
 } from "../kernel/index.ts"
+import { assetSourceKey } from "../protocol/asset-types.ts"
+import {
+  liveProjectIds,
+  mapStoredThread,
+  mapThreadSummary,
+  requestAttachmentOwners,
+  requireRolloutAssets,
+  requireStoredThread,
+  turnIdForInput,
+} from "./session-dto.ts"
+import { createSessionEventCoordinator } from "./session-event-coordinator.ts"
 import {
   mapRolloutEvent,
   modelUserInputContent,
 } from "./session-event-projection.ts"
-import { invalidInput } from "./thread-handler-errors.ts"
-import { readWorkspaceGitInfo } from "./workspace.ts"
 import type {
   ThreadServerHandlerOptions,
   ThreadServerHandlers,
 } from "./session-handler-contract.ts"
+import { DEFAULT_MAX_INPUT_BYTES } from "./session-input-limits.ts"
+import { createQueueHandlers } from "./session-queue-handlers.ts"
 import {
-  mapThreadSummary,
-  mapStoredThread,
-  liveProjectIds,
-  requireStoredThread,
-  requestAttachmentOwners,
-  turnIdForInput,
-  requireRolloutAssets,
-} from "./session-dto.ts"
-import {
-  requireCreateSessionRequest,
   applySessionCreateDefaults,
-  requireListSessionsRequest,
-  requireSearchSessionsRequest,
-  requireSearchSessionOccurrencesRequest,
-  requireReadSessionRequest,
-  requireDeleteSessionRequest,
-  requireRevertSessionRequest,
-  requireAdmitInputRequest,
-  requireSteerInputRequest,
-  optionalModelSelectionField,
-  requireAvailableProvider,
-  requireCompactSessionRequest,
-  requireCancelInputRequest,
-  requireCancelTurnRequest,
-  requireResolvePermissionRequest,
-  requireString,
-  requireRequestId,
-  requireReadSessionEventsRequest,
-  requireRecord,
-  requireSessionId,
-  requireOptionalSequence,
-  encodeSessionListCursor,
-  encodeSearchCursor,
+  conflict,
   decodeSearchCursor,
   decodeSessionListCursor,
-  ok,
+  encodeSearchCursor,
+  encodeSessionListCursor,
   fail,
-  notFound,
-  conflict,
   internalError,
+  notFound,
+  ok,
+  optionalModelSelectionField,
+  requireAdmitInputRequest,
+  requireAvailableProvider,
+  requireCancelInputRequest,
+  requireCancelTurnRequest,
+  requireCompactSessionRequest,
+  requireCreateSessionRequest,
+  requireDeleteSessionRequest,
+  requireListSessionsRequest,
+  requireOptionalSequence,
+  requireReadSessionEventsRequest,
+  requireReadSessionRequest,
+  requireRecord,
+  requireRequestId,
+  requireResolvePermissionRequest,
+  requireRevertSessionRequest,
+  requireSearchSessionOccurrencesRequest,
+  requireSearchSessionsRequest,
+  requireSessionId,
+  requireSteerInputRequest,
+  requireString,
 } from "./session-request-validation.ts"
-import { createSessionEventCoordinator } from "./session-event-coordinator.ts"
-import { createGoalHandlers } from "./session-goal-handlers.ts"
-import { createQueueHandlers } from "./session-queue-handlers.ts"
-import { DEFAULT_MAX_INPUT_BYTES } from "./session-input-limits.ts"
+import { parseSidebarChange } from "./session-sidebar.ts"
+import { invalidInput } from "./thread-handler-errors.ts"
+import { readWorkspaceGitInfo } from "./workspace.ts"
 // App-server projection over the live Session actor and canonical rollout.
 // It translates host DTOs only; execution never reads this projection.
 export function createThreadServerHandlers(
   options: ThreadServerHandlerOptions,
+  coordinator = createSessionEventCoordinator(options),
 ): ThreadServerHandlers {
-  const coordinator = createSessionEventCoordinator(options)
   const {
     reporter,
     queueOptions,
@@ -358,7 +357,6 @@ export function createThreadServerHandlers(
       }
     },
 
-    ...createGoalHandlers(options, coordinator),
     async readSessionSummary(input) {
       try {
         const { sessionId } = requireReadSessionRequest(input)

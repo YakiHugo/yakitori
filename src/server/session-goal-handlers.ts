@@ -1,27 +1,38 @@
 import { isGoalStatus } from "../core/goal.ts"
 import { PersistContext } from "../core/thread-store.ts"
 import type { SetGoalInput } from "../runtime/extensions/goal-runtime.ts"
-import { invalidInput } from "./thread-handler-errors.ts"
+import type { ApplicationResult } from "./application-result.ts"
 import type {
-  ThreadServerHandlerOptions,
-  ThreadServerHandlers,
-} from "./session-handler-contract.ts"
+  ApiClearGoalResponse,
+  ApiReadGoalResponse,
+  ApiSetGoalResponse,
+} from "./protocol.ts"
 import { requireStoredThread } from "./session-dto.ts"
+import type { SessionEventCoordinator } from "./session-event-coordinator.ts"
+import type { ThreadServerHandlerOptions } from "./session-handler-contract.ts"
 import {
-  requireDeleteSessionRequest,
-  ok,
+  conflict,
   fail,
   notFound,
-  conflict,
+  ok,
+  requireDeleteSessionRequest,
 } from "./session-request-validation.ts"
-import type { SessionEventCoordinator } from "./session-event-coordinator.ts"
-export function createGoalHandlers(
-  options: ThreadServerHandlerOptions,
-  coordinator: SessionEventCoordinator,
-): Pick<ThreadServerHandlers, "readGoal" | "setGoal" | "clearGoal"> {
+import { invalidInput } from "./thread-handler-errors.ts"
+export type SessionGoalService = {
+  read(input: unknown): Promise<ApplicationResult<ApiReadGoalResponse>>
+  set(input: unknown): Promise<ApplicationResult<ApiSetGoalResponse>>
+  clear(input: unknown): Promise<ApplicationResult<ApiClearGoalResponse>>
+}
+export function createSessionGoalService(
+  options: Pick<
+    ThreadServerHandlerOptions,
+    "goals" | "store" | "sidebar" | "manager"
+  >,
+  coordinator: Pick<SessionEventCoordinator, "reporter" | "resumeRequired">,
+): SessionGoalService {
   const { reporter, resumeRequired } = coordinator
   return {
-    async readGoal(input) {
+    async read(input) {
       try {
         const { sessionId } = requireDeleteSessionRequest(input)
         if ((await options.store.readThreadMetadata(sessionId)) === undefined)
@@ -32,7 +43,7 @@ export function createGoalHandlers(
       }
     },
 
-    async setGoal(input) {
+    async set(input) {
       try {
         const { sessionId } = requireDeleteSessionRequest(input)
         const stored = await requireStoredThread(options.store, sessionId)
@@ -126,7 +137,7 @@ export function createGoalHandlers(
       }
     },
 
-    async clearGoal(input) {
+    async clear(input) {
       try {
         const { sessionId } = requireDeleteSessionRequest(input)
         await requireStoredThread(options.store, sessionId)
