@@ -6,7 +6,11 @@ import type {
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { createSettingsWriter } from "../lib/settings-writer.ts"
-import { useAppStore, useUiOverlayStore } from "../store/app-store.ts"
+import {
+  useAppStore,
+  useProvidersStore,
+  useUiOverlayStore,
+} from "../store/app-store.ts"
 import { ModelConfigurationPanel } from "./model-configuration-panel.tsx"
 import { ProviderModels } from "./provider-models.tsx"
 import { Button } from "./ui/button.tsx"
@@ -109,7 +113,7 @@ function AccountModels({
           savedRevisions.current.title = next.titleRevision
         }
         if (mounted.current) setCatalog(snapshot.current)
-        await useAppStore.getState().loadProviders()
+        await useProvidersStore.getState().loadProviders()
       },
       changed(next) {
         if (mounted.current) {

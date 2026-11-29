@@ -7,7 +7,11 @@ import { useEffect, useId, useRef, useState } from "react"
 import type { ApiReadSubscriptionResponse } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore, useUiOverlayStore } from "../store/app-store.ts"
+import {
+  useAppStore,
+  useProvidersStore,
+  useUiOverlayStore,
+} from "../store/app-store.ts"
 import { AccountFinancials } from "./account-financials.tsx"
 import { ChatGPTUsageLink } from "./chatgpt-usage-link.tsx"
 import { formatPlan, formatResetTime } from "./subscription-panel.tsx"
@@ -43,11 +47,11 @@ function AccountUsagePopover({
   currentAccountId,
 }: Readonly<{ apiBase: string; currentAccountId: string | undefined }>) {
   const { locale, t } = useTranslation()
-  const accounts = useAppStore((state) => state.accounts)
-  const recentAccountIds = useAppStore(
+  const accounts = useProvidersStore((state) => state.accounts)
+  const recentAccountIds = useProvidersStore(
     (state) => state.usage.summary?.recentAccountIds,
   )
-  const loadUsage = useAppStore((state) => state.loadUsage)
+  const loadUsage = useProvidersStore((state) => state.loadUsage)
   const openSettings = useUiOverlayStore((state) => state.openSettings)
   const [open, setOpen] = useState(false)
   const [tooltip, setTooltip] = useState(false)

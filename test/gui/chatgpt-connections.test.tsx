@@ -21,6 +21,7 @@ import { useChatGPTConnections } from "../../src/gui/components/use-chatgpt-conn
 import {
   createInitialAppState,
   useAppStore,
+  useProvidersStore,
   useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import type { ChatGPTConnectionState } from "../../src/server/chatgpt-connections.ts"
@@ -431,7 +432,7 @@ it("disambiguates matching model labels by service and returns the logical selec
     instructionProfileId: "test",
     displayName: "Test model",
   }
-  useAppStore.setState({
+  useProvidersStore.setState({
     providers: [
       { name: "openai", displayName: "OpenAI", models: [model] },
       { name: "other", displayName: "Other", models: [model] },
@@ -625,7 +626,7 @@ it("retries a failed reconnect against the same saved registration", async () =>
 })
 
 it("shows an account catalog failure while keeping other model choices available", async () => {
-  useAppStore.setState({
+  useProvidersStore.setState({
     providers: [
       {
         name: "chatgpt-personal",

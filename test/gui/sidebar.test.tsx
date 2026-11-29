@@ -6,6 +6,7 @@ import { App } from "../../src/gui/app.tsx"
 import {
   createInitialAppState,
   useAppStore,
+  useProvidersStore,
 } from "../../src/gui/store/app-store.ts"
 import type {
   ApiProject,
@@ -162,7 +163,7 @@ describe("sidebar", () => {
         usage: { status: "unavailable" },
       },
     ] as const satisfies readonly ApiSubscriptionSummary[]
-    useAppStore.setState({
+    useProvidersStore.setState({
       subscriptionsByProvider: {
         codex: {
           subscription: subscriptions[0],
@@ -222,7 +223,7 @@ describe("sidebar", () => {
 
   it("opens local usage analytics separately from subscription limits", async () => {
     const loadUsage = vi.fn().mockResolvedValue(undefined)
-    useAppStore.setState({ loadUsage })
+    useProvidersStore.setState({ loadUsage })
     const user = userEvent.setup()
     render(<App />)
     await user.click(screen.getByRole("button", { name: "Settings" }))
@@ -245,7 +246,7 @@ describe("sidebar", () => {
       credentialKind: "api_key",
       usage: { status: "unavailable", reason: "not_supported" },
     }
-    useAppStore.setState({
+    useProvidersStore.setState({
       subscriptionsByProvider: {
         codex: { loading: false },
         grok: { loading: false },

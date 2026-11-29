@@ -13,6 +13,7 @@ import type {
   ApiSessionDetail,
   ApiSetGoalRequest,
 } from "../../src/server/protocol.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
 import { inputParts } from "./input-fixtures.ts"
 
@@ -284,7 +285,7 @@ it("keeps goal saves scoped to their conversation while the editor switches sess
 })
 
 it("does not mark a superseded goal write as the saved draft", async () => {
-  useAppStore.setState({
+  setTestRendererState({
     loadSidebar: async () => {},
     loadProviders: async () => {},
     loadProjects: async () => {},

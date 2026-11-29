@@ -25,6 +25,7 @@ import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
   createInitialAppState,
   useAppStore,
+  useProvidersStore,
   useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import {
@@ -89,7 +90,7 @@ afterEach(() => {
 
 describe("composer", () => {
   it("keeps an explicit effort and blocks the unavailable image combination before admission", async () => {
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       modelSelections: {
         session_1: { provider: "vendor", model: "shared", effort: "low" },
@@ -145,7 +146,7 @@ describe("composer", () => {
   })
 
   it("keeps image quality internal and allows original source images on high-only models", async () => {
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       modelSelections: {
         session_1: { provider: "vendor", model: "shared" },
@@ -294,7 +295,7 @@ describe("composer", () => {
     expect(screen.queryByRole("button", { name: "Resume" })).toBeNull()
   })
   it("pairs the context snapshot with the sampled model's window across selection changes", () => {
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       defaultProvider: "kimi-code",
       defaultModel: "k3",
@@ -335,7 +336,7 @@ describe("composer", () => {
 
     // The sampled capacity travels with the snapshot, so switching the
     // selected model never re-pairs old tokens with a new window.
-    act(() => useAppStore.setState({ defaultModel: "k4" }))
+    act(() => useProvidersStore.setState({ defaultModel: "k4" }))
     expect(
       screen.getByRole("button", {
         name: "Context window: 42% used, 58% remaining",
@@ -344,7 +345,7 @@ describe("composer", () => {
   })
 
   it("falls back to the catalog window only while the sampled model is selected", () => {
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       defaultProvider: "kimi-code",
       defaultModel: "k3",
@@ -382,7 +383,7 @@ describe("composer", () => {
       }),
     ).toBeTruthy()
 
-    act(() => useAppStore.setState({ defaultModel: "k4" }))
+    act(() => useProvidersStore.setState({ defaultModel: "k4" }))
     expect(
       screen.getByRole("button", {
         name: "Context window usage unavailable",
@@ -1010,7 +1011,7 @@ describe("composer", () => {
       if (method === "session/list") return { sessions: [] }
       throw new ApiRequestError("not found", "not_found")
     }
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       defaultProvider: "kimi-code",
       defaultModel: "k3",
@@ -2423,7 +2424,7 @@ describe("model selector", () => {
         },
       },
     })
-    useAppStore.setState({
+    setTestRendererState({
       ...selectModelState(),
       execution: reduceExecutionView(createExecutionViewState(), {
         type: "durable",
@@ -2446,7 +2447,7 @@ describe("model selector", () => {
   it("groups model choices under vendor names without a Default action", async () => {
     const user = userEvent.setup()
     window.localStorage.clear()
-    useAppStore.setState({ ...selectModelState(), modelSelections: {} })
+    setTestRendererState({ ...selectModelState(), modelSelections: {} })
     const { container } = render(<Composer />)
 
     await openModelMenu(user)
@@ -2479,7 +2480,7 @@ describe("model selector", () => {
 
   it("guides an empty model picker to account settings", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({
+    setTestRendererState({
       ...selectModelState(),
       providers: [],
       modelSelections: {},
@@ -2503,7 +2504,7 @@ describe("model selector", () => {
       model: "old-model",
       effort: "max",
     }
-    useAppStore.setState({
+    setTestRendererState({
       ...selectModelState(),
       modelSelections: source === "session" ? { session_1: unavailable } : {},
       userPreference: source === "preference" ? unavailable : undefined,
@@ -2515,7 +2516,7 @@ describe("model selector", () => {
     expect(
       source === "session"
         ? useAppStore.getState().modelSelections.session_1
-        : useAppStore.getState().userPreference,
+        : useProvidersStore.getState().userPreference,
     ).toEqual(unavailable)
     await user.click(combinedSelector())
     expect(screen.queryByRole("button", { name: /^Default/ })).toBeNull()
@@ -2526,7 +2527,7 @@ describe("model selector", () => {
       model: "gpt-5.1-codex",
     })
     await waitFor(() => {
-      expect(useAppStore.getState().userPreference).toEqual({
+      expect(useProvidersStore.getState().userPreference).toEqual({
         provider: "openai",
         model: "gpt-5.1-codex",
       })
@@ -2536,7 +2537,7 @@ describe("model selector", () => {
   it("keeps a selected hidden model usable while omitting it from new choices", async () => {
     const user = userEvent.setup()
     const state = selectModelState()
-    useAppStore.setState({
+    setTestRendererState({
       ...state,
       modelSelections: {
         session_1: { provider: "openai", model: "gpt-5.1-codex" },
@@ -2562,7 +2563,7 @@ describe("model selector", () => {
     const user = userEvent.setup()
     window.localStorage.clear()
     const state = selectModelState()
-    useAppStore.setState({
+    setTestRendererState({
       ...state,
       providers: state.providers.map((provider) =>
         provider.name === "codex"
@@ -2583,7 +2584,7 @@ describe("model selector", () => {
   it("persists a clicked model per session, keeping a supported effort", async () => {
     const user = userEvent.setup()
     window.localStorage.clear()
-    useAppStore.setState({
+    setTestRendererState({
       ...selectModelState(),
       modelSelections: {
         session_1: { provider: "openai", model: "gpt-5", effort: "low" },
@@ -2658,7 +2659,7 @@ describe("model selector", () => {
   it("rebuilds the effort stops from the newly selected model", async () => {
     const user = userEvent.setup()
     window.localStorage.clear()
-    useAppStore.setState({ ...selectModelState(), modelSelections: {} })
+    setTestRendererState({ ...selectModelState(), modelSelections: {} })
     const { container } = render(<Composer />)
 
     await openEffortMenu(user)
@@ -2693,7 +2694,7 @@ describe("model selector", () => {
   it("pins an effort for the effective model without a reset action", async () => {
     const user = userEvent.setup()
     window.localStorage.clear()
-    useAppStore.setState({ ...selectModelState(), modelSelections: {} })
+    setTestRendererState({ ...selectModelState(), modelSelections: {} })
     render(<Composer />)
 
     await openEffortMenu(user)
@@ -2714,7 +2715,7 @@ describe("model selector", () => {
   it("gives each model's top effort stop its dedicated animated presentation", async () => {
     const user = userEvent.setup()
     window.localStorage.clear()
-    useAppStore.setState({
+    setTestRendererState({
       ...selectModelState(),
       modelSelections: {
         session_1: {
@@ -2765,7 +2766,7 @@ describe("model selector", () => {
   it("shows the model's catalog default stop when no effort is pinned", async () => {
     const user = userEvent.setup()
     window.localStorage.clear()
-    useAppStore.setState({
+    setTestRendererState({
       ...selectModelState(),
       modelSelections: {
         session_1: { provider: "codex", model: "gpt-5.6-sol" },
@@ -2794,7 +2795,7 @@ describe("model selector", () => {
   it("opens model selection directly when the effective model offers no effort", async () => {
     const user = userEvent.setup()
     window.localStorage.clear()
-    useAppStore.setState({
+    setTestRendererState({
       ...selectModelState(),
       modelSelections: {
         session_1: { provider: "grok", model: "grok-4.20-non-reasoning" },
@@ -2831,7 +2832,7 @@ describe("model selector", () => {
   it("pins and clears a speed tier for codex models", async () => {
     const user = userEvent.setup()
     window.localStorage.clear()
-    useAppStore.setState({
+    setTestRendererState({
       ...selectModelState(),
       modelSelections: {
         session_1: { provider: "codex", model: "gpt-5.6-sol", effort: "high" },
@@ -2876,7 +2877,7 @@ describe("model selector", () => {
   it("shows the standard speed state for an explicit standard speed", async () => {
     const user = userEvent.setup()
     window.localStorage.clear()
-    useAppStore.setState({
+    setTestRendererState({
       ...selectModelState(),
       modelSelections: {
         session_1: {
@@ -2899,7 +2900,7 @@ describe("model selector", () => {
   it("checks the effective model and records each explicit choice without a Default action", async () => {
     const user = userEvent.setup()
     window.localStorage.clear()
-    useAppStore.setState({ ...selectModelState(), modelSelections: {} })
+    setTestRendererState({ ...selectModelState(), modelSelections: {} })
     render(<Composer />)
 
     await openModelMenu(user)

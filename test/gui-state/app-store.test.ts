@@ -12,6 +12,7 @@ import {
   createInitialAppState,
   resolveEffectiveModel,
   useAppStore,
+  useProvidersStore,
   useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import {
@@ -2579,7 +2580,7 @@ describe("project state", () => {
       return notFound()
     }
     await useAppStore.getState().boot()
-    expect(useAppStore.getState().providers).toEqual([])
+    expect(useProvidersStore.getState().providers).toEqual([])
     listed = [
       {
         name: "local",
@@ -2589,7 +2590,7 @@ describe("project state", () => {
     ]
     fakeRef.current.emitProviderChanged()
     await vi.waitFor(() =>
-      expect(useAppStore.getState().providers).toEqual(listed),
+      expect(useProvidersStore.getState().providers).toEqual(listed),
     )
   })
 
@@ -2995,9 +2996,9 @@ describe("model selection", () => {
       return notFound()
     }
 
-    await useAppStore.getState().loadProviders()
+    await useProvidersStore.getState().loadProviders()
 
-    expect(useAppStore.getState().providers).toEqual([
+    expect(useProvidersStore.getState().providers).toEqual([
       {
         name: "faux",
         defaultModel: "scripted",
@@ -3020,27 +3021,27 @@ describe("model selection", () => {
         ],
       },
     ])
-    expect(useAppStore.getState().defaultProvider).toBe("faux")
-    expect(useAppStore.getState().defaultModel).toBe("scripted")
-    expect(useAppStore.getState().userPreference).toEqual({
+    expect(useProvidersStore.getState().defaultProvider).toBe("faux")
+    expect(useProvidersStore.getState().defaultModel).toBe("scripted")
+    expect(useProvidersStore.getState().userPreference).toEqual({
       provider: "anthropic",
       model: "claude-sonnet-4-6",
       effort: "high",
     })
 
     fakeRef.current.respond = () => notFound()
-    await useAppStore.getState().loadProviders()
+    await useProvidersStore.getState().loadProviders()
 
-    expect(useAppStore.getState().providers).toHaveLength(2)
-    expect(useAppStore.getState().providersError).toBe("not found")
+    expect(useProvidersStore.getState().providers).toHaveLength(2)
+    expect(useProvidersStore.getState().providersError).toBe("not found")
     fakeRef.current.respond = () => ({
       accounts: [],
       providers: [],
       defaultProvider: "faux",
       defaultModel: "scripted",
     })
-    await useAppStore.getState().loadProviders()
-    expect(useAppStore.getState().providersError).toBeUndefined()
+    await useProvidersStore.getState().loadProviders()
+    expect(useProvidersStore.getState().providersError).toBeUndefined()
   })
 
   it("lets unexpected catalog failures remain visible as rejected operations", async () => {
@@ -3048,7 +3049,9 @@ describe("model selection", () => {
     fakeRef.current.respond = () => {
       throw error
     }
-    await expect(useAppStore.getState().loadProviders()).rejects.toBe(error)
+    await expect(useProvidersStore.getState().loadProviders()).rejects.toBe(
+      error,
+    )
   })
 
   it.each([
@@ -3061,9 +3064,9 @@ describe("model selection", () => {
       fakeRef.current.requestsFor("provider/list").length === 1
         ? older.promise
         : newer.promise
-    useAppStore.setState({ providersError: "Previous catalog failed" })
-    const firstRead = useAppStore.getState().loadProviders()
-    const lastRead = useAppStore.getState().loadProviders()
+    useProvidersStore.setState({ providersError: "Previous catalog failed" })
+    const firstRead = useProvidersStore.getState().loadProviders()
+    const lastRead = useProvidersStore.getState().loadProviders()
     newer.resolve({
       accounts: [],
       providers: [{ name: "new-provider", models: [] }],
@@ -3081,12 +3084,12 @@ describe("model selection", () => {
         defaultModel: "old-model",
       })
     await firstRead
-    expect(useAppStore.getState().providers).toEqual([
+    expect(useProvidersStore.getState().providers).toEqual([
       { name: "new-provider", models: [] },
     ])
-    expect(useAppStore.getState().defaultProvider).toBe("new-provider")
-    expect(useAppStore.getState().defaultModel).toBe("new-model")
-    expect(useAppStore.getState().providersError).toBeUndefined()
+    expect(useProvidersStore.getState().defaultProvider).toBe("new-provider")
+    expect(useProvidersStore.getState().defaultModel).toBe("new-model")
+    expect(useProvidersStore.getState().providersError).toBeUndefined()
   })
 
   it("updates subscription providers independently and preserves stale data on failure", async () => {
@@ -3107,7 +3110,7 @@ describe("model selection", () => {
       return pending[(params as { provider: keyof typeof pending }).provider]
         .promise
     }
-    useAppStore.setState({
+    useProvidersStore.setState({
       subscriptionsByProvider: {
         codex: { loading: false },
         grok: {
@@ -3124,7 +3127,7 @@ describe("model selection", () => {
       },
     })
 
-    const loading = useAppStore.getState().loadSubscriptions()
+    const loading = useProvidersStore.getState().loadSubscriptions()
 
     await vi.waitFor(() =>
       expect(fakeRef.current.requestsFor("subscription/read")).toEqual([
@@ -3148,14 +3151,15 @@ describe("model selection", () => {
     })
     await vi.waitFor(() => {
       expect(
-        useAppStore.getState().subscriptionsByProvider.codex?.loading,
+        useProvidersStore.getState().subscriptionsByProvider.codex?.loading,
       ).toBe(false)
     })
-    expect(useAppStore.getState().subscriptionsByProvider.grok?.loading).toBe(
-      true,
-    )
     expect(
-      useAppStore.getState().subscriptionsByProvider["kimi-code"]?.loading,
+      useProvidersStore.getState().subscriptionsByProvider.grok?.loading,
+    ).toBe(true)
+    expect(
+      useProvidersStore.getState().subscriptionsByProvider["kimi-code"]
+        ?.loading,
     ).toBe(true)
 
     pending.grok.reject(new Error("billing unavailable"))
@@ -3171,7 +3175,7 @@ describe("model selection", () => {
     await loading
 
     expect(
-      useAppStore.getState().subscriptionsByProvider.codex?.subscription,
+      useProvidersStore.getState().subscriptionsByProvider.codex?.subscription,
     ).toMatchObject({
       provider: "codex",
       plan: "pro",
@@ -3180,14 +3184,16 @@ describe("model selection", () => {
         buckets: [{ name: "5-hour limit", usedPercent: 42 }],
       },
     })
-    expect(useAppStore.getState().subscriptionsByProvider.grok).toMatchObject({
+    expect(
+      useProvidersStore.getState().subscriptionsByProvider.grok,
+    ).toMatchObject({
       loading: false,
       error: "Could not update usage.",
       updatedAt: 100,
       subscription: { provider: "grok" },
     })
     expect(
-      useAppStore.getState().subscriptionsByProvider["kimi-code"],
+      useProvidersStore.getState().subscriptionsByProvider["kimi-code"],
     ).toMatchObject({
       loading: false,
       updatedAt: 123_457,
@@ -4363,7 +4369,7 @@ describe("model selection", () => {
   ])("keeps an explicit ChatGPT account on admission when it is %s", async (failure) => {
     fakeRef.current.respond = admissionResponder()
     const selected = { provider: "chatgpt-personal", model: "account-model" }
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       modelSelections: { session_1: selected },
       defaultProvider: "openai",
@@ -4407,7 +4413,7 @@ describe("model selection", () => {
   it("uses a picker choice immediately for the pill, admission, and user preference", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       defaultProvider: "openai",
       defaultModel: "gpt-5.6-sol",
@@ -4430,7 +4436,7 @@ describe("model selection", () => {
     expect(
       resolveEffectiveModel({
         sessionCurrent: useAppStore.getState().modelSelections.session_1,
-        userPreference: useAppStore.getState().userPreference,
+        userPreference: useProvidersStore.getState().userPreference,
         defaultProvider: "openai",
         defaultModel: "gpt-5.6-sol",
       }),
@@ -4447,14 +4453,14 @@ describe("model selection", () => {
 
   it("persists a draft model choice before a session has been created", async () => {
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({
+    useProvidersStore.setState({
       userPreference: { provider: "removed-account", model: "retired-model" },
     })
     const picked = { provider: "faux", model: "scripted" }
     useAppStore.getState().setModelSelection(undefined, picked)
     expect(useAppStore.getState().draftModelSelection).toEqual(picked)
     await vi.waitFor(() =>
-      expect(useAppStore.getState().userPreference).toEqual(picked),
+      expect(useProvidersStore.getState().userPreference).toEqual(picked),
     )
     expect(fakeRef.current.requestsFor("userPreference/write")).toEqual([
       { method: "userPreference/write", params: picked },
@@ -4465,7 +4471,7 @@ describe("model selection", () => {
   it("restores old session current from its last turn without leaking across sessions", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = () => notFound()
-    useAppStore.setState({
+    setTestRendererState({
       modelSelections: {},
       userPreference: {
         provider: "anthropic",
@@ -4491,7 +4497,7 @@ describe("model selection", () => {
         effort: "high",
       })
     })
-    useAppStore.setState({
+    useProvidersStore.setState({
       userPreference: { provider: "faux", model: "new-global-default" },
     })
 
@@ -4499,9 +4505,9 @@ describe("model selection", () => {
     expect(
       resolveEffectiveModel({
         sessionCurrent: state.modelSelections.session_1,
-        userPreference: state.userPreference,
-        defaultProvider: state.defaultProvider,
-        defaultModel: state.defaultModel,
+        userPreference: useProvidersStore.getState().userPreference,
+        defaultProvider: useProvidersStore.getState().defaultProvider,
+        defaultModel: useProvidersStore.getState().defaultModel,
       }),
     ).toEqual({
       provider: "codex",
@@ -4511,9 +4517,9 @@ describe("model selection", () => {
     expect(
       resolveEffectiveModel({
         sessionCurrent: state.modelSelections.session_2,
-        userPreference: state.userPreference,
-        defaultProvider: state.defaultProvider,
-        defaultModel: state.defaultModel,
+        userPreference: useProvidersStore.getState().userPreference,
+        defaultProvider: useProvidersStore.getState().defaultProvider,
+        defaultModel: useProvidersStore.getState().defaultModel,
       }),
     ).toEqual({ provider: "faux", model: "new-global-default" })
     expect(
@@ -4532,7 +4538,7 @@ describe("model selection", () => {
   it("restores the Session model before admitting its next input", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({
+    setTestRendererState({
       modelSelections: {},
       userPreference: {
         provider: "anthropic",
@@ -4576,7 +4582,7 @@ describe("model selection", () => {
   it("keeps a failed preference write scoped to the current Session", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = () => notFound()
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       userPreference: { provider: "faux", model: "scripted" },
       modelSelections: {},
@@ -4594,7 +4600,7 @@ describe("model selection", () => {
       provider: "anthropic",
       model: "claude-sonnet-4-6",
     })
-    expect(useAppStore.getState().userPreference).toEqual({
+    expect(useProvidersStore.getState().userPreference).toEqual({
       provider: "faux",
       model: "scripted",
     })
@@ -4640,7 +4646,7 @@ describe("model selection", () => {
       model: "second",
     })
     await vi.waitFor(() => {
-      expect(useAppStore.getState().userPreference).toEqual({
+      expect(useProvidersStore.getState().userPreference).toEqual({
         provider: "faux",
         model: "second",
       })
@@ -4651,7 +4657,7 @@ describe("model selection", () => {
     })
 
     expect(useAppStore.getState().message).toBeUndefined()
-    expect(useAppStore.getState().userPreference).toEqual({
+    expect(useProvidersStore.getState().userPreference).toEqual({
       provider: "faux",
       model: "second",
     })
@@ -4660,7 +4666,7 @@ describe("model selection", () => {
   it("stamps the user preference on a new session's first input", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       modelSelections: {},
       defaultProvider: "faux",
@@ -5025,7 +5031,7 @@ describe("new session drafts", () => {
             }),
           }
         : respond(method, params)
-    useAppStore.setState({
+    useProvidersStore.setState({
       defaultProvider: "openai",
       defaultModel: "paid-model",
       userPreference: { provider: "openai", model: "paid-model" },
@@ -7009,8 +7015,8 @@ it.each([
       ? older.promise
       : newer.promise
   }
-  const oldRead = useAppStore.getState().loadUsage()
-  const newRead = useAppStore.getState().loadUsage()
+  const oldRead = useProvidersStore.getState().loadUsage()
+  const newRead = useProvidersStore.getState().loadUsage()
   const usage = {
     generatedAt: "2026-10-08T15:00:00Z",
     recentAccountIds: [],
@@ -7034,7 +7040,7 @@ it.each([
       usage: { ...usage, generatedAt: "2026-10-08T14:00:00Z" },
     })
   await oldRead
-  expect(useAppStore.getState().usage).toEqual({
+  expect(useProvidersStore.getState().usage).toEqual({
     summary: usage,
     loading: false,
   })

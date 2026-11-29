@@ -18,6 +18,7 @@ import { cn } from "../lib/utils.ts"
 import {
   resolveEffectiveModel,
   useAppStore,
+  useProvidersStore,
   useUiOverlayStore,
 } from "../store/app-store.ts"
 import { ProviderLogo } from "./provider-logo.tsx"
@@ -64,10 +65,10 @@ export function ModelSelector({
 }> = {}) {
   const { t } = useTranslation()
   const sessionId = useAppStore((state) => state.selection.sessionId)
-  const providers = useAppStore((state) => state.providers)
-  const defaultProvider = useAppStore((state) => state.defaultProvider)
-  const defaultModel = useAppStore((state) => state.defaultModel)
-  const userPreference = useAppStore((state) => state.userPreference)
+  const providers = useProvidersStore((state) => state.providers)
+  const defaultProvider = useProvidersStore((state) => state.defaultProvider)
+  const defaultModel = useProvidersStore((state) => state.defaultModel)
+  const userPreference = useProvidersStore((state) => state.userPreference)
   const sessionCurrent = useAppStore((state) =>
     state.selection.sessionId === undefined
       ? state.draftModelSelection

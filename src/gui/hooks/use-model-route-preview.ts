@@ -6,7 +6,7 @@ import type {
   ModelRouteRequirements,
 } from "../../protocol/model-routing.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useAppStore, useProvidersStore } from "../store/app-store.ts"
 
 export function useModelRoutePreview(
   selection: ModelSelection | undefined,
@@ -15,7 +15,7 @@ export function useModelRoutePreview(
   contextRevision?: number,
 ) {
   const apiBase = useAppStore((state) => state.apiBase)
-  const providers = useAppStore((state) => state.providers)
+  const providers = useProvidersStore((state) => state.providers)
   // Session-scoped preview reads stored history. Keying it on every durable
   // seq retriggers that read for each replayed event and stalls session load.
   // Wait until hydration finishes, then refresh once per completed turn.

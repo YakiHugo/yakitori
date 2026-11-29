@@ -20,12 +20,14 @@ import {
   createInitialAppState,
   sessionListKey,
   useAppStore,
+  useProvidersStore,
   useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import { createEventEnvelope, EventType } from "../../src/kernel/events.ts"
 import type { AppSessionEventEnvelope } from "../../src/protocol/events.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
 
 const sessionId = "session_1"
@@ -139,7 +141,7 @@ describe("app shell", () => {
   })
 
   it("keeps model catalog failures visible while unrelated tasks clear their messages", () => {
-    useAppStore.setState({
+    setTestRendererState({
       providersError: "The model catalog is unavailable.",
       message: "Another task failed.",
       sessionsByProject: {
@@ -152,7 +154,7 @@ describe("app shell", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "The model catalog is unavailable.",
     )
-    act(() => useAppStore.setState({ providersError: undefined }))
+    act(() => useProvidersStore.setState({ providersError: undefined }))
     expect(screen.queryByRole("alert")).toBeNull()
   })
 

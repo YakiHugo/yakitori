@@ -9,7 +9,11 @@ import type {
 } from "../../protocol/providers.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore, useUiOverlayStore } from "../store/app-store.ts"
+import {
+  useAppStore,
+  useProvidersStore,
+  useUiOverlayStore,
+} from "../store/app-store.ts"
 import {
   ChatGPTAccountActions,
   ChatGPTAccountDialogs,
@@ -32,7 +36,7 @@ export function ProviderSettings() {
 
 function ProviderConnections({ apiBase }: Readonly<{ apiBase: string }>) {
   const { t } = useTranslation()
-  const loadProviders = useAppStore((state) => state.loadProviders)
+  const loadProviders = useProvidersStore((state) => state.loadProviders)
   const chatGPT = useChatGPTConnections(apiBase, true)
   const [providers, setProviders] = useState<readonly ApiConfiguredProvider[]>()
   const [presets, setPresets] = useState<readonly ProviderPreset[]>([])

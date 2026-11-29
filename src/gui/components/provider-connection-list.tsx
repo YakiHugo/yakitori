@@ -1,8 +1,8 @@
-import { useTranslation } from "../i18n/use-translation.ts"
-import type { ReactNode } from "react"
 import { ChevronRight } from "lucide-react"
+import type { ReactNode } from "react"
 import type { ApiConfiguredProvider } from "../../protocol/providers.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useProvidersStore } from "../store/app-store.ts"
 import { ProviderLogo } from "./provider-logo.tsx"
 import { Badge } from "./ui/badge.tsx"
 
@@ -22,7 +22,7 @@ export function ProviderConnectionList({
   onMove(id: string, beforeId?: string): void
 }>) {
   const { t } = useTranslation()
-  const accounts = useAppStore((state) => state.accounts)
+  const accounts = useProvidersStore((state) => state.accounts)
   return (
     <section
       className="provider-connections"

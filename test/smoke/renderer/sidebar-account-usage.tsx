@@ -1,9 +1,10 @@
 import { createRoot } from "react-dom/client"
 import { App } from "../../../src/gui/app.tsx"
 import { useAppStore } from "../../../src/gui/store/app-store.ts"
+import { setTestRendererState } from "../../support/renderer-state-fixture.ts"
 import "../../../src/gui/styles/globals.css"
 
-useAppStore.setState({
+setTestRendererState({
   apiBase: window.location.origin,
   defaultProvider: "shared-model-group",
   defaultModel: "sample",

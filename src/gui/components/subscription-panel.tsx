@@ -1,17 +1,18 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import type {
   ApiSubscriptionProvider,
   ApiSubscriptionSummary,
 } from "../../protocol/application.ts"
 import type { Locale } from "../i18n/locale.ts"
 import { type Translate, translators } from "../i18n/messages.ts"
-import { useAppStore, type SubscriptionUsageState } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useProvidersStore } from "../store/app-store.ts"
+import type { SubscriptionUsageState } from "../store/providers-store.ts"
 import { AccountFinancials } from "./account-financials.tsx"
 
 export function SubscriptionsSection() {
   const { t } = useTranslation()
-  const states = useAppStore((state) => state.subscriptionsByProvider)
-  const error = useAppStore((state) => state.subscriptionsError)
+  const states = useProvidersStore((state) => state.subscriptionsByProvider)
+  const error = useProvidersStore((state) => state.subscriptionsError)
   return (
     <div className="subscription-list">
       {error ? <p role="alert">{error}</p> : null}
@@ -42,7 +43,9 @@ function ProviderUsageCard({
   provider: ApiSubscriptionProvider
   displayName: string
 }>) {
-  const state = useAppStore((store) => store.subscriptionsByProvider[provider])
+  const state = useProvidersStore(
+    (store) => store.subscriptionsByProvider[provider],
+  )
   if (!state) return null
   return (
     <SubscriptionUsageCard

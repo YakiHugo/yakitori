@@ -7,6 +7,7 @@ import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
   useAppStore,
   useExecutionView,
+  useProvidersStore,
   useUiOverlayStore,
 } from "../store/app-store.ts"
 import { AccountFinancials } from "./account-financials.tsx"
@@ -33,7 +34,7 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
   const apiBase = useAppStore((state) => state.apiBase)
   const session = useAppStore((state) => state.selectedSession)
   const selectedId = useAppStore((state) => state.selection.sessionId)
-  const providers = useAppStore((state) => state.accounts)
+  const providers = useProvidersStore((state) => state.accounts)
   const close = useUiOverlayStore((state) => state.closeCommandPanel)
   const view = useExecutionView()
   const [servers, setServers] = useState<McpServers>()

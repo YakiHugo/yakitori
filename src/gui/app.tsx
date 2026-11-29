@@ -29,6 +29,7 @@ import { UNCONFIRMED_INPUT_NOTICE } from "./input-recovery-memory.ts"
 import {
   useAppStore,
   useExecutionView,
+  useProvidersStore,
   useUiOverlayStore,
 } from "./store/app-store.ts"
 import { useEngineStore } from "./store/engine-store.ts"
@@ -38,7 +39,9 @@ export function App() {
   useSessionRead()
   const externalSession = useEngineStore((state) => state.engineId)
   const externalSessionId = useEngineStore((state) => state.sessionId)
-  const message = useAppStore((state) => state.message || state.providersError)
+  const taskMessage=useAppStore(state=>state.message)
+  const providersError=useProvidersStore(state=>state.providersError)
+  const message=taskMessage||providersError
   const hydrating = useAppStore(
     (state) =>
       state.hydratingSessionId !== undefined &&

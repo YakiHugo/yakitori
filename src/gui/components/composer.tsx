@@ -23,6 +23,7 @@ import {
   selectCurrentThreadId,
   useAppStore,
   useExecutionView,
+  useProvidersStore,
   useUiOverlayStore,
 } from "../store/app-store.ts"
 import { usePreferencesStore } from "../store/preferences-store.ts"
@@ -57,7 +58,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const restoringModelSelectionFor = useAppStore(
     (state) => state.restoringModelSelectionFor,
   )
-  const providers = useAppStore((state) => state.providers)
+  const providers = useProvidersStore((state) => state.providers)
   const inFlightActions = useAppStore((state) => state.inFlightActions)
   const sendShortcut = usePreferencesStore((state) => state.sendShortcut)
   const sessionId = useAppStore((state) => state.selection.sessionId)

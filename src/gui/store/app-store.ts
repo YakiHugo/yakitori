@@ -2,14 +2,10 @@ import { useMemo } from "react"
 import { create } from "zustand"
 import type {
   ApiProject,
-  ApiProviderSummary,
-  ApiReadUsageResponse,
   ApiSessionDetail,
   ApiSessionSummary,
   ApiSetGoalRequest,
   ApiSkillSummary,
-  ApiSubscriptionProvider,
-  ApiSubscriptionSummary,
   ApiUserModelPreference,
   HistoryLocation,
 } from "../../protocol/application.ts"
@@ -71,6 +67,7 @@ import {
 } from "../lib/session-turn-history.ts"
 import { questionAnswerMemory } from "../question-answer-memory.ts"
 import { type RetainedSessionStream } from "./background-session-streams.ts"
+import { createProvidersStore } from "./providers-store.ts"
 import {
   createSessionStreamCache,
   type EarlierHistoryPage,
@@ -128,19 +125,6 @@ export type ProjectSessionList = Readonly<{
   error?: string
 }>
 
-export type SubscriptionUsageState = Readonly<{
-  subscription?: ApiSubscriptionSummary
-  loading: boolean
-  error?: string
-  updatedAt?: number
-}>
-
-export type UsageState = Readonly<{
-  summary?: ApiReadUsageResponse["usage"]
-  loading: boolean
-  error?: string
-}>
-
 export type AppStoreData = {
   streamCache: ReturnType<typeof createSessionStreamCache>
   sidebar: SessionSidebar
@@ -148,8 +132,6 @@ export type AppStoreData = {
   apiBase: string
   busy: boolean
   composerFocusRevision: number
-  defaultModel: string | undefined
-  defaultProvider: string | undefined
   execution: ExecutionViewState
   inFlightActions: ReadonlySet<string>
   message: string | undefined
@@ -179,15 +161,6 @@ export type AppStoreData = {
   // Last project-list load failure; the sidebar keeps the last good list and
   // shows a retry note while this is set.
   projectsError: string | undefined
-  accounts: ApiProviderSummary[]
-  providers: ApiProviderSummary[]
-  providersError: string | undefined
-  subscriptionsError: string | undefined
-  subscriptionsByProvider: Record<
-    ApiSubscriptionProvider,
-    SubscriptionUsageState
-  >
-  userPreference: ApiUserModelPreference | undefined
   selection: { readonly sessionId?: string }
   sessionSelectionIntentRevision: number
   sessionHistoryRevisions: Record<string, number>
@@ -207,7 +180,6 @@ export type AppStoreData = {
   // Project ids the user collapsed in the sidebar; projects expand by
   // default, so only collapsed ids are recorded (persisted locally).
   collapsedProjects: Record<string, boolean>
-  usage: UsageState
 }
 
 export type AppStoreActions = {
@@ -226,8 +198,6 @@ export type AppStoreActions = {
     direction: "up" | "down",
   ): Promise<boolean>
   loadProjects(): Promise<void>
-  loadProviders(): Promise<void>
-  loadSubscriptions(): Promise<void>
   clearSessionSelection(input?: {
     projectId: string | undefined
     threadId?: string
@@ -293,11 +263,8 @@ export type AppStoreActions = {
     sessionId: string | undefined,
     selection: ModelSelection | undefined,
   ): void
-  loadUsage(): Promise<void>
   setGoal(input: ApiSetGoalRequest): Promise<boolean>
   clearGoal(sessionId: string): Promise<boolean>
-  // False while any provider's quota snapshot is missing or older than 30s.
-  subscriptionsFresh(): boolean
 }
 
 export type AppStore = AppStoreData & AppStoreActions
@@ -311,18 +278,6 @@ export function selectCurrentThreadId(
     : (state.sessionThreadIds[sessionId] ?? sessionId)
 }
 
-function subscriptionUsageLoading(
-  state: SubscriptionUsageState = { loading: false },
-): SubscriptionUsageState {
-  return {
-    ...(state.subscription === undefined
-      ? {}
-      : { subscription: state.subscription }),
-    ...(state.updatedAt === undefined ? {} : { updatedAt: state.updatedAt }),
-    loading: true,
-  }
-}
-
 export function createInitialAppState(): AppStoreData {
   const newSessionThreadId = createDraftThreadId()
   return {
@@ -332,8 +287,6 @@ export function createInitialAppState(): AppStoreData {
     apiBase: initialApiBase(),
     busy: false,
     composerFocusRevision: 0,
-    defaultModel: undefined,
-    defaultProvider: undefined,
     execution: createExecutionViewState(),
     inFlightActions: new Set(),
     message: undefined,
@@ -356,12 +309,6 @@ export function createInitialAppState(): AppStoreData {
     historyMatch: undefined,
     projects: [],
     projectsError: undefined,
-    accounts: [],
-    providers: [],
-    providersError: undefined,
-    subscriptionsByProvider: {},
-    subscriptionsError: undefined,
-    userPreference: undefined,
     selection: {},
     sessionSelectionIntentRevision: 0,
     sessionHistoryRevisions: {},
@@ -374,15 +321,17 @@ export function createInitialAppState(): AppStoreData {
     stream: undefined,
     currentProject: undefined,
     collapsedProjects: initialCollapsedFlags("yakitori.collapsedProjects"),
-    usage: { loading: false },
   }
 }
 
+export const useProvidersStore = createProvidersStore(
+  (): string => useAppStore.getState().apiBase,
+)
 export const useUiOverlayStore = createUiOverlayStore({
   selectedSessionId: (): string | undefined =>
     useAppStore.getState().selection.sessionId,
   opened(section) {
-    const state = useAppStore.getState()
+    const state = useProvidersStore.getState()
     if (section === "subscriptions" && !state.subscriptionsFresh())
       void state.loadSubscriptions()
     if (section === "usage") void state.loadUsage()
@@ -450,11 +399,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
     string,
     { sessionId: string; finish(): void }
   >()
-  const subscriptionReadRevisions: Record<string, number> = {}
   let projectChangesSubscribedClient: AppRpcClient | undefined
-  let subscriptionsListRevision = 0
-  let providersReadRevision = 0
-  let usageReadRevision = 0
   let queueReadRevision = 0
   const historyRevisions = new Map<string, number>()
   const recoveryRollouts = new Map<string, string | undefined>()
@@ -1219,7 +1164,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
       (summaryReadRevisions.get(sessionId) ?? 0) + 1,
     )
     invalidateSessionListReads()
-    usageReadRevision += 1
+    useProvidersStore.getState().invalidateUsage()
     authoritativeTurns.delete(sessionId)
     authoritativeTurnRevisions.delete(sessionId)
     if (!preserveRecovery) {
@@ -1286,7 +1231,6 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
           ]
         }),
       ),
-      usage: { ...state.usage, loading: false },
       sessionHistoryRevisions: {
         ...state.sessionHistoryRevisions,
         [sessionId]: (state.sessionHistoryRevisions[sessionId] ?? 0) + 1,
@@ -1993,7 +1937,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         })
         client.subscribeToProviderChanges(() => {
           if (getAppRpcClient(get().apiBase) !== client) return
-          void get().loadProviders()
+          void useProvidersStore.getState().loadProviders()
         })
         goalSnapshots.clear()
         summarySnapshots.clear()
@@ -2164,9 +2108,11 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
             void get().refreshQueuedInputs()
         })
       }
-      await get().loadSidebar()
-      await get().loadProviders()
-      await get().loadProjects()
+      await Promise.all([
+        get().loadSidebar(),
+        useProvidersStore.getState().loadProviders(),
+        get().loadProjects(),
+      ])
       const currentProject = get().currentProject
       const loaded = await get().loadSessions(currentProject)
       if (!loaded || get().sessionSelectionIntentRevision !== intentRevision) {
@@ -2501,119 +2447,6 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         }
         set({ projectsError: "Could not load projects." })
       }
-    },
-
-    loadProviders: async () => {
-      const apiBase = get().apiBase
-      const revision = ++providersReadRevision
-      try {
-        const response = await getAppRpcClient(apiBase).request(
-          "provider/list",
-          {},
-        )
-        if (revision !== providersReadRevision || apiBase !== get().apiBase)
-          return
-        set({
-          accounts: [...response.accounts],
-          providers: [...response.providers],
-          providersError: undefined,
-          defaultProvider: response.defaultProvider,
-          defaultModel: response.defaultModel,
-          userPreference: response.userPreference,
-        })
-      } catch (error) {
-        if (!(error instanceof ApiRequestError)) throw error
-        if (revision !== providersReadRevision || apiBase !== get().apiBase)
-          return
-        set({ providersError: error.message })
-      }
-    },
-
-    loadSubscriptions: async () => {
-      const apiBase = get().apiBase
-      const listRevision = ++subscriptionsListRevision
-      let accounts: RpcMethodResponses["provider/configuration/read"]
-      try {
-        accounts = await getAppRpcClient(apiBase).request(
-          "provider/configuration/read",
-          {},
-        )
-      } catch (error) {
-        if (!(error instanceof ApiRequestError)) throw error
-        if (
-          apiBase === get().apiBase &&
-          listRevision === subscriptionsListRevision
-        )
-          set({ subscriptionsError: error.message })
-        return
-      }
-      if (
-        apiBase !== get().apiBase ||
-        listRevision !== subscriptionsListRevision
-      )
-        return
-      set({ subscriptionsError: undefined })
-      const providers = accounts.providers
-        .filter((account) => account.configuration.enabled !== false)
-        .map((account) => account.id)
-      const revisions = Object.fromEntries(
-        providers.map((provider) => {
-          const revision = (subscriptionReadRevisions[provider] ?? 0) + 1
-          subscriptionReadRevisions[provider] = revision
-          return [provider, revision]
-        }),
-      )
-      set((state) => ({
-        subscriptionsByProvider: Object.fromEntries(
-          providers.map((provider) => [
-            provider,
-            subscriptionUsageLoading(state.subscriptionsByProvider[provider]),
-          ]),
-        ),
-      }))
-      await Promise.all(
-        providers.map(async (provider) => {
-          try {
-            const response = await getAppRpcClient(apiBase).request(
-              "subscription/read",
-              { provider },
-            )
-            if (
-              apiBase !== get().apiBase ||
-              listRevision !== subscriptionsListRevision ||
-              revisions[provider] !== subscriptionReadRevisions[provider]
-            )
-              return
-            set((state) => ({
-              subscriptionsByProvider: {
-                ...state.subscriptionsByProvider,
-                [provider]: {
-                  subscription: response.subscription,
-                  loading: false,
-                  updatedAt: response.fetchedAt,
-                },
-              },
-            }))
-          } catch {
-            if (
-              apiBase !== get().apiBase ||
-              listRevision !== subscriptionsListRevision ||
-              revisions[provider] !== subscriptionReadRevisions[provider]
-            )
-              return
-            set((state) => ({
-              subscriptionsByProvider: {
-                ...state.subscriptionsByProvider,
-                [provider]: {
-                  ...state.subscriptionsByProvider[provider],
-                  loading: false,
-                  error: "Could not update usage.",
-                },
-              },
-            }))
-          }
-        }),
-      )
     },
 
     clearSessionSelection: (input) => {
@@ -2979,9 +2812,9 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
       const state = get()
       const sourceModelSelection = resolveEffectiveModel({
         sessionCurrent: state.modelSelections[sourceSelection.sessionId],
-        userPreference: state.userPreference,
-        defaultProvider: state.defaultProvider,
-        defaultModel: state.defaultModel,
+        userPreference: useProvidersStore.getState().userPreference,
+        defaultProvider: useProvidersStore.getState().defaultProvider,
+        defaultModel: useProvidersStore.getState().defaultModel,
       })
       set((state) => ({
         inFlightActions: new Set(state.inFlightActions).add(key),
@@ -3626,9 +3459,9 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         const state = get()
         queuedModelSelection = resolveEffectiveModel({
           sessionCurrent: state.draftModelSelection,
-          userPreference: state.userPreference,
-          defaultProvider: state.defaultProvider,
-          defaultModel: state.defaultModel,
+          userPreference: useProvidersStore.getState().userPreference,
+          defaultProvider: useProvidersStore.getState().defaultProvider,
+          defaultModel: useProvidersStore.getState().defaultModel,
         })
         set((current) => ({
           inFlightActions: new Set(current.inFlightActions).add(queuedKey),
@@ -3727,9 +3560,9 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
           const observedActiveTurnId = state.execution.activeTurnId
           const modelSelection = resolveEffectiveModel({
             sessionCurrent: state.modelSelections[selection.sessionId],
-            userPreference: state.userPreference,
-            defaultProvider: state.defaultProvider,
-            defaultModel: state.defaultModel,
+            userPreference: useProvidersStore.getState().userPreference,
+            defaultProvider: useProvidersStore.getState().defaultProvider,
+            defaultModel: useProvidersStore.getState().defaultModel,
           })
           const admittedModelSelection = queuedForCreation
             ? queuedModelSelection
@@ -4261,7 +4094,7 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
           selection,
         )
         if (!isCurrent()) return
-        set({ userPreference: response.userPreference })
+        useProvidersStore.setState({ userPreference: response.userPreference })
       }, isCurrent)
     },
     setGoal: async (input) => {
@@ -4334,50 +4167,6 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         return { inFlightActions }
       })
       return completed
-    },
-    subscriptionsFresh: () => {
-      const states = get().subscriptionsByProvider
-      return (
-        Object.values(states).length > 0 &&
-        Object.values(states).every((state) => {
-          return (
-            (state.subscription !== undefined || state.error !== undefined) &&
-            state.updatedAt !== undefined &&
-            Date.now() - state.updatedAt < 30_000
-          )
-        })
-      )
-    },
-    loadUsage: async () => {
-      const apiBase = get().apiBase
-      const revision = ++usageReadRevision
-      set((state) => ({
-        usage: {
-          ...(state.usage.summary === undefined
-            ? {}
-            : { summary: state.usage.summary }),
-          loading: true,
-        },
-      }))
-      try {
-        const response = await getAppRpcClient(apiBase).request(
-          "usage/read",
-          {},
-        )
-        if (apiBase !== get().apiBase || revision !== usageReadRevision) return
-        set({ usage: { summary: response.usage, loading: false } })
-      } catch (error) {
-        if (apiBase !== get().apiBase || revision !== usageReadRevision) return
-        set((state) => ({
-          usage: {
-            ...(state.usage.summary === undefined
-              ? {}
-              : { summary: state.usage.summary }),
-            loading: false,
-            error: errorMessage(error, "Usage could not be loaded."),
-          },
-        }))
-      }
     },
   }
 })

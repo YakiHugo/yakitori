@@ -1,9 +1,10 @@
-import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { useEffect, useState } from "react"
 import type { ApiConfiguredProvider } from "../../protocol/providers.ts"
+import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { estimateModelCost } from "../provider-usage-view.ts"
-import { type SubscriptionUsageState, useAppStore } from "../store/app-store.ts"
+import { useProvidersStore } from "../store/app-store.ts"
+import type { SubscriptionUsageState } from "../store/providers-store.ts"
 import { totalTokens, type UsageRange, usageView } from "../usage-view.ts"
 import { ChatGPTUsageLink } from "./chatgpt-usage-link.tsx"
 import { ProviderLogo } from "./provider-logo.tsx"
@@ -34,8 +35,8 @@ export function ProviderUsage({
   chatGPT: boolean
 }>) {
   const { t } = useTranslation()
-  const usage = useAppStore((state) => state.usage)
-  const loadUsage = useAppStore((state) => state.loadUsage)
+  const usage = useProvidersStore((state) => state.usage)
+  const loadUsage = useProvidersStore((state) => state.loadUsage)
   const [subscription, setSubscription] = useState<SubscriptionUsageState>({
     loading: true,
   })

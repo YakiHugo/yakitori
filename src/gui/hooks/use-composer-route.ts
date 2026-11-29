@@ -1,4 +1,8 @@
-import { resolveEffectiveModel, useAppStore } from "../store/app-store.ts"
+import {
+  resolveEffectiveModel,
+  useAppStore,
+  useProvidersStore,
+} from "../store/app-store.ts"
 import { useModelRoutePreview } from "./use-model-route-preview.ts"
 
 export type ComposerRoute = ReturnType<typeof useComposerRoute>
@@ -10,9 +14,9 @@ export function useComposerRoute(enabled = true) {
       ? state.draftModelSelection
       : state.modelSelections[sessionId],
   )
-  const userPreference = useAppStore((state) => state.userPreference)
-  const defaultProvider = useAppStore((state) => state.defaultProvider)
-  const defaultModel = useAppStore((state) => state.defaultModel)
+  const userPreference = useProvidersStore((state) => state.userPreference)
+  const defaultProvider = useProvidersStore((state) => state.defaultProvider)
+  const defaultModel = useProvidersStore((state) => state.defaultModel)
   const requiresImages = useAppStore(
     (state) =>
       state.promptDraft?.attachments.some((attachment) =>

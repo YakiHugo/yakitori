@@ -11,7 +11,7 @@ import type { ThreadUsageSummary } from "../../src/core/sqlite-thread-usage-proj
 import { UsageSection } from "../../src/gui/components/usage-section.tsx"
 import {
   createInitialAppState,
-  useAppStore,
+  useProvidersStore,
 } from "../../src/gui/store/app-store.ts"
 import {
   emptyUsage,
@@ -108,7 +108,7 @@ describe("usage dashboard", () => {
   it("shows auxiliary-only token activity without inventing recorded turns", () => {
     const totals = { ...emptyUsage, inputTokens: 41, outputTokens: 7 }
     const model = { ...totals, provider: "kimi-code", model: "title-model" }
-    useAppStore.setState({
+    useProvidersStore.setState({
       usage: {
         loading: false,
         summary: {
@@ -171,7 +171,7 @@ describe("usage dashboard", () => {
   })
   it("retains data on refresh error and disables repeated refresh while loading", () => {
     const refresh = vi.fn()
-    useAppStore.setState({
+    useProvidersStore.setState({
       usage: { summary, loading: true, error: "Offline" },
       loadUsage: refresh,
     })
@@ -187,11 +187,11 @@ describe("usage dashboard", () => {
     expect(refresh).not.toHaveBeenCalled()
   })
   it("distinguishes unavailable data from a successfully loaded empty period", () => {
-    useAppStore.setState({ usage: { loading: true } })
+    useProvidersStore.setState({ usage: { loading: true } })
     const view = render(<UsageSection />)
     expect(screen.getByRole("status").textContent).toBe("Loading usage…")
     view.unmount()
-    useAppStore.setState({
+    useProvidersStore.setState({
       usage: {
         summary: {
           ...summary,
@@ -212,7 +212,7 @@ describe("usage dashboard", () => {
 
 describe("usage overview and breakdown", () => {
   it("compares model shares within the selected period without counting cached input twice", () => {
-    useAppStore.setState({
+    useProvidersStore.setState({
       usage: {
         loading: false,
         summary: {
@@ -278,7 +278,7 @@ it("keeps secondary metrics collapsed and preserves access to every model beyond
     provider: "codex",
     model: `model-${index}`,
   }))
-  useAppStore.setState({
+  useProvidersStore.setState({
     usage: { loading: false, summary: { ...summary, models } },
   })
   render(<UsageSection />)
@@ -375,7 +375,7 @@ it("preserves one heatmap tab stop, supports boundary navigation and drills into
 })
 
 it("warns when unreadable local histories make totals incomplete and clears after a complete refresh", () => {
-  useAppStore.setState({
+  useProvidersStore.setState({
     usage: { loading: false, summary: { ...summary, unavailableThreads: 2 } },
   })
   const view = render(<UsageSection />)
@@ -384,7 +384,7 @@ it("warns when unreadable local histories make totals incomplete and clears afte
   )
   expect(screen.getByText("120 total tokens")).toBeTruthy()
   view.unmount()
-  useAppStore.setState({ usage: { loading: false, summary } })
+  useProvidersStore.setState({ usage: { loading: false, summary } })
   render(<UsageSection />)
   expect(screen.queryByRole("alert")).toBeNull()
 })

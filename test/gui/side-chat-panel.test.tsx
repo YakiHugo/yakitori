@@ -19,6 +19,7 @@ import {
 import {
   createInitialAppState,
   useAppStore,
+  useProvidersStore,
 } from "../../src/gui/store/app-store.ts"
 import {
   selectWorkspacePresentation,
@@ -335,7 +336,7 @@ describe("side chat panel", () => {
   })
 
   it("previews its own attachment requirements and blocks an unavailable effort combination", async () => {
-    useAppStore.setState({
+    setTestRendererState({
       modelSelections: { "main-session": { ...modelA, effort: "low" } },
       providers: [
         {
@@ -984,7 +985,7 @@ describe("side chat panel", () => {
     expect(useAppStore.getState().modelSelections["main-session"]).toEqual(
       modelA,
     )
-    expect(useAppStore.getState().userPreference).toEqual(modelA)
+    expect(useProvidersStore.getState().userPreference).toEqual(modelA)
     await user.click(
       screen.getByRole("button", { name: "Send side chat message" }),
     )

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ChatGPTConnectionState } from "../../protocol/connections.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useAppStore, useProvidersStore } from "../store/app-store.ts"
 
 export function useChatGPTConnections(apiBase: string, active: boolean) {
   const [state, setState] = useState<ChatGPTConnectionState>()
@@ -57,7 +57,7 @@ export function useChatGPTConnections(apiBase: string, active: boolean) {
       accountsSnapshot.current !== undefined &&
       accountsSnapshot.current !== snapshot
     )
-      void useAppStore.getState().loadProviders()
+      void useProvidersStore.getState().loadProviders()
     accountsSnapshot.current = snapshot
     setState(next)
   }, [])
