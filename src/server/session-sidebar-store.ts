@@ -130,7 +130,13 @@ export class SessionSidebarStore {
     }
   }
 
-  read(): Promise<SessionSidebar> {
+  async read(): Promise<SessionSidebar> {
+    // A fresh workspace has no durable navigation. Reading it must not create a lock file.
+    if (
+      this.#root &&
+      !(await pathExists(join(this.#root, "session-sidebar.json")))
+    )
+      return { sections: [], entries: Object.fromEntries(this.#staged) }
     return this.#withSidebar(async () => {
       const state = await this.#readDurableSessionSidebar()
       return {
