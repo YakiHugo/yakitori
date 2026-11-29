@@ -3,10 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SessionElicitation } from "../../src/gui/components/session-elicitation.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
@@ -68,7 +66,7 @@ beforeEach(() => {
   request.mockReset().mockResolvedValue({ requests: [] })
   openUrlTarget.mockReset().mockResolvedValue()
   setTestRendererState({
-    ...createInitialAppState(),
+    ...createInitialSessionState(),
     selectedSession: session("work"),
   })
 })
@@ -76,7 +74,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 it("submits typed fields, enum titles and defaults while omitting unanswered optional values", async () => {
@@ -368,7 +366,7 @@ it("ignores old session requests and reports list failures until a later refresh
     return { requests: [] }
   })
   render(<SessionElicitation />)
-  act(() => useAppStore.setState({ selectedSession: session("next") }))
+  act(() => useSessionStore.setState({ selectedSession: session("next") }))
   await act(async () => {})
   expect(screen.getByRole("alert").textContent).toBe("Requests are unavailable")
   await act(async () =>

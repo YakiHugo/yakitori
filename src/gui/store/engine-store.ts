@@ -12,7 +12,7 @@ import {
   textInputDraft,
 } from "../input-draft.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore, useSidebarStore } from "./app-store.ts"
+import { useSessionStore, useSidebarStore } from "./renderer-stores.ts"
 
 const selectionKey = "yakitori.engineSession"
 const pendingKey = (sessionId: string) => `yakitori.enginePending:${sessionId}`
@@ -41,7 +41,7 @@ export const initialEngineState: EngineState = {
   stopping: false,
 }
 export const useEngineStore = create<EngineState>(() => initialEngineState)
-const client = () => getAppRpcClient(useAppStore.getState().apiBase)
+const client = () => getAppRpcClient(useSessionStore.getState().apiBase)
 let revision = 0
 let refreshing = false
 let refreshAgain = false
@@ -85,7 +85,7 @@ export function clearEngineSelection() {
 }
 export function chooseNewEngine(engineId: string) {
   clearEngineSelection()
-  useAppStore.getState().clearSessionSelection()
+  useSessionStore.getState().clearSessionSelection()
   useEngineStore.setState((state) => ({
     engineId: engineId || undefined,
     draft: state.drafts[draftKey(engineId)] ?? textInputDraft(""),
@@ -110,7 +110,7 @@ async function inspectEngine(engineId: string): Promise<void> {
 
 export function startNewEngineSession(): void {
   const engineId = useEngineStore.getState().engineId
-  if (engineId === undefined) useAppStore.getState().startNewSession()
+  if (engineId === undefined) useSessionStore.getState().startNewSession()
   else chooseNewEngine(engineId)
 }
 
@@ -118,7 +118,9 @@ export async function selectEngineSession(
   session: Pick<EngineSessionSummary, "id" | "engineId" | "projectId">,
 ) {
   clearEngineSelection()
-  useAppStore.getState().clearSessionSelection({ projectId: session.projectId })
+  useSessionStore
+    .getState()
+    .clearSessionSelection({ projectId: session.projectId })
   useEngineStore.setState({
     engineId: session.engineId,
     sessionId: session.id,
@@ -216,7 +218,7 @@ export async function initializeEngineSessions() {
     )
       void refreshEngineSelection()
   })
-  useAppStore.subscribe((state, previous) => {
+  useSessionStore.subscribe((state, previous) => {
     if (
       state.sessionSelectionIntentRevision !==
       previous.sessionSelectionIntentRevision

@@ -9,17 +9,17 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SessionItems } from "../../src/gui/components/sidebar-sessions.tsx"
 import { useSessionRead } from "../../src/gui/hooks/use-session-read.ts"
+import { useEngineStore } from "../../src/gui/store/engine-store.ts"
 import {
-  createInitialAppState,
-  useAppStore,
+  useSessionStore,
   useSidebarStore,
   useUiOverlayStore,
-} from "../../src/gui/store/app-store.ts"
-import { useEngineStore } from "../../src/gui/store/engine-store.ts"
+} from "../../src/gui/store/renderer-stores.ts"
 import {
   sessionReadKey,
   useSessionReadStore,
 } from "../../src/gui/store/session-read-store.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type {
   ApiSessionDetail,
   ApiSessionSummary,
@@ -53,8 +53,8 @@ const detail: ApiSessionDetail = {
 
 beforeEach(() => {
   localStorage.clear()
-  useAppStore.setState(createInitialAppState())
-  useAppStore.setState((state) => ({
+  useSessionStore.setState(createInitialSessionState())
+  useSessionStore.setState((state) => ({
     execution: { ...state.execution, lastSeq: 20 },
   }))
   useEngineStore.setState({ engineId: undefined })
@@ -230,7 +230,7 @@ describe("session read acknowledgement", () => {
   })
 
   it("updates unread indicators across tabs and repairs a concurrent older write", () => {
-    const apiBase = useAppStore.getState().apiBase
+    const apiBase = useSessionStore.getState().apiBase
     useSessionReadStore
       .getState()
       .markRead(apiBase, summary.id, summary.rolloutId, 12)
@@ -266,7 +266,7 @@ describe("session read acknowledgement", () => {
   })
 
   it("does not acknowledge a completion until its transcript has replayed", () => {
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       selection: { sessionId: detail.id },
       selectedSession: detail,
       execution: { ...state.execution, lastSeq: 5 },
@@ -274,7 +274,7 @@ describe("session read acknowledgement", () => {
     renderHook(() => useSessionRead())
     expect(useSessionReadStore.getState().readSeqs).toEqual({})
     act(() =>
-      useAppStore.setState((state) => ({
+      useSessionStore.setState((state) => ({
         execution: { ...state.execution, lastSeq: 12 },
       })),
     )
@@ -282,7 +282,7 @@ describe("session read acknowledgement", () => {
   })
 
   it("waits for hydration and a focused, visible conversation", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: detail.id },
       selectedSession: detail,
       hydratingSessionId: detail.id,
@@ -305,7 +305,7 @@ describe("session read acknowledgement", () => {
   })
 
   it("keeps results unread while an external engine or a background tab is visible", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: detail.id },
       selectedSession: detail,
     })

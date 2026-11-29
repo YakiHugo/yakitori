@@ -19,11 +19,8 @@ import {
   trimInputDraft,
 } from "../input-draft.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import {
-  resolveEffectiveModel,
-  useAppStore,
-  useProvidersStore,
-} from "../store/app-store.ts"
+import { useProvidersStore, useSessionStore } from "../store/renderer-stores.ts"
+import { resolveEffectiveModel } from "../store/session-state.ts"
 import { removeThreadScope } from "../store/thread-scope-store.ts"
 import {
   useWorkspaceStore,
@@ -62,13 +59,15 @@ export function SideChatPanel({
   const [resolvingPermissions, setResolvingPermissions] = useState<
     ReadonlySet<string>
   >(new Set())
-  const [sessionSkills] = useState(() => useAppStore.getState().sessionSkills)
+  const [sessionSkills] = useState(
+    () => useSessionStore.getState().sessionSkills,
+  )
   const providers = useProvidersStore((state) => state.providers)
   const sending = useRef(false)
   const [stopping, setStopping] = useState(false)
   const stoppingTurn = useRef<string | undefined>(undefined)
   const [selection, setSelection] = useState<ModelSelection | undefined>(() => {
-    const state = useAppStore.getState()
+    const state = useSessionStore.getState()
     return resolveEffectiveModel({
       sessionCurrent:
         tab.sourceSessionId === undefined
@@ -670,16 +669,15 @@ export function SideChatPanel({
               selection={selection}
               routePreview={{ value: route?.preview }}
               onChange={(next) => {
-                const state = useAppStore.getState()
+                const { userPreference, defaultProvider, defaultModel } =
+                  useProvidersStore.getState()
                 setSelection(
                   next ??
                     resolveEffectiveModel({
                       sessionCurrent: undefined,
-                      userPreference:
-                        useProvidersStore.getState().userPreference,
-                      defaultProvider:
-                        useProvidersStore.getState().defaultProvider,
-                      defaultModel: useProvidersStore.getState().defaultModel,
+                      userPreference,
+                      defaultProvider,
+                      defaultModel,
                     }) ??
                     chatRef.current?.modelSelection,
                 )

@@ -1,7 +1,7 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useState } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { useUiOverlayStore } from "../store/app-store.ts"
 import { startNewEngineSession } from "../store/engine-store.ts"
+import { useUiOverlayStore } from "../store/renderer-stores.ts"
 import {
   selectWorkspacePresentation,
   useWorkspaceStore,

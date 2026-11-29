@@ -9,10 +9,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadUsageSummary } from "../../src/core/sqlite-thread-usage-projection.ts"
 import { UsageSection } from "../../src/gui/components/usage-section.tsx"
-import {
-  createInitialAppState,
-  useProvidersStore,
-} from "../../src/gui/store/app-store.ts"
+import { useProvidersStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
   emptyUsage,
   totalTokens,
@@ -73,7 +71,7 @@ const summary: ThreadUsageSummary = {
 
 beforeEach(() =>
   setTestRendererState({
-    ...createInitialAppState(),
+    ...createInitialSessionState(),
     usage: { summary, loading: false },
   }),
 )

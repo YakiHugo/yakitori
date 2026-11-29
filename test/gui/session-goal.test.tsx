@@ -6,9 +6,9 @@ import type { ThreadGoal } from "../../src/core/goal.ts"
 import { UserMessageCell } from "../../src/gui/components/cells/user-message-cell.tsx"
 import { GoalBar, GoalEditor } from "../../src/gui/components/session-goal.tsx"
 import {
-  useAppStore,
+  useSessionStore,
   useUiOverlayStore,
-} from "../../src/gui/store/app-store.ts"
+} from "../../src/gui/store/renderer-stores.ts"
 import type {
   ApiSessionDetail,
   ApiSetGoalRequest,
@@ -57,7 +57,7 @@ const session: ApiSessionDetail = {
 
 beforeEach(() => {
   fakeRef.current = new FakeRpcClient()
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: session.id },
     selectedSession: session,
   })
@@ -65,7 +65,7 @@ beforeEach(() => {
     if (method === "goal/clear") return { goal: null }
     if (method !== "goal/set") throw new Error(`Unexpected request: ${method}`)
     const input = params as ApiSetGoalRequest
-    const previous = useAppStore.getState().selectedSession?.goal ?? goal
+    const previous = useSessionStore.getState().selectedSession?.goal ?? goal
     const { tokenBudget: _tokenBudget, ...base } = previous
     return {
       goal: {
@@ -86,7 +86,7 @@ afterEach(cleanup)
 
 describe("session goal", () => {
   it("marks the originating goal message without offering a goal action", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selectedSession: { ...session, goal: { ...goal, inputId: "input_1" } },
     })
     render(
@@ -132,7 +132,7 @@ describe("session goal", () => {
     "usage_limited",
     "budget_limited",
   ] as const)("shows the allowed control for %s", (status) => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selectedSession: {
         ...session,
         goal: { ...goal, status, tokenBudget: 1000 },
@@ -146,7 +146,7 @@ describe("session goal", () => {
   })
 
   it("hides a completed goal when opening a session", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selectedSession: { ...session, goal: { ...goal, status: "complete" } },
     })
     render(<GoalBar />)
@@ -162,7 +162,7 @@ describe("session goal", () => {
     )
     expect(screen.getByRole("region", { name: "Session goal" })).toBeDefined()
     act(() =>
-      useAppStore.setState({
+      useSessionStore.setState({
         selectedSession: { ...session, goal: { ...goal, status: "complete" } },
       }),
     )
@@ -207,7 +207,7 @@ describe("session goal", () => {
       " and test it",
     )
     act(() =>
-      useAppStore.setState({
+      useSessionStore.setState({
         selectedSession: { ...session, goal: { ...goal, tokensUsed: 800 } },
       }),
     )
@@ -236,7 +236,7 @@ it("keeps goal saves scoped to their conversation while the editor switches sess
   })
   fireEvent.click(screen.getByRole("button", { name: "Save" }))
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_2" },
       selectedSession: {
         ...session,
@@ -291,7 +291,7 @@ it("does not mark a superseded goal write as the saved draft", async () => {
     loadProjects: async () => {},
     loadSessions: async () => false,
   })
-  await useAppStore.getState().boot()
+  await useSessionStore.getState().boot()
   let finish: ((value: unknown) => void) | undefined
   fakeRef.current.respond = (method) => {
     if (method !== "goal/set") throw new Error(method)
@@ -314,7 +314,7 @@ it("does not mark a superseded goal write as the saved draft", async () => {
   await act(async () =>
     finish?.({ goal: { ...goal, objective: "My pending change" } }),
   )
-  expect(useAppStore.getState().selectedSession?.goal?.objective).toBe(
+  expect(useSessionStore.getState().selectedSession?.goal?.objective).toBe(
     "New authoritative goal",
   )
   expect(screen.getByRole("textbox", { name: "Goal" })).toHaveProperty(
@@ -346,7 +346,9 @@ it.each([
   await act(async () =>
     fireEvent.click(screen.getByRole("button", { name: "Save" })),
   )
-  expect(useAppStore.getState().selectedSession?.goal?.tokenBudget).toBe(100)
+  expect(useSessionStore.getState().selectedSession?.goal?.tokenBudget).toBe(
+    100,
+  )
   expect(screen.getByRole("button", { name: "Save" })).toHaveProperty(
     "disabled",
     true,

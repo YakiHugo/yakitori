@@ -1,5 +1,5 @@
-import { Globe } from "lucide-react"
 import { defaultSchema, type Schema } from "hast-util-sanitize"
+import { Globe } from "lucide-react"
 import type { MouseEvent, ReactNode } from "react"
 import {
   createContext,
@@ -32,7 +32,7 @@ import {
   useHighlighter,
 } from "../lib/syntax-highlighter.ts"
 import { cn } from "../lib/utils.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { FileGlyph } from "./file-glyph.tsx"
 import { MarkdownCitation } from "./markdown-citation.tsx"
@@ -386,7 +386,7 @@ export const MarkdownView = memo(function MarkdownView({
   sources?: readonly CitationSource[] | undefined
   citationListId?: string
 }>) {
-  const defaultApiBase = useAppStore((state) => state.apiBase)
+  const defaultApiBase = useSessionStore((state) => state.apiBase)
   const apiBase = apiBaseOverride ?? defaultApiBase
   const citations = useMemo(
     () =>

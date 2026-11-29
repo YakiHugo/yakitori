@@ -1,4 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { Check } from "lucide-react"
 import { type FormEvent, useEffect, useRef, useState } from "react"
 import type {
@@ -6,9 +5,10 @@ import type {
   ProviderPreset,
 } from "../../protocol/providers.ts"
 import { supportsOpenAIRequestWarmup } from "../../shared/request-warmup-policy.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { createSettingsWriter } from "../lib/settings-writer.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { ProviderLogo } from "./provider-logo.tsx"
 import { ProviderModels } from "./provider-models.tsx"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
@@ -68,7 +68,8 @@ export function ProviderEditor({
       write: onApply,
       changed(status) {
         if (mounted.current) setApplyError(status.error)
-        else if (status.error) useAppStore.setState({ message: status.error })
+        else if (status.error)
+          useSessionStore.setState({ message: status.error })
       },
     }),
   )

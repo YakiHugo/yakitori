@@ -2,7 +2,7 @@ import type {
   WorkspaceBrowserBridge,
   WorkspaceBrowserShowRequest,
 } from "../protocol/workspace-browser.ts"
-import { useAppStore, useUiOverlayStore } from "./store/app-store.ts"
+import { useSessionStore, useUiOverlayStore } from "./store/renderer-stores.ts"
 import {
   selectWorkspacePresentation,
   useWorkspaceStore,
@@ -18,7 +18,7 @@ export function connectBrowserViewRequests(
   const handle = async (request: WorkspaceBrowserShowRequest) => {
     const eligible = () => {
       const workspace = useWorkspaceStore.getState()
-      const app = useAppStore.getState()
+      const app = useSessionStore.getState()
       const ownerThreadId =
         app.sessionThreadIds[request.ownerSessionId] ?? request.ownerSessionId
       return (
@@ -94,7 +94,7 @@ export function connectBrowserViewRequests(
     else if (state.openerTabId)
       workspace.adoptBrowserPopup(state.tabId, state.openerTabId)
     else if (state.ownerSessionId) {
-      const app = useAppStore.getState()
+      const app = useSessionStore.getState()
       workspace.adoptAgentBrowser(
         state.tabId,
         app.sessionThreadIds[state.ownerSessionId] ?? state.ownerSessionId,

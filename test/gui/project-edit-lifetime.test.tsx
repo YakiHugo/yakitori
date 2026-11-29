@@ -4,10 +4,10 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
 import {
-  createInitialAppState,
-  useAppStore,
+  useSessionStore,
   useSidebarStore,
-} from "../../src/gui/store/app-store.ts"
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ApiProject } from "../../src/server/protocol.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
@@ -35,7 +35,7 @@ beforeEach(() => {
   fakeRef.current = new FakeRpcClient()
   window.localStorage.clear()
   setTestRendererState({
-    ...createInitialAppState(),
+    ...createInitialSessionState(),
     projects: [project],
     currentProject: project.id,
     sessionsByProject: {
@@ -73,7 +73,7 @@ it("keeps a reopened project draft when a dismissed editor's save completes", as
     projectId: project.id,
     name: "First saved name",
   })
-  expect(useAppStore.getState().busy).toBe(true)
+  expect(useSessionStore.getState().busy).toBe(true)
   await user.click(screen.getByRole("button", { name: "Cancel" }))
   expect(screen.queryByRole("dialog")).toBeNull()
   await user.click(

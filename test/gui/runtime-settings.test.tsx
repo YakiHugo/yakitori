@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
-import { createInitialAppState } from "../../src/gui/store/app-store.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ConfigurationSnapshot } from "../../src/protocol/configuration.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
@@ -27,7 +27,7 @@ function snapshot(enabled = false, version = "first"): ConfigurationSnapshot {
 beforeEach(() => {
   vi.useFakeTimers()
   setTestRendererState({
-    ...createInitialAppState(),
+    ...createInitialSessionState(),
     settingsSection: "general",
   })
   request

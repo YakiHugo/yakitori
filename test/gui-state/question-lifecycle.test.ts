@@ -3,10 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
 import { inputRecoveryMemory } from "../../src/gui/input-recovery-memory.ts"
 import { questionAnswerMemory } from "../../src/gui/question-answer-memory.ts"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
   clearThreadScopes,
   readThreadScopeValue,
@@ -95,7 +93,7 @@ function completed(
 }
 
 async function open() {
-  await useAppStore.getState().selectSession(session.id)
+  await useSessionStore.getState().selectSession(session.id)
   const stream = fakeRef.current.streams.at(-1)
   if (stream === undefined) throw new Error("Missing stream")
   stream.emitSnapshot({ session })
@@ -110,10 +108,10 @@ beforeEach(() => {
   questionAnswerMemory.clear()
   fakeRef.current = new FakeRpcClient()
   setTestRendererState(
-    { ...useAppStore.getInitialState(), ...createInitialAppState() },
+    { ...useSessionStore.getInitialState(), ...createInitialSessionState() },
     true,
   )
-  useAppStore.setState({ apiBase: "http://questions.test" })
+  useSessionStore.setState({ apiBase: "http://questions.test" })
 })
 
 it.each([
@@ -149,12 +147,12 @@ it.each([
       },
     ],
   }
-  useAppStore.getState().setPromptDraft(draft)
+  useSessionStore.getState().setPromptDraft(draft)
   stream.emitEvent(completed(3, status))
   stream.emitEvent(completed(3, status))
-  expect(useAppStore.getState().execution.pendingQuestionIds).toEqual([])
-  expect(useAppStore.getState().promptDraft).toEqual(draft)
-  expect(useAppStore.getState().promptExcerpts).toMatchObject([
+  expect(useSessionStore.getState().execution.pendingQuestionIds).toEqual([])
+  expect(useSessionStore.getState().promptDraft).toEqual(draft)
+  expect(useSessionStore.getState().promptExcerpts).toMatchObject([
     {
       text: "Where?",
       comment: "Downloads",
@@ -189,8 +187,8 @@ it("recovers after a transient terminal notice without duplicating on durable co
     createdAt: session.createdAt,
   })
   stream.emitEvent(completed(2, "interrupted"))
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
-  expect(useAppStore.getState().promptExcerpts).toMatchObject([
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptExcerpts).toMatchObject([
     { text: "Where?", comment: "Workspace" },
   ])
 })
@@ -214,9 +212,9 @@ it.each([
     ],
   })
   stream.emitReady()
-  expect(useAppStore.getState().execution.pendingQuestionIds).toEqual([])
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
-  expect(useAppStore.getState().promptExcerpts).toMatchObject([
+  expect(useSessionStore.getState().execution.pendingQuestionIds).toEqual([])
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptExcerpts).toMatchObject([
     { text: "Where?", comment: "Workspace" },
   ])
 })
@@ -227,11 +225,11 @@ it("does not recover skipped answers at turn end", async () => {
   writeThreadScopeValue(session.id, "questions:ask_where:answers", [
     "Discard me",
   ])
-  useAppStore.getState().dismissQuestions("ask_where")
+  useSessionStore.getState().dismissQuestions("ask_where")
   stream.emitEvent(completed(2, "completed"))
-  expect(useAppStore.getState().execution.pendingQuestionIds).toEqual([])
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().execution.pendingQuestionIds).toEqual([])
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
 })
 
 it("clears questions when an ordinary queued message is accepted", async () => {
@@ -264,14 +262,16 @@ it("clears questions when an ordinary queued message is accepted", async () => {
     if (method === "session/queue/list") return { items: [] }
     throw new Error(`Unexpected request: ${method}`)
   }
-  await useAppStore.getState().admitInput(textInputDraft("Continue"), "queue")
-  expect(useAppStore.getState().execution.pendingQuestionIds).toEqual([])
+  await useSessionStore
+    .getState()
+    .admitInput(textInputDraft("Continue"), "queue")
+  expect(useSessionStore.getState().execution.pendingQuestionIds).toEqual([])
   expect(
     readThreadScopeValue(session.id, "questions:ask_sent:answers", []),
   ).toEqual(["Already sent"])
   stream.emitEvent(completed(3, "completed"))
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
 })
 
 it("keeps questions asked after an ordinary input when its RPC response arrives late", async () => {
@@ -288,7 +288,7 @@ it("keeps questions asked after an ordinary input when its RPC response arrives 
     throw new Error(`Unexpected request: ${method}`)
   }
   const content = inputContent(textInputDraft("Continue"))
-  const submitting = useAppStore
+  const submitting = useSessionStore
     .getState()
     .admitInput(textInputDraft("Continue"))
   await vi.waitFor(() => expect(requestId).not.toBe(""))
@@ -311,7 +311,7 @@ it("keeps questions asked after an ordinary input when its RPC response arrives 
   stream.emitEvent(question(3, "ask_new"))
   response.resolve({ requestId, turnId: "turn_questions", content })
   await submitting
-  expect(useAppStore.getState().execution.pendingQuestionIds).toEqual([
+  expect(useSessionStore.getState().execution.pendingQuestionIds).toEqual([
     "ask_new",
   ])
 })
@@ -329,16 +329,16 @@ it("recovers a rejected closed answer once after its outbox is released", async 
     ["Workspace"],
   )
   stream.emitEvent(completed(2, "completed"))
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
   questionAnswerMemory.acknowledge(
     "http://questions.test",
     session.id,
     "ask_where",
   )
-  useAppStore.getState().restoreQuestionDraft(session.id, "ask_where")
-  useAppStore.getState().restoreQuestionDraft(session.id, "ask_where")
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
-  expect(useAppStore.getState().promptExcerpts).toMatchObject([
+  useSessionStore.getState().restoreQuestionDraft(session.id, "ask_where")
+  useSessionStore.getState().restoreQuestionDraft(session.id, "ask_where")
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptExcerpts).toMatchObject([
     { text: "Where?", comment: "Workspace" },
   ])
 })
@@ -350,8 +350,8 @@ it("sends recovered question answers as editable annotations alongside existing 
     text: "Existing excerpt",
     source: { kind: "file" as const, label: "Notes", path: "/notes.md" },
   }
-  useAppStore.getState().addPromptExcerpt(existing)
-  useAppStore.getState().setPromptDraft(textInputDraft("Follow-up"))
+  useSessionStore.getState().addPromptExcerpt(existing)
+  useSessionStore.getState().setPromptDraft(textInputDraft("Follow-up"))
   stream.emitEvent(question(1))
   writeThreadScopeValue(session.id, "questions:ask_where:answers", [
     "Workspace",
@@ -359,9 +359,9 @@ it("sends recovered question answers as editable annotations alongside existing 
   ])
   stream.emitEvent(completed(2, "completed"))
   expect(
-    await useAppStore.getState().loadHistoryThrough("item_ask_where"),
+    await useSessionStore.getState().loadHistoryThrough("item_ask_where"),
   ).toBe(true)
-  const excerpts = useAppStore.getState().promptExcerpts
+  const excerpts = useSessionStore.getState().promptExcerpts
   expect(excerpts).toMatchObject([
     existing,
     { text: "Where?", comment: "Workspace" },
@@ -370,7 +370,7 @@ it("sends recovered question answers as editable annotations alongside existing 
   const questionExcerpt = excerpts[1]
   if (questionExcerpt === undefined)
     throw new Error("Missing question reference")
-  useAppStore
+  useSessionStore
     .getState()
     .updatePromptExcerpt({ ...questionExcerpt, comment: "Downloads instead" })
   fakeRef.current.respond = (method, params) => {
@@ -385,7 +385,7 @@ it("sends recovered question answers as editable annotations alongside existing 
     if (method === "session/queue/list") return { items: [] }
     throw new Error(`Unexpected request: ${method}`)
   }
-  await useAppStore.getState().admitInput(textInputDraft("Follow-up"))
+  await useSessionStore.getState().admitInput(textInputDraft("Follow-up"))
   const sent = fakeRef.current.requestsFor("session/input")[0]?.params as {
     content: { text: string; references: unknown[] }
   }

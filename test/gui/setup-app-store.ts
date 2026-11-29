@@ -9,10 +9,10 @@ if (typeof window !== "undefined") {
     const { setTestRendererState } = await import(
       "../support/renderer-state-fixture.ts"
     )
-    const { createInitialAppState } = await import(
-      "../../src/gui/store/app-store.ts"
+    const { createInitialSessionState } = await import(
+      "../../src/gui/store/session-state.ts"
     )
-    setTestRendererState(createInitialAppState(), true)
+    setTestRendererState(createInitialSessionState(), true)
     const { clearThreadScopes } = await import(
       "../../src/gui/store/thread-scope-store.ts"
     )

@@ -1,17 +1,17 @@
 import { useEffect } from "react"
-import { useAppStore, useUiOverlayStore } from "../store/app-store.ts"
 import { useEngineStore } from "../store/engine-store.ts"
+import { useSessionStore, useUiOverlayStore } from "../store/renderer-stores.ts"
 import { useSessionReadStore } from "../store/session-read-store.ts"
 
 export function useSessionRead(): void {
-  const apiBase = useAppStore((state) => state.apiBase)
-  const sessionId = useAppStore((state) => state.selection.sessionId)
-  const rolloutId = useAppStore((state) =>
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const sessionId = useSessionStore((state) => state.selection.sessionId)
+  const rolloutId = useSessionStore((state) =>
     state.selectedSession?.id === state.selection.sessionId
       ? state.selectedSession?.rolloutId
       : undefined,
   )
-  const completionSeq = useAppStore((state) =>
+  const completionSeq = useSessionStore((state) =>
     state.selectedSession?.id === state.selection.sessionId
       ? state.selectedSession?.latestCompletionSeq
       : undefined,
@@ -19,7 +19,7 @@ export function useSessionRead(): void {
   const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
   )
-  const visible = useAppStore(
+  const visible = useSessionStore(
     (state) =>
       state.hydratingSessionId === undefined &&
       !settingsOpen &&

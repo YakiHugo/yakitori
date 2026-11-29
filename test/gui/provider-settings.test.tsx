@@ -13,10 +13,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ProviderSettings } from "../../src/gui/components/provider-settings.tsx"
 import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
 import {
-  createInitialAppState,
-  useAppStore,
+  useSessionStore,
   useUiOverlayStore,
-} from "../../src/gui/store/app-store.ts"
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
   type ProviderPreset,
   providerPresets,
@@ -145,7 +145,7 @@ beforeEach(() => {
   )
   loadProviders.mockReset().mockResolvedValue()
   setTestRendererState({
-    ...createInitialAppState(),
+    ...createInitialSessionState(),
     loadProviders,
     loadUsage: async () => {},
   })
@@ -154,7 +154,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   providerChanges.clear()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 async function openAccountSettings() {

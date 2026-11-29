@@ -17,10 +17,10 @@ import {
   projectExecutionView,
 } from "../../src/gui/execution-view.ts"
 import {
-  createInitialAppState,
-  useAppStore,
   useProvidersStore,
-} from "../../src/gui/store/app-store.ts"
+  useSessionStore,
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
   selectWorkspacePresentation,
   useWorkspaceStore,
@@ -171,7 +171,7 @@ beforeEach(() => {
     }
   })
   setTestRendererState({
-    ...createInitialAppState(),
+    ...createInitialSessionState(),
     selection: { sessionId: "main-session" },
     modelSelections: { "main-session": modelA },
     userPreference: modelA,
@@ -218,7 +218,7 @@ afterEach(() => {
       "": { open: false, expanded: false, activeId: undefined },
     },
   })
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 describe("side chat panel", () => {
@@ -274,7 +274,7 @@ describe("side chat panel", () => {
 
   it("routes Escape only to the side turn and remains stopping after its acknowledgement", async () => {
     const mainCancel = vi.fn(async () => {})
-    useAppStore.setState({ cancelTurn: mainCancel })
+    useSessionStore.setState({ cancelTurn: mainCancel })
     client.request.mockImplementation(async (method) => {
       if (method === "sideChat/create")
         return snapshot(1, { activeTurnId: "side_turn" })
@@ -306,7 +306,7 @@ describe("side chat panel", () => {
     expect(requests("sideChat/cancel")).toHaveLength(1)
     expect(mainCancel).not.toHaveBeenCalled()
     expect(editor.textContent).toBe("Explain")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Main conversation draft"),
     )
     await act(async () => {
@@ -431,7 +431,7 @@ describe("side chat panel", () => {
         modelSelection: { ...modelA, effort: "high" },
       }),
     )
-    expect(useAppStore.getState().modelSelections["main-session"]).toEqual({
+    expect(useSessionStore.getState().modelSelections["main-session"]).toEqual({
       ...modelA,
       effort: "low",
     })
@@ -982,7 +982,7 @@ describe("side chat panel", () => {
       screen.getByRole("button", { name: "Select model and effort" }),
     )
     await user.click(screen.getByRole("button", { name: "Model B" }))
-    expect(useAppStore.getState().modelSelections["main-session"]).toEqual(
+    expect(useSessionStore.getState().modelSelections["main-session"]).toEqual(
       modelA,
     )
     expect(useProvidersStore.getState().userPreference).toEqual(modelA)
@@ -996,7 +996,7 @@ describe("side chat panel", () => {
       modelSelection: modelB,
     })
     await act(async () =>
-      useAppStore.setState({
+      useSessionStore.setState({
         modelSelections: { "main-session": { provider: "test", model: "c" } },
       }),
     )
@@ -1014,7 +1014,7 @@ describe("side chat panel", () => {
     const reselected = requests("sideChat/send")[3]
     expect(reselected?.requestId).not.toBe(changed?.requestId)
     expect(reselected?.modelSelection).toEqual(modelA)
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Main conversation draft"),
     )
   })
@@ -1101,7 +1101,7 @@ describe("side chat panel", () => {
         }) as HTMLElement
       ).textContent,
     ).toBe("Explain")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Main conversation draft"),
     )
   })
@@ -1141,7 +1141,7 @@ describe("side chat panel", () => {
       `http://api.test/attachments/uploads/${id}`,
     )
     expect(request.mock.calls[0]?.[1]?.body).toBe(file)
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Main conversation draft"),
     )
   })
@@ -1202,11 +1202,11 @@ describe("side chat panel", () => {
     )
     expect(requests("sideChat/send")[1]).toEqual(requests("sideChat/send")[0])
     expect(
-      (useAppStore.getState().promptDraft?.attachments ?? []).filter(
+      (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
         (attachment) => attachment.mediaType !== "application/pdf",
       ),
     ).toEqual(inputParts("").attachments)
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Main conversation draft"),
     )
   })
@@ -1218,7 +1218,7 @@ describe("side chat panel", () => {
       path: "/repo/review/SKILL.md",
       scope: "repo" as const,
     }
-    useAppStore.setState({ sessionSkills: [skill] })
+    useSessionStore.setState({ sessionSkills: [skill] })
     client.request.mockImplementation(async (method) => {
       if (method === "sideChat/create") return snapshot()
       if (method === "sideChat/send") return acceptedSnapshot(1)
@@ -1253,7 +1253,7 @@ describe("side chat panel", () => {
     expect(side?.kind === "chat" && side.draft).toMatchObject({
       text: expect.stringContaining("/repo/review/SKILL.md"),
     })
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Main conversation draft"),
     )
     expect(requests("sideChat/send")).toHaveLength(1)
@@ -1299,7 +1299,7 @@ describe("side chat panel", () => {
       },
     ])
     expect(screen.queryByRole("button", { name: "Allow" })).toBeNull()
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Main conversation draft"),
     )
   })
@@ -1313,7 +1313,7 @@ describe("side chat panel", () => {
     const user = userEvent.setup()
     render(<Panel />)
     await act(async () =>
-      useAppStore.setState({
+      useSessionStore.setState({
         selection: { sessionId: "other-main" },
         modelSelections: { "other-main": modelB },
       }),

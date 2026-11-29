@@ -7,10 +7,10 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { createSettingsWriter } from "../lib/settings-writer.ts"
 import {
-  useAppStore,
   useProvidersStore,
+  useSessionStore,
   useUiOverlayStore,
-} from "../store/app-store.ts"
+} from "../store/renderer-stores.ts"
 import { ModelConfigurationPanel } from "./model-configuration-panel.tsx"
 import { ProviderModels } from "./provider-models.tsx"
 import { Button } from "./ui/button.tsx"
@@ -122,7 +122,7 @@ function AccountModels({
             readNeeded.current = false
             setRevision((value) => value + 1)
           }
-        } else if (next.error) useAppStore.setState({ message: next.error })
+        } else if (next.error) useSessionStore.setState({ message: next.error })
       },
     }),
   )

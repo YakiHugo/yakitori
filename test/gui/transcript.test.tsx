@@ -17,10 +17,8 @@ import {
   type ExecutionEntry,
   reduceExecutionView,
 } from "../../src/gui/execution-view.ts"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { createEventEnvelope } from "../../src/kernel/events.ts"
 import type { ContextExcerpt } from "../../src/protocol/input-context.ts"
 import { fileReadExecution } from "../../src/runtime/tools/execution-descriptors.ts"
@@ -29,9 +27,9 @@ import { inputParts } from "./input-fixtures.ts"
 
 const at = "2026-09-12T00:00:00Z"
 const historyActions = {
-  loadEarlierHistory: useAppStore.getState().loadEarlierHistory,
-  prefetchEarlierHistory: useAppStore.getState().prefetchEarlierHistory,
-  loadHistoryThrough: useAppStore.getState().loadHistoryThrough,
+  loadEarlierHistory: useSessionStore.getState().loadEarlierHistory,
+  prefetchEarlierHistory: useSessionStore.getState().prefetchEarlierHistory,
+  loadHistoryThrough: useSessionStore.getState().loadHistoryThrough,
 }
 const entries: ExecutionEntry[] = [
   {
@@ -142,7 +140,7 @@ beforeEach(() => {
   })
   vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id))
   setTestRendererState({
-    ...createInitialAppState(),
+    ...createInitialSessionState(),
     ...historyActions,
     selection: { sessionId: "session_1" },
     execution: {
@@ -181,7 +179,7 @@ it("shows an incoming agent task as a sourced message without user edit actions"
       },
     },
   })
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: reduceExecutionView(createExecutionViewState(), {
       type: "durable",
       event,
@@ -221,7 +219,7 @@ it("keeps the visible message stationary when streaming continues during an earl
           options?.beforePrepend?.()
           prependHeight = 300
           height += 300
-          useAppStore.setState((state) => ({
+          useSessionStore.setState((state) => ({
             historyBefore: undefined,
             execution: {
               ...state.execution,
@@ -232,7 +230,7 @@ it("keeps the visible message stationary when streaming continues during an earl
         }
       }),
   )
-  useAppStore.setState({ historyBefore: 10, loadEarlierHistory })
+  useSessionStore.setState({ historyBefore: 10, loadEarlierHistory })
   render(<Transcript />)
   const viewport = document.querySelector<HTMLElement>(
     ".conversation-transcript-viewport",
@@ -254,7 +252,7 @@ it("keeps the visible message stationary when streaming continues during an earl
 
   act(() => {
     height += 200
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: {
         ...state.execution,
         entries: [
@@ -289,7 +287,7 @@ it("keeps the visible message stationary when streaming continues during an earl
 it("waits for upward intent before loading history above a short latest reply", async () => {
   const loadEarlierHistory = vi.fn(async () => false)
   const prefetchEarlierHistory = vi.fn(async () => true)
-  useAppStore.setState({
+  useSessionStore.setState({
     historyBefore: 10,
     loadEarlierHistory,
     prefetchEarlierHistory,
@@ -324,7 +322,7 @@ it("preserves scroll when an earlier page replaces the first turn block", async 
     async (options?: Readonly<{ beforePrepend?: () => void }>) => {
       options?.beforePrepend?.()
       height += 300
-      useAppStore.setState((state) => ({
+      useSessionStore.setState((state) => ({
         historyBefore: undefined,
         execution: {
           ...state.execution,
@@ -344,7 +342,7 @@ it("preserves scroll when an earlier page replaces the first turn block", async 
       return true
     },
   )
-  useAppStore.setState((state) => ({
+  useSessionStore.setState((state) => ({
     historyBefore: 10,
     loadEarlierHistory,
     execution: { ...state.execution, entries: entries.slice(1) },
@@ -370,7 +368,7 @@ it("preserves scroll when an earlier page replaces the first turn block", async 
 it("prefetches within one viewport of the earlier boundary without rendering or moving scroll", () => {
   const prefetchEarlierHistory = vi.fn(async () => true)
   const loadEarlierHistory = vi.fn(async () => false)
-  useAppStore.setState({
+  useSessionStore.setState({
     historyBefore: 10,
     prefetchEarlierHistory,
     loadEarlierHistory,
@@ -390,8 +388,8 @@ it("prefetches within one viewport of the earlier boundary without rendering or 
   expect(prefetchEarlierHistory).toHaveBeenCalledTimes(1)
   expect(loadEarlierHistory).not.toHaveBeenCalled()
   expect(viewport.scrollTop).toBe(399)
-  expect(useAppStore.getState().historyBefore).toBe(10)
-  expect(useAppStore.getState().execution.entries).toBe(entries)
+  expect(useSessionStore.getState().historyBefore).toBe(10)
+  expect(useSessionStore.getState().execution.entries).toBe(entries)
 })
 
 it("requests one earlier page to fill an initially unfilled viewport", async () => {
@@ -399,7 +397,7 @@ it("requests one earlier page to fill an initially unfilled viewport", async () 
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(400)
   const prefetchEarlierHistory = vi.fn(async () => true)
   const loadEarlierHistory = vi.fn(async () => false)
-  useAppStore.setState({
+  useSessionStore.setState({
     historyBefore: 10,
     prefetchEarlierHistory,
     loadEarlierHistory,
@@ -451,7 +449,7 @@ it.each([
             at,
           }
   const loadHistoryThrough = vi.fn(async () => {
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       historyBefore: undefined,
       execution: {
         ...state.execution,
@@ -475,7 +473,7 @@ it.each([
     }))
     return true
   })
-  useAppStore.setState({ historyBefore: 10, loadHistoryThrough })
+  useSessionStore.setState({ historyBefore: 10, loadHistoryThrough })
   const excerpt: ContextExcerpt = {
     id: "excerpt_earlier",
     text: kind === "question" ? "Which environment?" : "Earlier commentary",
@@ -550,9 +548,9 @@ it("reveals collapsed commentary when following a saved excerpt source", () => {
 })
 
 it("collapses completed process output and keeps the final answer visible", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries.slice(0, 3),
         readTool("tool_between_reasoning", "src/index.ts"),
@@ -623,9 +621,9 @@ it("collapses completed process output and keeps the final answer visible", () =
 })
 
 it("retains the completed compaction boundary when process activity is collapsed", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries.slice(0, -1),
         {
@@ -645,9 +643,9 @@ it("retains the completed compaction boundary when process activity is collapsed
 })
 
 it("groups adjacent tool actions behind a deterministic collapsed summary", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       activeTurnId: "turn_1",
       entries: [
         ...entries.slice(0, 2),
@@ -684,9 +682,9 @@ it("groups adjacent tool actions behind a deterministic collapsed summary", () =
 })
 
 it("shows a failed single action directly with its error visible", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       activeTurnId: "turn_1",
       entries: [
         ...entries.slice(0, 2),
@@ -707,9 +705,9 @@ it("shows a failed single action directly with its error visible", () => {
 })
 
 it("keeps a failed batch compact and preserves opened output across folds", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       activeTurnId: "turn_1",
       entries: [
         entries[0] as ExecutionEntry,
@@ -758,16 +756,19 @@ it("keeps a failed batch compact and preserves opened output across folds", () =
 })
 
 it("keeps live process history available until the turn has a final answer", () => {
-  useAppStore.setState({
-    execution: { ...useAppStore.getState().execution, activeTurnId: "turn_1" },
+  useSessionStore.setState({
+    execution: {
+      ...useSessionStore.getState().execution,
+      activeTurnId: "turn_1",
+    },
   })
   render(<Transcript />)
   expect(screen.getByRole("button", { name: /^Working / })).toBeDefined()
   expect(screen.getByText("Final answer")).toBeDefined()
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       execution: {
-        ...useAppStore.getState().execution,
+        ...useSessionStore.getState().execution,
         entries: [
           ...entries,
           {
@@ -806,18 +807,18 @@ it("keeps a marked final answer mounted outside commentary through completion", 
     status: "streaming",
   }
   const active = {
-    ...useAppStore.getState().execution,
+    ...useSessionStore.getState().execution,
     activeTurnId: "turn_1",
     turnTimings: { turn_1: { startedAt: at } },
     entries: [progress, answer],
   }
-  useAppStore.setState({ execution: active })
+  useSessionStore.setState({ execution: active })
   render(<Transcript />)
   const content = screen.getByText(answer.text)
   expect(content.closest("ol")).toBeNull()
   expect(screen.getByText(progress.text).closest("ol")).not.toBeNull()
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       execution: {
         ...active,
         activeTurnId: undefined,
@@ -847,19 +848,19 @@ it("keeps unmarked prose in the process when a tool follows within the layout wi
     at,
   }
   const active = {
-    ...useAppStore.getState().execution,
+    ...useSessionStore.getState().execution,
     activeTurnId: "turn_1",
     turnTimings: { turn_1: { startedAt: at } },
     entries: [answer],
   }
-  useAppStore.setState({ execution: active })
+  useSessionStore.setState({ execution: active })
   render(<Transcript />)
   const narrative = screen.getByText(answer.text)
   const timeline = narrative.closest("ol")
   expect(timeline).not.toBeNull()
   act(() => {
     vi.advanceTimersByTime(60)
-    useAppStore.setState({
+    useSessionStore.setState({
       execution: {
         ...active,
         entries: [answer, readTool("read", "result.ts", "running")],
@@ -874,9 +875,9 @@ it("keeps unmarked prose in the process when a tool follows within the layout wi
 it("updates elapsed work time and collapses an open live trace when the turn completes", () => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date("2026-09-12T00:00:58Z"))
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       activeTurnId: "turn_1",
       turnTimings: { turn_1: { startedAt: at } },
     },
@@ -896,9 +897,9 @@ it("updates elapsed work time and collapses an open live trace when the turn com
   expect(screen.getByText("Checking the implementation")).toBeDefined()
 
   act(() => {
-    useAppStore.setState({
+    useSessionStore.setState({
       execution: {
-        ...useAppStore.getState().execution,
+        ...useSessionStore.getState().execution,
         activeTurnId: undefined,
         turnTimings: {
           turn_1: { startedAt: at, completedAt: "2026-09-12T00:01:02Z" },
@@ -924,9 +925,9 @@ it("updates elapsed work time and collapses an open live trace when the turn com
 })
 
 it("provides a completed activity disclosure when the turn has no reasoning", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries.filter((entry) => entry.kind !== "reasoning").slice(0, 2),
         readTool("read_only", "src/index.ts"),
@@ -947,9 +948,9 @@ it("provides a completed activity disclosure when the turn has no reasoning", ()
 })
 
 it("retains title-only reasoning and preserves headings when expanding full reasoning", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       activeTurnId: "turn_1",
       turnTimings: { turn_1: { startedAt: at } },
       entries: [
@@ -1017,9 +1018,9 @@ it("retains title-only reasoning and preserves headings when expanding full reas
 })
 
 it("keeps raw reasoning inside tool batches and reveals the original process order", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries.slice(0, 2),
         {
@@ -1088,9 +1089,9 @@ it("keeps narration and reasoning separate from adjacent tool batches", () => {
   const first = readTool("first", "src/one.ts")
   const second = readTool("second", "src/two.ts")
   const third = readTool("third", "src/three.ts")
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries.slice(0, 1),
         {
@@ -1183,7 +1184,7 @@ it("preserves an opened single tool when its batch grows and the turn completes"
     status: "completed",
     at,
   }
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
       ...createExecutionViewState(),
       activeTurnId: "turn_1",
@@ -1197,7 +1198,7 @@ it("preserves an opened single tool when its batch grows and the turn completes"
   const originalOutput = screen.getByText("src/one.ts contents")
 
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: {
         ...state.execution,
         entries: [...state.execution.entries, thought, second],
@@ -1217,7 +1218,7 @@ it("preserves an opened single tool when its batch grows and the turn completes"
   ).toBe("true")
 
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: {
         ...state.execution,
         activeTurnId: undefined,
@@ -1256,9 +1257,9 @@ it("preserves an opened single tool when its batch grows and the turn completes"
 
 it("selects final parts without hiding commentary from the same conversation item", () => {
   const source = { callId: "final_call", itemId: "answer_source" }
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       turnTimings: {
         turn_1: {
           startedAt: at,
@@ -1301,7 +1302,7 @@ it("selects final parts without hiding commentary from the same conversation ite
 })
 
 it("shows retry activity before any output and restores the activity heading on recovery", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
       ...createExecutionViewState(),
       entries: entries.slice(0, 1),
@@ -1315,7 +1316,7 @@ it("shows retry activity before any output and restores the activity heading on 
   )
   expect(screen.getByRole("status").textContent).toBe("Working")
   act(() => {
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: reduceExecutionView(state.execution, {
         type: "transient",
         event: {
@@ -1346,7 +1347,7 @@ it("shows retry activity before any output and restores the activity heading on 
   expect(screen.queryByRole("alert")).toBeNull()
 
   act(() => {
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: reduceExecutionView(
         reduceExecutionView(state.execution, {
           type: "transient",
@@ -1381,7 +1382,7 @@ it("shows retry activity before any output and restores the activity heading on 
 })
 
 it("shows the current retry once when steering input splits the turn", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
       ...createExecutionViewState(),
       activeTurnId: "turn_1",
@@ -1420,9 +1421,9 @@ it("shows the current retry once when steering input splits the turn", () => {
 })
 
 it("keeps terminal failures visible while completed process output is collapsed", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries,
         {
@@ -1476,9 +1477,9 @@ it("shows navigation only while the centered body leaves 48 layout pixels of mar
       disconnect() {}
     },
   )
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries,
         {
@@ -1522,9 +1523,9 @@ it("shows navigation only while the centered body leaves 48 layout pixels of mar
 
 it("anchors requests while keeping steering messages inside their request", () => {
   centeredConversationGeometry()
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries.slice(0, 2),
         {
@@ -1608,7 +1609,7 @@ it("anchors requests while keeping steering messages inside their request", () =
 
 it("marks only the rail markers whose turns intersect the viewport", () => {
   centeredConversationGeometry()
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
       ...createExecutionViewState(),
       entries: [
@@ -1700,7 +1701,7 @@ it("marks only the rail markers whose turns intersect the viewport", () => {
 })
 
 it("does not display replayed activity until the selected session finishes restoring", () => {
-  useAppStore.setState({ hydratingSessionId: "session_1" })
+  useSessionStore.setState({ hydratingSessionId: "session_1" })
   render(<App />)
   expect(within(screen.getByRole("main")).getByRole("status").textContent).toBe(
     "Loading conversation…",
@@ -1718,9 +1719,9 @@ it("does not display replayed activity until the selected session finishes resto
 })
 
 it("keeps pending approvals visible alongside intent updates", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       activeTurnId: "turn_1",
       entries: [
         ...entries,
@@ -1767,9 +1768,9 @@ it("keeps closed question history visible and accepts a later correlated answer"
       questions: [{ title: "Which environment?", options: ["Local", "CI"] }],
     },
   }
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries.slice(0, 3),
         readTool("before_question", "src/before.ts"),
@@ -1800,7 +1801,7 @@ it("keeps closed question history visible and accepts a later correlated answer"
   expect(card.closest("[hidden]")).toBeNull()
 
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: {
         ...state.execution,
         entries: [
@@ -1825,9 +1826,9 @@ it("keeps closed question history visible and accepts a later correlated answer"
 })
 
 it("promotes only the final answer of a completed turn split by another input", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries.slice(0, 2),
         {
@@ -1862,9 +1863,9 @@ it.each([
     configurable: true,
     value: { writeText },
   })
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries.slice(0, 2),
         {
@@ -1915,9 +1916,9 @@ it.each([
 })
 
 it("preserves citation sources from every final-answer fragment", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: ["first", "last"].map((itemId) => ({
         kind: "assistant" as const,
         itemId,
@@ -1949,8 +1950,8 @@ it("preserves citation sources from every final-answer fragment", () => {
     screen.getByRole("link", { name: "last source" }).getAttribute("href"),
   ).toBe("https://example.com/last")
   act(() => {
-    const execution = useAppStore.getState().execution
-    useAppStore.setState({
+    const execution = useSessionStore.getState().execution
+    useSessionStore.setState({
       execution: {
         ...execution,
         entries: execution.entries.map((entry) =>
@@ -1977,9 +1978,9 @@ it("preserves citation sources from every final-answer fragment", () => {
 })
 
 it("does not promote progress when the completed Turn has an explicit empty answer", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       turnTimings: {
         turn_1: {
           completedAt: at,
@@ -1993,9 +1994,9 @@ it("does not promote progress when the completed Turn has an explicit empty answ
 })
 
 it("keeps every fragment of a failed turn as activity", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries.slice(0, 2),
         {
@@ -2032,9 +2033,9 @@ it("keeps every fragment of a failed turn as activity", () => {
 })
 
 it("does not promote inactive text until its turn has completed", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       turnTimings: { turn_1: { startedAt: at } },
     },
   })
@@ -2075,9 +2076,9 @@ it("reveals a jump-to-latest button when the reader scrolls up and returns to th
 })
 
 it("marks a queued input as pending until it is admitted", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       entries: [
         ...entries.slice(0, 2),
         {
@@ -2106,8 +2107,8 @@ it("marks a queued input as pending until it is admitted", () => {
   expect(within(blockFor("First request")).queryByText("queued")).toBeNull()
 
   act(() =>
-    useAppStore.setState({
-      execution: { ...useAppStore.getState().execution, queuedInputs: {} },
+    useSessionStore.setState({
+      execution: { ...useSessionStore.getState().execution, queuedInputs: {} },
     }),
   )
   expect(screen.queryByText("queued")).toBeNull()

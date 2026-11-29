@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { conversationFindRanges } from "../../src/gui/components/conversation-find-text.ts"
 import { MarkdownView } from "../../src/gui/components/markdown.tsx"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 
 const { request, getClient } = vi.hoisted(() => {
   const request =
@@ -31,7 +31,7 @@ beforeEach(() => {
     mimeType: "image/png",
     base64: "aW1hZ2U=",
   })
-  useAppStore.setState({ apiBase: "http://localhost:9999" })
+  useSessionStore.setState({ apiBase: "http://localhost:9999" })
 })
 afterEach(cleanup)
 
@@ -165,9 +165,9 @@ it("discards late bytes when the source or workspace context changes", async () 
 })
 
 it("uses the explicit API environment while retaining the message workspace", async () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
-      ...useAppStore.getState().execution,
+      ...useSessionStore.getState().execution,
       workingDirectory: "/selected",
     },
   })

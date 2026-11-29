@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client"
 import { SessionCommandPanel } from "../../../src/gui/components/session-command-panel.tsx"
 import { SubscriptionsSection } from "../../../src/gui/components/subscription-panel.tsx"
-import { useProvidersStore } from "../../../src/gui/store/app-store.ts"
+import { useProvidersStore } from "../../../src/gui/store/renderer-stores.ts"
 import { setTestRendererState } from "../../support/renderer-state-fixture.ts"
 import "../../../src/gui/styles/globals.css"
 

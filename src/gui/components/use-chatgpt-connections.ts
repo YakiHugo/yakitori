@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ChatGPTConnectionState } from "../../protocol/connections.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore, useProvidersStore } from "../store/app-store.ts"
+import { useProvidersStore, useSessionStore } from "../store/renderer-stores.ts"
 
 export function useChatGPTConnections(apiBase: string, active: boolean) {
   const [state, setState] = useState<ChatGPTConnectionState>()
@@ -107,7 +107,7 @@ export function useChatGPTConnections(apiBase: string, active: boolean) {
       attemptId.current = undefined
       if (id)
         void cancelAttempt(id).catch(() => {
-          useAppStore.setState({
+          useSessionStore.setState({
             message:
               "Could not confirm ChatGPT sign-in cancellation. Reopen Providers settings to cancel it.",
           })
@@ -190,7 +190,7 @@ export function useChatGPTConnections(apiBase: string, active: boolean) {
                 "Could not confirm sign-in cancellation. Cancel again before starting another sign-in.",
               )
             } else {
-              useAppStore.setState({
+              useSessionStore.setState({
                 message:
                   "Could not confirm ChatGPT sign-in cancellation. Reopen Providers settings to cancel it.",
               })

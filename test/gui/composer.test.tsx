@@ -23,15 +23,15 @@ import { ConversationScrollContext } from "../../src/gui/hooks/conversation-scro
 import { draftToEditorParts } from "../../src/gui/input-draft.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
-  createInitialAppState,
-  useAppStore,
-  useProvidersStore,
-  useUiOverlayStore,
-} from "../../src/gui/store/app-store.ts"
-import {
   defaultPreferences,
   usePreferencesStore,
 } from "../../src/gui/store/preferences-store.ts"
+import {
+  useProvidersStore,
+  useSessionStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { removeThreadScope } from "../../src/gui/store/thread-scope-store.ts"
 import {
   createEventEnvelope,
@@ -68,7 +68,7 @@ beforeEach(() => {
     }
     throw new ApiRequestError("not found", "not_found")
   }
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
   Object.defineProperty(window, "yakitoriDesktop", {
     configurable: true,
     value: {
@@ -135,7 +135,9 @@ describe("composer", () => {
       (screen.getByRole("button", { name: "Send" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true)
-    expect(useAppStore.getState().modelSelections.session_1?.effort).toBe("low")
+    expect(useSessionStore.getState().modelSelections.session_1?.effort).toBe(
+      "low",
+    )
     expect(fakeRef.current.requestsFor("session/input/admit")).toEqual([])
     expect(
       fakeRef.current.requestsFor("model/preview")[0]?.params,
@@ -198,7 +200,9 @@ describe("composer", () => {
     expect(
       fakeRef.current.requestsFor("model/preview")[0]?.params,
     ).not.toHaveProperty("requirements.imageDetail")
-    expect(useAppStore.getState().promptDraft?.attachments[0]).toMatchObject({
+    expect(
+      useSessionStore.getState().promptDraft?.attachments[0],
+    ).toMatchObject({
       detail: "original",
     })
   })
@@ -222,7 +226,7 @@ describe("composer", () => {
         },
       }),
     })
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       execution: earlierHistory
         ? prependExecutionHistory(execution, [
@@ -266,14 +270,14 @@ describe("composer", () => {
     })
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(0)
     act(() =>
-      useAppStore.getState().setPromptDraft(inputParts("A new request")),
+      useSessionStore.getState().setPromptDraft(inputParts("A new request")),
     )
     expect(screen.queryByRole("button", { name: "Resume" })).toBeNull()
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy()
   })
 
   it("does not offer Resume for a quota failure", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       execution: {
         ...createExecutionViewState(),
@@ -397,7 +401,7 @@ describe("composer", () => {
   it("sends the trimmed draft on Enter", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("  hello mate  "),
@@ -419,7 +423,7 @@ describe("composer", () => {
     const user = userEvent.setup()
     const admitInput = vi.fn(async (_parts: InputDraft) => {})
     usePreferencesStore.setState({ sendShortcut })
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("next task"),
@@ -433,7 +437,7 @@ describe("composer", () => {
     )
 
     act(() =>
-      useAppStore.setState({
+      useSessionStore.setState({
         execution: { ...createExecutionViewState(), activeTurnId: "turn_1" },
       }),
     )
@@ -449,7 +453,7 @@ describe("composer", () => {
     const user = userEvent.setup()
     const jumpToBottom = vi.fn()
     const admitInput = vi.fn(async () => {})
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("Continue"),
       admitInput,
@@ -467,7 +471,7 @@ describe("composer", () => {
   it("does not send on Shift+Enter", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("hello"),
@@ -479,7 +483,9 @@ describe("composer", () => {
     await user.keyboard("{Shift>}{Enter}{/Shift}")
 
     expect(admitInput).not.toHaveBeenCalled()
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("hello\n"))
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("hello\n"),
+    )
   })
 
   it.each([
@@ -489,7 +495,7 @@ describe("composer", () => {
     const user = userEvent.setup()
     const admitInput = vi.fn(async (_parts: InputDraft) => {})
     usePreferencesStore.setState({ sendShortcut: "mod-enter" })
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("hello"),
@@ -499,11 +505,15 @@ describe("composer", () => {
     await user.click(screen.getByRole("textbox"))
     await user.keyboard("{Enter}")
     expect(admitInput).not.toHaveBeenCalled()
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("hello\n"))
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("hello\n"),
+    )
 
     await user.keyboard("{Shift>}{Enter}{/Shift}")
     expect(admitInput).not.toHaveBeenCalled()
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("hello\n\n"))
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("hello\n\n"),
+    )
 
     await user.keyboard(`{${modifier}>}{Enter}{/${modifier}}`)
     expect(admitInput).toHaveBeenCalledExactlyOnceWith(
@@ -513,7 +523,7 @@ describe("composer", () => {
   })
 
   it("keeps the send button disabled for an empty draft", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("   "),
     })
@@ -526,7 +536,7 @@ describe("composer", () => {
   })
 
   it("keeps sending disabled until an old Session model is restored", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("hello"),
       restoringModelSelectionFor: "session_1",
@@ -540,7 +550,7 @@ describe("composer", () => {
   })
 
   it("shows admission loading on the send button", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("hello"),
       inFlightActions: new Set(["admit:session_1"]),
@@ -566,8 +576,10 @@ describe("composer", () => {
         })
       throw new ApiRequestError("not found", "not_found")
     }
-    useAppStore.getState().startNewSession()
-    useAppStore.getState().setPromptDraft(inputParts("", [draftImage("high")]))
+    useSessionStore.getState().startNewSession()
+    useSessionStore
+      .getState()
+      .setPromptDraft(inputParts("", [draftImage("high")]))
     render(<Composer />)
 
     await user.click(screen.getByRole("button", { name: "Send" }))
@@ -578,7 +590,7 @@ describe("composer", () => {
     await user.click(remove)
     expect(bridge.discardDraftAttachments).not.toHaveBeenCalled()
     expect(
-      (useAppStore.getState().promptDraft?.attachments ?? []).filter(
+      (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
         (attachment) => attachment.mediaType !== "application/pdf",
       ),
     ).toEqual(inputParts("", [draftImage("high")]).attachments)
@@ -586,7 +598,7 @@ describe("composer", () => {
     rejectCreate(new Error("creation failed"))
     await waitFor(() => expect(remove).toHaveProperty("disabled", false))
     expect(
-      (useAppStore.getState().promptDraft?.attachments ?? []).filter(
+      (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
         (attachment) => attachment.mediaType !== "application/pdf",
       ),
     ).toEqual(inputParts("", [draftImage("high")]).attachments)
@@ -602,8 +614,8 @@ describe("composer", () => {
         })
       throw new ApiRequestError("not found", "not_found")
     }
-    useAppStore.getState().startNewSession()
-    useAppStore.getState().setPromptDraft(inputParts("hello"))
+    useSessionStore.getState().startNewSession()
+    useSessionStore.getState().setPromptDraft(inputParts("hello"))
     render(<Composer />)
 
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
@@ -627,13 +639,13 @@ describe("composer", () => {
     expect(screen.queryByRole("status")).toBeNull()
     await act(async () => rejectCreate(new Error("creation failed")))
     expect(screen.queryByRole("status")).toBeNull()
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("hello"))
+    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("hello"))
   })
 
   it("allows sending while unrelated application work is busy", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn(() => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("new direction"),
@@ -648,7 +660,7 @@ describe("composer", () => {
   it("blocks send and slash execution while this session is submitting", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("hello"),
@@ -668,13 +680,13 @@ describe("composer", () => {
     await pastePrompt(screen.getByRole("textbox"), "/com", true)
     await user.keyboard("{Enter}")
     expect(admitInput).not.toHaveBeenCalled()
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("hello"))
+    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("hello"))
   })
 
   it("attaches an image and sends without exposing image quality", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn(() => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
     })
@@ -683,7 +695,7 @@ describe("composer", () => {
     await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
     await waitFor(() => {
       expect(
-        (useAppStore.getState().promptDraft?.attachments ?? []).filter(
+        (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
           (attachment) => attachment.mediaType !== "application/pdf",
         ),
       ).toHaveLength(1)
@@ -712,7 +724,7 @@ describe("composer", () => {
     const user = userEvent.setup()
     const bridge = window.yakitoriDesktop
     if (bridge === undefined) throw new Error("Expected the desktop bridge")
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("Keep this draft"),
       sessionSkills: [
@@ -744,7 +756,7 @@ describe("composer", () => {
     await user.keyboard("{Escape}")
     expect(screen.queryByRole("listbox", { name: "Add context" })).toBeNull()
     expect(bridge.pickAttachments).not.toHaveBeenCalled()
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Keep this draft"),
     )
 
@@ -770,7 +782,7 @@ describe("composer", () => {
 
   it("switches from the add list to editor shortcuts when typing @ or /", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       selectedSession: { ...createdSession, workingDirectory: "/repo" },
     })
@@ -804,7 +816,7 @@ describe("composer", () => {
         }
       throw new ApiRequestError("not found", "not_found")
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       selectedSession: { ...createdSession, workingDirectory: "/repo" },
       promptDraft: inputParts("Checkplease"),
@@ -815,7 +827,7 @@ describe("composer", () => {
     await selectPrompt(editor, 5)
     await user.click(screen.getByRole("button", { name: "Add context" }))
     await user.keyboard("{Enter}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Check @ please"),
     )
     expect(screen.queryByRole("listbox", { name: "Add context" })).toBeNull()
@@ -837,7 +849,7 @@ describe("composer", () => {
       .find((option) => option.getAttribute("title") === "src/gui")
     if (!folder) throw new Error("Expected src/gui folder")
     await user.click(folder)
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Check [@gui](src/gui) please"),
     )
     expect(editor.querySelector('[data-file-path="src/gui"]')).not.toBeNull()
@@ -851,7 +863,7 @@ describe("composer", () => {
         return { paths: ["src/gui/composer.tsx"], truncated: false }
       throw new ApiRequestError("not found", "not_found")
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       selectedSession: { ...createdSession, workingDirectory: "/repo" },
     })
@@ -859,7 +871,7 @@ describe("composer", () => {
     await user.click(screen.getByRole("button", { name: "Add context" }))
     await user.click(screen.getByRole("option", { name: "Files and folders" }))
     const editor = screen.getByRole("textbox", { name: "Message the Mate" })
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("@"))
+    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("@"))
     expect(document.activeElement).toBe(editor)
     expect(screen.queryByRole("combobox")).toBeNull()
     await pastePrompt(editor, "composer")
@@ -869,7 +881,7 @@ describe("composer", () => {
       ).toContain("composer.tsx"),
     )
     await user.keyboard("{Enter}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("[@composer.tsx](src/gui/composer.tsx) "),
     )
     expect(
@@ -879,7 +891,7 @@ describe("composer", () => {
 
   it("replaces selected draft text with a file context trigger without losing nearby text", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       selectedSession: { ...createdSession, workingDirectory: "/repo" },
       promptDraft: inputParts("Check review please"),
@@ -896,7 +908,7 @@ describe("composer", () => {
     })
     await user.click(screen.getByRole("button", { name: "Add context" }))
     await user.click(screen.getByRole("option", { name: "Files and folders" }))
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Check @ please"),
     )
     expect(
@@ -906,7 +918,7 @@ describe("composer", () => {
 
   it("previews an attached image with zoom controls", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("", [draftImage("high")]),
     })
@@ -933,7 +945,7 @@ describe("composer", () => {
 
   it("closes the image preview on native dialog cancellation", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("", [draftImage("high")]),
     })
@@ -955,7 +967,7 @@ describe("composer", () => {
     const user = userEvent.setup()
     const bridge = window.yakitoriDesktop
     if (bridge === undefined) throw new Error("Expected the desktop bridge")
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("", [draftImage("high")]),
     })
@@ -966,7 +978,7 @@ describe("composer", () => {
     )
 
     expect(
-      (useAppStore.getState().promptDraft?.attachments ?? []).filter(
+      (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
         (attachment) => attachment.mediaType !== "application/pdf",
       ),
     ).toEqual(inputParts("").attachments)
@@ -1055,7 +1067,7 @@ describe("composer", () => {
       },
     })
     await waitFor(() => {
-      expect(useAppStore.getState().promptDraft).toBeUndefined()
+      expect(useSessionStore.getState().promptDraft).toBeUndefined()
       expect(
         screen.queryByRole("button", { name: "Remove screenshot.png" }),
       ).toBeNull()
@@ -1074,12 +1086,12 @@ describe("composer", () => {
 
     await waitFor(() => {
       expect(
-        (useAppStore.getState().promptDraft?.attachments ?? []).filter(
+        (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
           (attachment) => attachment.mediaType !== "application/pdf",
         ),
       ).toHaveLength(1)
     })
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
     const bridge = window.yakitoriDesktop
     if (bridge === undefined) throw new Error("Expected the desktop bridge")
@@ -1109,7 +1121,7 @@ describe("composer", () => {
     })
 
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
   })
 
   it("keeps a new-session draft when picked-image import fails", async () => {
@@ -1120,7 +1132,7 @@ describe("composer", () => {
       new Error("Image import failed."),
     )
     respondWithSessionCreate()
-    useAppStore.setState({ promptDraft: inputParts("keep this draft") })
+    useSessionStore.setState({ promptDraft: inputParts("keep this draft") })
     render(<Composer />)
 
     await user.click(screen.getByRole("button", { name: "Add context" }))
@@ -1131,8 +1143,8 @@ describe("composer", () => {
         "Image import failed.",
       ),
     )
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("keep this draft"),
     )
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
@@ -1148,7 +1160,7 @@ describe("composer", () => {
         resolveImport = resolve
       }),
     )
-    useAppStore.getState().startNewSession()
+    useSessionStore.getState().startNewSession()
     render(<Composer />)
     await user.click(screen.getByRole("button", { name: "Add context" }))
     await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
@@ -1156,7 +1168,7 @@ describe("composer", () => {
       expect(bridge.importPickedAttachments).toHaveBeenCalledOnce(),
     )
     await act(async () => {
-      await useAppStore.getState().selectSession("session_existing")
+      await useSessionStore.getState().selectSession("session_existing")
       resolveImport([draftImage("high")])
     })
     await waitFor(() =>
@@ -1165,7 +1177,7 @@ describe("composer", () => {
       ]),
     )
     expect(
-      (useAppStore.getState().promptDraft?.attachments ?? []).filter(
+      (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
         (attachment) => attachment.mediaType !== "application/pdf",
       ),
     ).toEqual(inputParts("").attachments)
@@ -1210,12 +1222,12 @@ describe("composer", () => {
       "disabled",
       true,
     )
-    expect(useAppStore.getState().promptDraft?.attachments).toEqual([
+    expect(useSessionStore.getState().promptDraft?.attachments).toEqual([
       firstImage,
     ])
     await act(async () => second.resolve([secondImage]))
     await waitFor(() =>
-      expect(useAppStore.getState().promptDraft?.attachments).toEqual([
+      expect(useSessionStore.getState().promptDraft?.attachments).toEqual([
         firstImage,
         secondImage,
       ]),
@@ -1246,7 +1258,7 @@ describe("composer", () => {
       clipboardData: { files: [file], getData: () => "" },
     })
     await act(async () => {
-      await useAppStore.getState().selectSession("session_existing")
+      await useSessionStore.getState().selectSession("session_existing")
       first.resolve([draftImage("high")])
     })
     await waitFor(() =>
@@ -1255,7 +1267,9 @@ describe("composer", () => {
       ]),
     )
     expect(bridge.importAttachmentFiles).toHaveBeenCalledOnce()
-    expect(useAppStore.getState().promptDraft?.attachments ?? []).toEqual([])
+    expect(useSessionStore.getState().promptDraft?.attachments ?? []).toEqual(
+      [],
+    )
   })
 
   it("continues queued imports after failure without clearing the failure notice", async () => {
@@ -1279,7 +1293,9 @@ describe("composer", () => {
     })
     await act(async () => first.reject(new Error("First batch failed.")))
     await waitFor(() =>
-      expect(useAppStore.getState().promptDraft?.attachments).toHaveLength(1),
+      expect(useSessionStore.getState().promptDraft?.attachments).toHaveLength(
+        1,
+      ),
     )
     expect(screen.getByRole("alert").textContent).toBe("First batch failed.")
     expect(bridge.importAttachmentFiles).toHaveBeenCalledTimes(2)
@@ -1298,12 +1314,12 @@ describe("composer", () => {
 
     await waitFor(() => {
       expect(
-        (useAppStore.getState().promptDraft?.attachments ?? []).filter(
+        (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
           (attachment) => attachment.mediaType !== "application/pdf",
         ),
       ).toHaveLength(1)
     })
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
     const bridge = window.yakitoriDesktop
     if (bridge === undefined) throw new Error("Expected the desktop bridge")
@@ -1332,7 +1348,7 @@ describe("composer", () => {
       .mockResolvedValue(Response.json({ attachment: uploaded }))
     vi.stubGlobal("fetch", request)
     vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {})
-    useAppStore.setState({ apiBase: "http://127.0.0.1:8123" })
+    useSessionStore.setState({ apiBase: "http://127.0.0.1:8123" })
     render(<Composer />)
     await user.click(screen.getByRole("button", { name: "Add context" }))
     await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
@@ -1341,7 +1357,7 @@ describe("composer", () => {
     const file = new File(["png"], "shot.png", { type: "image/png" })
     fireEvent.change(input, { target: { files: [file] } })
     await waitFor(() =>
-      expect(useAppStore.getState().promptDraft?.attachments).toEqual([
+      expect(useSessionStore.getState().promptDraft?.attachments).toEqual([
         uploaded,
       ]),
     )
@@ -1366,7 +1382,7 @@ describe("composer", () => {
       .mockReturnValueOnce(pending.promise)
       .mockResolvedValue(new Response(null, { status: 204 }))
     vi.stubGlobal("fetch", request)
-    useAppStore.setState({ apiBase: "http://127.0.0.1:8123" })
+    useSessionStore.setState({ apiBase: "http://127.0.0.1:8123" })
     render(<Composer />)
     fireEvent.paste(screen.getByRole("textbox"), {
       clipboardData: {
@@ -1376,7 +1392,7 @@ describe("composer", () => {
     })
     await waitFor(() => expect(request).toHaveBeenCalledOnce())
     await act(async () => {
-      await useAppStore.getState().selectSession("session_existing")
+      await useSessionStore.getState().selectSession("session_existing")
       pending.resolve(
         Response.json({
           attachment: {
@@ -1391,13 +1407,15 @@ describe("composer", () => {
     })
     await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
     expect(request.mock.calls[1]?.[1]?.method).toBe("DELETE")
-    expect(useAppStore.getState().promptDraft?.attachments ?? []).toEqual([])
+    expect(useSessionStore.getState().promptDraft?.attachments ?? []).toEqual(
+      [],
+    )
   })
 
   it("turns the send button into an interrupt action while a turn runs", async () => {
     const user = userEvent.setup()
     const cancelTurn = vi.fn((_turnId: string) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       execution: executionWithActiveTurn(),
       cancelTurn,
@@ -1414,7 +1432,7 @@ describe("composer", () => {
   })
 
   it("disables the interrupt button while the cancel is in flight", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       execution: executionWithActiveTurn(),
       inFlightActions: new Set(["cancel:turn_1"]),
@@ -1430,7 +1448,7 @@ describe("composer", () => {
   it("still dispatches a follow-up on Enter while a turn runs", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
       execution: executionWithActiveTurn(),
@@ -1560,7 +1578,7 @@ describe("history navigation", () => {
         : { ...image, type: "image" },
       { type: "text", text: " after" },
     ])
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       execution: executionWithHistory("earlier question"),
       promptDraft: parts,
@@ -1570,7 +1588,7 @@ describe("history navigation", () => {
     await user.click(editor)
     await selectPrompt(editor, 0)
     await user.keyboard("{ArrowUp}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("earlier question"),
     )
     expect(
@@ -1579,7 +1597,7 @@ describe("history navigation", () => {
     // The editor remounts for another selection, but the surface still owns
     // the history snapshot and can restore it when the user returns.
     act(() =>
-      useAppStore.setState({
+      useSessionStore.setState({
         selection: { sessionId: "session_other" },
         sessionSelectionIntentRevision: 1,
         promptDraft: inputParts("another draft"),
@@ -1589,7 +1607,7 @@ describe("history navigation", () => {
       window.yakitoriDesktop?.discardDraftAttachments,
     ).not.toHaveBeenCalled()
     act(() =>
-      useAppStore.setState({
+      useSessionStore.setState({
         selection: { sessionId: "session_1" },
         sessionSelectionIntentRevision: 2,
         promptDraft: inputParts("earlier question"),
@@ -1597,7 +1615,7 @@ describe("history navigation", () => {
     )
     await user.click(screen.getByRole("textbox"))
     await user.keyboard("{ArrowDown}")
-    expect(useAppStore.getState().promptDraft).toEqual(parts)
+    expect(useSessionStore.getState().promptDraft).toEqual(parts)
     expect(
       window.yakitoriDesktop?.discardDraftAttachments,
     ).not.toHaveBeenCalled()
@@ -1605,7 +1623,7 @@ describe("history navigation", () => {
       screen.getByRole("button", { name: `Remove ${image.name}` }),
     )
     view.unmount()
-    removeThreadScope(`${useAppStore.getState().apiBase}:session_1`)
+    removeThreadScope(`${useSessionStore.getState().apiBase}:session_1`)
     expect(
       window.yakitoriDesktop?.discardDraftAttachments,
     ).toHaveBeenCalledExactlyOnceWith([image])
@@ -1613,7 +1631,7 @@ describe("history navigation", () => {
 
   it("recalls admitted inputs with ArrowUp and restores the draft with ArrowDown", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       execution: executionWithHistory("first question", "second question"),
       promptDraft: inputParts("work in progress"),
@@ -1624,31 +1642,31 @@ describe("history navigation", () => {
     await user.click(textarea)
     await selectPrompt(textarea, 0)
     await user.keyboard("{ArrowUp}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("second question"),
     )
     await user.keyboard("{ArrowUp}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("first question"),
     )
     // Already at the oldest entry: ArrowUp changes nothing.
     await user.keyboard("{ArrowUp}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("first question"),
     )
     await user.keyboard("{ArrowDown}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("second question"),
     )
     await user.keyboard("{ArrowDown}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("work in progress"),
     )
   })
 
   it("keeps ArrowUp for cursor movement when the cursor is not at the start", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       execution: executionWithHistory("first question"),
       promptDraft: inputParts("hello"),
@@ -1660,12 +1678,12 @@ describe("history navigation", () => {
     await selectPrompt(textarea, 2)
     await user.keyboard("{ArrowUp}")
 
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("hello"))
+    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("hello"))
   })
 
   it("treats an edit during recall as the new in-progress draft", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       execution: executionWithHistory("first question"),
       promptDraft: inputParts("work in progress"),
@@ -1676,18 +1694,18 @@ describe("history navigation", () => {
     await user.click(textarea)
     await selectPrompt(textarea, 0)
     await user.keyboard("{ArrowUp}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("first question"),
     )
 
     await pastePrompt(textarea, "edited", true)
     await selectPrompt(textarea, 0)
     await user.keyboard("{ArrowUp}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("first question"),
     )
     await user.keyboard("{ArrowDown}")
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("edited"))
+    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("edited"))
   })
 })
 
@@ -1712,7 +1730,7 @@ describe("slash command menu", () => {
     await user.click(editor)
     await selectPrompt(editor, 4)
     await user.keyboard("{Enter}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("/model ", [image]),
     )
     expect(openModelPicker).not.toHaveBeenCalled()
@@ -1724,7 +1742,7 @@ describe("slash command menu", () => {
   it("executes the highlighted command on Enter and retains it until admission succeeds", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
     })
@@ -1740,14 +1758,16 @@ describe("slash command menu", () => {
 
     await user.keyboard("{Enter}")
     expect(admitInput).toHaveBeenCalledWith(inputParts("/compact"), undefined)
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("/compact"))
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("/compact"),
+    )
     expect(screen.queryByRole("listbox")).toBeNull()
   })
 
   it("keeps the exact match selectable so Enter executes it", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
     })
@@ -1764,7 +1784,7 @@ describe("slash command menu", () => {
   it("executes a clicked command", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
     })
@@ -1775,13 +1795,15 @@ describe("slash command menu", () => {
     await user.click(screen.getByRole("option", { name: /Compact/ }))
 
     expect(admitInput).toHaveBeenCalledWith(inputParts("/compact"), undefined)
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("/compact"))
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("/compact"),
+    )
   })
 
   it("keeps the wrapped highlight selectable with arrow keys", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
     })
@@ -1798,7 +1820,7 @@ describe("slash command menu", () => {
   it("routes status and MCP commands to data panels without sending a message", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
     })
@@ -1836,19 +1858,19 @@ describe("slash command menu", () => {
 
   it("opens the existing model picker from the command menu", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({ selection: { sessionId: "session_1" } })
+    useSessionStore.setState({ selection: { sessionId: "session_1" } })
     render(<Composer />)
 
     await pastePrompt(screen.getByRole("textbox"), "/model")
     await user.keyboard("{Enter}")
     expect(useUiOverlayStore.getState().modelPickerRevision).toBe(1)
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts(""))
+    expect(useSessionStore.getState().promptDraft).toEqual(inputParts(""))
   })
 
   it("completes compact as text instead of executing while images are staged", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("/com", [draftImage("high")]),
@@ -1859,7 +1881,7 @@ describe("slash command menu", () => {
     await user.keyboard("{Enter}")
 
     expect(admitInput).not.toHaveBeenCalled()
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("/compact ", [draftImage("high")]),
     )
     // The exact match stays listed, but executing again is still blocked.
@@ -1871,7 +1893,7 @@ describe("slash command menu", () => {
   it("completes the command as text while the session model is restoring", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
       restoringModelSelectionFor: "session_1",
@@ -1883,12 +1905,14 @@ describe("slash command menu", () => {
     await user.keyboard("{Enter}")
 
     expect(admitInput).not.toHaveBeenCalled()
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("/compact"))
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("/compact"),
+    )
   })
 
   it("dismisses with Escape until the query changes", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({ selection: { sessionId: "session_1" } })
+    useSessionStore.setState({ selection: { sessionId: "session_1" } })
     render(<Composer />)
 
     const textarea = screen.getByRole("textbox")
@@ -1908,7 +1932,7 @@ describe("slash command menu", () => {
   it("stays closed once the draft takes arguments", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
     })
@@ -1929,7 +1953,7 @@ describe("slash command menu", () => {
   it("lets Shift+Enter insert a newline while the menu is open", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
     })
@@ -1940,7 +1964,7 @@ describe("slash command menu", () => {
     await user.keyboard("{Shift>}{Enter}{/Shift}")
 
     expect(admitInput).not.toHaveBeenCalled()
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("/com\n"))
+    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("/com\n"))
   })
 })
 
@@ -1957,7 +1981,7 @@ describe("goal command", () => {
         path: `attachments/staging/goal/${command.length}.png`,
       },
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts(command, [image]),
       setGoal: vi.fn(async () => true),
@@ -1965,7 +1989,7 @@ describe("goal command", () => {
     render(<Composer />)
     await user.click(screen.getByRole("button", { name: "Send" }))
     await waitFor(() =>
-      expect(useAppStore.getState().promptDraft).toEqual(
+      expect(useSessionStore.getState().promptDraft).toEqual(
         inputFixture([{ ...image, type: "image" }]),
       ),
     )
@@ -1995,11 +2019,13 @@ describe("goal command", () => {
       }
       return respond(method, params)
     }
-    useAppStore.setState({ promptDraft: inputParts("/goal Ship the feature") })
+    useSessionStore.setState({
+      promptDraft: inputParts("/goal Ship the feature"),
+    })
     render(<Composer />)
     await user.click(screen.getByRole("button", { name: "Send" }))
     await waitFor(() => {
-      expect(useAppStore.getState().selectedSession?.goal?.objective).toBe(
+      expect(useSessionStore.getState().selectedSession?.goal?.objective).toBe(
         "Ship the feature",
       )
     })
@@ -2017,14 +2043,14 @@ describe("goal command", () => {
     ]) {
       expect(fakeRef.current.requestsFor(method)).toHaveLength(0)
     }
-    expect(useAppStore.getState().promptDraft ?? []).toEqual(inputParts(""))
+    expect(useSessionStore.getState().promptDraft ?? []).toEqual(inputParts(""))
   })
 
   it("completes /goal from the menu and sets the session goal on submit", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
     const setGoal = vi.fn().mockResolvedValue(true)
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       setGoal,
       selection: { sessionId: "session_1" },
@@ -2039,7 +2065,7 @@ describe("goal command", () => {
     expect(menu.textContent).toContain("Goal")
     expect(menu.textContent).not.toContain("/goal")
     await user.keyboard("{Enter}")
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("/goal "))
+    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("/goal "))
 
     await user.keyboard("ship the feature")
     await user.keyboard("{Enter}")
@@ -2050,13 +2076,13 @@ describe("goal command", () => {
       inputId: null,
     })
     expect(admitInput).not.toHaveBeenCalled()
-    expect(useAppStore.getState().promptDraft ?? []).toEqual(inputParts(""))
+    expect(useSessionStore.getState().promptDraft ?? []).toEqual(inputParts(""))
   })
 
   it("opens the goal editor on a bare /goal submit", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("/goal"),
@@ -2092,7 +2118,7 @@ describe("file mention popup", () => {
       }
       throw new ApiRequestError("not found", "not_found")
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
       selectedSession: { ...createdSession, workingDirectory: "/repo" },
@@ -2108,7 +2134,7 @@ describe("file mention popup", () => {
     await waitFor(() => expect(menu.textContent).toContain("app.tsx"))
 
     await user.keyboard("{ArrowDown}{Enter}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("review [@app-store.ts](src/gui/app-store.ts) "),
     )
     expect(admitInput).not.toHaveBeenCalled()
@@ -2145,7 +2171,7 @@ describe("skill mention popup", () => {
   it("picks a skill with Enter, replacing the $token with a chip", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({ ...skillsState(), admitInput })
+    useSessionStore.setState({ ...skillsState(), admitInput })
     render(<Composer />)
 
     const textarea = screen.getByRole("textbox")
@@ -2157,7 +2183,7 @@ describe("skill mention popup", () => {
     expect(menu.textContent).not.toContain("Changelog Writer")
 
     await user.keyboard("{Enter}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts(
         "use [$Template Creator](/repo/.agents/skills/template-creator/SKILL.md) ",
       ),
@@ -2203,7 +2229,7 @@ describe("skill mention popup", () => {
       }
       throw new ApiRequestError("not found", "not_found")
     }
-    useAppStore.setState(skillsState())
+    useSessionStore.setState(skillsState())
     render(<Composer />)
 
     await user.click(screen.getByRole("textbox"))
@@ -2216,7 +2242,7 @@ describe("skill mention popup", () => {
     await user.click(screen.getByRole("button", { name: "Send" }))
 
     await waitFor(() => {
-      expect(useAppStore.getState().promptDraft).toBeUndefined()
+      expect(useSessionStore.getState().promptDraft).toBeUndefined()
       expect(
         screen.getByRole("textbox").querySelector("[data-skill-path]"),
       ).toBeNull()
@@ -2231,21 +2257,21 @@ describe("skill mention popup", () => {
 
   it("cycles the sorted skill list and inserts the selected skill with Tab", async () => {
     const user = userEvent.setup()
-    useAppStore.setState(skillsState())
+    useSessionStore.setState(skillsState())
     render(<Composer />)
 
     await user.click(screen.getByRole("textbox"))
     await pastePrompt(screen.getByRole("textbox"), "$")
     await user.keyboard("{ArrowDown}{Tab}")
 
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts(`${skillMentionText(templateCreator)} `),
     )
   })
 
   it("does not list an already picked skill again", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({
+    useSessionStore.setState({
       ...skillsState(),
       promptDraft: inputParts(`${skillMentionText(templateCreator)} `),
     })
@@ -2261,7 +2287,7 @@ describe("skill mention popup", () => {
 
   it("dismisses with Escape until the query changes", async () => {
     const user = userEvent.setup()
-    useAppStore.setState(skillsState())
+    useSessionStore.setState(skillsState())
     render(<Composer />)
 
     await user.click(screen.getByRole("textbox"))
@@ -2278,7 +2304,7 @@ describe("skill mention popup", () => {
   it("closes the mention popup when the cursor leaves the trailing token", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useAppStore.setState({ ...skillsState(), admitInput })
+    useSessionStore.setState({ ...skillsState(), admitInput })
     render(<Composer />)
 
     const textarea = screen.getByRole("textbox") as HTMLTextAreaElement
@@ -2297,7 +2323,7 @@ describe("skill mention popup", () => {
     const user = userEvent.setup()
     const admitInput = vi.fn(async () => {})
     const draft = `/compact ${skillMentionText(templateCreator)}`
-    useAppStore.setState({
+    useSessionStore.setState({
       ...skillsState(),
       admitInput,
       promptDraft: inputParts(draft),
@@ -2515,14 +2541,14 @@ describe("model selector", () => {
     expect(combinedSelector().textContent).not.toContain("removed-account")
     expect(
       source === "session"
-        ? useAppStore.getState().modelSelections.session_1
+        ? useSessionStore.getState().modelSelections.session_1
         : useProvidersStore.getState().userPreference,
     ).toEqual(unavailable)
     await user.click(combinedSelector())
     expect(screen.queryByRole("button", { name: /^Default/ })).toBeNull()
     expect(useUiOverlayStore.getState().settingsSection).toBeUndefined()
     await user.click(screen.getByRole("button", { name: "GPT 5.1 Codex" }))
-    expect(useAppStore.getState().modelSelections.session_1).toEqual({
+    expect(useSessionStore.getState().modelSelections.session_1).toEqual({
       provider: "openai",
       model: "gpt-5.1-codex",
     })
@@ -2599,7 +2625,7 @@ describe("model selector", () => {
     expect(
       screen.getByRole("slider", { name: "Reasoning effort" }),
     ).toBeDefined()
-    expect(useAppStore.getState().modelSelections).toEqual({
+    expect(useSessionStore.getState().modelSelections).toEqual({
       session_1: { provider: "openai", model: "gpt-5.1-codex", effort: "low" },
     })
     await waitFor(() => {
@@ -2626,7 +2652,7 @@ describe("model selector", () => {
     await openModelMenu(user)
     await user.click(screen.getByRole("button", { name: "Claude Sonnet 4.6" }))
 
-    expect(useAppStore.getState().modelSelections).toEqual({
+    expect(useSessionStore.getState().modelSelections).toEqual({
       session_1: {
         provider: "anthropic",
         model: "claude-sonnet-4-6",
@@ -2639,7 +2665,7 @@ describe("model selector", () => {
     expect(screen.queryByRole("button", { name: /speed/ })).toBeNull()
 
     // K3 does not offer OpenAI's "medium", so switching drops that effort.
-    useAppStore.setState({
+    useSessionStore.setState({
       modelSelections: {
         session_1: {
           provider: "openai",
@@ -2651,7 +2677,7 @@ describe("model selector", () => {
     await openModelMenu(user)
     await user.click(screen.getByRole("button", { name: "K3" }))
 
-    expect(useAppStore.getState().modelSelections).toEqual({
+    expect(useSessionStore.getState().modelSelections).toEqual({
       session_1: { provider: "kimi-code", model: "k3" },
     })
   })
@@ -2685,7 +2711,7 @@ describe("model selector", () => {
     const slider = screen.getByRole("slider", { name: "Reasoning effort" })
     expect(slider.getAttribute("aria-valuetext")).toBe("max")
     expect(document.activeElement).toBe(slider)
-    expect(useAppStore.getState().modelSelections.session_1).toEqual({
+    expect(useSessionStore.getState().modelSelections.session_1).toEqual({
       provider: "kimi-code",
       model: "k3",
     })
@@ -2700,7 +2726,7 @@ describe("model selector", () => {
     await openEffortMenu(user)
     await user.click(screen.getByRole("button", { name: "high" }))
 
-    expect(useAppStore.getState().modelSelections).toEqual({
+    expect(useSessionStore.getState().modelSelections).toEqual({
       session_1: { provider: "openai", model: "gpt-5.1-codex", effort: "high" },
     })
     expect(combinedSelector().textContent).toBe("Select effort")
@@ -2783,7 +2809,7 @@ describe("model selector", () => {
     expect(slider.getAttribute("data-peak")).toBe("false")
 
     // The default is display-only: nothing is pinned.
-    expect(useAppStore.getState().modelSelections.session_1).toEqual({
+    expect(useSessionStore.getState().modelSelections.session_1).toEqual({
       provider: "codex",
       model: "gpt-5.6-sol",
     })
@@ -2846,7 +2872,7 @@ describe("model selector", () => {
     expect(combinedSelector().textContent).toBe("Select effort")
 
     // Picking a speed keeps the pinned effort.
-    expect(useAppStore.getState().modelSelections).toEqual({
+    expect(useSessionStore.getState().modelSelections).toEqual({
       session_1: {
         provider: "codex",
         model: "gpt-5.6-sol",
@@ -2869,7 +2895,7 @@ describe("model selector", () => {
 
     await user.click(screen.getByRole("button", { name: "Use standard speed" }))
 
-    expect(useAppStore.getState().modelSelections).toEqual({
+    expect(useSessionStore.getState().modelSelections).toEqual({
       session_1: { provider: "codex", model: "gpt-5.6-sol", effort: "high" },
     })
   })
@@ -2914,7 +2940,7 @@ describe("model selector", () => {
 
     await user.click(screen.getByRole("button", { name: "GPT-5" }))
 
-    expect(useAppStore.getState().modelSelections).toEqual({
+    expect(useSessionStore.getState().modelSelections).toEqual({
       session_1: { provider: "openai", model: "gpt-5" },
     })
     expect(combinedSelector().textContent).toBe("Select effort")
@@ -2928,7 +2954,7 @@ describe("model selector", () => {
         .getAttribute("aria-pressed"),
     ).toBe("true")
     await user.click(screen.getByRole("button", { name: "GPT 5.1 Codex" }))
-    expect(useAppStore.getState().modelSelections.session_1).toEqual({
+    expect(useSessionStore.getState().modelSelections.session_1).toEqual({
       provider: "openai",
       model: "gpt-5.1-codex",
     })
@@ -2946,7 +2972,7 @@ describe("unified composer suggestions", () => {
   it("selects a skill through slash without submitting a message", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn(async () => {})
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       sessionSkills: [skill],
       admitInput,
@@ -2954,7 +2980,7 @@ describe("unified composer suggestions", () => {
     render(<Composer />)
     await pastePrompt(screen.getByRole("textbox"), "/rev")
     await user.keyboard("{Enter}")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts(`${skillMentionText(skill)} `),
     )
     expect(admitInput).not.toHaveBeenCalled()
@@ -2963,16 +2989,21 @@ describe("unified composer suggestions", () => {
   it("selects commands with Tab like the inline Codex command menu", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn(async () => {})
-    useAppStore.setState({ selection: { sessionId: "session_1" }, admitInput })
+    useSessionStore.setState({
+      selection: { sessionId: "session_1" },
+      admitInput,
+    })
     render(<Composer />)
     await pastePrompt(screen.getByRole("textbox"), "/com")
     await user.keyboard("{Tab}")
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("/compact"))
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("/compact"),
+    )
     expect(admitInput).toHaveBeenCalledWith(inputParts("/compact"), undefined)
   })
 
   it("replaces a skill token at the caret without deleting surrounding text", async () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       sessionSkills: [skill],
       promptDraft: inputParts("Please $rev then test"),
@@ -2982,14 +3013,14 @@ describe("unified composer suggestions", () => {
     textarea.focus()
     await selectPrompt(textarea, 11)
     fireEvent.keyDown(textarea, { key: "Enter" })
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts(`Please ${skillMentionText(skill)}  then test`),
     )
   })
 
   it("dismisses suggestions and removes the last skill chip with Backspace on empty input", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       sessionSkills: [skill],
     })
@@ -3052,7 +3083,7 @@ describe("PDF attachment composer", () => {
         },
       },
     ])
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: original,
     })
@@ -3081,7 +3112,7 @@ describe("PDF attachment composer", () => {
       ).toEqual(original),
     )
     await waitFor(() =>
-      expect(useAppStore.getState().promptDraft).toBeUndefined(),
+      expect(useSessionStore.getState().promptDraft).toBeUndefined(),
     )
     expect(
       screen.queryByRole("button", { name: "Remove manual.pdf" }),
@@ -3101,7 +3132,7 @@ describe("PDF attachment composer", () => {
         content: accepted,
       }),
     )
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
     expect(
       window.yakitoriDesktop?.discardDraftAttachments,
     ).not.toHaveBeenCalled()
@@ -3117,7 +3148,7 @@ describe("PDF attachment composer", () => {
       { ...undoPdf, type: "document" },
       { type: "text", text: "after" },
     ])
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: parts,
     })
@@ -3127,10 +3158,10 @@ describe("PDF attachment composer", () => {
     expect(bridge?.discardDraftAttachments).not.toHaveBeenCalled()
     await user.click(screen.getByRole("textbox"))
     await user.keyboard("{Control>}z{/Control}")
-    expect(useAppStore.getState().promptDraft).toEqual(parts)
+    expect(useSessionStore.getState().promptDraft).toEqual(parts)
     await user.click(screen.getByRole("button", { name: "Remove manual.pdf" }))
     view.unmount()
-    removeThreadScope(`${useAppStore.getState().apiBase}:session_1`)
+    removeThreadScope(`${useSessionStore.getState().apiBase}:session_1`)
     expect(bridge?.discardDraftAttachments).toHaveBeenCalledExactlyOnceWith([
       undoPdf,
     ])
@@ -3151,7 +3182,7 @@ it.each([
     if (method === "session/skills") return { skills: [] }
     throw new ApiRequestError("not found", "not_found")
   }
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session_1" },
     selectedSession: createdSession,
     promptDraft: inputParts(command),
@@ -3161,19 +3192,19 @@ it.each([
   })
   render(<Composer />)
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
-  await waitFor(() => expect(useAppStore.getState().busy).toBe(true))
-  await act(() => useAppStore.getState().selectSession("session_b"))
+  await waitFor(() => expect(useSessionStore.getState().busy).toBe(true))
+  await act(() => useSessionStore.getState().selectSession("session_b"))
   act(() => {
     const stream = fakeRef.current.streams.at(-1)
     stream?.emitSnapshot({ session: { ...createdSession, id: "session_b" } })
     stream?.emitReady()
   })
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts(command))
+  expect(useSessionStore.getState().promptDraft).toEqual(inputParts(command))
   await act(async () => {
     finish({ sections: [], entries: {} })
     await pending
   })
-  await waitFor(() => expect(useAppStore.getState().busy).toBe(false))
-  expect(useAppStore.getState().selection.sessionId).toBe("session_b")
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts(command))
+  await waitFor(() => expect(useSessionStore.getState().busy).toBe(false))
+  expect(useSessionStore.getState().selection.sessionId).toBe("session_b")
+  expect(useSessionStore.getState().promptDraft).toEqual(inputParts(command))
 })

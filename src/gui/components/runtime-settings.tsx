@@ -1,14 +1,16 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { useEffect, useRef, useState } from "react"
 import type { ConfigurationSnapshot } from "../../protocol/configuration.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { createSettingsWriter } from "../lib/settings-writer.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { Button } from "./ui/button.tsx"
 
 export function RuntimeSettings() {
-  const apiBase = useAppStore((state) => state.apiBase)
-  const cwd = useAppStore((state) => state.selectedSession?.workingDirectory)
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const cwd = useSessionStore(
+    (state) => state.selectedSession?.workingDirectory,
+  )
   return (
     <RuntimeConfiguration
       key={`${apiBase}:${cwd ?? ""}`}
@@ -60,7 +62,8 @@ function RuntimeConfiguration({
               snapshot.current.configuration.agents?.exposeModelOverrides ??
                 false,
             )
-        } else if (state.error) useAppStore.setState({ message: state.error })
+        } else if (state.error)
+          useSessionStore.setState({ message: state.error })
       },
     }),
   )

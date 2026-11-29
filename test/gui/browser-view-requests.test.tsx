@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { connectBrowserViewRequests } from "../../src/gui/browser-view-requests.ts"
 import {
-  useAppStore,
+  useSessionStore,
   useUiOverlayStore,
-} from "../../src/gui/store/app-store.ts"
+} from "../../src/gui/store/renderer-stores.ts"
 import {
   selectWorkspacePresentation,
   useWorkspaceStore,
@@ -132,7 +132,7 @@ it("changes workspace selection only after the native owner grants its claim", a
 })
 
 it("maps a promoted session owner to its draft workspace", async () => {
-  useAppStore.setState({ sessionThreadIds: { owned: "draft-owned" } })
+  useSessionStore.setState({ sessionThreadIds: { owned: "draft-owned" } })
   useWorkspaceStore.setState({
     sessionId: "draft-owned",
     tabs: [

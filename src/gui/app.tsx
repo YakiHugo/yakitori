@@ -26,32 +26,34 @@ import {
 import { useSessionRead } from "./hooks/use-session-read.ts"
 import { useTranslation } from "./i18n/use-translation.ts"
 import { UNCONFIRMED_INPUT_NOTICE } from "./input-recovery-memory.ts"
+import { useEngineStore } from "./store/engine-store.ts"
 import {
-  useAppStore,
   useExecutionView,
   useProvidersStore,
+  useSessionStore,
   useSidebarStore,
   useUiOverlayStore,
-} from "./store/app-store.ts"
-import { useEngineStore } from "./store/engine-store.ts"
+} from "./store/renderer-stores.ts"
 
 export function App() {
   const { t } = useTranslation()
   useSessionRead()
   const externalSession = useEngineStore((state) => state.engineId)
   const externalSessionId = useEngineStore((state) => state.sessionId)
-  const taskMessage = useAppStore((state) => state.message)
+  const taskMessage = useSessionStore((state) => state.message)
   const providersError = useProvidersStore((state) => state.providersError)
   const message = taskMessage || providersError
-  const hydrating = useAppStore(
+  const hydrating = useSessionStore(
     (state) =>
       state.hydratingSessionId !== undefined &&
       state.hydratingSessionId === state.selection.sessionId,
   )
-  const hasSession = useAppStore((state) => state.selectedSession !== undefined)
-  const archived = useAppStore((state) => state.selectedSession?.archived)
+  const hasSession = useSessionStore(
+    (state) => state.selectedSession !== undefined,
+  )
+  const archived = useSessionStore((state) => state.selectedSession?.archived)
   const route = useComposerRoute(externalSession === undefined && !archived)
-  const emptySession = useAppStore((state) => {
+  const emptySession = useSessionStore((state) => {
     if (
       executionEntries(state.execution).length > 0 ||
       state.execution.activeTurnId !== undefined
@@ -80,9 +82,11 @@ export function App() {
     hasSession &&
     !emptySession
 
-  const interruptSessionId = useAppStore((state) => state.selection.sessionId)
+  const interruptSessionId = useSessionStore(
+    (state) => state.selection.sessionId,
+  )
   const interruptTurnId = useExecutionView().activeTurnId
-  const stopping = useAppStore(
+  const stopping = useSessionStore(
     (state) =>
       interruptTurnId !== undefined &&
       state.inFlightActions.has(`cancel:${interruptTurnId}`),
@@ -95,7 +99,7 @@ export function App() {
         : interruptTurnId,
     stopping,
     onInterrupt: () => {
-      const state = useAppStore.getState()
+      const state = useSessionStore.getState()
       if (
         state.selection.sessionId === interruptSessionId &&
         state.execution.activeTurnId === interruptTurnId &&
@@ -146,7 +150,7 @@ export function App() {
                     "Hide this reminder only. The input may still be delivered; nothing is cancelled or resent.",
                   )}
                   onClick={() =>
-                    useAppStore.getState().dismissInputRecoveryNotice()
+                    useSessionStore.getState().dismissInputRecoveryNotice()
                   }
                 >
                   {t("Dismiss reminder")}
@@ -182,15 +186,15 @@ export function App() {
 
 function SessionComposer({ route }: Readonly<{ route: ComposerRoute }>) {
   const { t } = useTranslation()
-  const session = useAppStore((state) => state.selectedSession)
+  const session = useSessionStore((state) => state.selectedSession)
   const changeSidebar = useSidebarStore((state) => state.changeSidebar)
-  const cancelTurn = useAppStore((state) => state.cancelTurn)
-  const inFlightActions = useAppStore((state) => state.inFlightActions)
+  const cancelTurn = useSessionStore((state) => state.cancelTurn)
+  const inFlightActions = useSessionStore((state) => state.inFlightActions)
   const activeTurnId = useExecutionView().activeTurnId
-  const pending = useAppStore((state) =>
+  const pending = useSessionStore((state) =>
     state.inFlightActions.has("sidebar-update"),
   )
-  const hydrating = useAppStore(
+  const hydrating = useSessionStore(
     (state) =>
       state.hydratingSessionId !== undefined &&
       state.hydratingSessionId === state.selection.sessionId,
@@ -240,9 +244,9 @@ function SessionComposer({ route }: Readonly<{ route: ComposerRoute }>) {
 
 function SessionHeader() {
   const { t } = useTranslation()
-  const session = useAppStore((state) => state.selectedSession)
+  const session = useSessionStore((state) => state.selectedSession)
   const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
-  const selectSession = useAppStore((state) => state.selectSession)
+  const selectSession = useSessionStore((state) => state.selectSession)
   if (!session) return null
   const parent = Object.values(sessionsByProject)
     .flatMap((list) => list.sessions)
@@ -276,7 +280,7 @@ function SessionHeader() {
 
 function SessionRename() {
   const { t } = useTranslation()
-  const session = useAppStore((state) => state.selectedSession)
+  const session = useSessionStore((state) => state.selectedSession)
   const revision = useUiOverlayStore((state) => state.renameDialogRevision)
   const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const [open, setOpen] = useState(false)

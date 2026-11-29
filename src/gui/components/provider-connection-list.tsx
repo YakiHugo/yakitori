@@ -2,7 +2,7 @@ import { ChevronRight } from "lucide-react"
 import type { ReactNode } from "react"
 import type { ApiConfiguredProvider } from "../../protocol/providers.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { useProvidersStore } from "../store/app-store.ts"
+import { useProvidersStore } from "../store/renderer-stores.ts"
 import { ProviderLogo } from "./provider-logo.tsx"
 import { Badge } from "./ui/badge.tsx"
 

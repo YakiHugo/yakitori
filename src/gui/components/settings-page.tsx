@@ -11,7 +11,7 @@ import {
 import { useEffect } from "react"
 import type { Message } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { useUiOverlayStore } from "../store/app-store.ts"
+import { useUiOverlayStore } from "../store/renderer-stores.ts"
 import type { SettingsSection } from "../store/ui-overlay-store.ts"
 import { McpSettings } from "./mcp-settings.tsx"
 import { ProviderSettings } from "./provider-settings.tsx"

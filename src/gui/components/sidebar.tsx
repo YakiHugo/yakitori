@@ -15,8 +15,8 @@ import { useContext, useEffect, useRef, useState } from "react"
 import type { ApiProject } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { cn } from "../lib/utils.ts"
-import { useAppStore, useSidebarStore } from "../store/app-store.ts"
 import { startNewEngineSession } from "../store/engine-store.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { sessionListKey } from "../store/sidebar-store.ts"
 import { EngineSelector, EngineSessionItems } from "./engine-session.tsx"
 import { AddProjectButton } from "./sidebar-add-project.tsx"
@@ -188,7 +188,7 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
   const toggleProjectPinned = useSidebarStore(
     (state) => state.toggleProjectPinned,
   )
-  const startNewSession = useAppStore((state) => state.startNewSession)
+  const startNewSession = useSessionStore((state) => state.startNewSession)
   const loadSessions = useSidebarStore((state) => state.loadSessions)
   const [editing, setEditing] = useState(false)
   useEffect(() => {
@@ -308,7 +308,7 @@ function EditProjectDialog({
   readonly onClose: () => void
 }) {
   const { t } = useTranslation()
-  const busy = useAppStore((state) => state.busy)
+  const busy = useSessionStore((state) => state.busy)
   const updateProject = useSidebarStore((state) => state.updateProject)
   const removeProject = useSidebarStore((state) => state.removeProject)
   const [name, setName] = useState(project.name)

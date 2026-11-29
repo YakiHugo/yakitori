@@ -1,5 +1,3 @@
-import { executionEntries } from "../execution-view.ts"
-import { useTranslation } from "../i18n/use-translation.ts"
 import { Check, LoaderCircle, Monitor, RefreshCw, Unplug } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import {
@@ -7,8 +5,10 @@ import {
   computerUseServerName,
 } from "../../protocol/connections.ts"
 import { attachmentUrl } from "../composer-attachments.ts"
+import { executionEntries } from "../execution-view.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { ComputerLivePreview } from "./computer-live-preview.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
 import { Button } from "./ui/button.tsx"
@@ -26,8 +26,12 @@ export function ComputerPanel({
   const [takingOver, setTakingOver] = useState(false)
   const [error, setError] = useState<string>()
   const [preview, setPreview] = useState(false)
-  const screenshot = useAppStore((state) => {
-    for (let index = executionEntries(state.execution).length - 1; index >= 0; index--) {
+  const screenshot = useSessionStore((state) => {
+    for (
+      let index = executionEntries(state.execution).length - 1;
+      index >= 0;
+      index--
+    ) {
       const entry = executionEntries(state.execution)[index]
       if (
         entry &&

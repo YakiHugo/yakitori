@@ -1,4 +1,3 @@
-import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { ChevronRight, Info } from "lucide-react"
 import {
   memo,
@@ -21,8 +20,9 @@ import {
   type TurnActivityPage,
   type TurnTiming,
 } from "../execution-view.ts"
+import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { cn } from "../lib/utils.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { useThreadScopeState } from "../store/thread-scope-store.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { ActivityBatch } from "./activity-batch.tsx"
@@ -643,7 +643,7 @@ const TurnBlock = memo(
       setActivityError(undefined)
       setLoadingActivity(true)
       try {
-        await (loadTurnActivity ?? useAppStore.getState().loadTurnActivity)(
+        await (loadTurnActivity ?? useSessionStore.getState().loadTurnActivity)(
           turnId,
         )
       } catch (error) {

@@ -4,10 +4,8 @@ import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createExecutionViewState } from "../../src/gui/execution-view.ts"
 import { inputRecoveryMemory } from "../../src/gui/input-recovery-memory.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ContextExcerpt } from "../../src/protocol/input-context.ts"
 import { createSessionExecutionPolicy } from "../../src/runtime/limits.ts"
 import { createSessionEventHub } from "../../src/server/event-hub.ts"
@@ -35,7 +33,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", async (importOriginal) => ({
 
 afterEach(() => {
   inputRecoveryMemory.clear()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 it("reconciles a committed queued input by ID without resending after its RPC acknowledgment is lost", async () => {
@@ -138,7 +136,7 @@ it("reconciles a committed queued input by ID without resending after its RPC ac
       },
     }
     setTestRendererState({
-      ...createInitialAppState(),
+      ...createInitialSessionState(),
       apiBase: "http://api.test",
       selection: { sessionId },
       promptDraft: inputParts("Follow up"),
@@ -149,8 +147,10 @@ it("reconciles a committed queued input by ID without resending after its RPC ac
       },
       modelSelections: { [sessionId]: { provider: "faux", model: "scripted" } },
     })
-    await useAppStore.getState().admitInput(inputParts("Follow up"), "queue")
-    expect(useAppStore.getState().message).toBe(
+    await useSessionStore
+      .getState()
+      .admitInput(inputParts("Follow up"), "queue")
+    expect(useSessionStore.getState().message).toBe(
       "Sending status is unconfirmed. This input has not been resent.",
     )
     const queued = await handlers.listQueuedInputs({ sessionId })
@@ -159,9 +159,9 @@ it("reconciles a committed queued input by ID without resending after its RPC ac
     const first = queued.value.items[0]
     if (first === undefined) throw new Error("Missing committed queued input")
 
-    await useAppStore.getState().refreshQueuedInputs()
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
-    expect(useAppStore.getState().queuedItems).toEqual([
+    await useSessionStore.getState().refreshQueuedInputs()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().queuedItems).toEqual([
       expect.objectContaining({
         id: first.id,
         input: expect.objectContaining({

@@ -3,10 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { inputRecoveryMemory } from "../../src/gui/input-recovery-memory.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
-  createInitialAppState,
-  useAppStore,
+  useSessionStore,
   useSidebarStore,
-} from "../../src/gui/store/app-store.ts"
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import { createEventEnvelope, EventType } from "../../src/kernel/events.ts"
 import type {
@@ -98,7 +98,7 @@ async function boot(sessions: ApiSessionSummary[] = [session]) {
     if (method === "session/skills") return { skills: [] }
     throw new ApiRequestError("not found", "not_found")
   }
-  await useAppStore.getState().boot()
+  await useSessionStore.getState().boot()
 }
 
 beforeEach(() => {
@@ -106,11 +106,11 @@ beforeEach(() => {
   inputRecoveryMemory.clear()
   fakeRef.current = new FakeRpcClient()
   setTestRendererState(
-    { ...useAppStore.getInitialState(), ...createInitialAppState() },
+    { ...useSessionStore.getInitialState(), ...createInitialSessionState() },
     true,
   )
   useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
-  useAppStore.setState({ apiBase: "http://api.test" })
+  useSessionStore.setState({ apiBase: "http://api.test" })
 })
 
 describe("sidebar status authority", () => {

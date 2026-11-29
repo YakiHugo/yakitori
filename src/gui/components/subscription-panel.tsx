@@ -5,8 +5,8 @@ import type {
 import type { Locale } from "../i18n/locale.ts"
 import { type Translate, translators } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { useProvidersStore } from "../store/app-store.ts"
 import type { SubscriptionUsageState } from "../store/providers-store.ts"
+import { useProvidersStore } from "../store/renderer-stores.ts"
 import { AccountFinancials } from "./account-financials.tsx"
 
 export function SubscriptionsSection() {

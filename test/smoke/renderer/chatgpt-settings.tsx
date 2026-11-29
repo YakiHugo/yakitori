@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client"
 import { ModelSelector } from "../../../src/gui/components/model-selector.tsx"
 import { SettingsPage } from "../../../src/gui/components/settings-page.tsx"
-import { useUiOverlayStore } from "../../../src/gui/store/app-store.ts"
+import { useUiOverlayStore } from "../../../src/gui/store/renderer-stores.ts"
 import { setTestRendererState } from "../../support/renderer-state-fixture.ts"
 import "../../../src/gui/styles/globals.css"
 

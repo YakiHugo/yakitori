@@ -827,18 +827,17 @@ export function createSidebarStore(
               {},
             )
             if (revision !== revisions.sidebarReadRevision) return
-            set((state) => {
-              const selectedSession = host.read().selectedSession
-              if (!selectedSession) return { sidebar }
+            const selected = host.read().selectedSession
+            if (selected) {
               const {
                 archived: _,
                 sectionId: __,
                 sectionPosition: ___,
                 ...session
-              } = selectedSession
+              } = selected
               host.setSelected({ ...session, ...sidebar.entries[session.id] })
-              return { sidebar }
-            })
+            }
+            set({ sidebar })
           },
           () => revision === revisions.sidebarReadRevision,
           true,

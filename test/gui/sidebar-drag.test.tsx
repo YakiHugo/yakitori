@@ -9,10 +9,10 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
 import {
-  createInitialAppState,
-  useAppStore,
+  useSessionStore,
   useSidebarStore,
-} from "../../src/gui/store/app-store.ts"
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const move = vi.fn().mockResolvedValue(true)
@@ -22,7 +22,7 @@ beforeEach(() => {
   move.mockClear()
   select.mockClear()
   setTestRendererState({
-    ...createInitialAppState(),
+    ...createInitialSessionState(),
     changeSidebar: move,
     selectSession: select,
     sidebar: { sections: [{ id: "section_work", name: "Work" }], entries: {} },
@@ -193,7 +193,7 @@ it("dropping on the lower half of a row moves after it", async () => {
 })
 
 it("ignores pointer down while a sidebar update is in flight", async () => {
-  useAppStore.setState({ inFlightActions: new Set(["sidebar-update"]) })
+  useSessionStore.setState({ inFlightActions: new Set(["sidebar-update"]) })
   render(<App />)
   const source = screen.getByRole("button", { name: "Task b" })
   const target = screen.getByRole("button", { name: "Task a" })
@@ -218,7 +218,7 @@ it("ignores pointer down while a sidebar update is in flight", async () => {
   fireEvent.click(source)
   expect(move).not.toHaveBeenCalled()
   expect(select).toHaveBeenCalledTimes(1)
-  useAppStore.setState({ inFlightActions: new Set() })
+  useSessionStore.setState({ inFlightActions: new Set() })
   vi.spyOn(document, "elementFromPoint").mockReturnValue(target)
   vi.spyOn(
     target.parentElement?.parentElement as HTMLElement,

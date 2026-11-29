@@ -4,16 +4,14 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueuedInputs } from "../../src/gui/components/queued-inputs.tsx"
 import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 import { inputParts } from "./input-fixtures.ts"
 import { pastePrompt } from "./prompt-editor-helpers.ts"
 
 beforeEach(() => {
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 afterEach(() => {
@@ -22,7 +20,7 @@ afterEach(() => {
 
 describe("queued inputs", () => {
   it("renders nothing while no input is queued", () => {
-    useAppStore.setState({ queuedItems: [] })
+    useSessionStore.setState({ queuedItems: [] })
     const { container } = render(
       <TooltipProvider>
         <QueuedInputs />
@@ -52,7 +50,7 @@ describe("queued inputs", () => {
       input: { ...item.input, content: inputFixture(parts) },
     }))
     const originalQueuedItems = structuredClone(queuedItems)
-    useAppStore.setState({ queuedItems, updateQueuedInput })
+    useSessionStore.setState({ queuedItems, updateQueuedInput })
     render(
       <TooltipProvider>
         <QueuedInputs />
@@ -77,11 +75,11 @@ describe("queued inputs", () => {
       "input_1",
       inputFixture([{ type: "text", text: "beforeafter updated " }, image]),
     )
-    expect(useAppStore.getState().queuedItems).toEqual(originalQueuedItems)
+    expect(useSessionStore.getState().queuedItems).toEqual(originalQueuedItems)
   })
 
   it("disables the cancel button while the cancel is in flight", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       queuedItems: seedQueuedInput(),
       inFlightActions: new Set(["cancel-input:input_1"]),
     })

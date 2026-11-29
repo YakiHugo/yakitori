@@ -12,10 +12,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { McpSettings } from "../../src/gui/components/mcp-settings.tsx"
 import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
 import {
-  createInitialAppState,
-  useAppStore,
+  useSessionStore,
   useUiOverlayStore,
-} from "../../src/gui/store/app-store.ts"
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
 
 const { request, openUrlTarget, mcpStatusChanged } = vi.hoisted(() => {
@@ -87,13 +87,13 @@ beforeEach(() => {
   request.mockReset().mockResolvedValue({ servers: [docsServer] })
   openUrlTarget.mockReset().mockResolvedValue()
   mcpStatusChanged.clear()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 it("opens MCP settings with global status when no conversation is selected", async () => {
@@ -124,7 +124,7 @@ it("refreshes immediately on a status-changed push for the visible session", asy
 })
 
 it("ignores status pushes for other sessions when one is selected", async () => {
-  useAppStore.setState({ selectedSession: session("work") })
+  useSessionStore.setState({ selectedSession: session("work") })
   render(<McpSettings />)
   expect(await screen.findByText("docs")).toBeDefined()
   const before = request.mock.calls.length
@@ -160,14 +160,14 @@ it("does not let an old session response overwrite the current session", async (
   const old = new Promise<unknown>((resolve) => {
     resolveOld = resolve
   })
-  useAppStore.setState({ selectedSession: session("old") })
+  useSessionStore.setState({ selectedSession: session("old") })
   request.mockImplementation(async (_method, params) =>
     params.sessionId === "old"
       ? old
       : { servers: [{ ...docsServer, name: "current-docs" }] },
   )
   render(<McpSettings />)
-  act(() => useAppStore.setState({ selectedSession: session("current") }))
+  act(() => useSessionStore.setState({ selectedSession: session("current") }))
   expect(await screen.findByText("current-docs")).toBeDefined()
   await act(async () =>
     resolveOld({ servers: [{ ...docsServer, name: "old-docs" }] }),
@@ -178,7 +178,7 @@ it("does not let an old session response overwrite the current session", async (
 
 it("opens OAuth in the existing URL handler and follows pending login to completion", async () => {
   vi.useFakeTimers()
-  useAppStore.setState({ selectedSession: session("work") })
+  useSessionStore.setState({ selectedSession: session("work") })
   let loginState: "initial" | "pending" | "ready" = "initial"
   request.mockImplementation(async (method) => {
     if (method === "mcp/login") {
@@ -223,7 +223,7 @@ it("opens OAuth in the existing URL handler and follows pending login to complet
 
 it("refreshes after logout and reconnect without sending credentials", async () => {
   const user = userEvent.setup()
-  useAppStore.setState({ selectedSession: session("work") })
+  useSessionStore.setState({ selectedSession: session("work") })
   let authenticated = true
   let connected = true
   request.mockImplementation(async (method) => {

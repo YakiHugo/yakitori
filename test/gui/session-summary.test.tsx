@@ -10,10 +10,8 @@ import {
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SessionSummary } from "../../src/gui/components/session-summary.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
   selectWorkspacePresentation,
   useWorkspaceStore,
@@ -74,7 +72,7 @@ beforeEach(() => {
       : { repository: true, branch: "main", entries: [] },
   )
   setTestRendererState({
-    ...createInitialAppState(),
+    ...createInitialSessionState(),
     selection: { sessionId: "session-1" },
     selectedSession: session(),
     apiBase: "http://localhost",
@@ -90,7 +88,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 it("loads real status on demand and opens the changes workspace", async () => {
@@ -246,7 +244,7 @@ it("keeps loaded files during refresh and ignores superseded reads and inactive 
 })
 
 it("keeps the session branch stable and shows current and historical PRs", async () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     selectedSession: {
       ...session(),
       gitInfo: {
@@ -328,7 +326,7 @@ it("shows submitted sources once and expands their original content", async () =
       path: "attachments/staging/images/reference.png",
     },
   }
-  useAppStore.setState((state) => ({
+  useSessionStore.setState((state) => ({
     promptExcerpts: [
       {
         ...excerpt,
@@ -370,7 +368,7 @@ it("shows submitted sources once and expands their original content", async () =
 it("shows the previous provider's cache policy and keeps minimum retention distinct from estimated expiry", async () => {
   const user = userEvent.setup()
   const completedAt = new Date(Date.now() - 60_000).toISOString()
-  useAppStore.setState({
+  useSessionStore.setState({
     selectedSession: {
       ...session(),
       cacheExpiry: {
@@ -390,7 +388,7 @@ it("shows the previous provider's cache policy and keeps minimum retention disti
   expect(screen.getByText(/Last model request started:/)).toBeDefined()
   expect(screen.getByText(/Estimated expiry/)).toBeDefined()
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selectedSession: {
         ...session(),
         cacheExpiry: {
@@ -439,7 +437,7 @@ it("refreshes the cache summary after a live turn completes", async () => {
   ).toBeDefined()
   completed = true
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: {
         ...state.execution,
         telemetry: { ...state.execution.telemetry, turns: 1 },
@@ -483,7 +481,7 @@ it("discards previous session requests and closes the popover on selection", asy
   await user.click(screen.getByRole("button", { name: "Session context" }))
   await screen.findByText("Loading changes…")
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session-2" },
       selectedSession: session("session-2", "/next"),
     }),
@@ -501,10 +499,10 @@ it("discards previous session requests and closes the popover on selection", asy
 it("hides the old session's context until the newly selected session loads", () => {
   const { rerender } = render(<SessionSummary />)
   expect(screen.getByRole("button", { name: "Session context" })).toBeDefined()
-  act(() => useAppStore.setState({ selection: { sessionId: "session-2" } }))
+  act(() => useSessionStore.setState({ selection: { sessionId: "session-2" } }))
   expect(screen.queryByRole("button", { name: "Session context" })).toBeNull()
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selectedSession: session("session-2", "/next"),
     }),
   )
@@ -513,7 +511,7 @@ it("hides the old session's context until the newly selected session loads", () 
 })
 
 it("refreshes at turn completion and retries failures without claiming a clean tree", async () => {
-  useAppStore.setState((state) => ({
+  useSessionStore.setState((state) => ({
     execution: { ...state.execution, activeTurnId: "turn-1" },
   }))
   const user = userEvent.setup()
@@ -522,7 +520,7 @@ it("refreshes at turn completion and retries failures without claiming a clean t
   await screen.findByText("Working tree clean")
   request.mockRejectedValueOnce(new Error("Workspace unavailable"))
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: { ...state.execution, activeTurnId: undefined },
     })),
   )
@@ -570,7 +568,7 @@ it("opens the session's subagents without changing the main conversation", async
   expect(useWorkspaceStore.getState()).toMatchObject({
     tabs: [{ kind: "agents", sourceSessionId: "session-1" }],
   })
-  expect(useAppStore.getState().selectedSession?.id).toBe("session-1")
+  expect(useSessionStore.getState().selectedSession?.id).toBe("session-1")
 })
 
 it("clears an invalidated pull-request load when refreshed Git status has no branch", async () => {

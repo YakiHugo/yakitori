@@ -16,11 +16,11 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { cn } from "../lib/utils.ts"
 import {
-  resolveEffectiveModel,
-  useAppStore,
   useProvidersStore,
+  useSessionStore,
   useUiOverlayStore,
-} from "../store/app-store.ts"
+} from "../store/renderer-stores.ts"
+import { resolveEffectiveModel } from "../store/session-state.ts"
 import { ProviderLogo } from "./provider-logo.tsx"
 import "./ui/select.css"
 
@@ -64,17 +64,17 @@ export function ModelSelector({
   onChange?: (selection: ModelSelection | undefined) => void
 }> = {}) {
   const { t } = useTranslation()
-  const sessionId = useAppStore((state) => state.selection.sessionId)
+  const sessionId = useSessionStore((state) => state.selection.sessionId)
   const providers = useProvidersStore((state) => state.providers)
   const defaultProvider = useProvidersStore((state) => state.defaultProvider)
   const defaultModel = useProvidersStore((state) => state.defaultModel)
   const userPreference = useProvidersStore((state) => state.userPreference)
-  const sessionCurrent = useAppStore((state) =>
+  const sessionCurrent = useSessionStore((state) =>
     state.selection.sessionId === undefined
       ? state.draftModelSelection
       : state.modelSelections[state.selection.sessionId],
   )
-  const setModelSelection = useAppStore((state) => state.setModelSelection)
+  const setModelSelection = useSessionStore((state) => state.setModelSelection)
   const modelPickerRevision = useUiOverlayStore(
     (state) => state.modelPickerRevision,
   )

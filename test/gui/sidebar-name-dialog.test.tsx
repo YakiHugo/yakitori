@@ -4,13 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SessionItems } from "../../src/gui/components/sidebar-sessions.tsx"
 import { SidebarDialog } from "../../src/gui/components/sidebar-surfaces.tsx"
 import {
-  createInitialAppState,
-  useAppStore,
+  useSessionStore,
   useSidebarStore,
-} from "../../src/gui/store/app-store.ts"
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { sessionListKey } from "../../src/gui/store/sidebar-store.ts"
 
-beforeEach(() => useAppStore.setState(createInitialAppState()))
+beforeEach(() => useSessionStore.setState(createInitialSessionState()))
 afterEach(cleanup)
 
 it("keeps a reopened rename dialog when a cancelled dialog's save finishes", async () => {

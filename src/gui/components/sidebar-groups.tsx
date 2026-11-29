@@ -9,7 +9,7 @@ import {
 } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { useAppStore, useSidebarStore } from "../store/app-store.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { sessionListKey } from "../store/sidebar-store.ts"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
 import { SessionItems } from "./sidebar-sessions.tsx"
@@ -110,7 +110,7 @@ function SidebarGroup({
   const moveSidebarSection = useSidebarStore(
     (state) => state.moveSidebarSection,
   )
-  const pending = useAppStore((state) =>
+  const pending = useSessionStore((state) =>
     state.inFlightActions.has("sidebar-update"),
   )
   useEffect(() => {

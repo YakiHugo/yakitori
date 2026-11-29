@@ -8,10 +8,10 @@ import type { ApiReadSubscriptionResponse } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
-  useAppStore,
   useProvidersStore,
+  useSessionStore,
   useUiOverlayStore,
-} from "../store/app-store.ts"
+} from "../store/renderer-stores.ts"
 import { AccountFinancials } from "./account-financials.tsx"
 import { ChatGPTUsageLink } from "./chatgpt-usage-link.tsx"
 import { formatPlan, formatResetTime } from "./subscription-panel.tsx"
@@ -30,7 +30,7 @@ type UsageResult =
 export function SidebarAccountUsage({
   currentAccountId,
 }: Readonly<{ currentAccountId: string | undefined }>) {
-  const apiBase = useAppStore((state) => state.apiBase)
+  const apiBase = useSessionStore((state) => state.apiBase)
   return (
     <TooltipProvider>
       <AccountUsagePopover

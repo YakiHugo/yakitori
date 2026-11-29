@@ -1,4 +1,3 @@
-import { useTranslation } from "../../i18n/use-translation.ts"
 import { ImageOff, LoaderCircle, PencilLine, Target } from "lucide-react"
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
 import { assetSourceKey } from "../../../protocol/asset-types.ts"
@@ -10,14 +9,15 @@ import {
 import { attachmentUrl } from "../../composer-attachments.ts"
 import { contextSourceAttributes } from "../../conversation-context.ts"
 import type { ExecutionEntry } from "../../execution-view.ts"
+import { useTranslation } from "../../i18n/use-translation.ts"
 import {
   hasInputDraft,
   inputDisplayParts,
   trimInputDraft,
 } from "../../input-draft.ts"
 import { isUnmodifiedEscape } from "../../lib/escape-key.ts"
-import { useAppStore } from "../../store/app-store.ts"
 import { usePreferencesStore } from "../../store/preferences-store.ts"
+import { useSessionStore } from "../../store/renderer-stores.ts"
 import { useThreadScopeState } from "../../store/thread-scope-store.ts"
 import { useWorkspaceStore } from "../../store/workspace-store.ts"
 import { ContextExcerpts } from "../context-excerpts.tsx"
@@ -85,15 +85,15 @@ export function UserMessageCell({
   queued: boolean
 }>) {
   const { t } = useTranslation()
-  const busy = useAppStore((state) => state.busy)
+  const busy = useSessionStore((state) => state.busy)
   const { sessionId, threadId, apiBase, capabilities } = useConversationScope()
   const { editable } = capabilities
-  const goalInputId = useAppStore(
+  const goalInputId = useSessionStore(
     (state) => state.selectedSession?.goal?.inputId,
   )
   const sentAsGoal =
     editable && goalInputId !== undefined && goalInputId === entry.inputId
-  const revertSession = useAppStore((state) => state.revertSession)
+  const revertSession = useSessionStore((state) => state.revertSession)
   const sendShortcut = usePreferencesStore((state) => state.sendShortcut)
   const [editing, setEditing] = useThreadScopeState(
     threadId,

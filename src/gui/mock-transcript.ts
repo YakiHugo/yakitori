@@ -5,7 +5,7 @@ import type { ApiSessionDetail } from "../protocol/application.ts"
 import type { ExecutionEntry, ExecutionViewState } from "./execution-view.ts"
 import { createExecutionViewState } from "./execution-view.ts"
 import { draftFromEditorParts, textInputDraft } from "./input-draft.ts"
-import { useAppStore } from "./store/app-store.ts"
+import { useSessionStore } from "./store/renderer-stores.ts"
 
 const SESSION_ID = "session_mock_typography"
 const DAY = "2026-09-24"
@@ -623,7 +623,7 @@ export function seedMockTranscript(): void {
       tools: reference ? 0 : activity ? 4 : 6,
     },
   }
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: SESSION_ID },
     selectedSession: session,
     execution,

@@ -13,10 +13,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { QueuedInputs } from "../../src/gui/components/queued-inputs.tsx"
 import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { pastePrompt } from "./prompt-editor-helpers.ts"
 
@@ -28,7 +26,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
 beforeEach(() => {
   request.mockReset()
   setTestRendererState({
-    ...createInitialAppState(),
+    ...createInitialSessionState(),
     selection: { sessionId: "session_1" },
     queuedItems: [
       {
@@ -45,7 +43,7 @@ afterEach(cleanup)
 it("canceling one queued row removes it while preserving the other row", async () => {
   const user = userEvent.setup()
   let items = [
-    ...useAppStore.getState().queuedItems,
+    ...useSessionStore.getState().queuedItems,
     {
       id: "input_2",
       sessionId: "session_1",
@@ -56,7 +54,7 @@ it("canceling one queued row removes it while preserving the other row", async (
       createdAt: "2026-01-01T00:00:01.000Z",
     },
   ]
-  useAppStore.setState({ queuedItems: items })
+  useSessionStore.setState({ queuedItems: items })
   request.mockImplementation(
     async (method: string, params: { inputId?: string }) => {
       if (method === "session/input/cancel") {
@@ -105,7 +103,7 @@ it.each([
     await user.click(screen.getByRole("button", { name: "Save" }))
   else fireEvent.keyDown(editor, { key: "Enter" })
   await waitFor(() =>
-    expect(useAppStore.getState().message).toBe("Offline update failed"),
+    expect(useSessionStore.getState().message).toBe("Offline update failed"),
   )
   expect(request.mock.calls[0]?.[0]).toBe("session/queue/update")
   expect(
@@ -118,7 +116,7 @@ it.each([
   request.mockImplementation(async (method: string) =>
     method === "session/queue/list"
       ? {
-          items: useAppStore.getState().queuedItems.map((item) => ({
+          items: useSessionStore.getState().queuedItems.map((item) => ({
             ...item,
             input: { ...item.input, content: textInputDraft("hello edited") },
           })),
@@ -143,7 +141,7 @@ it("a completed save cannot close a new edit opened after cancellation", async (
         finish = resolve
       })
     return method === "session/queue/list"
-      ? { items: useAppStore.getState().queuedItems }
+      ? { items: useSessionStore.getState().queuedItems }
       : {}
   })
   render(

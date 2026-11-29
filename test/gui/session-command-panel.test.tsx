@@ -4,10 +4,8 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SessionCommandPanel } from "../../src/gui/components/session-command-panel.tsx"
 import { createExecutionViewState } from "../../src/gui/execution-view.ts"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ApiReadSubscriptionResponse } from "../../src/protocol/application.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
@@ -22,13 +20,13 @@ vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
 }))
 
 beforeEach(() => {
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
   request.mockReset()
 })
 
 afterEach(() => {
   cleanup()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 it("shows the selected session's MCP servers and their connection state", async () => {
@@ -183,7 +181,7 @@ it("keeps quota values and errors with their provider while the same status pane
   await act(async () => answer("codex", 0, "ChatGPT quota"))
   expect(screen.getByText("ChatGPT quota")).toBeDefined()
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: {
         ...state.execution,
         lastModel: { provider: "grok", model: "grok-model" },
@@ -200,7 +198,7 @@ it("keeps quota values and errors with their provider while the same status pane
   expect(screen.getByRole("alert").textContent).toBe("Grok quota unavailable")
   expect(screen.queryByText("ChatGPT quota")).toBeNull()
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: {
         ...state.execution,
         lastModel: { provider: "codex", model: "codex-model" },
@@ -210,7 +208,7 @@ it("keeps quota values and errors with their provider while the same status pane
   expect(screen.queryByRole("alert")).toBeNull()
   expect(screen.getByText("Loading usage limits…")).toBeDefined()
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: {
         ...state.execution,
         lastModel: { provider: "kimi-code", model: "kimi-model" },

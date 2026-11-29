@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react"
 import {
-  useAppStore,
-  useSidebarStore,
-  useUiOverlayStore,
-} from "../store/app-store.ts"
-import {
   chooseNewEngine,
   clearEngineSelection,
   selectEngineSession,
   useEngineStore,
 } from "../store/engine-store.ts"
+import {
+  useSessionStore,
+  useSidebarStore,
+  useUiOverlayStore,
+} from "../store/renderer-stores.ts"
 import type {
   ProviderSettingsPage,
   SettingsSection,
@@ -37,7 +37,7 @@ type Visit = {
 }
 
 function currentVisit(): Visit {
-  const app = useAppStore.getState()
+  const app = useSessionStore.getState()
   const overlay = useUiOverlayStore.getState()
   const engine = useEngineStore.getState()
   return {
@@ -76,7 +76,7 @@ function currentVisit(): Visit {
 // and restores drafts without starting another server-side session creation.
 export function useNavigationHistory() {
   const history = useRef({
-    apiBase: useAppStore.getState().apiBase,
+    apiBase: useSessionStore.getState().apiBase,
     visits: [currentVisit()],
     index: 0,
   })
@@ -95,7 +95,7 @@ export function useNavigationHistory() {
         if (!active) return
         const next = currentVisit()
         const state = history.current
-        const apiBase = useAppStore.getState().apiBase
+        const apiBase = useSessionStore.getState().apiBase
         if (state.apiBase !== apiBase) {
           history.current = { apiBase, visits: [next], index: 0 }
         } else {
@@ -140,7 +140,7 @@ export function useNavigationHistory() {
       })
     }
     const unsubscribeSidebar = useSidebarStore.subscribe(record)
-    const unsubscribeApp = useAppStore.subscribe(record)
+    const unsubscribeApp = useSessionStore.subscribe(record)
     const unsubscribeOverlay = useUiOverlayStore.subscribe(record)
     const unsubscribeEngine = useEngineStore.subscribe(record)
     return () => {
@@ -158,7 +158,7 @@ export function useNavigationHistory() {
     const visit = state.visits[index]
     if (!visit) return
     state.index = index
-    const app = useAppStore.getState()
+    const app = useSessionStore.getState()
     const target = visit.destination
     if (JSON.stringify(currentVisit().destination) !== JSON.stringify(target)) {
       if (target.kind === "engine") {

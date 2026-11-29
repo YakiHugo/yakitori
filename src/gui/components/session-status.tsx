@@ -1,6 +1,6 @@
 import { CircleAlert, CirclePause } from "lucide-react"
 import type { ApiSessionSummary } from "../../protocol/application.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import {
   sessionReadKey,
   useSessionReadStore,
@@ -10,7 +10,7 @@ import { ActivitySpinner } from "./activity-spinner.tsx"
 export function SessionStatus({
   session,
 }: Readonly<{ session: ApiSessionSummary }>) {
-  const apiBase = useAppStore((state) => state.apiBase)
+  const apiBase = useSessionStore((state) => state.apiBase)
   const readSeq = useSessionReadStore(
     (state) =>
       state.readSeqs[sessionReadKey(apiBase, session.id, session.rolloutId)] ??

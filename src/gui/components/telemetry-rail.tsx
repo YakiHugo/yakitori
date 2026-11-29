@@ -1,6 +1,6 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { ChevronDown } from "lucide-react"
-import { useAppStore } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import "./telemetry-rail.css"
 
 const compact = new Intl.NumberFormat("en", {
@@ -11,10 +11,10 @@ const exact = new Intl.NumberFormat("en")
 
 export function TelemetryRail() {
   const { t } = useTranslation()
-  const historyBefore = useAppStore((state) => state.historyBefore)
-  const telemetry = useAppStore((state) => state.execution.telemetry)
-  const usage = useAppStore((state) => state.execution.lastTurnUsage)
-  const metrics = useAppStore((state) => state.execution.lastTurnMetrics)
+  const historyBefore = useSessionStore((state) => state.historyBefore)
+  const telemetry = useSessionStore((state) => state.execution.telemetry)
+  const usage = useSessionStore((state) => state.execution.lastTurnUsage)
+  const metrics = useSessionStore((state) => state.execution.lastTurnMetrics)
   const cacheHit =
     telemetry.inputTokens > 0
       ? `${((telemetry.cacheReadInputTokens / telemetry.inputTokens) * 100).toFixed(1)}%`

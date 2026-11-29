@@ -19,15 +19,15 @@ import {
   trimInputDraft,
 } from "../input-draft.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
+import { usePreferencesStore } from "../store/preferences-store.ts"
 import {
-  selectCurrentThreadId,
-  useAppStore,
   useExecutionView,
   useProvidersStore,
+  useSessionStore,
   useSidebarStore,
   useUiOverlayStore,
-} from "../store/app-store.ts"
-import { usePreferencesStore } from "../store/preferences-store.ts"
+} from "../store/renderer-stores.ts"
+import { selectCurrentThreadId } from "../store/session-state.ts"
 import { useThreadScopeState } from "../store/thread-scope-store.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import {
@@ -43,40 +43,47 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const ownRoute = useComposerRoute(route === undefined)
   const { effectiveModel, preview } = route ?? ownRoute
   const conversationScroll = useContext(ConversationScrollContext)
-  const draft = useAppStore((state) => state.promptDraft) ?? textInputDraft("")
-  const excerpts = useAppStore((state) => state.promptExcerpts)
-  const removePromptExcerpt = useAppStore((state) => state.removePromptExcerpt)
-  const updatePromptExcerpt = useAppStore((state) => state.updatePromptExcerpt)
-  const sessionSkillsError = useAppStore((state) => state.sessionSkillsError)
-  const sessionSkills = useAppStore((state) => state.sessionSkills)
-  const apiBase = useAppStore((state) => state.apiBase)
-  const busy = useAppStore(
+  const draft =
+    useSessionStore((state) => state.promptDraft) ?? textInputDraft("")
+  const excerpts = useSessionStore((state) => state.promptExcerpts)
+  const removePromptExcerpt = useSessionStore(
+    (state) => state.removePromptExcerpt,
+  )
+  const updatePromptExcerpt = useSessionStore(
+    (state) => state.updatePromptExcerpt,
+  )
+  const sessionSkillsError = useSessionStore(
+    (state) => state.sessionSkillsError,
+  )
+  const sessionSkills = useSessionStore((state) => state.sessionSkills)
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const busy = useSessionStore(
     (state) =>
       state.hydratingSessionId !== undefined &&
       state.hydratingSessionId === state.selection.sessionId,
   )
-  const focusRevision = useAppStore((state) => state.composerFocusRevision)
-  const restoringModelSelectionFor = useAppStore(
+  const focusRevision = useSessionStore((state) => state.composerFocusRevision)
+  const restoringModelSelectionFor = useSessionStore(
     (state) => state.restoringModelSelectionFor,
   )
   const providers = useProvidersStore((state) => state.providers)
-  const inFlightActions = useAppStore((state) => state.inFlightActions)
+  const inFlightActions = useSessionStore((state) => state.inFlightActions)
   const sendShortcut = usePreferencesStore((state) => state.sendShortcut)
-  const sessionId = useAppStore((state) => state.selection.sessionId)
+  const sessionId = useSessionStore((state) => state.selection.sessionId)
   const commandPanel = useUiOverlayStore((state) => state.commandPanel)
   const closeCommandPanel = useUiOverlayStore(
     (state) => state.closeCommandPanel,
   )
-  const selectionRevision = useAppStore(
+  const selectionRevision = useSessionStore(
     (state) => state.sessionSelectionIntentRevision,
   )
-  const threadId = useAppStore(selectCurrentThreadId)
-  const setPromptDraft = useAppStore((state) => state.setPromptDraft)
-  const admitInput = useAppStore((state) => state.admitInput)
-  const cancelTurn = useAppStore((state) => state.cancelTurn)
-  const resumeTurn = useAppStore((state) => state.resumeTurn)
+  const threadId = useSessionStore(selectCurrentThreadId)
+  const setPromptDraft = useSessionStore((state) => state.setPromptDraft)
+  const admitInput = useSessionStore((state) => state.admitInput)
+  const cancelTurn = useSessionStore((state) => state.cancelTurn)
+  const resumeTurn = useSessionStore((state) => state.resumeTurn)
   const changeSidebar = useSidebarStore((state) => state.changeSidebar)
-  const setGoal = useAppStore((state) => state.setGoal)
+  const setGoal = useSessionStore((state) => state.setGoal)
   const openGoalDialog = useUiOverlayStore((state) => state.openGoalDialog)
   const view = useExecutionView()
   const lastTurn = Object.entries(view.turnTimings).at(-1)
@@ -84,7 +91,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
     string | undefined
   >(`${apiBase}:${threadId}`, "composer.attachment-error", undefined)
   const [readingAttachments, setReadingAttachments] = useState(false)
-  const workingDirectory = useAppStore(
+  const workingDirectory = useSessionStore(
     (state) => state.selectedSession?.workingDirectory,
   )
   const projectRoot = useSidebarStore(
@@ -178,7 +185,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
     setReadingAttachments(true)
     let importSessionId = sessionId
     const importIntentRevision =
-      useAppStore.getState().sessionSelectionIntentRevision
+      useSessionStore.getState().sessionSelectionIntentRevision
     let cleanup: (() => Promise<void>) | undefined
     try {
       // Reject unusable files before a lazy createSession can litter an
@@ -187,10 +194,10 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       const prepared = await prepare()
       if (prepared === undefined) return
       cleanup = prepared.cleanup
-      const currentSessionId = useAppStore.getState().selection.sessionId
+      const currentSessionId = useSessionStore.getState().selection.sessionId
       if (importSessionId === undefined) importSessionId = currentSessionId
       const next = await prepared.collect(importSessionId)
-      const current = useAppStore.getState()
+      const current = useSessionStore.getState()
       if (
         current.sessionSelectionIntentRevision !== importIntentRevision ||
         (current.selection.sessionId !== currentSessionId &&
@@ -205,7 +212,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       }
       return next
     } catch (error) {
-      const current = useAppStore.getState()
+      const current = useSessionStore.getState()
       const stillSelected =
         current.selection.sessionId === sessionId &&
         current.sessionSelectionIntentRevision === importIntentRevision
@@ -272,14 +279,14 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       setPromptDraft={setPromptDraft}
       removePromptExcerpt={(id) => {
         if (
-          useAppStore.getState().sessionSelectionIntentRevision ===
+          useSessionStore.getState().sessionSelectionIntentRevision ===
           selectionRevision
         )
           removePromptExcerpt(id)
       }}
       updatePromptExcerpt={(excerpt) => {
         if (
-          useAppStore.getState().sessionSelectionIntentRevision ===
+          useSessionStore.getState().sessionSelectionIntentRevision ===
           selectionRevision
         )
           updatePromptExcerpt(excerpt)
@@ -321,7 +328,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
             return
           }
           if (sessionId && (text === "/archive" || text === "/pin")) {
-            const selected = useAppStore.getState().selectedSession
+            const selected = useSessionStore.getState().selectedSession
             if (!selected) return
             void changeSidebar({
               type: "session",
@@ -335,12 +342,13 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
             }).then((changed) => {
               if (
                 changed &&
-                useAppStore.getState().selection.sessionId === sessionId &&
-                useAppStore.getState().sessionSelectionIntentRevision ===
+                useSessionStore.getState().selection.sessionId === sessionId &&
+                useSessionStore.getState().sessionSelectionIntentRevision ===
                   selectionRevision &&
                 sameInputDraft(
                   trimInputDraft(
-                    useAppStore.getState().promptDraft ?? textInputDraft(""),
+                    useSessionStore.getState().promptDraft ??
+                      textInputDraft(""),
                   ),
                   parts,
                 )
@@ -351,7 +359,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
           }
           if (text === "/init") {
             const cwd =
-              useAppStore.getState().selectedSession?.workingDirectory ??
+              useSessionStore.getState().selectedSession?.workingDirectory ??
               useSidebarStore
                 .getState()
                 .projects.find(
@@ -359,7 +367,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
                     project.id === useSidebarStore.getState().currentProject,
                 )?.roots[0]
             if (!cwd) {
-              useAppStore.setState({
+              useSessionStore.setState({
                 message: t("Select a project before creating AGENTS.md."),
               })
               return
@@ -380,7 +388,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
         if (goalCommand !== undefined) {
           void (async () => {
             const goalSessionId =
-              sessionId ?? (await useAppStore.getState().createSession())
+              sessionId ?? (await useSessionStore.getState().createSession())
             if (goalSessionId === undefined) return
             if (goalCommand === "") {
               setPromptDraft(attachmentInputDraft(parts.attachments))
@@ -395,10 +403,11 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
             })
             if (
               saved &&
-              useAppStore.getState().selection.sessionId === goalSessionId &&
+              useSessionStore.getState().selection.sessionId ===
+                goalSessionId &&
               sameInputDraft(
                 trimInputDraft(
-                  useAppStore.getState().promptDraft ?? textInputDraft(""),
+                  useSessionStore.getState().promptDraft ?? textInputDraft(""),
                 ),
                 parts,
               )

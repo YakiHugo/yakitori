@@ -10,10 +10,10 @@ import type {
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
-  useAppStore,
   useProvidersStore,
+  useSessionStore,
   useUiOverlayStore,
-} from "../store/app-store.ts"
+} from "../store/renderer-stores.ts"
 import {
   ChatGPTAccountActions,
   ChatGPTAccountDialogs,
@@ -30,7 +30,7 @@ import { useChatGPTConnections } from "./use-chatgpt-connections.ts"
 import "./provider-settings.css"
 
 export function ProviderSettings() {
-  const apiBase = useAppStore((state) => state.apiBase)
+  const apiBase = useSessionStore((state) => state.apiBase)
   return <ProviderConnections key={apiBase} apiBase={apiBase} />
 }
 

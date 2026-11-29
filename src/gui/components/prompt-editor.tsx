@@ -25,7 +25,7 @@ import type { InputDraft } from "../../protocol/user-input.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
 import { appendDraftImages, sameInputDraft } from "../input-draft.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
-import { useAppStore, useSidebarStore } from "../store/app-store.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import {
   readThreadScopeValue,
   registerThreadScopeDisposer,
@@ -436,7 +436,7 @@ export function PromptEditor(props: Props) {
             .openSkill(
               chip.dataset.skillPath ?? "",
               chip.dataset.skillName ?? "",
-              useAppStore.getState().selection.sessionId
+              useSessionStore.getState().selection.sessionId
                 ? undefined
                 : useSidebarStore.getState().currentProject,
             )
@@ -478,7 +478,7 @@ export function PromptEditor(props: Props) {
             .openSkill(
               chip.dataset.skillPath ?? "",
               chip.dataset.skillName ?? "",
-              useAppStore.getState().selection.sessionId
+              useSessionStore.getState().selection.sessionId
                 ? undefined
                 : useSidebarStore.getState().currentProject,
             )

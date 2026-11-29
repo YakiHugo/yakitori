@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react"
-import { useSidebarStore } from "../store/app-store.ts"
+import { useSidebarStore } from "../store/renderer-stores.ts"
 
 // FLIP only committed list changes. Pointer feedback lives in the drag surface;
 // expanding a group keeps Radix's continuous height animation.

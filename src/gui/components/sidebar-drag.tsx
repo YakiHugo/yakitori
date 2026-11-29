@@ -8,7 +8,7 @@ import {
 import { createPortal } from "react-dom"
 import type { SidebarChange } from "../../protocol/sidebar.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
-import { useAppStore, useSidebarStore } from "../store/app-store.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { sessionListKey } from "../store/sidebar-store.ts"
 
 export const SidebarDragKind = createContext<string | undefined>(undefined)
@@ -34,7 +34,6 @@ function dropAt(
   element: HTMLElement,
   y: number,
 ): Drop | undefined {
-  const state = useAppStore.getState()
   const kind = element.dataset.sidebarDrop
   const id = element.dataset.dropId
   const after =
@@ -183,7 +182,6 @@ export function SidebarDragSurface({
         setAnnouncement("Move cancelled.")
         return
       }
-      const state = useAppStore.getState()
       setAnnouncement("Saving order…")
       const completion = drop.change
         ? useSidebarStore.getState().changeSidebar(drop.change)
@@ -352,7 +350,7 @@ export function SidebarDragSurface({
             document.querySelector("dialog[open]")
           )
             return
-          const state = useAppStore.getState()
+          const state = useSessionStore.getState()
           if (
             state.inFlightActions.has("sidebar-update") ||
             state.inFlightActions.has("project-order")

@@ -4,12 +4,12 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { PreferencesEffects } from "../../src/gui/components/preferences-effects.tsx"
 import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
-import { useUiOverlayStore } from "../../src/gui/store/app-store.ts"
 import {
   defaultPreferences,
   readPreferences,
   usePreferencesStore,
 } from "../../src/gui/store/preferences-store.ts"
+import { useUiOverlayStore } from "../../src/gui/store/renderer-stores.ts"
 
 beforeEach(() => {
   localStorage.clear()

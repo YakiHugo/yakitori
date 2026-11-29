@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ModelCatalogSettings } from "../../src/gui/components/model-catalog-settings.tsx"
-import { createInitialAppState } from "../../src/gui/store/app-store.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type {
   ModelCatalogResponse,
   ProviderModelSettings,
@@ -77,7 +77,7 @@ beforeEach(() => {
         : source,
   )
   setTestRendererState({
-    ...createInitialAppState(),
+    ...createInitialSessionState(),
     loadProviders: async () => {},
     providerSettingsPage: {
       kind: "account",

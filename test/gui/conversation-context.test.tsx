@@ -5,10 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { Composer } from "../../src/gui/components/composer.tsx"
 import type { ContextExcerpt } from "../../src/gui/conversation-context.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
   createEventEnvelope,
   EventType,
@@ -51,7 +49,7 @@ beforeEach(() => {
     throw new ApiRequestError("Unavailable", "not_found")
   }
   setTestRendererState({
-    ...createInitialAppState(),
+    ...createInitialSessionState(),
     selection: { sessionId: "session_1" },
     apiBase: "http://api.test",
     promptDraft: inputParts("Please review"),
@@ -59,7 +57,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 function holdAdmission() {
@@ -104,7 +102,7 @@ function holdAdmission() {
 
 it("captures excerpt text, comments, and source metadata and clears the draft before acknowledgement", async () => {
   const held = holdAdmission()
-  useAppStore.getState().addPromptExcerpt(excerpt)
+  useSessionStore.getState().addPromptExcerpt(excerpt)
   const user = userEvent.setup()
   render(<Composer />)
   expect(screen.getByRole("button", { name: "1 annotation" })).toBeDefined()
@@ -121,47 +119,51 @@ it("captures excerpt text, comments, and source metadata and clears the draft be
       ),
     },
   )
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
   expect(screen.queryByRole("button", { name: "1 annotation" })).toBeNull()
   await act(async () => held.acknowledge())
   await waitFor(() =>
-    expect(useAppStore.getState().promptDraft).toBeUndefined(),
+    expect(useSessionStore.getState().promptDraft).toBeUndefined(),
   )
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
   expect(screen.queryByRole("button", { name: "1 annotation" })).toBeNull()
 })
 
 it("retains the draft and annotations when admission fails", async () => {
   const held = holdAdmission()
-  useAppStore.getState().addPromptExcerpt(excerpt)
-  const sending = useAppStore.getState().admitInput(inputParts("Please review"))
+  useSessionStore.getState().addPromptExcerpt(excerpt)
+  const sending = useSessionStore
+    .getState()
+    .admitInput(inputParts("Please review"))
   await waitFor(() =>
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1),
   )
   held.reject(new ApiRequestError("Connection lost", "not_found"))
   await sending
-  expect(useAppStore.getState().promptDraft).toEqual(
+  expect(useSessionStore.getState().promptDraft).toEqual(
     inputParts("Please review"),
   )
-  expect(useAppStore.getState().promptExcerpts).toEqual([excerpt])
+  expect(useSessionStore.getState().promptExcerpts).toEqual([excerpt])
 })
 
 it("preserves annotations added while the submitted snapshot is pending", async () => {
   const held = holdAdmission()
-  useAppStore.getState().addPromptExcerpt(excerpt)
-  const sending = useAppStore.getState().admitInput(inputParts("Please review"))
+  useSessionStore.getState().addPromptExcerpt(excerpt)
+  const sending = useSessionStore
+    .getState()
+    .admitInput(inputParts("Please review"))
   await waitFor(() =>
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1),
   )
-  useAppStore
+  useSessionStore
     .getState()
     .addPromptExcerpt({ ...excerpt, comment: "A revised comment" })
   const later = { ...excerpt, id: "excerpt-later", text: "Additional context" }
-  useAppStore.getState().addPromptExcerpt(later)
+  useSessionStore.getState().addPromptExcerpt(later)
   held.acknowledge()
   await sending
-  expect(useAppStore.getState().promptExcerpts).toEqual([
+  expect(useSessionStore.getState().promptExcerpts).toEqual([
     { ...excerpt, comment: "A revised comment" },
     later,
   ])
@@ -169,14 +171,14 @@ it("preserves annotations added while the submitted snapshot is pending", async 
 
 it("preserves a comment being typed on a new annotation while the submitted snapshot is acknowledged", async () => {
   const held = holdAdmission()
-  useAppStore.getState().addPromptExcerpt(excerpt)
+  useSessionStore.getState().addPromptExcerpt(excerpt)
   const user = userEvent.setup()
   render(<Composer />)
   await user.click(screen.getByRole("button", { name: "Send" }))
   await waitFor(() =>
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1),
   )
-  act(() => useAppStore.getState().addPromptExcerpt(excerpt))
+  act(() => useSessionStore.getState().addPromptExcerpt(excerpt))
   await user.click(screen.getByRole("button", { name: "1 annotation" }))
   await user.click(
     screen.getByRole("button", { name: "Edit excerpt 1: main.ts" }),
@@ -188,36 +190,38 @@ it("preserves a comment being typed on a new annotation while the submitted snap
   await user.type(comment, "Still editing")
   await act(async () => held.acknowledge())
   expect((comment as HTMLTextAreaElement).value).toBe("Still editing")
-  expect(useAppStore.getState().promptExcerpts[0]?.comment).toBe(
+  expect(useSessionStore.getState().promptExcerpts[0]?.comment).toBe(
     "Still editing",
   )
 })
 
 it("keeps annotations with their session when another session is selected during admission", async () => {
   const held = holdAdmission()
-  useAppStore.getState().addPromptExcerpt(excerpt)
-  const sending = useAppStore.getState().admitInput(inputParts("Please review"))
+  useSessionStore.getState().addPromptExcerpt(excerpt)
+  const sending = useSessionStore
+    .getState()
+    .admitInput(inputParts("Please review"))
   await waitFor(() =>
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1),
   )
-  await useAppStore.getState().selectSession("session_2")
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  await useSessionStore.getState().selectSession("session_2")
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
   const second = {
     ...excerpt,
     id: "excerpt-second",
     text: "Another session's draft",
   }
-  useAppStore.getState().addPromptExcerpt(second)
+  useSessionStore.getState().addPromptExcerpt(second)
   held.acknowledge()
   await sending
-  expect(useAppStore.getState().promptExcerpts).toEqual([second])
-  await useAppStore.getState().selectSession("session_1")
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().promptExcerpts).toEqual([second])
+  await useSessionStore.getState().selectSession("session_1")
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
 })
 
 it("lets the composer preview and remove annotations without expanding an inline inspector", async () => {
-  useAppStore.setState({ promptDraft: undefined })
-  useAppStore.getState().addPromptExcerpt({ ...excerpt, comment: "" })
+  useSessionStore.setState({ promptDraft: undefined })
+  useSessionStore.getState().addPromptExcerpt({ ...excerpt, comment: "" })
   const user = userEvent.setup()
   render(<Composer />)
   expect(
@@ -234,20 +238,20 @@ it("lets the composer preview and remove annotations without expanding an inline
     (screen.getByRole("button", { name: "Send" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true)
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
 })
 
 it("keeps new-conversation excerpts separate and carries them through the first admission", async () => {
-  useAppStore.getState().addPromptExcerpt(excerpt)
-  useAppStore.getState().startNewSession()
+  useSessionStore.getState().addPromptExcerpt(excerpt)
+  useSessionStore.getState().startNewSession()
   const newExcerpt = {
     ...excerpt,
     id: "excerpt-new",
     text: "A new task's context",
   }
-  useAppStore.getState().addPromptExcerpt(newExcerpt)
-  await useAppStore.getState().selectSession("session_1")
-  expect(useAppStore.getState().promptExcerpts).toEqual([excerpt])
+  useSessionStore.getState().addPromptExcerpt(newExcerpt)
+  await useSessionStore.getState().selectSession("session_1")
+  expect(useSessionStore.getState().promptExcerpts).toEqual([excerpt])
 
   const fallback = fakeRef.current.respond
   fakeRef.current.respond = (method, params) =>
@@ -278,9 +282,9 @@ it("keeps new-conversation excerpts separate and carries them through the first 
         }
       : fallback(method, params)
   const held = holdAdmission()
-  useAppStore.getState().startNewSession()
-  expect(useAppStore.getState().promptExcerpts).toEqual([newExcerpt])
-  const sending = useAppStore.getState().admitInput(inputParts(""))
+  useSessionStore.getState().startNewSession()
+  expect(useSessionStore.getState().promptExcerpts).toEqual([newExcerpt])
+  const sending = useSessionStore.getState().admitInput(inputParts(""))
   await waitFor(() =>
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1),
   )
@@ -290,10 +294,10 @@ it("keeps new-conversation excerpts separate and carries them through the first 
       content: inputFixture([], { references: [newExcerpt] }.references),
     },
   )
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
   held.acknowledge()
   await sending
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
-  await useAppStore.getState().selectSession("session_1")
-  expect(useAppStore.getState().promptExcerpts).toEqual([excerpt])
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
+  await useSessionStore.getState().selectSession("session_1")
+  expect(useSessionStore.getState().promptExcerpts).toEqual([excerpt])
 })

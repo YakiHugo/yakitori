@@ -6,16 +6,16 @@ import {
 } from "../../protocol/goal.ts"
 import type { Message, Translate } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { useAppStore, useUiOverlayStore } from "../store/app-store.ts"
+import { useSessionStore, useUiOverlayStore } from "../store/renderer-stores.ts"
 import { Button } from "./ui/button.tsx"
 
 export function GoalBar() {
   const { locale, t } = useTranslation()
-  const session = useAppStore((state) => state.selectedSession)
-  const setGoal = useAppStore((state) => state.setGoal)
+  const session = useSessionStore((state) => state.selectedSession)
+  const setGoal = useSessionStore((state) => state.setGoal)
   const openGoalEditor = useUiOverlayStore((state) => state.openGoalDialog)
-  const clearGoal = useAppStore((state) => state.clearGoal)
-  const saving = useAppStore((state) =>
+  const clearGoal = useSessionStore((state) => state.clearGoal)
+  const saving = useSessionStore((state) =>
     state.inFlightActions.has(`goal:${session?.id}`),
   )
   if (
@@ -86,8 +86,8 @@ export function GoalBar() {
 
 export function GoalEditor() {
   const { t } = useTranslation()
-  const session = useAppStore((state) => state.selectedSession)
-  const setGoal = useAppStore((state) => state.setGoal)
+  const session = useSessionStore((state) => state.selectedSession)
+  const setGoal = useSessionStore((state) => state.setGoal)
   const goalDialogRevision = useUiOverlayStore(
     (state) => state.goalDialogRevision,
   )
@@ -101,7 +101,7 @@ export function GoalEditor() {
     session?.goal?.tokenBudget?.toString() ?? "",
   )
   const [savedBudget, setSavedBudget] = useState(budgetDraft)
-  const saving = useAppStore((state) =>
+  const saving = useSessionStore((state) =>
     state.inFlightActions.has(`goal:${session?.id}`),
   )
   const [now, setNow] = useState(() => Date.now())
@@ -204,10 +204,10 @@ export function GoalEditor() {
               }).then((done) => {
                 if (
                   !done ||
-                  useAppStore.getState().selection.sessionId !== session.id
+                  useSessionStore.getState().selection.sessionId !== session.id
                 )
                   return
-                const saved = useAppStore.getState().selectedSession?.goal
+                const saved = useSessionStore.getState().selectedSession?.goal
                 setSavedObjective(saved?.objective ?? "")
                 setSavedBudget(
                   saved?.tokenBudget === tokenBudget

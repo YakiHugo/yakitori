@@ -3,15 +3,15 @@ import { act, cleanup, renderHook } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { useNavigationHistory } from "../../src/gui/hooks/use-navigation-history.ts"
 import {
-  useAppStore,
-  useSidebarStore,
-  useUiOverlayStore,
-} from "../../src/gui/store/app-store.ts"
-import {
   chooseNewEngine,
   initialEngineState,
   useEngineStore,
 } from "../../src/gui/store/engine-store.ts"
+import {
+  useSessionStore,
+  useSidebarStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/renderer-stores.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 beforeEach(() => {
@@ -28,7 +28,7 @@ it("traverses settings, ignores unrelated updates and truncates forward history 
     useUiOverlayStore.getState().openSettings("notifications"),
   )
   await act(async () =>
-    useAppStore.setState({ message: "A background update" }),
+    useSessionStore.setState({ message: "A background update" }),
   )
   await act(async () => result.current.back())
   expect(useUiOverlayStore.getState().settingsSection).toBe("general")
@@ -55,14 +55,14 @@ it("returns to project drafts without creating sessions", async () => {
   })
   const { result } = renderHook(useNavigationHistory)
   await act(async () =>
-    useAppStore.getState().setNewSessionProject("project-b"),
+    useSessionStore.getState().setNewSessionProject("project-b"),
   )
   await act(async () => result.current.back())
   expect(useSidebarStore.getState().currentProject).toBe("project-a")
-  expect(useAppStore.getState().threadId).toBe("draft-a")
+  expect(useSessionStore.getState().threadId).toBe("draft-a")
   await act(async () => result.current.forward())
   expect(useSidebarStore.getState().currentProject).toBe("project-b")
-  expect(useAppStore.getState().threadId).toBe("draft-a")
+  expect(useSessionStore.getState().threadId).toBe("draft-a")
   expect(createSession).not.toHaveBeenCalled()
 })
 
@@ -70,14 +70,16 @@ it("replaces a draft when it receives a server ID rather than adding a second vi
   const { result } = renderHook(useNavigationHistory)
   await act(async () => useUiOverlayStore.getState().openSettings("general"))
   await act(async () =>
-    useAppStore.getState().clearSessionSelection({ projectId: "project-a" }),
+    useSessionStore
+      .getState()
+      .clearSessionSelection({ projectId: "project-a" }),
   )
   await act(async () =>
-    useAppStore.setState({ selection: { sessionId: "created-session" } }),
+    useSessionStore.setState({ selection: { sessionId: "created-session" } }),
   )
   await act(async () => result.current.back())
   expect(useUiOverlayStore.getState().settingsSection).toBe("general")
-  expect(useAppStore.getState().selection.sessionId).toBeUndefined()
+  expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
 })
 
 it("coalesces cross-store engine selection and restores the engine draft", async () => {
@@ -101,7 +103,7 @@ it("drops destinations belonging to a previous API server", async () => {
   await act(async () => useUiOverlayStore.getState().openSettings("general"))
   expect(result.current.canGoBack).toBe(true)
   await act(async () =>
-    useAppStore.setState({ apiBase: "http://127.0.0.1:5999" }),
+    useSessionStore.setState({ apiBase: "http://127.0.0.1:5999" }),
   )
   expect(result.current.canGoBack).toBe(false)
   expect(result.current.canGoForward).toBe(false)

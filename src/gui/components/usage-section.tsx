@@ -1,7 +1,7 @@
 import { LoaderCircle } from "lucide-react"
 import { useState } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { useProvidersStore } from "../store/app-store.ts"
+import { useProvidersStore } from "../store/renderer-stores.ts"
 import {
   totalTokens,
   type UsageRange,

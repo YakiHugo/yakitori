@@ -19,11 +19,11 @@ import { ChatGPTUsageLink } from "../../src/gui/components/chatgpt-usage-link.ts
 import { ModelSelector } from "../../src/gui/components/model-selector.tsx"
 import { useChatGPTConnections } from "../../src/gui/components/use-chatgpt-connections.ts"
 import {
-  createInitialAppState,
-  useAppStore,
   useProvidersStore,
+  useSessionStore,
   useUiOverlayStore,
-} from "../../src/gui/store/app-store.ts"
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ChatGPTConnectionState } from "../../src/server/chatgpt-connections.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
@@ -113,7 +113,7 @@ beforeEach(() => {
     throw new Error(`Unexpected RPC ${method}`)
   })
   loadProviders.mockReset().mockResolvedValue()
-  setTestRendererState({ ...createInitialAppState(), loadProviders })
+  setTestRendererState({ ...createInitialSessionState(), loadProviders })
 })
 afterEach(() => {
   cleanup()
@@ -485,7 +485,7 @@ it("attempts cancellation after an unresolved launch unmounts and reports failur
   expect(request).toHaveBeenCalledWith("chatgpt/cancel", {
     attemptId: "attempt-one",
   })
-  expect(useAppStore.getState().message).toBe(
+  expect(useSessionStore.getState().message).toBe(
     "Could not confirm ChatGPT sign-in cancellation. Reopen Providers settings to cancel it.",
   )
 })

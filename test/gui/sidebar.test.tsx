@@ -4,11 +4,11 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
 import {
-  createInitialAppState,
-  useAppStore,
   useProvidersStore,
+  useSessionStore,
   useSidebarStore,
-} from "../../src/gui/store/app-store.ts"
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type {
   ApiProject,
   ApiSessionSummary,
@@ -48,7 +48,7 @@ function session(id: string, title: string): ApiSessionSummary {
 
 beforeEach(() => {
   window.localStorage.clear()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 afterEach(() => {
@@ -108,7 +108,7 @@ describe("sidebar", () => {
 
   it("opens a local draft without creating a server session", async () => {
     const createSession = vi.fn(async () => undefined)
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_previous" },
       promptDraft: inputParts("Keep the previous conversation draft"),
       createSession,
@@ -122,12 +122,12 @@ describe("sidebar", () => {
     expect(
       screen.getByRole("button", { name: "New session project" }),
     ).toHaveProperty("disabled", false)
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
     expect(
       screen.getByRole("textbox", { name: "Message the Mate" }).textContent,
     ).toBe("")
     expect(
-      useAppStore.getState().sessionDrafts.session_previous?.content?.text,
+      useSessionStore.getState().sessionDrafts.session_previous?.content?.text,
     ).toBe("Keep the previous conversation draft")
   })
 
@@ -573,7 +573,7 @@ it("moves a conversation through a keyboard-accessible section submenu", async (
 
 it("keeps the folder path visible when adding a project fails and allows retry", async () => {
   const addProject = vi.fn().mockImplementation(async () => {
-    useAppStore.setState({ message: "This folder does not exist." })
+    useSessionStore.setState({ message: "This folder does not exist." })
     return false
   })
   useSidebarStore.setState({ addProject })
@@ -628,8 +628,10 @@ it("cancelling the native folder picker leaves the current conversation untouche
     )
     expect(pickProjectFolder).toHaveBeenCalledOnce()
     expect(addProject).not.toHaveBeenCalled()
-    expect(useAppStore.getState().selection.sessionId).toBe("session_current")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().selection.sessionId).toBe(
+      "session_current",
+    )
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("keep my draft"),
     )
     expect(screen.getByRole("dialog", { name: "Create project" })).toBeDefined()

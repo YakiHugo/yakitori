@@ -1,4 +1,3 @@
-import { translate, useTranslation } from "../i18n/use-translation.ts"
 import {
   ChevronRight,
   Folder,
@@ -12,8 +11,9 @@ import type {
   WorkspaceFindFilesResponse,
   WorkspaceListResponse,
 } from "../../protocol/workspace.ts"
+import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { FileGlyph } from "./file-glyph.tsx"
 import "./workspace-file-tree.css"
 
@@ -31,7 +31,7 @@ function FileTree(props: TreeProps) {
   const { t } = useTranslation()
   const [query, setQuery] = useState("")
   const [refresh, setRefresh] = useState(0)
-  const activeTurnId = useAppStore((state) => state.execution.activeTurnId)
+  const activeTurnId = useSessionStore((state) => state.execution.activeTurnId)
   const revision = `${refresh}:${activeTurnId ?? ""}`
   const term = query.trim()
   const [result, setResult] = useState<WorkspaceFindFilesResponse>()
