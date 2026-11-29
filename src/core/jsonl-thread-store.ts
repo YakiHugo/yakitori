@@ -221,8 +221,6 @@ export class JsonlThreadStore implements ThreadStore {
       }
     }
 
-    // Startup promises are memoized. Usage retains its latest settled tail as
-    // a queue head, so verify its identity after draining the observable queues.
     const startup = await Promise.allSettled([this.#ready, this.#gcReady])
     for (const result of startup)
       if (result.status === "rejected" && !errors.includes(result.reason))
@@ -1793,8 +1791,14 @@ export class JsonlThreadStore implements ThreadStore {
       }
       await this.#writePhysicalRollout(normalized, initialRollout)
       const openWriter = async () => {
-        await atomicWrite(metadataPath, `${JSON.stringify(normalized)}\n`)
-        await this.#openClaimedWriter(normalized, false, writerLock)
+        try {
+          await atomicWrite(metadataPath, `${JSON.stringify(normalized)}\n`)
+          await this.#openClaimedWriter(normalized, false, writerLock)
+        } catch (error) {
+          // Undo metadata publication while the lifecycle owner still holds its lock.
+          await durableRemove(metadataPath)
+          throw error
+        }
       }
       if (stagedLock && this.#lifecycle)
         await this.#lifecycle.publish(normalized.id, openWriter)

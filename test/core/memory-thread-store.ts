@@ -561,11 +561,13 @@ export class MemoryThreadStore implements ThreadStore {
     ) {
       throw new Error("Thread has an active fork reservation.")
     }
-    this.#writers.delete(threadId)
-    this.#threads.delete(threadId)
-    for (const [rolloutId, version] of this.#versions) {
-      if (version.metadata.id === threadId) this.#versions.delete(rolloutId)
-    }
+    await this.sidebar.delete(threadId, async () => {
+      this.#writers.delete(threadId)
+      this.#threads.delete(threadId)
+      for (const [rolloutId, version] of this.#versions) {
+        if (version.metadata.id === threadId) this.#versions.delete(rolloutId)
+      }
+    })
   }
 
   #enqueue<T>(writer: Writer, operation: () => Promise<T>): Promise<T> {

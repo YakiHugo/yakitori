@@ -41,6 +41,27 @@ async function save(
 }
 
 describe("session navigation persistence", () => {
+  it("preserves each section created concurrently on the same sidebar", async () => {
+    const { root, store } = await setup()
+    const names = Array.from({ length: 12 }, (_, index) => `Section ${index}`)
+    await Promise.all(
+      names.map((name) =>
+        store.sidebar.update({ type: "create-section", name }),
+      ),
+    )
+    await store.close()
+    const reopened = createTestSessionStorage({ root })
+    try {
+      expect(
+        (await reopened.sidebar.read()).sections
+          .map((section) => section.name)
+          .sort(),
+      ).toEqual(names.sort())
+    } finally {
+      await reopened.close()
+    }
+  })
+
   it.each([
     "invalid JSON",
     "unsupported fields",

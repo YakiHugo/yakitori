@@ -54,8 +54,20 @@ export class SessionSidebarStore {
     this.#threads = threads
     this.#root = root
   }
-  async #mutate<T>(work: () => Promise<T>): Promise<T> {
-    if (this.#root) {
+  // Queue local contenders before flock so waiting calls cannot exhaust the
+  // worker pool needed to finish the current owner's filesystem operations.
+  #sequence<T>(work: () => T | Promise<T>): Promise<T> {
+    const result = this.#tail.then(work)
+    this.#tail = result.then(
+      () => {},
+      () => {},
+    )
+    return result
+  }
+
+  #withSidebar<T>(work: () => Promise<T>): Promise<T> {
+    return this.#sequence(async () => {
+      if (this.#root === undefined) return work()
       const lock = await acquireOwnedLock(
         join(this.#root, "sidebar.lock"),
         "Sidebar is being updated.",
@@ -67,14 +79,9 @@ export class SessionSidebarStore {
       } finally {
         await releaseOwnedLock(lock)
       }
-    }
-    const result = this.#tail.then(work)
-    this.#tail = result.then(
-      () => {},
-      () => {},
-    )
-    return result
+    })
   }
+
   async #write(sidebar: SessionSidebar) {
     if (this.#root)
       await atomicWrite(
@@ -123,12 +130,14 @@ export class SessionSidebarStore {
     }
   }
 
-  async read() {
-    const state = await this.#readDurableSessionSidebar()
-    return {
-      ...state,
-      entries: { ...state.entries, ...Object.fromEntries(this.#staged) },
-    }
+  read(): Promise<SessionSidebar> {
+    return this.#withSidebar(async () => {
+      const state = await this.#readDurableSessionSidebar()
+      return {
+        ...state,
+        entries: { ...state.entries, ...Object.fromEntries(this.#staged) },
+      }
+    })
   }
   async presentation(id: string) {
     const metadata = await this.#threads.readThreadMetadata(id)
@@ -139,7 +148,7 @@ export class SessionSidebarStore {
     change: SidebarChange,
     options: { onlyIfUntitled?: boolean } = {},
   ) {
-    return this.#mutate(async () => {
+    return this.#withSidebar(async () => {
       const { durable: metadata, staged } =
         await this.#threads.listThreadMetadata()
       const durableIds = new Set(metadata.map((e) => e.id))
@@ -182,13 +191,13 @@ export class SessionSidebarStore {
       return state
     })
   }
-  async discardStaged(id: string) {
-    await this.#mutate(async () => {
+  discardStaged(id: string): Promise<void> {
+    return this.#sequence(() => {
       this.#staged.delete(id)
     })
   }
   async publish(id: string, openWriter: () => Promise<void>) {
-    await this.#mutate(async () => {
+    await this.#withSidebar(async () => {
       const entry = this.#staged.get(id)
       if (!entry) return openWriter()
       const prior = await this.#readDurableSessionSidebar()
@@ -209,7 +218,7 @@ export class SessionSidebarStore {
     })
   }
   async delete(id: string, remove: () => Promise<void>) {
-    await this.#mutate(async () => {
+    await this.#withSidebar(async () => {
       const before = await this.#readDurableSessionSidebar()
       if (Object.hasOwn(before.entries, id)) {
         const entries = { ...before.entries }
@@ -218,7 +227,9 @@ export class SessionSidebarStore {
           await this.#write({ ...before, entries })
           await remove()
         } catch (error) {
-          await this.#write(before)
+          // The unlink can succeed before syncing its directory fails.
+          if (await this.#threads.readThreadMetadata(id))
+            await this.#write(before)
           throw error
         }
       } else await remove()
