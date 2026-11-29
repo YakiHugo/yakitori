@@ -13,10 +13,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ConversationFind } from "../../src/gui/components/conversation-find.tsx"
 import { conversationFindRanges } from "../../src/gui/components/conversation-find-text.ts"
 import { HistoryMatchDialog } from "../../src/gui/components/history-match-dialog.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { clearThreadScopes } from "../../src/gui/store/thread-scope-store.ts"
 import {
   createEventEnvelope,
@@ -102,7 +100,7 @@ beforeEach(() => {
   request.mockReset()
   jump.mockReset()
   highlights.clear()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
   vi.stubGlobal("CSS", { highlights, escape: (value: string) => value })
   vi.stubGlobal("Highlight", class extends Set<Range> {})
 })
@@ -205,7 +203,7 @@ it("reveals an older logical message inside a closed disclosure before jumping",
 })
 
 it("opens an unloaded search target in its history dialog", async () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session" },
     selectedSession: {
       id: "session",

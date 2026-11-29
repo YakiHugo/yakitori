@@ -7,13 +7,13 @@ import { expect, it } from "vitest"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { isJsonObject, type JsonObject } from "../../src/kernel/index.ts"
-import { createConfiguredModelsManager } from "../../src/runtime/configured-models-manager.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
 import {
   createModelProvider,
   createProviderContinuationScope,
-} from "../../src/runtime/model-provider.ts"
-import { createOpenAIProvider } from "../../src/runtime/openai-provider.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/models/model-provider.ts"
+import { createOpenAIProvider } from "../../src/runtime/providers/openai-provider.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 

@@ -1,4 +1,8 @@
 import type { ModelRoutePreviewer } from "../../protocol/model-routing.ts"
+import type {
+  InitializeParams,
+  InitializeResponse,
+} from "../../protocol/rpc-methods.ts"
 import type { BrowserControl } from "../browser-control.ts"
 import type { ChatGPTConnections } from "../chatgpt-connections.ts"
 import type { ComputerControl } from "../computer-control.ts"
@@ -8,7 +12,6 @@ import type { ComputerPreviewService } from "../computer-preview.ts"
 import { ConfigurationError } from "../config-errors.ts"
 import type { EngineRegistry } from "../engine-registry.ts"
 import { createSessionEventHub, type SessionEventHub } from "../event-hub.ts"
-import type { ServerHandlers } from "../handlers.ts"
 import type { McpService } from "../mcp-service.ts"
 import {
   consoleOperationalFailureReporter,
@@ -23,6 +26,8 @@ import {
 } from "../protocol.ts"
 import type { ProviderService } from "../provider-service.ts"
 import { createRequestGate, type RequestGate } from "../request-gate.ts"
+import type { SessionGoalService } from "../session-goal-handlers.ts"
+import type { ServerHandlers } from "../session-handler-contract.ts"
 import type { SideChatService } from "../side-chat.ts"
 import type { ProjectStore } from "../sqlite-project-store.ts"
 import {
@@ -32,6 +37,7 @@ import {
 import type { SessionInteractions } from "../user-interactions.ts"
 import { RpcConnectionState } from "./connection.ts"
 import { ConnectionRpcGate } from "./connection-gate.ts"
+import { parseInitializeParams } from "./initialize.ts"
 import {
   errorResponse,
   INTERNAL_ERROR,
@@ -47,11 +53,6 @@ import {
   SERVER_OVERLOADED,
   serializeJsonRpcMessage,
 } from "./messages.ts"
-import type {
-  InitializeParams,
-  InitializeResponse,
-} from "../../protocol/rpc-methods.ts"
-import { parseInitializeParams } from "./initialize.ts"
 import {
   type RpcMethodContext,
   type RpcMethodDefinition,
@@ -79,6 +80,7 @@ export type MessageProcessorOptions = Readonly<{
   interactions?: SessionInteractions
   engines?: EngineRegistry
   sideChats?: SideChatService
+  goals?: SessionGoalService
   handlers: ServerHandlers
   eventHub?: SessionEventHub
   projectStore?: ProjectStore
@@ -122,6 +124,7 @@ const maxInflightClientRequests = 128
 export class MessageProcessor {
   readonly pendingServerRequests = new PendingServerRequests()
 
+  private readonly goals: SessionGoalService | undefined
   private readonly handlers: ServerHandlers
   private readonly engines: EngineRegistry | undefined
   private readonly sideChats: SideChatService | undefined
@@ -157,6 +160,7 @@ export class MessageProcessor {
   private inflightClientRequests = 0
 
   constructor(options: MessageProcessorOptions) {
+    this.goals = options.goals
     this.handlers = options.handlers
     this.engines = options.engines
     this.sideChats = options.sideChats
@@ -348,6 +352,7 @@ export class MessageProcessor {
         ? {}
         : { providerConfiguration: this.providerConfiguration }),
       connectionId,
+      ...(this.goals && { goals: this.goals }),
       handlers: this.handlers,
       subscriptions: this.subscriptions,
       projectStore: this.projectStore,

@@ -1,5 +1,3 @@
-import { executionEntries } from "../../execution-view.ts"
-import { useTranslation } from "../../i18n/use-translation.ts"
 import {
   Check,
   ChevronRight,
@@ -14,10 +12,13 @@ import type {
 } from "../../../protocol/user-interaction.ts"
 import { contextSourceAttributes } from "../../conversation-context.ts"
 import type { ExecutionEntry } from "../../execution-view.ts"
+import { executionEntries } from "../../execution-view.ts"
+import { useTranslation } from "../../i18n/use-translation.ts"
 import { ApiRequestError, getAppRpcClient } from "../../lib/rpc-client.ts"
 import { cn } from "../../lib/utils.ts"
 import { questionAnswerMemory } from "../../question-answer-memory.ts"
-import { selectCurrentThreadId, useAppStore } from "../../store/app-store.ts"
+import { useSessionStore } from "../../store/renderer-stores.ts"
+import { selectCurrentThreadId } from "../../store/session-state.ts"
 import { useThreadScopeState } from "../../store/thread-scope-store.ts"
 import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
 import { Button } from "../ui/button.tsx"
@@ -34,21 +35,21 @@ export function UserQuestionsCell({
   itemId: string
 }>) {
   const { t } = useTranslation()
-  const sessionId = useAppStore((state) => state.selection.sessionId)
-  const apiBase = useAppStore((state) => state.apiBase)
-  const answered = useAppStore((state) =>
+  const sessionId = useSessionStore((state) => state.selection.sessionId)
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const answered = useSessionStore((state) =>
     executionEntries(state.execution).some(
       (entry) => entry.kind === "user_input" && entry.questionId === toolCallId,
     ),
   )
-  const open = useAppStore((state) =>
+  const open = useSessionStore((state) =>
     state.execution.pendingQuestionIds.includes(toolCallId),
   )
   const recovered =
     sessionId === undefined
       ? undefined
       : questionAnswerMemory.read(apiBase, sessionId, toolCallId)
-  const threadId = useAppStore(selectCurrentThreadId)
+  const threadId = useSessionStore(selectCurrentThreadId)
   const [answers, setAnswers] = useThreadScopeState(
     threadId,
     `questions:${toolCallId}:answers`,
@@ -109,7 +110,9 @@ export function UserQuestionsCell({
             ) {
               questionAnswerMemory.acknowledge(apiBase, sessionId, toolCallId)
               setPending(false)
-              useAppStore.getState().restoreQuestionDraft(sessionId, toolCallId)
+              useSessionStore
+                .getState()
+                .restoreQuestionDraft(sessionId, toolCallId)
             }
             setError(
               reason instanceof Error
@@ -224,7 +227,7 @@ export function UserQuestionsCell({
               variant="ghost"
               disabled={submitting || pending || !sessionId}
               onClick={() =>
-                useAppStore.getState().dismissQuestions(toolCallId)
+                useSessionStore.getState().dismissQuestions(toolCallId)
               }
             >
               {t("Skip questions")}

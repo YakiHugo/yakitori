@@ -1,4 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { MessageCirclePlus } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ModelSelection } from "../../protocol/events.ts"
@@ -11,6 +10,7 @@ import {
 import { discardDraftAttachments } from "../composer-attachments.ts"
 import { useChatInterrupt } from "../hooks/use-chat-interrupt.ts"
 import { useModelRoutePreview } from "../hooks/use-model-route-preview.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
 import {
   hasInputDraft,
@@ -19,7 +19,8 @@ import {
   trimInputDraft,
 } from "../input-draft.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { resolveEffectiveModel, useAppStore } from "../store/app-store.ts"
+import { useProvidersStore, useSessionStore } from "../store/renderer-stores.ts"
+import { resolveEffectiveModel } from "../store/session-state.ts"
 import { removeThreadScope } from "../store/thread-scope-store.ts"
 import {
   useWorkspaceStore,
@@ -58,21 +59,23 @@ export function SideChatPanel({
   const [resolvingPermissions, setResolvingPermissions] = useState<
     ReadonlySet<string>
   >(new Set())
-  const [sessionSkills] = useState(() => useAppStore.getState().sessionSkills)
-  const providers = useAppStore((state) => state.providers)
+  const [sessionSkills] = useState(
+    () => useSessionStore.getState().sessionSkills,
+  )
+  const providers = useProvidersStore((state) => state.providers)
   const sending = useRef(false)
   const [stopping, setStopping] = useState(false)
   const stoppingTurn = useRef<string | undefined>(undefined)
   const [selection, setSelection] = useState<ModelSelection | undefined>(() => {
-    const state = useAppStore.getState()
+    const state = useSessionStore.getState()
     return resolveEffectiveModel({
       sessionCurrent:
         tab.sourceSessionId === undefined
           ? state.draftModelSelection
           : state.modelSelections[tab.sourceSessionId],
-      userPreference: state.userPreference,
-      defaultProvider: state.defaultProvider,
-      defaultModel: state.defaultModel,
+      userPreference: useProvidersStore.getState().userPreference,
+      defaultProvider: useProvidersStore.getState().defaultProvider,
+      defaultModel: useProvidersStore.getState().defaultModel,
     })
   })
   const draftAttachments = inputContentAttachments(tab.draft)
@@ -666,14 +669,15 @@ export function SideChatPanel({
               selection={selection}
               routePreview={{ value: route?.preview }}
               onChange={(next) => {
-                const state = useAppStore.getState()
+                const { userPreference, defaultProvider, defaultModel } =
+                  useProvidersStore.getState()
                 setSelection(
                   next ??
                     resolveEffectiveModel({
                       sessionCurrent: undefined,
-                      userPreference: state.userPreference,
-                      defaultProvider: state.defaultProvider,
-                      defaultModel: state.defaultModel,
+                      userPreference,
+                      defaultProvider,
+                      defaultModel,
                     }) ??
                     chatRef.current?.modelSelection,
                 )

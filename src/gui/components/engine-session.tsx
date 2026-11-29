@@ -1,11 +1,10 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
 import { useChatInterrupt } from "../hooks/use-chat-interrupt.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import {
   answerEnginePermission,
   cancelEngineTurn,
@@ -15,6 +14,7 @@ import {
   sendEngineInput,
   useEngineStore,
 } from "../store/engine-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { presentTool } from "../tool-presentation.ts"
 import { ToolDetailView, ToolFileLocations } from "./cells/tool-detail.tsx"
 import { ComposerSurface } from "./composer-surface.tsx"
@@ -111,7 +111,7 @@ export function EngineSessionHeading() {
 export function EngineConversation() {
   const { t } = useTranslation()
   const state = useEngineStore()
-  const apiBase = useAppStore((app) => app.apiBase)
+  const apiBase = useSessionStore((app) => app.apiBase)
   const descriptor = state.engines.find(
     (engine) => engine.id === state.engineId,
   )

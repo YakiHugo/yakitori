@@ -1,3 +1,4 @@
+import type { SessionSidebarStore } from "./session-sidebar-store.ts"
 import type { ThreadStore } from "../core/thread-store.ts"
 import { createRequestId } from "../kernel/ids.ts"
 import type { ModelSelection } from "../kernel/index.ts"
@@ -6,7 +7,7 @@ import type {
   ModelTarget,
   ModelUsage,
   StreamFn,
-} from "../runtime/model.ts"
+} from "../runtime/models/model.ts"
 import type { OperationalFailureReporter } from "./operational-errors.ts"
 import {
   consoleOperationalFailureReporter,
@@ -169,6 +170,7 @@ export type SessionTitleGenerator = {
 
 export function createSessionTitleGenerator(options: {
   readonly stream: StreamFn
+  readonly sidebar: SessionSidebarStore
   readonly store: ThreadStore
   readonly resolveSelection?: (
     selection: ModelSelection | undefined,
@@ -211,7 +213,7 @@ export function createSessionTitleGenerator(options: {
           const stored = await options.store.readThread(input.sessionId)
           if (stored === undefined || stored.metadata.title !== undefined)
             return false
-          const presentation = await options.store.sessionPresentation(
+          const presentation = await options.sidebar.presentation(
             input.sessionId,
           )
           return presentation.title === undefined
@@ -259,7 +261,7 @@ export function createSessionTitleGenerator(options: {
           if (!(await untitled())) return
           // The store also checks absence under its mutation lock, so a manual
           // rename cannot slip between a separate check and this write.
-          await options.store.updateSessionSidebar(
+          await options.sidebar.update(
             { type: "session", sessionId: input.sessionId, title },
             { onlyIfUntitled: true },
           )

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import catalog from "../../src/runtime/model-catalog.json" with { type: "json" }
-import { requireInstructionProfileId } from "../../src/runtime/model-catalog.ts"
+import catalog from "../../src/runtime/models/model-catalog.json" with { type: "json" }
+import { requireInstructionProfileId } from "../../src/runtime/models/model-catalog.ts"
 import { getInstructionProfile } from "../../src/runtime/prompt-registry.ts"
 import manifest from "../../src/runtime/prompts/manifest.json" with {
   type: "json",

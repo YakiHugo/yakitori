@@ -1,5 +1,5 @@
 import type { ResponseItemEnvelope } from "../core/rollout.ts"
-import { estimateHistoryTokens } from "./model-request-budget.ts"
+import { estimateHistoryTokens } from "./models/model-request-budget.ts"
 
 export type BackgroundCompaction = Readonly<{
   epoch: string

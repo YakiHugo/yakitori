@@ -1,7 +1,7 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { Folder, FolderPlus, Plus, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { useAppStore } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
 
 export function AddProjectButton() {
@@ -28,7 +28,7 @@ export function CreateProjectDialog({
   onClose,
 }: Readonly<{ open: boolean; onClose(): void }>) {
   const { t } = useTranslation()
-  const addProject = useAppStore((state) => state.addProject)
+  const addProject = useSidebarStore((state) => state.addProject)
   const [name, setName] = useState("")
   const [path, setPath] = useState("")
   const [error, setError] = useState<string>()
@@ -39,7 +39,7 @@ export function CreateProjectDialog({
     if (open || !focusAfterDialog.current) return
     focusAfterDialog.current = false
     // The modal must release focus before the new project's composer can take it.
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       composerFocusRevision: state.composerFocusRevision + 1,
     }))
   }, [open])
@@ -98,7 +98,7 @@ export function CreateProjectDialog({
                 close()
               } else {
                 setError(
-                  useAppStore.getState().message ??
+                  useSessionStore.getState().message ??
                     t("Could not create the project. Try again."),
                 )
               }

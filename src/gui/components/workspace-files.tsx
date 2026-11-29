@@ -1,4 +1,3 @@
-import { translate, useTranslation } from "../i18n/use-translation.ts"
 import {
   File,
   FileCode2,
@@ -17,10 +16,11 @@ import type {
   WorkspaceReadResponse,
 } from "../../protocol/workspace.ts"
 import { contextSourceAttributes } from "../conversation-context.ts"
+import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { fileActionLabel, openFileTarget } from "../lib/open-resource.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { languageForPath } from "../lib/syntax-highlighter.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { DiffView } from "./cells/diff-view.tsx"
 import { DataPreview } from "./data-preview.tsx"
@@ -87,7 +87,7 @@ export function WorkspaceFilePreview(
   }>,
 ) {
   const [editing, setEditing] = useState(false)
-  const activeTurnId = useAppStore((state) => state.execution.activeTurnId)
+  const activeTurnId = useSessionStore((state) => state.execution.activeTurnId)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     const refresh = () => setRevision((value) => value + 1)
@@ -146,7 +146,7 @@ function FilePreview({
   )
   const [lightbox, setLightbox] = useState(false)
   const request = useRef(0)
-  const sessionId = useAppStore((state) => state.selection.sessionId)
+  const sessionId = useSessionStore((state) => state.selection.sessionId)
   const extension = path.split(/[\\/]/).at(-1)?.split(".").at(-1)?.toLowerCase()
   const isSvg = extension === "svg"
   const isMedia = extension !== undefined && mediaExtensions.has(extension)

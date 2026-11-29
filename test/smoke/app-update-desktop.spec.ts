@@ -10,7 +10,7 @@ import { signDesktopApplication } from "../../src/desktop/app-signing.ts"
 import { indexDesktopUpdateTar } from "../../src/desktop/update-tar-index.ts"
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import type { DesktopBuildInfo } from "../../src/protocol/desktop-update.ts"
-import { McpClient } from "../../src/runtime/mcp-client.ts"
+import { McpClient } from "../../src/runtime/extensions/mcp-client.ts"
 import { createSmokeEnvironment, runFauxTurn } from "./fixtures.ts"
 
 const execute = promisify(execFile)

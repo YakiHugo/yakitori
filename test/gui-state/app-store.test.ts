@@ -1,20 +1,24 @@
-import { turnHistoryFixture } from "../fixtures/turn-history.ts"
-import { inputFixture } from "../fixtures/user-input.ts"
 import "./setup-store-environment.ts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadGoal } from "../../src/core/goal.ts"
 import {
-  executionEntries,
   createExecutionViewState,
+  executionEntries,
   projectExecutionView,
 } from "../../src/gui/execution-view.ts"
 import { inputRecoveryMemory } from "../../src/gui/input-recovery-memory.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
-  createInitialAppState,
+  useProvidersStore,
+  useSessionStore,
+  useSidebarStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/renderer-stores.ts"
+import {
+  createInitialSessionState,
   resolveEffectiveModel,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+} from "../../src/gui/store/session-state.ts"
+import { createInitialSidebarState } from "../../src/gui/store/sidebar-store.ts"
 import {
   clearThreadScopes,
   readThreadScopeValue,
@@ -32,11 +36,14 @@ import type {
   ApiProviderSummary,
   ApiSessionDetail,
 } from "../../src/server/protocol.ts"
+import { turnHistoryFixture } from "../fixtures/turn-history.ts"
+import { inputFixture } from "../fixtures/user-input.ts"
 import {
   FakeRpcClient,
   type FakeSessionStream,
 } from "../gui/fake-rpc-client.ts"
 import { inputParts } from "../gui/input-fixtures.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const fakeRef = vi.hoisted(() => ({
   current: undefined as unknown as FakeRpcClient,
@@ -109,12 +116,12 @@ beforeEach(() => {
   inputRecoveryMemory.clear()
   clearThreadScopes()
   fakeRef.current = new FakeRpcClient()
-  useAppStore.setState(
-    { ...useAppStore.getInitialState(), ...createInitialAppState() },
+  setTestRendererState(
+    { ...useSessionStore.getInitialState(), ...createInitialSessionState() },
     true,
   )
   useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
-  useAppStore.setState({ apiBase: "http://api.test" })
+  useSessionStore.setState({ apiBase: "http://api.test" })
 })
 
 afterEach(() => {
@@ -122,8 +129,38 @@ afterEach(() => {
 })
 
 describe("partial conversation history", () => {
+  it("releases parked and foreground streams when the API endpoint changes", async () => {
+    await useSessionStore.getState().selectSession("session_1")
+    const first = fakeRef.current.streams[0]
+    emitSnapshot(first)
+    first?.emitReady()
+    await useSessionStore.getState().selectSession("session_2")
+    const second = fakeRef.current.streams[1]
+    expect(first?.closed).toBe(false)
+    useSessionStore.setState({ apiBase: "http://other.test" })
+    expect(first?.closed).toBe(true)
+    expect(second?.closed).toBe(true)
+    await useSessionStore.getState().selectSession("session_2")
+    const reopened = fakeRef.current.streams[2]
+    expect(reopened?.sessionId).toBe("session_2")
+    emitSnapshot(second, {
+      ...sessionDetail,
+      id: "session_2",
+      title: "Old endpoint",
+    })
+    expect(useSessionStore.getState().selectedSession).toBeUndefined()
+    emitSnapshot(reopened, {
+      ...sessionDetail,
+      id: "session_2",
+      title: "New endpoint",
+    })
+    expect(useSessionStore.getState().selectedSession?.title).toBe(
+      "New endpoint",
+    )
+  })
+
   it("publishes a complete snapshot window before replay completion and applies the live tail", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     const admitted = (seq: number, text: string) =>
       createEventEnvelope({
@@ -144,34 +181,35 @@ describe("partial conversation history", () => {
       events: [admitted(90, "Latest window")],
       historyBefore: 90,
     })
-    expect(useAppStore.getState().hydratingSessionId).toBeUndefined()
-    expect(useAppStore.getState().execution.lastSeq).toBe(100)
-    expect(executionEntries(useAppStore.getState().execution)).toMatchObject([
-      { text: "Latest window" },
-    ])
+    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
+    expect(useSessionStore.getState().execution.lastSeq).toBe(100)
+    expect(
+      executionEntries(useSessionStore.getState().execution),
+    ).toMatchObject([{ text: "Latest window" }])
     stream?.emitEvent(admitted(101, "Live tail"))
-    expect(executionEntries(useAppStore.getState().execution)).toMatchObject([
-      { text: "Latest window" },
-      { text: "Live tail" },
-    ])
+    expect(
+      executionEntries(useSessionStore.getState().execution),
+    ).toMatchObject([{ text: "Latest window" }, { text: "Live tail" }])
     stream?.emitReady()
-    expect(executionEntries(useAppStore.getState().execution)).toHaveLength(2)
-    expect(useAppStore.getState().historyBefore).toBe(90)
+    expect(executionEntries(useSessionStore.getState().execution)).toHaveLength(
+      2,
+    )
+    expect(useSessionStore.getState().historyBefore).toBe(90)
   })
 
   it("deduplicates a prefetched page without rendering it until demand and merges it once", async () => {
     const page = deferredResponse()
     fakeRef.current.respond = () => page.promise
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       selectedSession: sessionDetail,
       historyBefore: 10,
       execution: { ...createExecutionViewState(), lastSeq: 100 },
     })
-    const execution = useAppStore.getState().execution
-    const first = useAppStore.getState().prefetchEarlierHistory()
-    const second = useAppStore.getState().prefetchEarlierHistory()
-    expect(useAppStore.getState().inFlightActions.size).toBe(0)
+    const execution = useSessionStore.getState().execution
+    const first = useSessionStore.getState().prefetchEarlierHistory()
+    const second = useSessionStore.getState().prefetchEarlierHistory()
+    expect(useSessionStore.getState().inFlightActions.size).toBe(0)
     page.resolve(
       turnHistoryFixture(
         [
@@ -194,30 +232,32 @@ describe("partial conversation history", () => {
     )
     expect(await first).toBe(true)
     expect(await second).toBe(true)
-    expect(useAppStore.getState().execution).toBe(execution)
-    expect(useAppStore.getState().historyBefore).toBe(10)
+    expect(useSessionStore.getState().execution).toBe(execution)
+    expect(useSessionStore.getState().historyBefore).toBe(10)
     const beforePrepend = vi.fn()
-    const demand = useAppStore.getState().loadEarlierHistory({ beforePrepend })
-    const duplicate = useAppStore.getState().loadEarlierHistory()
+    const demand = useSessionStore
+      .getState()
+      .loadEarlierHistory({ beforePrepend })
+    const duplicate = useSessionStore.getState().loadEarlierHistory()
     expect(await demand).toBe(true)
     expect(await duplicate).toBe(false)
     expect(beforePrepend).toHaveBeenCalledTimes(1)
-    expect(executionEntries(useAppStore.getState().execution)).toMatchObject([
-      { text: "Earlier request" },
-    ])
-    expect(useAppStore.getState().execution.lastSeq).toBe(100)
-    expect(useAppStore.getState().historyBefore).toBe(2)
+    expect(
+      executionEntries(useSessionStore.getState().execution),
+    ).toMatchObject([{ text: "Earlier request" }])
+    expect(useSessionStore.getState().execution.lastSeq).toBe(100)
+    expect(useSessionStore.getState().historyBefore).toBe(2)
     expect(fakeRef.current.requestsFor("session/turns/list")).toHaveLength(1)
   })
 
   it("confirms an old admission through a targeted lookup without displaying its message", async () => {
     const content = inputFixture(inputParts("already accepted"))
     const pending = inputRecoveryMemory.reserveAdmission({
-      apiBase: useAppStore.getState().apiBase,
+      apiBase: useSessionStore.getState().apiBase,
       sessionId: "session_1",
       content,
     })
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     const event = createEventEnvelope({
       sessionId: "session_1",
@@ -245,14 +285,14 @@ describe("partial conversation history", () => {
     await vi.waitFor(() =>
       expect(
         inputRecoveryMemory.listAdmissionsForSession(
-          useAppStore.getState().apiBase,
+          useSessionStore.getState().apiBase,
           "session_1",
         ),
       ).toEqual([]),
     )
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
-    expect(executionEntries(useAppStore.getState().execution)).toEqual([])
-    expect(useAppStore.getState().historyBefore).toBe(90)
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
+    expect(executionEntries(useSessionStore.getState().execution)).toEqual([])
+    expect(useSessionStore.getState().historyBefore).toBe(90)
     expect(fakeRef.current.requestsFor("session/input/status")).toEqual([
       {
         method: "session/input/status",
@@ -269,14 +309,14 @@ describe("partial conversation history", () => {
     "rollout",
   ] as const)("resolves pending input recovery only after a successful current lookup (%s)", async (outcome) => {
     const pending = inputRecoveryMemory.reserveAdmission({
-      apiBase: useAppStore.getState().apiBase,
+      apiBase: useSessionStore.getState().apiBase,
       sessionId: "session_1",
       content: inputFixture(inputParts("Unconfirmed input")),
     })
     const lookup = deferredResponse()
     fakeRef.current.respond = (method) =>
       method === "session/input/status" ? lookup.promise : notFound()
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     stream?.emitSnapshot({
       session: { ...sessionDetail, seq: 100 },
@@ -284,13 +324,13 @@ describe("partial conversation history", () => {
       historyBefore: 90,
     })
     stream?.emitReady()
-    expect(useAppStore.getState().hydratingSessionId).toBeUndefined()
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
     if (outcome === "switch")
-      await useAppStore.getState().selectSession("session_2")
-    if (outcome === "reset") useAppStore.getState().resetSessionHistory()
+      await useSessionStore.getState().selectSession("session_2")
+    if (outcome === "reset") useSessionStore.getState().resetSessionHistory()
     if (outcome === "rollout")
-      useAppStore.setState({
+      useSessionStore.setState({
         selectedSession: { ...sessionDetail, rolloutId: "rollout_new" },
       })
     if (outcome === "failure")
@@ -307,8 +347,8 @@ describe("partial conversation history", () => {
     await vi.waitFor(() =>
       expect(
         outcome === "absent"
-          ? useAppStore.getState().promptDraft?.text
-          : useAppStore.getState().message,
+          ? useSessionStore.getState().promptDraft?.text
+          : useSessionStore.getState().message,
       ).toBe(
         outcome === "absent"
           ? "Unconfirmed input"
@@ -318,11 +358,11 @@ describe("partial conversation history", () => {
       ),
     )
     if (outcome !== "absent")
-      expect(useAppStore.getState().promptDraft).toBeUndefined()
+      expect(useSessionStore.getState().promptDraft).toBeUndefined()
     if (outcome === "failure")
       expect(
         inputRecoveryMemory.readAdmissionByRequestId(
-          useAppStore.getState().apiBase,
+          useSessionStore.getState().apiBase,
           "session_1",
           pending.requestId,
         )?.restored,
@@ -333,7 +373,7 @@ describe("partial conversation history", () => {
     "human",
     "agent",
   ] as const)("loads earlier pages until a requested %s message is available", async (source) => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       selectedSession: sessionDetail,
       historyBefore: 10,
@@ -364,9 +404,9 @@ describe("partial conversation history", () => {
         before === 10 ? 5 : undefined,
       )
     }
-    expect(await useAppStore.getState().loadHistoryThrough("input_old")).toBe(
-      true,
-    )
+    expect(
+      await useSessionStore.getState().loadHistoryThrough("input_old"),
+    ).toBe(true)
     expect(fakeRef.current.requestsFor("session/turns/list")).toEqual([
       {
         method: "session/turns/list",
@@ -387,9 +427,9 @@ describe("partial conversation history", () => {
         },
       },
     ])
-    expect(useAppStore.getState().execution.lastSeq).toBe(100)
+    expect(useSessionStore.getState().execution.lastSeq).toBe(100)
     expect(
-      executionEntries(useAppStore.getState().execution).map((entry) =>
+      executionEntries(useSessionStore.getState().execution).map((entry) =>
         entry.kind === "user_input" || entry.kind === "agent_input"
           ? entry.text
           : entry.kind,
@@ -400,19 +440,21 @@ describe("partial conversation history", () => {
   it("discards an earlier page after leaving and returning to the session", async () => {
     const page = deferredResponse()
     fakeRef.current.respond = () => page.promise
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       selectedSession: sessionDetail,
       sessionSelectionIntentRevision: 1,
       historyBefore: 10,
     })
     const beforePrepend = vi.fn()
-    const loading = useAppStore.getState().loadEarlierHistory({ beforePrepend })
-    useAppStore.setState({ sessionSelectionIntentRevision: 3 })
+    const loading = useSessionStore
+      .getState()
+      .loadEarlierHistory({ beforePrepend })
+    useSessionStore.setState({ sessionSelectionIntentRevision: 3 })
     page.resolve(turnHistoryFixture([], 5))
     expect(await loading).toBe(false)
     expect(beforePrepend).not.toHaveBeenCalled()
-    expect(useAppStore.getState().historyBefore).toBe(10)
+    expect(useSessionStore.getState().historyBefore).toBe(10)
   })
 
   it("allows a fresh page read after returning while the old read is still pending", async () => {
@@ -422,40 +464,40 @@ describe("partial conversation history", () => {
       fakeRef.current.requestsFor("session/turns/list").length === 1
         ? oldPage.promise
         : currentPage.promise
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       selectedSession: sessionDetail,
       sessionSelectionIntentRevision: 1,
       historyBefore: 10,
     })
-    const oldLoad = useAppStore.getState().loadEarlierHistory()
-    useAppStore.setState({ sessionSelectionIntentRevision: 3 })
-    const currentLoad = useAppStore.getState().loadEarlierHistory()
+    const oldLoad = useSessionStore.getState().loadEarlierHistory()
+    useSessionStore.setState({ sessionSelectionIntentRevision: 3 })
+    const currentLoad = useSessionStore.getState().loadEarlierHistory()
     oldPage.resolve(turnHistoryFixture([], 5))
     expect(await oldLoad).toBe(false)
     expect(
-      useAppStore.getState().inFlightActions.has("history:session_1"),
+      useSessionStore.getState().inFlightActions.has("history:session_1"),
     ).toBe(true)
     currentPage.resolve(turnHistoryFixture([], 5))
     expect(await currentLoad).toBe(true)
     expect(
-      useAppStore.getState().inFlightActions.has("history:session_1"),
+      useSessionStore.getState().inFlightActions.has("history:session_1"),
     ).toBe(false)
-    expect(useAppStore.getState().historyBefore).toBe(5)
+    expect(useSessionStore.getState().historyBefore).toBe(5)
   })
 
   it("stops targeted history loading when the server repeats its cursor", async () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       selectedSession: sessionDetail,
       historyBefore: 10,
     })
     fakeRef.current.respond = () => turnHistoryFixture([], 10)
     expect(
-      await useAppStore.getState().loadHistoryThrough("input_missing"),
+      await useSessionStore.getState().loadHistoryThrough("input_missing"),
     ).toBe(false)
     expect(fakeRef.current.requestsFor("session/turns/list")).toHaveLength(1)
-    expect(useAppStore.getState().message).toBe(
+    expect(useSessionStore.getState().message).toBe(
       "Earlier history did not advance.",
     )
   })
@@ -471,7 +513,7 @@ describe("app store initialization", () => {
   ])("starts with expanded sections when the cached preference is %s", (raw) => {
     globalThis.localStorage.setItem("yakitori.collapsedSections", raw)
     globalThis.localStorage.setItem("unrelated.preference", "keep")
-    expect(createInitialAppState().collapsedSections).toEqual({})
+    expect(createInitialSidebarState().collapsedSections).toEqual({})
     expect(globalThis.localStorage.getItem("unrelated.preference")).toBe("keep")
     expect(globalThis.localStorage.getItem("yakitori.collapsedSections")).toBe(
       raw,
@@ -483,7 +525,9 @@ describe("app store initialization", () => {
       "yakitori.collapsedSections",
       JSON.stringify({ work: true, personal: false, invalid: "true" }),
     )
-    expect(createInitialAppState().collapsedSections).toEqual({ work: true })
+    expect(createInitialSidebarState().collapsedSections).toEqual({
+      work: true,
+    })
   })
 
   it.each([
@@ -495,19 +539,19 @@ describe("app store initialization", () => {
     ["https://app.test/?api=", "https://app.test"],
   ])("selects its API origin from %s", (href, expected) => {
     vi.stubGlobal("location", new URL(href))
-    expect(createInitialAppState().apiBase).toBe(expected)
+    expect(createInitialSessionState().apiBase).toBe(expected)
   })
 
   it("rehydrates collapsed sections after closing and reopening them", () => {
-    useAppStore.getState().setSectionOpen("work", false)
-    useAppStore.getState().setSectionOpen("personal", false)
-    expect(createInitialAppState().collapsedSections).toEqual({
+    useSidebarStore.getState().setSectionOpen("work", false)
+    useSidebarStore.getState().setSectionOpen("personal", false)
+    expect(createInitialSidebarState().collapsedSections).toEqual({
       work: true,
       personal: true,
     })
 
-    useAppStore.getState().setSectionOpen("work", true)
-    expect(createInitialAppState().collapsedSections).toEqual({
+    useSidebarStore.getState().setSectionOpen("work", true)
+    expect(createInitialSidebarState().collapsedSections).toEqual({
       personal: true,
     })
   })
@@ -515,7 +559,7 @@ describe("app store initialization", () => {
 
 describe("app store event stream", () => {
   it("keeps model retries and terminal turn errors out of the global message", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
     stream?.emitReady()
@@ -533,9 +577,9 @@ describe("app store event stream", () => {
       },
       createdAt: sessionDetail.createdAt,
     })
-    expect(useAppStore.getState().message).toBeUndefined()
+    expect(useSessionStore.getState().message).toBeUndefined()
     expect(
-      projectExecutionView(useAppStore.getState().execution).activeRetry,
+      projectExecutionView(useSessionStore.getState().execution).activeRetry,
     ).toMatchObject({ nextAttempt: 2, maxAttempts: 4 })
 
     stream?.emitTransient({
@@ -555,8 +599,8 @@ describe("app store event stream", () => {
       },
       createdAt: sessionDetail.createdAt,
     })
-    const view = projectExecutionView(useAppStore.getState().execution)
-    expect(useAppStore.getState().message).toBeUndefined()
+    const view = projectExecutionView(useSessionStore.getState().execution)
+    expect(useSessionStore.getState().message).toBeUndefined()
     expect(view.activeRetry).toBeUndefined()
     expect(view.entries).toContainEqual(
       expect.objectContaining({
@@ -568,7 +612,7 @@ describe("app store event stream", () => {
   })
 
   it("continues to surface operational failures and other runtime warnings", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream)
     stream?.emitReady()
@@ -579,7 +623,9 @@ describe("app store event stream", () => {
       message: "Could not save the session",
       createdAt: sessionDetail.createdAt,
     })
-    expect(useAppStore.getState().message).toBe("Could not save the session")
+    expect(useSessionStore.getState().message).toBe(
+      "Could not save the session",
+    )
     stream?.emitTransient({
       type: "runtime.warning",
       sessionId: "session_1",
@@ -588,11 +634,11 @@ describe("app store event stream", () => {
       message: "Another warning",
       createdAt: sessionDetail.createdAt,
     })
-    expect(useAppStore.getState().message).toBe("Another warning")
+    expect(useSessionStore.getState().message).toBe("Another warning")
   })
 
   it("reconciles orphaned history with the idle session after replay", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     stream?.emitSnapshot({
       session: { ...sessionDetail, seq: 3 },
@@ -624,7 +670,7 @@ describe("app store event stream", () => {
     })
     stream?.emitReady()
 
-    const view = projectExecutionView(useAppStore.getState().execution)
+    const view = projectExecutionView(useSessionStore.getState().execution)
     expect(view.activeTurnId).toBeUndefined()
     expect(view.activeActivity).toBeUndefined()
     expect(view.entries).toEqual([
@@ -635,7 +681,7 @@ describe("app store event stream", () => {
         state: "interrupted",
       }),
     ])
-    expect(useAppStore.getState().hydratingSessionId).toBeUndefined()
+    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
 
     // A later live start belongs to the new execution, beyond the snapshot.
     stream?.emitEvent(
@@ -649,12 +695,12 @@ describe("app store event stream", () => {
       }),
     )
     expect(
-      projectExecutionView(useAppStore.getState().execution).activeTurnId,
+      projectExecutionView(useSessionStore.getState().execution).activeTurnId,
     ).toBe("new_turn")
   })
 
   it("preserves the resident turn while reconciling older abandoned turns", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     stream?.emitSnapshot({
       session: { ...sessionDetail, seq: 3, activeTurnId: "resident" },
@@ -670,7 +716,7 @@ describe("app store event stream", () => {
       ),
     })
     stream?.emitReady()
-    const view = projectExecutionView(useAppStore.getState().execution)
+    const view = projectExecutionView(useSessionStore.getState().execution)
     expect(view.activeTurnId).toBe("resident")
     expect(view.activeActivity).toEqual({ kind: "reasoning" })
     expect(view.entries).toEqual([
@@ -683,7 +729,7 @@ describe("app store event stream", () => {
   })
 
   it("does not restore a snapshot's active turn over a newer completion", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, seq: 2, activeTurnId: "turn_1" })
     stream?.emitEvent(
@@ -698,12 +744,12 @@ describe("app store event stream", () => {
     )
     stream?.emitReady()
     expect(
-      projectExecutionView(useAppStore.getState().execution).activeTurnId,
+      projectExecutionView(useSessionStore.getState().execution).activeTurnId,
     ).toBeUndefined()
   })
 
   it("stops presenting active execution when the subscription fails", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
     stream?.emitTransient({
@@ -724,7 +770,7 @@ describe("app store event stream", () => {
       createdAt: sessionDetail.updatedAt,
     })
     stream?.failSubscription(new Error("Session event replay failed."))
-    const view = projectExecutionView(useAppStore.getState().execution)
+    const view = projectExecutionView(useSessionStore.getState().execution)
     expect(view.activeTurnId).toBeUndefined()
     expect(view.activeActivity).toBeUndefined()
     expect(view.entries).toEqual([
@@ -735,48 +781,50 @@ describe("app store event stream", () => {
         incomplete: true,
       }),
     ])
-    expect(useAppStore.getState().stream).toBeUndefined()
-    expect(useAppStore.getState().hydratingSessionId).toBeUndefined()
-    expect(useAppStore.getState().message).toBe("Session event replay failed.")
+    expect(useSessionStore.getState().stream).toBeUndefined()
+    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
+    expect(useSessionStore.getState().message).toBe(
+      "Session event replay failed.",
+    )
   })
 
   it("clears connection status at the live handoff after reconnect", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
-    expect(useAppStore.getState().hydratingSessionId).toBeUndefined()
+    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
 
     stream?.disconnect(new Error("The connection to the server was lost."))
-    expect(useAppStore.getState().hydratingSessionId).toBeUndefined()
-    expect(useAppStore.getState().message).toBe(
+    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
+    expect(useSessionStore.getState().message).toBe(
       "The connection to the server was lost.",
     )
-    expect(useAppStore.getState().stream).toBe(stream)
+    expect(useSessionStore.getState().stream).toBe(stream)
     expect(
-      projectExecutionView(useAppStore.getState().execution).activeTurnId,
+      projectExecutionView(useSessionStore.getState().execution).activeTurnId,
     ).toBeUndefined()
 
     emitSnapshot(stream, sessionDetail)
-    expect(useAppStore.getState().hydratingSessionId).toBeUndefined()
+    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
     stream?.emitReady()
-    expect(useAppStore.getState().hydratingSessionId).toBeUndefined()
-    expect(useAppStore.getState().message).toBeUndefined()
-    expect(useAppStore.getState().selectedSession?.id).toBe("session_1")
+    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
+    expect(useSessionStore.getState().message).toBeUndefined()
+    expect(useSessionStore.getState().selectedSession?.id).toBe("session_1")
   })
 
   it("does not reload a session that is already open", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream)
     stream?.emitReady()
     const opened = fakeRef.current.streams.length
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     expect(fakeRef.current.streams).toHaveLength(opened)
-    expect(useAppStore.getState().hydratingSessionId).toBeUndefined()
+    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
   })
 
   it("reuses the connected transcript without another subscription", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream)
     stream?.emitEvent(
@@ -795,13 +843,13 @@ describe("app store event stream", () => {
       }),
     )
     stream?.emitReady()
-    await useAppStore.getState().selectSession("session_other")
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_other")
+    await useSessionStore.getState().selectSession("session_1")
     expect(fakeRef.current.streams).toHaveLength(2)
-    expect(useAppStore.getState().stream).toBe(stream)
-    expect(useAppStore.getState().hydratingSessionId).toBeUndefined()
+    expect(useSessionStore.getState().stream).toBe(stream)
+    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
     expect(
-      projectExecutionView(useAppStore.getState().execution).entries,
+      projectExecutionView(useSessionStore.getState().execution).entries,
     ).toEqual([
       expect.objectContaining({
         kind: "user_input",
@@ -811,11 +859,11 @@ describe("app store event stream", () => {
   })
 
   it("applies background events before restoring a connected transcript", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const initial = fakeRef.current.streams[0]
     emitSnapshot(initial, { ...sessionDetail, activeTurnId: "turn_background" })
     initial?.emitReady()
-    await useAppStore.getState().selectSession("session_other")
+    await useSessionStore.getState().selectSession("session_other")
     initial?.emitEvent(
       createEventEnvelope({
         sessionId: "session_1",
@@ -843,27 +891,31 @@ describe("app store event stream", () => {
         },
       }),
     )
-    expect(executionEntries(useAppStore.getState().execution)).toEqual([])
-    await useAppStore.getState().selectSession("session_1", {
+    expect(executionEntries(useSessionStore.getState().execution)).toEqual([])
+    await useSessionStore.getState().selectSession("session_1", {
       ...sessionDetail,
       seq: 3,
       latestCompletionSeq: 3,
     })
     expect(fakeRef.current.streams).toHaveLength(2)
-    expect(useAppStore.getState().stream).toBe(initial)
-    expect(useAppStore.getState().execution.activeTurnId).toBeUndefined()
-    expect(executionEntries(useAppStore.getState().execution)).toContainEqual(
+    expect(useSessionStore.getState().stream).toBe(initial)
+    expect(useSessionStore.getState().execution.activeTurnId).toBeUndefined()
+    expect(
+      executionEntries(useSessionStore.getState().execution),
+    ).toContainEqual(
       expect.objectContaining({
         kind: "assistant",
         text: "finished while away",
       }),
     )
-    expect(useAppStore.getState().selectedSession?.latestCompletionSeq).toBe(3)
+    expect(
+      useSessionStore.getState().selectedSession?.latestCompletionSeq,
+    ).toBe(3)
   })
 
   it("hydrates a fresh transcript when the sidebar has a newer completion", async () => {
     const sessionId = sessionDetail.id
-    await useAppStore.getState().selectSession(sessionId)
+    await useSessionStore.getState().selectSession(sessionId)
     const stream = fakeRef.current.streams.at(-1)
     emitSnapshot(stream, {
       ...sessionDetail,
@@ -871,41 +923,45 @@ describe("app store event stream", () => {
       activeTurnId: "turn_running",
     })
     stream?.emitReady()
-    expect(useAppStore.getState().execution.activeTurnId).toBe("turn_running")
-    await useAppStore.getState().selectSession("session_other")
-    await useAppStore.getState().selectSession(sessionId, {
+    expect(useSessionStore.getState().execution.activeTurnId).toBe(
+      "turn_running",
+    )
+    await useSessionStore.getState().selectSession("session_other")
+    await useSessionStore.getState().selectSession(sessionId, {
       ...sessionDetail,
       active: false,
       seq: 9,
       latestCompletionSeq: 9,
     })
     expect(fakeRef.current.streams.at(-1)?.after).toBe(0)
-    expect(useAppStore.getState().hydratingSessionId).toBe(sessionId)
-    expect(useAppStore.getState().execution.activeTurnId).toBeUndefined()
+    expect(useSessionStore.getState().hydratingSessionId).toBe(sessionId)
+    expect(useSessionStore.getState().execution.activeTurnId).toBeUndefined()
   })
 
   it("reuses recent idle subscriptions and evicts the oldest view after ten idle sessions", async () => {
     for (let index = 0; index < 12; index++) {
       const id = `session_recent_${index}`
-      await useAppStore.getState().selectSession(id)
+      await useSessionStore.getState().selectSession(id)
       const stream = fakeRef.current.streams.at(-1)
       emitSnapshot(stream, { ...sessionDetail, id, rolloutId: id, seq: 4 })
       stream?.emitReady()
     }
-    await useAppStore.getState().selectSession("session_recent_8")
-    expect(useAppStore.getState().stream).toBe(fakeRef.current.streams[8])
+    await useSessionStore.getState().selectSession("session_recent_8")
+    expect(useSessionStore.getState().stream).toBe(fakeRef.current.streams[8])
     expect(fakeRef.current.streams).toHaveLength(12)
     expect(fakeRef.current.streams[0]?.closed).toBe(true)
-    await useAppStore.getState().selectSession("session_recent_0")
+    await useSessionStore.getState().selectSession("session_recent_0")
     expect(fakeRef.current.streams.at(-1)?.after).toBe(0)
-    expect(useAppStore.getState().hydratingSessionId).toBe("session_recent_0")
+    expect(useSessionStore.getState().hydratingSessionId).toBe(
+      "session_recent_0",
+    )
   })
 
   it.each([
     "snapshot",
     "events",
   ])("reopens cold when navigation interrupts reconnect at %s", async (stage) => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const initial = fakeRef.current.streams.at(-1)
     emitSnapshot(initial)
     initial?.emitReady()
@@ -928,15 +984,15 @@ describe("app store event stream", () => {
           },
         }),
       )
-    await useAppStore.getState().selectSession("session_other")
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_other")
+    await useSessionStore.getState().selectSession("session_1")
     expect(initial?.closed).toBe(true)
     expect(fakeRef.current.streams.at(-1)?.after).toBe(0)
-    expect(executionEntries(useAppStore.getState().execution)).toEqual([])
+    expect(executionEntries(useSessionStore.getState().execution)).toEqual([])
   })
 
   it("replaces the recovered window and drops duplicate live deliveries at its watermark", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams.at(-1)
     emitSnapshot(stream, { ...sessionDetail, seq: 1 })
     const admitted = createEventEnvelope({
@@ -961,27 +1017,27 @@ describe("app store event stream", () => {
     // Received records may be repeated by another transport. Fold them once.
     stream?.emitEvent(admitted)
     stream?.emitReady()
-    expect(executionEntries(useAppStore.getState().execution)).toEqual([
+    expect(executionEntries(useSessionStore.getState().execution)).toEqual([
       expect.objectContaining({
         kind: "user_input",
         text: "received before disconnect",
       }),
     ])
-    expect(useAppStore.getState().execution.lastSeq).toBe(3)
+    expect(useSessionStore.getState().execution.lastSeq).toBe(3)
   })
 
   it("keeps an acknowledged interrupt pending until its turn completes without touching draft or queue", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
     stream?.emitReady()
     // Let the initial replay's queue read settle before seeding queued state.
     await new Promise((resolve) => setTimeout(resolve, 0))
     const draft = inputParts("next question")
-    useAppStore.setState({
+    useSessionStore.setState({
       promptDraft: draft,
       execution: {
-        ...useAppStore.getState().execution,
+        ...useSessionStore.getState().execution,
         queuedInputs: {
           queued: {
             id: "queued",
@@ -992,12 +1048,12 @@ describe("app store event stream", () => {
       },
     })
     fakeRef.current.respond = () => ({ status: "requested" })
-    await useAppStore.getState().cancelTurn("turn_1")
-    await useAppStore.getState().cancelTurn("turn_1")
+    await useSessionStore.getState().cancelTurn("turn_1")
+    await useSessionStore.getState().cancelTurn("turn_1")
     expect(fakeRef.current.requestsFor("session/turn/cancel")).toHaveLength(1)
-    expect(useAppStore.getState().inFlightActions.has("cancel:turn_1")).toBe(
-      true,
-    )
+    expect(
+      useSessionStore.getState().inFlightActions.has("cancel:turn_1"),
+    ).toBe(true)
     stream?.emitEvent(
       createEventEnvelope({
         sessionId: "session_1",
@@ -1008,70 +1064,70 @@ describe("app store event stream", () => {
         },
       }),
     )
-    expect(useAppStore.getState().inFlightActions.has("cancel:turn_1")).toBe(
-      false,
-    )
-    expect(useAppStore.getState().promptDraft).toEqual(draft)
-    expect(useAppStore.getState().execution.queuedInputs.queued?.text).toBe(
+    expect(
+      useSessionStore.getState().inFlightActions.has("cancel:turn_1"),
+    ).toBe(false)
+    expect(useSessionStore.getState().promptDraft).toEqual(draft)
+    expect(useSessionStore.getState().execution.queuedInputs.queued?.text).toBe(
       "queued question",
     )
     expect(fakeRef.current.requestsFor("session/input/admit")).toHaveLength(0)
   })
 
   it("keeps an acknowledged interrupt across disconnection until authoritative replay finishes the turn", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
     stream?.emitReady()
     fakeRef.current.respond = () => ({ status: "requested" })
-    await useAppStore.getState().cancelTurn("turn_1")
+    await useSessionStore.getState().cancelTurn("turn_1")
     stream?.disconnect(new Error("connection lost"))
-    expect(useAppStore.getState().execution.activeTurnId).toBeUndefined()
-    expect(useAppStore.getState().inFlightActions.has("cancel:turn_1")).toBe(
-      true,
-    )
+    expect(useSessionStore.getState().execution.activeTurnId).toBeUndefined()
+    expect(
+      useSessionStore.getState().inFlightActions.has("cancel:turn_1"),
+    ).toBe(true)
     emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
     stream?.emitReady()
-    await useAppStore.getState().cancelTurn("turn_1")
+    await useSessionStore.getState().cancelTurn("turn_1")
     expect(fakeRef.current.requestsFor("session/turn/cancel")).toHaveLength(1)
     emitSnapshot(stream, { ...sessionDetail, seq: 2 })
-    expect(useAppStore.getState().inFlightActions.has("cancel:turn_1")).toBe(
-      true,
-    )
+    expect(
+      useSessionStore.getState().inFlightActions.has("cancel:turn_1"),
+    ).toBe(true)
     stream?.emitReady()
-    expect(useAppStore.getState().inFlightActions.has("cancel:turn_1")).toBe(
-      false,
-    )
+    expect(
+      useSessionStore.getState().inFlightActions.has("cancel:turn_1"),
+    ).toBe(false)
   })
 
   it("allows another interrupt after a failed request and ignores a locally stale turn", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
     stream?.emitReady()
     fakeRef.current.respond = () => {
       throw new Error("cancel unavailable")
     }
-    await useAppStore.getState().cancelTurn("old_turn")
+    await useSessionStore.getState().cancelTurn("old_turn")
     expect(fakeRef.current.requestsFor("session/turn/cancel")).toHaveLength(0)
-    await useAppStore.getState().cancelTurn("turn_1")
-    expect(useAppStore.getState().inFlightActions.has("cancel:turn_1")).toBe(
-      false,
-    )
-    expect(useAppStore.getState().message).toBe("cancel unavailable")
+    await useSessionStore.getState().cancelTurn("turn_1")
+    expect(
+      useSessionStore.getState().inFlightActions.has("cancel:turn_1"),
+    ).toBe(false)
+    expect(useSessionStore.getState().message).toBe("cancel unavailable")
     fakeRef.current.respond = () => ({ status: "requested" })
-    await useAppStore.getState().cancelTurn("turn_1")
+    await useSessionStore.getState().cancelTurn("turn_1")
     expect(fakeRef.current.requestsFor("session/turn/cancel")).toHaveLength(2)
   })
 
   it("ignores a late interrupt failure after the addressed turn naturally completes", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
     stream?.emitReady()
     const response = deferredResponse()
     fakeRef.current.respond = () => response.promise
-    const cancelling = useAppStore.getState().cancelTurn("turn_1")
+    const cancelling = useSessionStore.getState().cancelTurn("turn_1")
     stream?.emitEvent(
       createEventEnvelope({
         sessionId: "session_1",
@@ -1084,15 +1140,15 @@ describe("app store event stream", () => {
     )
     response.reject(new ApiRequestError("turn already finished", "not_found"))
     await cancelling
-    expect(useAppStore.getState().inFlightActions.has("cancel:turn_1")).toBe(
-      false,
-    )
-    expect(useAppStore.getState().message).toBeUndefined()
+    expect(
+      useSessionStore.getState().inFlightActions.has("cancel:turn_1"),
+    ).toBe(false)
+    expect(useSessionStore.getState().message).toBeUndefined()
     expect(fakeRef.current.streams).toHaveLength(1)
   })
 
   it("an old cancel response cannot clear a newer turn's pending interrupt after navigation", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0], {
       ...sessionDetail,
       activeTurnId: "turn_1",
@@ -1100,8 +1156,8 @@ describe("app store event stream", () => {
     fakeRef.current.streams[0]?.emitReady()
     const oldResponse = deferredResponse()
     fakeRef.current.respond = () => oldResponse.promise
-    const oldCancel = useAppStore.getState().cancelTurn("turn_1")
-    await useAppStore.getState().selectSession("session_2")
+    const oldCancel = useSessionStore.getState().cancelTurn("turn_1")
+    await useSessionStore.getState().selectSession("session_2")
     emitSnapshot(fakeRef.current.streams[1], {
       ...sessionDetail,
       id: "session_2",
@@ -1109,15 +1165,15 @@ describe("app store event stream", () => {
     })
     fakeRef.current.streams[1]?.emitReady()
     fakeRef.current.respond = () => ({ status: "requested" })
-    await useAppStore.getState().cancelTurn("turn_2")
+    await useSessionStore.getState().cancelTurn("turn_2")
     oldResponse.resolve({ status: "requested" })
     await oldCancel
-    expect(useAppStore.getState().inFlightActions.has("cancel:turn_1")).toBe(
-      false,
-    )
-    expect(useAppStore.getState().inFlightActions.has("cancel:turn_2")).toBe(
-      true,
-    )
+    expect(
+      useSessionStore.getState().inFlightActions.has("cancel:turn_1"),
+    ).toBe(false)
+    expect(
+      useSessionStore.getState().inFlightActions.has("cancel:turn_2"),
+    ).toBe(true)
     expect(
       fakeRef.current
         .requestsFor("session/turn/cancel")
@@ -1129,7 +1185,7 @@ describe("app store event stream", () => {
   })
 
   it("resubscribes after a stale interrupt without cancelling a newer turn", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const initialStream = fakeRef.current.streams[0]
     emitSnapshot(initialStream, {
       ...sessionDetail,
@@ -1143,7 +1199,7 @@ describe("app store event stream", () => {
         "not_found",
       )
     }
-    await useAppStore.getState().cancelTurn("old_turn")
+    await useSessionStore.getState().cancelTurn("old_turn")
     expect(initialStream?.closed).toBe(true)
     const replacement = fakeRef.current.streams[1]
     expect(replacement?.after).toBe(4)
@@ -1154,7 +1210,7 @@ describe("app store event stream", () => {
     })
     replacement?.emitReady()
     expect(
-      projectExecutionView(useAppStore.getState().execution).activeTurnId,
+      projectExecutionView(useSessionStore.getState().execution).activeTurnId,
     ).toBe("new_turn")
     expect(fakeRef.current.requestsFor("session/turn/cancel")).toEqual([
       {
@@ -1180,10 +1236,10 @@ describe("app store event stream", () => {
   })
 
   it("streams durable execution events into the store", async () => {
-    useAppStore.setState({
+    useSidebarStore.setState({
       sessionsByProject: { "": { sessions: [sessionDetail] } },
     })
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
 
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream)
@@ -1193,8 +1249,10 @@ describe("app store event stream", () => {
     ])
     expect(stream?.sessionId).toBe("session_1")
     expect(stream?.after).toBe(0)
-    expect(useAppStore.getState().selectedSession?.id).toBe("session_1")
-    expect(useAppStore.getState().restoringModelSelectionFor).toBe("session_1")
+    expect(useSessionStore.getState().selectedSession?.id).toBe("session_1")
+    expect(useSessionStore.getState().restoringModelSelectionFor).toBe(
+      "session_1",
+    )
 
     const admitted = createEventEnvelope({
       sessionId: "session_1",
@@ -1210,12 +1268,14 @@ describe("app store event stream", () => {
       },
     })
     stream?.emitEvent(admitted)
-    expect(useAppStore.getState().hydratingSessionId).toBeUndefined()
-    expect(executionEntries(useAppStore.getState().execution)).toHaveLength(1)
-    expect(useAppStore.getState().selectedSession?.counts.inputs).toBe(1)
+    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
+    expect(executionEntries(useSessionStore.getState().execution)).toHaveLength(
+      1,
+    )
+    expect(useSessionStore.getState().selectedSession?.counts.inputs).toBe(1)
     stream?.emitReady()
     expect(
-      projectExecutionView(useAppStore.getState().execution).entries,
+      projectExecutionView(useSessionStore.getState().execution).entries,
     ).toEqual([
       expect.objectContaining({
         kind: "user_input",
@@ -1223,8 +1283,10 @@ describe("app store event stream", () => {
         content: inputParts("hello"),
       }),
     ])
-    expect(useAppStore.getState().hydratingSessionId).toBeUndefined()
-    expect(useAppStore.getState().restoringModelSelectionFor).toBeUndefined()
+    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
+    expect(
+      useSessionStore.getState().restoringModelSelectionFor,
+    ).toBeUndefined()
 
     stream?.emitEvent(
       createEventEnvelope({
@@ -1253,7 +1315,7 @@ describe("app store event stream", () => {
       delta: "Hi there",
       createdAt: "2026-07-24T00:00:00.000Z",
     })
-    const view = projectExecutionView(useAppStore.getState().execution)
+    const view = projectExecutionView(useSessionStore.getState().execution)
     expect(view.entries).toEqual([
       expect.objectContaining({
         kind: "user_input",
@@ -1266,7 +1328,9 @@ describe("app store event stream", () => {
         status: "streaming",
       }),
     ])
-    expect(useAppStore.getState().selectedSession?.activeTurnId).toBe("turn_1")
+    expect(useSessionStore.getState().selectedSession?.activeTurnId).toBe(
+      "turn_1",
+    )
     stream?.emitEvent(
       createEventEnvelope({
         sessionId: "session_1",
@@ -1307,7 +1371,7 @@ describe("app store event stream", () => {
       }),
     )
     expect(
-      projectExecutionView(useAppStore.getState().execution).entries,
+      projectExecutionView(useSessionStore.getState().execution).entries,
     ).toEqual([
       expect.objectContaining({
         kind: "user_input",
@@ -1326,13 +1390,13 @@ describe("app store event stream", () => {
         resultText: "done",
       }),
     ])
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions[0]?.seq).toBe(
-      5,
-    )
+    expect(
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0]?.seq,
+    ).toBe(5)
   })
 
   it("does not revive a permission resolved before its answer failure returns", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, {
       ...sessionDetail,
@@ -1350,7 +1414,7 @@ describe("app store event stream", () => {
     })
 
     fakeRef.current.answerError = new Error("answer lost")
-    const resolving = useAppStore
+    const resolving = useSessionStore
       .getState()
       .resolvePermission("turn_1", "permission_1", "allow")
     stream?.emitTransient({
@@ -1364,7 +1428,7 @@ describe("app store event stream", () => {
     await resolving
 
     expect(
-      projectExecutionView(useAppStore.getState().execution).entries,
+      projectExecutionView(useSessionStore.getState().execution).entries,
     ).toEqual([
       expect.objectContaining({
         kind: "permission",
@@ -1376,7 +1440,7 @@ describe("app store event stream", () => {
   })
 
   it("answers the pending server request when resolving a permission", async () => {
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, {
       ...sessionDetail,
@@ -1393,7 +1457,7 @@ describe("app store event stream", () => {
       counts: { ...sessionDetail.counts, permissions: 1 },
     })
 
-    await useAppStore
+    await useSessionStore
       .getState()
       .resolvePermission("turn_1", "permission_1", "deny")
 
@@ -1403,12 +1467,12 @@ describe("app store event stream", () => {
         result: { behavior: "deny", reason: { kind: "user_denied" } },
       },
     ])
-    expect(useAppStore.getState().message).toBeUndefined()
+    expect(useSessionStore.getState().message).toBeUndefined()
   })
 
   it("ignores events from a stale stream after switching sessions", async () => {
-    await useAppStore.getState().selectSession("session_a")
-    await useAppStore.getState().selectSession("session_b")
+    await useSessionStore.getState().selectSession("session_a")
+    await useSessionStore.getState().selectSession("session_b")
 
     const stale = fakeRef.current.streams[0]
     const current = fakeRef.current.streams[1]
@@ -1434,9 +1498,9 @@ describe("app store event stream", () => {
     )
 
     expect(
-      projectExecutionView(useAppStore.getState().execution).entries,
+      projectExecutionView(useSessionStore.getState().execution).entries,
     ).toEqual([])
-    expect(useAppStore.getState().selectedSession?.id).toBe("session_b")
+    expect(useSessionStore.getState().selectedSession?.id).toBe("session_b")
   })
 })
 
@@ -1461,11 +1525,11 @@ describe("cancel queued input", () => {
       }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     await vi.waitFor(() =>
-      expect(useAppStore.getState().queuedItems).toHaveLength(1),
+      expect(useSessionStore.getState().queuedItems).toHaveLength(1),
     )
-    await useAppStore.getState().cancelQueuedInput("input_1")
+    await useSessionStore.getState().cancelQueuedInput("input_1")
     expect(fakeRef.current.requestsFor("session/input/cancel")).toEqual([
       {
         method: "session/input/cancel",
@@ -1476,7 +1540,7 @@ describe("cancel queued input", () => {
         },
       },
     ])
-    expect(useAppStore.getState().queuedItems).toEqual([])
+    expect(useSessionStore.getState().queuedItems).toEqual([])
   })
 
   it("treats a conflict as a stale queue row: no error banner", async () => {
@@ -1490,13 +1554,13 @@ describe("cancel queued input", () => {
       return notFound()
     }
 
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0])
 
-    await useAppStore.getState().cancelQueuedInput("input_1")
+    await useSessionStore.getState().cancelQueuedInput("input_1")
 
-    expect(useAppStore.getState().message).toBeUndefined()
-    expect(useAppStore.getState().inFlightActions.size).toBe(0)
+    expect(useSessionStore.getState().message).toBeUndefined()
+    expect(useSessionStore.getState().inFlightActions.size).toBe(0)
   })
 
   it("surfaces non-conflict failures through the message banner", async () => {
@@ -1507,10 +1571,10 @@ describe("cancel queued input", () => {
       return notFound()
     }
 
-    await useAppStore.getState().selectSession("session_1")
-    await useAppStore.getState().cancelQueuedInput("input_1")
+    await useSessionStore.getState().selectSession("session_1")
+    await useSessionStore.getState().cancelQueuedInput("input_1")
 
-    expect(useAppStore.getState().message).toBe("boom")
+    expect(useSessionStore.getState().message).toBe("boom")
   })
 })
 
@@ -1540,33 +1604,33 @@ describe("delete session", () => {
 
   it("removes the session from state", async () => {
     fakeRef.current.respond = respondToDelete([summary("session_2")])
-    useAppStore.setState({
+    useSidebarStore.setState({
       sessionsByProject: {
         "": { sessions: [summary("session_1"), summary("session_2")] },
       },
     })
 
-    await useAppStore.getState().deleteSession("session_1")
+    await useSessionStore.getState().deleteSession("session_1")
 
     expect(fakeRef.current.requests).toContainEqual({
       method: "session/delete",
       params: { sessionId: "session_1" },
     })
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .sessionsByProject[""]?.sessions.map((session) => session.id),
     ).toEqual(["session_2"])
-    expect(useAppStore.getState().inFlightActions.size).toBe(0)
+    expect(useSessionStore.getState().inFlightActions.size).toBe(0)
   })
 
   it("clears the selected session, its draft, stream, and workspace when deleted", async () => {
     fakeRef.current.respond = respondToDelete([])
 
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0])
-    useAppStore.getState().setPromptDraft(inputParts("draft for one"))
-    expect(useAppStore.getState().selectedSession?.id).toBe("session_1")
+    useSessionStore.getState().setPromptDraft(inputParts("draft for one"))
+    expect(useSessionStore.getState().selectedSession?.id).toBe("session_1")
     const stream = fakeRef.current.streams[0]
     useWorkspaceStore.setState({
       tabs: [{ id: "changes", kind: "changes" }],
@@ -1578,16 +1642,18 @@ describe("delete session", () => {
     useWorkspaceStore.getState().setSession("session_1")
     useWorkspaceStore.getState().addTab("chat", "session_1")
 
-    await useAppStore.getState().deleteSession("session_1")
+    await useSessionStore.getState().deleteSession("session_1")
 
-    expect(useAppStore.getState().selectedSession).toBeUndefined()
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
-    expect(useAppStore.getState().sessionDrafts).toEqual({})
+    expect(useSessionStore.getState().selectedSession).toBeUndefined()
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().sessionDrafts).toEqual({})
     expect(
-      projectExecutionView(useAppStore.getState().execution).entries,
+      projectExecutionView(useSessionStore.getState().execution).entries,
     ).toEqual([])
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toEqual([])
+    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual(
+      [],
+    )
     expect(stream?.closed).toBe(true)
     expect(useWorkspaceStore.getState().sessionId).toBeUndefined()
     expect(
@@ -1600,12 +1666,12 @@ describe("delete session", () => {
   it("keeps the selection when another session is deleted", async () => {
     fakeRef.current.respond = respondToDelete([summary("session_1")])
 
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0])
-    await useAppStore.getState().deleteSession("session_2")
+    await useSessionStore.getState().deleteSession("session_2")
 
-    expect(useAppStore.getState().selectedSession?.id).toBe("session_1")
-    expect(useAppStore.getState().selection.sessionId).toBe("session_1")
+    expect(useSessionStore.getState().selectedSession?.id).toBe("session_1")
+    expect(useSessionStore.getState().selection.sessionId).toBe("session_1")
   })
 
   it("keeps a session's side chat when deleting its parent fails", async () => {
@@ -1624,7 +1690,7 @@ describe("delete session", () => {
     useWorkspaceStore.getState().setSession("session_1")
     const sideChatId = useWorkspaceStore.getState().addTab("chat", "session_1")
 
-    await useAppStore.getState().deleteSession("session_1")
+    await useSessionStore.getState().deleteSession("session_1")
 
     expect(
       useWorkspaceStore.getState().tabs.some((tab) => tab.id === sideChatId),
@@ -1651,8 +1717,8 @@ describe("session drafts", () => {
       path: "/repo/.agents/skills/template-creator/SKILL.md",
       scope: "repo" as const,
     }
-    await useAppStore.getState().selectSession("session_1")
-    useAppStore
+    await useSessionStore.getState().selectSession("session_1")
+    useSessionStore
       .getState()
       .setPromptDraft(
         inputParts(`draft for one [$${skill.name}](${skill.path})`, [
@@ -1660,33 +1726,33 @@ describe("session drafts", () => {
         ]),
       )
 
-    await useAppStore.getState().selectSession("session_2")
+    await useSessionStore.getState().selectSession("session_2")
 
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
 
-    useAppStore.getState().setPromptDraft(inputParts("draft for two"))
-    await useAppStore.getState().selectSession("session_1")
+    useSessionStore.getState().setPromptDraft(inputParts("draft for two"))
+    await useSessionStore.getState().selectSession("session_1")
 
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts(
         "draft for one [$Template Creator](/repo/.agents/skills/template-creator/SKILL.md)",
         [attachment],
       ),
     )
 
-    await useAppStore.getState().selectSession("session_2")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    await useSessionStore.getState().selectSession("session_2")
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("draft for two"),
     )
   })
 
   it("does not park an empty draft", async () => {
-    await useAppStore.getState().selectSession("session_1")
-    useAppStore.getState().setPromptDraft(inputParts("   "))
+    await useSessionStore.getState().selectSession("session_1")
+    useSessionStore.getState().setPromptDraft(inputParts("   "))
 
-    await useAppStore.getState().selectSession("session_2")
+    await useSessionStore.getState().selectSession("session_2")
 
-    expect(useAppStore.getState().sessionDrafts).toEqual({})
+    expect(useSessionStore.getState().sessionDrafts).toEqual({})
   })
 
   it("drops a parked draft when its session is deleted", async () => {
@@ -1697,16 +1763,16 @@ describe("session drafts", () => {
       if (method === "session/list") return { sessions: [] }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
-    useAppStore.getState().setPromptDraft(inputParts("draft for one"))
-    await useAppStore.getState().selectSession("session_2")
-    expect(useAppStore.getState().sessionDrafts.session_1).toBeDefined()
+    await useSessionStore.getState().selectSession("session_1")
+    useSessionStore.getState().setPromptDraft(inputParts("draft for one"))
+    await useSessionStore.getState().selectSession("session_2")
+    expect(useSessionStore.getState().sessionDrafts.session_1).toBeDefined()
 
-    await useAppStore.getState().deleteSession("session_1")
+    await useSessionStore.getState().deleteSession("session_1")
 
-    expect(useAppStore.getState().sessionDrafts).toEqual({})
-    expect(useAppStore.getState().selection.sessionId).toBe("session_2")
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().sessionDrafts).toEqual({})
+    expect(useSessionStore.getState().selection.sessionId).toBe("session_2")
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
   })
 })
 
@@ -1766,13 +1832,13 @@ describe("revert session", () => {
       }
       return notFound()
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       modelSelections: {
         session_1: { provider: "openai", model: "gpt-test", effort: "high" },
       },
     })
 
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, activeSession)
     stream?.emitEvent(
@@ -1809,7 +1875,7 @@ describe("revert session", () => {
       source: { kind: "file" as const, label: "README", path: "/p/README" },
     }
     const editorState = { undoDepth: 3 }
-    useAppStore.setState({
+    setTestRendererState({
       threadId: "draft_promoted",
       sessionThreadIds: { session_1: "draft_promoted" },
       promptDraft: draft,
@@ -1832,7 +1898,7 @@ describe("revert session", () => {
         index: 3,
       },
     )
-    await useAppStore
+    await useSessionStore
       .getState()
       .revertSession("input_1", "edit", inputFixture(inputParts("replacement")))
     const revised = fakeRef.current.streams.at(-1)
@@ -1855,26 +1921,26 @@ describe("revert session", () => {
         },
       },
     ])
-    expect(useAppStore.getState().selectedSession).toEqual(revertedSession)
-    expect(useAppStore.getState().selection.sessionId).toBe("session_1")
-    expect(useAppStore.getState().modelSelections.session_1).toEqual({
+    expect(useSessionStore.getState().selectedSession).toEqual(revertedSession)
+    expect(useSessionStore.getState().selection.sessionId).toBe("session_1")
+    expect(useSessionStore.getState().modelSelections.session_1).toEqual({
       provider: "openai",
       model: "gpt-test",
       effort: "high",
     })
-    expect(useAppStore.getState().composerFocusRevision).toBe(1)
-    expect(useAppStore.getState().sessionHistoryRevisions).toEqual({
+    expect(useSessionStore.getState().composerFocusRevision).toBe(1)
+    expect(useSessionStore.getState().sessionHistoryRevisions).toEqual({
       session_1: 1,
     })
-    expect(useAppStore.getState().promptDraft).toBe(draft)
-    expect(useAppStore.getState().promptExcerpts).toEqual([excerpt])
-    expect(useAppStore.getState().threadId).toBe("draft_promoted")
-    expect(useAppStore.getState().sessionThreadIds).toEqual({
+    expect(useSessionStore.getState().promptDraft).toBe(draft)
+    expect(useSessionStore.getState().promptExcerpts).toEqual([excerpt])
+    expect(useSessionStore.getState().threadId).toBe("draft_promoted")
+    expect(useSessionStore.getState().sessionThreadIds).toEqual({
       session_1: "draft_promoted",
     })
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toHaveLength(
-      1,
-    )
+    expect(
+      useSidebarStore.getState().sessionsByProject[""]?.sessions,
+    ).toHaveLength(1)
     expect(useWorkspaceStore.getState()).toBe(workspace)
     expect(
       readThreadScopeValue("draft_promoted", "scroll.position", undefined),
@@ -1894,7 +1960,7 @@ describe("revert session", () => {
       ),
     ).toBeUndefined()
     expect(
-      projectExecutionView(useAppStore.getState().execution).entries,
+      projectExecutionView(useSessionStore.getState().execution).entries,
     ).toEqual([
       expect.objectContaining({
         kind: "user_input",
@@ -1917,7 +1983,7 @@ describe("revert session", () => {
         return { session: sessionDetail, events: [], historyEndSeqExclusive: 2 }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const oldStream = fakeRef.current.streams[0]
     emitSnapshot(oldStream, { ...sessionDetail, seq: 50 })
     inputRecoveryMemory.reserveAdmission({
@@ -1926,11 +1992,11 @@ describe("revert session", () => {
       content: inputFixture(inputParts("old unknown delivery")),
     })
     oldStream?.emitReady()
-    await useAppStore.getState().revertSession("input_1", "undo")
+    await useSessionStore.getState().revertSession("input_1", "undo")
     oldQueue.resolve({ items: [] })
     await Promise.resolve()
     await Promise.resolve()
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
     expect(
       inputRecoveryMemory.listAdmissionsForSession(
         "http://api.test",
@@ -1977,14 +2043,14 @@ describe("revert session", () => {
         },
       }),
     )
-    expect(useAppStore.getState().execution.lastSeq).toBe(2)
+    expect(useSessionStore.getState().execution.lastSeq).toBe(2)
     expect(
-      projectExecutionView(useAppStore.getState().execution).entries,
+      projectExecutionView(useSessionStore.getState().execution).entries,
     ).toEqual([expect.objectContaining({ inputId: "fresh_input" })])
-    await useAppStore.getState().selectSession("session_other")
-    await useAppStore.getState().selectSession("session_1")
-    expect(useAppStore.getState().stream).toBe(stream)
-    expect(useAppStore.getState().execution.lastSeq).toBe(2)
+    await useSessionStore.getState().selectSession("session_other")
+    await useSessionStore.getState().selectSession("session_1")
+    expect(useSessionStore.getState().stream).toBe(stream)
+    expect(useSessionStore.getState().execution.lastSeq).toBe(2)
   })
 
   it.each([
@@ -1994,15 +2060,15 @@ describe("revert session", () => {
     const response = deferredResponse()
     fakeRef.current.respond = (method) =>
       method === "session/revert" ? response.promise : notFound()
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, seq: 40 })
     stream?.emitReady()
-    useAppStore.getState().setPromptDraft(inputParts("keep draft"))
-    const revert = useAppStore.getState().revertSession("input_1", "undo")
-    await useAppStore.getState().selectSession("session_other")
+    useSessionStore.getState().setPromptDraft(inputParts("keep draft"))
+    const revert = useSessionStore.getState().revertSession("input_1", "undo")
+    await useSessionStore.getState().selectSession("session_other")
     if (returnBeforeResponse)
-      await useAppStore.getState().selectSession("session_1")
+      await useSessionStore.getState().selectSession("session_1")
     response.resolve({
       session: sessionDetail,
       events: [],
@@ -2010,14 +2076,18 @@ describe("revert session", () => {
     })
     await revert
     if (!returnBeforeResponse) {
-      expect(useAppStore.getState().selection.sessionId).toBe("session_other")
-      await useAppStore.getState().selectSession("session_1")
+      expect(useSessionStore.getState().selection.sessionId).toBe(
+        "session_other",
+      )
+      await useSessionStore.getState().selectSession("session_1")
     }
     expect(fakeRef.current.streams.at(-1)?.after).toBe(
       returnBeforeResponse ? 1 : 0,
     )
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("keep draft"))
-    expect(useAppStore.getState().execution.lastSeq).toBeLessThan(40)
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("keep draft"),
+    )
+    expect(useSessionStore.getState().execution.lastSeq).toBeLessThan(40)
   })
 
   it("rejects an earlier history page arriving after same-session undo", async () => {
@@ -2028,19 +2098,19 @@ describe("revert session", () => {
         return { session: sessionDetail, events: [], historyEndSeqExclusive: 2 }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     stream?.emitSnapshot({
       session: { ...sessionDetail, seq: 30 },
       historyBefore: 10,
     })
     stream?.emitReady()
-    const earlier = useAppStore.getState().loadEarlierHistory()
-    await useAppStore.getState().revertSession("input_1", "undo")
+    const earlier = useSessionStore.getState().loadEarlierHistory()
+    await useSessionStore.getState().revertSession("input_1", "undo")
     history.resolve(turnHistoryFixture([], 5))
     expect(await earlier).toBe(false)
-    expect(useAppStore.getState().historyBefore).toBeUndefined()
-    expect(useAppStore.getState().execution.lastSeq).toBe(1)
+    expect(useSessionStore.getState().historyBefore).toBeUndefined()
+    expect(useSessionStore.getState().execution.lastSeq).toBe(1)
   })
 
   it("replaces sidebar rollout state immediately and rejects earlier summary and list reads", async () => {
@@ -2071,26 +2141,26 @@ describe("revert session", () => {
         return { session: replacement, events: [], historyEndSeqExclusive: 3 }
       return notFound()
     }
-    await useAppStore.getState().boot()
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().boot()
+    await useSessionStore.getState().selectSession("session_1")
     fakeRef.current.emitSidebarChanged({ sessionId: "session_1" })
-    const pendingList = useAppStore.getState().loadSessions(undefined)
-    await useAppStore.getState().revertSession("input_1", "undo")
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toEqual([
+    const pendingList = useSidebarStore.getState().loadSessions(undefined)
+    await useSessionStore.getState().revertSession("input_1", "undo")
+    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual([
       replacement,
     ])
     expect(
-      useAppStore.getState().sessionsByProject[""]?.loading,
+      useSidebarStore.getState().sessionsByProject[""]?.loading,
     ).toBeUndefined()
     oldSummary.resolve(previous)
     oldList.resolve({ sessions: [previous] })
     expect(await pendingList).toBe(false)
     await Promise.resolve()
     await Promise.resolve()
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toEqual([
+    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual([
       replacement,
     ])
-    expect(useAppStore.getState().selectedSession).toEqual(replacement)
+    expect(useSessionStore.getState().selectedSession).toEqual(replacement)
   })
 
   it("clears and refreshes an inactive session's rollout status after remote reset", async () => {
@@ -2108,11 +2178,11 @@ describe("revert session", () => {
       if (method === "session/summary") return freshSummary.promise
       return notFound()
     }
-    await useAppStore.getState().boot()
-    await useAppStore.getState().selectSession("session_other")
-    const stream = useAppStore.getState().stream
+    await useSessionStore.getState().boot()
+    await useSessionStore.getState().selectSession("session_other")
+    const stream = useSessionStore.getState().stream
     fakeRef.current.emitHistoryReset("session_1")
-    const row = useAppStore.getState().sessionsByProject[""]?.sessions[0]
+    const row = useSidebarStore.getState().sessionsByProject[""]?.sessions[0]
     expect(row?.seq).toBe(0)
     expect(row?.title).toBe("Retained title")
     expect(row).not.toHaveProperty("active")
@@ -2128,12 +2198,12 @@ describe("revert session", () => {
     }
     freshSummary.resolve(replacement)
     await vi.waitFor(() =>
-      expect(useAppStore.getState().sessionsByProject[""]?.sessions).toEqual([
-        replacement,
-      ]),
+      expect(
+        useSidebarStore.getState().sessionsByProject[""]?.sessions,
+      ).toEqual([replacement]),
     )
-    expect(useAppStore.getState().stream).toBe(stream)
-    expect(useAppStore.getState().selection.sessionId).toBe("session_other")
+    expect(useSessionStore.getState().stream).toBe(stream)
+    expect(useSessionStore.getState().selection.sessionId).toBe("session_other")
   })
 
   it.each([
@@ -2154,22 +2224,22 @@ describe("revert session", () => {
         return { session: sessionDetail, events: [], historyEndSeqExclusive: 2 }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, {
       ...sessionDetail,
       ...(kind === "steer" ? { activeTurnId: "turn_old" } : {}),
     })
     stream?.emitReady()
-    useAppStore.getState().setPromptDraft(inputParts("same human draft"))
-    const send = useAppStore
+    useSessionStore.getState().setPromptDraft(inputParts("same human draft"))
+    const send = useSessionStore
       .getState()
       .admitInput(inputParts("same human draft"))
-    await useAppStore.getState().revertSession("input_1", "undo")
+    await useSessionStore.getState().revertSession("input_1", "undo")
     const freshStream = fakeRef.current.streams.at(-1)
     emitSnapshot(freshStream)
     freshStream?.emitReady()
-    const nextSend = useAppStore
+    const nextSend = useSessionStore
       .getState()
       .admitInput(inputParts("same human draft"))
     expect(sends).toBe(2)
@@ -2183,17 +2253,17 @@ describe("revert session", () => {
       content: inputFixture(inputParts("same human draft")),
     })
     await send
-    expect(useAppStore.getState().inFlightActions.has("admit:session_1")).toBe(
-      true,
-    )
+    expect(
+      useSessionStore.getState().inFlightActions.has("admit:session_1"),
+    ).toBe(true)
     nextAcknowledgement.reject(
       new ApiRequestError("New input rejected", "conflict"),
     )
     await nextSend
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("same human draft"),
     )
-    expect(useAppStore.getState().pendingSteers.session_1).toEqual([])
+    expect(useSessionStore.getState().pendingSteers.session_1).toEqual([])
     expect(
       inputRecoveryMemory.readSteers("http://api.test", "session_1"),
     ).toEqual([])
@@ -2206,49 +2276,49 @@ describe("revert session", () => {
   })
 
   it("rebuilds a selected session on history reset while retaining its draft", async () => {
-    await useAppStore.getState().boot()
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().boot()
+    await useSessionStore.getState().selectSession("session_1")
     const oldStream = fakeRef.current.streams.at(-1)
     emitSnapshot(oldStream, { ...sessionDetail, seq: 20 })
     oldStream?.emitReady()
-    useAppStore.getState().setPromptDraft(inputParts("human draft"))
+    useSessionStore.getState().setPromptDraft(inputParts("human draft"))
     fakeRef.current.emitHistoryReset("session_1")
     expect(oldStream?.closed).toBe(true)
     expect(fakeRef.current.streams.at(-1)?.after).toBe(0)
-    expect(useAppStore.getState().execution.lastSeq).toBe(0)
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().execution.lastSeq).toBe(0)
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("human draft"),
     )
   })
 
   it("invalidates an inactive session cache on a remote history reset", async () => {
-    await useAppStore.getState().boot()
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().boot()
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams.at(-1)
     emitSnapshot(stream, { ...sessionDetail, seq: 20 })
     stream?.emitReady()
-    useAppStore.getState().setPromptDraft(inputParts("parked human draft"))
-    await useAppStore.getState().selectSession("session_other")
+    useSessionStore.getState().setPromptDraft(inputParts("parked human draft"))
+    await useSessionStore.getState().selectSession("session_other")
     const otherStream = fakeRef.current.streams.at(-1)
     fakeRef.current.emitHistoryReset("session_1")
-    expect(useAppStore.getState().selection.sessionId).toBe("session_other")
-    expect(useAppStore.getState().stream).toBe(otherStream)
-    await useAppStore.getState().selectSession("session_1")
+    expect(useSessionStore.getState().selection.sessionId).toBe("session_other")
+    expect(useSessionStore.getState().stream).toBe(otherStream)
+    await useSessionStore.getState().selectSession("session_1")
     expect(fakeRef.current.streams.at(-1)?.after).toBe(0)
-    expect(useAppStore.getState().execution.lastSeq).toBe(0)
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().execution.lastSeq).toBe(0)
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("parked human draft"),
     )
   })
 
   it("invalidates every cached history on reconnect without changing drafts or navigation versions", async () => {
-    await useAppStore.getState().boot()
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().boot()
+    await useSessionStore.getState().selectSession("session_1")
     const firstStream = fakeRef.current.streams.at(-1)
     emitSnapshot(firstStream, { ...sessionDetail, seq: 20 })
     firstStream?.emitReady()
-    useAppStore.getState().setPromptDraft(inputParts("first draft"))
-    await useAppStore.getState().selectSession("session_other")
+    useSessionStore.getState().setPromptDraft(inputParts("first draft"))
+    await useSessionStore.getState().selectSession("session_other")
     const otherStream = fakeRef.current.streams.at(-1)
     emitSnapshot(otherStream, {
       ...sessionDetail,
@@ -2256,39 +2326,39 @@ describe("revert session", () => {
       seq: 30,
     })
     otherStream?.emitReady()
-    useAppStore.getState().setPromptDraft(inputParts("other draft"))
+    useSessionStore.getState().setPromptDraft(inputParts("other draft"))
     for (const sessionId of ["session_1", "session_other"])
       inputRecoveryMemory.reserveAdmission({
         apiBase: "http://api.test",
         sessionId,
         content: inputFixture(inputParts("old recovery")),
       })
-    expect(useAppStore.getState().sessionHistoryRevisions).toEqual({})
+    expect(useSessionStore.getState().sessionHistoryRevisions).toEqual({})
     fakeRef.current.emitHistoryReset()
-    expect(useAppStore.getState().selection.sessionId).toBe("session_other")
+    expect(useSessionStore.getState().selection.sessionId).toBe("session_other")
     expect(otherStream?.closed).toBe(true)
     expect(fakeRef.current.streams.at(-1)?.after).toBe(0)
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("other draft"),
     )
-    expect(useAppStore.getState().sessionHistoryRevisions).toEqual({
+    expect(useSessionStore.getState().sessionHistoryRevisions).toEqual({
       session_1: 1,
       session_other: 1,
     })
     expect(
       inputRecoveryMemory.listAdmissionsForApiBase("http://api.test"),
     ).toHaveLength(2)
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     expect(fakeRef.current.streams.at(-1)?.after).toBe(0)
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("first draft"),
     )
-    expect(useAppStore.getState().sessionHistoryRevisions).toEqual({
+    expect(useSessionStore.getState().sessionHistoryRevisions).toEqual({
       session_1: 1,
       session_other: 1,
     })
     fakeRef.current.emitHistoryReset("session_1")
-    expect(useAppStore.getState().sessionHistoryRevisions).toEqual({
+    expect(useSessionStore.getState().sessionHistoryRevisions).toEqual({
       session_1: 2,
       session_other: 1,
     })
@@ -2304,13 +2374,13 @@ describe("revert session", () => {
     false,
     true,
   ])("keeps reconnect recovery until its rollout is confirmed (changed: %s)", async (changed) => {
-    await useAppStore.getState().boot()
+    await useSessionStore.getState().boot()
     fakeRef.current.respond = (method) => {
       if (method === "session/queue/list") return { items: [] }
       if (method === "session/skills") return { skills: [] }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const original = fakeRef.current.streams.at(-1)
     emitSnapshot(original)
     original?.emitReady()
@@ -2340,7 +2410,7 @@ describe("revert session", () => {
           "session_1",
         ),
       ).toEqual([])
-      expect(useAppStore.getState().promptDraft).toBeUndefined()
+      expect(useSessionStore.getState().promptDraft).toBeUndefined()
     } else {
       reconnect?.emitEvent(
         createEventEnvelope({
@@ -2366,9 +2436,9 @@ describe("revert session", () => {
           ),
         ).toEqual([]),
       )
-      expect(useAppStore.getState().promptDraft).toBeUndefined()
+      expect(useSessionStore.getState().promptDraft).toBeUndefined()
       expect(
-        useAppStore.getState().execution.admittedRequestIds[
+        useSessionStore.getState().execution.admittedRequestIds[
           admission.requestId
         ],
       ).toBe(true)
@@ -2379,15 +2449,15 @@ describe("revert session", () => {
     "response",
     "lost acknowledgement",
   ] as const)("defers a local history reset until the revert %s settles", async (outcome) => {
-    await useAppStore.getState().boot()
+    await useSessionStore.getState().boot()
     const response = deferredResponse()
     fakeRef.current.respond = (method) =>
       method === "session/revert" ? response.promise : notFound()
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams.at(-1)
     emitSnapshot(stream, { ...sessionDetail, seq: 20 })
     stream?.emitReady()
-    const revert = useAppStore.getState().revertSession("input_1", "undo")
+    const revert = useSessionStore.getState().revertSession("input_1", "undo")
     fakeRef.current.emitHistoryReset("session_1")
     expect(fakeRef.current.streams).toHaveLength(1)
     if (outcome === "response")
@@ -2402,7 +2472,7 @@ describe("revert session", () => {
     expect(fakeRef.current.streams.at(-1)?.after).toBe(
       outcome === "response" ? 1 : 0,
     )
-    expect(useAppStore.getState().execution.lastSeq).toBeLessThan(20)
+    expect(useSessionStore.getState().execution.lastSeq).toBeLessThan(20)
   })
 })
 
@@ -2430,16 +2500,16 @@ describe("project state", () => {
       return notFound()
     }
 
-    await useAppStore.getState().loadProjects()
+    await useSidebarStore.getState().loadProjects()
     await vi.waitFor(() => {
-      expect(useAppStore.getState().sessionSkills).toEqual([skill])
+      expect(useSessionStore.getState().sessionSkills).toEqual([skill])
     })
     expect(fakeRef.current.requestsFor("session/skills")).toEqual([
       { method: "session/skills", params: { projectId: "project_a" } },
     ])
 
-    useAppStore.getState().setNewSessionProject(undefined)
-    expect(useAppStore.getState().sessionSkills).toEqual([])
+    useSessionStore.getState().setNewSessionProject(undefined)
+    expect(useSessionStore.getState().sessionSkills).toEqual([])
     expect(fakeRef.current.requestsFor("session/skills")).toHaveLength(1)
   })
 
@@ -2461,11 +2531,11 @@ describe("project state", () => {
           : second.promise
       return notFound()
     }
-    await useAppStore.getState().loadProjects()
-    useAppStore.getState().setNewSessionProject("project_b")
+    await useSidebarStore.getState().loadProjects()
+    useSessionStore.getState().setNewSessionProject("project_b")
     second.resolve({ skills: [skillB] })
     await vi.waitFor(() => {
-      expect(useAppStore.getState().sessionSkills).toEqual([skillB])
+      expect(useSessionStore.getState().sessionSkills).toEqual([skillB])
     })
     first.resolve({
       skills: [
@@ -2478,7 +2548,7 @@ describe("project state", () => {
       ],
     })
     await first.promise
-    expect(useAppStore.getState().sessionSkills).toEqual([skillB])
+    expect(useSessionStore.getState().sessionSkills).toEqual([skillB])
     expect(fakeRef.current.requestsFor("session/skills")).toEqual([
       { method: "session/skills", params: { projectId: "project_a" } },
       { method: "session/skills", params: { projectId: "project_b" } },
@@ -2494,16 +2564,16 @@ describe("project state", () => {
       return notFound()
     }
 
-    await useAppStore.getState().loadProjects()
+    await useSidebarStore.getState().loadProjects()
 
-    expect(useAppStore.getState().projects).toEqual([projectA, projectB])
-    expect(useAppStore.getState().currentProject).toBe("project_a")
+    expect(useSidebarStore.getState().projects).toEqual([projectA, projectB])
+    expect(useSidebarStore.getState().currentProject).toBe("project_a")
 
     fakeRef.current.respond = () => notFound()
-    await useAppStore.getState().loadProjects()
+    await useSidebarStore.getState().loadProjects()
 
-    expect(useAppStore.getState().projects).toEqual([projectA, projectB])
-    expect(useAppStore.getState().message).toBeUndefined()
+    expect(useSidebarStore.getState().projects).toEqual([projectA, projectB])
+    expect(useSessionStore.getState().message).toBeUndefined()
   })
 
   it("prefers a remembered project that is still registered", async () => {
@@ -2516,9 +2586,9 @@ describe("project state", () => {
       return notFound()
     }
 
-    await useAppStore.getState().loadProjects()
+    await useSidebarStore.getState().loadProjects()
 
-    expect(useAppStore.getState().currentProject).toBe("project_b")
+    expect(useSidebarStore.getState().currentProject).toBe("project_b")
   })
 
   it("keeps an explicit no-project selection across list refreshes", async () => {
@@ -2530,15 +2600,15 @@ describe("project state", () => {
       return notFound()
     }
 
-    await useAppStore.getState().loadProjects()
-    expect(useAppStore.getState().currentProject).toBe("project_a")
+    await useSidebarStore.getState().loadProjects()
+    expect(useSidebarStore.getState().currentProject).toBe("project_a")
 
-    useAppStore.getState().setNewSessionProject(undefined)
+    useSessionStore.getState().setNewSessionProject(undefined)
     expect(globalThis.localStorage.getItem("yakitori.project")).toBe("")
 
-    await useAppStore.getState().loadProjects()
+    await useSidebarStore.getState().loadProjects()
 
-    expect(useAppStore.getState().currentProject).toBeUndefined()
+    expect(useSidebarStore.getState().currentProject).toBeUndefined()
   })
 
   it("ignores an older project-list failure after a newer read succeeds", async () => {
@@ -2551,15 +2621,15 @@ describe("project state", () => {
       return calls === 1 ? older.promise : newer.promise
     }
 
-    const olderRead = useAppStore.getState().loadProjects()
-    const newerRead = useAppStore.getState().loadProjects()
+    const olderRead = useSidebarStore.getState().loadProjects()
+    const newerRead = useSidebarStore.getState().loadProjects()
     newer.resolve({ projects: [projectB] })
     await newerRead
     older.reject(new ApiRequestError("stale failure", "internal_error"))
     await olderRead
 
-    expect(useAppStore.getState().projects).toEqual([projectB])
-    expect(useAppStore.getState().projectsError).toBeUndefined()
+    expect(useSidebarStore.getState().projects).toEqual([projectB])
+    expect(useSidebarStore.getState().projectsError).toBeUndefined()
   })
 
   it("refreshes model availability when a source is configured outside the GUI", async () => {
@@ -2576,8 +2646,8 @@ describe("project state", () => {
         }
       return notFound()
     }
-    await useAppStore.getState().boot()
-    expect(useAppStore.getState().providers).toEqual([])
+    await useSessionStore.getState().boot()
+    expect(useProvidersStore.getState().providers).toEqual([])
     listed = [
       {
         name: "local",
@@ -2587,7 +2657,7 @@ describe("project state", () => {
     ]
     fakeRef.current.emitProviderChanged()
     await vi.waitFor(() =>
-      expect(useAppStore.getState().providers).toEqual(listed),
+      expect(useProvidersStore.getState().providers).toEqual(listed),
     )
   })
 
@@ -2608,8 +2678,8 @@ describe("project state", () => {
       return notFound()
     }
 
-    await useAppStore.getState().boot()
-    expect(useAppStore.getState().projects).toEqual([projectA])
+    await useSessionStore.getState().boot()
+    expect(useSidebarStore.getState().projects).toEqual([projectA])
 
     listed = [projectA, projectB]
     fakeRef.current.requests.length = 0
@@ -2618,7 +2688,7 @@ describe("project state", () => {
       changeType: "created",
     })
     await vi.waitFor(() => {
-      expect(useAppStore.getState().projects).toEqual([projectA, projectB])
+      expect(useSidebarStore.getState().projects).toEqual([projectA, projectB])
     })
     expect(fakeRef.current.requestsFor("project/list")).toHaveLength(1)
   })
@@ -2631,16 +2701,16 @@ describe("project state", () => {
       }
       return notFound()
     }
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [projectA, projectB],
       currentProject: "project_a",
       collapsedProjects: { project_b: true },
     })
 
-    await useAppStore.getState().toggleProject("project_b")
+    await useSidebarStore.getState().toggleProject("project_b")
 
-    expect(useAppStore.getState().currentProject).toBe("project_a")
-    expect(useAppStore.getState().collapsedProjects).toEqual({})
+    expect(useSidebarStore.getState().currentProject).toBe("project_a")
+    expect(useSidebarStore.getState().collapsedProjects).toEqual({})
     expect(globalThis.localStorage.getItem("yakitori.project")).toBeNull()
     expect(globalThis.localStorage.getItem("yakitori.collapsedProjects")).toBe(
       "{}",
@@ -2651,11 +2721,11 @@ describe("project state", () => {
         params: { limit: 30, projectId: "project_b", sectionId: null },
       },
     ])
-    expect(useAppStore.getState().sessionsByProject.project_b).toBeDefined()
+    expect(useSidebarStore.getState().sessionsByProject.project_b).toBeDefined()
 
-    await useAppStore.getState().toggleProject("project_b")
+    await useSidebarStore.getState().toggleProject("project_b")
 
-    expect(useAppStore.getState().collapsedProjects).toEqual({
+    expect(useSidebarStore.getState().collapsedProjects).toEqual({
       project_b: true,
     })
     expect(
@@ -2680,10 +2750,10 @@ describe("project state", () => {
       requestCount += 1
       return requestCount === 1 ? first : second
     }
-    useAppStore.setState({ currentProject: "project_a" })
+    useSidebarStore.setState({ currentProject: "project_a" })
 
-    const slow = useAppStore.getState().loadSessions("project_a")
-    const fast = useAppStore.getState().loadSessions("project_a")
+    const slow = useSidebarStore.getState().loadSessions("project_a")
+    const fast = useSidebarStore.getState().loadSessions("project_a")
     resolveSecond?.({
       sessions: [{ ...sessionDetail, id: "session_new" }],
     })
@@ -2694,7 +2764,7 @@ describe("project state", () => {
     await slow
 
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .sessionsByProject.project_a?.sessions.map((session) => session.id),
     ).toEqual(["session_new"])
@@ -2714,7 +2784,7 @@ describe("project state", () => {
       }
       return notFound()
     }
-    useAppStore.setState({
+    setTestRendererState({
       projects: [projectA],
       currentProject: "project_a",
       selection: { sessionId: "session_existing" },
@@ -2722,18 +2792,20 @@ describe("project state", () => {
       collapsedProjects: { project_b: true },
     })
 
-    await useAppStore.getState().addProject(" /p/b ", "My project")
+    await useSidebarStore.getState().addProject(" /p/b ", "My project")
 
     expect(fakeRef.current.requestsFor("project/open")).toEqual([
       { method: "project/open", params: { path: "/p/b", name: "My project" } },
     ])
-    expect(useAppStore.getState().projects).toEqual([projectA, projectB])
-    expect(useAppStore.getState().currentProject).toBe("project_b")
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
+    expect(useSidebarStore.getState().projects).toEqual([projectA, projectB])
+    expect(useSidebarStore.getState().currentProject).toBe("project_b")
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
     expect(
-      useAppStore.getState().sessionDrafts.session_existing?.content,
+      useSessionStore.getState().sessionDrafts.session_existing?.content,
     ).toEqual(inputParts("unfinished message"))
-    expect(useAppStore.getState().collapsedProjects.project_b).toBeUndefined()
+    expect(
+      useSidebarStore.getState().collapsedProjects.project_b,
+    ).toBeUndefined()
     expect(fakeRef.current.requestsFor("session/create")).toEqual([])
   })
 
@@ -2743,14 +2815,14 @@ describe("project state", () => {
       if (method === "project/update") return gate.promise
       return notFound()
     }
-    useAppStore.setState({ projects: [projectB, projectA] })
+    useSidebarStore.setState({ projects: [projectB, projectA] })
 
-    const pinning = useAppStore.getState().toggleProjectPinned("project_a")
+    const pinning = useSidebarStore.getState().toggleProjectPinned("project_a")
 
     expect(
-      useAppStore.getState().projects.map((project) => project.id),
+      useSidebarStore.getState().projects.map((project) => project.id),
     ).toEqual(["project_a", "project_b"])
-    expect(useAppStore.getState().projects[0]?.pinned).toBe(true)
+    expect(useSidebarStore.getState().projects[0]?.pinned).toBe(true)
     expect(fakeRef.current.requestsFor("project/update")).toEqual([
       {
         method: "project/update",
@@ -2762,8 +2834,8 @@ describe("project state", () => {
     gate.resolve({ project: { ...projectA, pinned: true, updatedAt: 1 } })
     expect(await pinning).toBe(true)
     expect(fakeRef.current.requestsFor("project/list")).toHaveLength(0)
-    expect(useAppStore.getState().projects[0]?.pinned).toBe(true)
-    expect(useAppStore.getState().projects[0]?.updatedAt).toBe(1)
+    expect(useSidebarStore.getState().projects[0]?.pinned).toBe(true)
+    expect(useSidebarStore.getState().projects[0]?.updatedAt).toBe(1)
   })
 
   it("restores only a project's pinned field when persistence fails", async () => {
@@ -2772,11 +2844,11 @@ describe("project state", () => {
       if (method === "project/update") return gate.promise
       return notFound()
     }
-    useAppStore.setState({ projects: [projectA, projectB] })
+    useSidebarStore.setState({ projects: [projectA, projectB] })
 
-    const pinning = useAppStore.getState().toggleProjectPinned("project_a")
-    expect(useAppStore.getState().projects[0]?.pinned).toBe(true)
-    useAppStore.setState((state) => ({
+    const pinning = useSidebarStore.getState().toggleProjectPinned("project_a")
+    expect(useSidebarStore.getState().projects[0]?.pinned).toBe(true)
+    useSidebarStore.setState((state) => ({
       projects: state.projects.map((project) =>
         project.id === "project_a"
           ? { ...project, name: "Updated elsewhere" }
@@ -2787,7 +2859,7 @@ describe("project state", () => {
 
     expect(await pinning).toBe(false)
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .projects.find((project) => project.id === "project_a"),
     ).toMatchObject({ name: "Updated elsewhere", pinned: false })
@@ -2799,14 +2871,14 @@ describe("project state", () => {
       if (method === "project/update") return gate.promise
       return notFound()
     }
-    useAppStore.setState({ projects: [projectA, projectB] })
+    useSidebarStore.setState({ projects: [projectA, projectB] })
 
-    const pinning = useAppStore.getState().toggleProjectPinned("project_a")
-    useAppStore.setState({ projects: [projectB] })
+    const pinning = useSidebarStore.getState().toggleProjectPinned("project_a")
+    useSidebarStore.setState({ projects: [projectB] })
     gate.reject(new ApiRequestError("Could not save.", "internal_error"))
 
     expect(await pinning).toBe(false)
-    expect(useAppStore.getState().projects).toEqual([projectB])
+    expect(useSidebarStore.getState().projects).toEqual([projectB])
   })
 
   it("restores the last confirmed project pin after overlapping failures", async () => {
@@ -2818,12 +2890,14 @@ describe("project state", () => {
       calls += 1
       return calls === 1 ? first.promise : second.promise
     }
-    useAppStore.setState({ projects: [projectA, projectB] })
+    useSidebarStore.setState({ projects: [projectA, projectB] })
 
-    const pinning = useAppStore.getState().toggleProjectPinned("project_a")
-    const unpinning = useAppStore.getState().toggleProjectPinned("project_a")
+    const pinning = useSidebarStore.getState().toggleProjectPinned("project_a")
+    const unpinning = useSidebarStore
+      .getState()
+      .toggleProjectPinned("project_a")
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .projects.find((project) => project.id === "project_a")?.pinned,
     ).toBe(false)
@@ -2833,7 +2907,7 @@ describe("project state", () => {
     expect(await pinning).toBe(false)
     expect(await unpinning).toBe(false)
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .projects.find((project) => project.id === "project_a")?.pinned,
     ).toBe(false)
@@ -2846,21 +2920,25 @@ describe("project state", () => {
       if (method === "project/list") return { projects: [projectB] }
       return notFound()
     }
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [projectA, projectB],
       currentProject: "project_a",
       sessionsByProject: { project_a: { sessions: [] } },
     })
 
-    const completed = await useAppStore.getState().removeProject("project_a")
+    const completed = await useSidebarStore
+      .getState()
+      .removeProject("project_a")
 
     expect(completed).toBe(true)
     expect(fakeRef.current.requestsFor("project/delete")).toEqual([
       { method: "project/delete", params: { projectId: "project_a" } },
     ])
-    expect(useAppStore.getState().projects).toEqual([projectB])
-    expect(useAppStore.getState().currentProject).toBe("project_b")
-    expect(useAppStore.getState().sessionsByProject.project_a).toBeUndefined()
+    expect(useSidebarStore.getState().projects).toEqual([projectB])
+    expect(useSidebarStore.getState().currentProject).toBe("project_b")
+    expect(
+      useSidebarStore.getState().sessionsByProject.project_a,
+    ).toBeUndefined()
   })
 
   it("createSession sends the current project id and its first root", async () => {
@@ -2879,12 +2957,12 @@ describe("project state", () => {
       }
       return notFound()
     }
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [projectA],
       currentProject: "project_a",
     })
 
-    await useAppStore.getState().createSession("Build a sidebar")
+    await useSessionStore.getState().createSession("Build a sidebar")
 
     expect(fakeRef.current.requestsFor("session/create")).toEqual([
       {
@@ -2896,15 +2974,15 @@ describe("project state", () => {
         },
       },
     ])
-    expect(useAppStore.getState().selectedSession?.id).toBe("session_1")
+    expect(useSessionStore.getState().selectedSession?.id).toBe("session_1")
   })
 
   it("keeps explicit createSession calls deduplicated while awaiting creation", async () => {
     const create = deferredResponse()
     fakeRef.current.respond = (method) =>
       method === "session/create" ? create.promise : notFound()
-    const first = useAppStore.getState().createSession("First")
-    const duplicate = useAppStore.getState().createSession("Second")
+    const first = useSessionStore.getState().createSession("First")
+    const duplicate = useSessionStore.getState().createSession("Second")
     expect(await duplicate).toBeUndefined()
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
     create.resolve({
@@ -2923,12 +3001,12 @@ describe("model selection", () => {
   it("persists selections per session and rehydrates from localStorage", () => {
     globalThis.localStorage.clear()
 
-    useAppStore.getState().setModelSelection("session_1", {
+    useSessionStore.getState().setModelSelection("session_1", {
       provider: "openai",
       model: "gpt-5.1-codex",
       effort: "high",
     })
-    useAppStore
+    useSessionStore
       .getState()
       .setModelSelection("session_2", { provider: "kimi-code", model: "k2" })
 
@@ -2936,19 +3014,19 @@ describe("model selection", () => {
       session_1: { provider: "openai", model: "gpt-5.1-codex", effort: "high" },
       session_2: { provider: "kimi-code", model: "k2" },
     }
-    expect(useAppStore.getState().modelSelections).toEqual(expected)
+    expect(useSessionStore.getState().modelSelections).toEqual(expected)
     expect(
       JSON.parse(
         globalThis.localStorage.getItem("yakitori.modelSelections") ?? "{}",
       ),
     ).toEqual(expected)
-    expect(createInitialAppState().modelSelections).toEqual(expected)
+    expect(createInitialSessionState().modelSelections).toEqual(expected)
 
-    useAppStore.getState().setModelSelection("session_1", undefined)
-    expect(useAppStore.getState().modelSelections).toEqual({
+    useSessionStore.getState().setModelSelection("session_1", undefined)
+    expect(useSessionStore.getState().modelSelections).toEqual({
       session_2: { provider: "kimi-code", model: "k2" },
     })
-    expect(createInitialAppState().modelSelections).toEqual({
+    expect(createInitialSessionState().modelSelections).toEqual({
       session_2: { provider: "kimi-code", model: "k2" },
     })
   })
@@ -2993,9 +3071,9 @@ describe("model selection", () => {
       return notFound()
     }
 
-    await useAppStore.getState().loadProviders()
+    await useProvidersStore.getState().loadProviders()
 
-    expect(useAppStore.getState().providers).toEqual([
+    expect(useProvidersStore.getState().providers).toEqual([
       {
         name: "faux",
         defaultModel: "scripted",
@@ -3018,27 +3096,27 @@ describe("model selection", () => {
         ],
       },
     ])
-    expect(useAppStore.getState().defaultProvider).toBe("faux")
-    expect(useAppStore.getState().defaultModel).toBe("scripted")
-    expect(useAppStore.getState().userPreference).toEqual({
+    expect(useProvidersStore.getState().defaultProvider).toBe("faux")
+    expect(useProvidersStore.getState().defaultModel).toBe("scripted")
+    expect(useProvidersStore.getState().userPreference).toEqual({
       provider: "anthropic",
       model: "claude-sonnet-4-6",
       effort: "high",
     })
 
     fakeRef.current.respond = () => notFound()
-    await useAppStore.getState().loadProviders()
+    await useProvidersStore.getState().loadProviders()
 
-    expect(useAppStore.getState().providers).toHaveLength(2)
-    expect(useAppStore.getState().providersError).toBe("not found")
+    expect(useProvidersStore.getState().providers).toHaveLength(2)
+    expect(useProvidersStore.getState().providersError).toBe("not found")
     fakeRef.current.respond = () => ({
       accounts: [],
       providers: [],
       defaultProvider: "faux",
       defaultModel: "scripted",
     })
-    await useAppStore.getState().loadProviders()
-    expect(useAppStore.getState().providersError).toBeUndefined()
+    await useProvidersStore.getState().loadProviders()
+    expect(useProvidersStore.getState().providersError).toBeUndefined()
   })
 
   it("lets unexpected catalog failures remain visible as rejected operations", async () => {
@@ -3046,7 +3124,9 @@ describe("model selection", () => {
     fakeRef.current.respond = () => {
       throw error
     }
-    await expect(useAppStore.getState().loadProviders()).rejects.toBe(error)
+    await expect(useProvidersStore.getState().loadProviders()).rejects.toBe(
+      error,
+    )
   })
 
   it.each([
@@ -3059,9 +3139,9 @@ describe("model selection", () => {
       fakeRef.current.requestsFor("provider/list").length === 1
         ? older.promise
         : newer.promise
-    useAppStore.setState({ providersError: "Previous catalog failed" })
-    const firstRead = useAppStore.getState().loadProviders()
-    const lastRead = useAppStore.getState().loadProviders()
+    useProvidersStore.setState({ providersError: "Previous catalog failed" })
+    const firstRead = useProvidersStore.getState().loadProviders()
+    const lastRead = useProvidersStore.getState().loadProviders()
     newer.resolve({
       accounts: [],
       providers: [{ name: "new-provider", models: [] }],
@@ -3079,12 +3159,12 @@ describe("model selection", () => {
         defaultModel: "old-model",
       })
     await firstRead
-    expect(useAppStore.getState().providers).toEqual([
+    expect(useProvidersStore.getState().providers).toEqual([
       { name: "new-provider", models: [] },
     ])
-    expect(useAppStore.getState().defaultProvider).toBe("new-provider")
-    expect(useAppStore.getState().defaultModel).toBe("new-model")
-    expect(useAppStore.getState().providersError).toBeUndefined()
+    expect(useProvidersStore.getState().defaultProvider).toBe("new-provider")
+    expect(useProvidersStore.getState().defaultModel).toBe("new-model")
+    expect(useProvidersStore.getState().providersError).toBeUndefined()
   })
 
   it("updates subscription providers independently and preserves stale data on failure", async () => {
@@ -3105,7 +3185,7 @@ describe("model selection", () => {
       return pending[(params as { provider: keyof typeof pending }).provider]
         .promise
     }
-    useAppStore.setState({
+    useProvidersStore.setState({
       subscriptionsByProvider: {
         codex: { loading: false },
         grok: {
@@ -3122,7 +3202,7 @@ describe("model selection", () => {
       },
     })
 
-    const loading = useAppStore.getState().loadSubscriptions()
+    const loading = useProvidersStore.getState().loadSubscriptions()
 
     await vi.waitFor(() =>
       expect(fakeRef.current.requestsFor("subscription/read")).toEqual([
@@ -3146,14 +3226,15 @@ describe("model selection", () => {
     })
     await vi.waitFor(() => {
       expect(
-        useAppStore.getState().subscriptionsByProvider.codex?.loading,
+        useProvidersStore.getState().subscriptionsByProvider.codex?.loading,
       ).toBe(false)
     })
-    expect(useAppStore.getState().subscriptionsByProvider.grok?.loading).toBe(
-      true,
-    )
     expect(
-      useAppStore.getState().subscriptionsByProvider["kimi-code"]?.loading,
+      useProvidersStore.getState().subscriptionsByProvider.grok?.loading,
+    ).toBe(true)
+    expect(
+      useProvidersStore.getState().subscriptionsByProvider["kimi-code"]
+        ?.loading,
     ).toBe(true)
 
     pending.grok.reject(new Error("billing unavailable"))
@@ -3169,7 +3250,7 @@ describe("model selection", () => {
     await loading
 
     expect(
-      useAppStore.getState().subscriptionsByProvider.codex?.subscription,
+      useProvidersStore.getState().subscriptionsByProvider.codex?.subscription,
     ).toMatchObject({
       provider: "codex",
       plan: "pro",
@@ -3178,14 +3259,16 @@ describe("model selection", () => {
         buckets: [{ name: "5-hour limit", usedPercent: 42 }],
       },
     })
-    expect(useAppStore.getState().subscriptionsByProvider.grok).toMatchObject({
+    expect(
+      useProvidersStore.getState().subscriptionsByProvider.grok,
+    ).toMatchObject({
       loading: false,
       error: "Could not update usage.",
       updatedAt: 100,
       subscription: { provider: "grok" },
     })
     expect(
-      useAppStore.getState().subscriptionsByProvider["kimi-code"],
+      useProvidersStore.getState().subscriptionsByProvider["kimi-code"],
     ).toMatchObject({
       loading: false,
       updatedAt: 123_457,
@@ -3202,12 +3285,12 @@ describe("model selection", () => {
       if (method === "session/skills") return { skills: [] }
       return notFound()
     }
-    await useAppStore.getState().selectSession(optimisticSessionId)
+    await useSessionStore.getState().selectSession(optimisticSessionId)
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, id: optimisticSessionId })
     stream?.emitReady()
 
-    const sending = useAppStore
+    const sending = useSessionStore
       .getState()
       .admitInput(inputParts("Show immediately"))
     await vi.waitFor(() =>
@@ -3216,7 +3299,7 @@ describe("model selection", () => {
     const request = fakeRef.current.requestsFor("session/input")[0]?.params as {
       requestId: string
     }
-    expect(executionEntries(useAppStore.getState().execution)).toEqual([
+    expect(executionEntries(useSessionStore.getState().execution)).toEqual([
       expect.objectContaining({
         kind: "user_input",
         requestId: request.requestId,
@@ -3257,12 +3340,12 @@ describe("model selection", () => {
       }),
     )
 
-    expect(executionEntries(useAppStore.getState().execution)).toEqual([
+    expect(executionEntries(useSessionStore.getState().execution)).toEqual([
       expect.objectContaining({ kind: "user_input", inputId: "input_1" }),
       expect.objectContaining({ kind: "assistant", itemId: "item_1" }),
     ])
     expect(
-      executionEntries(useAppStore.getState().execution).filter(
+      executionEntries(useSessionStore.getState().execution).filter(
         (entry) => entry.kind === "user_input",
       ),
     ).toHaveLength(1)
@@ -3294,15 +3377,15 @@ describe("model selection", () => {
       }
       return notFound()
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("Rejected prompt"),
     })
 
-    await useAppStore.getState().admitInput(inputParts("Rejected prompt"))
+    await useSessionStore.getState().admitInput(inputParts("Rejected prompt"))
 
-    expect(executionEntries(useAppStore.getState().execution)).toEqual([])
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(executionEntries(useSessionStore.getState().execution)).toEqual([])
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Rejected prompt"),
     )
   })
@@ -3310,14 +3393,14 @@ describe("model selection", () => {
   it("submits inline skill mentions unchanged and clears the admitted draft", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts(
         "hello [$Template Creator](/repo/.agents/skills/template-creator/SKILL.md)",
       ),
     })
 
-    await useAppStore
+    await useSessionStore
       .getState()
       .admitInput(
         inputParts(
@@ -3335,7 +3418,7 @@ describe("model selection", () => {
         ),
       ),
     })
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
   })
 
   it("keeps inline mentions edited while an admission is in flight", async () => {
@@ -3370,12 +3453,12 @@ describe("model selection", () => {
       }
       return notFound()
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("hello [$A](/a)"),
     })
 
-    const pending = useAppStore
+    const pending = useSessionStore
       .getState()
       .admitInput(inputParts("hello [$A](/a)"))
     for (
@@ -3385,11 +3468,13 @@ describe("model selection", () => {
     ) {
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
-    useAppStore.getState().setPromptDraft(inputParts("hello [$A](/a) [$B](/b)"))
+    useSessionStore
+      .getState()
+      .setPromptDraft(inputParts("hello [$A](/a) [$B](/b)"))
     release?.()
     await pending
 
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("hello [$A](/a) [$B](/b)"),
     )
   })
@@ -3397,7 +3482,7 @@ describe("model selection", () => {
   it("sends the saved modelSelection with admitted input", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       modelSelections: {
         session_1: {
@@ -3408,7 +3493,7 @@ describe("model selection", () => {
       },
     })
 
-    await useAppStore.getState().admitInput(inputParts("hello"))
+    await useSessionStore.getState().admitInput(inputParts("hello"))
 
     const admissions = fakeRef.current.requestsFor("session/input")
     expect(admissions).toHaveLength(1)
@@ -3421,7 +3506,7 @@ describe("model selection", () => {
         effort: "low",
       },
     })
-    expect(useAppStore.getState().message).toBeUndefined()
+    expect(useSessionStore.getState().message).toBeUndefined()
   })
 
   it("uses session/input and the server-selected turn for follow-up recovery", async () => {
@@ -3438,13 +3523,13 @@ describe("model selection", () => {
       if (method === "session/list") return { sessions: [] }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_stale" })
     stream?.emitReady()
-    useAppStore.setState({ promptDraft: inputParts("follow up") })
+    useSessionStore.setState({ promptDraft: inputParts("follow up") })
 
-    await useAppStore.getState().admitInput(inputParts("follow up"))
+    await useSessionStore.getState().admitInput(inputParts("follow up"))
 
     const steers = fakeRef.current.requestsFor("session/input")
     expect(steers).toHaveLength(1)
@@ -3458,11 +3543,11 @@ describe("model selection", () => {
     expect(
       inputRecoveryMemory.readSteers("http://api.test", "session_1"),
     ).toEqual([expect.objectContaining({ turnId: "turn_1" })])
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
     // Steering is ephemeral acceptance: no admission outbox entry.
     expect(
       inputRecoveryMemory.listAdmissionsForApiBase(
-        useAppStore.getState().apiBase,
+        useSessionStore.getState().apiBase,
       ),
     ).toEqual([])
     for (const [seq, turnId] of [
@@ -3482,7 +3567,7 @@ describe("model selection", () => {
           },
         }),
       )
-      expect(useAppStore.getState().promptDraft).toEqual(
+      expect(useSessionStore.getState().promptDraft).toEqual(
         turnId === "turn_1" ? inputParts("follow up") : undefined,
       )
     }
@@ -3494,12 +3579,12 @@ describe("model selection", () => {
       if (method === "session/input") return response.promise
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_old" })
     stream?.emitReady()
-    useAppStore.getState().setPromptDraft(inputParts("follow new turn"))
-    const sending = useAppStore
+    useSessionStore.getState().setPromptDraft(inputParts("follow new turn"))
+    const sending = useSessionStore
       .getState()
       .admitInput(inputParts("follow new turn"))
     const request = fakeRef.current.requestsFor("session/input")[0]?.params as {
@@ -3528,9 +3613,9 @@ describe("model selection", () => {
     )
     response.resolve({ ...request, turnId: "turn_new" })
     await sending
-    expect(useAppStore.getState().execution.activeTurnId).toBe("turn_new")
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
-    expect(useAppStore.getState().pendingSteers.session_1).toEqual([
+    expect(useSessionStore.getState().execution.activeTurnId).toBe("turn_new")
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().pendingSteers.session_1).toEqual([
       expect.objectContaining({
         requestId: request.requestId,
         turnId: "turn_new",
@@ -3558,14 +3643,14 @@ describe("model selection", () => {
       }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
     emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
     stream?.emitReady()
-    useAppStore.setState({ promptDraft: inputParts("first") })
-    await useAppStore.getState().admitInput(inputParts("first"))
-    useAppStore.setState({ promptDraft: inputParts("second") })
-    await useAppStore.getState().admitInput(inputParts("second"))
+    useSessionStore.setState({ promptDraft: inputParts("first") })
+    await useSessionStore.getState().admitInput(inputParts("first"))
+    useSessionStore.setState({ promptDraft: inputParts("second") })
+    await useSessionStore.getState().admitInput(inputParts("second"))
     const steers = fakeRef.current.requestsFor("session/input")
     expect(steers).toHaveLength(2)
     const first = steers[0]?.params as { requestId: string }
@@ -3585,7 +3670,7 @@ describe("model selection", () => {
         },
       }),
     )
-    useAppStore.setState({ promptDraft: inputParts("new draft") })
+    useSessionStore.setState({ promptDraft: inputParts("new draft") })
     stream?.emitEvent(
       createEventEnvelope({
         sessionId: "session_1",
@@ -3599,14 +3684,14 @@ describe("model selection", () => {
         },
       }),
     )
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputFixture([
         { type: "text", text: "second" },
         { type: "text", text: "\n" },
         { type: "text", text: "new draft" },
       ]),
     )
-    expect(useAppStore.getState().pendingSteers.session_1).toEqual([])
+    expect(useSessionStore.getState().pendingSteers.session_1).toEqual([])
     expect(fakeRef.current.requestsFor("session/input/queue")).toHaveLength(0)
   })
 
@@ -3622,19 +3707,19 @@ describe("model selection", () => {
       }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0], {
       ...sessionDetail,
       activeTurnId: "turn_1",
     })
     fakeRef.current.streams[0]?.emitReady()
     for (const text of ["first", "second"]) {
-      useAppStore.setState({ promptDraft: inputParts(text) })
-      await useAppStore.getState().admitInput(inputParts(text))
+      useSessionStore.setState({ promptDraft: inputParts(text) })
+      await useSessionStore.getState().admitInput(inputParts(text))
     }
-    await useAppStore.getState().selectSession("session_2")
+    await useSessionStore.getState().selectSession("session_2")
     fakeRef.current.streams[0]?.disconnect(new Error("Connection lost"))
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const replay = fakeRef.current.streams.at(-1)
     const steers = fakeRef.current.requestsFor("session/input")
     replay?.emitSnapshot({
@@ -3658,11 +3743,13 @@ describe("model selection", () => {
     })
     replay?.emitReady()
     await vi.waitFor(() =>
-      expect(useAppStore.getState().promptDraft).toEqual(inputParts("second")),
+      expect(useSessionStore.getState().promptDraft).toEqual(
+        inputParts("second"),
+      ),
     )
-    expect(useAppStore.getState().pendingSteers.session_1).toEqual([])
+    expect(useSessionStore.getState().pendingSteers.session_1).toEqual([])
     replay?.emitReady()
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("second"))
+    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("second"))
   })
 
   it("keeps a pending steer across stream failure until reconnect replay resolves it", async () => {
@@ -3677,25 +3764,25 @@ describe("model selection", () => {
       }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const first = fakeRef.current.streams[0]
     emitSnapshot(first, { ...sessionDetail, activeTurnId: "turn_1" })
     first?.emitReady()
-    useAppStore.setState({ promptDraft: inputParts("reconnect") })
-    await useAppStore.getState().admitInput(inputParts("reconnect"))
+    useSessionStore.setState({ promptDraft: inputParts("reconnect") })
+    await useSessionStore.getState().admitInput(inputParts("reconnect"))
     first?.failSubscription(new Error("disconnected"))
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
-    await useAppStore.getState().cancelTurn("turn_1")
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
+    await useSessionStore.getState().cancelTurn("turn_1")
     const resumed = fakeRef.current.streams.at(-1)
     expect(resumed).not.toBe(first)
     emitSnapshot(resumed, { ...sessionDetail, seq: 2 })
     resumed?.emitReady()
     await vi.waitFor(() =>
-      expect(useAppStore.getState().promptDraft).toEqual(
+      expect(useSessionStore.getState().promptDraft).toEqual(
         inputParts("reconnect"),
       ),
     )
-    expect(useAppStore.getState().pendingSteers.session_1).toEqual([])
+    expect(useSessionStore.getState().pendingSteers.session_1).toEqual([])
   })
 
   it("recovers a steer after store reset and restores it once across navigation", async () => {
@@ -3710,64 +3797,64 @@ describe("model selection", () => {
       }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0], {
       ...sessionDetail,
       activeTurnId: "turn_1",
     })
     fakeRef.current.streams[0]?.emitReady()
-    useAppStore.setState({ promptDraft: inputParts("survive reload") })
-    await useAppStore.getState().admitInput(inputParts("survive reload"))
+    useSessionStore.setState({ promptDraft: inputParts("survive reload") })
+    await useSessionStore.getState().admitInput(inputParts("survive reload"))
     expect(
       inputRecoveryMemory.readSteers(
-        useAppStore.getState().apiBase,
+        useSessionStore.getState().apiBase,
         "session_1",
       ),
     ).toHaveLength(1)
 
-    useAppStore.getState().stream?.close()
-    useAppStore.setState({
-      ...createInitialAppState(),
+    useSessionStore.getState().stream?.close()
+    setTestRendererState({
+      ...createInitialSessionState(),
       apiBase: "http://api.test",
     })
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const replay = fakeRef.current.streams.at(-1)
     emitSnapshot(replay, { ...sessionDetail, seq: 3 })
     replay?.emitReady()
     await vi.waitFor(() =>
-      expect(useAppStore.getState().promptDraft).toEqual(
+      expect(useSessionStore.getState().promptDraft).toEqual(
         inputParts("survive reload"),
       ),
     )
 
-    await useAppStore.getState().selectSession("session_2")
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_2")
+    await useSessionStore.getState().selectSession("session_1")
     const selectedAgain = fakeRef.current.streams.at(-1)
     emitSnapshot(selectedAgain, { ...sessionDetail, seq: 3 })
     selectedAgain?.emitReady()
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("survive reload"),
     )
 
-    useAppStore.getState().stream?.close()
-    useAppStore.setState({
-      ...createInitialAppState(),
+    useSessionStore.getState().stream?.close()
+    setTestRendererState({
+      ...createInitialSessionState(),
       apiBase: "http://api.test",
     })
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const secondReload = fakeRef.current.streams.at(-1)
     emitSnapshot(secondReload, { ...sessionDetail, seq: 3 })
     secondReload?.emitReady()
     await vi.waitFor(() =>
-      expect(useAppStore.getState().promptDraft).toEqual(
+      expect(useSessionStore.getState().promptDraft).toEqual(
         inputParts("survive reload"),
       ),
     )
     fakeRef.current.respond = admissionResponder()
-    await useAppStore.getState().admitInput(inputParts("survive reload"))
+    await useSessionStore.getState().admitInput(inputParts("survive reload"))
     expect(
       inputRecoveryMemory.readSteers(
-        useAppStore.getState().apiBase,
+        useSessionStore.getState().apiBase,
         "session_1",
       ),
     ).toHaveLength(1)
@@ -3804,36 +3891,36 @@ describe("model selection", () => {
       }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0], {
       ...sessionDetail,
       activeTurnId: "turn_1",
     })
     fakeRef.current.streams[0]?.emitReady()
-    useAppStore.setState({
+    useSessionStore.setState({
       promptDraft: inputParts("inspect image", [original]),
     })
-    await useAppStore
+    await useSessionStore
       .getState()
       .admitInput(inputParts("inspect image", [original]))
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
 
-    useAppStore.getState().stream?.close()
-    useAppStore.setState({
-      ...createInitialAppState(),
+    useSessionStore.getState().stream?.close()
+    setTestRendererState({
+      ...createInitialSessionState(),
       apiBase: "http://api.test",
     })
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const replay = fakeRef.current.streams.at(-1)
     emitSnapshot(replay, { ...sessionDetail, seq: 3 })
     replay?.emitReady()
     await vi.waitFor(() =>
-      expect(useAppStore.getState().promptDraft).toEqual(
+      expect(useSessionStore.getState().promptDraft).toEqual(
         inputParts("inspect image", [promoted]),
       ),
     )
 
-    await useAppStore
+    await useSessionStore
       .getState()
       .admitInput(inputParts("inspect image", [promoted]), "queue")
     expect(
@@ -3842,7 +3929,7 @@ describe("model selection", () => {
       content: inputFixture(inputParts("inspect image", [promoted])),
     })
     expect(fakeRef.current.requestsFor("session/input/queue")).toEqual([])
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
   })
 
   it("restores a steer whose acceptance arrives after replay found an idle session", async () => {
@@ -3851,19 +3938,19 @@ describe("model selection", () => {
       if (method === "session/input") return response.promise
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0], {
       ...sessionDetail,
       activeTurnId: "turn_1",
     })
     fakeRef.current.streams[0]?.emitReady()
-    useAppStore.setState({ promptDraft: inputParts("late reply") })
-    const submission = useAppStore
+    useSessionStore.setState({ promptDraft: inputParts("late reply") })
+    const submission = useSessionStore
       .getState()
       .admitInput(inputParts("late reply"))
-    await useAppStore.getState().selectSession("session_2")
+    await useSessionStore.getState().selectSession("session_2")
     fakeRef.current.streams[0]?.disconnect(new Error("Connection lost"))
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const replay = fakeRef.current.streams.at(-1)
     emitSnapshot(replay, { ...sessionDetail, seq: 3 })
     replay?.emitReady()
@@ -3876,8 +3963,10 @@ describe("model selection", () => {
       turnId: "turn_1",
     })
     await submission
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("late reply"))
-    expect(useAppStore.getState().pendingSteers.session_1).toEqual([])
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("late reply"),
+    )
+    expect(useSessionStore.getState().pendingSteers.session_1).toEqual([])
     replay?.emitEvent(
       createEventEnvelope({
         sessionId: "session_1",
@@ -3893,7 +3982,7 @@ describe("model selection", () => {
         },
       }),
     )
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
   })
 
   it.each([
@@ -3918,28 +4007,28 @@ describe("model selection", () => {
       if (method === "session/input") return response.promise
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0], {
       ...sessionDetail,
       activeTurnId: "turn_1",
     })
     fakeRef.current.streams[0]?.emitReady()
-    useAppStore.setState({
+    useSessionStore.setState({
       promptDraft: inputParts("inspect image", [original]),
     })
-    const submission = useAppStore
+    const submission = useSessionStore
       .getState()
       .admitInput(inputParts("inspect image", [original]))
-    await useAppStore.getState().selectSession("session_2")
+    await useSessionStore.getState().selectSession("session_2")
     fakeRef.current.streams[0]?.disconnect(new Error("Connection lost"))
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const replay = fakeRef.current.streams.at(-1)
     emitSnapshot(replay, { ...sessionDetail, seq: 3 })
     replay?.emitReady()
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
     expect(
       inputRecoveryMemory.listAdmissionsForSession(
-        useAppStore.getState().apiBase,
+        useSessionStore.getState().apiBase,
         "session_1",
       )[0]?.content.attachments,
     ).toEqual(inputParts("", [original]).attachments)
@@ -3952,26 +4041,26 @@ describe("model selection", () => {
       content: inputFixture(inputParts("inspect image", [promoted])),
     })
     await submission
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("inspect image", [promoted]),
     )
     if (receipt === "after navigation") {
-      useAppStore.getState().stream?.close()
-      useAppStore.setState({
-        ...createInitialAppState(),
+      useSessionStore.getState().stream?.close()
+      setTestRendererState({
+        ...createInitialSessionState(),
         apiBase: "http://api.test",
       })
-      await useAppStore.getState().selectSession("session_1")
+      await useSessionStore.getState().selectSession("session_1")
       emitSnapshot(fakeRef.current.streams.at(-1), { ...sessionDetail, seq: 3 })
       fakeRef.current.streams.at(-1)?.emitReady()
       await vi.waitFor(() =>
-        expect(useAppStore.getState().promptDraft).toEqual(
+        expect(useSessionStore.getState().promptDraft).toEqual(
           inputParts("inspect image", [promoted]),
         ),
       )
     }
     expect(
-      (useAppStore.getState().promptDraft?.attachments ?? []).filter(
+      (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
         (attachment) => attachment.mediaType !== "application/pdf",
       ),
     ).toEqual(inputParts("", [promoted]).attachments)
@@ -3990,7 +4079,7 @@ describe("model selection", () => {
         },
       }),
     )
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
   })
 
   it("accepts a new turn through session/input when the renderer still shows an ended turn", async () => {
@@ -4046,14 +4135,16 @@ describe("model selection", () => {
       if (method === "session/list") return { sessions: [] }
       return notFound()
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("follow up", [original]),
 
       execution: { ...createExecutionViewState(), activeTurnId: "turn_1" },
     })
 
-    await useAppStore.getState().admitInput(inputParts("follow up", [original]))
+    await useSessionStore
+      .getState()
+      .admitInput(inputParts("follow up", [original]))
 
     expect(fakeRef.current.requestsFor("session/input/steer")).toHaveLength(0)
     expect(fakeRef.current.requestsFor("session/input/queue")).toHaveLength(0)
@@ -4063,29 +4154,29 @@ describe("model selection", () => {
       content: inputFixture(inputParts("follow up", [original])),
     })
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1)
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
-    expect(useAppStore.getState().message).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().message).toBeUndefined()
   })
 
   it("clears pending admission recovery only when the durable event confirms the write", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({
+    useSessionStore.setState({
       modelSelections: {
         session_1: { provider: "openai", model: "gpt-5.1-codex" },
       },
     })
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0])
-    useAppStore.setState({ promptDraft: inputParts("hello") })
+    useSessionStore.setState({ promptDraft: inputParts("hello") })
 
-    await useAppStore.getState().admitInput(inputParts("hello"))
+    await useSessionStore.getState().admitInput(inputParts("hello"))
 
     const pendingAdmissions = () =>
       inputRecoveryMemory.listAdmissionsForApiBase(
-        useAppStore.getState().apiBase,
+        useSessionStore.getState().apiBase,
       )
-    expect(useAppStore.getState().message).toBeUndefined()
+    expect(useSessionStore.getState().message).toBeUndefined()
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1)
     // The response acknowledges the routing decision only; the outbox entry
     // is still held.
@@ -4146,42 +4237,46 @@ describe("model selection", () => {
       }
       return notFound()
     }
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0], {
       ...sessionDetail,
       activeTurnId: "turn_1",
     })
     fakeRef.current.streams[0]?.emitReady()
-    useAppStore.setState({ promptDraft: inputParts("run later") })
-    await useAppStore.getState().admitInput(inputParts("run later"), "queue")
+    useSessionStore.setState({ promptDraft: inputParts("run later") })
+    await useSessionStore
+      .getState()
+      .admitInput(inputParts("run later"), "queue")
     expect(
       inputRecoveryMemory.listAdmissionsForApiBase(
-        useAppStore.getState().apiBase,
+        useSessionStore.getState().apiBase,
       ),
     ).toEqual([])
-    expect(useAppStore.getState().queuedItems.map((item) => item.id)).toEqual([
-      "input_queued",
-    ])
     expect(
-      projectExecutionView(useAppStore.getState().execution).entries,
+      useSessionStore.getState().queuedItems.map((item) => item.id),
+    ).toEqual(["input_queued"])
+    expect(
+      projectExecutionView(useSessionStore.getState().execution).entries,
     ).toEqual([])
   })
 
   it("restores a prompt rejected before its durable input event", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({
+    useSessionStore.setState({
       modelSelections: {
         session_1: { provider: "openai", model: "gpt-5.1-codex" },
       },
     })
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0])
     fakeRef.current.streams[0]?.emitReady()
-    useAppStore.setState({ promptDraft: inputParts("Please review this") })
+    useSessionStore.setState({ promptDraft: inputParts("Please review this") })
 
-    await useAppStore.getState().admitInput(inputParts("Please review this"))
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    await useSessionStore
+      .getState()
+      .admitInput(inputParts("Please review this"))
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
     const requestId = (
       fakeRef.current.requestsFor("session/input")[0]?.params as {
         requestId: string
@@ -4199,14 +4294,14 @@ describe("model selection", () => {
     )
 
     await vi.waitFor(() =>
-      expect(useAppStore.getState().promptDraft).toEqual(
+      expect(useSessionStore.getState().promptDraft).toEqual(
         inputParts("Please review this"),
       ),
     )
     await vi.waitFor(() =>
       expect(
         inputRecoveryMemory.listAdmissionsForApiBase(
-          useAppStore.getState().apiBase,
+          useSessionStore.getState().apiBase,
         ),
       ).toHaveLength(1),
     )
@@ -4234,38 +4329,38 @@ describe("model selection", () => {
         path: "attachments/requests/draft_reload/1.png",
       },
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       modelSelections: {
         session_1: { provider: "openai", model: "gpt-5.1-codex" },
       },
     })
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0])
-    useAppStore.setState({
+    useSessionStore.setState({
       promptDraft: inputParts("recover after reload", [attachment]),
     })
-    await useAppStore
+    await useSessionStore
       .getState()
       .admitInput(inputParts("recover after reload", [attachment]))
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
 
-    useAppStore.getState().stream?.close()
-    useAppStore.setState({
-      ...createInitialAppState(),
+    useSessionStore.getState().stream?.close()
+    setTestRendererState({
+      ...createInitialSessionState(),
       apiBase: "http://api.test",
     })
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     const replay = fakeRef.current.streams.at(-1)
     emitSnapshot(replay)
     replay?.emitReady()
 
     await vi.waitFor(() =>
-      expect(useAppStore.getState().promptDraft).toEqual(
+      expect(useSessionStore.getState().promptDraft).toEqual(
         inputParts("recover after reload", [promoted]),
       ),
     )
     expect(
-      (useAppStore.getState().promptDraft?.attachments ?? []).filter(
+      (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
         (attachment) => attachment.mediaType !== "application/pdf",
       ),
     ).toEqual(inputParts("", [promoted]).attachments)
@@ -4293,17 +4388,17 @@ describe("model selection", () => {
       if (method === "session/input") return response.promise
       return notFound()
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("first message", [original]),
     })
-    const submission = useAppStore
+    const submission = useSessionStore
       .getState()
       .admitInput(inputParts("first message", [original]))
-    useAppStore
+    useSessionStore
       .getState()
       .setPromptDraft(inputParts("next message", [original]))
-    await useAppStore.getState().selectSession("session_2")
+    await useSessionStore.getState().selectSession("session_2")
     const request = fakeRef.current.requestsFor("session/input")[0]?.params as {
       requestId: string
     }
@@ -4312,8 +4407,8 @@ describe("model selection", () => {
       content: inputFixture(inputParts("first message", [promoted])),
     })
     await submission
-    await useAppStore.getState().selectSession("session_1")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    await useSessionStore.getState().selectSession("session_1")
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("next message", [promoted]),
     )
   })
@@ -4340,15 +4435,15 @@ describe("model selection", () => {
         path: "attachments/requests/input_only/1.png",
       },
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("", [attachment]),
     })
 
-    await useAppStore.getState().admitInput(inputParts("", [attachment]))
+    await useSessionStore.getState().admitInput(inputParts("", [attachment]))
 
     expect(
-      (useAppStore.getState().promptDraft?.attachments ?? []).filter(
+      (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
         (attachment) => attachment.mediaType !== "application/pdf",
       ),
     ).toEqual(inputParts("").attachments)
@@ -4361,7 +4456,7 @@ describe("model selection", () => {
   ])("keeps an explicit ChatGPT account on admission when it is %s", async (failure) => {
     fakeRef.current.respond = admissionResponder()
     const selected = { provider: "chatgpt-personal", model: "account-model" }
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       modelSelections: { session_1: selected },
       defaultProvider: "openai",
@@ -4395,17 +4490,19 @@ describe("model selection", () => {
         },
       ],
     })
-    await useAppStore.getState().admitInput(inputParts("keep this account"))
+    await useSessionStore.getState().admitInput(inputParts("keep this account"))
     expect(
       fakeRef.current.requestsFor("session/input")[0]?.params,
     ).toMatchObject({ modelSelection: selected })
-    expect(useAppStore.getState().modelSelections.session_1).toEqual(selected)
+    expect(useSessionStore.getState().modelSelections.session_1).toEqual(
+      selected,
+    )
   })
 
   it("uses a picker choice immediately for the pill, admission, and user preference", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       defaultProvider: "openai",
       defaultModel: "gpt-5.6-sol",
@@ -4423,18 +4520,18 @@ describe("model selection", () => {
       model: "claude-sonnet-4-6",
       effort: "low",
     }
-    useAppStore.getState().setModelSelection("session_1", picked)
+    useSessionStore.getState().setModelSelection("session_1", picked)
 
     expect(
       resolveEffectiveModel({
-        sessionCurrent: useAppStore.getState().modelSelections.session_1,
-        userPreference: useAppStore.getState().userPreference,
+        sessionCurrent: useSessionStore.getState().modelSelections.session_1,
+        userPreference: useProvidersStore.getState().userPreference,
         defaultProvider: "openai",
         defaultModel: "gpt-5.6-sol",
       }),
     ).toEqual(picked)
 
-    await useAppStore.getState().admitInput(inputParts("hello"))
+    await useSessionStore.getState().admitInput(inputParts("hello"))
 
     const params = fakeRef.current.requests.map((request) => request.params)
     expect(params).toContainEqual(picked)
@@ -4445,14 +4542,14 @@ describe("model selection", () => {
 
   it("persists a draft model choice before a session has been created", async () => {
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({
+    useProvidersStore.setState({
       userPreference: { provider: "removed-account", model: "retired-model" },
     })
     const picked = { provider: "faux", model: "scripted" }
-    useAppStore.getState().setModelSelection(undefined, picked)
-    expect(useAppStore.getState().draftModelSelection).toEqual(picked)
+    useSessionStore.getState().setModelSelection(undefined, picked)
+    expect(useSessionStore.getState().draftModelSelection).toEqual(picked)
     await vi.waitFor(() =>
-      expect(useAppStore.getState().userPreference).toEqual(picked),
+      expect(useProvidersStore.getState().userPreference).toEqual(picked),
     )
     expect(fakeRef.current.requestsFor("userPreference/write")).toEqual([
       { method: "userPreference/write", params: picked },
@@ -4463,7 +4560,7 @@ describe("model selection", () => {
   it("restores old session current from its last turn without leaking across sessions", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = () => notFound()
-    useAppStore.setState({
+    setTestRendererState({
       modelSelections: {},
       userPreference: {
         provider: "anthropic",
@@ -4473,7 +4570,7 @@ describe("model selection", () => {
       defaultModel: "scripted",
     })
 
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0], {
       ...sessionDetail,
       currentModel: {
@@ -4483,23 +4580,23 @@ describe("model selection", () => {
       },
     })
     await vi.waitFor(() => {
-      expect(useAppStore.getState().modelSelections.session_1).toEqual({
+      expect(useSessionStore.getState().modelSelections.session_1).toEqual({
         provider: "codex",
         model: "gpt-5.6-sol",
         effort: "high",
       })
     })
-    useAppStore.setState({
+    useProvidersStore.setState({
       userPreference: { provider: "faux", model: "new-global-default" },
     })
 
-    const state = useAppStore.getState()
+    const state = useSessionStore.getState()
     expect(
       resolveEffectiveModel({
         sessionCurrent: state.modelSelections.session_1,
-        userPreference: state.userPreference,
-        defaultProvider: state.defaultProvider,
-        defaultModel: state.defaultModel,
+        userPreference: useProvidersStore.getState().userPreference,
+        defaultProvider: useProvidersStore.getState().defaultProvider,
+        defaultModel: useProvidersStore.getState().defaultModel,
       }),
     ).toEqual({
       provider: "codex",
@@ -4509,9 +4606,9 @@ describe("model selection", () => {
     expect(
       resolveEffectiveModel({
         sessionCurrent: state.modelSelections.session_2,
-        userPreference: state.userPreference,
-        defaultProvider: state.defaultProvider,
-        defaultModel: state.defaultModel,
+        userPreference: useProvidersStore.getState().userPreference,
+        defaultProvider: useProvidersStore.getState().defaultProvider,
+        defaultModel: useProvidersStore.getState().defaultModel,
       }),
     ).toEqual({ provider: "faux", model: "new-global-default" })
     expect(
@@ -4530,7 +4627,7 @@ describe("model selection", () => {
   it("restores the Session model before admitting its next input", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({
+    setTestRendererState({
       modelSelections: {},
       userPreference: {
         provider: "anthropic",
@@ -4538,7 +4635,7 @@ describe("model selection", () => {
       },
     })
 
-    await useAppStore.getState().selectSession("session_1")
+    await useSessionStore.getState().selectSession("session_1")
     emitSnapshot(fakeRef.current.streams[0], {
       ...sessionDetail,
       currentModel: {
@@ -4547,7 +4644,7 @@ describe("model selection", () => {
         effort: "high",
       },
     })
-    await useAppStore.getState().admitInput(inputParts("restored"))
+    await useSessionStore.getState().admitInput(inputParts("restored"))
 
     const admissions = fakeRef.current.requestsFor("session/input")
     expect(admissions[0]?.params).toMatchObject({
@@ -4561,38 +4658,38 @@ describe("model selection", () => {
 
   it("does not write a preference when the selected model is unchanged", async () => {
     const current = { provider: "faux", model: "scripted", effort: "low" }
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       modelSelections: { session_1: current },
     })
-    useAppStore.getState().setModelSelection("session_1", { ...current })
+    useSessionStore.getState().setModelSelection("session_1", { ...current })
     await Promise.resolve()
     expect(fakeRef.current.requestsFor("userPreference/write")).toEqual([])
-    expect(useAppStore.getState().modelSelections.session_1).toBe(current)
+    expect(useSessionStore.getState().modelSelections.session_1).toBe(current)
   })
 
   it("keeps a failed preference write scoped to the current Session", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = () => notFound()
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       userPreference: { provider: "faux", model: "scripted" },
       modelSelections: {},
     })
 
-    useAppStore.getState().setModelSelection("session_1", {
+    useSessionStore.getState().setModelSelection("session_1", {
       provider: "anthropic",
       model: "claude-sonnet-4-6",
     })
 
     await vi.waitFor(() => {
-      expect(useAppStore.getState().message).toBe("not found")
+      expect(useSessionStore.getState().message).toBe("not found")
     })
-    expect(useAppStore.getState().modelSelections.session_1).toEqual({
+    expect(useSessionStore.getState().modelSelections.session_1).toEqual({
       provider: "anthropic",
       model: "claude-sonnet-4-6",
     })
-    expect(useAppStore.getState().userPreference).toEqual({
+    expect(useProvidersStore.getState().userPreference).toEqual({
       provider: "faux",
       model: "scripted",
     })
@@ -4601,17 +4698,21 @@ describe("model selection", () => {
   it("unlocks admission when the user picks a model during restoration", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({ modelSelections: {} })
+    useSessionStore.setState({ modelSelections: {} })
 
-    await useAppStore.getState().selectSession("session_1")
-    expect(useAppStore.getState().restoringModelSelectionFor).toBe("session_1")
+    await useSessionStore.getState().selectSession("session_1")
+    expect(useSessionStore.getState().restoringModelSelectionFor).toBe(
+      "session_1",
+    )
 
-    useAppStore.getState().setModelSelection("session_1", {
+    useSessionStore.getState().setModelSelection("session_1", {
       provider: "codex",
       model: "gpt-5.6-sol",
     })
 
-    expect(useAppStore.getState().restoringModelSelectionFor).toBeUndefined()
+    expect(
+      useSessionStore.getState().restoringModelSelectionFor,
+    ).toBeUndefined()
   })
 
   it("ignores a stale preference write failure after a newer choice", async () => {
@@ -4624,32 +4725,32 @@ describe("model selection", () => {
       if ((params as { model: string }).model === "first") return first
       return { userPreference: params }
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_1" },
       modelSelections: {},
     })
 
-    useAppStore.getState().setModelSelection("session_1", {
+    useSessionStore.getState().setModelSelection("session_1", {
       provider: "faux",
       model: "first",
     })
-    useAppStore.getState().setModelSelection("session_1", {
+    useSessionStore.getState().setModelSelection("session_1", {
       provider: "faux",
       model: "second",
     })
     await vi.waitFor(() => {
-      expect(useAppStore.getState().userPreference).toEqual({
+      expect(useProvidersStore.getState().userPreference).toEqual({
         provider: "faux",
         model: "second",
       })
     })
     resolveFirst?.(Promise.reject(new ApiRequestError("write failed")))
     await vi.waitFor(() => {
-      expect(useAppStore.getState().busy).toBe(false)
+      expect(useSessionStore.getState().busy).toBe(false)
     })
 
-    expect(useAppStore.getState().message).toBeUndefined()
-    expect(useAppStore.getState().userPreference).toEqual({
+    expect(useSessionStore.getState().message).toBeUndefined()
+    expect(useProvidersStore.getState().userPreference).toEqual({
       provider: "faux",
       model: "second",
     })
@@ -4658,7 +4759,7 @@ describe("model selection", () => {
   it("stamps the user preference on a new session's first input", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = admissionResponder()
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       modelSelections: {},
       defaultProvider: "faux",
@@ -4670,7 +4771,7 @@ describe("model selection", () => {
       },
     })
 
-    await useAppStore.getState().admitInput(inputParts("hello"))
+    await useSessionStore.getState().admitInput(inputParts("hello"))
 
     const admissions = fakeRef.current.requestsFor("session/input")
     expect(admissions[0]?.params).toMatchObject({
@@ -4723,15 +4824,15 @@ it("resumes the source event stream after an edit request fails", async () => {
     if (method === "session/skills") return { skills: [] }
     throw new ApiRequestError("Edit failed", "not_found")
   }
-  await useAppStore.getState().selectSession("session_1")
+  await useSessionStore.getState().selectSession("session_1")
   const first = fakeRef.current.streams[0]
   emitSnapshot(first)
   first?.emitReady()
-  await useAppStore
+  await useSessionStore
     .getState()
     .revertSession("input_1", "edit", inputFixture(inputParts("Replacement")))
-  expect(useAppStore.getState().selection.sessionId).toBe("session_1")
-  expect(useAppStore.getState().message).toBe("Edit failed")
+  expect(useSessionStore.getState().selection.sessionId).toBe("session_1")
+  expect(useSessionStore.getState().message).toBe("Edit failed")
   const resumed = fakeRef.current.streams[1]
   expect(resumed?.after).toBe(1)
   resumed?.emitEvent(
@@ -4749,43 +4850,45 @@ it("resumes the source event stream after an edit request fails", async () => {
       },
     }),
   )
-  expect(executionEntries(useAppStore.getState().execution)).toContainEqual(
+  expect(executionEntries(useSessionStore.getState().execution)).toContainEqual(
     expect.objectContaining({ text: "Input during edit" }),
   )
 })
 
 describe("new session drafts", () => {
   it("opens a local draft and only focuses it when new is repeated in the same project", () => {
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_existing" },
       projects: [makeProject("project_a", "/p/a")],
       sessionsByProject: { project_a: { sessions: [] } },
     })
-    useAppStore.getState().startNewSession("project_a")
-    useAppStore.getState().setPromptDraft(inputParts("keep this"))
+    useSessionStore.getState().startNewSession("project_a")
+    useSessionStore.getState().setPromptDraft(inputParts("keep this"))
     const { threadId, sessionSelectionIntentRevision, composerFocusRevision } =
-      useAppStore.getState()
-    useAppStore.setState({
+      useSessionStore.getState()
+    useUiOverlayStore.setState({
       settingsSection: "general",
       commandPanel: { kind: "status" },
     })
 
-    useAppStore.getState().startNewSession("project_a")
+    useSessionStore.getState().startNewSession("project_a")
 
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
-    expect(useAppStore.getState().selectedSession).toBeUndefined()
-    expect(useAppStore.getState().settingsSection).toBeUndefined()
-    expect(useAppStore.getState().commandPanel).toBeUndefined()
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("keep this"))
-    expect(useAppStore.getState().threadId).toBe(threadId)
-    expect(useAppStore.getState().sessionSelectionIntentRevision).toBe(
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
+    expect(useSessionStore.getState().selectedSession).toBeUndefined()
+    expect(useUiOverlayStore.getState().settingsSection).toBeUndefined()
+    expect(useUiOverlayStore.getState().commandPanel).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("keep this"),
+    )
+    expect(useSessionStore.getState().threadId).toBe(threadId)
+    expect(useSessionStore.getState().sessionSelectionIntentRevision).toBe(
       sessionSelectionIntentRevision,
     )
-    expect(useAppStore.getState().composerFocusRevision).toBe(
+    expect(useSessionStore.getState().composerFocusRevision).toBe(
       composerFocusRevision + 1,
     )
     expect(
-      useAppStore.getState().sessionsByProject.project_a?.sessions,
+      useSidebarStore.getState().sessionsByProject.project_a?.sessions,
     ).toEqual([])
     expect(fakeRef.current.requestsFor("session/create")).toEqual([])
   })
@@ -4810,17 +4913,17 @@ describe("new session drafts", () => {
         path: "attachments/requests/first_send/1.png",
       },
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       promptDraft: inputParts("first send", [attachment]),
     })
-    const sending = useAppStore
+    const sending = useSessionStore
       .getState()
       .admitInput(inputParts("first send", [attachment]))
     await vi.waitFor(() =>
       expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1),
     )
     const pending = inputRecoveryMemory.listAdmissionsForApiBase(
-      useAppStore.getState().apiBase,
+      useSessionStore.getState().apiBase,
     )
     expect(pending).toEqual([
       expect.objectContaining({
@@ -4831,8 +4934,8 @@ describe("new session drafts", () => {
     creation.reject(new ApiRequestError("Creation failed", "internal_error"))
     await sending
 
-    useAppStore.setState({
-      ...createInitialAppState(),
+    setTestRendererState({
+      ...createInitialSessionState(),
       apiBase: "http://api.test",
     })
     fakeRef.current.respond = (method) => {
@@ -4865,16 +4968,16 @@ describe("new session drafts", () => {
       }
       return notFound()
     }
-    await useAppStore.getState().boot()
-    expect(useAppStore.getState().promptDraft).toEqual(
+    await useSessionStore.getState().boot()
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("first send", [attachment]),
     )
 
-    await useAppStore
+    await useSessionStore
       .getState()
       .admitInput(inputParts("first send", [attachment]))
     const remaining = inputRecoveryMemory.listAdmissionsForApiBase(
-      useAppStore.getState().apiBase,
+      useSessionStore.getState().apiBase,
     )
     expect(remaining).toEqual([
       expect.objectContaining({
@@ -4883,32 +4986,34 @@ describe("new session drafts", () => {
       }),
     ])
 
-    useAppStore.getState().stream?.close()
-    useAppStore.setState({
-      ...createInitialAppState(),
+    useSessionStore.getState().stream?.close()
+    setTestRendererState({
+      ...createInitialSessionState(),
       apiBase: "http://api.test",
     })
-    await useAppStore.getState().boot()
+    await useSessionStore.getState().boot()
     expect(fakeRef.current.requestsFor("session/read")).toContainEqual({
       method: "session/read",
       params: { sessionId: "session_1" },
     })
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("first send", [promoted]),
     )
   })
 
   it("keeps the new-session draft separate from an existing session draft", async () => {
-    useAppStore.getState().startNewSession()
-    const newSessionThreadId = useAppStore.getState().threadId
-    useAppStore.getState().setPromptDraft(inputParts("new task"))
-    await useAppStore.getState().selectSession("session_1")
-    useAppStore.getState().setPromptDraft(inputParts("existing task"))
-    useAppStore.getState().startNewSession()
-    expect(useAppStore.getState().threadId).toBe(newSessionThreadId)
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("new task"))
-    await useAppStore.getState().selectSession("session_1")
-    expect(useAppStore.getState().promptDraft).toEqual(
+    useSessionStore.getState().startNewSession()
+    const newSessionThreadId = useSessionStore.getState().threadId
+    useSessionStore.getState().setPromptDraft(inputParts("new task"))
+    await useSessionStore.getState().selectSession("session_1")
+    useSessionStore.getState().setPromptDraft(inputParts("existing task"))
+    useSessionStore.getState().startNewSession()
+    expect(useSessionStore.getState().threadId).toBe(newSessionThreadId)
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("new task"),
+    )
+    await useSessionStore.getState().selectSession("session_1")
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("existing task"),
     )
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
@@ -4931,28 +5036,32 @@ describe("new session drafts", () => {
         throw new ApiRequestError("Input rejected", "not_found")
       return respond(method, params)
     }
-    useAppStore.getState().startNewSession()
-    useAppStore.getState().setPromptDraft(inputParts("keep this"))
-    const threadId = useAppStore.getState().threadId
-    await useAppStore.getState().admitInput(inputParts("keep this"))
-    expect(useAppStore.getState().message).toBe("Input rejected")
+    useSessionStore.getState().startNewSession()
+    useSessionStore.getState().setPromptDraft(inputParts("keep this"))
+    const threadId = useSessionStore.getState().threadId
+    await useSessionStore.getState().admitInput(inputParts("keep this"))
+    expect(useSessionStore.getState().message).toBe("Input rejected")
 
-    useAppStore.getState().startNewSession()
-    expect(useAppStore.getState().selection.sessionId).toBe("session_1")
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("keep this"))
-    expect(useAppStore.getState().threadId).toBe(threadId)
+    useSessionStore.getState().startNewSession()
+    expect(useSessionStore.getState().selection.sessionId).toBe("session_1")
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("keep this"),
+    )
+    expect(useSessionStore.getState().threadId).toBe(threadId)
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
 
-    await useAppStore.getState().selectSession("session_existing")
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
-    useAppStore.getState().startNewSession()
+    await useSessionStore.getState().selectSession("session_existing")
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
+    useSessionStore.getState().startNewSession()
     await vi.waitFor(() =>
-      expect(useAppStore.getState().selection.sessionId).toBe("session_1"),
+      expect(useSessionStore.getState().selection.sessionId).toBe("session_1"),
     )
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("keep this"))
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("keep this"),
+    )
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .sessionsByProject[""]?.sessions.map((session) => session.id),
     ).toContain("session_1")
@@ -4960,13 +5069,13 @@ describe("new session drafts", () => {
     rejectAdmission = false
     emitSnapshot(fakeRef.current.streams.at(-1))
     fakeRef.current.streams.at(-1)?.emitReady()
-    await useAppStore.getState().admitInput(inputParts("keep this"))
+    await useSessionStore.getState().admitInput(inputParts("keep this"))
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(2)
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
-    useAppStore.getState().startNewSession()
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
-    expect(useAppStore.getState().threadId).not.toBe(threadId)
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
+    useSessionStore.getState().startNewSession()
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
+    expect(useSessionStore.getState().threadId).not.toBe(threadId)
   })
 
   it("creates on first admission and carries the draft model and workspace draft id", async () => {
@@ -4984,16 +5093,16 @@ describe("new session drafts", () => {
         }
       return respond(method, params)
     }
-    useAppStore.getState().startNewSession()
-    const threadId = useAppStore.getState().threadId
+    useSessionStore.getState().startNewSession()
+    const threadId = useSessionStore.getState().threadId
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
-    useAppStore
+    useSessionStore
       .getState()
       .setModelSelection(undefined, { provider: "faux", model: "scripted" })
-    useAppStore.getState().setPromptDraft(inputParts("hello"))
+    useSessionStore.getState().setPromptDraft(inputParts("hello"))
     await Promise.all([
-      useAppStore.getState().admitInput(inputParts("hello")),
-      useAppStore.getState().admitInput(inputParts("hello")),
+      useSessionStore.getState().admitInput(inputParts("hello")),
+      useSessionStore.getState().admitInput(inputParts("hello")),
     ])
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1)
@@ -5004,10 +5113,10 @@ describe("new session drafts", () => {
       content: inputFixture(inputParts("hello")),
       modelSelection: { provider: "faux", model: "scripted" },
     })
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
-    expect(useAppStore.getState().threadId).toBe(threadId)
-    expect(useAppStore.getState().sessionThreadIds.session_1).toBe(threadId)
-    expect(useAppStore.getState().newSessionThreadId).not.toBe(threadId)
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().threadId).toBe(threadId)
+    expect(useSessionStore.getState().sessionThreadIds.session_1).toBe(threadId)
+    expect(useSessionStore.getState().newSessionThreadId).not.toBe(threadId)
   })
 
   it("keeps an unavailable ChatGPT draft account on its first admission instead of the API default", async () => {
@@ -5023,7 +5132,7 @@ describe("new session drafts", () => {
             }),
           }
         : respond(method, params)
-    useAppStore.setState({
+    useProvidersStore.setState({
       defaultProvider: "openai",
       defaultModel: "paid-model",
       userPreference: { provider: "openai", model: "paid-model" },
@@ -5045,12 +5154,14 @@ describe("new session drafts", () => {
         },
       ],
     })
-    useAppStore.getState().startNewSession()
-    useAppStore.getState().setModelSelection(undefined, {
+    useSessionStore.getState().startNewSession()
+    useSessionStore.getState().setModelSelection(undefined, {
       provider: "chatgpt-personal",
       model: "account-model",
     })
-    await useAppStore.getState().admitInput(inputParts("same account please"))
+    await useSessionStore
+      .getState()
+      .admitInput(inputParts("same account please"))
     expect(
       fakeRef.current.requestsFor("session/input")[0]?.params,
     ).toMatchObject({
@@ -5068,18 +5179,18 @@ describe("new session drafts", () => {
       if (method === "project/list") return { projects: [] }
       return respond(method, params)
     }
-    useAppStore.getState().startNewSession()
-    const sending = useAppStore.getState().admitInput(inputParts("hello"))
+    useSessionStore.getState().startNewSession()
+    const sending = useSessionStore.getState().admitInput(inputParts("hello"))
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
-    expect(useAppStore.getState().busy).toBe(false)
-    const updating = useAppStore
+    expect(useSessionStore.getState().busy).toBe(false)
+    const updating = useSidebarStore
       .getState()
       .updateProject("project_a", { name: "Renamed" })
-    expect(useAppStore.getState().busy).toBe(true)
+    expect(useSessionStore.getState().busy).toBe(true)
     update.resolve(undefined)
     await updating
-    expect(useAppStore.getState().busy).toBe(false)
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
+    expect(useSessionStore.getState().busy).toBe(false)
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
     create.resolve({
       session: sessionDetail,
       event: createEventEnvelope({
@@ -5089,8 +5200,8 @@ describe("new session drafts", () => {
       }),
     })
     await sending
-    expect(useAppStore.getState().selection.sessionId).toBe("session_1")
-    expect(useAppStore.getState().busy).toBe(false)
+    expect(useSessionStore.getState().selection.sessionId).toBe("session_1")
+    expect(useSessionStore.getState().busy).toBe(false)
   })
 
   it("queues one captured first prompt with images, excerpts, and model during creation", async () => {
@@ -5112,10 +5223,10 @@ describe("new session drafts", () => {
     )
     fakeRef.current.respond = (method, params) =>
       method === "session/create" ? create.promise : respond(method, params)
-    useAppStore.getState().startNewSession()
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
+    useSessionStore.getState().startNewSession()
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
-    useAppStore
+    useSessionStore
       .getState()
       .setModelSelection(undefined, { provider: "faux", model: "first" })
     const image = {
@@ -5134,28 +5245,28 @@ describe("new session drafts", () => {
       text: "selected context",
       source: { kind: "file" as const, label: "README", path: "/p/README" },
     }
-    useAppStore.getState().setPromptDraft(inputParts("first", [image]))
-    useAppStore.getState().addPromptExcerpt(excerpt)
-    const first = useAppStore
+    useSessionStore.getState().setPromptDraft(inputParts("first", [image]))
+    useSessionStore.getState().addPromptExcerpt(excerpt)
+    const first = useSessionStore
       .getState()
       .admitInput(inputParts("first", [image]))
-    const duplicate = useAppStore
+    const duplicate = useSessionStore
       .getState()
       .admitInput(inputParts("first", [image]))
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
     const { threadId, sessionSelectionIntentRevision, composerFocusRevision } =
-      useAppStore.getState()
-    useAppStore.getState().startNewSession()
-    expect(useAppStore.getState().threadId).toBe(threadId)
-    expect(useAppStore.getState().sessionSelectionIntentRevision).toBe(
+      useSessionStore.getState()
+    useSessionStore.getState().startNewSession()
+    expect(useSessionStore.getState().threadId).toBe(threadId)
+    expect(useSessionStore.getState().sessionSelectionIntentRevision).toBe(
       sessionSelectionIntentRevision,
     )
-    expect(useAppStore.getState().composerFocusRevision).toBe(
+    expect(useSessionStore.getState().composerFocusRevision).toBe(
       composerFocusRevision + 1,
     )
-    useAppStore.getState().setPromptDraft(inputParts("next"))
-    useAppStore.getState().removePromptExcerpt(excerpt.id)
-    useAppStore
+    useSessionStore.getState().setPromptDraft(inputParts("next"))
+    useSessionStore.getState().removePromptExcerpt(excerpt.id)
+    useSessionStore
       .getState()
       .setModelSelection(undefined, { provider: "faux", model: "later" })
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(0)
@@ -5179,8 +5290,8 @@ describe("new session drafts", () => {
       ),
       modelSelection: { provider: "faux", model: "first" },
     })
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("next"))
-    expect(useAppStore.getState().promptExcerpts).toEqual([])
+    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("next"))
+    expect(useSessionStore.getState().promptExcerpts).toEqual([])
   })
 
   it("keeps an existing selection when a pending creation responds late", async () => {
@@ -5191,12 +5302,12 @@ describe("new session drafts", () => {
         : method === "session/delete"
           ? { sessionId: "session_1" }
           : notFound()
-    useAppStore.getState().startNewSession()
-    useAppStore.getState().setPromptDraft(inputParts("new conversation"))
-    const first = useAppStore
+    useSessionStore.getState().startNewSession()
+    useSessionStore.getState().setPromptDraft(inputParts("new conversation"))
+    const first = useSessionStore
       .getState()
       .admitInput(inputParts("new conversation"))
-    await useAppStore.getState().selectSession("session_existing")
+    await useSessionStore.getState().selectSession("session_existing")
     create.resolve({
       session: sessionDetail,
       event: createEventEnvelope({
@@ -5206,9 +5317,11 @@ describe("new session drafts", () => {
       }),
     })
     await first
-    expect(useAppStore.getState().selection.sessionId).toBe("session_existing")
+    expect(useSessionStore.getState().selection.sessionId).toBe(
+      "session_existing",
+    )
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(0)
-    expect(useAppStore.getState().newSessionPrompt).toEqual(
+    expect(useSessionStore.getState().newSessionPrompt).toEqual(
       inputParts("new conversation"),
     )
     expect(fakeRef.current.requestsFor("session/delete")).toEqual([
@@ -5234,15 +5347,17 @@ describe("new session drafts", () => {
       if (method === "session/delete") return { sessionId: "session_1" }
       return notFound()
     }
-    useAppStore.getState().startNewSession()
-    const firstSend = useAppStore.getState().admitInput(inputParts("first"))
-    useAppStore.getState().startNewSession()
+    useSessionStore.getState().startNewSession()
+    const firstSend = useSessionStore.getState().admitInput(inputParts("first"))
+    useSessionStore.getState().startNewSession()
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
-    await useAppStore.getState().selectSession("session_existing")
-    useAppStore.getState().startNewSession()
+    await useSessionStore.getState().selectSession("session_existing")
+    useSessionStore.getState().startNewSession()
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
-    useAppStore.getState().setPromptDraft(inputParts("second"))
-    const secondSend = useAppStore.getState().admitInput(inputParts("second"))
+    useSessionStore.getState().setPromptDraft(inputParts("second"))
+    const secondSend = useSessionStore
+      .getState()
+      .admitInput(inputParts("second"))
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(2)
     first.resolve({
       session: sessionDetail,
@@ -5256,7 +5371,7 @@ describe("new session drafts", () => {
     expect(fakeRef.current.requestsFor("session/delete")).toEqual([
       { method: "session/delete", params: { sessionId: "session_1" } },
     ])
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
     second.resolve({
       session: { ...sessionDetail, id: "session_2" },
       event: createEventEnvelope({
@@ -5266,7 +5381,7 @@ describe("new session drafts", () => {
       }),
     })
     await secondSend
-    expect(useAppStore.getState().selection.sessionId).toBe("session_2")
+    expect(useSessionStore.getState().selection.sessionId).toBe("session_2")
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1)
     expect(
       fakeRef.current.requestsFor("session/input")[0]?.params,
@@ -5292,18 +5407,20 @@ describe("new session drafts", () => {
         }
       return notFound()
     }
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [
         makeProject("project_a", "/p/a"),
         makeProject("project_b", "/p/b"),
       ],
     })
-    useAppStore.getState().startNewSession("project_a")
-    const firstSend = useAppStore.getState().admitInput(inputParts("work in A"))
-    useAppStore.getState().startNewSession("project_b")
-    useAppStore.getState().setPromptDraft(inputParts("work in B"))
+    useSessionStore.getState().startNewSession("project_a")
+    const firstSend = useSessionStore
+      .getState()
+      .admitInput(inputParts("work in A"))
+    useSessionStore.getState().startNewSession("project_b")
+    useSessionStore.getState().setPromptDraft(inputParts("work in B"))
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
-    const secondSend = useAppStore
+    const secondSend = useSessionStore
       .getState()
       .admitInput(inputParts("work in B"))
     expect(fakeRef.current.requestsFor("session/create")).toEqual([
@@ -5325,7 +5442,7 @@ describe("new session drafts", () => {
       }),
     })
     await secondSend
-    expect(useAppStore.getState().selection.sessionId).toBe("session_b")
+    expect(useSessionStore.getState().selection.sessionId).toBe("session_b")
     first.resolve({
       session: { ...sessionDetail, id: "session_a", projectId: "project_a" },
       event: createEventEnvelope({
@@ -5338,8 +5455,10 @@ describe("new session drafts", () => {
     expect(fakeRef.current.requestsFor("session/delete")).toEqual([
       { method: "session/delete", params: { sessionId: "session_a" } },
     ])
-    expect(useAppStore.getState().selection.sessionId).toBe("session_b")
-    expect(useAppStore.getState().selectedSession?.projectId).toBe("project_b")
+    expect(useSessionStore.getState().selection.sessionId).toBe("session_b")
+    expect(useSessionStore.getState().selectedSession?.projectId).toBe(
+      "project_b",
+    )
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1)
   })
 
@@ -5351,9 +5470,11 @@ describe("new session drafts", () => {
         throw new ApiRequestError("Deletion failed", "not_found")
       return notFound()
     }
-    useAppStore.getState().startNewSession()
-    const sending = useAppStore.getState().admitInput(inputParts("abandoned"))
-    await useAppStore.getState().selectSession("session_existing")
+    useSessionStore.getState().startNewSession()
+    const sending = useSessionStore
+      .getState()
+      .admitInput(inputParts("abandoned"))
+    await useSessionStore.getState().selectSession("session_existing")
     create.resolve({
       session: sessionDetail,
       event: createEventEnvelope({
@@ -5363,10 +5484,12 @@ describe("new session drafts", () => {
       }),
     })
     await sending
-    expect(useAppStore.getState().message).toBe(
+    expect(useSessionStore.getState().message).toBe(
       "Could not remove abandoned conversation session_1: Deletion failed",
     )
-    expect(useAppStore.getState().selection.sessionId).toBe("session_existing")
+    expect(useSessionStore.getState().selection.sessionId).toBe(
+      "session_existing",
+    )
   })
 
   it("changes an unsent draft's project locally and creates in the current project on first send", async () => {
@@ -5388,13 +5511,13 @@ describe("new session drafts", () => {
       if (method === "session/create") return create.promise
       return respond(method, params)
     }
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [
         makeProject("project_a", "/p/a"),
         makeProject("project_b", "/p/b"),
       ],
     })
-    useAppStore.getState().startNewSession("project_a")
+    useSessionStore.getState().startNewSession("project_a")
     const attachment = {
       name: "screen.png",
       mediaType: "image/png" as const,
@@ -5402,30 +5525,32 @@ describe("new session drafts", () => {
       sizeBytes: 9,
       file: { rolloutId: "draft_1", path: "attachments/staging/1.png" },
     }
-    useAppStore.getState().setPromptDraft(inputParts("work in B", [attachment]))
-    useAppStore
+    useSessionStore
+      .getState()
+      .setPromptDraft(inputParts("work in B", [attachment]))
+    useSessionStore
       .getState()
       .setModelSelection(undefined, { provider: "faux", model: "scripted" })
-    const threadId = useAppStore.getState().threadId
-    const revision = useAppStore.getState().sessionSelectionIntentRevision
-    useAppStore.getState().setNewSessionProject("project_b")
+    const threadId = useSessionStore.getState().threadId
+    const revision = useSessionStore.getState().sessionSelectionIntentRevision
+    useSessionStore.getState().setNewSessionProject("project_b")
     expect(
-      useAppStore.getState().sessionSelectionIntentRevision,
+      useSessionStore.getState().sessionSelectionIntentRevision,
     ).toBeGreaterThan(revision)
-    expect(useAppStore.getState().selection.sessionId).toBeUndefined()
-    expect(useAppStore.getState().currentProject).toBe("project_b")
-    expect(useAppStore.getState().threadId).toBe(threadId)
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
+    expect(useSidebarStore.getState().currentProject).toBe("project_b")
+    expect(useSessionStore.getState().threadId).toBe(threadId)
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("work in B", [attachment]),
     )
-    expect(useAppStore.getState().draftModelSelection).toEqual({
+    expect(useSessionStore.getState().draftModelSelection).toEqual({
       provider: "faux",
       model: "scripted",
     })
     expect(fakeRef.current.requestsFor("session/create")).toEqual([])
     expect(fakeRef.current.requestsFor("session/delete")).toEqual([])
 
-    const sending = useAppStore
+    const sending = useSessionStore
       .getState()
       .admitInput(inputParts("work in B", [attachment]))
     expect(fakeRef.current.requestsFor("session/create")).toEqual([
@@ -5443,17 +5568,19 @@ describe("new session drafts", () => {
       }),
     })
     await sending
-    expect(useAppStore.getState().selection.sessionId).toBe("session_1")
-    expect(useAppStore.getState().currentProject).toBe("project_b")
-    expect(useAppStore.getState().selectedSession?.projectId).toBe("project_b")
-    expect(useAppStore.getState().threadId).toBe(threadId)
+    expect(useSessionStore.getState().selection.sessionId).toBe("session_1")
+    expect(useSidebarStore.getState().currentProject).toBe("project_b")
+    expect(useSessionStore.getState().selectedSession?.projectId).toBe(
+      "project_b",
+    )
+    expect(useSessionStore.getState().threadId).toBe(threadId)
     expect(
       fakeRef.current.requestsFor("session/input")[0]?.params,
     ).toMatchObject({
       content: inputFixture(inputParts("work in B", [attachment])),
       modelSelection: { provider: "faux", model: "scripted" },
     })
-    expect(useAppStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
   })
 
   it("retains the queued draft on creation failure and permits retry", async () => {
@@ -5461,14 +5588,18 @@ describe("new session drafts", () => {
     const respond = admissionResponder()
     fakeRef.current.respond = (method, params) =>
       method === "session/create" ? create.promise : respond(method, params)
-    useAppStore.getState().startNewSession()
-    useAppStore.getState().setPromptDraft(inputParts("try again"))
-    const first = useAppStore.getState().admitInput(inputParts("try again"))
-    const duplicate = useAppStore.getState().admitInput(inputParts("try again"))
+    useSessionStore.getState().startNewSession()
+    useSessionStore.getState().setPromptDraft(inputParts("try again"))
+    const first = useSessionStore.getState().admitInput(inputParts("try again"))
+    const duplicate = useSessionStore
+      .getState()
+      .admitInput(inputParts("try again"))
     create.reject(new ApiRequestError("Creation failed", "not_found"))
     await Promise.all([first, duplicate])
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("try again"))
-    expect(useAppStore.getState().message).toBe("Creation failed")
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("try again"),
+    )
+    expect(useSessionStore.getState().message).toBe("Creation failed")
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
     fakeRef.current.respond = (method, params) =>
       method === "session/create"
@@ -5481,7 +5612,7 @@ describe("new session drafts", () => {
             }),
           }
         : respond(method, params)
-    await useAppStore.getState().admitInput(inputParts("try again"))
+    await useSessionStore.getState().admitInput(inputParts("try again"))
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(2)
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1)
   })
@@ -5514,26 +5645,26 @@ describe("new session drafts", () => {
           : { sessions: [created] }
       return respond(method, params)
     }
-    useAppStore.setState({ projects: [makeProject("project_a", "/p/a")] })
-    useAppStore.getState().startNewSession("project_a")
+    useSidebarStore.setState({ projects: [makeProject("project_a", "/p/a")] })
+    useSessionStore.getState().startNewSession("project_a")
     const loading = Promise.all([
-      useAppStore.getState().loadSessions(undefined),
-      useAppStore.getState().loadSessions("project_a"),
+      useSidebarStore.getState().loadSessions(undefined),
+      useSidebarStore.getState().loadSessions("project_a"),
     ])
 
     try {
-      await useAppStore.getState().admitInput(inputParts("hello"))
+      await useSessionStore.getState().admitInput(inputParts("hello"))
       expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1)
       expect(fakeRef.current.requestsFor("session/list")).toHaveLength(2)
-      expect(useAppStore.getState().selection.sessionId).toBe("session_1")
-      expect(useAppStore.getState().unsentSessionByProject).toEqual({})
+      expect(useSessionStore.getState().selection.sessionId).toBe("session_1")
+      expect(useSessionStore.getState().unsentSessionByProject).toEqual({})
       for (const key of ["", "project_a"]) {
         expect(
-          useAppStore
+          useSidebarStore
             .getState()
             .sessionsByProject[key]?.sessions.map(({ id }) => id),
         ).toEqual(["session_1"])
-        expect(useAppStore.getState().sessionsByProject[key]?.loading).toBe(
+        expect(useSidebarStore.getState().sessionsByProject[key]?.loading).toBe(
           false,
         )
       }
@@ -5543,11 +5674,11 @@ describe("new session drafts", () => {
 
       for (const key of ["", "project_a"]) {
         expect(
-          useAppStore
+          useSidebarStore
             .getState()
             .sessionsByProject[key]?.sessions.map(({ id }) => id),
         ).toEqual(["session_1"])
-        expect(useAppStore.getState().sessionsByProject[key]?.loading).toBe(
+        expect(useSidebarStore.getState().sessionsByProject[key]?.loading).toBe(
           false,
         )
       }
@@ -5575,26 +5706,28 @@ describe("new session drafts", () => {
       if (method === "session/list") return { sessions: listedSessions }
       return respond(method, params)
     }
-    useAppStore.getState().startNewSession()
-    await useAppStore.getState().admitInput(inputParts("first send"))
-    expect(useAppStore.getState().unsentSessionByProject).toEqual({})
-    await useAppStore.getState().loadSessions(undefined)
+    useSessionStore.getState().startNewSession()
+    await useSessionStore.getState().admitInput(inputParts("first send"))
+    expect(useSessionStore.getState().unsentSessionByProject).toEqual({})
+    await useSidebarStore.getState().loadSessions(undefined)
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .sessionsByProject[""]?.sessions.map(({ id }) => id),
     ).toEqual([sessionDetail.id])
 
     listedSessions = [sessionDetail]
-    await useAppStore.getState().loadSessions(undefined)
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toHaveLength(
-      1,
-    )
+    await useSidebarStore.getState().loadSessions(undefined)
+    expect(
+      useSidebarStore.getState().sessionsByProject[""]?.sessions,
+    ).toHaveLength(1)
 
     // Once publication is observed, ordinary list updates own membership.
     listedSessions = []
-    await useAppStore.getState().loadSessions(undefined)
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toEqual([])
+    await useSidebarStore.getState().loadSessions(undefined)
+    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual(
+      [],
+    )
   })
 
   it("keeps draft edits made during first-send creation when boot recovery finishes late", async () => {
@@ -5618,19 +5751,19 @@ describe("new session drafts", () => {
       if (method === "session/create") return create.promise
       return respond(method, params)
     }
-    const booting = useAppStore.getState().boot()
+    const booting = useSessionStore.getState().boot()
     await vi.waitFor(() =>
       expect(fakeRef.current.requestsFor("session/list")).toHaveLength(1),
     )
-    useAppStore.getState().startNewSession()
-    useAppStore.getState().setPromptDraft(inputParts("first"))
-    const sending = useAppStore.getState().admitInput(inputParts("first"))
-    useAppStore.getState().setPromptDraft(inputParts("next"))
+    useSessionStore.getState().startNewSession()
+    useSessionStore.getState().setPromptDraft(inputParts("first"))
+    const sending = useSessionStore.getState().admitInput(inputParts("first"))
+    useSessionStore.getState().setPromptDraft(inputParts("next"))
 
     try {
       list.resolve({ sessions: [] })
       await booting
-      expect(useAppStore.getState().promptDraft).toEqual(inputParts("next"))
+      expect(useSessionStore.getState().promptDraft).toEqual(inputParts("next"))
       expect(fakeRef.current.requestsFor("session/input")).toHaveLength(0)
     } finally {
       create.resolve({
@@ -5643,7 +5776,7 @@ describe("new session drafts", () => {
       })
       await sending
     }
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("next"))
+    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("next"))
     expect(
       fakeRef.current.requestsFor("session/input")[0]?.params,
     ).toMatchObject({ content: inputFixture(inputParts("first")) })
@@ -5657,13 +5790,15 @@ describe("new session drafts", () => {
     }
     fakeRef.current.respond = (method) =>
       method === "session/list" ? { sessions: [found] } : notFound()
-    useAppStore.setState({ collapsedProjects: { project_a: true } })
-    await useAppStore.getState().selectSession(found.id, found)
-    expect(useAppStore.getState().currentProject).toBe("project_a")
-    expect(useAppStore.getState().collapsedProjects.project_a).toBeUndefined()
-    await useAppStore.getState().loadSessions("project_a", { append: true })
+    useSidebarStore.setState({ collapsedProjects: { project_a: true } })
+    await useSessionStore.getState().selectSession(found.id, found)
+    expect(useSidebarStore.getState().currentProject).toBe("project_a")
     expect(
-      useAppStore
+      useSidebarStore.getState().collapsedProjects.project_a,
+    ).toBeUndefined()
+    await useSidebarStore.getState().loadSessions("project_a", { append: true })
+    expect(
+      useSidebarStore
         .getState()
         .sessionsByProject.project_a?.sessions.map((entry) => entry.id),
     ).toEqual(["session_found"])
@@ -5696,16 +5831,16 @@ it.each([
     }
     return respond(method, params)
   }
-  useAppStore.getState().startNewSession()
-  useAppStore.getState().setPromptDraft(inputParts("hello"))
-  const sending = useAppStore.getState().admitInput(inputParts("hello"))
+  useSessionStore.getState().startNewSession()
+  useSessionStore.getState().setPromptDraft(inputParts("hello"))
+  const sending = useSessionStore.getState().admitInput(inputParts("hello"))
   await vi.waitFor(() =>
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1),
   )
-  useAppStore.getState().setPromptDraft(inputParts(newerDraft))
+  useSessionStore.getState().setPromptDraft(inputParts(newerDraft))
   release()
   await sending
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts(newerDraft))
+  expect(useSessionStore.getState().promptDraft).toEqual(inputParts(newerDraft))
   expect(fakeRef.current.requestsFor("session/input")[0]?.params).toMatchObject(
     { content: inputFixture(inputParts("hello")) },
   )
@@ -5719,23 +5854,25 @@ it("reveals a grouped search result in its section without inserting it into the
     sectionId: "section_work",
   }
   fakeRef.current.respond = () => notFound()
-  useAppStore.setState({
+  useSidebarStore.setState({
     collapsedSections: { section_work: true },
     sessionsByProject: { project_a: { sessions: [] } },
   })
-  await useAppStore.getState().selectSession(found.id, found)
-  expect(useAppStore.getState().collapsedSections.section_work).toBeUndefined()
-  expect(useAppStore.getState().sessionsByProject.project_a?.sessions).toEqual(
-    [],
-  )
+  await useSessionStore.getState().selectSession(found.id, found)
   expect(
-    useAppStore
+    useSidebarStore.getState().collapsedSections.section_work,
+  ).toBeUndefined()
+  expect(
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions,
+  ).toEqual([])
+  expect(
+    useSidebarStore
       .getState()
       .sessionsByProject["sidebar:section:section_work"]?.sessions.map(
         (s) => s.id,
       ),
   ).toEqual(["session_found"])
-  expect(useAppStore.getState().currentProject).toBe("project_a")
+  expect(useSidebarStore.getState().currentProject).toBe("project_a")
 })
 
 it("keeps an explicit fork independent from its source when merging session pages", async () => {
@@ -5746,22 +5883,24 @@ it("keeps an explicit fork independent from its source when merging session page
   }
   fakeRef.current.respond = (method) =>
     method === "session/list" ? { sessions: [fork] } : notFound()
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: { "": { sessions: [sessionDetail] } },
   })
-  await useAppStore.getState().loadSessions(undefined, { append: true })
+  await useSidebarStore.getState().loadSessions(undefined, { append: true })
   expect(
-    useAppStore
+    useSidebarStore
       .getState()
       .sessionsByProject[""]?.sessions.map((session) => session.id),
   ).toEqual(["session_1", "session_fork"])
-  await useAppStore.getState().selectSession(sessionDetail.id)
-  useAppStore.getState().setPromptDraft(inputParts("source draft"))
-  await useAppStore.getState().selectSession(fork.id)
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
-  expect(useAppStore.getState().threadId).toBe(fork.id)
-  await useAppStore.getState().selectSession(sessionDetail.id)
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts("source draft"))
+  await useSessionStore.getState().selectSession(sessionDetail.id)
+  useSessionStore.getState().setPromptDraft(inputParts("source draft"))
+  await useSessionStore.getState().selectSession(fork.id)
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().threadId).toBe(fork.id)
+  await useSessionStore.getState().selectSession(sessionDetail.id)
+  expect(useSessionStore.getState().promptDraft).toEqual(
+    inputParts("source draft"),
+  )
 })
 
 it("moves a session into pinned before persistence completes", async () => {
@@ -5777,7 +5916,7 @@ it("moves a session into pinned before persistence completes", async () => {
     if (method === "sidebar/update") return gate.promise
     return notFound()
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
     sessionsByProject: {
       project_a: { sessions: [session] },
@@ -5785,7 +5924,7 @@ it("moves a session into pinned before persistence completes", async () => {
     },
   })
 
-  const pinning = useAppStore.getState().changeSidebar({
+  const pinning = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: session.id,
     sectionId: "pinned",
@@ -5793,11 +5932,11 @@ it("moves a session into pinned before persistence completes", async () => {
   await Promise.resolve()
 
   expect(fakeRef.current.requestsFor("sidebar/update")).toHaveLength(1)
-  expect(useAppStore.getState().sessionsByProject.project_a?.sessions).toEqual(
-    [],
-  )
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions,
+  ).toEqual([])
+  expect(
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([expect.objectContaining({ id: session.id, sectionId: "pinned" })])
 
@@ -5805,10 +5944,10 @@ it("moves a session into pinned before persistence completes", async () => {
   expect(await pinning).toBe(true)
   expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
   expect(
-    useAppStore.getState().sidebar.entries.session_1?.sectionPosition,
+    useSidebarStore.getState().sidebar.entries.session_1?.sectionPosition,
   ).toBe(7_000_000)
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions[0]?.sectionPosition,
   ).toBe(7_000_000)
 })
@@ -5827,9 +5966,9 @@ it("projects rich sidebar notifications without refetching session lists", async
     if (method === "session/list") return { sessions: [] }
     return notFound()
   }
-  await useAppStore.getState().boot()
+  await useSessionStore.getState().boot()
   const session = { ...sessionDetail, projectId: "project_a" }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
     sessionsByProject: {
       project_a: { sessions: [session] },
@@ -5848,11 +5987,11 @@ it("projects rich sidebar notifications without refetching session lists", async
     },
   })
 
-  expect(useAppStore.getState().sessionsByProject.project_a?.sessions).toEqual(
-    [],
-  )
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions,
+  ).toEqual([])
+  expect(
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions[0]?.id,
   ).toBe(session.id)
   expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
@@ -5874,9 +6013,9 @@ it("keeps a pin confirmed by notification when its response is lost", async () =
     if (method === "sidebar/update") return gate.promise
     return notFound()
   }
-  await useAppStore.getState().boot()
+  await useSessionStore.getState().boot()
   const session = { ...sessionDetail, projectId: "project_a" }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
     sessionsByProject: {
       project_a: { sessions: [session] },
@@ -5885,7 +6024,7 @@ it("keeps a pin confirmed by notification when its response is lost", async () =
   })
   fakeRef.current.requests.length = 0
 
-  const pinning = useAppStore.getState().changeSidebar({
+  const pinning = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: session.id,
     sectionId: "pinned",
@@ -5901,10 +6040,10 @@ it("keeps a pin confirmed by notification when its response is lost", async () =
   gate.reject(new ApiRequestError("Connection lost.", "internal_error"))
 
   expect(await pinning).toBe(true)
-  expect(useAppStore.getState().message).toBeUndefined()
-  expect(useAppStore.getState().sidebar).toEqual(sidebar)
+  expect(useSessionStore.getState().message).toBeUndefined()
+  expect(useSidebarStore.getState().sidebar).toEqual(sidebar)
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions[0]?.id,
   ).toBe(session.id)
   expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
@@ -5926,9 +6065,9 @@ it("keeps a newer external section when local pin persistence fails", async () =
     if (method === "sidebar/update") return gate.promise
     return notFound()
   }
-  await useAppStore.getState().boot()
+  await useSessionStore.getState().boot()
   const session = { ...sessionDetail, projectId: "project_a" }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: { sections: [{ id: "work", name: "Work" }], entries: {} },
     sessionsByProject: {
       project_a: { sessions: [session] },
@@ -5937,7 +6076,7 @@ it("keeps a newer external section when local pin persistence fails", async () =
     },
   })
 
-  const pinning = useAppStore.getState().changeSidebar({
+  const pinning = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: session.id,
     sectionId: "pinned",
@@ -5956,13 +6095,13 @@ it("keeps a newer external section when local pin persistence fails", async () =
   gate.reject(new ApiRequestError("Could not save.", "internal_error"))
 
   expect(await pinning).toBe(false)
-  expect(useAppStore.getState().sidebar).toEqual(movedElsewhere)
+  expect(useSidebarStore.getState().sidebar).toEqual(movedElsewhere)
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:work"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:work"]
       ?.sessions[0]?.id,
   ).toBe(session.id)
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([])
 })
@@ -5981,18 +6120,18 @@ it("does not let an older session-list response overwrite a pin", async () => {
     if (method === "sidebar/update") return sidebar
     return notFound()
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
     sessionsByProject: {
       project_a: { sessions: [session] },
       "sidebar:section:pinned": { sessions: [] },
     },
   })
-  const staleRead = useAppStore
+  const staleRead = useSidebarStore
     .getState()
     .loadSessions(undefined, { sectionId: "pinned" })
 
-  const pinning = useAppStore.getState().changeSidebar({
+  const pinning = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: session.id,
     sectionId: "pinned",
@@ -6002,11 +6141,12 @@ it("does not let an older session-list response overwrite a pin", async () => {
   expect(await staleRead).toBe(false)
 
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions[0]?.id,
   ).toBe(session.id)
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]?.loading,
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
+      ?.loading,
   ).toBeUndefined()
 })
 
@@ -6029,7 +6169,7 @@ it("keeps a newly pinned session beyond an already loaded page cursor", async ()
     if (method === "sidebar/update") return sidebar
     return notFound()
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: {
       sections: [],
       entries: {
@@ -6046,7 +6186,7 @@ it("keeps a newly pinned session beyond an already loaded page cursor", async ()
   })
 
   expect(
-    await useAppStore.getState().changeSidebar({
+    await useSidebarStore.getState().changeSidebar({
       type: "session",
       sessionId: session.id,
       sectionId: "pinned",
@@ -6054,12 +6194,12 @@ it("keeps a newly pinned session beyond an already loaded page cursor", async ()
   ).toBe(true)
 
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([expect.objectContaining({ id: existing.id })])
-  expect(useAppStore.getState().sessionsByProject.project_a?.sessions).toEqual(
-    [],
-  )
+  expect(
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions,
+  ).toEqual([])
 })
 
 it("drops the page anchor after it moves beyond its old cursor", async () => {
@@ -6085,7 +6225,7 @@ it("drops the page anchor after it moves beyond its old cursor", async () => {
     if (method === "sidebar/update") return sidebar
     return notFound()
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: {
       sections: [],
       entries: {
@@ -6102,7 +6242,7 @@ it("drops the page anchor after it moves beyond its old cursor", async () => {
   })
 
   expect(
-    await useAppStore.getState().changeSidebar({
+    await useSidebarStore.getState().changeSidebar({
       type: "move-session",
       sessionId: moved.id,
       sectionId: "pinned",
@@ -6110,7 +6250,7 @@ it("drops the page anchor after it moves beyond its old cursor", async () => {
   ).toBe(true)
 
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([expect.objectContaining({ id: preceding.id })])
 })
@@ -6127,7 +6267,7 @@ it("moves a session out of pinned before persistence completes", async () => {
     if (method === "sidebar/update") return gate.promise
     return notFound()
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: {
       sections: [],
       entries: {
@@ -6140,7 +6280,7 @@ it("moves a session out of pinned before persistence completes", async () => {
     },
   })
 
-  const unpinning = useAppStore.getState().changeSidebar({
+  const unpinning = useSidebarStore.getState().changeSidebar({
     type: "move-session",
     sessionId: session.id,
     sectionId: null,
@@ -6149,11 +6289,11 @@ it("moves a session out of pinned before persistence completes", async () => {
 
   expect(fakeRef.current.requestsFor("sidebar/update")).toHaveLength(1)
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([])
   const unpinned =
-    useAppStore.getState().sessionsByProject.project_a?.sessions[0]
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions[0]
   expect(unpinned?.id).toBe(session.id)
   expect(unpinned?.sectionId).toBeUndefined()
   expect(unpinned?.sectionPosition).toBeUndefined()
@@ -6170,7 +6310,7 @@ it("restores an unpinned session when pin persistence fails", async () => {
     if (method === "sidebar/update") return gate.promise
     return notFound()
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
     sessionsByProject: {
       project_a: { sessions: [session] },
@@ -6178,17 +6318,17 @@ it("restores an unpinned session when pin persistence fails", async () => {
     },
   })
 
-  const pinning = useAppStore.getState().changeSidebar({
+  const pinning = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: session.id,
     sectionId: "pinned",
   })
   await Promise.resolve()
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions[0]?.id,
   ).toBe(session.id)
-  useAppStore.setState((state) => ({
+  useSidebarStore.setState((state) => ({
     sidebar: {
       ...state.sidebar,
       entries: {
@@ -6204,30 +6344,31 @@ it("restores an unpinned session when pin persistence fails", async () => {
 
   expect(await pinning).toBe(false)
   expect(
-    useAppStore.getState().sessionsByProject.project_a?.sessions[0],
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions[0],
   ).toMatchObject({
     id: session.id,
     title: "Renamed elsewhere",
   })
   expect(
-    useAppStore.getState().sessionsByProject.project_a?.sessions[0]?.sectionId,
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions[0]
+      ?.sectionId,
   ).toBeUndefined()
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([])
-  expect(useAppStore.getState().sidebar.entries.session_1).toEqual({
+  expect(useSidebarStore.getState().sidebar.entries.session_1).toEqual({
     title: "Renamed elsewhere",
   })
   expect(
-    useAppStore.getState().sessionsByProject.project_a?.sessions[0]?.title,
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions[0]?.title,
   ).toBe("Renamed elsewhere")
-  expect(useAppStore.getState().message).toBe("Could not save.")
+  expect(useSessionStore.getState().message).toBe("Could not save.")
 })
 
 it("clears removed section membership from every loaded list without refetching", async () => {
   const archived = { ...sessionDetail, archived: true, sectionId: "pinned" }
-  useAppStore.setState({
+  setTestRendererState({
     selectedSession: archived,
     selection: { sessionId: archived.id },
     sessionsByProject: {
@@ -6246,23 +6387,23 @@ it("clears removed section membership from every loaded list without refetching"
     return notFound()
   }
   expect(
-    await useAppStore.getState().changeSidebar({
+    await useSidebarStore.getState().changeSidebar({
       type: "session",
       sessionId: archived.id,
       archived: false,
       sectionId: null,
     }),
   ).toBe(true)
-  expect(useAppStore.getState().selectedSession?.archived).toBe(false)
-  expect(useAppStore.getState().selectedSession?.sectionId).toBeUndefined()
+  expect(useSessionStore.getState().selectedSession?.archived).toBe(false)
+  expect(useSessionStore.getState().selectedSession?.sectionId).toBeUndefined()
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([])
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:archived"]?.sessions,
+    useSidebarStore.getState().sessionsByProject["sidebar:archived"]?.sessions,
   ).toEqual([])
-  expect(useAppStore.getState().sessionsByProject[""]).toBeUndefined()
+  expect(useSidebarStore.getState().sessionsByProject[""]).toBeUndefined()
   expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
 })
 
@@ -6277,12 +6418,12 @@ it("serializes rapid sidebar changes so every request reaches the server in clic
     if (method === "session/list") return { sessions: [] }
     return notFound()
   }
-  const pinFirst = useAppStore.getState().changeSidebar({
+  const pinFirst = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: "session_a",
     sectionId: "pinned",
   })
-  const pinSecond = useAppStore.getState().changeSidebar({
+  const pinSecond = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: "session_b",
     sectionId: "pinned",
@@ -6330,7 +6471,7 @@ it("resolves queued relative section moves against the latest sidebar", async ()
     ...initial,
     sections: [sectionB, sectionC, sectionA],
   }
-  useAppStore.setState({ sidebar: initial })
+  useSidebarStore.setState({ sidebar: initial })
   let updateCalls = 0
   fakeRef.current.respond = (method) => {
     if (method === "sidebar/update") {
@@ -6343,8 +6484,8 @@ it("resolves queued relative section moves against the latest sidebar", async ()
     return notFound()
   }
 
-  const moveA = useAppStore.getState().moveSidebarSection("a", "down")
-  const moveC = useAppStore.getState().moveSidebarSection("c", "up")
+  const moveA = useSidebarStore.getState().moveSidebarSection("a", "down")
+  const moveC = useSidebarStore.getState().moveSidebarSection("c", "up")
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(fakeRef.current.requestsFor("sidebar/update")[0]?.params).toEqual({
     type: "reorder-sections",
@@ -6372,12 +6513,12 @@ it("keeps the sidebar queue moving after a failed change", async () => {
     if (method === "session/list") return { sessions: [] }
     return notFound()
   }
-  const failed = useAppStore.getState().changeSidebar({
+  const failed = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: "session_a",
     sectionId: "pinned",
   })
-  const queued = useAppStore.getState().changeSidebar({
+  const queued = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: "session_b",
     sectionId: "pinned",
@@ -6389,23 +6530,23 @@ it("keeps the sidebar queue moving after a failed change", async () => {
       .requestsFor("sidebar/update")
       .map((request) => (request.params as { sessionId: string }).sessionId),
   ).toEqual(["session_a", "session_b"])
-  expect(useAppStore.getState().inFlightActions.has("sidebar-update")).toBe(
+  expect(useSessionStore.getState().inFlightActions.has("sidebar-update")).toBe(
     false,
   )
-  expect(useAppStore.getState().message).toBe("boom")
+  expect(useSessionStore.getState().message).toBe("boom")
 })
 
 it("rebuilds only the lists containing the selected session on durable stream events", async () => {
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: {
       "": { sessions: [{ ...sessionDetail }] },
       project_b: { sessions: [{ ...sessionDetail, id: "session_2" }] },
     },
   })
-  await useAppStore.getState().selectSession("session_1")
+  await useSessionStore.getState().selectSession("session_1")
   const stream = fakeRef.current.streams[0]
   emitSnapshot(stream, sessionDetail)
-  const before = useAppStore.getState().sessionsByProject
+  const before = useSidebarStore.getState().sessionsByProject
   stream?.emitEvent(
     createEventEnvelope({
       sessionId: "session_1",
@@ -6416,7 +6557,7 @@ it("rebuilds only the lists containing the selected session on durable stream ev
       },
     }),
   )
-  const after = useAppStore.getState().sessionsByProject
+  const after = useSidebarStore.getState().sessionsByProject
   expect(after[""]).not.toBe(before[""])
   expect(after[""]?.sessions[0]?.seq).toBe(2)
   expect(after.project_b).toBe(before.project_b)
@@ -6432,21 +6573,21 @@ it("rebuilds only the lists containing the selected session on durable stream ev
       },
     }),
   )
-  expect(useAppStore.getState().sessionsByProject).toBe(after)
+  expect(useSidebarStore.getState().sessionsByProject).toBe(after)
 })
 
 it("keeps session lists stable when an activity broadcast changes no active flags", async () => {
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: {
       "": { sessions: [{ ...sessionDetail, active: true }] },
     },
   })
-  await useAppStore.getState().boot()
-  const before = useAppStore.getState().sessionsByProject
+  await useSessionStore.getState().boot()
+  const before = useSidebarStore.getState().sessionsByProject
   fakeRef.current.emitSessionActivity(["session_1"])
-  expect(useAppStore.getState().sessionsByProject).toBe(before)
+  expect(useSidebarStore.getState().sessionsByProject).toBe(before)
   fakeRef.current.emitSessionActivity([])
-  const after = useAppStore.getState().sessionsByProject
+  const after = useSidebarStore.getState().sessionsByProject
   expect(after[""]?.sessions[0]?.active).toBe(false)
 })
 
@@ -6456,12 +6597,12 @@ it("loads a running sidebar session in the background and reuses it after detail
     id: "session_background",
     rolloutId: "rollout_background",
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: { "": { sessions: [sessionDetail, background] } },
   })
-  await useAppStore.getState().boot()
-  await useAppStore.getState().selectSession(sessionDetail.id)
-  expect(useAppStore.getState().selection.sessionId).toBe(sessionDetail.id)
+  await useSessionStore.getState().boot()
+  await useSessionStore.getState().selectSession(sessionDetail.id)
+  expect(useSessionStore.getState().selection.sessionId).toBe(sessionDetail.id)
   fakeRef.current.emitSessionActivity([background.id])
   const stream = fakeRef.current.streams.find(
     (candidate) => candidate.sessionId === background.id,
@@ -6502,12 +6643,12 @@ it("loads a running sidebar session in the background and reuses it after detail
     }),
   )
   const streamCount = fakeRef.current.streams.length
-  expect(useAppStore.getState().selection.sessionId).toBe(sessionDetail.id)
-  await useAppStore.getState().selectSession(background.id)
+  expect(useSessionStore.getState().selection.sessionId).toBe(sessionDetail.id)
+  await useSessionStore.getState().selectSession(background.id)
   expect(fakeRef.current.streams).toHaveLength(streamCount)
-  expect(useAppStore.getState().stream).toBe(stream)
-  expect(useAppStore.getState().execution.activeTurnId).toBeUndefined()
-  expect(executionEntries(useAppStore.getState().execution)).toContainEqual(
+  expect(useSessionStore.getState().stream).toBe(stream)
+  expect(useSessionStore.getState().execution.activeTurnId).toBeUndefined()
+  expect(executionEntries(useSessionStore.getState().execution)).toContainEqual(
     expect.objectContaining({ kind: "assistant", text: "Preloaded result" }),
   )
 })
@@ -6515,13 +6656,13 @@ it("loads a running sidebar session in the background and reuses it after detail
 it("keeps the sidebar order when an already listed search result is selected", async () => {
   const first = { ...sessionDetail, id: "session_first" }
   const second = { ...sessionDetail, id: "session_second" }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: { "": { sessions: [first, second] } },
   })
   fakeRef.current.respond = () => notFound()
-  await useAppStore.getState().selectSession(second.id, second)
+  await useSessionStore.getState().selectSession(second.id, second)
   expect(
-    useAppStore.getState().sessionsByProject[""]?.sessions.map((s) => s.id),
+    useSidebarStore.getState().sessionsByProject[""]?.sessions.map((s) => s.id),
   ).toEqual(["session_first", "session_second"])
 })
 
@@ -6559,18 +6700,18 @@ it.each(
     return notFound()
   }
   if (start === "during-replay") {
-    await useAppStore.getState().createSession()
+    await useSessionStore.getState().createSession()
     const initialStream = fakeRef.current.streams[0]
     if (!initialStream) throw new Error("Missing initial stream")
     emitSnapshot(initialStream)
     initialStream.emitReady()
   }
-  useAppStore.getState().setPromptDraft(inputParts("hi"))
-  const sending = useAppStore.getState().admitInput(inputParts("hi"))
+  useSessionStore.getState().setPromptDraft(inputParts("hi"))
+  const sending = useSessionStore.getState().admitInput(inputParts("hi"))
   await vi.waitFor(() =>
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1),
   )
-  useAppStore.getState().setPromptDraft(inputParts(draft))
+  useSessionStore.getState().setPromptDraft(inputParts(draft))
   const request = fakeRef.current.requestsFor("session/input")[0]?.params as {
     requestId: string
   }
@@ -6617,9 +6758,9 @@ it.each(
   })
   await sending
   expect(
-    useAppStore.getState().execution.admittedRequestIds[request.requestId],
+    useSessionStore.getState().execution.admittedRequestIds[request.requestId],
   ).toBe(true)
-  expect(useAppStore.getState().promptDraft).toEqual(
+  expect(useSessionStore.getState().promptDraft).toEqual(
     expected === undefined ? undefined : inputParts(expected),
   )
 })
@@ -6646,8 +6787,8 @@ it.each([
     if (method === "session/list") return { sessions: [] }
     return notFound()
   }
-  useAppStore.getState().setPromptDraft(inputParts("hi"))
-  const sending = useAppStore.getState().admitInput(inputParts("hi"))
+  useSessionStore.getState().setPromptDraft(inputParts("hi"))
+  const sending = useSessionStore.getState().admitInput(inputParts("hi"))
   await vi.waitFor(() =>
     expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1),
   )
@@ -6656,13 +6797,13 @@ it.each([
   }
   const stream = fakeRef.current.streams[0]
   if (!stream) throw new Error("Missing initial stream")
-  useAppStore.getState().setPromptDraft(inputParts("Next question"))
+  useSessionStore.getState().setPromptDraft(inputParts("Next question"))
   emitSnapshot(stream)
   stream.emitReady()
   queue.resolve({ items: [] })
   await queue.promise
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
-  expect(useAppStore.getState().promptDraft).toEqual(
+  expect(useSessionStore.getState().promptDraft).toEqual(
     inputParts("Next question"),
   )
   if (failure === "terminal rejection") {
@@ -6686,13 +6827,13 @@ it.each([
   }
   await sending
   if (failure === "transport failure") {
-    expect(useAppStore.getState().message).toBe(
+    expect(useSessionStore.getState().message).toBe(
       "Sending status is unconfirmed. This input has not been resent.",
     )
     stream.emitReady()
   }
   await vi.waitFor(() =>
-    expect(useAppStore.getState().promptDraft).toEqual(
+    expect(useSessionStore.getState().promptDraft).toEqual(
       inputFixture([
         { type: "text", text: "hi" },
         { type: "text", text: "\n" },
@@ -6701,7 +6842,7 @@ it.each([
     ),
   )
   expect(
-    useAppStore.getState().execution.admittedRequestIds[request.requestId],
+    useSessionStore.getState().execution.admittedRequestIds[request.requestId],
   ).toBeUndefined()
 })
 
@@ -6717,13 +6858,13 @@ it("keeps an unconfirmed delivery notice when older background requests fail", a
     if (method === "session/skills") return { skills: [] }
     return notFound()
   }
-  await useAppStore.getState().selectSession("session_1")
+  await useSessionStore.getState().selectSession("session_1")
   const stream = fakeRef.current.streams.at(-1)
   emitSnapshot(stream)
   stream?.emitReady()
-  const loading = useAppStore.getState().loadSessions(undefined)
-  useAppStore.getState().setPromptDraft(inputParts("Unconfirmed input"))
-  const sending = useAppStore
+  const loading = useSidebarStore.getState().loadSessions(undefined)
+  useSessionStore.getState().setPromptDraft(inputParts("Unconfirmed input"))
+  const sending = useSessionStore
     .getState()
     .admitInput(inputParts("Unconfirmed input"))
   admission.reject(
@@ -6732,18 +6873,18 @@ it("keeps an unconfirmed delivery notice when older background requests fail", a
   await sending
   const notice =
     "Sending status is unconfirmed. This input has not been resent."
-  expect(useAppStore.getState().message).toBe(notice)
+  expect(useSessionStore.getState().message).toBe(notice)
   list.reject(new ApiRequestError("The connection to the server was lost."))
   await loading
   stream?.disconnect(
     new ApiRequestError("The connection to the server was lost."),
   )
-  expect(useAppStore.getState().message).toBe(notice)
-  expect(useAppStore.getState().promptDraft).toEqual(
+  expect(useSessionStore.getState().message).toBe(notice)
+  expect(useSessionStore.getState().promptDraft).toEqual(
     inputParts("Unconfirmed input"),
   )
-  await useAppStore.getState().clearGoal("session_1")
-  expect(useAppStore.getState().message).toBe("Could not clear goal.")
+  await useSessionStore.getState().clearGoal("session_1")
+  expect(useSessionStore.getState().message).toBe("Could not clear goal.")
 })
 
 it("keeps an unconfirmed notice across replay and preserves a later draft with identical text", async () => {
@@ -6754,26 +6895,28 @@ it("keeps an unconfirmed notice across replay and preserves a later draft with i
         ? { skills: [] }
         : notFound()
   const admission = inputRecoveryMemory.reserveAdmission({
-    apiBase: useAppStore.getState().apiBase,
+    apiBase: useSessionStore.getState().apiBase,
     sessionId: "session_1",
     content: inputFixture(inputParts("Same text")),
   })
-  await useAppStore.getState().selectSession("session_1")
+  await useSessionStore.getState().selectSession("session_1")
   const stream = fakeRef.current.streams[0]
   if (!stream) throw new Error("Missing stream")
   emitSnapshot(stream)
   stream.emitReady()
   await vi.waitFor(() =>
-    expect(useAppStore.getState().promptDraft).toEqual(inputParts("Same text")),
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("Same text"),
+    ),
   )
-  useAppStore.setState({ message: undefined })
+  useSessionStore.setState({ message: undefined })
   stream.emitReady()
   await vi.waitFor(() =>
-    expect(useAppStore.getState().message).toBe(
+    expect(useSessionStore.getState().message).toBe(
       "Sending status is unconfirmed. This input has not been resent.",
     ),
   )
-  useAppStore.getState().setPromptDraft(inputParts("Same text"))
+  useSessionStore.getState().setPromptDraft(inputParts("Same text"))
   stream.emitEvent(
     createEventEnvelope({
       sessionId: "session_1",
@@ -6789,11 +6932,13 @@ it("keeps an unconfirmed notice across replay and preserves a later draft with i
       },
     }),
   )
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts("Same text"))
-  expect(useAppStore.getState().message).toBeUndefined()
+  expect(useSessionStore.getState().promptDraft).toEqual(
+    inputParts("Same text"),
+  )
+  expect(useSessionStore.getState().message).toBeUndefined()
   expect(
     inputRecoveryMemory.listAdmissionsForSession(
-      useAppStore.getState().apiBase,
+      useSessionStore.getState().apiBase,
       "session_1",
     ),
   ).toEqual([])
@@ -6808,22 +6953,22 @@ it("retires all confirmed recovery fragments even when receipts arrive before th
         ? { skills: [] }
         : notFound()
   const first = inputRecoveryMemory.reserveAdmission({
-    apiBase: useAppStore.getState().apiBase,
+    apiBase: useSessionStore.getState().apiBase,
     sessionId: "session_1",
     content: inputFixture(inputParts("First")),
   })
   const second = inputRecoveryMemory.reserveAdmission({
-    apiBase: useAppStore.getState().apiBase,
+    apiBase: useSessionStore.getState().apiBase,
     sessionId: "session_1",
     content: inputFixture(inputParts("Second")),
   })
-  await useAppStore.getState().selectSession("session_1")
+  await useSessionStore.getState().selectSession("session_1")
   const stream = fakeRef.current.streams[0]
   if (!stream) throw new Error("Missing stream")
   emitSnapshot(stream)
   stream.emitReady()
   await vi.waitFor(() =>
-    expect(useAppStore.getState().promptDraft?.text).toBe("Second\nFirst"),
+    expect(useSessionStore.getState().promptDraft?.text).toBe("Second\nFirst"),
   )
   for (const [index, input] of [first, second].entries())
     stream.emitEvent(
@@ -6841,10 +6986,10 @@ it("retires all confirmed recovery fragments even when receipts arrive before th
         },
       }),
     )
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
   expect(
     inputRecoveryMemory.listAdmissionsForSession(
-      useAppStore.getState().apiBase,
+      useSessionStore.getState().apiBase,
       "session_1",
     ),
   ).toEqual([])
@@ -6869,8 +7014,8 @@ describe("goal projections", () => {
       if (method === "session/list") return { sessions: [] }
       throw new Error(`Unexpected request: ${method}`)
     }
-    await useAppStore.getState().boot()
-    useAppStore.setState({
+    await useSessionStore.getState().boot()
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       selectedSession: { ...sessionDetail, goal },
       sessionsByProject: { "": { sessions: [{ ...sessionDetail, goal }] } },
@@ -6881,14 +7026,16 @@ describe("goal projections", () => {
     await boot()
     const paused = { ...goal, status: "paused" as const, tokensUsed: 50 }
     fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal: paused })
-    expect(useAppStore.getState().selectedSession?.goal).toEqual(paused)
+    expect(useSessionStore.getState().selectedSession?.goal).toEqual(paused)
     expect(
-      useAppStore.getState().sessionsByProject[""]?.sessions[0]?.goal,
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0]?.goal,
     ).toEqual(paused)
     fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal: null })
-    expect(useAppStore.getState().selectedSession).not.toHaveProperty("goal")
+    expect(useSessionStore.getState().selectedSession).not.toHaveProperty(
+      "goal",
+    )
     expect(
-      useAppStore.getState().sessionsByProject[""]?.sessions[0],
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0],
     ).not.toHaveProperty("goal")
   })
 
@@ -6916,18 +7063,18 @@ describe("goal projections", () => {
     let saving: Promise<unknown> | undefined
     if (operation === "read") fakeRef.current.emitGoalChanged(undefined)
     else if (operation === "set")
-      saving = useAppStore
+      saving = useSessionStore
         .getState()
         .setGoal({ sessionId: "session_1", status: "paused" })
-    else saving = useAppStore.getState().clearGoal("session_1")
-    await useAppStore.getState().revertSession("input_1", "undo")
+    else saving = useSessionStore.getState().clearGoal("session_1")
+    await useSessionStore.getState().revertSession("input_1", "undo")
     response.resolve({ goal: null })
     await saving
     await Promise.resolve()
     await Promise.resolve()
-    expect(useAppStore.getState().selectedSession?.goal).toEqual(goal)
+    expect(useSessionStore.getState().selectedSession?.goal).toEqual(goal)
     expect(
-      useAppStore.getState().sessionsByProject[""]?.sessions[0]?.goal,
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0]?.goal,
     ).toEqual(goal)
   })
 
@@ -6939,7 +7086,7 @@ describe("goal projections", () => {
     fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal: null })
     const response = deferredResponse()
     fakeRef.current.respond = () => response.promise
-    const saving = useAppStore
+    const saving = useSessionStore
       .getState()
       .setGoal({ sessionId: "session_1", status: "active" })
     fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal })
@@ -6950,7 +7097,7 @@ describe("goal projections", () => {
     fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal: completed })
     response.resolve({ goal })
     await saving
-    expect(useAppStore.getState().selectedSession?.goal).toEqual(
+    expect(useSessionStore.getState().selectedSession?.goal).toEqual(
       completed ?? undefined,
     )
   })
@@ -6959,14 +7106,16 @@ describe("goal projections", () => {
     await boot()
     const response = deferredResponse()
     fakeRef.current.respond = () => response.promise
-    const loading = useAppStore.getState().loadSessions(undefined)
+    const loading = useSidebarStore.getState().loadSessions(undefined)
     fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal: null })
     response.resolve({ sessions: [{ ...sessionDetail, goal }] })
     await loading
     expect(
-      useAppStore.getState().sessionsByProject[""]?.sessions[0],
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0],
     ).not.toHaveProperty("goal")
-    expect(useAppStore.getState().sessionsByProject[""]?.loading).not.toBe(true)
+    expect(useSidebarStore.getState().sessionsByProject[""]?.loading).not.toBe(
+      true,
+    )
   })
 
   it("refreshes the selected goal after reconnect", async () => {
@@ -6977,7 +7126,9 @@ describe("goal projections", () => {
     }
     fakeRef.current.emitGoalChanged(undefined)
     await vi.waitFor(() =>
-      expect(useAppStore.getState().selectedSession).not.toHaveProperty("goal"),
+      expect(useSessionStore.getState().selectedSession).not.toHaveProperty(
+        "goal",
+      ),
     )
     expect(fakeRef.current.requestsFor("goal/read")[0]?.params).toEqual({
       sessionId: "session_1",
@@ -7007,8 +7158,8 @@ it.each([
       ? older.promise
       : newer.promise
   }
-  const oldRead = useAppStore.getState().loadUsage()
-  const newRead = useAppStore.getState().loadUsage()
+  const oldRead = useProvidersStore.getState().loadUsage()
+  const newRead = useProvidersStore.getState().loadUsage()
   const usage = {
     generatedAt: "2026-10-08T15:00:00Z",
     recentAccountIds: [],
@@ -7032,7 +7183,7 @@ it.each([
       usage: { ...usage, generatedAt: "2026-10-08T14:00:00Z" },
     })
   await oldRead
-  expect(useAppStore.getState().usage).toEqual({
+  expect(useProvidersStore.getState().usage).toEqual({
     summary: usage,
     loading: false,
   })
@@ -7046,13 +7197,13 @@ it("ignores a superseded queue read failure after the latest queue refresh succe
       ? older.promise
       : { items: [] }
   }
-  useAppStore.setState({ selection: { sessionId: "session_1" } })
-  const oldRead = useAppStore.getState().refreshQueuedInputs()
-  await useAppStore.getState().refreshQueuedInputs()
+  useSessionStore.setState({ selection: { sessionId: "session_1" } })
+  const oldRead = useSessionStore.getState().refreshQueuedInputs()
+  await useSessionStore.getState().refreshQueuedInputs()
   older.reject(new Error("Superseded queue read failed"))
   await oldRead
-  expect(useAppStore.getState().message).toBeUndefined()
-  expect(useAppStore.getState().queuedItems).toEqual([])
+  expect(useSessionStore.getState().message).toBeUndefined()
+  expect(useSessionStore.getState().queuedItems).toEqual([])
 })
 
 describe("selected queue ownership", () => {
@@ -7095,18 +7246,18 @@ describe("selected queue ownership", () => {
       if (method === "sidebar/read") return { sections: [], entries: {} }
       throw new ApiRequestError("not found", "not_found")
     }
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: sessionDetail.id },
       selectedSession: sessionDetail,
       queuedItems: [
         { ...nextItem, id: "queued_old", sessionId: sessionDetail.id },
       ],
     })
-    if (action === "clear") useAppStore.getState().clearSessionSelection()
-    if (action === "new") useAppStore.getState().startNewSession()
-    if (action === "create") await useAppStore.getState().createSession()
+    if (action === "clear") useSessionStore.getState().clearSessionSelection()
+    if (action === "new") useSessionStore.getState().startNewSession()
+    if (action === "create") await useSessionStore.getState().createSession()
     if (action === "revert")
-      await useAppStore
+      await useSessionStore
         .getState()
         .revertSession(
           "input_1",
@@ -7114,22 +7265,24 @@ describe("selected queue ownership", () => {
           inputFixture(inputParts("replacement")),
         )
     if (action === "delete")
-      await useAppStore.getState().deleteSession(sessionDetail.id)
+      await useSessionStore.getState().deleteSession(sessionDetail.id)
     if (action === "clear" || action === "new" || action === "delete") {
-      expect(useAppStore.getState().selection.sessionId).toBeUndefined()
-      expect(useAppStore.getState().queuedItems).toEqual([])
+      expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
+      expect(useSessionStore.getState().queuedItems).toEqual([])
     } else {
       const selected = action === "revert" ? sessionDetail : nextSession
       await vi.waitFor(() =>
-        expect(useAppStore.getState().selection.sessionId).toBe(selected.id),
+        expect(useSessionStore.getState().selection.sessionId).toBe(
+          selected.id,
+        ),
       )
       const stream = fakeRef.current.streams.at(-1)
       emitSnapshot(stream, selected)
       stream?.emitReady()
       await vi.waitFor(() =>
-        expect(useAppStore.getState().queuedItems).toEqual([nextItem]),
+        expect(useSessionStore.getState().queuedItems).toEqual([nextItem]),
       )
-      expect(useAppStore.getState().selection.sessionId).toBe(selected.id)
+      expect(useSessionStore.getState().selection.sessionId).toBe(selected.id)
     }
   })
 })
@@ -7148,12 +7301,12 @@ it("releases input submission before an unrelated sidebar refresh completes", as
     if (method === "session/list") return { sessions: [] }
     return notFound()
   }
-  useAppStore.setState({ selection: { sessionId: "session_1" } })
-  await useAppStore.getState().admitInput(inputParts("first"))
-  expect(useAppStore.getState().inFlightActions.has("admit:session_1")).toBe(
-    false,
-  )
-  await useAppStore.getState().admitInput(inputParts("second"))
+  useSessionStore.setState({ selection: { sessionId: "session_1" } })
+  await useSessionStore.getState().admitInput(inputParts("first"))
+  expect(
+    useSessionStore.getState().inFlightActions.has("admit:session_1"),
+  ).toBe(false)
+  await useSessionStore.getState().admitInput(inputParts("second"))
   expect(fakeRef.current.requestsFor("session/input")).toHaveLength(2)
   sidebar.resolve({ sections: [], entries: {} })
 })
@@ -7176,21 +7329,21 @@ it.each([
     if (method === "session/skills") return { skills: [] }
     return notFound()
   }
-  await useAppStore.getState().selectSession("session_1")
+  await useSessionStore.getState().selectSession("session_1")
   const stream = fakeRef.current.streams[0]
   emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
   stream?.emitReady()
-  useAppStore.getState().setPromptDraft(inputParts("first"))
-  const sendA = useAppStore.getState().admitInput(inputParts("first"))
+  useSessionStore.getState().setPromptDraft(inputParts("first"))
+  const sendA = useSessionStore.getState().admitInput(inputParts("first"))
   const requestA = fakeRef.current.requestsFor("session/input")[0]?.params as {
     requestId: string
     content: InputContent
   }
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
-  expect(useAppStore.getState().execution.activeTurnId).toBe("turn_1")
-  expect(useAppStore.getState().inFlightActions.has("admit:session_1")).toBe(
-    true,
-  )
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().execution.activeTurnId).toBe("turn_1")
+  expect(
+    useSessionStore.getState().inFlightActions.has("admit:session_1"),
+  ).toBe(true)
   const admitted = createEventEnvelope({
     sessionId: "session_1",
     seq: 2,
@@ -7210,16 +7363,16 @@ it.each([
       session: { ...sessionDetail, seq: 2, activeTurnId: "turn_1" },
       events: [admitted],
     })
-  expect(useAppStore.getState().inFlightActions.has("admit:session_1")).toBe(
-    false,
-  )
+  expect(
+    useSessionStore.getState().inFlightActions.has("admit:session_1"),
+  ).toBe(false)
 
-  useAppStore.getState().setPromptDraft(inputParts("second"))
-  const sendB = useAppStore.getState().admitInput(inputParts("second"))
+  useSessionStore.getState().setPromptDraft(inputParts("second"))
+  const sendB = useSessionStore.getState().admitInput(inputParts("second"))
   expect(fakeRef.current.requestsFor("session/input")).toHaveLength(2)
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
   // Identical text is a new draft once A's captured snapshot has been cleared.
-  useAppStore.getState().setPromptDraft(inputParts("first"))
+  useSessionStore.getState().setPromptDraft(inputParts("first"))
   if (reply === "error")
     first.reject(new ApiRequestError("Late rejection", "invalid_input"))
   else
@@ -7229,12 +7382,12 @@ it.each([
       ...(reply === "started" ? { inputId: "input_a" } : {}),
     })
   await sendA
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts("first"))
-  expect(useAppStore.getState().message).toBeUndefined()
-  expect(useAppStore.getState().inFlightActions.has("admit:session_1")).toBe(
-    true,
-  )
-  await useAppStore.getState().admitInput(inputParts("blocked duplicate"))
+  expect(useSessionStore.getState().promptDraft).toEqual(inputParts("first"))
+  expect(useSessionStore.getState().message).toBeUndefined()
+  expect(
+    useSessionStore.getState().inFlightActions.has("admit:session_1"),
+  ).toBe(true)
+  await useSessionStore.getState().admitInput(inputParts("blocked duplicate"))
   expect(fakeRef.current.requestsFor("session/input")).toHaveLength(2)
   const requestB = fakeRef.current.requestsFor("session/input")[1]?.params as {
     requestId: string
@@ -7242,10 +7395,10 @@ it.each([
   }
   second.resolve({ ...requestB, turnId: "turn_1" })
   await sendB
-  expect(useAppStore.getState().inFlightActions.has("admit:session_1")).toBe(
-    false,
-  )
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts("first"))
+  expect(
+    useSessionStore.getState().inFlightActions.has("admit:session_1"),
+  ).toBe(false)
+  expect(useSessionStore.getState().promptDraft).toEqual(inputParts("first"))
   expect(fakeRef.current.requestsFor("session/input/steer")).toEqual([])
   expect(fakeRef.current.requestsFor("session/input/queue")).toEqual([])
 })
@@ -7270,21 +7423,21 @@ it.each([
     text: "captured source",
     source: { kind: "file" as const, label: "main.ts", path: "/repo/main.ts" },
   }
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session_1" },
     promptDraft: inputParts("submitted", [attachment]),
     promptExcerpts: [excerpt],
     execution: { ...createExecutionViewState(), activeTurnId: "turn_1" },
   })
-  const sending = useAppStore
+  const sending = useSessionStore
     .getState()
     .admitInput(inputParts("submitted", [attachment]))
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
-  expect(useAppStore.getState().execution.activeTurnId).toBe("turn_1")
-  useAppStore.getState().setPromptDraft(inputParts("newer parked"))
-  await useAppStore.getState().selectSession("session_2")
-  useAppStore.getState().setPromptDraft(inputParts("other session"))
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().execution.activeTurnId).toBe("turn_1")
+  useSessionStore.getState().setPromptDraft(inputParts("newer parked"))
+  await useSessionStore.getState().selectSession("session_2")
+  useSessionStore.getState().setPromptDraft(inputParts("other session"))
   response.reject(
     new ApiRequestError(
       "Submission failed",
@@ -7292,10 +7445,10 @@ it.each([
     ),
   )
   await sending
-  expect(useAppStore.getState().promptDraft).toEqual(
+  expect(useSessionStore.getState().promptDraft).toEqual(
     inputParts("other session"),
   )
-  const restored = useAppStore.getState().sessionDrafts.session_1
+  const restored = useSessionStore.getState().sessionDrafts.session_1
   expect(restored?.content?.text).toBe("submitted[Image 1]\nnewer parked")
   expect(restored?.content?.attachments).toEqual(
     inputParts("", [attachment]).attachments,
@@ -7307,8 +7460,8 @@ it.each([
   )
   expect(recovery).toHaveLength(failure === "explicit" ? 0 : 1)
   if (failure === "unknown") expect(recovery[0]?.restored).toBe(true)
-  await useAppStore.getState().selectSession("session_1")
-  expect(executionEntries(useAppStore.getState().execution)).toEqual([])
+  await useSessionStore.getState().selectSession("session_1")
+  expect(executionEntries(useSessionStore.getState().execution)).toEqual([])
 })
 
 it.each([
@@ -7320,18 +7473,18 @@ it.each([
     if (method === "session/input") return response.promise
     return notFound()
   }
-  await useAppStore.getState().selectSession("session_1")
+  await useSessionStore.getState().selectSession("session_1")
   const stream = fakeRef.current.streams[0]
   emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
   stream?.emitReady()
-  useAppStore.getState().setPromptDraft(inputParts("same"))
-  const sending = useAppStore.getState().admitInput(inputParts("same"))
+  useSessionStore.getState().setPromptDraft(inputParts("same"))
+  const sending = useSessionStore.getState().admitInput(inputParts("same"))
   const request = fakeRef.current.requestsFor("session/input")[0]?.params as {
     requestId: string
     content: InputContent
   }
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
-  useAppStore.getState().setPromptDraft(inputParts("same"))
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
+  useSessionStore.getState().setPromptDraft(inputParts("same"))
   if (route === "unknown admission") {
     response.reject(new ApiRequestError("Connection lost"))
     await sending
@@ -7352,7 +7505,7 @@ it.each([
       }),
     )
   }
-  expect(useAppStore.getState().promptDraft?.text).toBe("same\nsame")
+  expect(useSessionStore.getState().promptDraft?.text).toBe("same\nsame")
   stream?.emitEvent(
     createEventEnvelope({
       sessionId: "session_1",
@@ -7368,9 +7521,9 @@ it.each([
       },
     }),
   )
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts("same"))
+  expect(useSessionStore.getState().promptDraft).toEqual(inputParts("same"))
   expect(
-    useAppStore
+    useSessionStore
       .getState()
       .execution.entries.filter((entry) => entry.kind === "user_input"),
   ).toEqual([
@@ -7395,12 +7548,12 @@ it("replay queue publication releases a pending queue send before its late failu
     if (method === "session/queue/list") return { items: [...queued] }
     return notFound()
   }
-  await useAppStore.getState().selectSession("session_1")
+  await useSessionStore.getState().selectSession("session_1")
   const stream = fakeRef.current.streams[0]
   emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
   stream?.emitReady()
-  useAppStore.getState().setPromptDraft(inputParts("run next"))
-  const sending = useAppStore
+  useSessionStore.getState().setPromptDraft(inputParts("run next"))
+  const sending = useSessionStore
     .getState()
     .admitInput(inputParts("run next"), "queue")
   const request = fakeRef.current.requestsFor("session/input/queue")[0]
@@ -7418,16 +7571,16 @@ it("replay queue publication releases a pending queue send before its late failu
   emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1", seq: 2 })
   stream?.emitReady()
   await vi.waitFor(() =>
-    expect(useAppStore.getState().queuedItems).toHaveLength(1),
+    expect(useSessionStore.getState().queuedItems).toHaveLength(1),
   )
-  expect(useAppStore.getState().inFlightActions.has("admit:session_1")).toBe(
-    false,
-  )
-  useAppStore.getState().setPromptDraft(inputParts("newer"))
+  expect(
+    useSessionStore.getState().inFlightActions.has("admit:session_1"),
+  ).toBe(false)
+  useSessionStore.getState().setPromptDraft(inputParts("newer"))
   reply.reject(new ApiRequestError("Late rejection", "invalid_input"))
   await sending
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts("newer"))
-  expect(useAppStore.getState().message).toBeUndefined()
+  expect(useSessionStore.getState().promptDraft).toEqual(inputParts("newer"))
+  expect(useSessionStore.getState().message).toBeUndefined()
   expect(
     inputRecoveryMemory.listAdmissionsForSession(
       "http://api.test",
@@ -7443,7 +7596,7 @@ it.each([
   fakeRef.current.respond = () => {
     throw new ApiRequestError("Invalid model selection", "invalid_input")
   }
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session_1" },
     promptDraft: inputParts("hello"),
     execution: {
@@ -7451,21 +7604,24 @@ it.each([
       ...(state === "working" ? { activeTurnId: "turn_1" } : {}),
     },
   })
-  await useAppStore.getState().admitInput(inputParts("hello"))
-  expect(useAppStore.getState().message).toBe("Invalid model selection")
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts("hello"))
+  await useSessionStore.getState().admitInput(inputParts("hello"))
+  expect(useSessionStore.getState().message).toBe("Invalid model selection")
+  expect(useSessionStore.getState().promptDraft).toEqual(inputParts("hello"))
   expect(
     inputRecoveryMemory.listAdmissionsForSession(
-      useAppStore.getState().apiBase,
+      useSessionStore.getState().apiBase,
       "session_1",
     ),
   ).toEqual([])
   expect(
-    inputRecoveryMemory.readSteers(useAppStore.getState().apiBase, "session_1"),
+    inputRecoveryMemory.readSteers(
+      useSessionStore.getState().apiBase,
+      "session_1",
+    ),
   ).toEqual([])
-  expect(useAppStore.getState().inFlightActions.has("admit:session_1")).toBe(
-    false,
-  )
+  expect(
+    useSessionStore.getState().inFlightActions.has("admit:session_1"),
+  ).toBe(false)
 })
 
 it("dismisses an old reminder without resending or losing late acknowledgement recovery", async () => {
@@ -7476,26 +7632,26 @@ it("dismisses an old reminder without resending or losing late acknowledgement r
         ? { skills: [] }
         : notFound()
   const admission = inputRecoveryMemory.reserveAdmission({
-    apiBase: useAppStore.getState().apiBase,
+    apiBase: useSessionStore.getState().apiBase,
     sessionId: "session_1",
     content: inputFixture(inputParts("earlier")),
   })
-  await useAppStore.getState().selectSession("session_1")
+  await useSessionStore.getState().selectSession("session_1")
   const stream = fakeRef.current.streams[0]
   emitSnapshot(stream)
   stream?.emitReady()
   await vi.waitFor(() =>
-    expect(useAppStore.getState().message).toContain("unconfirmed"),
+    expect(useSessionStore.getState().message).toContain("unconfirmed"),
   )
-  useAppStore.getState().dismissInputRecoveryNotice()
-  expect(useAppStore.getState().message).toBeUndefined()
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts("earlier"))
+  useSessionStore.getState().dismissInputRecoveryNotice()
+  expect(useSessionStore.getState().message).toBeUndefined()
+  expect(useSessionStore.getState().promptDraft).toEqual(inputParts("earlier"))
   stream?.emitReady()
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
-  expect(useAppStore.getState().message).toBeUndefined()
+  expect(useSessionStore.getState().message).toBeUndefined()
   expect(
     inputRecoveryMemory.listAdmissionsForSession(
-      useAppStore.getState().apiBase,
+      useSessionStore.getState().apiBase,
       "session_1",
     ),
   ).toHaveLength(1)
@@ -7514,10 +7670,10 @@ it("dismisses an old reminder without resending or losing late acknowledgement r
       },
     }),
   )
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
   expect(
     inputRecoveryMemory.listAdmissionsForSession(
-      useAppStore.getState().apiBase,
+      useSessionStore.getState().apiBase,
       "session_1",
     ),
   ).toEqual([])
@@ -7531,7 +7687,7 @@ it.each([
   fakeRef.current.respond = () => {
     throw new ApiRequestError("Durability fence failed", "internal_error")
   }
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session_1" },
     promptDraft: inputParts("hello"),
     execution: {
@@ -7539,10 +7695,10 @@ it.each([
       ...(state === "working" ? { activeTurnId: "turn_1" } : {}),
     },
   })
-  await useAppStore.getState().admitInput(inputParts("hello"))
-  expect(useAppStore.getState().message).toContain("unconfirmed")
+  await useSessionStore.getState().admitInput(inputParts("hello"))
+  expect(useSessionStore.getState().message).toContain("unconfirmed")
   const records = inputRecoveryMemory.listAdmissionsForSession(
-    useAppStore.getState().apiBase,
+    useSessionStore.getState().apiBase,
     "session_1",
   )
   expect(records).toHaveLength(1)
@@ -7562,18 +7718,18 @@ it.each([
         : name === "session/skills"
           ? { skills: [] }
           : notFound()
-  await useAppStore.getState().selectSession("session_1")
+  await useSessionStore.getState().selectSession("session_1")
   const stream = fakeRef.current.streams[0]
   emitSnapshot(stream)
   stream?.emitReady()
-  useAppStore.setState({
+  useSessionStore.setState({
     promptDraft: inputParts("change direction"),
     execution: {
       ...createExecutionViewState(),
       ...(state === "working" ? { activeTurnId: "turn_1" } : {}),
     },
   })
-  const sending = useAppStore
+  const sending = useSessionStore
     .getState()
     .admitInput(inputParts("change direction"))
   await vi.waitFor(() =>
@@ -7600,15 +7756,18 @@ it.each([
   )
   reply.reject(new ApiRequestError("Acknowledgement timed out"))
   await sending
-  expect(useAppStore.getState().message).toBeUndefined()
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().message).toBeUndefined()
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
   expect(
     inputRecoveryMemory.listAdmissionsForSession(
-      useAppStore.getState().apiBase,
+      useSessionStore.getState().apiBase,
       "session_1",
     ),
   ).toEqual([])
   expect(
-    inputRecoveryMemory.readSteers(useAppStore.getState().apiBase, "session_1"),
+    inputRecoveryMemory.readSteers(
+      useSessionStore.getState().apiBase,
+      "session_1",
+    ),
   ).toEqual([])
 })

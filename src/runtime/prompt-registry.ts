@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import instructionManifest from "./prompts/manifest.json" with { type: "json" }
-import type { InstructionProfileId, ResolvedModel } from "./model-catalog.ts"
+import type { InstructionProfileId, ResolvedModel } from "./models/model-catalog.ts"
 
 export type InstructionProfile = Readonly<{
   id: InstructionProfileId

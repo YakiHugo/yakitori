@@ -1,8 +1,8 @@
+import { createTestSessionStorage } from "../support/session-storage.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { PersistContext } from "../../src/core/thread-store.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
@@ -20,7 +20,7 @@ async function fixture(script: readonly FauxScriptedResponse[]) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-thread-collaboration-"))
   const provider = createFauxProvider(script)
   const start = () => {
-    const store = new JsonlThreadStore({ root })
+    const store = createTestSessionStorage({ root })
     const manager = new ThreadManager({
       store,
       createTurnProcessor: () =>
@@ -31,6 +31,7 @@ async function fixture(script: readonly FauxScriptedResponse[]) {
         }),
     })
     const service = createThreadCollaboration({
+      navigation: store.sidebar,
       store,
       getThreadManager: () => manager,
     })
@@ -324,7 +325,7 @@ describe("independent session collaboration", () => {
     ])
     let restarted: ReturnType<typeof f.start> | undefined
     try {
-      await f.store.updateSessionSidebar({
+      await f.store.sidebar.update({
         type: "session",
         sessionId: f.target.id,
         archived: true,
@@ -340,7 +341,7 @@ describe("independent session collaboration", () => {
       expect(await control.wait([sent], 5_000)).toMatchObject({
         results: [{ status: "completed", consumed: true }],
       })
-      expect(await f.store.sessionPresentation(f.target.id)).toMatchObject({
+      expect(await f.store.sidebar.presentation(f.target.id)).toMatchObject({
         archived: true,
       })
       expect(
@@ -363,7 +364,7 @@ describe("independent session collaboration", () => {
         delivery: "replayed",
       })
       expect(
-        await restarted.store.sessionPresentation(f.target.id),
+        await restarted.store.sidebar.presentation(f.target.id),
       ).toMatchObject({ archived: true })
       expect(f.provider.callCount).toBe(1)
     } finally {

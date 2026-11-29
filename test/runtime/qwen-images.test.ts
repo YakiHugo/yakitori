@@ -3,20 +3,20 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   createChatCompletionsProvider,
   toChatCompletionsMessages,
-} from "../../src/runtime/chat-completions-provider.ts"
+} from "../../src/runtime/providers/chat-completions-provider.ts"
 import type {
   ModelImageBlock,
   ModelMessage,
   ModelRequest,
-} from "../../src/runtime/model.ts"
-import { prepareModelMedia } from "../../src/runtime/model-media.ts"
-import { resolveProviderBackend } from "../../src/runtime/provider-backend.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
-import { qwenEndpointPolicy } from "../../src/runtime/qwen-endpoints.ts"
+} from "../../src/runtime/models/model.ts"
+import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
+import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
+import { qwenEndpointPolicy } from "../../src/runtime/providers/qwen-endpoints.ts"
 import {
   prepareQwenImage,
   validateQwenImageRequest,
-} from "../../src/runtime/qwen-image-policy.ts"
+} from "../../src/runtime/providers/qwen-image-policy.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { captureStepContext } from "../../src/runtime/tools/spec-plan.ts"

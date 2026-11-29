@@ -3,13 +3,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 import type { JsonObject } from "../../src/kernel/index.ts"
-import { createGrokProvider } from "../../src/runtime/grok-provider.ts"
+import { createGrokProvider } from "../../src/runtime/providers/grok-provider.ts"
 import type {
   ModelRequest,
   ModelResponse,
   StreamFn,
-} from "../../src/runtime/model.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/models/model.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { captureStepContext } from "../../src/runtime/tools/spec-plan.ts"

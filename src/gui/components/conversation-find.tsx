@@ -1,5 +1,3 @@
-import { executionEntries } from "../execution-view.ts"
-import { useTranslation } from "../i18n/use-translation.ts"
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react"
 import {
   type RefObject,
@@ -9,9 +7,11 @@ import {
   useRef,
 } from "react"
 import type { ApiSearchSessionOccurrencesResponse } from "../../protocol/application.ts"
+import { executionEntries } from "../execution-view.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { useThreadScopeState } from "../store/thread-scope-store.ts"
 import { conversationFindRanges } from "./conversation-find-text.ts"
 import "./conversation-find.css"
@@ -36,19 +36,21 @@ export function ConversationFind({
   onJump(range: Range | HTMLElement): void
 }>) {
   const { t } = useTranslation()
-  const apiBase = useAppStore((state) => state.apiBase)
-  const inputCount = useAppStore(
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const inputCount = useSessionStore(
     (state) => state.selectedSession?.counts.inputs,
   )
-  const rolloutId = useAppStore((state) => state.selectedSession?.rolloutId)
-  const title = useAppStore((state) => state.selectedSession?.title)
-  const entries = useAppStore((state) => executionEntries(state.execution))
-  const activeTurnId = useAppStore((state) => state.execution.activeTurnId)
-  const historyBefore = useAppStore((state) => state.historyBefore)
-  const loadingHistory = useAppStore((state) =>
+  const rolloutId = useSessionStore((state) => state.selectedSession?.rolloutId)
+  const title = useSessionStore((state) => state.selectedSession?.title)
+  const entries = useSessionStore((state) => executionEntries(state.execution))
+  const activeTurnId = useSessionStore((state) => state.execution.activeTurnId)
+  const historyBefore = useSessionStore((state) => state.historyBefore)
+  const loadingHistory = useSessionStore((state) =>
     state.inFlightActions.has(`history:${sessionId}`),
   )
-  const loadHistoryThrough = useAppStore((state) => state.loadHistoryThrough)
+  const loadHistoryThrough = useSessionStore(
+    (state) => state.loadHistoryThrough,
+  )
   const scopeId = `${apiBase}:${sessionId}`
   const [open, setOpen] = useThreadScopeState(scopeId, "find.open", false)
   const [query, setQuery] = useThreadScopeState(scopeId, "find.query", "")
@@ -243,7 +245,7 @@ export function ConversationFind({
               entry.source?.itemId === selectedItemId),
       )
       if (!loaded)
-        useAppStore.setState({
+        useSessionStore.setState({
           historyMatch: {
             sessionId,
             ...(title === undefined ? {} : { title }),

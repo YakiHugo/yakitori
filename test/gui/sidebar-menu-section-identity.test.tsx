@@ -3,10 +3,9 @@ import { act, cleanup, render, screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SessionItems } from "../../src/gui/components/sidebar-sessions.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSidebarStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
 
 const fakeRef = vi.hoisted(() => ({
@@ -20,8 +19,8 @@ vi.mock("../../src/gui/lib/rpc-client.ts", async (importOriginal) => ({
 beforeEach(() => {
   fakeRef.current = new FakeRpcClient()
   window.localStorage.clear()
-  useAppStore.setState({
-    ...createInitialAppState(),
+  setTestRendererState({
+    ...createInitialSessionState(),
     sidebar: {
       sections: [
         { id: "work", name: "Work" },
@@ -50,7 +49,7 @@ afterEach(cleanup)
 
 it("preserves section identity when duplicate display labels reorder during live refresh", async () => {
   const changeSidebar = vi.fn().mockResolvedValue(true)
-  useAppStore.setState({
+  useSidebarStore.setState({
     changeSidebar,
     sidebar: {
       sections: [
@@ -77,7 +76,7 @@ it("preserves section identity when duplicate display labels reorder during live
     ],
     entries: {},
   }
-  await act(async () => useAppStore.getState().loadSidebar())
+  await act(async () => useSidebarStore.getState().loadSidebar())
   expect(screen.getAllByRole("menuitemradio", { name: "Work" })).toHaveLength(2)
   expect(
     screen.getAllByRole("menuitemradio").map((button) => button.textContent),

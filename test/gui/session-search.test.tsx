@@ -11,10 +11,8 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { HistoryMatchDialog } from "../../src/gui/components/history-match-dialog.tsx"
 import { SessionSearch } from "../../src/gui/components/session-search.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { createEventEnvelope } from "../../src/kernel/events.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 import { inputParts } from "./input-fixtures.ts"
@@ -27,14 +25,14 @@ vi.mock("../../src/gui/lib/rpc-client.ts", async (importOriginal) => ({
 
 beforeEach(() => {
   request.mockReset()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 afterEach(cleanup)
 
 it("opens healthy results while showing that unreadable conversations were omitted", async () => {
   const selectSession = vi.fn(async () => {})
   const onClose = vi.fn()
-  useAppStore.setState({ selectSession })
+  useSessionStore.setState({ selectSession })
   const session = {
     id: "session_found",
     conversationId: "session_found",
@@ -84,7 +82,7 @@ it("distinguishes an incomplete empty search from a complete search with no matc
 
 it("reads a body result at its history location before opening the conversation", async () => {
   const selectSession = vi.fn(async () => {})
-  useAppStore.setState({ selectSession })
+  useSessionStore.setState({ selectSession })
   const session = {
     id: "session_found",
     rolloutId: "rollout_current",
@@ -250,7 +248,7 @@ it("resets keyboard selection when retry replaces paginated results with a fresh
     snippet: id,
   })
   const selectSession = vi.fn(async () => {})
-  useAppStore.setState({ selectSession })
+  useSessionStore.setState({ selectSession })
   request
     .mockResolvedValueOnce({ data: [summary("First")], nextCursor: "second" })
     .mockResolvedValueOnce({ data: [summary("Second")], nextCursor: "third" })

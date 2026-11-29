@@ -11,7 +11,7 @@ import {
   type AgentModelOverrides,
   resolveAgentModelTarget,
 } from "./agent-model-selection.ts"
-import type { ModelsManager } from "./models-manager.ts"
+import type { ModelsManager } from "./models/models-manager.ts"
 import { SessionConfiguration } from "./session-configuration.ts"
 import { ThreadCollaborationError } from "./thread-collaboration-read.ts"
 import { threadMessageSubmissionId } from "./thread-message-identity.ts"

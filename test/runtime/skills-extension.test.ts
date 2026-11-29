@@ -1,8 +1,8 @@
 import { expect, it } from "vitest"
 import { createUserInput } from "../../src/core/user-input.ts"
 import type { TurnInput } from "../../src/core/session-io.ts"
-import { createSkillsExtension } from "../../src/runtime/skills-extension.ts"
-import type { SkillsSource } from "../../src/runtime/skills.ts"
+import { createSkillsExtension } from "../../src/runtime/extensions/skills-extension.ts"
+import type { SkillsSource } from "../../src/runtime/extensions/skills.ts"
 
 it("keeps a prepared skill input bound to its catalog reader after another source refresh", async () => {
   let generation = 0

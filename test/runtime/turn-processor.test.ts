@@ -1,3 +1,4 @@
+import { createTestSessionStorage } from "../support/session-storage.ts"
 import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -5,7 +6,6 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ContextManager } from "../../src/core/context-manager.ts"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import type { SessionEvent } from "../../src/core/session-io.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
@@ -14,8 +14,11 @@ import {
   type AgentControl,
   createAgentControl,
 } from "../../src/runtime/agent-control.ts"
-import { createConfiguredModelsManager } from "../../src/runtime/configured-models-manager.ts"
-import { HookEvent, type HookRunner } from "../../src/runtime/hooks.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
+import {
+  HookEvent,
+  type HookRunner,
+} from "../../src/runtime/extensions/hooks.ts"
 import { createSessionExecutionPolicy } from "../../src/runtime/limits.ts"
 import type {
   ModelDocumentBlock,
@@ -24,20 +27,20 @@ import type {
   ModelResponse,
   ModelStreamEvent,
   StreamFn,
-} from "../../src/runtime/model.ts"
-import { ModelStopReason } from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
+import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import {
   createModelProvider,
   type ModelClient,
-} from "../../src/runtime/model-provider.ts"
-import { toolContentText } from "../../src/runtime/model-tool-content.ts"
+} from "../../src/runtime/models/model-provider.ts"
+import { toolContentText } from "../../src/runtime/models/model-tool-content.ts"
 import {
   createModelsManagerCapture,
   createStaticModelsManager,
   type ModelsManager,
-} from "../../src/runtime/models-manager.ts"
+} from "../../src/runtime/models/models-manager.ts"
 import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import type { RolloutBudgetConfig } from "../../src/runtime/rollout-budget.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { createThreadCollaboration } from "../../src/runtime/thread-collaboration.ts"
@@ -49,7 +52,7 @@ import {
   type RuntimeTool,
   type ToolRegistry,
 } from "../../src/runtime/tools/registry.ts"
-import type { TurnLoopOperationalFailure } from "../../src/runtime/turn-loop.ts"
+import type { TurnLoopOperationalFailure } from "../../src/runtime/turn-loop-options.ts"
 import {
   createTurnProcessor,
   type TurnProcessorOptions,
@@ -125,6 +128,7 @@ describe("Turn processor", () => {
           },
           agentControl: rootOnlyAgentControl(stored.metadata.id),
           threadCollaboration: createThreadCollaboration({
+            navigation: store.sidebar,
             store,
             getThreadManager: () => manager,
           }),
@@ -173,7 +177,7 @@ describe("Turn processor", () => {
         },
       )
       const { threadId } = JSON.parse(result) as { threadId: string }
-      const reopened = new JsonlThreadStore({ root })
+      const reopened = createTestSessionStorage({ root })
       const stored = await reopened.readThread(threadId)
       expect(
         stored?.rollout
@@ -204,7 +208,7 @@ describe("Turn processor", () => {
 
   it("persists goal continuations as developer context without invoking user prompt hooks", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-goal-input-"))
-    const store = new JsonlThreadStore({ root })
+    const store = createTestSessionStorage({ root })
     const entered = deferred<void>()
     const release = deferred<void>()
     const submittedPrompts: string[] = []
@@ -855,7 +859,7 @@ describe("Turn processor", () => {
     const root = await mkdtemp(
       join(tmpdir(), "yakitori-prompt-materialization-"),
     )
-    const store = new JsonlThreadStore({ root })
+    const store = createTestSessionStorage({ root })
     let threadId = ""
     let sampled = false
     const manager = new ThreadManager({

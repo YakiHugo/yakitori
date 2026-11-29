@@ -9,25 +9,25 @@ import {
   type JsonObject,
   type JsonValue,
 } from "../../src/kernel/index.ts"
-import { toAnthropicMessages } from "../../src/runtime/anthropic-provider.ts"
+import { toAnthropicMessages } from "../../src/runtime/providers/anthropic-provider.ts"
 import {
   createChatCompletionsProvider,
   toChatCompletionsMessages,
-} from "../../src/runtime/chat-completions-provider.ts"
+} from "../../src/runtime/providers/chat-completions-provider.ts"
 import {
   createGeminiProvider,
   toGeminiContents,
-} from "../../src/runtime/gemini-provider.ts"
+} from "../../src/runtime/providers/gemini-provider.ts"
 import type {
   ModelAssistantMessage,
   ModelNativeItem,
   ModelRequest,
   ModelResponse,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import {
   createOpenAIProvider,
   toOpenAIInput,
-} from "../../src/runtime/openai-provider.ts"
+} from "../../src/runtime/providers/openai-provider.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 
 const encryptedReasoning = "opaque".repeat(50_000)

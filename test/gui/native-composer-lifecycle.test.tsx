@@ -2,7 +2,10 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
+import {
+  useSessionStore,
+  useSidebarStore,
+} from "../../src/gui/store/renderer-stores.ts"
 import {
   createEventEnvelope,
   EventType,
@@ -49,13 +52,13 @@ it("keeps an unallocated native draft and its quotes when switching engines", as
   const { chooseNewEngine } = await import(
     "../../src/gui/store/engine-store.ts"
   )
-  useAppStore.getState().setPromptDraft({
+  useSessionStore.getState().setPromptDraft({
     kind: "input",
     text: "Keep the native draft",
     attachments: [],
     elements: [],
   })
-  useAppStore.getState().addPromptExcerpt({
+  useSessionStore.getState().addPromptExcerpt({
     id: "quote_native",
     text: "Quoted passage",
     source: {
@@ -67,8 +70,10 @@ it("keeps an unallocated native draft and its quotes when switching engines", as
   })
   chooseNewEngine("external")
   chooseNewEngine("")
-  expect(useAppStore.getState().promptDraft?.text).toBe("Keep the native draft")
-  expect(useAppStore.getState().promptExcerpts).toMatchObject([
+  expect(useSessionStore.getState().promptDraft?.text).toBe(
+    "Keep the native draft",
+  )
+  expect(useSessionStore.getState().promptExcerpts).toMatchObject([
     { id: "quote_native", text: "Quoted passage" },
   ])
 })
@@ -130,7 +135,7 @@ it.each([
   )
   expect(fake.current.requestsFor("session/create")).toHaveLength(0)
   expect(fake.current.streams).toHaveLength(0)
-  expect(useAppStore.getState().selection.sessionId).toBeUndefined()
+  expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
   if (editState === "composing") {
     fireEvent.keyDown(editor, { key: "Enter", isComposing: true })
     expect(fake.current.requestsFor("session/create")).toHaveLength(0)
@@ -157,7 +162,7 @@ it.each([
   await act(async () => release())
   expect(fake.current.requestsFor("session/input")).toHaveLength(1)
   expect(editor.textContent).toBe("")
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
   expect(fake.current.requestsFor("session/input")[0]?.params).toMatchObject({
     sessionId: session.id,
     content: { text: "Check the CI smoke flow." },
@@ -184,14 +189,14 @@ it.each([
   // An explicit new-session intent still owns a fresh editor and parks the
   // previous conversation's draft rather than leaking it into the new one.
   await act(async () => {
-    useAppStore.getState().clearSessionSelection()
+    useSessionStore.getState().clearSessionSelection()
   })
   const next = screen.getByRole("textbox", { name: "Message the Mate" })
   expect(next).not.toBe(editor)
   expect(next.textContent).toBe("")
-  expect(useAppStore.getState().sessionDrafts[session.id]?.content?.text).toBe(
-    "The next task",
-  )
+  expect(
+    useSessionStore.getState().sessionDrafts[session.id]?.content?.text,
+  ).toBe("The next task")
 })
 
 it("keeps the welcome layout for a local draft until its first send creates the conversation", async () => {
@@ -252,7 +257,7 @@ it("keeps the welcome layout for a local draft until its first send creates the 
   }
   expectWelcomeLayout()
   act(() =>
-    useAppStore.setState({
+    useSidebarStore.setState({
       currentProject: "project_default",
       projects: [
         {
@@ -291,7 +296,7 @@ it("keeps the welcome layout for a local draft until its first send creates the 
   await act(async () => release())
   expect(fake.current.requestsFor("session/input")).toHaveLength(1)
   expect(editor.textContent).toBe("")
-  expect(useAppStore.getState().promptDraft).toBeUndefined()
+  expect(useSessionStore.getState().promptDraft).toBeUndefined()
   expect(surface?.hasAttribute("data-empty")).toBe(false)
   expect(
     screen.getByRole("heading", { name: "Untitled session" }),
@@ -339,7 +344,7 @@ it("keeps the welcome layout for a local draft until its first send creates the 
 
 it("keeps the composer docked until the first Turn page is ready", async () => {
   render(<App />)
-  await act(async () => useAppStore.getState().selectSession(session.id))
+  await act(async () => useSessionStore.getState().selectSession(session.id))
   const stream = fake.current.streams.at(-1)
   if (!stream) throw new Error("Session stream missing")
   const editor = screen.getByRole("textbox", { name: "Message the Mate" })

@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { access, mkdir, readFile, rename, rm } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 import { promisify } from "node:util"
-import type { McpClient } from "../src/runtime/mcp-client.ts"
+import type { McpClient } from "../src/runtime/extensions/mcp-client.ts"
 
 const run = promisify(execFile)
 

@@ -1,5 +1,5 @@
-import type { ModelProvider } from "../runtime/model-provider.ts"
-import type { ProviderRegistry } from "../runtime/provider-registry.ts"
+import type { ModelProvider } from "../runtime/models/model-provider.ts"
+import type { ProviderRegistry } from "../runtime/models/provider-registry.ts"
 
 // A host-supplied factory, without package loading or ownership of the agent loop.
 // A factory cleans up partial allocations if it throws before returning.

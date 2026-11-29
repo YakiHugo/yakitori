@@ -5,11 +5,11 @@ import {
   ModelStopReason,
   type ModelStreamEvent,
   type StreamFn,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import {
   createModelRequestStream,
   ModelStreamCleanupError,
-} from "../../src/runtime/model-request.ts"
+} from "../../src/runtime/models/model-request.ts"
 
 describe("model request runtime", () => {
   it("gives transient rate limits the ordinary default retry budget", async () => {

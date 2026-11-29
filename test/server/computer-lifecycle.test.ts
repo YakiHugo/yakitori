@@ -3,8 +3,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { createUserInput } from "../../src/core/user-input.ts"
-import { ModelStopReason, type StreamFn } from "../../src/runtime/model.ts"
-import { toolContentText } from "../../src/runtime/model-tool-content.ts"
+import { ModelStopReason, type StreamFn } from "../../src/runtime/models/model.ts"
+import { toolContentText } from "../../src/runtime/models/model-tool-content.ts"
 import {
   createYakitoriApplication,
   type YakitoriApplication,

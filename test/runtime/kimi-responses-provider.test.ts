@@ -9,9 +9,9 @@ import type {
   ModelMessage,
   ModelRequest,
   ModelStreamEvent,
-} from "../../src/runtime/model.ts"
-import { createOpenAIProvider } from "../../src/runtime/openai-provider.ts"
-import { kimiResponsesProfile } from "../../src/runtime/openai-responses-profiles.ts"
+} from "../../src/runtime/models/model.ts"
+import { createOpenAIProvider } from "../../src/runtime/providers/openai-provider.ts"
+import { kimiResponsesProfile } from "../../src/runtime/providers/openai-responses-profiles.ts"
 import { persistModelMessages } from "../support/persist-model-messages.ts"
 
 const png = Buffer.from(

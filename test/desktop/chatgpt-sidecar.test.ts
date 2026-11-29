@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
 import { spawnServerProcess } from "../../src/desktop/server-process.ts"
-import { createChatGPTRpcClient } from "../support/chatgpt-rpc-client.ts"
+import { createRpcTestClient } from "../support/rpc-test-client.ts"
 
 it("desktop sidecar serves safe sign-in RPC and closes its pending OAuth listener on native shutdown", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-chatgpt-sidecar-"))
@@ -16,7 +16,7 @@ it("desktop sidecar serves safe sign-in RPC and closes its pending OAuth listene
     onStdout: (line) => logs.push(line),
     onStderr: (line) => logs.push(line),
   })
-  const rpc = await createChatGPTRpcClient(server.url)
+  const rpc = await createRpcTestClient(server.url)
   try {
     const listener = new Promise<string>((resolve) =>
       server.child.on("message", (message) => {

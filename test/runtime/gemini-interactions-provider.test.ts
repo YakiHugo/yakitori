@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
-import { toGeminiInteractionInput } from "../../src/runtime/gemini-interactions-input.ts"
-import { createGeminiInteractionsProvider } from "../../src/runtime/gemini-interactions-provider.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
+import { toGeminiInteractionInput } from "../../src/runtime/providers/gemini-interactions-input.ts"
+import { createGeminiInteractionsProvider } from "../../src/runtime/providers/gemini-interactions-provider.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
 import { pngImageBase64 } from "../fixtures/images.ts"
 
 const created = {

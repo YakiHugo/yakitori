@@ -25,7 +25,7 @@ import {
   type ContextExcerpt,
   contextSourceAttributes,
 } from "../../src/gui/conversation-context.ts"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 
 const source = {
@@ -421,7 +421,7 @@ it("shows each saved excerpt in order with a read-only original comment", async 
 })
 
 it("captures UTF-16 offsets in user message text containing Unicode", async () => {
-  useAppStore.setState({ selection: { sessionId: "session_1" } })
+  useSessionStore.setState({ selection: { sessionId: "session_1" } })
   const props = actions()
   const { container } = render(
     <>

@@ -17,7 +17,7 @@ import {
   createAgentControl,
   type ForkTurns,
 } from "./agent-control.ts"
-import { estimateHistoryTokens } from "./model-request-budget.ts"
+import { estimateHistoryTokens } from "./models/model-request-budget.ts"
 import type { RolloutBudgetConfig } from "./rollout-budget.ts"
 
 export type AgentRuntime = Readonly<{

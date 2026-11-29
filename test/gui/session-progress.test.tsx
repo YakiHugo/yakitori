@@ -10,7 +10,7 @@ import { ToolCell } from "../../src/gui/components/cells/tool-cell.tsx"
 import { createExecutionViewState } from "../../src/gui/execution-view.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import { questionAnswerMemory } from "../../src/gui/question-answer-memory.ts"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { clearThreadScopes } from "../../src/gui/store/thread-scope-store.ts"
 import { inputParts } from "./input-fixtures.ts"
 
@@ -22,7 +22,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", async (importOriginal) => ({
 beforeEach(() => {
   questionAnswerMemory.clear()
   clearThreadScopes()
-  useAppStore.setState({ execution: createExecutionViewState() })
+  useSessionStore.setState({ execution: createExecutionViewState() })
 })
 afterEach(() => {
   cleanup()
@@ -33,7 +33,7 @@ it.each([
   undefined,
   "session_context",
 ])("uses the question transcript item as a context source for session %s", (sessionId) => {
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: sessionId === undefined ? {} : { sessionId },
   })
   render(
@@ -70,9 +70,9 @@ it.each([
 })
 
 it("retries the same correlated answer and waits for durable confirmation", async () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: {
-      ...useAppStore.getState().selection,
+      ...useSessionStore.getState().selection,
       sessionId: "session_questions",
     },
     execution: {
@@ -124,7 +124,7 @@ it("retries the same correlated answer and waits for durable confirmation", asyn
     answers: ["Custom directory"],
   })
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       execution: {
         ...createExecutionViewState(),
         entries: [
@@ -146,7 +146,7 @@ it("retries the same correlated answer and waits for durable confirmation", asyn
   ).toBeNull()
   expect(
     questionAnswerMemory.read(
-      useAppStore.getState().apiBase,
+      useSessionStore.getState().apiBase,
       "session_questions",
       "ask_1",
     ),
@@ -165,7 +165,7 @@ it.each([
       }),
     )
     .mockResolvedValueOnce({})
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session_closed_outbox" },
     execution: {
       ...createExecutionViewState(),
@@ -191,7 +191,9 @@ it.each([
   )
   await user.click(screen.getByRole("button", { name: "Send answers" }))
   const closeQuestion = () =>
-    act(() => useAppStore.setState({ execution: createExecutionViewState() }))
+    act(() =>
+      useSessionStore.setState({ execution: createExecutionViewState() }),
+    )
   if (timing === "before failure") {
     closeQuestion()
     expect(screen.getByRole("button", { name: "Sending…" })).toHaveProperty(
@@ -234,9 +236,9 @@ it("requests draft recovery when a closed question answer is definitively reject
     }),
   )
   const originalRestoreQuestionDraft =
-    useAppStore.getState().restoreQuestionDraft
+    useSessionStore.getState().restoreQuestionDraft
   const restoreQuestionDraft = vi.fn()
-  useAppStore.setState({
+  useSessionStore.setState({
     restoreQuestionDraft,
     selection: { sessionId: "session_rejected_closed" },
     execution: {
@@ -261,7 +263,9 @@ it("requests draft recovery when a closed question answer is definitively reject
       "Custom directory",
     )
     await user.click(screen.getByRole("button", { name: "Send answers" }))
-    act(() => useAppStore.setState({ execution: createExecutionViewState() }))
+    act(() =>
+      useSessionStore.setState({ execution: createExecutionViewState() }),
+    )
     await act(async () =>
       reject(new ApiRequestError("Invalid answer", "invalid_input")),
     )
@@ -272,7 +276,7 @@ it("requests draft recovery when a closed question answer is definitively reject
     )
     expect(
       questionAnswerMemory.read(
-        useAppStore.getState().apiBase,
+        useSessionStore.getState().apiBase,
         "session_rejected_closed",
         "ask_rejected_closed",
       ),
@@ -283,13 +287,15 @@ it("requests draft recovery when a closed question answer is definitively reject
     expect(screen.queryByRole("button")).toBeNull()
     expect(screen.queryByRole("status")).toBeNull()
   } finally {
-    useAppStore.setState({ restoreQuestionDraft: originalRestoreQuestionDraft })
+    useSessionStore.setState({
+      restoreQuestionDraft: originalRestoreQuestionDraft,
+    })
   }
 })
 
 it("renders a restored answered question without offering another submission", () => {
-  const current = useAppStore.getState()
-  useAppStore.setState({
+  const current = useSessionStore.getState()
+  useSessionStore.setState({
     execution: {
       ...current.execution,
       entries: [
@@ -334,7 +340,7 @@ it.each([
   questions,
   label,
 }) => {
-  useAppStore.setState({
+  useSessionStore.setState({
     execution: {
       ...createExecutionViewState(),
       pendingQuestionIds: ["ask_other"],
@@ -361,11 +367,11 @@ it.each([
 })
 
 it("skips open questions through the store action", async () => {
-  const originalDismissQuestions = useAppStore.getState().dismissQuestions
+  const originalDismissQuestions = useSessionStore.getState().dismissQuestions
   const dismissQuestions = vi.fn(() => {
-    useAppStore.setState({ execution: createExecutionViewState() })
+    useSessionStore.setState({ execution: createExecutionViewState() })
   })
-  useAppStore.setState({
+  useSessionStore.setState({
     dismissQuestions,
     selection: { sessionId: "session_skip" },
     execution: {
@@ -392,7 +398,7 @@ it("skips open questions through the store action", async () => {
   expect(screen.getByText("Workspace")).toBeTruthy()
   expect(screen.queryByRole("button")).toBeNull()
   expect(request).not.toHaveBeenCalled()
-  useAppStore.setState({ dismissQuestions: originalDismissQuestions })
+  useSessionStore.setState({ dismissQuestions: originalDismissQuestions })
 })
 
 it("keeps plan updates compact and exposes persisted step states by keyboard", async () => {
@@ -435,7 +441,7 @@ it("keeps plan updates compact and exposes persisted step states by keyboard", a
 
 it("restores an unconfirmed answer after remount without resending automatically", async () => {
   const user = userEvent.setup()
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session_questions" },
     execution: {
       ...createExecutionViewState(),
@@ -475,7 +481,7 @@ it("does not show a late transport error after the answer is durably confirmed",
     }),
   )
   const user = userEvent.setup()
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session_questions" },
     execution: {
       ...createExecutionViewState(),
@@ -492,7 +498,7 @@ it("does not show a late transport error after the answer is durably confirmed",
   await user.type(screen.getByRole("textbox", { name: "Where?" }), "Workspace")
   await user.click(screen.getByRole("button", { name: "Send answers" }))
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       execution: {
         ...createExecutionViewState(),
         entries: [
@@ -513,7 +519,7 @@ it("does not show a late transport error after the answer is durably confirmed",
   expect(screen.queryByRole("alert")).toBeNull()
   expect(
     questionAnswerMemory.read(
-      useAppStore.getState().apiBase,
+      useSessionStore.getState().apiBase,
       "session_questions",
       "ask_late",
     ),
@@ -525,7 +531,7 @@ it("allows editing answers after an explicit validation rejection", async () => 
     new ApiRequestError("Invalid answer", "invalid_input"),
   )
   const user = userEvent.setup()
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session_questions" },
     execution: {
       ...createExecutionViewState(),
@@ -549,7 +555,7 @@ it("allows editing answers after an explicit validation rejection", async () => 
   expect(input).toHaveProperty("disabled", false)
   expect(
     questionAnswerMemory.read(
-      useAppStore.getState().apiBase,
+      useSessionStore.getState().apiBase,
       "session_questions",
       "ask_invalid",
     ),

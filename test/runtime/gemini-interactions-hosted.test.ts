@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
 import type { JsonObject } from "../../src/kernel/index.ts"
-import { toGeminiInteractionInput } from "../../src/runtime/gemini-interactions-input.ts"
-import { createGeminiInteractionOutput } from "../../src/runtime/gemini-interactions-output.ts"
+import { toGeminiInteractionInput } from "../../src/runtime/providers/gemini-interactions-input.ts"
+import { createGeminiInteractionOutput } from "../../src/runtime/providers/gemini-interactions-output.ts"
 import {
   type ModelRequest,
   type ModelResponse,
   ModelStopReason,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 
 const request: ModelRequest = {
   target: {

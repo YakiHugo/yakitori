@@ -4,16 +4,16 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
-import { createConfiguredModelsManager } from "../../src/runtime/configured-models-manager.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
 import {
   type ModelRequest,
   ModelStopReason,
   type StreamFn,
-} from "../../src/runtime/model.ts"
-import { validateModelHistoryScope } from "../../src/runtime/model-native.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import { createStaticModelsManager } from "../../src/runtime/models-manager.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/models/model.ts"
+import { validateModelHistoryScope } from "../../src/runtime/models/model-native.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { createStaticModelsManager } from "../../src/runtime/models/models-manager.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { opaqueCheckpoint } from "../fixtures/model-history.ts"
 import { inputFixture } from "../fixtures/user-input.ts"

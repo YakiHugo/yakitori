@@ -4,7 +4,7 @@ import {
   isContextOverflowError,
   trimRemoteCompactionToolTail,
 } from "../../src/runtime/compaction.ts"
-import type { ModelMessage } from "../../src/runtime/model.ts"
+import type { ModelMessage } from "../../src/runtime/models/model.ts"
 
 describe("compaction request", () => {
   it("shrinks only consecutive trailing tool outputs for remote compaction", () => {

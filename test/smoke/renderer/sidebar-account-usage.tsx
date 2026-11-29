@@ -1,9 +1,10 @@
 import { createRoot } from "react-dom/client"
 import { App } from "../../../src/gui/app.tsx"
-import { useAppStore } from "../../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../../src/gui/store/renderer-stores.ts"
+import { setTestRendererState } from "../../support/renderer-state-fixture.ts"
 import "../../../src/gui/styles/globals.css"
 
-useAppStore.setState({
+setTestRendererState({
   apiBase: window.location.origin,
   defaultProvider: "shared-model-group",
   defaultModel: "sample",
@@ -31,7 +32,7 @@ createRoot(root).render(
       type="button"
       className="fixed bottom-4 right-4 z-10"
       onClick={() =>
-        useAppStore.setState({ selection: { sessionId: "second-session" } })
+        useSessionStore.setState({ selection: { sessionId: "second-session" } })
       }
     >
       Open second session

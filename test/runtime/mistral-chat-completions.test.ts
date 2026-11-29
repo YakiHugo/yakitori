@@ -5,15 +5,15 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import { createConfiguredModelsManager } from "../../src/runtime/configured-models-manager.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
 import {
   type ModelRequest,
   ModelStopReason,
   type ModelStreamEvent,
-} from "../../src/runtime/model.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/models/model.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import {
   createToolRegistry,
   plainToolName,

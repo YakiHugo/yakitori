@@ -1,5 +1,5 @@
 import type { ModelToolContentBlock } from "../../kernel/index.ts"
-import { toolContentText } from "../model-tool-content.ts"
+import { toolContentText } from "../models/model-tool-content.ts"
 import type {
   ToolExecutionContext,
   ToolExecutionResult,

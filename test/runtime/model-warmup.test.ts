@@ -1,10 +1,10 @@
 import { expect, it } from "vitest"
-import { consumeModelWarmup } from "../../src/runtime/model-warmup.ts"
+import { consumeModelWarmup } from "../../src/runtime/models/model-warmup.ts"
 import {
   ModelStopReason,
   type ModelRequest,
   type ModelUsage,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 const request: ModelRequest = {
   target: { provider: "openai", model: "test", instructionProfileId: "test" },
   system: [],

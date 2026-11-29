@@ -1,8 +1,8 @@
 import {
   type ChatCompletionsFlavor,
   resolveChatCompletionsDialect,
-} from "../../src/runtime/chat-completions-dialects.ts"
-import { providerServices } from "../../src/runtime/provider-services.ts"
+} from "../../src/runtime/providers/chat-completions-dialects.ts"
+import { providerServices } from "../../src/runtime/models/provider-services.ts"
 
 export function fixtureChatEndpoint(flavor: ChatCompletionsFlavor) {
   if (flavor === "gemini")

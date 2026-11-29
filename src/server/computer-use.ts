@@ -6,8 +6,8 @@ import {
   type ComputerUseStatus,
   computerUseServerName,
 } from "../protocol/connections.ts"
-import { McpClient, McpConnectionError } from "../runtime/mcp-client.ts"
-import type { McpServerConfig } from "../runtime/mcp-config.ts"
+import { McpClient, McpConnectionError } from "../runtime/extensions/mcp-client.ts"
+import type { McpServerConfig } from "../runtime/extensions/mcp-config.ts"
 import type { UserConfigStore } from "./user-config.ts"
 
 export type { ComputerUseStatus } from "../protocol/connections.ts"

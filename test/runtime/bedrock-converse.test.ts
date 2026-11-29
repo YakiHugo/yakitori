@@ -4,15 +4,15 @@ import sharp from "sharp"
 import { Response as BedrockResponse, fetch as bedrockFetch } from "undici"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { JsonObject } from "../../src/kernel/index.ts"
-import { createBedrockConverseProvider } from "../../src/runtime/bedrock-converse-provider.ts"
+import { createBedrockConverseProvider } from "../../src/runtime/providers/bedrock-converse-provider.ts"
 import type {
   ModelImageBlock,
   ModelRequest,
   ModelStreamEvent,
   StreamFn,
-} from "../../src/runtime/model.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
-import { providerPresets } from "../../src/runtime/provider-presets.ts"
+} from "../../src/runtime/models/model.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
+import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import {
   providerConfigValue,

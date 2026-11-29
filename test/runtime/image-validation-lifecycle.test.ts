@@ -11,7 +11,7 @@ beforeEach(() => {
 
 it("cancels queued validation promptly without releasing an active decoder early", async () => {
   const { validateModelImage } = await import(
-    "../../src/runtime/prepare-model-image.ts"
+    "../../src/runtime/models/prepare-model-image.ts"
   )
   const active = Promise.withResolvers<void>()
   decoder.stats.mockReturnValueOnce(active.promise).mockResolvedValue(undefined)
@@ -40,7 +40,7 @@ it("cancels queued validation promptly without releasing an active decoder early
 
 it("does not cache failed decoding and keys successful validation by all image bytes", async () => {
   const { validateModelImage } = await import(
-    "../../src/runtime/prepare-model-image.ts"
+    "../../src/runtime/models/prepare-model-image.ts"
   )
   const bytes = Buffer.from(pngImageBase64, "base64")
   decoder.stats
@@ -57,7 +57,7 @@ it("does not cache failed decoding and keys successful validation by all image b
 
 it("returns active cancellation promptly without caching unfinished validation or overlapping decoders", async () => {
   const { validateModelImage } = await import(
-    "../../src/runtime/prepare-model-image.ts"
+    "../../src/runtime/models/prepare-model-image.ts"
   )
   const active = Promise.withResolvers<void>()
   decoder.stats.mockReturnValueOnce(active.promise).mockResolvedValue(undefined)

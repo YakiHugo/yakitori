@@ -1,5 +1,5 @@
 import { openUrlTarget } from "../lib/open-resource.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 
 // Canonical destination from the official Sign in with ChatGPT UI guidelines.
 export const chatGPTUsageURL = "https://chatgpt.com/settings/usage"
@@ -13,7 +13,7 @@ export function ChatGPTUsageLink() {
       onClick={(event) => {
         event.preventDefault()
         void openUrlTarget({ kind: "url", url: chatGPTUsageURL }).catch(() => {
-          useAppStore.setState({
+          useSessionStore.setState({
             message: "Could not open ChatGPT usage settings. Try again.",
           })
         })

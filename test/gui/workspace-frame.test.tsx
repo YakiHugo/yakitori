@@ -22,14 +22,16 @@ import {
   projectExecutionView,
 } from "../../src/gui/execution-view.ts"
 import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+  useSessionStore,
+  useSidebarStore,
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
   selectWorkspacePresentation,
   useWorkspaceStore,
 } from "../../src/gui/store/workspace-store.ts"
 import type { ApiProject, ApiSessionDetail } from "../../src/server/protocol.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
 
 const browserSelections = vi.hoisted(
@@ -176,8 +178,8 @@ beforeEach(() => {
       "": { open: true, expanded: false, activeId: "changes" },
     },
   })
-  useAppStore.setState({
-    ...createInitialAppState(),
+  setTestRendererState({
+    ...createInitialSessionState(),
     projects: [project("project-one", "/project/one")],
     currentProject: "project-one",
   })
@@ -202,7 +204,7 @@ async function addView(user: ReturnType<typeof userEvent.setup>, name: string) {
 
 it("opens project actions in a dismissible overview instead of a persistent card", async () => {
   const user = userEvent.setup()
-  useAppStore.setState({
+  setTestRendererState({
     selection: { sessionId: "session-two" },
     selectedSession: {
       ...session("session-two", "/project/two"),
@@ -416,7 +418,7 @@ it("moves tab selection and focus with arrow, Home, and End keys", async () => {
 })
 
 it("restores each session's workspace tabs and roots across selection changes", async () => {
-  useAppStore.setState({
+  setTestRendererState({
     projects: [
       project("project-one", "/project/one"),
       project("project-two", "/project/two"),
@@ -432,14 +434,14 @@ it("restores each session's workspace tabs and roots across selection changes", 
   )
   expect(screen.getByText("Changes at /session/one")).toBeDefined()
 
-  act(() => useAppStore.setState({ currentProject: "project-two" }))
+  act(() => useSidebarStore.setState({ currentProject: "project-two" }))
   expect(screen.getByText("Changes at /session/one")).toBeDefined()
   expect(screen.queryByText("Changes at /project/two")).toBeNull()
   await addView(user, "Files")
   expect(screen.getByText("Files at /session/one")).toBeDefined()
 
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session-two" },
       selectedSession: session("session-two", "/session/two"),
     }),
@@ -452,7 +454,7 @@ it("restores each session's workspace tabs and roots across selection changes", 
   expect(screen.getByRole("tab", { name: "Browser" })).toBeDefined()
 
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session-one" },
       selectedSession: session("session-one", "/session/one"),
     }),
@@ -463,7 +465,9 @@ it("restores each session's workspace tabs and roots across selection changes", 
   expect(screen.queryByRole("tab", { name: "Browser" })).toBeNull()
   expect(screen.getByText("Files at /session/one")).toBeDefined()
 
-  act(() => useAppStore.setState({ selection: {}, selectedSession: undefined }))
+  act(() =>
+    useSessionStore.setState({ selection: {}, selectedSession: undefined }),
+  )
   await user.click(screen.getByRole("button", { name: "Show workspace" }))
   await addView(user, "Changes")
   expect(screen.getByText("Changes at /project/two")).toBeDefined()
@@ -471,7 +475,7 @@ it("restores each session's workspace tabs and roots across selection changes", 
 })
 
 it("keeps the draft workspace and scope identity through session promotion", async () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     threadId: "draft-one",
     newSessionThreadId: "draft-next",
   })
@@ -484,14 +488,14 @@ it("keeps the draft workspace and scope identity through session promotion", asy
   await addView(user, "Files")
 
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session-one" },
       selectedSession: session("session-one", "/session/one"),
       sessionThreadIds: { "session-one": "draft-one" },
     }),
   )
 
-  expect(useAppStore.getState().threadId).toBe("draft-one")
+  expect(useSessionStore.getState().threadId).toBe("draft-one")
   expect(useWorkspaceStore.getState().sessionId).toBe("draft-one")
   expect(
     screen.getByRole("tab", { name: "Files", selected: true }),
@@ -500,7 +504,7 @@ it("keeps the draft workspace and scope identity through session promotion", asy
 })
 
 it("keeps a hidden skill tab bound to its owning session", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session-one" },
     selectedSession: session("session-one", "/session/one"),
     threadId: "draft-one",
@@ -519,7 +523,7 @@ it("keeps a hidden skill tab bound to its owning session", () => {
   ).toBe("session-one")
 
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session-two" },
       selectedSession: session("session-two", "/session/two"),
     }),
@@ -532,7 +536,7 @@ it("keeps a hidden skill tab bound to its owning session", () => {
 })
 
 it("does not show the previous session's root while the next session hydrates", () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session-one" },
     selectedSession: session("session-one", "/session/one"),
   })
@@ -543,7 +547,7 @@ it("does not show the previous session's root while the next session hydrates", 
   )
   expect(screen.getByText("Changes at /session/one")).toBeDefined()
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session-two" },
     }),
   )
@@ -556,7 +560,7 @@ it("does not show the previous session's root while the next session hydrates", 
 })
 
 it("restores each session's workspace visibility and expansion", async () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session-one" },
     selectedSession: session("session-one", "/session/one"),
   })
@@ -568,7 +572,7 @@ it("restores each session's workspace visibility and expansion", async () => {
   )
   await user.click(screen.getByRole("button", { name: "Expand workspace" }))
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session-two" },
       selectedSession: session("session-two", "/session/two"),
     }),
@@ -578,7 +582,7 @@ it("restores each session's workspace visibility and expansion", async () => {
   )
   await user.click(screen.getByRole("button", { name: "Hide workspace" }))
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session-one" },
       selectedSession: session("session-one", "/session/one"),
     }),
@@ -590,7 +594,7 @@ it("restores each session's workspace visibility and expansion", async () => {
     screen.getByRole("tab", { name: "Changes", selected: true }),
   ).toBeDefined()
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session-two" },
       selectedSession: session("session-two", "/session/two"),
     }),
@@ -602,7 +606,7 @@ it("restores each session's workspace visibility and expansion", async () => {
 })
 
 it("hides file and side chat tabs from other sessions and restores their drafts", async () => {
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session-one" },
     selectedSession: session("session-one", "/session/one"),
   })
@@ -620,7 +624,7 @@ it("hides file and side chat tabs from other sessions and restores their drafts"
     "Session one draft",
   )
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session-two" },
       selectedSession: session("session-two", "/session/two"),
     }),
@@ -631,7 +635,7 @@ it("hides file and side chat tabs from other sessions and restores their drafts"
     screen.queryByRole("textbox", { name: "Message side chat" }),
   ).toBeNull()
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session-one" },
       selectedSession: session("session-one", "/session/one"),
     }),
@@ -820,7 +824,7 @@ it("queues selected text in a side chat draft without sending it", async () => {
   expect(
     screen.getByRole("dialog", { name: "Annotations" }).textContent,
   ).toContain("Consider this explanation.")
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
   expect(
     rpc.request.mock.calls.filter(([method]) => method === "sideChat/send"),
   ).toEqual([])
@@ -907,7 +911,7 @@ it("attaches side excerpts immediately and edits their comments without changing
         }
       : { skills: [] },
   )
-  useAppStore.setState({ promptDraft: inputParts("Keep main draft") })
+  useSessionStore.setState({ promptDraft: inputParts("Keep main draft") })
   const tabId = useWorkspaceStore.getState().addTab("chat")
   render(
     <WorkspaceFrame>
@@ -917,7 +921,7 @@ it("attaches side excerpts immediately and edits their comments without changing
     </WorkspaceFrame>,
   )
   const response = await screen.findByText("Side explanation")
-  const mainDraft = useAppStore.getState().promptDraft
+  const mainDraft = useSessionStore.getState().promptDraft
   selectQuote(response)
   await user.click(screen.getByRole("button", { name: "Add to chat" }))
   const side = () =>
@@ -946,11 +950,11 @@ it("attaches side excerpts immediately and edits their comments without changing
   expect(side()).toMatchObject({
     excerpts: [expect.objectContaining({ comment: "A note" })],
   })
-  expect(useAppStore.getState().promptDraft).toEqual(mainDraft)
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().promptDraft).toEqual(mainDraft)
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
   // Source session IDs belong to the server; navigation resolves the owning local tab.
   act(() => {
-    useAppStore.getState().addPromptExcerpt({
+    useSessionStore.getState().addPromptExcerpt({
       id: "main-copy",
       text: "Side explanation",
       source: {
@@ -969,7 +973,7 @@ it("attaches side excerpts immediately and edits their comments without changing
   expect(
     selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
   ).toBe(tabId)
-  act(() => useAppStore.getState().removePromptExcerpt("main-copy"))
+  act(() => useSessionStore.getState().removePromptExcerpt("main-copy"))
   await user.click(screen.getByRole("button", { name: "1 annotation" }))
   await user.click(screen.getByRole("button", { name: "Remove excerpt 1" }))
   expect(side()).toMatchObject({ excerpts: [] })
@@ -1005,14 +1009,14 @@ it("opens a new main excerpt at its source and Escape removes it without changin
   )
   selectQuote(screen.getByText("Main explanation"))
   await user.click(screen.getByRole("button", { name: "Add to chat" }))
-  expect(useAppStore.getState().promptExcerpts).toEqual([
+  expect(useSessionStore.getState().promptExcerpts).toEqual([
     expect.objectContaining({ text: "Main explanation" }),
   ])
   expect(document.activeElement).toBe(
     screen.getByRole("textbox", { name: "Excerpt comment (optional)" }),
   )
   await user.keyboard("{Escape}")
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
   expect(document.activeElement).toBe(
     screen.getByRole("textbox", { name: "Message the Mate" }),
   )
@@ -1048,7 +1052,7 @@ it("dismisses a selection on tab changes and does not recapture hidden side text
   expect(screen.queryByRole("toolbar")).toBeNull()
   await user.click(screen.getByRole("textbox", { name: "Message side chat" }))
   expect(screen.queryByRole("toolbar")).toBeNull()
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
 })
 
 it("Escape dismisses the selection toolbar without closing a narrow side workspace", () => {
@@ -1099,7 +1103,7 @@ it("ignores delayed native selections after tab or session changes and accepts o
     url: "https://example.com",
   }
   act(() => callback(selection))
-  expect(useAppStore.getState().promptExcerpts).toEqual([
+  expect(useSessionStore.getState().promptExcerpts).toEqual([
     expect.objectContaining({ text: "Browser quote" }),
   ])
   expect(document.activeElement).toBe(
@@ -1112,12 +1116,12 @@ it("ignores delayed native selections after tab or session changes and accepts o
     callback(selection)
     callback({ ...selection, action: "chat" })
   })
-  expect(useAppStore.getState().promptExcerpts).toHaveLength(1)
+  expect(useSessionStore.getState().promptExcerpts).toHaveLength(1)
   expect(
     useWorkspaceStore.getState().tabs.find((tab) => tab.kind === "chat"),
   ).toMatchObject({ excerpts: [] })
   act(() => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "other" },
       promptExcerpts: [],
     })
@@ -1126,7 +1130,7 @@ it("ignores delayed native selections after tab or session changes and accepts o
     callback(selection)
     callback({ ...selection, action: "chat" })
   })
-  expect(useAppStore.getState().promptExcerpts).toEqual([])
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
   expect(
     useWorkspaceStore.getState().tabs.filter((tab) => tab.kind === "chat"),
   ).toHaveLength(1)
@@ -1156,7 +1160,7 @@ it("rebinds native shortcuts to the selected session and releases listeners on u
   )
   try {
     act(() => {
-      useAppStore.setState({ selection: { sessionId: "second" } })
+      useSessionStore.setState({ selection: { sessionId: "second" } })
     })
     act(() => {
       for (const listener of listeners) listener("new-side-chat")

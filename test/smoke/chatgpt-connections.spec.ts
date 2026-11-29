@@ -1,7 +1,7 @@
 import { expect, test, type WebSocketRoute } from "@playwright/test"
 import { createServer, type ViteDevServer } from "vite"
 import type { ChatGPTConnectionState } from "../../src/server/chatgpt-connections.ts"
-import { providerPresets } from "../../src/runtime/provider-presets.ts"
+import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
 import type {
   ModelRoutePreview,
   ModelRoutePreviewRequest,

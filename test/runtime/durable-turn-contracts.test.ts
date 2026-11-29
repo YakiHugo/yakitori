@@ -16,8 +16,8 @@ import {
   type ModelContentBlock,
   ModelStopReason,
   type StreamFn,
-} from "../../src/runtime/model.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
+} from "../../src/runtime/models/model.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
 import { mediaPresentation } from "../../src/runtime/tools/result-output.ts"
 import {
   createToolRegistry,

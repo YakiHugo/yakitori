@@ -1,13 +1,13 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { ShieldAlert } from "lucide-react"
 import type { ExecutionEntry } from "../execution-view.ts"
-import { useAppStore, useExecutionView } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useExecutionView, useSessionStore } from "../store/renderer-stores.ts"
 import { Button } from "./ui/button.tsx"
 
 export function ApprovalBar() {
   const view = useExecutionView()
-  const inFlightActions = useAppStore((state) => state.inFlightActions)
-  const resolvePermission = useAppStore((state) => state.resolvePermission)
+  const inFlightActions = useSessionStore((state) => state.inFlightActions)
+  const resolvePermission = useSessionStore((state) => state.resolvePermission)
 
   const pending = view.entries.filter(
     (entry): entry is Extract<ExecutionEntry, { kind: "permission" }> =>

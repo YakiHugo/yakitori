@@ -6,7 +6,7 @@ import type {
   ModelUserContentBlock,
   ModelRequest,
   ModelStreamEvent,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import { withSDKResponse } from "../support/sdk-response.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 
@@ -430,7 +430,7 @@ it("projects PDF raster fallback separately while delegating ordinary inline and
   const { createRolloutAssets } = await import(
     "../../src/core/rollout-assets.ts"
   )
-  const { prepareModelMedia } = await import("../../src/runtime/model-media.ts")
+  const { prepareModelMedia } = await import("../../src/runtime/models/model-media.ts")
   const { pdfFixture } = await import("./tools/pdf-fixture.ts")
   const root = await mkdtemp(join(tmpdir(), "native-image-projection-"))
   try {

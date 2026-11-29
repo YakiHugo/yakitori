@@ -3,12 +3,12 @@ import {
   type ChatGPTPlanAccess,
   createChatGPTPlanProvider,
   discoverChatGPTPlanModels,
-} from "../../src/runtime/chatgpt-plan-provider.ts"
-import { toChatGPTPlanRequest } from "../../src/runtime/chatgpt-plan-request.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
-import { createOpenAITurnTransport } from "../../src/runtime/openai-provider.ts"
-import { chatGPTPlanResponsesProfile } from "../../src/runtime/openai-responses-profiles.ts"
+} from "../../src/runtime/providers/chatgpt-plan-provider.ts"
+import { toChatGPTPlanRequest } from "../../src/runtime/providers/chatgpt-plan-request.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
+import { createOpenAITurnTransport } from "../../src/runtime/providers/openai-provider.ts"
+import { chatGPTPlanResponsesProfile } from "../../src/runtime/providers/openai-responses-profiles.ts"
 
 const access = {
   clientId: "oaiapp_fake",

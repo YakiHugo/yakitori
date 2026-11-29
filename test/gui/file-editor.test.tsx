@@ -11,10 +11,8 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { WorkspaceFilePreview } from "../../src/gui/components/workspace-files.tsx"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock("../../src/gui/lib/rpc-client.ts", async (original) => ({
@@ -39,7 +37,7 @@ vi.mock("../../src/gui/components/code-editor.tsx", () => ({
   ),
 }))
 beforeEach(() => {
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
   request.mockReset()
   request.mockImplementation(async (method) =>
     method === "workspace/read"
@@ -59,7 +57,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 it("edits the complete file and keeps the draft across focus and agent turn updates", async () => {
@@ -79,7 +77,7 @@ it("edits the complete file and keeps the draft across focus and agent turn upda
   fireEvent.change(editor, { target: { value: "my unsaved draft\n" } })
   act(() => {
     window.dispatchEvent(new Event("focus"))
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: { ...state.execution, activeTurnId: "new-turn" },
     }))
   })

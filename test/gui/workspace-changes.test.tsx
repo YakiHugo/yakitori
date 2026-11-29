@@ -3,10 +3,8 @@ import { act, cleanup, render, screen, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { WorkspaceChanges } from "../../src/gui/components/workspace-changes.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import type {
   GitDiffResponse,
@@ -44,7 +42,7 @@ const status: GitStatusResponse = {
 }
 
 beforeEach(() => {
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
   useWorkspaceStore.setState({
     tabs: [{ id: "changes", kind: "changes" }],
     sessionId: undefined,

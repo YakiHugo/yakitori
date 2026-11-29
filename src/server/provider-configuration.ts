@@ -5,10 +5,10 @@ export type {
   ProviderConfiguration,
 } from "../protocol/providers.ts"
 
-import { requireInstructionProfileId } from "../runtime/model-catalog.ts"
-import { resolveProviderBackend } from "../runtime/provider-backend.ts"
-import type { ConfiguredModel } from "../runtime/provider-presets.ts"
-import { providerServices } from "../runtime/provider-services.ts"
+import { requireInstructionProfileId } from "../runtime/models/model-catalog.ts"
+import { resolveProviderBackend } from "../runtime/models/provider-backend.ts"
+import type { ConfiguredModel } from "../runtime/models/provider-presets.ts"
+import { providerServices } from "../runtime/models/provider-services.ts"
 import { supportsOpenAIRequestWarmup } from "../shared/request-warmup-policy.ts"
 import { ConfigurationError } from "./config-errors.ts"
 

@@ -5,13 +5,13 @@ import { expect, it } from "vitest"
 import {
   genericMessagesProfile,
   kimiCodeMessagesProfile,
-} from "../../src/runtime/anthropic-messages-profiles.ts"
+} from "../../src/runtime/providers/anthropic-messages-profiles.ts"
 import type {
   ModelImageBlock,
   ModelRequest,
   ModelStreamEvent,
-} from "../../src/runtime/model.ts"
-import { prepareModelMedia } from "../../src/runtime/model-media.ts"
+} from "../../src/runtime/models/model.ts"
+import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
 import { withSDKResponse } from "../support/sdk-response.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 

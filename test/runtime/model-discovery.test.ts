@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest"
-import codexRelease from "../../src/runtime/codex-client-version.json" with {
+import codexRelease from "../../src/runtime/providers/codex-client-version.json" with {
   type: "json",
 }
 import {
   discoverCodexModels,
   discoverOpenAiCompatibleModels,
-} from "../../src/runtime/model-discovery.ts"
-import { createDiscoveringModelsManager } from "../../src/runtime/models-manager.ts"
+} from "../../src/runtime/models/model-discovery.ts"
+import { createDiscoveringModelsManager } from "../../src/runtime/models/models-manager.ts"
 import { getDelegationInstructions } from "../../src/runtime/prompt-registry.ts"
 import {
   SessionConfiguration,

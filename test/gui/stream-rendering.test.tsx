@@ -8,7 +8,7 @@ import {
   createExecutionViewState,
   reduceExecutionView,
 } from "../../src/gui/execution-view.ts"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 
 vi.mock("react-markdown", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-markdown")>()
@@ -22,7 +22,7 @@ afterEach(() => {
 
 it("streams new text without parsing unchanged history or reasoning again", () => {
   const at = "2026-09-20T00:00:00Z"
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session_1" },
     execution: {
       ...createExecutionViewState(),
@@ -63,7 +63,7 @@ it("streams new text without parsing unchanged history or reasoning again", () =
   vi.mocked(Markdown).mockClear()
 
   act(() => {
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: reduceExecutionView(state.execution, {
         type: "transient",
         event: {
@@ -119,7 +119,7 @@ it("updates memoized Markdown when text, styling, or workspace changes", () => {
 
 it("defers parsing hidden reasoning and expands the latest streamed text", () => {
   const at = "2026-09-20T00:00:00Z"
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: "session_1" },
     execution: {
       ...createExecutionViewState(),
@@ -146,7 +146,7 @@ it("defers parsing hidden reasoning and expands the latest streamed text", () =>
 
   const appendReasoning = (delta: string) =>
     act(() => {
-      useAppStore.setState((state) => ({
+      useSessionStore.setState((state) => ({
         execution: reduceExecutionView(state.execution, {
           type: "transient",
           event: {

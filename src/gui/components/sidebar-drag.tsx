@@ -8,7 +8,8 @@ import {
 import { createPortal } from "react-dom"
 import type { SidebarChange } from "../../protocol/sidebar.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
-import { sessionListKey, useAppStore } from "../store/app-store.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import { sessionListKey } from "../store/sidebar-store.ts"
 
 export const SidebarDragKind = createContext<string | undefined>(undefined)
 
@@ -33,7 +34,6 @@ function dropAt(
   element: HTMLElement,
   y: number,
 ): Drop | undefined {
-  const state = useAppStore.getState()
   const kind = element.dataset.sidebarDrop
   const id = element.dataset.dropId
   const after =
@@ -45,11 +45,14 @@ function dropAt(
     id !== "pinned" &&
     id !== source.id
   ) {
-    const ids = state.sidebar.sections
-      .map((section) => section.id)
+    const ids = useSidebarStore
+      .getState()
+      .sidebar.sections.map((section) => section.id)
       .filter((sectionId) => sectionId !== source.id)
     if (
-      !state.sidebar.sections.some((section) => section.id === source.id) ||
+      !useSidebarStore
+        .getState()
+        .sidebar.sections.some((section) => section.id === source.id) ||
       !ids.includes(id)
     )
       return
@@ -62,12 +65,15 @@ function dropAt(
     }
   }
   if (source.kind === "project") {
-    const project = state.projects.find((project) => project.id === source.id)
+    const project = useSidebarStore
+      .getState()
+      .projects.find((project) => project.id === source.id)
     if (
       kind === "project" &&
       id &&
       id !== source.id &&
-      project?.pinned === state.projects.find((p) => p.id === id)?.pinned
+      project?.pinned ===
+        useSidebarStore.getState().projects.find((p) => p.id === id)?.pinned
     )
       return {
         element,
@@ -99,7 +105,10 @@ function dropAt(
     }
   const sectionId = element.dataset.dropSection
   if (kind !== "session" || !sectionId || !id || id === source.id) return
-  const list = state.sessionsByProject[sessionListKey(undefined, { sectionId })]
+  const list =
+    useSidebarStore.getState().sessionsByProject[
+      sessionListKey(undefined, { sectionId })
+    ]
   const rows = list?.sessions ?? []
   const next = rows
     .slice(rows.findIndex((row) => row.id === id) + 1)
@@ -173,17 +182,18 @@ export function SidebarDragSurface({
         setAnnouncement("Move cancelled.")
         return
       }
-      const state = useAppStore.getState()
       setAnnouncement("Saving order…")
       const completion = drop.change
-        ? state.changeSidebar(drop.change)
+        ? useSidebarStore.getState().changeSidebar(drop.change)
         : drop.project
-          ? state.moveProject(
-              drag.source.id,
-              drop.project.targetId,
-              drop.project.after,
-            )
-          : state.toggleProjectPinned(drag.source.id)
+          ? useSidebarStore
+              .getState()
+              .moveProject(
+                drag.source.id,
+                drop.project.targetId,
+                drop.project.after,
+              )
+          : useSidebarStore.getState().toggleProjectPinned(drag.source.id)
       void completion.then((done) => {
         setAnnouncement(
           done
@@ -254,7 +264,7 @@ export function SidebarDragSurface({
         hoverId = nextHover
         if (nextHover)
           hoverTimer = setTimeout(
-            () => useAppStore.getState().setSectionOpen(nextHover, true),
+            () => useSidebarStore.getState().setSectionOpen(nextHover, true),
             450,
           )
       }
@@ -340,7 +350,7 @@ export function SidebarDragSurface({
             document.querySelector("dialog[open]")
           )
             return
-          const state = useAppStore.getState()
+          const state = useSessionStore.getState()
           if (
             state.inFlightActions.has("sidebar-update") ||
             state.inFlightActions.has("project-order")

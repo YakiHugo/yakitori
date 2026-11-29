@@ -1,4 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import {
   Files,
   FolderOpen,
@@ -20,10 +19,16 @@ import { flushSync } from "react-dom"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
 import { connectBrowserViewRequests } from "../browser-view-requests.ts"
 import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { hasInputDraft, trimInputDraft } from "../input-draft.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
-import { selectCurrentThreadId, useAppStore } from "../store/app-store.ts"
 import { useEngineStore } from "../store/engine-store.ts"
+import {
+  useSessionStore,
+  useSidebarStore,
+  useUiOverlayStore,
+} from "../store/renderer-stores.ts"
+import { selectCurrentThreadId } from "../store/session-state.ts"
 import {
   isSideChatExpired,
   selectWorkspacePresentation,
@@ -78,9 +83,9 @@ export function WorkspaceFrame({
   )
   const setOpen = useWorkspaceStore((state) => state.setOpen)
   const tabs = useWorkspaceStore((state) => state.tabs)
-  const nativeSessionId = useAppStore((state) => state.selection.sessionId)
-  const nativeThreadId = useAppStore(selectCurrentThreadId)
-  const sessionThreadIds = useAppStore((state) => state.sessionThreadIds)
+  const nativeSessionId = useSessionStore((state) => state.selection.sessionId)
+  const nativeThreadId = useSessionStore(selectCurrentThreadId)
+  const sessionThreadIds = useSessionStore((state) => state.sessionThreadIds)
   const externalEngine = useEngineStore((state) => state.engineId)
   const externalSessionId = useEngineStore((state) => state.sessionId)
   const externalCwd = useEngineStore(
@@ -95,20 +100,23 @@ export function WorkspaceFrame({
         ?.projectId,
   )
   const external = externalEngine !== undefined
-  const settingsOpen = useAppStore(
+  const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
   )
-  const projectName = useAppStore((state) => {
-    const projectId =
-      external && externalSessionId !== undefined
-        ? externalProjectId
-        : state.selection.sessionId === undefined
-          ? state.currentProject
-          : state.selectedSession?.id === state.selection.sessionId
-            ? state.selectedSession.projectId
-            : undefined
-    return state.projects.find((project) => project.id === projectId)?.name
-  })
+  const selectedSession = useSessionStore((state) => state.selectedSession)
+  const projects = useSidebarStore((state) => state.projects)
+  const currentProject = useSidebarStore((state) => state.currentProject)
+  const nativeProject =
+    nativeSessionId === undefined
+      ? currentProject
+      : selectedSession?.id === nativeSessionId
+        ? selectedSession.projectId
+        : undefined
+  const projectId =
+    external && externalSessionId !== undefined
+      ? externalProjectId
+      : nativeProject
+  const projectName = projects.find((project) => project.id === projectId)?.name
   const sessionId = external
     ? (externalSessionId ?? `engine-draft:${externalEngine}`)
     : nativeSessionId
@@ -140,11 +148,11 @@ export function WorkspaceFrame({
   const closeTab = useWorkspaceStore((state) => state.closeTab)
   const openFile = useWorkspaceStore((state) => state.openFile)
   const askInSideChat = useWorkspaceStore((state) => state.askInSideChat)
-  const selectionRevision = useAppStore(
+  const selectionRevision = useSessionStore(
     (state) => state.sessionSelectionIntentRevision,
   )
-  const excerpts = useAppStore((state) => state.promptExcerpts)
-  const addPromptExcerpt = useAppStore((state) => state.addPromptExcerpt)
+  const excerpts = useSessionStore((state) => state.promptExcerpts)
+  const addPromptExcerpt = useSessionStore((state) => state.addPromptExcerpt)
   const shell = useRef<HTMLDivElement>(null)
   const workspaceToggle = useRef<HTMLButtonElement>(null)
   const launcherInput = useRef<HTMLInputElement>(null)
@@ -179,15 +187,13 @@ export function WorkspaceFrame({
   const [overviewOpen, setOverviewOpen] = useState(false)
   const overviewTrigger = useRef<HTMLButtonElement>(null)
   const overview = useRef<HTMLElement>(null)
-  const apiBase = useAppStore((state) => state.apiBase)
-  const nativeCwd = useAppStore((state) =>
-    state.selection.sessionId === undefined
-      ? state.projects.find((project) => project.id === state.currentProject)
-          ?.roots[0]
-      : state.selectedSession?.id === state.selection.sessionId
-        ? state.selectedSession.workingDirectory
-        : undefined,
-  )
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const nativeCwd =
+    nativeSessionId === undefined
+      ? projects.find((project) => project.id === currentProject)?.roots[0]
+      : selectedSession?.id === nativeSessionId
+        ? selectedSession.workingDirectory
+        : undefined
   const cwd = external
     ? externalSessionId === undefined
       ? nativeCwd
@@ -371,7 +377,7 @@ export function WorkspaceFrame({
   }, [])
   useEffect(() => {
     return window.yakitoriDesktop?.browser?.onShortcut((action) => {
-      if (useAppStore.getState().settingsSection !== undefined) return
+      if (useUiOverlayStore.getState().settingsSection !== undefined) return
       if (action === "toggle-workspace")
         setOpen(!selectWorkspacePresentation(useWorkspaceStore.getState()).open)
       else if (!external || action !== "new-side-chat")
@@ -389,7 +395,7 @@ export function WorkspaceFrame({
     const keydown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
-        useAppStore.getState().settingsSection !== undefined ||
+        useUiOverlayStore.getState().settingsSection !== undefined ||
         document.querySelector("dialog[open]") ||
         event.isComposing
       )
@@ -710,7 +716,7 @@ export function WorkspaceFrame({
                         !workspace.open ||
                         workspace.activeId !== tab.id ||
                         tab.workspaceSessionId !==
-                          selectCurrentThreadId(useAppStore.getState())
+                          selectCurrentThreadId(useSessionStore.getState())
                       )
                         return
                       const excerpt: ContextExcerpt = {
@@ -873,7 +879,7 @@ export function WorkspaceFrame({
               )}
               key={`${apiBase}:${selectionRevision}:${open}:${activeId}`}
               onAddToConversation={(excerpt, sideChatId) => {
-                const app = useAppStore.getState()
+                const app = useSessionStore.getState()
                 if (
                   app.apiBase !== apiBase ||
                   app.sessionSelectionIntentRevision !== selectionRevision
@@ -896,7 +902,7 @@ export function WorkspaceFrame({
                 })
               }}
               onAskInSideChat={(excerpt, sideChatId) => {
-                const app = useAppStore.getState()
+                const app = useSessionStore.getState()
                 if (
                   app.apiBase !== apiBase ||
                   app.sessionSelectionIntentRevision !== selectionRevision

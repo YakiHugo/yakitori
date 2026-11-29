@@ -1,11 +1,11 @@
 import { useState } from "react"
 import { createRoot } from "react-dom/client"
 import { ModelSelector } from "../../../src/gui/components/model-selector.tsx"
-import { useAppStore } from "../../../src/gui/store/app-store.ts"
+import { useProvidersStore } from "../../../src/gui/store/renderer-stores.ts"
 import type { ModelSelection } from "../../../src/protocol/events.ts"
 import "../../../src/gui/styles/globals.css"
 
-useAppStore.setState({
+useProvidersStore.setState({
   providers: [
     {
       name: "tencent",

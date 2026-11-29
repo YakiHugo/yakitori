@@ -10,27 +10,30 @@ import {
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { SidebarChange } from "../../src/core/session-sidebar.ts"
+import type { SidebarChange } from "../../src/protocol/sidebar.ts"
 import { App } from "../../src/gui/app.tsx"
 import {
   createExecutionViewState,
   reduceExecutionView,
 } from "../../src/gui/execution-view.ts"
 import {
-  createInitialAppState,
-  sessionListKey,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+  useProvidersStore,
+  useSessionStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
+import { sessionListKey } from "../../src/gui/store/sidebar-store.ts"
 import { createEventEnvelope, EventType } from "../../src/kernel/events.ts"
 import type { AppSessionEventEnvelope } from "../../src/protocol/events.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
 
 const sessionId = "session_1"
 
 beforeEach(() => {
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 afterEach(() => {
@@ -40,7 +43,7 @@ afterEach(() => {
 describe("app shell", () => {
   it("interrupts the main turn with Escape without changing its draft, and does nothing when idle", async () => {
     const cancelTurn = vi.fn(async (_turnId: string) => {})
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId },
       selectedSession: sessionDetail(),
       execution: { ...createExecutionViewState(), activeTurnId: "turn_esc" },
@@ -56,7 +59,9 @@ describe("app shell", () => {
       expect(cancelTurn).toHaveBeenCalledExactlyOnceWith("turn_esc"),
     )
     expect(editor.textContent).toBe("keep this draft")
-    act(() => useAppStore.setState({ execution: createExecutionViewState() }))
+    act(() =>
+      useSessionStore.setState({ execution: createExecutionViewState() }),
+    )
     await act(async () =>
       fireEvent.keyDown(editor, { key: "Escape", keyCode: 27 }),
     )
@@ -64,7 +69,7 @@ describe("app shell", () => {
   })
 
   it("keeps the selected conversation title in the window toolbar", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId },
       selectedSession: sessionDetail(),
     })
@@ -82,14 +87,14 @@ describe("app shell", () => {
       }),
     ).toBeNull()
     act(() =>
-      useAppStore.setState({
+      useSessionStore.setState({
         selectedSession: sessionDetail({ title: "Renamed task" }),
       }),
     )
     expect(
       within(toolbar).getByRole("heading", { name: "Renamed task" }),
     ).toBeDefined()
-    act(() => useAppStore.getState().openSettings())
+    act(() => useUiOverlayStore.getState().openSettings())
     expect(
       within(toolbar).queryByRole("heading", { name: "Renamed task" }),
     ).toBeNull()
@@ -103,7 +108,7 @@ describe("app shell", () => {
     render(<App />)
     expect(screen.queryByLabelText("Session telemetry")).toBeNull()
     act(() =>
-      useAppStore.setState({
+      useSessionStore.setState({
         selection: { sessionId },
         selectedSession: sessionDetail(),
       }),
@@ -122,7 +127,7 @@ describe("app shell", () => {
   })
 
   it("renders an alert with the store error message", () => {
-    useAppStore.setState({
+    setTestRendererState({
       message: "Could not open event stream.",
       // The pinned sidebar group auto-loads on mount, and starting that task
       // clears the transient message; seed the list as already loaded.
@@ -138,7 +143,7 @@ describe("app shell", () => {
   })
 
   it("keeps model catalog failures visible while unrelated tasks clear their messages", () => {
-    useAppStore.setState({
+    setTestRendererState({
       providersError: "The model catalog is unavailable.",
       message: "Another task failed.",
       sessionsByProject: {
@@ -147,16 +152,16 @@ describe("app shell", () => {
     })
     render(<App />)
     expect(screen.getByRole("alert").textContent).toBe("Another task failed.")
-    act(() => useAppStore.setState({ message: "" }))
+    act(() => useSessionStore.setState({ message: "" }))
     expect(screen.getByRole("alert").textContent).toBe(
       "The model catalog is unavailable.",
     )
-    act(() => useAppStore.setState({ providersError: undefined }))
+    act(() => useProvidersStore.setState({ providersError: undefined }))
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
   it("keeps archived session actions unavailable until replay completes", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId },
       selectedSession: sessionDetail({ archived: true }),
       hydratingSessionId: sessionId,
@@ -165,7 +170,7 @@ describe("app shell", () => {
     expect(
       screen.queryByRole("button", { name: "Restore conversation" }),
     ).toBeNull()
-    act(() => useAppStore.setState({ hydratingSessionId: undefined }))
+    act(() => useSessionStore.setState({ hydratingSessionId: undefined }))
     expect(
       screen.getByRole("button", { name: "Restore conversation" }),
     ).toBeDefined()
@@ -176,7 +181,7 @@ describe("app shell", () => {
     const changeSidebar = vi.fn((_change: SidebarChange) =>
       Promise.resolve(true),
     )
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId },
       selectedSession: sessionDetail({ archived: true }),
       changeSidebar,
@@ -197,7 +202,7 @@ describe("app shell", () => {
   it("keeps the interrupt action available for an archived active turn", async () => {
     const user = userEvent.setup()
     const cancelTurn = vi.fn((_turnId: string) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId },
       selectedSession: sessionDetail({
         archived: true,
@@ -228,7 +233,7 @@ describe("app shell", () => {
   it("opens the parent session from the fork chip", async () => {
     const user = userEvent.setup()
     const selectSession = vi.fn((_selectedId: string) => Promise.resolve())
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId },
       selectedSession: sessionDetail({ parentSessionId: "session_parent" }),
       selectSession,
@@ -241,7 +246,7 @@ describe("app shell", () => {
   })
 
   it("lists queued follow-ups without the removed activity status bar", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId },
       selectedSession: sessionDetail({ activeTurnId: "turn_1" }),
       queuedItems: [

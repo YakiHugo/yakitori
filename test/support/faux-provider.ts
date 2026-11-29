@@ -7,8 +7,8 @@ import type {
   ModelStopReason,
   ModelStreamEvent,
   StreamFn,
-} from "../../src/runtime/model.ts"
-import { ModelStopReason as StopReason } from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
+import { ModelStopReason as StopReason } from "../../src/runtime/models/model.ts"
 
 export type FauxRequestAssertion = (
   request: ModelRequest,

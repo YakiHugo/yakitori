@@ -10,7 +10,7 @@ vi.mock("@modelcontextprotocol/sdk/client/auth.js", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   auth: sdk.auth,
 }))
-import { createMcpOAuth } from "../../src/runtime/mcp-oauth.ts"
+import { createMcpOAuth } from "../../src/runtime/extensions/mcp-oauth.ts"
 
 const config = {
   url: "https://fixture.invalid/mcp",

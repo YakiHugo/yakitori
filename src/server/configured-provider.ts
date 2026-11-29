@@ -1,6 +1,6 @@
-import { createBedrockConverseProvider } from "../runtime/bedrock-converse-provider.ts"
-import { configuredModelWithDefaults } from "../runtime/configured-model-defaults.ts"
-import { prepareGrokRequest } from "../runtime/grok-request.ts"
+import { createBedrockConverseProvider } from "../runtime/providers/bedrock-converse-provider.ts"
+import { configuredModelWithDefaults } from "../runtime/models/configured-model-defaults.ts"
+import { prepareGrokRequest } from "../runtime/providers/grok-request.ts"
 import {
   createAnthropicTurnTransport,
   createChatCompletionsProvider,
@@ -13,11 +13,11 @@ import {
   type ModelProvider,
   type StreamFn,
 } from "../runtime/index.ts"
-import type { ModelClientSession } from "../runtime/model-provider.ts"
-import type { ModelsManager } from "../runtime/models-manager.ts"
-import { grokResponsesProfile } from "../runtime/openai-responses-profiles.ts"
-import { resolveProviderBackend } from "../runtime/provider-backend.ts"
-import type { ConfiguredModel } from "../runtime/provider-presets.ts"
+import type { ModelClientSession } from "../runtime/models/model-provider.ts"
+import type { ModelsManager } from "../runtime/models/models-manager.ts"
+import { grokResponsesProfile } from "../runtime/providers/openai-responses-profiles.ts"
+import { resolveProviderBackend } from "../runtime/models/provider-backend.ts"
+import type { ConfiguredModel } from "../runtime/models/provider-presets.ts"
 import type { ProviderConfiguration } from "./provider-configuration.ts"
 
 export function createConfiguredProvider(

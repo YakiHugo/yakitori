@@ -461,7 +461,7 @@ describe("live Session actor", () => {
       sourceThreadId: edited.id,
       beforeTurnId: "turn_edited",
     })
-    const ids = (await store.listThreads({ view: "sessions" })).threads.map(
+    const ids = (await store.sidebar.listSessions({})).threads.map(
       (thread) => thread.id,
     )
     expect(ids).toHaveLength(2)

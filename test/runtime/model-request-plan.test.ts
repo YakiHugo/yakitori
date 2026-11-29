@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
-import type { ModelRequest } from "../../src/runtime/model.ts"
-import type { ResolvedModel } from "../../src/runtime/model-catalog.ts"
-import { prepareModelRequestPlan } from "../../src/runtime/model-request-plan.ts"
+import type { ModelRequest } from "../../src/runtime/models/model.ts"
+import type { ResolvedModel } from "../../src/runtime/models/model-catalog.ts"
+import { prepareModelRequestPlan } from "../../src/runtime/models/model-request-plan.ts"
 
 const model: ResolvedModel = {
   provider: "account",

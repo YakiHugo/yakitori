@@ -7,7 +7,7 @@ import {
   createAppRpcClient,
   type AppRpcClient,
 } from "../../src/gui/lib/rpc-client.ts"
-import { ModelStopReason } from "../../src/runtime/model.ts"
+import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import { createYakitoriApplication } from "../../src/server/application.ts"
 import { MessageProcessor } from "../../src/server/rpc/message-processor.ts"
 

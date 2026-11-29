@@ -1,7 +1,7 @@
 import { createServer } from "node:http"
 import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 import type { ProviderConfiguration } from "../../src/protocol/providers.ts"
-import { providerPresets } from "../../src/runtime/provider-presets.ts"
+import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { requireConfiguredModels } from "../../src/server/provider-configuration.ts"

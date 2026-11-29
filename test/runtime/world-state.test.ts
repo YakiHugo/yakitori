@@ -4,7 +4,7 @@ import {
   createProjectInstructionsSection,
   createSkillsSection,
   createGoalSection,
-} from "../../src/runtime/native-context-sections.ts"
+} from "../../src/runtime/models/native-context-sections.ts"
 import { applyJsonMergePatch } from "../../src/kernel/json-equality.ts"
 import type { ProjectInstructions } from "../../src/runtime/project-instructions.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"

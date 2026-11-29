@@ -10,7 +10,7 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js"
 import { expect, it } from "vitest"
-import { createMcpConnectionManager } from "../../src/runtime/mcp-connection-manager.ts"
+import { createMcpConnectionManager } from "../../src/runtime/extensions/mcp-connection-manager.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { canonicalToolName } from "../../src/runtime/tools/tool-name.ts"
 

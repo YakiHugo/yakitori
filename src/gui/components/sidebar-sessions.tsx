@@ -1,4 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import {
   Archive,
   ArchiveRestore,
@@ -12,11 +11,10 @@ import {
 } from "lucide-react"
 import { useState } from "react"
 import type { ApiSessionSummary } from "../../protocol/application.ts"
-import {
-  type SidebarListFilter,
-  sessionListKey,
-  useAppStore,
-} from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import type { SidebarListFilter } from "../store/sidebar-store.ts"
+import { sessionListKey } from "../store/sidebar-store.ts"
 import { SessionStatus } from "./session-status.tsx"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
 import { SidebarDialog, SidebarMenu } from "./sidebar-surfaces.tsx"
@@ -34,16 +32,16 @@ export function SessionItems({
     ...(sectionId === undefined ? {} : { sectionId }),
     ...(archived === undefined ? {} : { archived }),
   }
-  const list = useAppStore(
+  const list = useSidebarStore(
     (state) => state.sessionsByProject[sessionListKey(projectId, filter)],
   )
-  const selectedId = useAppStore((state) => state.selection.sessionId)
-  const selectSession = useAppStore((state) => state.selectSession)
-  const deleteSession = useAppStore((state) => state.deleteSession)
-  const loadSessions = useAppStore((state) => state.loadSessions)
-  const inFlight = useAppStore((state) => state.inFlightActions)
-  const changeSidebar = useAppStore((state) => state.changeSidebar)
-  const sections = useAppStore((state) => state.sidebar.sections)
+  const selectedId = useSessionStore((state) => state.selection.sessionId)
+  const selectSession = useSessionStore((state) => state.selectSession)
+  const deleteSession = useSessionStore((state) => state.deleteSession)
+  const loadSessions = useSidebarStore((state) => state.loadSessions)
+  const inFlight = useSessionStore((state) => state.inFlightActions)
+  const changeSidebar = useSidebarStore((state) => state.changeSidebar)
+  const sections = useSidebarStore((state) => state.sidebar.sections)
   const [renaming, setRenaming] = useState<ApiSessionSummary>()
   const [pendingDeleteId, setPendingDeleteId] = useState<string>()
   const sessions = list?.sessions ?? []

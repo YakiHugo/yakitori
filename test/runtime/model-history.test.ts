@@ -4,15 +4,15 @@ import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
-import { toAnthropicMessages } from "../../src/runtime/anthropic-provider.ts"
-import { toChatCompletionsMessages } from "../../src/runtime/chat-completions-provider.ts"
-import { toGeminiContents } from "../../src/runtime/gemini-provider.ts"
+import { toAnthropicMessages } from "../../src/runtime/providers/anthropic-provider.ts"
+import { toChatCompletionsMessages } from "../../src/runtime/providers/chat-completions-provider.ts"
+import { toGeminiContents } from "../../src/runtime/providers/gemini-provider.ts"
 import {
   type ModelMessage,
   ModelStopReason,
   type StreamFn,
-} from "../../src/runtime/model.ts"
-import { toOpenAIInput } from "../../src/runtime/openai-provider.ts"
+} from "../../src/runtime/models/model.ts"
+import { toOpenAIInput } from "../../src/runtime/providers/openai-provider.ts"
 import {
   createToolRegistry,
   plainToolName,

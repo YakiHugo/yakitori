@@ -1,8 +1,8 @@
 import { expect, it } from "vitest"
 import type { ProviderConfiguration } from "../../src/protocol/providers.ts"
-import { createGrokProvider } from "../../src/runtime/grok-provider.ts"
-import type { ModelProviderCapabilities } from "../../src/runtime/model-provider.ts"
-import { resolveProviderBackend } from "../../src/runtime/provider-backend.ts"
+import { createGrokProvider } from "../../src/runtime/providers/grok-provider.ts"
+import type { ModelProviderCapabilities } from "../../src/runtime/models/model-provider.ts"
+import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { requireProviderConfiguration } from "../../src/server/provider-configuration.ts"
 

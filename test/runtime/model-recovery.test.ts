@@ -4,8 +4,8 @@ import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
-import type { ModelMessage, StreamFn } from "../../src/runtime/model.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
+import type { ModelMessage, StreamFn } from "../../src/runtime/models/model.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
 import {
   createToolRegistry,
   plainToolName,

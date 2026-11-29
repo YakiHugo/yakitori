@@ -7,16 +7,14 @@ import {
   createExecutionViewState,
   reduceExecutionView,
 } from "../../src/gui/execution-view.ts"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { LiveSessionEvent } from "../../src/runtime/live-events.ts"
 
 const sessionId = "session_1"
 
 beforeEach(() => {
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 afterEach(() => {
@@ -33,7 +31,7 @@ describe("approval bar", () => {
         _behavior: "allow" | "deny",
       ) => Promise.resolve(),
     )
-    useAppStore.setState({
+    useSessionStore.setState({
       execution: seedExecution([
         {
           type: "permission.requested",
@@ -82,13 +80,13 @@ describe("approval bar", () => {
       action: "run_command",
       createdAt: "2026-08-25T00:00:00.000Z",
     }
-    useAppStore.setState({ execution: seedExecution([requested]) })
+    useSessionStore.setState({ execution: seedExecution([requested]) })
     const { container } = render(<ApprovalBar />)
 
     expect(screen.getByRole("button", { name: "Allow" })).not.toBeNull()
 
     act(() => {
-      useAppStore.setState({
+      useSessionStore.setState({
         execution: seedExecution([
           requested,
           {
@@ -108,7 +106,7 @@ describe("approval bar", () => {
   })
 
   it("disables actions while the permission resolution is in flight", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       execution: seedExecution([
         {
           type: "permission.requested",
@@ -143,7 +141,7 @@ describe("approval bar", () => {
         _behavior: "allow" | "deny",
       ) => Promise.resolve(),
     )
-    useAppStore.setState({
+    useSessionStore.setState({
       execution: seedExecution([
         {
           type: "permission.requested",

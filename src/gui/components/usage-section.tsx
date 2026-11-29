@@ -1,7 +1,7 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { LoaderCircle } from "lucide-react"
 import { useState } from "react"
-import { useAppStore } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useProvidersStore } from "../store/renderer-stores.ts"
 import {
   totalTokens,
   type UsageRange,
@@ -18,8 +18,8 @@ const exact = new Intl.NumberFormat("en")
 
 export function UsageSection() {
   const { locale, t } = useTranslation()
-  const usage = useAppStore((state) => state.usage)
-  const loadUsage = useAppStore((state) => state.loadUsage)
+  const usage = useProvidersStore((state) => state.usage)
+  const loadUsage = useProvidersStore((state) => state.loadUsage)
   const [range, setRange] = useState<UsageRange>(30)
   const [selectedDate, setSelectedDate] = useState<string>()
   const [breakdown, setBreakdown] = useState<"model" | "day">("model")

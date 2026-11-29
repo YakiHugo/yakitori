@@ -5,14 +5,14 @@ import { expect, it } from "vitest"
 import {
   fromAnthropicMessage,
   toAnthropicMessages,
-} from "../../src/runtime/anthropic-provider.ts"
-import { toChatCompletionsMessages } from "../../src/runtime/chat-completions-provider.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
+} from "../../src/runtime/providers/anthropic-provider.ts"
+import { toChatCompletionsMessages } from "../../src/runtime/providers/chat-completions-provider.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
 import {
   createOpenAIProvider,
   fromOpenAIResponse,
   toOpenAIInput,
-} from "../../src/runtime/openai-provider.ts"
+} from "../../src/runtime/providers/openai-provider.ts"
 import { persistModelMessages } from "../support/persist-model-messages.ts"
 import { withSDKResponse } from "../support/sdk-response.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"

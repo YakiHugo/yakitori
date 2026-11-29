@@ -1,4 +1,4 @@
-import type { ModelUsage } from "./model.ts"
+import type { ModelUsage } from "./models/model.ts"
 
 export type RolloutBudgetConfig = Readonly<{
   limitTokens: number

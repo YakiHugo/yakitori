@@ -1,5 +1,5 @@
 import type { ProviderPreset } from "../protocol/providers.ts"
-import { rekaVisionModel } from "../runtime/reka-vision.ts"
+import { rekaVisionModel } from "../runtime/providers/reka-vision.ts"
 
 type DiscoveryPolicy = Readonly<{
   source?: "preset"

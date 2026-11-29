@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState } from "react"
 import {
-  type SettingsSection,
-  type ProviderSettingsPage,
-  useAppStore,
-} from "../store/app-store.ts"
-import {
   chooseNewEngine,
   clearEngineSelection,
   selectEngineSession,
   useEngineStore,
 } from "../store/engine-store.ts"
+import {
+  useSessionStore,
+  useSidebarStore,
+  useUiOverlayStore,
+} from "../store/renderer-stores.ts"
+import type {
+  ProviderSettingsPage,
+  SettingsSection,
+} from "../store/ui-overlay-store.ts"
 
 type Destination =
   | { kind: "session"; sessionId: string; threadId: string }
@@ -33,7 +37,8 @@ type Visit = {
 }
 
 function currentVisit(): Visit {
-  const app = useAppStore.getState()
+  const app = useSessionStore.getState()
+  const overlay = useUiOverlayStore.getState()
   const engine = useEngineStore.getState()
   return {
     destination: engine.engineId
@@ -41,7 +46,7 @@ function currentVisit(): Visit {
           kind: "engine",
           engineId: engine.engineId,
           sessionId: engine.sessionId,
-          projectId: app.currentProject,
+          projectId: useSidebarStore.getState().currentProject,
         }
       : app.selection.sessionId
         ? {
@@ -51,16 +56,16 @@ function currentVisit(): Visit {
           }
         : {
             kind: "draft",
-            projectId: app.currentProject,
+            projectId: useSidebarStore.getState().currentProject,
             threadId: app.threadId,
           },
     settings:
-      app.settingsSection === undefined
+      overlay.settingsSection === undefined
         ? undefined
         : {
-            section: app.settingsSection,
-            ...(app.settingsSection === "providers"
-              ? { providerPage: app.providerSettingsPage }
+            section: overlay.settingsSection,
+            ...(overlay.settingsSection === "providers"
+              ? { providerPage: overlay.providerSettingsPage }
               : {}),
           },
     intent: app.sessionSelectionIntentRevision,
@@ -71,7 +76,7 @@ function currentVisit(): Visit {
 // and restores drafts without starting another server-side session creation.
 export function useNavigationHistory() {
   const history = useRef({
-    apiBase: useAppStore.getState().apiBase,
+    apiBase: useSessionStore.getState().apiBase,
     visits: [currentVisit()],
     index: 0,
   })
@@ -90,7 +95,7 @@ export function useNavigationHistory() {
         if (!active) return
         const next = currentVisit()
         const state = history.current
-        const apiBase = useAppStore.getState().apiBase
+        const apiBase = useSessionStore.getState().apiBase
         if (state.apiBase !== apiBase) {
           history.current = { apiBase, visits: [next], index: 0 }
         } else {
@@ -134,11 +139,15 @@ export function useNavigationHistory() {
         setPosition({ back: index > 0, forward: index < visits.length - 1 })
       })
     }
-    const unsubscribeApp = useAppStore.subscribe(record)
+    const unsubscribeSidebar = useSidebarStore.subscribe(record)
+    const unsubscribeApp = useSessionStore.subscribe(record)
+    const unsubscribeOverlay = useUiOverlayStore.subscribe(record)
     const unsubscribeEngine = useEngineStore.subscribe(record)
     return () => {
       active = false
+      unsubscribeSidebar()
       unsubscribeApp()
+      unsubscribeOverlay()
       unsubscribeEngine()
     }
   }, [])
@@ -149,7 +158,7 @@ export function useNavigationHistory() {
     const visit = state.visits[index]
     if (!visit) return
     state.index = index
-    const app = useAppStore.getState()
+    const app = useSessionStore.getState()
     const target = visit.destination
     if (JSON.stringify(currentVisit().destination) !== JSON.stringify(target)) {
       if (target.kind === "engine") {
@@ -176,10 +185,12 @@ export function useNavigationHistory() {
       }
     }
     if (visit.settings) {
-      app.openSettings(visit.settings.section)
+      useUiOverlayStore.getState().openSettings(visit.settings.section)
       if (visit.settings.providerPage)
-        app.setProviderSettingsPage(visit.settings.providerPage)
-    } else app.closeSettings()
+        useUiOverlayStore
+          .getState()
+          .setProviderSettingsPage(visit.settings.providerPage)
+    } else useUiOverlayStore.getState().closeSettings()
     setPosition({ back: index > 0, forward: index < state.visits.length - 1 })
   }
   return {

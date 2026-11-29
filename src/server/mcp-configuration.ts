@@ -2,7 +2,7 @@ import type { TomlTable } from "smol-toml"
 import {
   MAX_MCP_TIMEOUT_MS,
   type McpServerConfig,
-} from "../runtime/mcp-config.ts"
+} from "../runtime/extensions/mcp-config.ts"
 import { ConfigurationError } from "./config-errors.ts"
 
 export function mcpServersFromConfig(

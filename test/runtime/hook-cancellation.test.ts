@@ -4,7 +4,7 @@ import {
   createHookRunner,
   HookEvent,
   hookHandlerHash,
-} from "../../src/runtime/hooks.ts"
+} from "../../src/runtime/extensions/hooks.ts"
 
 vi.mock("node:child_process", () => ({
   spawn: vi.fn(() => {

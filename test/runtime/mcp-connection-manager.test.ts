@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { createMcpConnectionManager } from "../../src/runtime/mcp-connection-manager.ts"
+import { createMcpConnectionManager } from "../../src/runtime/extensions/mcp-connection-manager.ts"
 
 describe("MCP connection manager", () => {
   it("cleans up the used connection once at turn end even after it is disabled", async () => {

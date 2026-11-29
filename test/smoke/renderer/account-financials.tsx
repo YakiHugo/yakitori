@@ -1,10 +1,11 @@
 import { createRoot } from "react-dom/client"
 import { SessionCommandPanel } from "../../../src/gui/components/session-command-panel.tsx"
 import { SubscriptionsSection } from "../../../src/gui/components/subscription-panel.tsx"
-import { useAppStore } from "../../../src/gui/store/app-store.ts"
+import { useProvidersStore } from "../../../src/gui/store/renderer-stores.ts"
+import { setTestRendererState } from "../../support/renderer-state-fixture.ts"
 import "../../../src/gui/styles/globals.css"
 
-useAppStore.setState({
+setTestRendererState({
   apiBase: window.location.origin,
   accounts: ["deepseek-work", "router-work"].map((name) => ({
     name,
@@ -12,7 +13,7 @@ useAppStore.setState({
   })),
   selection: { sessionId: "financial-reporting" },
 })
-void useAppStore.getState().loadSubscriptions()
+void useProvidersStore.getState().loadSubscriptions()
 
 function RendererFixture() {
   return (
@@ -25,7 +26,9 @@ function RendererFixture() {
           <button
             type="button"
             className="rounded-md border px-3 py-2 text-xs"
-            onClick={() => void useAppStore.getState().loadSubscriptions()}
+            onClick={() =>
+              void useProvidersStore.getState().loadSubscriptions()
+            }
           >
             Refresh accounts
           </button>
@@ -33,7 +36,7 @@ function RendererFixture() {
             type="button"
             className="rounded-md border px-3 py-2 text-xs"
             onClick={() =>
-              useAppStore.setState((state) => ({
+              setTestRendererState((state) => ({
                 execution: {
                   ...state.execution,
                   lastModel: { provider: "router-work", model: "qa-model" },

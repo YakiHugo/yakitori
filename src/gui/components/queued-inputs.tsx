@@ -1,5 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
-import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { ArrowDown, ArrowUp, Pencil, Play, X } from "lucide-react"
 import { useRef, useState } from "react"
 import type { InputDraft } from "../../protocol/user-input.ts"
@@ -7,8 +5,10 @@ import {
   inputContentAttachments,
   inputContentText,
 } from "../../protocol/user-input.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { textInputDraft, trimInputDraft } from "../input-draft.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { isUnmodifiedEscape } from "../lib/escape-key.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { openPdfAttachment } from "./pdf-attachment.tsx"
 import { PromptEditor } from "./prompt-editor.tsx"
 import { Badge } from "./ui/badge.tsx"
@@ -17,13 +17,15 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 
 export function QueuedInputs() {
   const { t } = useTranslation()
-  const apiBase = useAppStore((state) => state.apiBase)
-  const queued = useAppStore((state) => state.queuedItems)
-  const inFlightActions = useAppStore((state) => state.inFlightActions)
-  const cancelQueuedInput = useAppStore((state) => state.cancelQueuedInput)
-  const updateQueuedInput = useAppStore((state) => state.updateQueuedInput)
-  const reorderQueuedInputs = useAppStore((state) => state.reorderQueuedInputs)
-  const startQueuedInput = useAppStore((state) => state.startQueuedInput)
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const queued = useSessionStore((state) => state.queuedItems)
+  const inFlightActions = useSessionStore((state) => state.inFlightActions)
+  const cancelQueuedInput = useSessionStore((state) => state.cancelQueuedInput)
+  const updateQueuedInput = useSessionStore((state) => state.updateQueuedInput)
+  const reorderQueuedInputs = useSessionStore(
+    (state) => state.reorderQueuedInputs,
+  )
+  const startQueuedInput = useSessionStore((state) => state.startQueuedInput)
   const [editingId, setEditingId] = useState<string>()
   const [openError, setOpenError] = useState<string>()
   const [editingParts, setEditingParts] = useState<InputDraft>(

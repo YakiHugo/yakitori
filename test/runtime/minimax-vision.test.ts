@@ -1,9 +1,9 @@
 import sharp from "sharp"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
-import { resolveProviderBackend } from "../../src/runtime/provider-backend.ts"
-import { providerServices } from "../../src/runtime/provider-services.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
+import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
+import { providerServices } from "../../src/runtime/models/provider-services.ts"
 import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 import { pngImageBase64 } from "../fixtures/images.ts"
 

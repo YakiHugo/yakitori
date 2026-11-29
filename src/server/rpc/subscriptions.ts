@@ -21,7 +21,7 @@ import type {
   SessionEventHub,
   SessionEventSubscription,
 } from "../event-hub.ts"
-import type { ServerHandlers } from "../handlers.ts"
+import type { ServerHandlers } from "../session-handler-contract.ts"
 import {
   consoleOperationalFailureReporter,
   type OperationalFailureReporter,

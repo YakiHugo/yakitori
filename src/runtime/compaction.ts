@@ -4,8 +4,8 @@ import type {
   ModelRequest,
   ModelSystemSection,
   ModelTarget,
-} from "./model.ts"
-import { estimateHistoryTokens } from "./model-request-budget.ts"
+} from "./models/model.ts"
+import { estimateHistoryTokens } from "./models/model-request-budget.ts"
 
 // Local compaction keeps the base instructions and appends a user request,
 // following Codex. User-message retention is enforced separately by code.

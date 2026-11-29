@@ -1,5 +1,5 @@
 import type { JsonValue } from "../kernel/index.ts"
-import { providerPresets } from "../runtime/provider-presets.ts"
+import { providerPresets } from "../runtime/models/provider-presets.ts"
 import { plainToolName } from "../runtime/tools/tool-name.ts"
 import type { RuntimeTool } from "../runtime/tools/types.ts"
 import { ConfigurationError } from "./config-errors.ts"

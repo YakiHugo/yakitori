@@ -4,7 +4,7 @@ import {
 } from "../../protocol/computer-preview.ts"
 import type { ComputerUseStatus } from "../../protocol/connections.ts"
 import { computerStatusChangedMethod } from "../../protocol/rpc-wire.ts"
-import { McpConnectionError } from "../../runtime/mcp-client.ts"
+import { McpConnectionError } from "../../runtime/extensions/mcp-client.ts"
 import { ComputerControlError } from "../computer-control.ts"
 import { ComputerPreviewError } from "../computer-preview.ts"
 import {

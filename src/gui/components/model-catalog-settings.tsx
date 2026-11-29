@@ -1,12 +1,16 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { useEffect, useRef, useState } from "react"
 import type {
   ModelCatalogResponse,
   ProviderModelSettings,
 } from "../../protocol/providers.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { createSettingsWriter } from "../lib/settings-writer.ts"
-import { useAppStore } from "../store/app-store.ts"
+import {
+  useProvidersStore,
+  useSessionStore,
+  useUiOverlayStore,
+} from "../store/renderer-stores.ts"
 import { ModelConfigurationPanel } from "./model-configuration-panel.tsx"
 import { ProviderModels } from "./provider-models.tsx"
 import { Button } from "./ui/button.tsx"
@@ -63,8 +67,8 @@ function AccountModels({
   const request = useRef(0)
   const readNeeded = useRef(false)
   const mounted = useRef(true)
-  const page = useAppStore((state) => state.providerSettingsPage)
-  const navigate = useAppStore((state) => state.setProviderSettingsPage)
+  const page = useUiOverlayStore((state) => state.providerSettingsPage)
+  const navigate = useUiOverlayStore((state) => state.setProviderSettingsPage)
   const editing =
     page.kind === "account"
       ? catalog?.models.find((model) => model.id === page.modelId)
@@ -109,7 +113,7 @@ function AccountModels({
           savedRevisions.current.title = next.titleRevision
         }
         if (mounted.current) setCatalog(snapshot.current)
-        await useAppStore.getState().loadProviders()
+        await useProvidersStore.getState().loadProviders()
       },
       changed(next) {
         if (mounted.current) {
@@ -118,7 +122,7 @@ function AccountModels({
             readNeeded.current = false
             setRevision((value) => value + 1)
           }
-        } else if (next.error) useAppStore.setState({ message: next.error })
+        } else if (next.error) useSessionStore.setState({ message: next.error })
       },
     }),
   )

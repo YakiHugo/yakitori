@@ -5,7 +5,7 @@ import type {
   ModelImageBlock,
   ModelRequest,
   ModelStreamEvent,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 
 async function image(

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
-import { createInjectedModelProvider } from "../../src/runtime/model-provider.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+import { createInjectedModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createAccountRuntime } from "../../src/server/account-runtime.ts"
 
 it("rejects conflicting account ownership without replacing the previously published accounts", async () => {

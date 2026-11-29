@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { createMcpExtension } from "../../src/runtime/mcp-extension.ts"
+import { createMcpExtension } from "../../src/runtime/extensions/mcp-extension.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 
 it("keeps captured MCP tools usable through configuration withdrawal and unmounts before registry disposal", async () => {

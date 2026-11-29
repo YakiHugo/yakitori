@@ -1,6 +1,10 @@
 import { isDeepStrictEqual } from "node:util"
 import type { ResponseItemEnvelope, TurnContextItem } from "../core/rollout.ts"
-import type { Session, SessionTaskRunner, TurnCompletion } from "../core/session.ts"
+import type {
+  Session,
+  SessionTaskRunner,
+  TurnCompletion,
+} from "../core/session.ts"
 import type { TurnInput } from "../core/session-io.ts"
 import type { ExecutionContext, TurnControl } from "../core/session-task.ts"
 import { settleTaskResources, TaskCleanupError } from "../core/session-task.ts"
@@ -13,9 +17,7 @@ import {
   inputContentToModelMessage,
 } from "../core/user-input.ts"
 import {
-  type CompletedExecutionItem,
   createCompactionId,
-  type ModelMessage,
   type ModelSelection,
   type ModelTransportPolicy,
   type SessionConfigurationSnapshot,
@@ -23,18 +25,14 @@ import {
   type TokenUsage,
   type TurnLatency,
 } from "../kernel/index.ts"
-import type { RolloutAssets } from "../core/rollout-assets.ts"
-import type { AgentConfiguration } from "../protocol/configuration.ts"
-import { answerTextParts, modelOutputItemId } from "../protocol/model-output.ts"
-import type { AgentControl } from "./agent-control.ts"
+import { answerTextParts } from "../protocol/model-output.ts"
 import type { AgentModelOverrides } from "./agent-model-selection.ts"
-import { readAssetSource } from "./asset-media.ts"
+import { readAssetSource } from "./models/asset-media.ts"
 import {
   type BackgroundCompaction,
   canCompactPrefix,
   createBackgroundCompaction,
 } from "./background-compaction.ts"
-import { isPortableChatOnlyNative } from "./chat-only-native.ts"
 import { buildCompactionRequest, isContextOverflowError } from "./compaction.ts"
 import {
   type CompactionRunInput,
@@ -42,54 +40,42 @@ import {
   compactModelHandoff,
   completeCompactionItem,
 } from "./compaction-runner.ts"
-import { ModelNotConfiguredError } from "./configured-models-manager.ts"
+import { ModelNotConfiguredError } from "./models/configured-models-manager.ts"
 import { observeEnvironment } from "./environment-context.ts"
 import { isAbortError, ModelFailureError } from "./errors.ts"
-import { HookEvent, type HookRunner } from "./hooks.ts"
+import { HookEvent } from "./extensions/hooks.ts"
 import {
   createRunnerTimingPolicy,
   createSessionExecutionPolicy,
   type RunnerTimingPolicy,
-  type SessionExecutionPolicy,
 } from "./limits.ts"
 import {
   type ModelContentBlock,
   type ModelNativeItem,
   type ModelRequest,
-  type ModelResponse,
   ModelStopReason,
   type ModelStreamEvent,
   type ModelToolCallBlock,
   type ModelToolDefinition,
   type ModelUsage,
-  type ModelWireApi,
   type StreamFn,
-} from "./model.ts"
-import { createModelAttemptTracker } from "./model-attempt.ts"
-import { createCompactionReplacementHistory } from "./model-context.ts"
-import { completeToolCallHistory, envelope } from "./model-history.ts"
-import { prepareModelMedia } from "./model-media.ts"
-import type { ModelClient, ModelClientSession } from "./model-provider.ts"
-import { ModelStreamCleanupError } from "./model-request.ts"
-import {
-  estimateHistoryTokens,
-  estimateModelRequestBudget,
-} from "./model-request-budget.ts"
-import {
-  prepareModelRequestPlan,
-  validateChatOnlyRequest,
-} from "./model-request-plan.ts"
-import { modelRoutingRequirements } from "./model-routing-requirements.ts"
-import { consumeModelWarmup } from "./model-warmup.ts"
+} from "./models/model.ts"
+import { createModelAttemptTracker } from "./models/model-attempt.ts"
+import { createCompactionReplacementHistory } from "./models/model-context.ts"
+import { completeToolCallHistory, envelope } from "./models/model-history.ts"
+import { prepareModelMedia } from "./models/model-media.ts"
+import type { ModelClientSession } from "./models/model-provider.ts"
+import { estimateModelRequestBudget } from "./models/model-request-budget.ts"
+import { prepareModelRequestPlan } from "./models/model-request-plan.ts"
+import { modelRoutingRequirements } from "./models/model-routing-requirements.ts"
+import { consumeModelWarmup } from "./models/model-warmup.ts"
 import { createPermissionGate, type PermissionGate } from "./permission-gate.ts"
 import {
-  type ApprovalPolicy,
   createTurnContext,
   resolveModelRequestPolicy,
   SessionConfiguration,
   toolHistoryOutputBudget,
 } from "./session-configuration.ts"
-import type { ThreadCollaboration } from "./thread-collaboration.ts"
 import {
   completeToolItem,
   executeToolCalls,
@@ -106,7 +92,17 @@ import { captureStepContext, type StepContext } from "./tools/spec-plan.ts"
 import { createVisibleFileObservationsFromMessages } from "./tools/visible-file-observations.ts"
 import { waitForTurnReadiness } from "./turn-readiness.ts"
 import { buildWorldState, diffWorldState } from "./world-state.ts"
-
+import { createTurnHooks, recordHookContext } from "./turn-hooks.ts"
+import {
+  type TurnLoopOptions,
+  reportOperationalFailure,
+} from "./turn-loop-options.ts"
+import {
+  consumeModelStream,
+  completedResponseItems,
+  throwIfAborted,
+} from "./model-stream-consumer.ts"
+import { assessModelRequest } from "./model-request-preflight.ts"
 // Follow grok-build's bounded Length salvage, enabled by default in Yakitori.
 // Ordinary ToolUse loops remain unbounded. Unlike grok's adapters, Yakitori
 // retains Length alongside complete calls across providers, so its tool streak
@@ -119,96 +115,6 @@ const MAX_LENGTH_TOOL_STREAK = 5
 const MAX_SERVER_TOOL_PAUSES = 8
 const LENGTH_CONTINUE_REMINDER =
   "Your previous answer was cut off by a generation limit. Continue exactly where it stopped, without repeating it. If a newer user message follows this reminder, answer that message instead."
-
-type WithoutExecution<T> = T extends (
-  execution: ExecutionContext,
-  ...args: infer A
-) => infer R
-  ? (...args: A) => R
-  : never
-
-export type PreparedStepContext = Readonly<{
-  agents?: AgentConfiguration
-  sections?: readonly import("./world-state.ts").WorldStateSection[]
-  // Only context that affects a prepared compaction belongs in this key.
-  compactionKey?: import("../kernel/index.ts").JsonValue
-  diagnostics?: readonly Readonly<{ path: string; message: string }>[]
-  prepareInput?: (
-    input: TurnInput,
-    history: readonly ResponseItemEnvelope[],
-    warn: (message: string) => void,
-  ) => Promise<readonly Extract<ModelMessage, { role: "user" | "developer" }>[]>
-}>
-
-export type TurnLoopOptions = Readonly<{
-  resolveModelRoute?(
-    selection: ModelSelection,
-    input: TurnInput,
-    context: Readonly<{
-      preferredAccount?: string
-      requiresImages: boolean
-      contextWindowTokens?: number
-    }>,
-  ): ModelSelection
-  modelClient?: ModelClient
-  stream?: StreamFn
-  waitForConnection?: boolean
-  toolRegistry: ToolRegistry
-  permissionGate?: PermissionGate
-  provider?: string
-  model?: string
-  executionPolicy?: SessionExecutionPolicy
-  runtimeTiming?: RunnerTimingPolicy
-  approvalPolicy?: ApprovalPolicy
-  baseInstructions?: string
-  // Host-scoped constraints are reattached after compaction and never inherited
-  // from another Session's conversation history.
-  additionalInstructions?: import("./model.ts").ModelSystemSection
-  modelContextWindowTokens?: number
-  modelAutoCompactTokenLimit?: number
-  modelAutoCompactTokenLimitScope?: import("../kernel/index.ts").AutoCompactTokenLimitScope
-  readAgentModels?: (
-    target: import("../kernel/events.ts").ModelSelection,
-  ) => Promise<AgentModelOverrides>
-  readAgentConfiguration?: () => Promise<AgentConfiguration | undefined>
-  readModelTransport?: () => ModelTransportPolicy | undefined
-  prepareStepContext?: (
-    input: Readonly<{ workingDirectory: string; signal: AbortSignal }>,
-  ) => Promise<PreparedStepContext>
-  resolveShellName?: () => Promise<string>
-  now?: () => Date
-  assetUrl?: (
-    source: import("../protocol/asset-types.ts").RolloutAssetReference,
-  ) => string | undefined
-  rolloutAssets?: RolloutAssets
-  onOperationalFailure?: TurnLoopOperationalFailureReporter
-  agentControl?: AgentControl
-  threadCollaboration?: ThreadCollaboration
-  hookRunner?: HookRunner
-  sessionHookContext?: Readonly<{
-    sessionId: string
-    workspaceRoot: string
-    source: "startup" | "resume"
-    isSubagent: boolean
-  }>
-}>
-
-export type TurnLoopOperationalFailure = Readonly<{
-  operation:
-    | "load-instructions"
-    | "model-request"
-    | "abort-model-stream"
-    | "close-model-session"
-    | "close-model-stream"
-    | "compact"
-    | "execute-hook"
-    | "execute-tool"
-  cause: unknown
-}>
-
-export type TurnLoopOperationalFailureReporter = (
-  failure: TurnLoopOperationalFailure,
-) => void | Promise<void>
 
 export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
   if (options.modelClient === undefined && options.stream === undefined) {
@@ -223,82 +129,9 @@ export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
   const provider = options.provider ?? "faux"
   const model = options.model ?? "scripted"
   const toolExecutionGate = createToolExecutionGate()
-  let sessionHooksStarted = false
-  let startHooksPromise: Promise<void> | undefined
-
-  const ensureSessionHooks = (
-    session: Session,
-    execution: ExecutionContext,
-    turnId: string,
-    signal: AbortSignal,
-  ): Promise<void> => {
-    if (
-      options.hookRunner === undefined ||
-      options.sessionHookContext === undefined
-    ) {
-      return Promise.resolve()
-    }
-    if (sessionHooksStarted) return Promise.resolve()
-    if (startHooksPromise !== undefined) return startHooksPromise
-    const context = options.sessionHookContext
-    const run = async () => {
-      const events = [
-        context.isSubagent ? HookEvent.SubagentStart : HookEvent.SessionStart,
-      ]
-      for (const event of events) {
-        const outcome = await options.hookRunner?.run({
-          event,
-          payload: {
-            session_id: context.sessionId,
-            source: context.source,
-          },
-          cwd: context.workspaceRoot,
-          signal,
-        })
-        if (outcome?.continue === false) {
-          throw new Error(
-            outcome.reason ?? `${event} hook blocked the Session.`,
-          )
-        }
-        await recordHookContext(
-          session,
-          execution,
-          turnId,
-          outcome?.additionalContext ?? [],
-        )
-      }
-      sessionHooksStarted = true
-    }
-    startHooksPromise = run().catch((error) => {
-      startHooksPromise = undefined
-      throw error
-    })
-    return startHooksPromise
-  }
-
+  const { ensureSessionHooks, lifecycle } = createTurnHooks(options)
   return {
     async dispose() {
-      const lifecycle = async () => {
-        if (
-          !sessionHooksStarted ||
-          options.hookRunner === undefined ||
-          options.sessionHookContext === undefined
-        ) {
-          return
-        }
-        const context = options.sessionHookContext
-        const events = context.isSubagent ? [] : [HookEvent.SessionEnd]
-        for (const event of events) {
-          await options.hookRunner.run({
-            event,
-            payload: {
-              session_id: context.sessionId,
-              reason: "shutdown",
-            },
-            cwd: context.workspaceRoot,
-          })
-        }
-      }
       const lifecycleResults = await Promise.allSettled([lifecycle()])
       const resourceResults = await Promise.allSettled([
         Promise.resolve().then(() => options.modelClient?.close()),
@@ -337,7 +170,7 @@ export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
           : options.readModelTransport(),
       )
       const resolveConfiguration = (
-        models: import("./models-manager.ts").ModelsManager | undefined,
+        models: import("./models/models-manager.ts").ModelsManager | undefined,
       ) => {
         return snapshot.configuration === undefined
           ? SessionConfiguration.create(
@@ -2224,414 +2057,6 @@ async function executeTurnModelLoop(
   }
 }
 
-async function consumeModelStream(input: {
-  readonly discardOutput?: (itemIds: readonly string[]) => void
-  readonly request: ModelRequest
-  readonly toolPolicy?: "chat_only" | undefined
-  readonly stream: StreamFn
-  readonly itemId?: string
-  readonly emitModelStream?: WithoutExecution<Session["emitModelStream"]>
-  readonly emitHostedTool?: WithoutExecution<Session["emitItemStarted"]>
-  readonly emitWarning?: WithoutExecution<Session["emitWarning"]>
-  readonly onOperationalFailure: TurnLoopOperationalFailureReporter | undefined
-  readonly onOutputItem?: (
-    content: readonly ModelContentBlock[],
-    itemId: string,
-    native?: readonly ModelNativeItem[],
-  ) => Promise<void>
-  readonly attempt?: ReturnType<typeof createModelAttemptTracker>
-  readonly recordModelAttempt?: (
-    attempt: import("../core/rollout.ts").ModelAttemptRecord,
-  ) => Promise<void>
-  readonly wireApi?: ModelWireApi | undefined
-  readonly onFirstToken?: () => void
-  readonly onRetry?: (committedOutput: boolean, nextAttempt: number) => void
-  readonly onUsage: (usage: ModelUsage) => void | Promise<void>
-  readonly setActiveStream: (
-    stream: AsyncIterator<ModelStreamEvent> | undefined,
-  ) => void
-}): Promise<ModelResponse> {
-  const attempt =
-    input.attempt ??
-    (input.recordModelAttempt === undefined
-      ? undefined
-      : createModelAttemptTracker(
-          input.recordModelAttempt,
-          input.request.target,
-          input.wireApi,
-        ))
-  const chatOnly =
-    input.toolPolicy === "chat_only" || input.request.toolPolicy === "chat_only"
-  if (chatOnly) validateChatOnlyRequest(input.request)
-  const iterator = input
-    .stream({
-      ...input.request,
-      onWarning(warning) {
-        input.request.onWarning?.(warning)
-        input.emitWarning?.(warning.message, warning)
-      },
-    })
-    [Symbol.asyncIterator]()
-  input.setActiveStream(iterator)
-  let terminal: ModelResponse | undefined
-  let exhausted = false
-  const provisionalItems = new Set<string>()
-  const displayItemId = (providerItemId?: string) =>
-    input.itemId === undefined || providerItemId === undefined
-      ? input.itemId
-      : `${input.itemId}_${providerItemId}`
-  try {
-    for (;;) {
-      const next = await iterator.next()
-      if (next.done) {
-        if (input.request.signal?.aborted) throw abortError()
-        exhausted = true
-        break
-      }
-      const event = next.value
-      if (
-        chatOnly &&
-        (event.type === "output_item" || event.type === "response")
-      ) {
-        const output = event.type === "response" ? event.response : event
-        if (
-          output.content.some((block) => block.type === "tool_call") ||
-          !isPortableChatOnlyNative(output.content, output.native) ||
-          (event.type === "response" &&
-            (event.response.checkpoint !== undefined ||
-              event.response.stopReason === "tool_use" ||
-              event.response.incompleteToolCalls === true))
-        ) {
-          throw new ModelFailureError({
-            kind: "protocol_error",
-            stage: "sse_decode",
-            provider: input.request.target.provider,
-            wireApi: input.wireApi ?? "unknown",
-            message:
-              "Chat-only execution received tool or opaque native output; no tool was executed.",
-          })
-        }
-      }
-      if (event.type === "retry") {
-        const discardedResponseItemIds = [...provisionalItems]
-        provisionalItems.clear()
-        await attempt?.end(event)
-        attempt?.retry(event.nextAttempt)
-        input.onRetry?.(event.committedOutput === true, event.nextAttempt)
-        if (event.usage !== undefined) await input.onUsage(event.usage)
-        input.emitWarning?.(
-          event.maxAttempts === undefined
-            ? `Waiting for network; reconnecting in ${String(Math.round(event.delayMs / 1000))} seconds.`
-            : `Model request failed (${event.failure.kind}); retrying attempt ${String(event.nextAttempt)} of ${String(event.maxAttempts)} in ${String(Math.round(event.delayMs))} ms.`,
-          {
-            message: event.failure.message,
-            code: "model.retry",
-            details: {
-              ...(discardedResponseItemIds.length === 0
-                ? {}
-                : { discardedResponseItemIds }),
-              attempt: event.attempt,
-              nextAttempt: event.nextAttempt,
-              ...(event.maxAttempts === undefined
-                ? {}
-                : { maxAttempts: event.maxAttempts }),
-              delayMs: event.delayMs,
-              kind: event.failure.kind,
-              stage: event.failure.stage,
-              provider: event.failure.provider,
-              wireApi: event.failure.wireApi,
-              ...(event.failure.status === undefined
-                ? {}
-                : { status: event.failure.status }),
-              ...(event.failure.providerCode === undefined
-                ? {}
-                : { providerCode: event.failure.providerCode }),
-            },
-          },
-        )
-        continue
-      }
-      if (event.type === "cancelled") {
-        await attempt?.end(event)
-        if (event.usage !== undefined) await input.onUsage(event.usage)
-        if (input.request.signal?.aborted) throw abortError()
-        throw new Error("Model provider cancelled without caller cancellation.")
-      }
-      if (event.type === "failure") {
-        await attempt?.end(event)
-        if (event.usage !== undefined) await input.onUsage(event.usage)
-        reportOperationalFailure(input.onOperationalFailure, {
-          operation: "model-request",
-          cause: event.cause ?? event.failure,
-        })
-        throw new ModelFailureError(event.failure, { cause: event.cause })
-      }
-      if (event.type === "output_item") {
-        if (input.onOutputItem === undefined)
-          throw new Error("Unexpected committed model output.")
-        const itemId = displayItemId(event.itemId)
-        if (itemId === undefined)
-          throw new Error("Committed output requires a display item id.")
-        await input.onOutputItem(event.content, itemId, event.native)
-        for (const part of displayOutputParts(
-          itemId,
-          event.content,
-          input.itemId ?? itemId,
-        ))
-          provisionalItems.delete(part.itemId)
-        continue
-      }
-      if (event.type === "hosted_tool") {
-        if (input.itemId !== undefined && input.emitHostedTool !== undefined) {
-          const itemId = hostedToolItemId(input.itemId, event.tool.id)
-          provisionalItems.add(itemId)
-          input.emitHostedTool({
-            type: "hosted_tool",
-            itemId,
-            tool: event.tool,
-            ...(attempt === undefined
-              ? {}
-              : { provider: attempt.origin.provider }),
-          })
-        }
-        continue
-      }
-      if (event.type !== "response") {
-        if (input.request.compaction === "provider") continue
-        input.onFirstToken?.()
-        const kind =
-          event.type === "reasoning_delta" ? "reasoning" : "assistant"
-        const parentItemId = displayItemId(event.itemId)
-        if (parentItemId !== undefined) {
-          const itemId = modelOutputItemId(
-            parentItemId,
-            kind,
-            event.partIndex,
-            event.type === "reasoning_delta" ? event.format : undefined,
-          )
-          provisionalItems.add(itemId)
-          input.emitModelStream?.({
-            itemId,
-            kind,
-            delta: event.text,
-            ...(attempt === undefined
-              ? {}
-              : {
-                  source: {
-                    callId: attempt.origin.callId,
-                    itemId: parentItemId,
-                    provider: attempt.origin.provider,
-                  },
-                }),
-            ...(event.type === "delta" && event.purpose !== undefined
-              ? { purpose: event.purpose }
-              : {}),
-            ...(event.type === "delta" && event.refusal === true
-              ? { refusal: true }
-              : {}),
-            ...(event.type === "reasoning_delta" && event.format !== undefined
-              ? { format: event.format }
-              : {}),
-          })
-        }
-        continue
-      }
-      if (terminal !== undefined) {
-        throw new Error("Model stream emitted more than one terminal response.")
-      }
-      if (
-        event.response.checkpoint !== undefined &&
-        input.request.compaction === undefined
-      )
-        throw new Error(
-          "Interactive sampling returned an unexpected opaque checkpoint.",
-        )
-      terminal = event.response
-      input.onFirstToken?.()
-      if (event.response.usage !== undefined)
-        await input.onUsage(event.response.usage)
-    }
-    if (terminal === undefined)
-      throw new Error("Model stream ended without a terminal response.")
-    await attempt?.end({ type: "response", response: terminal })
-  } catch (error) {
-    await attempt?.fail(error, input.request.signal?.aborted === true)
-    if (error instanceof ModelStreamCleanupError)
-      throw new TaskCleanupError(error)
-    if (error instanceof TaskCleanupError) throw error
-    if (input.request.signal?.aborted) {
-      if (provisionalItems.size > 0)
-        input.discardOutput?.([...provisionalItems])
-      throw abortError()
-    }
-    throw error
-  } finally {
-    input.setActiveStream(undefined)
-    if (!exhausted) {
-      await settleTaskResources(async () => {
-        try {
-          await iterator.return?.()
-        } catch (error) {
-          reportOperationalFailure(input.onOperationalFailure, {
-            operation: "close-model-stream",
-            cause: error,
-          })
-          throw error
-        }
-      })
-    }
-  }
-  return {
-    ...terminal,
-    ...(attempt === undefined ? {} : { origin: attempt.origin }),
-  }
-}
-
-function assessModelRequest(input: {
-  readonly history: readonly ResponseItemEnvelope[]
-  readonly activeContextTokens: number | undefined
-  readonly autoCompactPrefillTokens: number | undefined
-  readonly historyAnchorItemId: string | undefined
-  readonly baselineProvider: string | undefined
-  readonly baselineModel: string | undefined
-  readonly step: StepContext
-}): Readonly<{ shouldCompact: boolean; activeTokens: number }> {
-  const anchorIndex =
-    input.historyAnchorItemId === undefined
-      ? -1
-      : input.history.findIndex((item) => item.id === input.historyAnchorItemId)
-  const hasAnchoredMeasurement =
-    input.activeContextTokens !== undefined && anchorIndex >= 0
-  const baselineMatches =
-    hasAnchoredMeasurement &&
-    input.baselineProvider === input.step.target.provider &&
-    input.baselineModel === input.step.target.model
-  const estimatedHistoryTokens = estimateHistoryTokens(
-    input.history.map(({ item }) => item),
-    input.step.imageTokenEstimator,
-  )
-  const anchoredTokens = hasAnchoredMeasurement
-    ? input.activeContextTokens +
-      estimateHistoryTokens(
-        input.history.slice(anchorIndex + 1).map(({ item }) => item),
-        input.step.imageTokenEstimator,
-      )
-    : undefined
-  // A foreign model's measurement is not a calibrated prefix for the target
-  // tokenizer, but it remains a conservative high-water mark for downshifts.
-  const requestTokens = baselineMatches
-    ? (anchoredTokens ?? estimatedHistoryTokens)
-    : Math.max(estimatedHistoryTokens, anchoredTokens ?? 0)
-  const fullContextLimit =
-    input.step.configuration.modelCapacity?.inputContextLimitTokens
-  const scopeTokens =
-    input.step.configuration.autoCompact.scope === "body_after_prefix"
-      ? baselineMatches && input.autoCompactPrefillTokens !== undefined
-        ? Math.max(0, requestTokens - input.autoCompactPrefillTokens)
-        : 0
-      : requestTokens
-  const autoCompactLimit = input.step.configuration.autoCompact.limitTokens
-  return {
-    activeTokens: requestTokens,
-    shouldCompact:
-      (autoCompactLimit !== undefined && scopeTokens >= autoCompactLimit) ||
-      (fullContextLimit !== undefined && requestTokens >= fullContextLimit),
-  }
-}
-
-function* displayOutputParts(
-  itemId: string,
-  content: readonly ModelContentBlock[],
-  requestItemId: string,
-) {
-  const indexes = { assistant: 0, summary: 0, raw: 0, redacted: 0 }
-  let images = 0
-  for (const block of content) {
-    if (block.type === "text")
-      yield {
-        block,
-        itemId: modelOutputItemId(itemId, "assistant", indexes.assistant++),
-      }
-    else if (block.type === "reasoning")
-      yield {
-        block,
-        itemId: modelOutputItemId(
-          itemId,
-          "reasoning",
-          indexes[block.format ?? "summary"]++,
-          block.format,
-        ),
-      }
-    else if (block.type === "hosted_tool")
-      yield { block, itemId: hostedToolItemId(requestItemId, block.id) }
-    else if (block.type === "image_output")
-      yield { block, itemId: `${itemId}:image:${images++}` }
-  }
-}
-
-function hostedToolItemId(requestItemId: string, toolId: string): string {
-  return `${requestItemId}:hosted:${toolId}`
-}
-
-function completedResponseItems(
-  response: ResponseItemEnvelope,
-  requestItemId: string,
-  reasoningTimes: Map<string, { startedAt: string; monotonicStart: number }>,
-): readonly CompletedExecutionItem[] {
-  if (response.item.role !== "assistant") return []
-  const providerMetadata = response.providerMetadata
-  const source =
-    response.item.response === undefined
-      ? undefined
-      : {
-          callId: response.item.response.callId,
-          itemId: response.id,
-          provider: response.item.response.provider,
-        }
-  return Array.from(
-    displayOutputParts(response.id, response.item.content, requestItemId),
-    ({ block, itemId }): CompletedExecutionItem => {
-      if (block.type === "hosted_tool")
-        return {
-          type: "hosted_tool",
-          itemId,
-          tool: block,
-          ...(source === undefined ? {} : { provider: source.provider }),
-        }
-      if (block.type === "image_output") {
-        if (block.image.file === undefined)
-          throw new Error(
-            "Provider image output must be stored before completion.",
-          )
-        return { type: "image_output", itemId, image: block.image }
-      }
-      const time = reasoningTimes.get(itemId)
-      reasoningTimes.delete(itemId)
-      return {
-        ...(block.type === "text"
-          ? { type: "agent_message" as const, content: [block] }
-          : {
-              type: "reasoning" as const,
-              text: block.text,
-              ...(block.format === undefined ? {} : { format: block.format }),
-              completedAt: new Date().toISOString(),
-              ...(time === undefined
-                ? {}
-                : {
-                    startedAt: time.startedAt,
-                    durationMs: Math.floor(
-                      performance.now() - time.monotonicStart,
-                    ),
-                  }),
-            }),
-        itemId,
-        ...(source === undefined ? {} : { source }),
-        ...(providerMetadata === undefined ? {} : { providerMetadata }),
-      }
-    },
-  )
-}
-
 async function recordSteering(
   input: Parameters<typeof executeTurn>[0],
   steering: readonly TurnInput[],
@@ -2670,27 +2095,6 @@ async function recordSteering(
     )
   }
   return accepted
-}
-
-async function recordHookContext(
-  session: Session,
-  execution: ExecutionContext,
-  turnId: string,
-  context: readonly string[],
-): Promise<void> {
-  const content = context.filter((entry) => entry.trim() !== "")
-  if (content.length === 0) return
-  await session.recordConversationItems(execution, [
-    envelope(turnId, {
-      role: "developer",
-      content: [
-        {
-          type: "text",
-          text: `<hook_context>\n${content.join("\n\n")}\n</hook_context>`,
-        },
-      ],
-    }),
-  ])
 }
 
 function inputEnvelope(input: TurnInput, turnId: string): ResponseItemEnvelope {
@@ -2751,27 +2155,7 @@ function baseModelId(context: TurnContextItem): string | undefined {
     : undefined
 }
 
-function reportOperationalFailure(
-  callback: TurnLoopOperationalFailureReporter | undefined,
-  failure: TurnLoopOperationalFailure,
-): void {
-  try {
-    const result = callback?.(failure)
-    if (result !== undefined) void Promise.resolve(result).catch(() => {})
-  } catch {
-    // Observability callbacks cannot break Turn lifecycle or cleanup.
-  }
-}
-
 function requireValue(value: string | undefined, name: string): string {
   if (value === undefined) throw new Error(`${name} is required.`)
   return value
-}
-
-function throwIfAborted(signal: AbortSignal): void {
-  if (signal.aborted) throw abortError()
-}
-
-function abortError(): Error {
-  return new DOMException("Turn aborted.", "AbortError")
 }

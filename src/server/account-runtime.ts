@@ -1,6 +1,6 @@
-import type { StreamFn } from "../runtime/model.ts"
-import type { ModelProvider } from "../runtime/model-provider.ts"
-import type { ProviderRegistry } from "../runtime/provider-registry.ts"
+import type { StreamFn } from "../runtime/models/model.ts"
+import type { ModelProvider } from "../runtime/models/model-provider.ts"
+import type { ProviderRegistry } from "../runtime/models/provider-registry.ts"
 
 // Account owners publish disjoint identities. A collision is an error, never an
 // instruction to shadow another account according to application merge order.

@@ -4,7 +4,7 @@ import {
   type ModelRequest,
   ModelStopReason,
   type ModelStreamEvent,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 
 describe("faux provider", () => {
   it("emits scripted deltas then a terminal response in order", async () => {

@@ -1,26 +1,27 @@
 import type { ModelRoutePreviewer } from "../../protocol/model-routing.ts"
+import type { ApplicationResult } from "../application-result.ts"
 import type { BrowserControl } from "../browser-control.ts"
+import type { ChatGPTConnections } from "../chatgpt-connections.ts"
 import type { ComputerControl } from "../computer-control.ts"
 import type { ComputerPreviewService } from "../computer-preview.ts"
-import type { ApplicationResult } from "../application-result.ts"
-import type { ChatGPTConnections } from "../chatgpt-connections.ts"
 import type { EngineRegistry } from "../engine-registry.ts"
-import type { ServerHandlers } from "../handlers.ts"
 import type { McpService } from "../mcp-service.ts"
-import type { ProviderService } from "../provider-service.ts"
-import type { SideChatService } from "../side-chat.ts"
-import type { UserConfigStore } from "../user-config.ts"
-import type { SessionInteractions } from "../user-interactions.ts"
-import type { RequestSerializationScope } from "./serialization.ts"
-import type { SessionSubscriptions } from "./subscriptions.ts"
 import {
   ApiErrorCode,
   type ApiListProvidersResponse,
   type ApiReadSubscriptionResponse,
   type ApiSubscriptionProvider,
 } from "../protocol.ts"
+import type { ProviderService } from "../provider-service.ts"
+import type { SessionGoalService } from "../session-goal-handlers.ts"
+import type { ServerHandlers } from "../session-handler-contract.ts"
+import type { SideChatService } from "../side-chat.ts"
 import type { ProjectStore } from "../sqlite-project-store.ts"
+import type { UserConfigStore } from "../user-config.ts"
+import type { SessionInteractions } from "../user-interactions.ts"
 import { INTERNAL_ERROR, INVALID_PARAMS } from "./messages.ts"
+import type { RequestSerializationScope } from "./serialization.ts"
+import type { SessionSubscriptions } from "./subscriptions.ts"
 
 export type RpcMethodOutcome = Readonly<{
   result: unknown
@@ -41,6 +42,7 @@ export type RpcMethodContext = Readonly<{
   chatgpt?: ChatGPTConnections
   interactions?: SessionInteractions
   engines?: EngineRegistry
+  goals?: SessionGoalService
   sideChats?: SideChatService
   connectionId: number
   handlers: ServerHandlers

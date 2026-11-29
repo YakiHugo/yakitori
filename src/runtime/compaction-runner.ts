@@ -17,16 +17,16 @@ import {
   type StartedExecutionItem,
 } from "../kernel/index.ts"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
-import { readAssetSource } from "./asset-media.ts"
+import { readAssetSource } from "./models/asset-media.ts"
 import {
   buildCompactionRequest,
   canRetryCompactionWithCurrentModel,
   isContextOverflowError,
   trimRemoteCompactionToolTail,
 } from "./compaction.ts"
-import { ModelNotConfiguredError } from "./configured-models-manager.ts"
+import { ModelNotConfiguredError } from "./models/configured-models-manager.ts"
 import { isAbortError } from "./errors.ts"
-import { HookEvent, type HookRunner } from "./hooks.ts"
+import { HookEvent, type HookRunner } from "./extensions/hooks.ts"
 import {
   type ModelMessage,
   type ModelRequest,
@@ -34,17 +34,17 @@ import {
   ModelStopReason,
   type ModelWireApi,
   type StreamFn,
-} from "./model.ts"
+} from "./models/model.ts"
 import {
   createCompactionReplacementHistory,
   retainCompactionUserMessages,
   retainRemoteCompactionMessages,
-} from "./model-context.ts"
-import { completeToolCallHistory, envelope } from "./model-history.ts"
-import { prepareModelMedia } from "./model-media.ts"
-import { matchesCompactionOwner } from "./model-native.ts"
-import type { ModelClient, ModelClientSession } from "./model-provider.ts"
-import { estimateModelRequestBudget } from "./model-request-budget.ts"
+} from "./models/model-context.ts"
+import { completeToolCallHistory, envelope } from "./models/model-history.ts"
+import { prepareModelMedia } from "./models/model-media.ts"
+import { matchesCompactionOwner } from "./models/model-native.ts"
+import type { ModelClient, ModelClientSession } from "./models/model-provider.ts"
+import { estimateModelRequestBudget } from "./models/model-request-budget.ts"
 import type { RolloutBudget } from "./rollout-budget.ts"
 import {
   type ResolvedStepConfiguration,

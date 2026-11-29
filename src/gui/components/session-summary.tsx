@@ -1,5 +1,3 @@
-import { executionEntries } from "../execution-view.ts"
-import { useTranslation } from "../i18n/use-translation.ts"
 import {
   ChevronDown,
   FileText,
@@ -18,12 +16,14 @@ import type { ContextExcerpt } from "../../protocol/input-context.ts"
 import type { SessionCacheExpiry } from "../../protocol/session-cache-expiry.ts"
 import type { GitPullRequestsResponse } from "../../protocol/workspace.ts"
 import { attachmentUrl } from "../composer-attachments.ts"
+import { executionEntries } from "../execution-view.ts"
 import { useSessionAgents } from "../hooks/use-session-agents.ts"
 import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { PdfAttachmentCard } from "./pdf-attachment.tsx"
 import { TelemetryRail } from "./telemetry-rail.tsx"
@@ -31,16 +31,16 @@ import { WorkspaceChangeSummary } from "./workspace-change-summary.tsx"
 import "./session-summary.css"
 
 export function SessionSummary() {
-  const sessionId = useAppStore((state) => state.selection.sessionId)
-  const cwd = useAppStore((state) =>
+  const sessionId = useSessionStore((state) => state.selection.sessionId)
+  const cwd = useSessionStore((state) =>
     state.selection.sessionId &&
     state.selectedSession?.id === state.selection.sessionId
       ? (state.execution.workingDirectory ??
         state.selectedSession.workingDirectory)
       : undefined,
   )
-  const apiBase = useAppStore((state) => state.apiBase)
-  const selectedSession = useAppStore((state) => state.selectedSession)
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const selectedSession = useSessionStore((state) => state.selectedSession)
   if (!sessionId || selectedSession?.id !== sessionId) return null
   return (
     <SummaryPopover
@@ -74,16 +74,18 @@ function SummaryPopover({
   const [now, setNow] = useState(() => Date.now())
   const [latestCacheExpiry, setLatestCacheExpiry] = useState(cacheExpiry)
   const [cacheReadFailed, setCacheReadFailed] = useState(false)
-  const completedTurns = useAppStore((state) => state.execution.telemetry.turns)
-  const entries = useAppStore((state) => executionEntries(state.execution))
+  const completedTurns = useSessionStore(
+    (state) => state.execution.telemetry.turns,
+  )
+  const entries = useSessionStore((state) => executionEntries(state.execution))
   const open = anchor !== undefined
   const { status, loading, error, refresh, revision } = useWorkspaceGitStatus({
     cwd,
     apiBase,
     active: open,
   })
-  const sessionId = useAppStore((state) => state.selectedSession?.id)
-  const rolloutId = useAppStore((state) => state.selectedSession?.rolloutId)
+  const sessionId = useSessionStore((state) => state.selectedSession?.id)
+  const rolloutId = useSessionStore((state) => state.selectedSession?.rolloutId)
   const agents = useSessionAgents(apiBase, sessionId, open)
   const completedAgents = agents.agents.filter(
     (agent) => typeof agent.status === "object" && "completed" in agent.status,

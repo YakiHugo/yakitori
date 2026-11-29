@@ -10,7 +10,6 @@ import {
   createSessionEventHub,
   type SessionEventHub,
 } from "../../../src/server/event-hub.ts"
-import type { ServerHandlers } from "../../../src/server/handlers.ts"
 import type {
   ApiErrorCode,
   ApiPendingPermission,
@@ -27,6 +26,7 @@ import type {
   JsonRpcNotification,
   JsonRpcResponse,
 } from "../../../src/server/rpc/messages.ts"
+import type { ServerHandlers } from "../../../src/server/session-handler-contract.ts"
 import { inputFixture } from "../../fixtures/user-input.ts"
 
 // A malformed inbound frame can only be answered with a null id, which the
@@ -148,21 +148,6 @@ export function createFakeHandlers(
       okResult({ requestId: "request_resume", turnId: "turn_resume" }),
     readSidebar: async () => okResult({ sections: [], entries: {} }),
     updateSidebar: async () => okResult({ sections: [], entries: {} }),
-    readGoal: async () => okResult({ goal: null }),
-    setGoal: async () =>
-      okResult({
-        goal: {
-          id: "goal_test",
-          threadId: "session_1",
-          objective: "Finish the task",
-          status: "active",
-          tokensUsed: 0,
-          timeUsedSeconds: 0,
-          createdAt: "2026-10-03T00:00:00.000Z",
-          updatedAt: "2026-10-03T00:00:00.000Z",
-        },
-      }),
-    clearGoal: async () => okResult({ goal: null }),
     readUsage: async () =>
       okResult({
         usage: {

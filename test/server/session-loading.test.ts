@@ -1,8 +1,8 @@
+import { createTestSessionStorage } from "../support/session-storage.ts"
 import { cp, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { RolloutItem } from "../../src/core/rollout.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { PersistContext } from "../../src/core/thread-store.ts"
@@ -32,7 +32,7 @@ async function setup(
   options: { cold?: boolean; activity?: boolean; steering?: boolean } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-session-loading-"))
-  let store = new JsonlThreadStore({ root: join(root, "store") })
+  let store = createTestSessionStorage({ root: join(root, "store") })
   await store.createThread({
     id: sessionId,
     conversationId: "conversation_loading",
@@ -175,7 +175,7 @@ async function setup(
       recursive: true,
       filter: (path) => !basename(path).startsWith("thread-history.sqlite"),
     })
-    store = new JsonlThreadStore({ root: join(root, "cold-store") })
+    store = createTestSessionStorage({ root: join(root, "cold-store") })
   } else {
     await store.readInputAdmissions(sessionId, [])
   }
@@ -186,6 +186,7 @@ async function setup(
     },
   })
   const handlers = createThreadServerHandlers({
+    sidebar: store.sidebar,
     manager,
     store,
     inputQueueDatabasePath: ":memory:",

@@ -1,7 +1,7 @@
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { expect, it } from "vitest"
-import { createMcpConnectionManager } from "../../src/runtime/mcp-connection-manager.ts"
+import { createMcpConnectionManager } from "../../src/runtime/extensions/mcp-connection-manager.ts"
 
 it("recovers transient startup and expired HTTP sessions without replaying a tool call", async () => {
   let initializations = 0

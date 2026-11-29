@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 import type { ModelCatalogResponse } from "../../../src/protocol/providers.ts"
 import type { ProviderRpcParams } from "../../../src/protocol/rpc-provider.ts"
-import { createProviderRegistry } from "../../../src/runtime/provider-registry.ts"
+import { createProviderRegistry } from "../../../src/runtime/models/provider-registry.ts"
 import { createProviderService } from "../../../src/server/provider-service.ts"
 import { createUserConfigStore } from "../../../src/server/user-config.ts"
 import {

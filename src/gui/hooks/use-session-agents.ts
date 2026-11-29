@@ -1,8 +1,8 @@
-import { executionEntries } from "../execution-view.ts"
 import { useEffect, useState } from "react"
 import type { AgentSummary } from "../../protocol/agents.ts"
+import { executionEntries } from "../execution-view.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 
 const emptyAgents: readonly AgentSummary[] = []
 
@@ -19,7 +19,7 @@ export function useSessionAgents(
     error?: string
   }>()
   const owner = `${apiBase}:${sessionId}`
-  const collaborationCount = useAppStore((state) =>
+  const collaborationCount = useSessionStore((state) =>
     state.selection.sessionId === sessionId
       ? executionEntries(state.execution).filter(
           (entry) =>

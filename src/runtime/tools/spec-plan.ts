@@ -1,9 +1,9 @@
-import { anthropicModel } from "../anthropic-models.ts"
-import { resolveImagePreparation } from "../image-preparation-profiles.ts"
+import { anthropicModel } from "../providers/anthropic-models.ts"
+import { resolveImagePreparation } from "../models/image-preparation-profiles.ts"
 import type { AgentModelOverrides } from "../agent-model-selection.ts"
-import type { ModelTarget, ModelWireApi, ToolWireProtocol } from "../model.ts"
-import { catalogModelCapacity, type ResolvedModel } from "../model-catalog.ts"
-import type { ProviderToolCapabilities } from "../model-provider.ts"
+import type { ModelTarget, ModelWireApi, ToolWireProtocol } from "../models/model.ts"
+import { catalogModelCapacity, type ResolvedModel } from "../models/model-catalog.ts"
+import type { ProviderToolCapabilities } from "../models/model-provider.ts"
 import {
   ANTHROPIC_REQUEST_MAX_BYTES,
   GEMINI_INLINE_REQUEST_MAX_BYTES,
@@ -11,9 +11,9 @@ import {
   supportsGeminiUserPdf,
   supportsOpenAIChatToolPdf,
   supportsOpenAIChatUserPdf,
-} from "../native-pdf-capabilities.ts"
-import type { ImageTokenEstimator } from "../openai-image-budget.ts"
-import type { DocumentReadingCapabilities } from "../prepare-model-document.ts"
+} from "../models/native-pdf-capabilities.ts"
+import type { ImageTokenEstimator } from "../providers/openai-image-budget.ts"
+import type { DocumentReadingCapabilities } from "../models/prepare-model-document.ts"
 import {
   type ResolvedStepConfiguration,
   stepExecutionLimits,

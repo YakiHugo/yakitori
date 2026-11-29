@@ -5,18 +5,18 @@ import {
   type ModelRequest,
   ModelStopReason,
   type ModelStreamEvent,
-} from "../../src/runtime/model.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
+} from "../../src/runtime/models/model.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
 import {
   createOpenAIProvider,
   fromOpenAIResponse,
   toOpenAIInput,
   toOpenAITools,
-} from "../../src/runtime/openai-provider.ts"
+} from "../../src/runtime/providers/openai-provider.ts"
 import {
   codexResponsesProfile,
   grokResponsesProfile,
-} from "../../src/runtime/openai-responses-profiles.ts"
+} from "../../src/runtime/providers/openai-responses-profiles.ts"
 import { withSDKResponse } from "../support/sdk-response.ts"
 
 describe("OpenAI Responses provider", () => {

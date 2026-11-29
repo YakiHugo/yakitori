@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { parseGrokUsage, readGrokUsage } from "../../src/runtime/grok-usage.ts"
+import { parseGrokUsage, readGrokUsage } from "../../src/runtime/providers/grok-usage.ts"
 
 describe("Grok subscription usage", () => {
   it("maps the current credits period and subscription tier", () => {

@@ -1,9 +1,9 @@
+import { createTestSessionStorage } from "../support/session-storage.ts"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
@@ -143,7 +143,7 @@ describe("stored input recovery", () => {
 async function recoveryFixture(format: "parts" | "text", fingerprint = true) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-stored-input-"))
   const id = "session_00000000-0000-4000-8000-000000000000"
-  const store = new JsonlThreadStore({ root })
+  const store = createTestSessionStorage({ root })
   const queuePath = join(root, "input-queue.sqlite")
   const queue = new InputQueue(queuePath)
   const assets = createRolloutAssets(root, {
@@ -179,6 +179,7 @@ async function recoveryFixture(format: "parts" | "text", fingerprint = true) {
     }),
   })
   const handlers = createThreadServerHandlers({
+    sidebar: store.sidebar,
     store,
     manager,
     inputQueue: queue,
