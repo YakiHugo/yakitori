@@ -20,7 +20,6 @@ import {
   displayRecord,
   displayTailReady,
   type RolloutRecordLocation,
-  readJsonlBatch,
   readJsonlFirst,
   readJsonlRecordAt,
   readJsonlTail,
@@ -48,17 +47,6 @@ import {
   sessionInView,
   startAfterSectionCursor,
 } from "./session-sidebar.ts"
-import {
-  type RolloutProjectionStamp,
-  type SqliteRolloutProjection,
-  ThreadProjectionChangedError,
-} from "./sqlite-rollout-projection.ts"
-import { SqliteThreadHistoryProjection } from "./sqlite-thread-history-projection.ts"
-import { SqliteThreadSearchProjection } from "./sqlite-thread-search-projection.ts"
-import {
-  SqliteThreadUsageProjection,
-  type ThreadUsageSummary,
-} from "./sqlite-thread-usage-projection.ts"
 import {
   compareThreadSummaries,
   startAfterThreadCursor,
@@ -109,7 +97,7 @@ import {
   durableRemoveTree,
   syncDirectory,
   pathExists,
-  isMissing,
+  settleStorageWork,
 } from "./rollout-io.ts"
 import {
   type RolloutSegment,
@@ -121,6 +109,7 @@ import {
   validateRolloutSegment,
   isRecord,
 } from "./rollout-schema.ts"
+import { RolloutProjectionCoordinator } from "./rollout-projection-coordinator.ts"
 type LiveWriter = {
   file: FileHandle
   readonly rolloutId: string
@@ -151,10 +140,7 @@ type ForkReservation = {
 }
 
 export class JsonlThreadStore implements ThreadStore {
-  readonly #historyProjection: SqliteThreadHistoryProjection
-  readonly #searchProjectionPath: string
-  #searchIndex: SqliteThreadSearchProjection | undefined
-  readonly #usageProjection: SqliteThreadUsageProjection
+  readonly #projections: RolloutProjectionCoordinator
   readonly #sessionSidebarPath: string
   readonly #threadsDirectory: string
   readonly #rolloutsDirectory: string
@@ -170,34 +156,12 @@ export class JsonlThreadStore implements ThreadStore {
   readonly #operations = new Set<Promise<unknown>>()
   readonly #ready: Promise<void>
   #gcReady: Promise<void> | undefined
-  readonly #scheduledProjectionRepairs = new Map<
-    string,
-    { runAgain: boolean }
-  >()
-  readonly #searchProjectionErrors = new Map<string, unknown>()
-  readonly #threadHistoryProjectionTails = new Map<string, Promise<void>>()
-  readonly #threadSearchProjectionTails = new Map<string, Promise<void>>()
-  readonly #searchProjectionPublications = new Set<Promise<void>>()
-  // Startup does no global repair. The first explicit search must discover
-  // every durable Thread, including unopened histories after a schema reset.
-  readonly #searchChangesDuringRepair = new Set<string>()
-  #searchProjectionRepair: Promise<void> | undefined
-  #usageProjectionTail: Promise<void> = Promise.resolve()
-
   constructor(input: { readonly root: string }) {
     const root = resolve(input.root)
-    this.#historyProjection = new SqliteThreadHistoryProjection(
-      join(root, "thread-history.sqlite"),
-    )
-    this.#searchProjectionPath = join(root, "thread-search.sqlite")
-    try {
-      this.#usageProjection = new SqliteThreadUsageProjection(
-        join(root, "thread-usage.sqlite"),
-      )
-    } catch (error) {
-      this.#historyProjection.close()
-      throw error
-    }
+    this.#projections = new RolloutProjectionCoordinator(root, {
+      readMetadata: (id) => this.#readMetadata(id),
+      rolloutLineage: (id) => this.#rolloutLineage(id),
+    })
     this.#sessionSidebarPath = join(root, "session-sidebar.json")
     this.#threadsDirectory = join(root, "threads")
     this.#rolloutsDirectory = join(root, "rollouts")
@@ -233,8 +197,7 @@ export class JsonlThreadStore implements ThreadStore {
   close(): Promise<void> {
     if (this.#closePromise !== undefined) return this.#closePromise
     this.#closed = true
-    for (const work of this.#scheduledProjectionRepairs.values())
-      work.runAgain = false
+    this.#projections.stopRepairs()
     this.#closePromise = this.#close()
     return this.#closePromise
   }
@@ -273,36 +236,10 @@ export class JsonlThreadStore implements ThreadStore {
     for (const result of startup)
       if (result.status === "rejected" && !errors.includes(result.reason))
         errors.push(result.reason)
-    for (;;) {
-      const usageTail = this.#usageProjectionTail
-      const results = await Promise.allSettled([
-        ...this.#threadHistoryProjectionTails.values(),
-        ...this.#threadSearchProjectionTails.values(),
-        ...this.#searchProjectionPublications,
-        this.#searchProjectionRepair,
-        usageTail,
-      ])
-      for (const result of results)
-        if (result.status === "rejected") errors.push(result.reason)
-      if (
-        this.#threadHistoryProjectionTails.size === 0 &&
-        this.#threadSearchProjectionTails.size === 0 &&
-        this.#searchProjectionPublications.size === 0 &&
-        this.#searchProjectionRepair === undefined &&
-        this.#usageProjectionTail === usageTail
-      )
-        break
-    }
-    for (const projection of [
-      this.#historyProjection,
-      this.#searchIndex,
-      this.#usageProjection,
-    ]) {
-      try {
-        projection?.close()
-      } catch (error) {
-        errors.push(error)
-      }
+    try {
+      await this.#projections.close()
+    } catch (error) {
+      errors.push(error)
     }
     if (errors.length === 1) throw errors[0]
     if (errors.length > 1)
@@ -310,13 +247,6 @@ export class JsonlThreadStore implements ThreadStore {
   }
 
   initialize = this.#operation(this.#initializeStorage)
-
-  get #searchProjection(): SqliteThreadSearchProjection {
-    this.#searchIndex ??= new SqliteThreadSearchProjection(
-      this.#searchProjectionPath,
-    )
-    return this.#searchIndex
-  }
 
   #initializeStorage(): Promise<void> {
     // Collection belongs to an awaited initialization/mutation boundary.
@@ -430,14 +360,16 @@ export class JsonlThreadStore implements ThreadStore {
       try {
         const locations = new Map<number, RolloutRecordLocation>()
         const stored = await this.#readRequiredThread(normalized.id, locations)
-        await this.#withThreadHistoryProjection(normalized.id, async () =>
-          this.#historyProjection.rebuild(
-            stored,
-            await this.#rolloutProjectionStamp(normalized),
-            locations,
-          ),
+        await this.#projections.withThreadHistoryProjection(
+          normalized.id,
+          async () =>
+            this.#projections.historyProjection.rebuild(
+              stored,
+              await this.#projections.rolloutProjectionStamp(normalized),
+              locations,
+            ),
         )
-        this.#noteSearchChange(normalized.id)
+        this.#projections.noteSearchChange(normalized.id)
         return stored
       } catch (error) {
         await this.#rollbackCreatedThread(normalized.id)
@@ -837,14 +769,16 @@ export class JsonlThreadStore implements ThreadStore {
       this.#reservations.delete(input.prepared.reservationId)
       const locations = new Map<number, RolloutRecordLocation>()
       const thread = await this.#readRequiredThread(metadata.id, locations)
-      await this.#withThreadHistoryProjection(metadata.id, async () =>
-        this.#historyProjection.rebuild(
-          thread,
-          await this.#rolloutProjectionStamp(metadata),
-          locations,
-        ),
+      await this.#projections.withThreadHistoryProjection(
+        metadata.id,
+        async () =>
+          this.#projections.historyProjection.rebuild(
+            thread,
+            await this.#projections.rolloutProjectionStamp(metadata),
+            locations,
+          ),
       )
-      this.#noteSearchChange(metadata.id)
+      this.#projections.noteSearchChange(metadata.id)
       return {
         thread,
         ...(input.prepared.historyPosition === undefined
@@ -897,104 +831,120 @@ export class JsonlThreadStore implements ThreadStore {
       const claimedLock = writerLock
       // History readers wait for the canonical metadata switch and rebuild. Reservations and the writer lease also protect the
       // old immutable prefix from collection throughout publication/rollback.
-      const reverting = this.#withThreadHistoryProjection(input.threadId, () =>
-        this.#withUsageProjection(async () => {
-          const coordinationLock = await acquireOwnedLock(
-            this.#coordinationLockPath,
-            "Thread storage is being updated.",
-            false,
-            true,
-          )
-          let rolloutDirectory: string | undefined
-          let prior: StoredThread | undefined
-          const priorLocations = new Map<number, RolloutRecordLocation>()
-          let metadataWriteAttempted = false
-          try {
-            const metadata = await this.#readMetadata(input.threadId)
-            if (metadata.rolloutId !== input.expectedRolloutId) {
-              throw new Error(
-                `Thread ${input.threadId} rollout changed before revert.`,
+      const reverting = this.#projections.withThreadHistoryProjection(
+        input.threadId,
+        () =>
+          this.#projections.withUsageProjection(async () => {
+            const coordinationLock = await acquireOwnedLock(
+              this.#coordinationLockPath,
+              "Thread storage is being updated.",
+              false,
+              true,
+            )
+            let rolloutDirectory: string | undefined
+            let prior: StoredThread | undefined
+            const priorLocations = new Map<number, RolloutRecordLocation>()
+            let metadataWriteAttempted = false
+            try {
+              const metadata = await this.#readMetadata(input.threadId)
+              if (metadata.rolloutId !== input.expectedRolloutId) {
+                throw new Error(
+                  `Thread ${input.threadId} rollout changed before revert.`,
+                )
+              }
+              prior = await this.#readRequiredThread(
+                input.threadId,
+                priorLocations,
               )
-            }
-            prior = await this.#readRequiredThread(
-              input.threadId,
-              priorLocations,
-            )
-            const { historyBase: _historyBase, ...identity } = metadata
-            const target = normalizeMetadata({
-              ...identity,
-              rolloutId: `rollout_${globalThis.crypto.randomUUID()}`,
-              previousRolloutId: metadata.rolloutId,
-              updatedAt: new Date().toISOString(),
-              ...(prepared.historyPosition === undefined
-                ? {}
-                : { historyBase: prepared.historyPosition }),
-            })
-            const directory = this.#rolloutDirectory(target.rolloutId)
-            await mkdir(directory)
-            rolloutDirectory = directory
-            await syncDirectory(this.#rolloutsDirectory)
-            await this.#writePhysicalRollout(target)
-            const locations = new Map<number, RolloutRecordLocation>()
-            const thread: StoredThread = {
-              metadata: target,
-              rollout: await this.#materialize(target.rolloutId, locations),
-            }
-            // Opening the new writer can still fail; do it before publishing.
-            await this.#openClaimedWriter(target, false, claimedLock, false)
-            metadataWriteAttempted = true
-            await atomicWrite(
-              this.#metadataPath(input.threadId),
-              `${JSON.stringify(target)}\n`,
-            )
-            const stamp = await this.#rolloutProjectionStamp(target)
-            this.#historyProjection.rebuild(thread, stamp, locations)
-            this.#usageProjection.rebuild(
-              await readUsageHistory(target, this.#rolloutsDirectory),
-              stamp,
-            )
-            this.#noteSearchChange(input.threadId)
-            const writer = this.#writers.get(input.threadId)
-            if (writer === undefined)
-              throw new Error("Revert writer is missing.")
-            writer.accepting = true
-            lockTransferred = true
-            return {
-              thread,
-              ...(prepared.historyPosition === undefined
-                ? {}
-                : {
-                    historyEndSeqExclusive:
-                      prepared.historyPosition.endSeqExclusive,
-                  }),
-            }
-          } catch (error) {
-            const writer = this.#writers.get(input.threadId)
-            if (writer?.lock === claimedLock) {
-              this.#writers.delete(input.threadId)
-              await writer.file.close()
-            }
-            if (metadataWriteAttempted && prior !== undefined) {
-              this.#noteSearchChange(input.threadId)
+              const { historyBase: _historyBase, ...identity } = metadata
+              const target = normalizeMetadata({
+                ...identity,
+                rolloutId: `rollout_${globalThis.crypto.randomUUID()}`,
+                previousRolloutId: metadata.rolloutId,
+                updatedAt: new Date().toISOString(),
+                ...(prepared.historyPosition === undefined
+                  ? {}
+                  : { historyBase: prepared.historyPosition }),
+              })
+              const directory = this.#rolloutDirectory(target.rolloutId)
+              await mkdir(directory)
+              rolloutDirectory = directory
+              await syncDirectory(this.#rolloutsDirectory)
+              await this.#writePhysicalRollout(target)
+              const locations = new Map<number, RolloutRecordLocation>()
+              const thread: StoredThread = {
+                metadata: target,
+                rollout: await this.#materialize(target.rolloutId, locations),
+              }
+              // Opening the new writer can still fail; do it before publishing.
+              await this.#openClaimedWriter(target, false, claimedLock, false)
+              metadataWriteAttempted = true
               await atomicWrite(
                 this.#metadataPath(input.threadId),
-                `${JSON.stringify(prior.metadata)}\n`,
+                `${JSON.stringify(target)}\n`,
               )
-              const stamp = await this.#rolloutProjectionStamp(prior.metadata)
-              this.#historyProjection.rebuild(prior, stamp, priorLocations)
-              this.#usageProjection.rebuild(
-                await readUsageHistory(prior.metadata, this.#rolloutsDirectory),
+              const stamp =
+                await this.#projections.rolloutProjectionStamp(target)
+              this.#projections.historyProjection.rebuild(
+                thread,
+                stamp,
+                locations,
+              )
+              this.#projections.usageProjection.rebuild(
+                await readUsageHistory(target, this.#rolloutsDirectory),
                 stamp,
               )
+              this.#projections.noteSearchChange(input.threadId)
+              const writer = this.#writers.get(input.threadId)
+              if (writer === undefined)
+                throw new Error("Revert writer is missing.")
+              writer.accepting = true
+              lockTransferred = true
+              return {
+                thread,
+                ...(prepared.historyPosition === undefined
+                  ? {}
+                  : {
+                      historyEndSeqExclusive:
+                        prepared.historyPosition.endSeqExclusive,
+                    }),
+              }
+            } catch (error) {
+              const writer = this.#writers.get(input.threadId)
+              if (writer?.lock === claimedLock) {
+                this.#writers.delete(input.threadId)
+                await writer.file.close()
+              }
+              if (metadataWriteAttempted && prior !== undefined) {
+                this.#projections.noteSearchChange(input.threadId)
+                await atomicWrite(
+                  this.#metadataPath(input.threadId),
+                  `${JSON.stringify(prior.metadata)}\n`,
+                )
+                const stamp = await this.#projections.rolloutProjectionStamp(
+                  prior.metadata,
+                )
+                this.#projections.historyProjection.rebuild(
+                  prior,
+                  stamp,
+                  priorLocations,
+                )
+                this.#projections.usageProjection.rebuild(
+                  await readUsageHistory(
+                    prior.metadata,
+                    this.#rolloutsDirectory,
+                  ),
+                  stamp,
+                )
+              }
+              if (rolloutDirectory !== undefined) {
+                await durableRemoveTree(rolloutDirectory)
+              }
+              throw error
+            } finally {
+              await releaseOwnedLock(coordinationLock)
             }
-            if (rolloutDirectory !== undefined) {
-              await durableRemoveTree(rolloutDirectory)
-            }
-            throw error
-          } finally {
-            await releaseOwnedLock(coordinationLock)
-          }
-        }),
+          }),
       )
       return await reverting
     } finally {
@@ -1063,20 +1013,20 @@ export class JsonlThreadStore implements ThreadStore {
     await this.#ready
     requireThreadId(threadId)
     if (this.#staged.has(threadId)) return undefined
-    return this.#withThreadHistoryProjection(threadId, async () => {
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
       const metadata = await this.#readThreadMetadata(threadId)
       if (
         metadata === undefined ||
         (snapshot && snapshot.rolloutId !== metadata.rolloutId)
       )
         return undefined
-      await this.#catchUpHistoryProjection(threadId)
+      await this.#projections.catchUpHistoryProjection(threadId)
       if (
-        this.#historyProjection.readSummary(threadId)?.rolloutId !==
+        this.#projections.historyProjection.readSummary(threadId)?.rolloutId !==
         metadata.rolloutId
       )
         return undefined
-      const indexed = this.#historyProjection.findTranscriptItem(
+      const indexed = this.#projections.historyProjection.findTranscriptItem(
         threadId,
         itemId,
         snapshot?.through,
@@ -1156,11 +1106,11 @@ export class JsonlThreadStore implements ThreadStore {
   ) {
     await this.#ready
     requireThreadId(threadId)
-    return this.#withThreadHistoryProjection(threadId, async () => {
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
       const metadata = await this.#readThreadMetadata(threadId)
       if (metadata?.rolloutId !== location.rolloutId) return undefined
-      await this.#catchUpHistoryProjection(threadId)
-      const window = this.#historyProjection.readDisplayLocation(
+      await this.#projections.catchUpHistoryProjection(threadId)
+      const window = this.#projections.historyProjection.readDisplayLocation(
         threadId,
         location,
         page,
@@ -1201,11 +1151,14 @@ export class JsonlThreadStore implements ThreadStore {
     if (!(await pathExists(this.#metadataPath(threadId)))) return undefined
     const metadata = await this.#readMetadata(threadId)
     const source = await stat(this.#rolloutPath(metadata.rolloutId))
-    const current = this.#historyProjection.readCurrentSummary(metadata, source)
+    const current = this.#projections.historyProjection.readCurrentSummary(
+      metadata,
+      source,
+    )
     if (current !== undefined) {
       return {
         metadata,
-        ...this.#historyProjection.readDisplayWindow(
+        ...this.#projections.historyProjection.readDisplayWindow(
           threadId,
           beforeSeqExclusive,
           transcript,
@@ -1214,7 +1167,7 @@ export class JsonlThreadStore implements ThreadStore {
         projectionReady: true,
       }
     }
-    if (scheduleRepair) this.#scheduleProjectionRepair(threadId)
+    if (scheduleRepair) this.#projections.scheduleProjectionRepair(threadId)
     const lineage = await this.#rolloutLineage(metadata.rolloutId)
     let records: readonly StoredRolloutItem[] = []
     let endSeq = 0
@@ -1271,11 +1224,15 @@ export class JsonlThreadStore implements ThreadStore {
   ): Promise<ThreadDisplayActivity | undefined> {
     const metadata = await this.#readThreadMetadata(threadId)
     if (metadata?.rolloutId !== rolloutId) return undefined
-    return this.#withThreadHistoryProjection(threadId, async () => {
-      await this.#catchUpHistoryProjection(threadId)
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
+      await this.#projections.catchUpHistoryProjection(threadId)
       if ((await this.#readThreadMetadata(threadId))?.rolloutId !== rolloutId)
         return undefined
-      return this.#historyProjection.readDisplayActivity(threadId, turnId, page)
+      return this.#projections.historyProjection.readDisplayActivity(
+        threadId,
+        turnId,
+        page,
+      )
     })
   }
 
@@ -1313,18 +1270,22 @@ export class JsonlThreadStore implements ThreadStore {
     }
     if (staged?.materializing !== undefined) await staged.materializing
     if (!(await pathExists(this.#metadataPath(threadId)))) return undefined
-    return this.#withThreadHistoryProjection(threadId, async () => {
-      await this.#catchUpHistoryProjection(threadId)
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
+      await this.#projections.catchUpHistoryProjection(threadId)
       const metadata = await this.#readMetadata(threadId)
-      const endSeq = this.#historyProjection.readSummary(threadId)?.seq ?? 0
+      const endSeq =
+        this.#projections.historyProjection.readSummary(threadId)?.seq ?? 0
       const through = Math.max(
         input.after,
         Math.min(input.through ?? endSeq, endSeq),
       )
-      const page = this.#historyProjection.readThreadEvents(threadId, {
-        ...input,
-        through,
-      })
+      const page = this.#projections.historyProjection.readThreadEvents(
+        threadId,
+        {
+          ...input,
+          through,
+        },
+      )
       if (input.after < 0 && through >= 0) {
         const header: StoredRolloutItem = {
           threadId,
@@ -1376,15 +1337,16 @@ export class JsonlThreadStore implements ThreadStore {
     }
     if (staged?.materializing !== undefined) await staged.materializing
     if (!(await pathExists(this.#metadataPath(threadId)))) return undefined
-    return this.#withThreadHistoryProjection(threadId, async () => {
-      await this.#catchUpHistoryProjection(threadId)
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
+      await this.#projections.catchUpHistoryProjection(threadId)
       return {
         metadata: await this.#readMetadata(threadId),
-        records: this.#historyProjection.readInputAdmissions(
+        records: this.#projections.historyProjection.readInputAdmissions(
           threadId,
           requestIds,
         ),
-        endSeq: this.#historyProjection.readSummary(threadId)?.seq ?? 0,
+        endSeq:
+          this.#projections.historyProjection.readSummary(threadId)?.seq ?? 0,
       }
     })
   }
@@ -1465,7 +1427,10 @@ export class JsonlThreadStore implements ThreadStore {
     if (!(await pathExists(this.#metadataPath(threadId)))) return undefined
     const metadata = await this.#readMetadata(threadId)
     const source = await stat(this.#rolloutPath(metadata.rolloutId))
-    const current = this.#historyProjection.readCurrentSummary(metadata, source)
+    const current = this.#projections.historyProjection.readCurrentSummary(
+      metadata,
+      source,
+    )
     if (current !== undefined) return current
     // Sidebar enumeration needs a bounded summary, not a queued repair of
     // every history ahead of the selected Session's recovery/model barrier.
@@ -1501,10 +1466,12 @@ export class JsonlThreadStore implements ThreadStore {
       )
     }
     if (staged?.materializing !== undefined) await staged.materializing
-    return this.#withThreadHistoryProjection(threadId, async () => {
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
       if (!(await pathExists(this.#metadataPath(threadId)))) return undefined
-      await this.#catchUpHistoryProjection(threadId)
-      return this.#historyProjection.readModelRouting(threadId) ?? {}
+      await this.#projections.catchUpHistoryProjection(threadId)
+      return (
+        this.#projections.historyProjection.readModelRouting(threadId) ?? {}
+      )
     })
   }
 
@@ -1525,7 +1492,7 @@ export class JsonlThreadStore implements ThreadStore {
         : { rolloutId, seq: 1, turns: [] }
     }
     if (staged?.materializing !== undefined) await staged.materializing
-    return this.#withThreadHistoryProjection(threadId, async () => {
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
       const metadata = await this.#readThreadMetadata(threadId)
       if (
         metadata === undefined ||
@@ -1533,8 +1500,11 @@ export class JsonlThreadStore implements ThreadStore {
           metadata.rolloutId !== query.rolloutId)
       )
         return undefined
-      await this.#catchUpHistoryProjection(threadId)
-      return this.#historyProjection.readCompletedTurns(threadId, query)
+      await this.#projections.catchUpHistoryProjection(threadId)
+      return this.#projections.historyProjection.readCompletedTurns(
+        threadId,
+        query,
+      )
     })
   }
 
@@ -1549,10 +1519,10 @@ export class JsonlThreadStore implements ThreadStore {
     if (staged !== undefined && staged.materializing === undefined)
       return { ...staged.metadata, seq: 0 }
     if (staged?.materializing !== undefined) await staged.materializing
-    return this.#withThreadHistoryProjection(threadId, async () => {
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
       if (!(await pathExists(this.#metadataPath(threadId)))) return undefined
-      await this.#catchUpHistoryProjection(threadId)
-      return this.#historyProjection.readSummary(threadId)
+      await this.#projections.catchUpHistoryProjection(threadId)
+      return this.#projections.historyProjection.readSummary(threadId)
     })
   }
 
@@ -1737,23 +1707,24 @@ export class JsonlThreadStore implements ThreadStore {
             .map((entry) => presentSession(entry, sidebar))
             .filter((entry) => sessionInView(entry, input))
         : undefined
-    await this.#repairSearchProjection()
+    await this.#projections.repairSearchProjection()
     // SQLite transactions are synchronous. Wait for partial rebuilds, then
     // query without yielding so another rebuild cannot start in between.
-    while (this.#searchProjectionPublications.size > 0)
-      await Promise.all(this.#searchProjectionPublications)
+    while (this.#projections.searchProjectionPublications.size > 0)
+      await Promise.all(this.#projections.searchProjectionPublications)
     const threadIds =
       entries?.map((entry) => entry.id) ??
-      (this.#searchProjectionErrors.size === 0
+      (this.#projections.searchProjectionErrors.size === 0
         ? undefined
-        : this.#searchProjection.indexedThreadIds())
-    const result = this.#searchProjection.searchThreads({
+        : this.#projections.searchProjection.indexedThreadIds())
+    const result = this.#projections.searchProjection.searchThreads({
       ...input,
       ...(threadIds === undefined
         ? {}
         : {
             threadIds: threadIds.filter(
-              (threadId) => !this.#searchProjectionErrors.has(threadId),
+              (threadId) =>
+                !this.#projections.searchProjectionErrors.has(threadId),
             ),
           }),
       ...(entries === undefined
@@ -1768,9 +1739,10 @@ export class JsonlThreadStore implements ThreadStore {
     })
     const unavailableThreadCount =
       entries === undefined
-        ? this.#searchProjectionErrors.size
-        : entries.filter((entry) => this.#searchProjectionErrors.has(entry.id))
-            .length
+        ? this.#projections.searchProjectionErrors.size
+        : entries.filter((entry) =>
+            this.#projections.searchProjectionErrors.has(entry.id),
+          ).length
     return {
       ...result,
       ...(unavailableThreadCount === 0 ? {} : { unavailableThreadCount }),
@@ -1795,18 +1767,26 @@ export class JsonlThreadStore implements ThreadStore {
   }) {
     await this.#ready
     requireThreadId(input.threadId)
-    return this.#withThreadSearchProjection(input.threadId, async () => {
-      if (!(await pathExists(this.#metadataPath(input.threadId))))
-        return undefined
-      try {
-        await this.#catchUpSelectedSearchProjection(input.threadId)
-      } catch (error) {
-        throw new Error(`Cannot search unreadable Thread ${input.threadId}.`, {
-          cause: error,
-        })
-      }
-      return this.#searchProjection.searchThreadOccurrences(input)
-    })
+    return this.#projections.withThreadSearchProjection(
+      input.threadId,
+      async () => {
+        if (!(await pathExists(this.#metadataPath(input.threadId))))
+          return undefined
+        try {
+          await this.#projections.catchUpSelectedSearchProjection(
+            input.threadId,
+          )
+        } catch (error) {
+          throw new Error(
+            `Cannot search unreadable Thread ${input.threadId}.`,
+            {
+              cause: error,
+            },
+          )
+        }
+        return this.#projections.searchProjection.searchThreadOccurrences(input)
+      },
+    )
   }
 
   deleteThread = this.#operation(this.#deleteThread)
@@ -1855,22 +1835,24 @@ export class JsonlThreadStore implements ThreadStore {
         await releaseOwnedLock(lock)
       }
     }
-    this.#noteSearchChange(threadId)
-    await this.#withThreadHistoryProjection(threadId, () => {
-      this.#historyProjection.delete(threadId)
+    this.#projections.noteSearchChange(threadId)
+    await this.#projections.withThreadHistoryProjection(threadId, () => {
+      this.#projections.historyProjection.delete(threadId)
     })
-    if (await pathExists(this.#searchProjectionPath)) {
-      await this.#withThreadSearchProjection(threadId, async () => {
-        if (await pathExists(this.#metadataPath(threadId))) return
-        this.#searchProjection.delete(threadId)
-        this.#searchProjectionErrors.delete(threadId)
-      }).catch((error: unknown) => {
-        // Search reconciles deleted threads from canonical metadata on read.
-        if (!hasErrorCode(error, "ERR_SQLITE_ERROR")) throw error
-      })
+    if (await pathExists(this.#projections.searchProjectionPath)) {
+      await this.#projections
+        .withThreadSearchProjection(threadId, async () => {
+          if (await pathExists(this.#metadataPath(threadId))) return
+          this.#projections.searchProjection.delete(threadId)
+          this.#projections.searchProjectionErrors.delete(threadId)
+        })
+        .catch((error: unknown) => {
+          // Search reconciles deleted threads from canonical metadata on read.
+          if (!hasErrorCode(error, "ERR_SQLITE_ERROR")) throw error
+        })
     }
-    await this.#withUsageProjection(() =>
-      this.#usageProjection.delete(threadId),
+    await this.#projections.withUsageProjection(() =>
+      this.#projections.usageProjection.delete(threadId),
     )
     await this.#collectUnreferencedRollouts()
   }
@@ -1886,19 +1868,22 @@ export class JsonlThreadStore implements ThreadStore {
         staged.lock,
       )
       this.#staged.delete(threadId)
-      this.#noteSearchChange(threadId)
-      await this.#withThreadHistoryProjection(threadId, async () => {
-        try {
-          const locations = new Map<number, RolloutRecordLocation>()
-          this.#historyProjection.rebuild(
-            await this.#readRequiredThread(threadId, locations),
-            await this.#rolloutProjectionStamp(staged.metadata),
-            locations,
-          )
-        } catch {
-          // A claimed history can be rebuilt from its published rollout.
-        }
-      })
+      this.#projections.noteSearchChange(threadId)
+      await this.#projections.withThreadHistoryProjection(
+        threadId,
+        async () => {
+          try {
+            const locations = new Map<number, RolloutRecordLocation>()
+            this.#projections.historyProjection.rebuild(
+              await this.#readRequiredThread(threadId, locations),
+              await this.#projections.rolloutProjectionStamp(staged.metadata),
+              locations,
+            )
+          } catch {
+            // A claimed history can be rebuilt from its published rollout.
+          }
+        },
+      )
     } catch (error) {
       staged.materializing = undefined
       throw error
@@ -2115,19 +2100,19 @@ export class JsonlThreadStore implements ThreadStore {
     } catch (error) {
       // Earlier records may already be committed and removed from pending.
       // A later drain must rebuild rather than stamp only its remaining suffix.
-      this.#noteSearchChange(threadId)
+      this.#projections.noteSearchChange(threadId)
       throw error
     }
-    if (drained.length > 0) this.#noteSearchChange(threadId)
-    if (this.#threadHistoryProjectionTails.has(threadId)) {
-      this.#scheduleProjectionRepair(threadId, true)
+    if (drained.length > 0) this.#projections.noteSearchChange(threadId)
+    if (this.#projections.threadHistoryProjectionTails.has(threadId)) {
+      this.#projections.scheduleProjectionRepair(threadId, true)
       return
     }
-    await this.#withThreadHistoryProjection(threadId, async () => {
+    await this.#projections.withThreadHistoryProjection(threadId, async () => {
       try {
         const metadata = await this.#readMetadata(threadId)
-        const stamp = await this.#rolloutProjectionStamp(metadata)
-        const checkpoint = this.#historyProjection.checkpoint(
+        const stamp = await this.#projections.rolloutProjectionStamp(metadata)
+        const checkpoint = this.#projections.historyProjection.checkpoint(
           threadId,
           metadata.rolloutId,
         )
@@ -2136,10 +2121,13 @@ export class JsonlThreadStore implements ThreadStore {
           checkpoint === undefined ||
           checkpoint.endByteOffset !== stamp.rolloutSize - drainedBytes ||
           (drainedBytes === 0 &&
-            this.#historyProjection.hasSameSizeRewrite(threadId, stamp)) ||
+            this.#projections.historyProjection.hasSameSizeRewrite(
+              threadId,
+              stamp,
+            )) ||
           (drained[0] !== undefined && checkpoint.nextSeq !== drained[0].seq)
         ) {
-          this.#scheduleProjectionRepair(threadId, true)
+          this.#projections.scheduleProjectionRepair(threadId, true)
           return
         }
         const locations = new Map<number, RolloutRecordLocation>()
@@ -2151,7 +2139,7 @@ export class JsonlThreadStore implements ThreadStore {
           locations.set(entry.seq, { start, length })
           start += length
         }
-        this.#historyProjection.append(
+        this.#projections.historyProjection.append(
           metadata,
           drained,
           stamp,
@@ -2391,358 +2379,19 @@ export class JsonlThreadStore implements ThreadStore {
         }
       }
     }
-    await this.#withThreadHistoryProjection(threadId, () => {
-      this.#historyProjection.delete(threadId)
-      this.#noteSearchChange(threadId)
+    await this.#projections.withThreadHistoryProjection(threadId, () => {
+      this.#projections.historyProjection.delete(threadId)
+      this.#projections.noteSearchChange(threadId)
     })
-    await this.#withUsageProjection(() =>
-      this.#usageProjection.delete(threadId),
+    await this.#projections.withUsageProjection(() =>
+      this.#projections.usageProjection.delete(threadId),
     )
   }
 
-  async #synchronizeSearchProjection(): Promise<void> {
-    const threadIds = new Set(
-      (await readdir(this.#threadsDirectory))
-        .filter((file) => file.endsWith(".json"))
-        .map((file) => basename(file, ".json"))
-        .filter(isStorageKey),
-    )
-    for (const threadId of threadIds) {
-      if (this.#closed) throw new Error("Thread store is closed.")
-      await this.#withThreadSearchProjection(threadId, async () => {
-        // Catch-up records unreadable histories. Continue indexing healthy ones.
-        await this.#catchUpSelectedSearchProjection(threadId).catch(() => {})
-      })
-    }
-    if (this.#closed) throw new Error("Thread store is closed.")
-    const knownThreadIds = new Set([
-      ...this.#searchProjection.indexedThreadIds(),
-      ...this.#searchProjectionErrors.keys(),
-    ])
-    for (const threadId of knownThreadIds) {
-      if (threadIds.has(threadId)) continue
-      if (this.#closed) throw new Error("Thread store is closed.")
-      await this.#withThreadSearchProjection(threadId, async () => {
-        // A Thread can be created after the directory snapshot above.
-        if (await pathExists(this.#metadataPath(threadId))) return
-        this.#searchProjection.delete(threadId)
-        this.#searchProjectionErrors.delete(threadId)
-      })
-    }
-    while (this.#searchChangesDuringRepair.size > 0) {
-      const changed = [...this.#searchChangesDuringRepair]
-      this.#searchChangesDuringRepair.clear()
-      for (const threadId of changed) {
-        if (this.#closed) throw new Error("Thread store is closed.")
-        await this.#withThreadSearchProjection(threadId, () =>
-          this.#catchUpSelectedSearchProjection(threadId).catch(() => {}),
-        )
-      }
-    }
-  }
-
-  #scheduleProjectionRepair(threadId: string, afterWrite = false): void {
-    if (this.#closed) return
-    const scheduled = this.#scheduledProjectionRepairs.get(threadId)
-    if (scheduled !== undefined) {
-      // An append can land after a repair has checked the file length but
-      // before it publishes its final stamp.
-      if (afterWrite) scheduled.runAgain = true
-      return
-    }
-    const work = { runAgain: true }
-    this.#scheduledProjectionRepairs.set(threadId, work)
-    const repair = this.#withThreadHistoryProjection(threadId, async () => {
-      try {
-        while (work.runAgain) {
-          work.runAgain = false
-          await this.#catchUpHistoryProjection(threadId)
-        }
-      } finally {
-        this.#scheduledProjectionRepairs.delete(threadId)
-      }
-    })
-    void repair.catch(() => {})
-  }
-
-  #catchUpSelectedSearchProjection(threadId: string): Promise<void> {
-    return this.#trackSearchProjectionPublication(
-      this.#repairThreadSearch(threadId),
-    )
-  }
-
-  async #catchUpHistoryProjection(threadId: string): Promise<void> {
-    for (;;) {
-      try {
-        await this.#catchUpProjectionOnce(threadId, this.#historyProjection)
-        return
-      } catch (error) {
-        if (!(error instanceof ThreadProjectionChangedError)) throw error
-      }
-    }
-  }
-
-  async #repairThreadSearch(threadId: string): Promise<void> {
-    for (;;) {
-      try {
-        await this.#catchUpProjectionOnce(threadId, this.#searchProjection)
-        this.#searchProjectionErrors.delete(threadId)
-        return
-      } catch (error) {
-        if (error instanceof ThreadProjectionChangedError) continue
-        // Keep committed checkpoints for retry. Searches exclude unavailable
-        // histories until catch-up has published their complete projection.
-        if (
-          isMissing(error) &&
-          !(await pathExists(this.#metadataPath(threadId)))
-        ) {
-          this.#searchProjection.delete(threadId)
-          this.#searchProjectionErrors.delete(threadId)
-        } else {
-          this.#searchProjectionErrors.set(threadId, error)
-        }
-        throw error
-      }
-    }
-  }
-
-  async #catchUpProjectionOnce(
-    threadId: string,
-    projection: SqliteRolloutProjection,
-  ): Promise<void> {
-    const metadata = await this.#readMetadata(threadId)
-    let stamp = await this.#rolloutProjectionStamp(metadata)
-    if (projection.isCurrent(threadId, stamp)) return
-    const summary = projection.readSummary(threadId)
-    const currentCheckpoint = projection.checkpoint(
-      threadId,
-      metadata.rolloutId,
-    )
-    const canContinue =
-      summary?.rolloutId === metadata.rolloutId &&
-      (currentCheckpoint === undefined ||
-        currentCheckpoint.endByteOffset <= stamp.rolloutSize) &&
-      !projection.hasSameSizeRewrite(threadId, stamp)
-    if (!canContinue) projection.begin(metadata)
-    const preserveAncestors = canContinue && currentCheckpoint !== undefined
-    const lineage = await this.#rolloutLineage(metadata.rolloutId)
-    for (const segment of lineage) {
-      let checkpoint = projection.checkpoint(threadId, segment.rolloutId)
-      // A completed projection already contains immutable inherited prefixes.
-      if (segment.position !== undefined && preserveAncestors) continue
-      while (true) {
-        const batch = await readJsonlBatch(
-          this.#rolloutPath(segment.rolloutId),
-          {
-            ...segment.position,
-            startByteOffset: checkpoint?.endByteOffset ?? 0,
-            parse: parseRolloutLine,
-          },
-        )
-        validateRolloutSegment(batch.records, segment)
-        const firstContent = batch.records.find(
-          ({ item }) => item.type !== "session_meta",
-        )
-        if (
-          checkpoint !== undefined &&
-          firstContent !== undefined &&
-          firstContent.seq !== checkpoint.nextSeq
-        )
-          throw new Error("Rollout checkpoint has discontinuous sequence.")
-        const last = batch.records.at(-1)
-        checkpoint = {
-          rolloutId: segment.rolloutId,
-          endByteOffset: batch.endByteOffset,
-          nextSeq:
-            last === undefined || last.item.type === "session_meta"
-              ? (checkpoint?.nextSeq ??
-                segment.sessionMeta.item.metadata.historyBase
-                  ?.endSeqExclusive ??
-                1)
-              : last.seq + 1,
-        }
-        // A projection's rows and complete-line offset commit together.
-        // Stamps remain invalid until every segment has been applied.
-        const locations =
-          projection === this.#historyProjection
-            ? new Map(
-                batch.records.map((record, index) => {
-                  const location = batch.locations[index]
-                  if (location === undefined)
-                    throw new Error("Missing rollout record position.")
-                  return [record.seq, location]
-                }),
-              )
-            : undefined
-        projection.append(
-          metadata,
-          batch.records,
-          {
-            metadataSize: -1,
-            metadataMtimeMs: -1,
-            rolloutSize: -1,
-            rolloutMtimeMs: -1,
-          },
-          checkpoint,
-          locations,
-        )
-        if (batch.reachedEnd) {
-          if (segment.position === undefined) {
-            stamp = await this.#rolloutProjectionStamp(metadata)
-            // Appends may finish writing while their projection update waits
-            // behind this repair. Never stamp unconsumed bytes as indexed.
-            if (stamp.rolloutSize !== batch.observedByteSize) continue
-          }
-          break
-        }
-      }
-    }
-    const checkpoint = projection.checkpoint(threadId, metadata.rolloutId)
-    if (checkpoint === undefined)
-      throw new Error("Current rollout checkpoint is missing.")
-    const currentMetadata = await this.#readMetadata(threadId)
-    if (currentMetadata.rolloutId !== metadata.rolloutId)
-      throw new ThreadProjectionChangedError()
-    projection.append(currentMetadata, [], stamp, checkpoint)
-  }
-
-  #noteSearchChange(threadId: string): void {
-    if (!this.#closed && this.#searchProjectionRepair !== undefined)
-      this.#searchChangesDuringRepair.add(threadId)
-  }
-
-  #repairSearchProjection(): Promise<void> {
-    this.#searchProjectionRepair ??=
-      this.#synchronizeSearchProjection().finally(() => {
-        this.#searchProjectionRepair = undefined
-      })
-    return this.#searchProjectionRepair
-  }
-
-  readUsageSummary = this.#operation(this.#readUsageSummary)
-
-  async #readUsageSummary(): Promise<ThreadUsageSummary> {
+  readUsageSummary = this.#operation(async () => {
     await this.#ready
-    return this.#withUsageProjection(async () => {
-      const unavailableThreads = await this.#synchronizeUsageProjection()
-      return {
-        ...this.#usageProjection.readUsage(),
-        ...(unavailableThreads === 0 ? {} : { unavailableThreads }),
-      }
-    })
-  }
-
-  async #synchronizeUsageProjection(): Promise<number> {
-    let unavailableThreads = 0
-    const threadIds = new Set(
-      (await readdir(this.#threadsDirectory))
-        .filter((file) => file.endsWith(".json"))
-        .map((file) => basename(file, ".json"))
-        .filter(isStorageKey),
-    )
-    for (const threadId of threadIds) {
-      try {
-        const metadata = await this.#readMetadata(threadId)
-        const stamp = await this.#rolloutProjectionStamp(metadata)
-        if (this.#usageProjection.isCurrent(threadId, stamp)) continue
-        this.#usageProjection.rebuild(
-          await readUsageHistory(metadata, this.#rolloutsDirectory),
-          stamp,
-        )
-      } catch {
-        // Keep healthy histories usable, but make omissions explicit rather
-        // than presenting a partial sum as complete. Never estimate lost usage.
-        unavailableThreads += 1
-        this.#usageProjection.delete(threadId)
-      }
-    }
-    for (const indexedThreadId of this.#usageProjection.indexedThreadIds()) {
-      if (!threadIds.has(indexedThreadId)) {
-        this.#usageProjection.delete(indexedThreadId)
-      }
-    }
-    return unavailableThreads
-  }
-
-  #withUsageProjection<T>(operation: () => T | Promise<T>): Promise<T> {
-    const result = this.#usageProjectionTail.then(operation)
-    this.#usageProjectionTail = result.then(
-      () => undefined,
-      () => undefined,
-    )
-    return result
-  }
-
-  async #rolloutProjectionStamp(
-    metadata: ThreadMetadata,
-  ): Promise<RolloutProjectionStamp> {
-    const [metadataStat, rolloutStat] = await Promise.all([
-      stat(this.#metadataPath(metadata.id)),
-      stat(this.#rolloutPath(metadata.rolloutId)),
-    ])
-    return {
-      metadataSize: metadataStat.size,
-      metadataMtimeMs: metadataStat.mtimeMs,
-      rolloutSize: rolloutStat.size,
-      rolloutMtimeMs: rolloutStat.mtimeMs,
-    }
-  }
-
-  #withThreadHistoryProjection<T>(
-    threadId: string,
-    operation: () => T | Promise<T>,
-  ): Promise<T> {
-    return this.#withThreadProjection(
-      this.#threadHistoryProjectionTails,
-      threadId,
-      operation,
-    )
-  }
-
-  #withThreadSearchProjection<T>(
-    threadId: string,
-    operation: () => T | Promise<T>,
-  ): Promise<T> {
-    return this.#withThreadProjection(
-      this.#threadSearchProjectionTails,
-      threadId,
-      operation,
-    )
-  }
-
-  #withThreadProjection<T>(
-    tails: Map<string, Promise<void>>,
-    threadId: string,
-    operation: () => T | Promise<T>,
-  ): Promise<T> {
-    // Keep a Thread's repair and appends ordered. Each SQLite batch commits
-    // synchronously, so other Threads can write while this one reads its log.
-    const result = (tails.get(threadId) ?? Promise.resolve()).then(operation)
-    const tail = result.then(
-      () => undefined,
-      () => undefined,
-    )
-    tails.set(threadId, tail)
-    void tail.then(() => {
-      if (tails.get(threadId) === tail) tails.delete(threadId)
-    })
-    return result
-  }
-
-  async #trackSearchProjectionPublication<T>(
-    publication: Promise<T>,
-  ): Promise<T> {
-    const settled = publication.then(
-      () => undefined,
-      () => undefined,
-    )
-    this.#searchProjectionPublications.add(settled)
-    try {
-      return await publication
-    } finally {
-      this.#searchProjectionPublications.delete(settled)
-    }
-  }
+    return this.#projections.readUsageSummary()
+  })
 
   async #collectUnreferencedRollouts(): Promise<void> {
     const coordinationLock = await acquireOwnedLock(
@@ -2942,16 +2591,6 @@ function modelContextAt(
   // A fork sees exactly the model history of its selected rollout prefix.
   // Pending queue receipts must not become conversation items in that prefix.
   return ContextManager.fromStoredThread({ rollout }).snapshot().history
-}
-
-async function settleStorageWork(tasks: Promise<unknown>[]): Promise<void> {
-  const results = await Promise.allSettled(tasks)
-  const errors = results.flatMap((result) =>
-    result.status === "rejected" ? [result.reason] : [],
-  )
-  if (errors.length === 1) throw errors[0]
-  if (errors.length > 1)
-    throw new AggregateError(errors, "Thread storage operations failed.")
 }
 
 function windowFromRecords(

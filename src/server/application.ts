@@ -150,8 +150,8 @@ export async function createYakitoriApplication(
   let engines: EngineRegistry | undefined
   let goals: GoalRuntime | undefined
   let runtimeLock: RuntimeLock | undefined
-  let closeHandlersForCleanup: (() => Promise<void>) | undefined
-  let threadStoreForCleanup: ThreadStore | undefined
+  let threadStoreForCleanup:ThreadStore | undefined
+  let closeHandlersForCleanup:(()=>Promise<void>) | undefined
   let threadManagerForCleanup: ThreadManager | undefined
   let agentRuntimeForCleanup: AgentRuntime | undefined
   let agentGraphStoreForCleanup: SqliteAgentGraphStore | undefined
@@ -333,7 +333,7 @@ export async function createYakitoriApplication(
       chatGPTConnections,
     } = providerRuntime
     const threadStore = new JsonlThreadStore({ root: sessionStoreRoot })
-    threadStoreForCleanup = threadStore
+    threadStoreForCleanup=threadStore
     const {
       rolloutAssets,
       releaseDraftRolloutAssets,
@@ -524,7 +524,7 @@ export async function createYakitoriApplication(
       },
       reportOperationalFailure: reporter,
     })
-    closeHandlersForCleanup = handlers.close
+    closeHandlersForCleanup=handlers.close
     const interactions = createSessionInteractions(
       threadStore,
       handlers,
@@ -776,7 +776,7 @@ function resolveApprovalPolicy(value: string | undefined): ApprovalPolicy {
 
 async function closeApplicationResources(
   threadManager: ThreadManager | undefined,
-  threadStore: ThreadStore | undefined,
+  threadStore:ThreadStore | undefined,
   closeHandlers: (() => Promise<void>) | undefined,
   closeMateStore: (() => void) | undefined,
   closeProjectStore: (() => void) | undefined,
@@ -825,11 +825,7 @@ async function closeApplicationResources(
   } catch (error) {
     errors.push(error)
   }
-  try {
-    await threadStore?.close()
-  } catch (error) {
-    errors.push(error)
-  }
+  try { await threadStore?.close() } catch (error) { errors.push(error) }
   try {
     closeMateStore?.()
   } catch (error) {

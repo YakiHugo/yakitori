@@ -282,3 +282,15 @@ export function isMissing(error: unknown): boolean {
     (error as Error & { readonly code?: string }).code === "ENOENT"
   )
 }
+
+export async function settleStorageWork(
+  tasks: Promise<unknown>[],
+): Promise<void> {
+  const results = await Promise.allSettled(tasks)
+  const errors = results.flatMap((result) =>
+    result.status === "rejected" ? [result.reason] : [],
+  )
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1)
+    throw new AggregateError(errors, "Thread storage operations failed.")
+}
