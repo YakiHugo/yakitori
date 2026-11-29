@@ -10,7 +10,7 @@ import {
   createSessionEventHub,
   type SessionEventHub,
 } from "../../../src/server/event-hub.ts"
-import type { ServerHandlers } from "../../../src/server/handlers.ts"
+import type { ServerHandlers } from "../../../src/server/session-handler-contract.ts"
 import type {
   ApiErrorCode,
   ApiPendingPermission,

@@ -32,7 +32,7 @@ import {
 } from "../../protocol/rpc-wire.ts"
 import { createSkillsLoader, type SkillMetadata } from "../../runtime/skills.ts"
 import type { ApplicationResult } from "../application-result.ts"
-import type { ServerHandlers } from "../handlers.ts"
+import type { ServerHandlers } from "../session-handler-contract.ts"
 import type { QueuedInput } from "../input-queue.ts"
 import {
   type ApiAdmitInputResponse,

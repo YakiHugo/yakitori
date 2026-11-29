@@ -8,7 +8,7 @@ import type { ComputerPreviewService } from "../computer-preview.ts"
 import { ConfigurationError } from "../config-errors.ts"
 import type { EngineRegistry } from "../engine-registry.ts"
 import { createSessionEventHub, type SessionEventHub } from "../event-hub.ts"
-import type { ServerHandlers } from "../handlers.ts"
+import type { ServerHandlers } from "../session-handler-contract.ts"
 import type { McpService } from "../mcp-service.ts"
 import {
   consoleOperationalFailureReporter,

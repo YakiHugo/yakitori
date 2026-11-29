@@ -19,7 +19,7 @@ import type { ThreadStore } from "../core/thread-store.ts"
 import { createUserInput } from "../core/user-input.ts"
 import { parseUserQuestions } from "../protocol/user-interaction.ts"
 import type { ApplicationResult } from "./application-result.ts"
-import type { ServerHandlers } from "./handlers.ts"
+import type { ServerHandlers } from "./session-handler-contract.ts"
 import type {
   ApiAdmitInputResponse,
   ApiSteerInputResponse,

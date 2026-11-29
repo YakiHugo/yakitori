@@ -112,11 +112,11 @@ import {
 import { EngineRegistry } from "./engine-registry.ts"
 import { resolveYakitoriHome } from "../kernel/env-file.ts"
 import { createSessionEventHub } from "./event-hub.ts"
+import { createThreadServerHandlers } from "./handlers.ts"
 import {
-  createThreadServerHandlers,
   type ServerHandlers,
   type SessionCreateDefaults,
-} from "./handlers.ts"
+} from "./session-handler-contract.ts"
 import { createYakitoriHttpServer } from "./http.ts"
 import { createMcpService, McpServiceError } from "./mcp-service.ts"
 import { createModelDirectory, type ModelDirectory } from "./model-directory.ts"
