@@ -107,7 +107,7 @@ async function sidebarTitle(
   store: MemoryThreadStore,
   sessionId: string,
 ): Promise<string | undefined> {
-  const presentation = (await store.sessionPresentation(sessionId)) as {
+  const presentation = (await store.sidebar.presentation(sessionId)) as {
     title?: string
   }
   return presentation.title
@@ -132,6 +132,7 @@ describe("session title generator", () => {
     const stream = titleStream('{"title":"Fix login button"}')
     const notifySidebarChanged = vi.fn()
     const generator = createSessionTitleGenerator({
+      sidebar: store.sidebar,
       stream,
       store,
       notifySidebarChanged,
@@ -170,6 +171,7 @@ describe("session title generator", () => {
   it("keeps a metadata title and never generates twice", async () => {
     const stream = titleStream('{"title":"Second title"}')
     const generator = createSessionTitleGenerator({
+      sidebar: store.sidebar,
       stream,
       store,
     })
@@ -192,7 +194,7 @@ describe("session title generator", () => {
 
   it("never overwrites a title the user set while generation was in flight", async () => {
     const stream = titleStream(() => {
-      void store.updateSessionSidebar({
+      void store.sidebar.update({
         type: "session",
         sessionId,
         title: "User chosen name",
@@ -200,6 +202,7 @@ describe("session title generator", () => {
       return '{"title":"Generated title"}'
     })
     const generator = createSessionTitleGenerator({
+      sidebar: store.sidebar,
       stream,
       store,
     })
@@ -217,6 +220,7 @@ describe("session title generator", () => {
       throw new Error("boom")
     }) as unknown as import("../../src/runtime/model.ts").StreamFn
     const generator = createSessionTitleGenerator({
+      sidebar: store.sidebar,
       stream: failing,
       store,
     })
@@ -230,6 +234,7 @@ describe("session title generator", () => {
 
     const stream = titleStream('{"title":"Unused"}')
     const empty = createSessionTitleGenerator({
+      sidebar: store.sidebar,
       stream,
       store,
     })
@@ -262,12 +267,13 @@ describe("admitInput title trigger", () => {
     })
     const generated: string[] = []
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       sessionTitle: {
         async generate(input) {
           generated.push(input.text)
-          await store.updateSessionSidebar({
+          await store.sidebar.update({
             type: "session",
             sessionId: input.sessionId,
             title: "Named once",

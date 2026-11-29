@@ -264,11 +264,11 @@ describe("goal runtime", () => {
     const eligibilityEntered = deferred<void>()
     const releaseEligibility = deferred<void>()
     const archivedEligibilityRead = deferred<void>()
-    const readPresentation = application.threadStore.sessionPresentation.bind(
-      application.threadStore,
+    const readPresentation = application.sidebar.presentation.bind(
+      application.sidebar,
     )
     let delayIdleRead = true
-    vi.spyOn(application.threadStore, "sessionPresentation").mockImplementation(
+    vi.spyOn(application.sidebar, "presentation").mockImplementation(
       async (id) => {
         if (id === sessionId && delayIdleRead && thread?.status === "idle") {
           delayIdleRead = false

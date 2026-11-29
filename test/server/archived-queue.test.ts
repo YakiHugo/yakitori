@@ -40,6 +40,7 @@ describe("archived conversation queue admission", () => {
         }),
     })
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       inputQueue: queue,
@@ -78,7 +79,7 @@ describe("archived conversation queue admission", () => {
       expect(
         queue.list(sessionId).map((item) => item.input.content.text),
       ).toEqual(["retained queued work"])
-      expect(await store.sessionPresentation(sessionId)).toMatchObject({
+      expect(await store.sidebar.presentation(sessionId)).toMatchObject({
         archived: true,
       })
       expect(
@@ -111,8 +112,8 @@ describe("archived conversation queue admission", () => {
     const releaseTurn = Promise.withResolvers<void>()
     let holdAdmission = false
     let calls = 0
-    const readPresentation = store.sessionPresentation.bind(store)
-    store.sessionPresentation = async (sessionId) => {
+    const readPresentation = store.sidebar.presentation.bind(store.sidebar)
+    store.sidebar.presentation = async (sessionId) => {
       const presentation = await readPresentation(sessionId)
       if (holdAdmission) {
         holdAdmission = false
@@ -141,6 +142,7 @@ describe("archived conversation queue admission", () => {
         }),
     })
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       inputQueue: queue,

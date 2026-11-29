@@ -1,10 +1,10 @@
+import { createTestSessionStorage } from "../support/session-storage.ts"
 import { execFile } from "node:child_process"
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { PersistContext } from "../../src/core/thread-store.ts"
@@ -58,7 +58,7 @@ describe("thread server handlers", () => {
     "edit",
   ] as const)("%s replaces history under the same session id, retires the actor and clears durable queued input", async (reason) => {
     const workspace = await mkdtemp(join(tmpdir(), "yakitori-revert-live-"))
-    const store = new JsonlThreadStore({ root: join(workspace, "store") })
+    const store = createTestSessionStorage({ root: join(workspace, "store") })
     const queuePath = join(workspace, "queue.sqlite")
     const inputQueue = new InputQueue(queuePath)
     const sampling = deferred<void>()
@@ -106,6 +106,7 @@ describe("thread server handlers", () => {
     }
     const notifySessionHistoryReset = vi.fn()
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       inputQueue,
@@ -162,13 +163,13 @@ describe("thread server handlers", () => {
     })
     if (!queued.ok) throw new Error(queued.error.message)
     expect(inputQueue.list(sessionId)).toHaveLength(1)
-    await store.updateSessionSidebar({
+    await store.sidebar.update({
       type: "session",
       sessionId,
       title: "Pinned title",
       sectionId: "pinned",
     })
-    const sidebarBefore = await store.readSessionSidebar()
+    const sidebarBefore = await store.sidebar.read()
     const reverted = await handlers.revertSession({
       sessionId,
       atInputId: second.value.inputId,
@@ -183,7 +184,7 @@ describe("thread server handlers", () => {
       title: "Pinned title",
       sectionId: "pinned",
     })
-    expect(await store.readSessionSidebar()).toEqual(sidebarBefore)
+    expect(await store.sidebar.read()).toEqual(sidebarBefore)
     expect(original.status).toBe("shutdown")
     expect(manager.getThread(sessionId)).not.toBe(original)
     expect(
@@ -278,6 +279,7 @@ describe("thread server handlers", () => {
     const gate = createPermissionGate()
     const abort = new AbortController()
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       resolvePermission: gate.resolve,
@@ -350,7 +352,11 @@ describe("thread server handlers", () => {
           loadProjectInstructions: async () => undefined,
         }),
     })
-    const handlers = createThreadServerHandlers({ manager, store })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+    })
     cleanups.push(async () => {
       finish.resolve()
       await manager.shutdown()
@@ -412,6 +418,7 @@ describe("thread server handlers", () => {
         }),
     })
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       maxInputBytes: 3,
@@ -487,7 +494,7 @@ describe("thread server handlers", () => {
 
   it("runs manual compaction through the shared task lifecycle and rejects duplicate requests", async () => {
     const workspace = await mkdtemp(join(tmpdir(), "yakitori-handler-compact-"))
-    const store = new JsonlThreadStore({ root: join(workspace, "store") })
+    const store = createTestSessionStorage({ root: join(workspace, "store") })
     let requests = 0
     let releaseCompaction!: () => void
     const compactionGate = new Promise<void>((resolve) => {
@@ -518,7 +525,11 @@ describe("thread server handlers", () => {
           loadProjectInstructions: async () => undefined,
         }),
     })
-    const handlers = createThreadServerHandlers({ manager, store })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+    })
     cleanups.push(async () => {
       releaseCompaction()
       await manager.shutdown()
@@ -686,7 +697,11 @@ describe("thread server handlers", () => {
           toolRegistry: createToolRegistry([]),
         }),
     })
-    const handlers = createThreadServerHandlers({ manager, store })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+    })
     cleanups.push(async () => {
       await manager.shutdown()
       await handlers.close()
@@ -784,7 +799,11 @@ describe("thread server handlers", () => {
           toolRegistry: createToolRegistry([]),
         }),
     })
-    const handlers = createThreadServerHandlers({ manager, store })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+    })
     cleanups.push(async () => {
       await manager.shutdown()
       await handlers.close()
@@ -840,7 +859,11 @@ describe("thread server handlers", () => {
           loadProjectInstructions: async () => undefined,
         }),
     })
-    const handlers = createThreadServerHandlers({ manager, store })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+    })
     cleanups.push(async () => {
       await manager.shutdown()
       await handlers.close()
@@ -975,6 +998,7 @@ describe("thread server handlers", () => {
         }),
     })
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       rolloutAssets,
@@ -1195,7 +1219,11 @@ describe("thread server handlers", () => {
           loadProjectInstructions: async () => undefined,
         }),
     })
-    const handlers = createThreadServerHandlers({ manager, store })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+    })
     cleanups.push(async () => {
       releaseFirst.resolve()
       await manager.shutdown()
@@ -1295,6 +1323,7 @@ describe("thread server handlers", () => {
         }),
     })
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       inputQueue: queue,
@@ -1414,7 +1443,11 @@ describe("thread server handlers", () => {
           hookRunner,
         }),
     })
-    const handlers = createThreadServerHandlers({ manager, store })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+    })
     cleanups.push(async () => {
       await manager.shutdown()
       await handlers.close()
@@ -1516,7 +1549,11 @@ describe("thread server handlers", () => {
           loadProjectInstructions: async () => undefined,
         }),
     })
-    const handlers = createThreadServerHandlers({ manager, store })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+    })
     cleanups.push(async () => {
       releaseFirst()
       await manager.shutdown()
@@ -1621,7 +1658,7 @@ describe("thread server handlers", () => {
 
   it("returns healthy search results with an explicit count of unreadable sessions", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-partial-search-"))
-    const original = new JsonlThreadStore({ root })
+    const original = createTestSessionStorage({ root })
     for (const id of ["session_healthy", "session_unreadable"]) {
       await original.createThread({
         id,
@@ -1637,7 +1674,7 @@ describe("thread server handlers", () => {
       join(root, "rollouts", "session_unreadable", "rollout.jsonl"),
       '{"invalid":"rollout item"}\n',
     )
-    const store = new JsonlThreadStore({ root })
+    const store = createTestSessionStorage({ root })
     const manager = new ThreadManager({
       store,
       createTurnProcessor: () =>
@@ -1646,7 +1683,11 @@ describe("thread server handlers", () => {
           toolRegistry: createToolRegistry([]),
         }),
     })
-    const handlers = createThreadServerHandlers({ manager, store })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+    })
     cleanups.push(async () => {
       await manager.shutdown()
       await handlers.close()
@@ -1683,7 +1724,11 @@ describe("thread server handlers", () => {
           loadProjectInstructions: async () => undefined,
         }),
     })
-    const handlers = createThreadServerHandlers({ manager, store })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+    })
     cleanups.push(async () => {
       await manager.shutdown()
       await handlers.close()
@@ -1778,7 +1823,11 @@ describe("thread server handlers", () => {
           loadProjectInstructions: async () => undefined,
         }),
     })
-    const handlers = createThreadServerHandlers({ manager, store })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+    })
     cleanups.push(async () => {
       await manager.shutdown()
       await handlers.close()
@@ -1832,7 +1881,12 @@ describe("thread server handlers", () => {
         }),
     })
     const eventHub = createSessionEventHub()
-    const handlers = createThreadServerHandlers({ manager, store, eventHub })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+      eventHub,
+    })
     cleanups.push(async () => {
       await manager.shutdown()
       await handlers.close()
@@ -1925,7 +1979,12 @@ describe("thread server handlers", () => {
         }),
     })
     const eventHub = createSessionEventHub()
-    const handlers = createThreadServerHandlers({ manager, store, eventHub })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+      eventHub,
+    })
     cleanups.push(async () => {
       await manager.shutdown()
       await handlers.close()
@@ -1979,7 +2038,7 @@ describe("thread server handlers", () => {
     },
   ])("publishes appended records in order $behavior", async ({ auxiliary }) => {
     const workspace = await mkdtemp(join(tmpdir(), "yakitori-handler-fence-"))
-    const store = new JsonlThreadStore({ root: join(workspace, "store") })
+    const store = createTestSessionStorage({ root: join(workspace, "store") })
     const provider = createFauxProvider([
       {
         snapshots: ["final answer"],
@@ -1999,7 +2058,12 @@ describe("thread server handlers", () => {
         }),
     })
     const eventHub = createSessionEventHub()
-    const handlers = createThreadServerHandlers({ manager, store, eventHub })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+      eventHub,
+    })
     cleanups.push(async () => {
       await manager.shutdown()
       await handlers.close()
@@ -2158,7 +2222,12 @@ describe("thread server handlers", () => {
         }),
     })
     const eventHub = createSessionEventHub()
-    const handlers = createThreadServerHandlers({ manager, store, eventHub })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+      eventHub,
+    })
     cleanups.push(async () => {
       holdNext.resolve()
       await manager.shutdown()
@@ -2271,7 +2340,12 @@ describe("thread server handlers", () => {
         }),
     })
     const eventHub = createSessionEventHub()
-    const handlers = createThreadServerHandlers({ manager, store, eventHub })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+      eventHub,
+    })
     cleanups.push(async () => {
       await manager.shutdown()
       await handlers.close()
@@ -2321,7 +2395,7 @@ describe("thread server handlers", () => {
   it("admits a promoted attachment once into the replacement actor after closing a materialized Session", async () => {
     const workspace = await mkdtemp(join(tmpdir(), "yakitori-promote-reopen-"))
     const storageRoot = join(workspace, "store")
-    const store = new JsonlThreadStore({ root: storageRoot })
+    const store = createTestSessionStorage({ root: storageRoot })
     const promotionStarted = deferred<void>()
     const releasePromotion = deferred<void>()
     const rolloutAssets = createRolloutAssets(storageRoot, {
@@ -2350,6 +2424,7 @@ describe("thread server handlers", () => {
     })
     const eventHub = createSessionEventHub()
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       rolloutAssets,
@@ -2500,6 +2575,7 @@ describe("thread server handlers", () => {
         }),
     })
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       rolloutAssets,
@@ -2585,6 +2661,7 @@ describe("thread server handlers", () => {
         }),
     })
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       rolloutAssets,
@@ -2692,6 +2769,7 @@ describe("thread server handlers", () => {
       },
     })
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       rolloutAssets,
@@ -2799,6 +2877,7 @@ describe("thread server handlers", () => {
       },
     })
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       rolloutAssets,
@@ -2857,6 +2936,7 @@ describe("thread server handlers", () => {
     })
     const skillsLoader = createSkillsLoader()
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       listSessionSkills: async ({ workingDirectory }) => {
@@ -2914,7 +2994,11 @@ describe("thread server handlers", () => {
           loadProjectInstructions: async () => undefined,
         }),
     })
-    const handlers = createThreadServerHandlers({ manager, store })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+    })
     cleanups.push(async () => {
       await manager.shutdown()
       await handlers.close()

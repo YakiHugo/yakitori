@@ -1,8 +1,8 @@
+import { createTestSessionStorage } from "../support/session-storage.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
 import type { ModelSelection } from "../../src/kernel/events.ts"
@@ -34,7 +34,7 @@ async function fixture() {
     { content: [{ type: "text", text: "followup answer" }] },
   ])
   const start = () => {
-    const store = new JsonlThreadStore({ root })
+    const store = createTestSessionStorage({ root })
     const manager = new ThreadManager({
       store,
       createTurnProcessor: () =>
@@ -45,6 +45,7 @@ async function fixture() {
         }),
     })
     const service = createThreadCollaboration({
+      navigation: store.sidebar,
       store,
       getThreadManager: () => manager,
     })
@@ -148,7 +149,7 @@ describe("independent session creation", () => {
         }),
       ),
     )
-    const store = new JsonlThreadStore({ root })
+    const store = createTestSessionStorage({ root })
     const manager = new ThreadManager({
       store,
       createTurnProcessor: () =>
@@ -190,6 +191,7 @@ describe("independent session creation", () => {
         },
       })
       const control = createThreadCollaboration({
+        navigation: store.sidebar,
         store,
         getThreadManager: () => manager,
       }).bind(source.id, {
@@ -456,6 +458,7 @@ describe("independent session creation", () => {
     const f = await fixture()
     try {
       const control = createThreadCollaboration({
+        navigation: f.store.sidebar,
         store: f.store,
         getThreadManager: () => f.manager,
         onCreated() {

@@ -34,19 +34,6 @@ import type {
   ThreadMetadata,
   ThreadSummary,
 } from "./rollout.ts"
-import { sessionEntries } from "./session-navigation.ts"
-import {
-  changeSessionSidebar,
-  compareSectionSessions,
-  emptySessionSidebar,
-  presentSession,
-  type SessionPresentation,
-  type SessionSidebar,
-  type SidebarChange,
-  sectionSessionCursor,
-  sessionInView,
-  startAfterSectionCursor,
-} from "./session-sidebar.ts"
 import {
   compareThreadSummaries,
   startAfterThreadCursor,
@@ -127,7 +114,6 @@ type StagedThread = {
   readonly rollout: StoredRolloutItem[]
   materializing: Promise<void> | undefined
   shutdownPromise: Promise<void> | undefined
-  sidebar: SessionPresentation | undefined
   pendingDurableAppend:
     | (RolloutAppend & { readonly items: readonly RolloutItem[] })
     | undefined
@@ -139,9 +125,14 @@ type ForkReservation = {
   readonly lock: OwnedFileLock
 }
 
+export type ThreadStorageLifecycle = {
+  publish(id: string, openWriter: () => Promise<void>): Promise<void>
+  discardStaged(id: string): Promise<void>
+  delete(id: string, remove: () => Promise<void>): Promise<void>
+}
 export class JsonlThreadStore implements ThreadStore {
   readonly #projections: RolloutProjectionCoordinator
-  readonly #sessionSidebarPath: string
+  readonly #lifecycle: ThreadStorageLifecycle | undefined
   readonly #threadsDirectory: string
   readonly #rolloutsDirectory: string
   readonly #writerLocksDirectory: string
@@ -156,13 +147,13 @@ export class JsonlThreadStore implements ThreadStore {
   readonly #operations = new Set<Promise<unknown>>()
   readonly #ready: Promise<void>
   #gcReady: Promise<void> | undefined
-  constructor(input: { readonly root: string }) {
+  constructor(input: { root: string; lifecycle?: ThreadStorageLifecycle }) {
     const root = resolve(input.root)
     this.#projections = new RolloutProjectionCoordinator(root, {
       readMetadata: (id) => this.#readMetadata(id),
       rolloutLineage: (id) => this.#rolloutLineage(id),
     })
-    this.#sessionSidebarPath = join(root, "session-sidebar.json")
+    this.#lifecycle = input.lifecycle
     this.#threadsDirectory = join(root, "threads")
     this.#rolloutsDirectory = join(root, "rollouts")
     this.#writerLocksDirectory = join(root, "locks", "writers")
@@ -400,7 +391,6 @@ export class JsonlThreadStore implements ThreadStore {
         rollout: [sessionMeta],
         materializing: undefined,
         shutdownPromise: undefined,
-        sidebar: undefined,
         pendingDurableAppend: undefined,
         accepting: true,
       })
@@ -578,6 +568,7 @@ export class JsonlThreadStore implements ThreadStore {
           : this.#discardStagedThread(staged).then(
               () => {
                 this.#staged.delete(threadId)
+                return this.#lifecycle?.discardStaged(threadId)
               },
               (error: unknown) => {
                 staged.shutdownPromise = undefined
@@ -638,6 +629,7 @@ export class JsonlThreadStore implements ThreadStore {
       }
       staged.accepting = false
       this.#staged.delete(threadId)
+      await this.#lifecycle?.discardStaged(threadId)
       await this.#discardStagedThread(staged)
       return
     }
@@ -1369,19 +1361,7 @@ export class JsonlThreadStore implements ThreadStore {
   ): Promise<ThreadStoreListResult> {
     await this.#ready
     const summaries = await this.#threadSummaries()
-    const sidebar =
-      input.view === "sessions"
-        ? await this.#readSessionSidebar()
-        : emptySessionSidebar()
-    const entries =
-      input.view === "sessions"
-        ? sessionEntries(summaries)
-            .map((entry) => presentSession(entry, sidebar))
-            .filter((entry) => sessionInView(entry, input))
-        : summaries
-    const ordered =
-      input.view === "sessions" && typeof input.sectionId === "string"
-    const matching = entries
+    const matching = summaries
       .filter(
         (thread) =>
           (input.workingDirectory === undefined ||
@@ -1389,10 +1369,8 @@ export class JsonlThreadStore implements ThreadStore {
           (input.projectId === undefined ||
             thread.projectId === input.projectId),
       )
-      .sort(ordered ? compareSectionSessions : compareThreadSummaries)
-    const start = ordered
-      ? startAfterSectionCursor(matching, input.cursor)
-      : startAfterThreadCursor(matching, input.cursor)
+      .sort(compareThreadSummaries)
+    const start = startAfterThreadCursor(matching, input.cursor)
     const limit = input.limit ?? 50
     const threads = matching.slice(start, start + limit)
     const last = threads.at(-1)
@@ -1400,9 +1378,7 @@ export class JsonlThreadStore implements ThreadStore {
       threads: structuredClone(threads),
       ...(last !== undefined && start + limit < matching.length
         ? {
-            nextCursor: ordered
-              ? sectionSessionCursor(last)
-              : threadCursor(last),
+            nextCursor: threadCursor(last),
           }
         : {}),
     }
@@ -1526,7 +1502,9 @@ export class JsonlThreadStore implements ThreadStore {
     })
   }
 
+  listThreadSummaries = this.#operation(this.#threadSummaries)
   async #threadSummaries(): Promise<ThreadSummary[]> {
+    await this.#ready
     const files = await readdir(this.#threadsDirectory)
     const summaries = await Promise.all(
       files
@@ -1545,7 +1523,12 @@ export class JsonlThreadStore implements ThreadStore {
     )
   }
 
+  listThreadMetadata = this.#operation(async () => ({
+    durable: await this.#navigationMetadata(),
+    staged: [...this.#staged.values()].map((x) => x.metadata),
+  }))
   async #navigationMetadata(): Promise<ThreadMetadata[]> {
+    await this.#ready
     const files = await readdir(this.#threadsDirectory)
     const entries = await Promise.all(
       files
@@ -1568,152 +1551,17 @@ export class JsonlThreadStore implements ThreadStore {
     )
   }
 
-  readSessionSidebar = this.#operation(this.#readSessionSidebar)
-
-  async #readSessionSidebar(): Promise<SessionSidebar> {
-    await this.#ready
-    const state = await this.#readDurableSessionSidebar()
-    return {
-      ...state,
-      entries: {
-        ...state.entries,
-        ...Object.fromEntries(
-          [...this.#staged].flatMap(([id, staged]) =>
-            staged.sidebar === undefined ? [] : [[id, staged.sidebar]],
-          ),
-        ),
-      },
-    }
-  }
-
-  async #readDurableSessionSidebar(): Promise<SessionSidebar> {
-    try {
-      // Canonical UI state is separate from the disposable search projection.
-      const value: unknown = JSON.parse(
-        await readFile(this.#sessionSidebarPath, "utf8"),
-      )
-      if (
-        !isRecord(value) ||
-        !Array.isArray(value.sections) ||
-        !isRecord(value.entries) ||
-        !value.sections.every(
-          (section) =>
-            isRecord(section) &&
-            typeof section.id === "string" &&
-            typeof section.name === "string",
-        ) ||
-        !Object.values(value.entries).every(
-          (entry) =>
-            isRecord(entry) &&
-            (entry.title === undefined || typeof entry.title === "string") &&
-            (entry.archived === undefined ||
-              typeof entry.archived === "boolean") &&
-            (entry.sectionId === undefined ||
-              typeof entry.sectionId === "string") &&
-            (entry.sectionPosition === undefined ||
-              (typeof entry.sectionPosition === "number" &&
-                Number.isSafeInteger(entry.sectionPosition))),
-        )
-      ) {
-        throw new Error("Invalid session sidebar state.")
-      }
-      return value as SessionSidebar
-    } catch (error) {
-      if (isRecord(error) && error.code === "ENOENT")
-        return emptySessionSidebar()
-      throw error
-    }
-  }
-
-  sessionPresentation = this.#operation(this.#sessionPresentation)
-
-  async #sessionPresentation(threadId: string): Promise<SessionPresentation> {
-    const metadata = await this.#readThreadMetadata(threadId)
-    if (metadata === undefined || sessionEntries([metadata]).length === 0)
-      return {}
-    const state = await this.#readSessionSidebar()
-    return { ...state.entries[threadId] }
-  }
-
-  updateSessionSidebar = this.#operation(this.#updateSessionSidebar)
-
-  async #updateSessionSidebar(
-    change: SidebarChange,
-    options: { onlyIfUntitled?: boolean } = {},
-  ): Promise<SessionSidebar> {
-    await this.#ready
-    if ("sessionId" in change) {
-      await this.#staged.get(change.sessionId)?.materializing
-    }
-    const lock = await acquireOwnedLock(
-      this.#coordinationLockPath,
-      "Sidebar is being updated.",
-      false,
-      true,
-    )
-    try {
-      const metadata = await this.#navigationMetadata()
-      const sessions = sessionEntries([
-        ...metadata,
-        ...[...this.#staged.values()]
-          .filter(
-            ({ metadata: staged }) =>
-              !metadata.some(({ id }) => id === staged.id),
-          )
-          .map(({ metadata }) => metadata),
-      ])
-      const durable = await this.#readDurableSessionSidebar()
-      const current = await this.#readSessionSidebar()
-      if (options.onlyIfUntitled && change.type === "session") {
-        const session = sessions.find((entry) => entry.id === change.sessionId)
-        if (
-          session !== undefined &&
-          (session.title !== undefined ||
-            current.entries[session.id]?.title !== undefined)
-        )
-          return current
-      }
-      const state = changeSessionSidebar(current, change, sessions)
-      const stagedIds = new Set(this.#staged.keys())
-      const persisted: SessionSidebar = {
-        sections: state.sections,
-        entries: Object.fromEntries(
-          Object.entries(state.entries).filter(([id]) => !stagedIds.has(id)),
-        ),
-      }
-      if (JSON.stringify(persisted) !== JSON.stringify(durable)) {
-        await atomicWrite(this.#sessionSidebarPath, JSON.stringify(persisted))
-      }
-      for (const [id, staged] of this.#staged) {
-        staged.sidebar = state.entries[id]
-      }
-      return state
-    } finally {
-      await releaseOwnedLock(lock)
-    }
-  }
-
   searchThreads = this.#operation(this.#searchThreads)
 
   async #searchThreads(input: ThreadStoreSearchInput) {
     await this.#ready
-    const sidebar =
-      input.view === "sessions"
-        ? await this.#readSessionSidebar()
-        : emptySessionSidebar()
-    const entries =
-      input.view === "sessions"
-        ? sessionEntries(await this.#navigationMetadata())
-            .map((entry) => presentSession(entry, sidebar))
-            .filter((entry) => sessionInView(entry, input))
-        : undefined
     await this.#projections.repairSearchProjection()
     // SQLite transactions are synchronous. Wait for partial rebuilds, then
     // query without yielding so another rebuild cannot start in between.
     while (this.#projections.searchProjectionPublications.size > 0)
       await Promise.all(this.#projections.searchProjectionPublications)
     const threadIds =
-      entries?.map((entry) => entry.id) ??
+      input.threadIds ??
       (this.#projections.searchProjectionErrors.size === 0
         ? undefined
         : this.#projections.searchProjection.indexedThreadIds())
@@ -1727,32 +1575,16 @@ export class JsonlThreadStore implements ThreadStore {
                 !this.#projections.searchProjectionErrors.has(threadId),
             ),
           }),
-      ...(entries === undefined
-        ? {}
-        : {
-            titles: Object.fromEntries(
-              entries.flatMap((entry) =>
-                entry.title === undefined ? [] : [[entry.id, entry.title]],
-              ),
-            ),
-          }),
     })
     const unavailableThreadCount =
-      entries === undefined
+      input.threadIds === undefined
         ? this.#projections.searchProjectionErrors.size
-        : entries.filter((entry) =>
-            this.#projections.searchProjectionErrors.has(entry.id),
+        : input.threadIds.filter((id) =>
+            this.#projections.searchProjectionErrors.has(id),
           ).length
     return {
       ...result,
       ...(unavailableThreadCount === 0 ? {} : { unavailableThreadCount }),
-      matches: result.matches.map((match) => ({
-        ...match,
-        summary: {
-          ...match.summary,
-          ...sidebar.entries[match.summary.id],
-        },
-      })),
     }
   }
 
@@ -1825,7 +1657,9 @@ export class JsonlThreadStore implements ThreadStore {
       ) {
         throw new Error(`Thread ${threadId} has an active fork reservation.`)
       }
-      await durableRemove(this.#metadataPath(threadId))
+      const remove = () => durableRemove(this.#metadataPath(threadId))
+      if (this.#lifecycle) await this.#lifecycle.delete(threadId, remove)
+      else await remove()
     } finally {
       try {
         if (coordinationLock !== undefined) {
@@ -1937,9 +1771,6 @@ export class JsonlThreadStore implements ThreadStore {
     let ownsCreationPaths = false
     let hadAssetDirectory = false
     let coordinationLock: OwnedFileLock | undefined
-    let priorSidebar: SessionSidebar | undefined
-    let hadSidebarFile = false
-    let sidebarWriteAttempted = false
     try {
       coordinationLock = await acquireOwnedLock(
         this.#coordinationLockPath,
@@ -1961,34 +1792,15 @@ export class JsonlThreadStore implements ThreadStore {
         await syncDirectory(this.#rolloutsDirectory)
       }
       await this.#writePhysicalRollout(normalized, initialRollout)
-      await atomicWrite(metadataPath, `${JSON.stringify(normalized)}\n`)
-      const sidebar =
-        stagedLock === undefined
-          ? undefined
-          : this.#staged.get(normalized.id)?.sidebar
-      if (sidebar !== undefined) {
-        hadSidebarFile = await pathExists(this.#sessionSidebarPath)
-        priorSidebar = await this.#readDurableSessionSidebar()
-        sidebarWriteAttempted = true
-        await atomicWrite(
-          this.#sessionSidebarPath,
-          JSON.stringify({
-            ...priorSidebar,
-            entries: { ...priorSidebar.entries, [normalized.id]: sidebar },
-          }),
-        )
+      const openWriter = async () => {
+        await atomicWrite(metadataPath, `${JSON.stringify(normalized)}\n`)
+        await this.#openClaimedWriter(normalized, false, writerLock)
       }
-      await this.#openClaimedWriter(normalized, false, writerLock)
+      if (stagedLock && this.#lifecycle)
+        await this.#lifecycle.publish(normalized.id, openWriter)
+      else await openWriter()
       lockTransferred = true
     } catch (error) {
-      if (sidebarWriteAttempted && priorSidebar !== undefined) {
-        if (hadSidebarFile)
-          await atomicWrite(
-            this.#sessionSidebarPath,
-            JSON.stringify(priorSidebar),
-          )
-        else await durableRemove(this.#sessionSidebarPath)
-      }
       // atomicWrite can publish its final path before a directory fsync fails.
       // Both names were absent under the storage lock, so unconditional rollback
       // cannot remove another creator's state.
@@ -2362,7 +2174,9 @@ export class JsonlThreadStore implements ThreadStore {
       true,
     )
     try {
-      await durableRemove(this.#metadataPath(threadId))
+      const remove = () => durableRemove(this.#metadataPath(threadId))
+      if (this.#lifecycle) await this.#lifecycle.delete(threadId, remove)
+      else await remove()
       await durableRemoveTree(
         this.#rolloutDirectory(
           writer?.rolloutId ?? metadata?.rolloutId ?? threadId,

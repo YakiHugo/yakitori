@@ -6,7 +6,7 @@ import {
   replaceInputAttachments,
 } from "../core/user-input.ts"
 import { AttachmentConflictError } from "../core/rollout-assets.ts"
-import { type InputContent } from "../kernel/index.ts"
+import type { InputContent } from "../kernel/index.ts"
 import type { LiveSessionSnapshot } from "../protocol/rpc-methods.ts"
 import type { ApplicationResult } from "./application-result.ts"
 import { ActiveTurnDisplay } from "./active-turn-display.ts"
@@ -19,7 +19,7 @@ import { QueuedItemService } from "./queued-item-service.ts"
 import { mapRolloutEvent } from "./session-event-projection.ts"
 import { createSessionLivePresentation } from "./session-live-presentation.ts"
 import { invalidInput } from "./thread-handler-errors.ts"
-import { type ThreadServerHandlerOptions } from "./session-handler-contract.ts"
+import type { ThreadServerHandlerOptions } from "./session-handler-contract.ts"
 import {
   mapStoredThread,
   threadSeq,
@@ -28,7 +28,7 @@ import {
 } from "./session-dto.ts"
 import {
   requireReadSessionRequest,
-  requireAdmitInputRequest,
+  type requireAdmitInputRequest,
   requireAvailableProvider,
   ok,
   fail,
@@ -94,7 +94,7 @@ export function createSessionEventCoordinator(
   const queuedItems = new QueuedItemService({
     queue: inputQueue,
     isArchived: async (sessionId) =>
-      (await options.store.sessionPresentation(sessionId)).archived === true,
+      (await options.sidebar.presentation(sessionId)).archived === true,
     manager: options.manager,
     notifyChanged: (sessionId) => {
       options.notifyQueueChanged?.(sessionId)
@@ -395,7 +395,7 @@ export function createSessionEventCoordinator(
       queuedItems.install(thread)
       options.goals?.install(thread, async () => {
         if (closing || inputQueue.list(thread.id).length > 0) return false
-        const presentation = await options.store.sessionPresentation(thread.id)
+        const presentation = await options.sidebar.presentation(thread.id)
         if (presentation.archived) return false
         return (
           inputQueue.list(thread.id).length === 0 &&
@@ -620,7 +620,7 @@ export function createSessionEventCoordinator(
     ) => Promise<TurnInputSubmission>,
   ) => {
     await options.prepareModelRouting?.()
-    if ((await options.store.sessionPresentation(request.sessionId)).archived)
+    if ((await options.sidebar.presentation(request.sessionId)).archived)
       throw conflict("Restore this conversation before sending a message.")
     requireAvailableProvider(
       request.modelSelection?.provider,

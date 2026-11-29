@@ -20,7 +20,7 @@ import {
   type SessionEventHub,
 } from "../../../src/server/event-hub.ts"
 import { createThreadServerHandlers } from "../../../src/server/handlers.ts"
-import { type ThreadServerHandlers } from "../../../src/server/session-handler-contract.ts"
+import type { ThreadServerHandlers } from "../../../src/server/session-handler-contract.ts"
 import type {
   ApiCreateSessionResponse,
   ApiListProjectsResponse,
@@ -92,6 +92,7 @@ function createRealHandlers(
     }),
   })
   return createThreadServerHandlers({
+    sidebar: store.sidebar,
     manager,
     store,
     sessionDefaults: {

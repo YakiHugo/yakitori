@@ -35,7 +35,22 @@ export type ReadThreadInput = Readonly<{
 const DEFAULT_PAGE_CHARACTERS = 12_000
 const MAX_PAGE_CHARACTERS = 32_000
 
+export type ThreadNavigation = {
+  listSessions(input: {
+    archived: boolean
+    limit: number
+    cursor?: string
+  }): ReturnType<ThreadStore["listThreads"]>
+  searchSessions(input: {
+    archived: boolean
+    limit: number
+    cursor?: string
+    toolActivity?: boolean
+    searchTerm: string
+  }): ReturnType<ThreadStore["searchThreads"]>
+}
 export function createThreadReader(input: {
+  navigation: ThreadNavigation
   store: ThreadStore
   getThreadManager: () => ThreadManager
 }) {
@@ -66,8 +81,7 @@ export function createThreadReader(input: {
         throw invalidCursor()
       if (request.searchTerm !== undefined) {
         requireSearchTerm(request.searchTerm)
-        const result = await input.store.searchThreads({
-          view: "sessions",
+        const result = await input.navigation.searchSessions({
           searchTerm: request.searchTerm,
           ...(request.toolActivity ? { toolActivity: true } : {}),
           archived,
@@ -91,8 +105,7 @@ export function createThreadReader(input: {
             : { unavailableThreadCount: result.unavailableThreadCount }),
         }
       }
-      const result = await input.store.listThreads({
-        view: "sessions",
+      const result = await input.navigation.listSessions({
         archived,
         limit,
         ...(cursor === undefined ? {} : { cursor }),

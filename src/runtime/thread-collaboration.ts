@@ -5,6 +5,7 @@ import type { ThreadStore } from "../core/thread-store.ts"
 import { createUserInput } from "../core/user-input.ts"
 import {
   createThreadReader,
+  type ThreadNavigation,
   ThreadCollaborationError,
 } from "./thread-collaboration-read.ts"
 import {
@@ -45,6 +46,7 @@ export type BoundThreadCollaboration = ReturnType<ThreadCollaboration["bind"]>
 // admission and consumption live in the recipient rollout, so callers can
 // resume tracking a returned request without an in-memory task registry.
 export function createThreadCollaboration(input: {
+  navigation: ThreadNavigation
   store: ThreadStore
   getThreadManager: () => ThreadManager
   onCreated?: (threadId: string) => void

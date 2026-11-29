@@ -1,3 +1,4 @@
+import { createTestSessionStorage } from "../support/session-storage.ts"
 import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -5,7 +6,6 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ContextManager } from "../../src/core/context-manager.ts"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import type { SessionEvent } from "../../src/core/session-io.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
@@ -125,6 +125,7 @@ describe("Turn processor", () => {
           },
           agentControl: rootOnlyAgentControl(stored.metadata.id),
           threadCollaboration: createThreadCollaboration({
+            navigation: store.sidebar,
             store,
             getThreadManager: () => manager,
           }),
@@ -173,7 +174,7 @@ describe("Turn processor", () => {
         },
       )
       const { threadId } = JSON.parse(result) as { threadId: string }
-      const reopened = new JsonlThreadStore({ root })
+      const reopened = createTestSessionStorage({ root })
       const stored = await reopened.readThread(threadId)
       expect(
         stored?.rollout
@@ -204,7 +205,7 @@ describe("Turn processor", () => {
 
   it("persists goal continuations as developer context without invoking user prompt hooks", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-goal-input-"))
-    const store = new JsonlThreadStore({ root })
+    const store = createTestSessionStorage({ root })
     const entered = deferred<void>()
     const release = deferred<void>()
     const submittedPrompts: string[] = []
@@ -855,7 +856,7 @@ describe("Turn processor", () => {
     const root = await mkdtemp(
       join(tmpdir(), "yakitori-prompt-materialization-"),
     )
-    const store = new JsonlThreadStore({ root })
+    const store = createTestSessionStorage({ root })
     let threadId = ""
     let sampled = false
     const manager = new ThreadManager({

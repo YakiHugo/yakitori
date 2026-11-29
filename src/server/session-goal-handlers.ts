@@ -2,9 +2,9 @@ import { isGoalStatus } from "../core/goal.ts"
 import { PersistContext } from "../core/thread-store.ts"
 import type { SetGoalInput } from "../runtime/goal-runtime.ts"
 import { invalidInput } from "./thread-handler-errors.ts"
-import {
-  type ThreadServerHandlerOptions,
-  type ThreadServerHandlers,
+import type {
+  ThreadServerHandlerOptions,
+  ThreadServerHandlers,
 } from "./session-handler-contract.ts"
 import { requireStoredThread } from "./session-dto.ts"
 import {
@@ -14,7 +14,7 @@ import {
   notFound,
   conflict,
 } from "./session-request-validation.ts"
-import { type SessionEventCoordinator } from "./session-event-coordinator.ts"
+import type { SessionEventCoordinator } from "./session-event-coordinator.ts"
 export function createGoalHandlers(
   options: ThreadServerHandlerOptions,
   coordinator: SessionEventCoordinator,
@@ -92,7 +92,7 @@ export function createGoalHandlers(
           change.status ?? options.goals.read(sessionId)?.status ?? "active"
         if (
           desiredStatus === "active" &&
-          (await options.store.sessionPresentation(sessionId)).archived
+          (await options.sidebar.presentation(sessionId)).archived
         )
           throw conflict("Restore this conversation before starting a goal.")
         const lastContext = stored.rollout

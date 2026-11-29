@@ -57,6 +57,7 @@ describe("runtime terminal delivery", () => {
         const eventHub = createSessionEventHub()
         const onRootTurnCompleted = vi.fn()
         const handlers = createThreadServerHandlers({
+          sidebar: store.sidebar,
           manager,
           store,
           eventHub,
@@ -218,6 +219,7 @@ describe("runtime terminal delivery", () => {
     const eventHub = createSessionEventHub()
     const onRootTurnCompleted = vi.fn()
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       eventHub,
@@ -283,6 +285,7 @@ describe("runtime terminal delivery", () => {
     const eventHub = createSessionEventHub()
     const reportOperationalFailure = vi.fn()
     const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
       manager,
       store,
       eventHub,
@@ -427,7 +430,12 @@ describe("runtime terminal delivery", () => {
       }),
     })
     const eventHub = createSessionEventHub()
-    const handlers = createThreadServerHandlers({ manager, store, eventHub })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+      eventHub,
+    })
     const processor = new MessageProcessor({ handlers, eventHub })
     const client = openTestConnection(processor)
     vi.useFakeTimers()
@@ -555,7 +563,12 @@ describe("runtime terminal delivery", () => {
       }),
     })
     const eventHub = createSessionEventHub()
-    const handlers = createThreadServerHandlers({ manager, store, eventHub })
+    const handlers = createThreadServerHandlers({
+      sidebar: store.sidebar,
+      manager,
+      store,
+      eventHub,
+    })
     const processor = new MessageProcessor({ handlers, eventHub })
     const client = openTestConnection(processor)
     try {

@@ -17,9 +17,9 @@ import {
 } from "./session-event-projection.ts"
 import { invalidInput } from "./thread-handler-errors.ts"
 import { readWorkspaceGitInfo } from "./workspace.ts"
-import {
-  type ThreadServerHandlerOptions,
-  type ThreadServerHandlers,
+import type {
+  ThreadServerHandlerOptions,
+  ThreadServerHandlers,
 } from "./session-handler-contract.ts"
 import {
   mapThreadSummary,
@@ -147,7 +147,7 @@ export function createThreadServerHandlers(
 
     async readSidebar() {
       try {
-        return ok(await options.store.readSessionSidebar())
+        return ok(await options.sidebar.read())
       } catch (error) {
         return fail(error, reporter, "read-sidebar")
       }
@@ -167,12 +167,12 @@ export function createThreadServerHandlers(
               throw conflict(
                 "Wait for the active turn to finish before archiving.",
               )
-            const sidebar = await options.store.updateSessionSidebar(change)
+            const sidebar = await options.sidebar.update(change)
             if (!change.archived) options.goals?.wake(change.sessionId)
             return ok(sidebar)
           })
         }
-        return ok(await options.store.updateSessionSidebar(change))
+        return ok(await options.sidebar.update(change))
       } catch (error) {
         return fail(error, reporter, "update-sidebar")
       }
@@ -200,8 +200,7 @@ export function createThreadServerHandlers(
             return ok({ sessions: [] })
           }
         }
-        const result = await options.manager.listThreads({
-          view: "sessions",
+        const result = await options.sidebar.listSessions({
           archived: request.archived,
           ...(request.sectionId === undefined
             ? {}
@@ -271,8 +270,7 @@ export function createThreadServerHandlers(
                 request.searchTerm,
                 request.limit,
               )
-        const result = await options.store.searchThreads({
-          view: "sessions",
+        const result = await options.sidebar.searchSessions({
           archived: request.archived,
           searchTerm: request.searchTerm,
           ...(request.toolActivity ? { toolActivity: true } : {}),
@@ -369,7 +367,7 @@ export function createThreadServerHandlers(
           throw notFound(`Session ${sessionId} was not found.`, { sessionId })
         const presented = {
           ...summary,
-          ...(await options.store.sessionPresentation(sessionId)),
+          ...(await options.sidebar.presentation(sessionId)),
         }
         return ok(
           mapThreadSummary(
@@ -490,9 +488,7 @@ export function createThreadServerHandlers(
           input,
           options.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES,
         )
-        if (
-          (await options.store.sessionPresentation(request.sessionId)).archived
-        )
+        if ((await options.sidebar.presentation(request.sessionId)).archived)
           throw conflict("Restore this conversation before sending a message.")
         requireAvailableProvider(
           request.modelSelection?.provider,
@@ -683,9 +679,7 @@ export function createThreadServerHandlers(
           input,
           options.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES,
         )
-        if (
-          (await options.store.sessionPresentation(request.sessionId)).archived
-        )
+        if ((await options.sidebar.presentation(request.sessionId)).archived)
           throw conflict("Restore this conversation before sending a message.")
         requireAvailableProvider(
           request.modelSelection?.provider,
@@ -783,7 +777,7 @@ export function createThreadServerHandlers(
           record,
           "modelSelection",
         )
-        if ((await options.store.sessionPresentation(sessionId)).archived)
+        if ((await options.sidebar.presentation(sessionId)).archived)
           throw conflict("Restore this conversation before resuming.")
         const submitted = await withAdmissionLock(
           sessionId,
@@ -814,9 +808,7 @@ export function createThreadServerHandlers(
       try {
         await options.prepareModelRouting?.()
         const request = requireCompactSessionRequest(input)
-        if (
-          (await options.store.sessionPresentation(request.sessionId)).archived
-        ) {
+        if ((await options.sidebar.presentation(request.sessionId)).archived) {
           throw conflict("Restore this conversation before compacting.")
         }
         const requestId = request.requestId ?? createRequestId()

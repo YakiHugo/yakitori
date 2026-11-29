@@ -1,5 +1,5 @@
 import type { AgentThread } from "../core/agent-thread.ts"
-import { type ThreadGoal } from "../core/goal.ts"
+import type { ThreadGoal } from "../core/goal.ts"
 import type {
   RolloutItem,
   StoredRolloutItem,
@@ -7,17 +7,17 @@ import type {
   ThreadSummary,
 } from "../core/rollout.ts"
 import { sessionCacheExpiry } from "../core/session-cache-expiry.ts"
-import { type ThreadStore } from "../core/thread-store.ts"
+import type { ThreadStore } from "../core/thread-store.ts"
 import { advanceThreadStatus } from "../core/thread-status.ts"
 import {
   inputContentAttachments,
   inputContentText,
 } from "../core/user-input.ts"
-import { type RolloutAssets } from "../core/rollout-assets.ts"
-import { type InputContent, type TokenUsage } from "../kernel/index.ts"
-import { type ApiSessionDetail, type ApiSessionSummary } from "./protocol.ts"
+import type { RolloutAssets } from "../core/rollout-assets.ts"
+import type { InputContent, TokenUsage } from "../kernel/index.ts"
+import type { ApiSessionDetail, ApiSessionSummary } from "./protocol.ts"
 import { invalidInput } from "./thread-handler-errors.ts"
-import { type ThreadServerHandlerOptions } from "./session-handler-contract.ts"
+import type { ThreadServerHandlerOptions } from "./session-handler-contract.ts"
 import { notFound } from "./session-request-validation.ts"
 function mapSessionStatus(
   thread: ThreadSummary,
@@ -111,7 +111,7 @@ export async function mapStoredThread(
     throw notFound(`Session ${stored.metadata.id} was not found.`)
   const summary: ThreadSummary = {
     ...cachedSummary,
-    ...(await options.store.sessionPresentation(stored.metadata.id)),
+    ...(await options.sidebar.presentation(stored.metadata.id)),
     seq: Math.max(0, threadSeq(stored) - 1),
   }
   const liveProjects = await liveProjectIds(options, [stored.metadata])

@@ -1,15 +1,18 @@
+import {
+  createSessionStorage,
+  type SessionSidebarStore,
+} from "./session-sidebar-store.ts"
 import { mkdir, realpath, stat } from "node:fs/promises"
 import { basename, join } from "node:path"
 import packageJson from "../../package.json" with { type: "json" }
 import {
   createSqliteAgentGraphStore,
-  JsonlThreadStore,
   type SqliteAgentGraphStore,
   ThreadManager,
   type ThreadStore,
 } from "../core/index.ts"
 import { SqliteGoalStore } from "../core/sqlite-goal-store.ts"
-import { createRolloutAssets } from "../core/rollout-assets.ts"
+import type { createRolloutAssets } from "../core/rollout-assets.ts"
 import {
   createMateKernel,
   createSqliteMateStore,
@@ -51,9 +54,9 @@ import { readAcpEngineConfiguration } from "./engine-configuration.ts"
 import { EngineRegistry } from "./engine-registry.ts"
 import { createSessionEventHub } from "./event-hub.ts"
 import { createThreadServerHandlers } from "./handlers.ts"
-import {
-  type ServerHandlers,
-  type SessionCreateDefaults,
+import type {
+  ServerHandlers,
+  SessionCreateDefaults,
 } from "./session-handler-contract.ts"
 import { createYakitoriHttpServer } from "./http.ts"
 import { createMcpService, McpServiceError } from "./mcp-service.ts"
@@ -73,7 +76,7 @@ import {
   createElicitationBroker,
   createSessionInteractions,
 } from "./user-interactions.ts"
-import { type YakitoriApplicationOptions } from "./application-options.ts"
+import type { YakitoriApplicationOptions } from "./application-options.ts"
 import { createProviderRuntime } from "./provider-runtime.ts"
 import { createAssetLeaseCoordinator } from "./asset-lease-coordinator.ts"
 import { resolveProjectConfigRoot } from "./session-workspace.ts"
@@ -99,6 +102,7 @@ export type YakitoriApplication = {
   readonly mateDatabasePath: string
   readonly projectStore: SqliteProjectStore
   readonly threadManager: ThreadManager
+  readonly sidebar: SessionSidebarStore
   readonly threadStore: ThreadStore
   readonly rolloutAssets: ReturnType<typeof createRolloutAssets>
   releaseDraftRolloutAssets(rolloutIds: readonly string[]): void
@@ -150,8 +154,8 @@ export async function createYakitoriApplication(
   let engines: EngineRegistry | undefined
   let goals: GoalRuntime | undefined
   let runtimeLock: RuntimeLock | undefined
-  let threadStoreForCleanup:ThreadStore | undefined
-  let closeHandlersForCleanup:(()=>Promise<void>) | undefined
+  let threadStoreForCleanup: ThreadStore | undefined
+  let closeHandlersForCleanup: (() => Promise<void>) | undefined
   let threadManagerForCleanup: ThreadManager | undefined
   let agentRuntimeForCleanup: AgentRuntime | undefined
   let agentGraphStoreForCleanup: SqliteAgentGraphStore | undefined
@@ -332,8 +336,9 @@ export async function createYakitoriApplication(
       subscriptionUsage,
       chatGPTConnections,
     } = providerRuntime
-    const threadStore = new JsonlThreadStore({ root: sessionStoreRoot })
-    threadStoreForCleanup=threadStore
+    const { store: threadStore, sidebar } =
+      createSessionStorage(sessionStoreRoot)
+    threadStoreForCleanup = threadStore
     const {
       rolloutAssets,
       releaseDraftRolloutAssets,
@@ -368,6 +373,7 @@ export async function createYakitoriApplication(
     goals = goalRuntime
     let threadManager: ThreadManager
     const threadCollaboration = createThreadCollaboration({
+      navigation: sidebar,
       getThreadManager: () => threadManager,
       store: threadStore,
       onCreated: () => broadcastNotification(sidebarChangedMethod, {}),
@@ -393,6 +399,7 @@ export async function createYakitoriApplication(
     const sessionTitle =
       options.stream === undefined && options.providerStreams === undefined
         ? createSessionTitleGenerator({
+            sidebar,
             stream: (request) => providerRegistry.stream(request),
             store: threadStore,
             reportOperationalFailure: reporter,
@@ -467,6 +474,7 @@ export async function createYakitoriApplication(
     })
 
     const handlers = createThreadServerHandlers({
+      sidebar,
       manager: threadManager,
       goals: goalRuntime,
       listAgents: (stored) => agentRuntime.listAgents(stored),
@@ -524,7 +532,7 @@ export async function createYakitoriApplication(
       },
       reportOperationalFailure: reporter,
     })
-    closeHandlersForCleanup=handlers.close
+    closeHandlersForCleanup = handlers.close
     const interactions = createSessionInteractions(
       threadStore,
       handlers,
@@ -600,6 +608,7 @@ export async function createYakitoriApplication(
       projectStore: ownedProjectStore,
       threadManager,
       threadStore,
+      sidebar,
       rolloutAssets,
       releaseDraftRolloutAssets,
       sessionStoreRoot,
@@ -776,7 +785,7 @@ function resolveApprovalPolicy(value: string | undefined): ApprovalPolicy {
 
 async function closeApplicationResources(
   threadManager: ThreadManager | undefined,
-  threadStore:ThreadStore | undefined,
+  threadStore: ThreadStore | undefined,
   closeHandlers: (() => Promise<void>) | undefined,
   closeMateStore: (() => void) | undefined,
   closeProjectStore: (() => void) | undefined,
@@ -825,7 +834,11 @@ async function closeApplicationResources(
   } catch (error) {
     errors.push(error)
   }
-  try { await threadStore?.close() } catch (error) { errors.push(error) }
+  try {
+    await threadStore?.close()
+  } catch (error) {
+    errors.push(error)
+  }
   try {
     closeMateStore?.()
   } catch (error) {

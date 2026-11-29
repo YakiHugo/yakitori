@@ -1,9 +1,9 @@
+import { createTestSessionStorage } from "../support/session-storage.ts"
 import { ActiveTurnDisplay } from "../../src/server/active-turn-display.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { RolloutItem } from "../../src/core/rollout.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import type { ModelSelection } from "../../src/kernel/events.ts"
@@ -21,7 +21,7 @@ afterEach(async () => {
 async function createHandlers(items: readonly RolloutItem[]) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-display-handlers-"))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
-  const writer = new JsonlThreadStore({ root })
+  const writer = createTestSessionStorage({ root })
   await writer.createThread({
     id: sessionId,
     conversationId: sessionId,
@@ -33,7 +33,7 @@ async function createHandlers(items: readonly RolloutItem[]) {
   await writer.shutdownThread(sessionId)
 
   // Reopen the real persisted store without installing a live Session actor.
-  const store = new JsonlThreadStore({ root })
+  const store = createTestSessionStorage({ root })
   const manager = new ThreadManager({
     store,
     createTurnProcessor: () => {
@@ -41,7 +41,12 @@ async function createHandlers(items: readonly RolloutItem[]) {
     },
   })
   const inputQueue = new InputQueue(":memory:")
-  const handlers = createThreadServerHandlers({ store, manager, inputQueue })
+  const handlers = createThreadServerHandlers({
+    sidebar: store.sidebar,
+    store,
+    manager,
+    inputQueue,
+  })
   cleanups.push(async () => {
     await handlers.close()
     await manager.shutdown()

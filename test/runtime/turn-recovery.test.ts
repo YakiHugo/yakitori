@@ -1,8 +1,8 @@
+import { createTestSessionStorage } from "../support/session-storage.ts"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import {
   createExecutionViewState,
@@ -78,6 +78,7 @@ describe("Turn recovery", () => {
       .toEqual({ errored: expect.any(String) })
     recovering = true
     const handlers = createThreadServerHandlers({
+      sidebar: runtime.store.sidebar,
       manager: runtime.manager,
       store: runtime.store,
     })
@@ -562,6 +563,7 @@ describe("Turn recovery", () => {
     )
     const thread = await runtime.createThread()
     const handlers = createThreadServerHandlers({
+      sidebar: runtime.store.sidebar,
       manager: runtime.manager,
       store: runtime.store,
     })
@@ -868,7 +870,7 @@ function deferred() {
 
 async function fixture(stream: StreamFn, tools: RuntimeTool[]) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-turn-recovery-"))
-  const store = new JsonlThreadStore({ root: join(root, "store") })
+  const store = createTestSessionStorage({ root: join(root, "store") })
   const models = createStaticModelsManager("faux")
   const registry = createProviderRegistry({
     faux: createModelProvider({

@@ -1,3 +1,4 @@
+import { SessionSidebarStore } from "../../src/server/session-sidebar-store.ts"
 import { ContextManager } from "../../src/core/context-manager.ts"
 import {
   displayPageBytes,
@@ -11,17 +12,6 @@ import type {
   StoredThread,
   ThreadSummary,
 } from "../../src/core/rollout.ts"
-import { sessionEntries } from "../../src/core/session-navigation.ts"
-import {
-  changeSessionSidebar,
-  compareSectionSessions,
-  emptySessionSidebar,
-  presentSession,
-  type SidebarChange,
-  sectionSessionCursor,
-  sessionInView,
-  startAfterSectionCursor,
-} from "../../src/core/session-sidebar.ts"
 import { SqliteThreadSearchProjection } from "../../src/core/sqlite-thread-search-projection.ts"
 import { SqliteThreadUsageProjection } from "../../src/core/sqlite-thread-usage-projection.ts"
 import {
@@ -55,34 +45,15 @@ type Writer = {
 
 export class MemoryThreadStore implements ThreadStore {
   async close(): Promise<void> {}
-  #sidebar = emptySessionSidebar()
-  async readSessionSidebar() {
-    return structuredClone(this.#sidebar)
-  }
-  async updateSessionSidebar(
-    change: SidebarChange,
-    options: { onlyIfUntitled?: boolean } = {},
-  ) {
-    const sessions = sessionEntries(
-      [...this.#threads.values()].map((thread) => thread.metadata),
-    )
-    if (options.onlyIfUntitled && change.type === "session") {
-      const session = sessions.find((entry) => entry.id === change.sessionId)
-      if (
-        session !== undefined &&
-        (session.title !== undefined ||
-          this.#sidebar.entries[session.id]?.title !== undefined)
-      )
-        return this.readSessionSidebar()
+  readonly sidebar = new SessionSidebarStore(this)
+  async listThreadMetadata() {
+    return {
+      durable: [...this.#threads.values()].map((e) => e.metadata),
+      staged: [],
     }
-    this.#sidebar = changeSessionSidebar(this.#sidebar, change, sessions)
-    return this.readSessionSidebar()
   }
-  async sessionPresentation(threadId: string) {
-    const session = sessionEntries(
-      [...this.#threads.values()].map((thread) => thread.metadata),
-    ).find((entry) => entry.id === threadId)
-    return session ? { ...this.#sidebar.entries[session.id] } : {}
+  async listThreadSummaries() {
+    return (await this.listThreads({ limit: Number.MAX_SAFE_INTEGER })).threads
   }
   readonly #threads = new Map<string, StoredThread>()
   readonly #versions = new Map<string, StoredThread>()
@@ -520,70 +491,22 @@ export class MemoryThreadStore implements ThreadStore {
         seq: thread.rollout.length,
       }))
       .sort(compareThreadSummaries)
-    const ordered =
-      input.view === "sessions" && typeof input.sectionId === "string"
-    const threads =
-      input.view === "sessions"
-        ? sessionEntries(summaries)
-            .map((entry) => presentSession(entry, this.#sidebar))
-            .filter((entry) => sessionInView(entry, input))
-            .sort(ordered ? compareSectionSessions : compareThreadSummaries)
-        : summaries
-    const start = ordered
-      ? startAfterSectionCursor(threads, input.cursor)
-      : startAfterThreadCursor(threads, input.cursor)
+    const threads = summaries
+    const start = startAfterThreadCursor(threads, input.cursor)
     const page = threads.slice(start, start + limit)
     const last = page.at(-1)
     return {
       threads: structuredClone(page),
       ...(last !== undefined && start + limit < threads.length
         ? {
-            nextCursor: ordered
-              ? sectionSessionCursor(last)
-              : threadCursor(last),
+            nextCursor: threadCursor(last),
           }
         : {}),
     }
   }
 
   async searchThreads(input: ThreadStoreSearchInput) {
-    const entries =
-      input.view === "sessions"
-        ? (
-            await this.listThreads({
-              view: "sessions",
-              archived: input.archived === true,
-              ...(input.sectionId === undefined
-                ? {}
-                : { sectionId: input.sectionId }),
-              limit: Number.MAX_SAFE_INTEGER,
-            })
-          ).threads
-        : undefined
-    const entryById =
-      entries === undefined
-        ? undefined
-        : new Map(entries.map((entry) => [entry.id, entry]))
-    const result = this.#searchProjection().searchThreads({
-      ...input,
-      ...(entries === undefined
-        ? {}
-        : {
-            threadIds: entries.map(({ id }) => id),
-            titles: Object.fromEntries(
-              entries.flatMap(({ id, title }) =>
-                title === undefined ? [] : [[id, title]],
-              ),
-            ),
-          }),
-    })
-    return {
-      ...result,
-      matches: result.matches.map(({ summary, snippet }) => ({
-        summary: { ...summary, ...entryById?.get(summary.id) },
-        snippet,
-      })),
-    }
+    return this.#searchProjection().searchThreads(input)
   }
 
   async searchThreadOccurrences(input: ThreadStoreOccurrenceSearchInput) {

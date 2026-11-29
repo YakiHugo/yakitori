@@ -86,7 +86,12 @@ it("reconciles a committed queued input by ID without resending after its RPC ac
     }),
   })
   const eventHub = createSessionEventHub()
-  const handlers = createThreadServerHandlers({ manager, store, eventHub })
+  const handlers = createThreadServerHandlers({
+    sidebar: store.sidebar,
+    manager,
+    store,
+    eventHub,
+  })
   const processor = new MessageProcessor({ handlers, eventHub })
   const connection = openTestConnection(processor)
   try {

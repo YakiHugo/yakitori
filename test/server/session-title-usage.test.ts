@@ -1,16 +1,16 @@
+import { createTestSessionStorage } from "../support/session-storage.ts"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { StreamFn } from "../../src/runtime/model.ts"
 import { createModelRequestStream } from "../../src/runtime/model-request.ts"
 import { createSessionTitleGenerator } from "../../src/server/session-title.ts"
 
 it("durably accounts title provider usage without creating a user turn", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-title-usage-"))
-  const store = new JsonlThreadStore({ root })
+  const store = createTestSessionStorage({ root })
   const sessionId = "session_title_usage"
   try {
     await store.createThread({
@@ -21,6 +21,7 @@ it("durably accounts title provider usage without creating a user turn", async (
     })
     await store.persistThread(sessionId, "turn_start")
     const generator = createSessionTitleGenerator({
+      sidebar: store.sidebar,
       store,
       stream: async function* () {
         yield {
@@ -43,9 +44,11 @@ it("durably accounts title provider usage without creating a user turn", async (
       sessionId,
       text: "Fix login",
     })
-    expect((await store.sessionPresentation(sessionId)).title).toBe("Fix login")
+    expect((await store.sidebar.presentation(sessionId)).title).toBe(
+      "Fix login",
+    )
     await store.shutdownThread(sessionId)
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = createTestSessionStorage({ root })
     const summary = await reopened.readUsageSummary()
     expect(summary.totals).toEqual({
       turns: 0,
@@ -80,7 +83,7 @@ afterEach(async () => {
 async function fixture(stream: StreamFn) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-title-attempt-"))
   roots.push(root)
-  const store = new JsonlThreadStore({ root })
+  const store = createTestSessionStorage({ root })
   const sessionId = "session_title_attempt"
   await store.createThread({
     id: sessionId,
@@ -90,6 +93,7 @@ async function fixture(stream: StreamFn) {
   })
   await store.persistThread(sessionId, "turn_start")
   const generator = createSessionTitleGenerator({
+    sidebar: store.sidebar,
     store,
     stream,
   })
@@ -118,7 +122,7 @@ it("counts physical retries once and preserves usage when a user rename wins", a
           }
           return
         }
-        await f.store.updateSessionSidebar({
+        await f.store.sidebar.update({
           type: "session",
           sessionId: f.sessionId,
           title: "User name",
@@ -148,7 +152,7 @@ it("counts physical retries once and preserves usage when a user rename wins", a
     }),
   ])
   expect(attempts).toBe(2)
-  expect((await f.store.sessionPresentation(f.sessionId)).title).toBe(
+  expect((await f.store.sidebar.presentation(f.sessionId)).title).toBe(
     "User name",
   )
   expect((await f.store.readUsageSummary()).totals).toMatchObject({
@@ -207,7 +211,9 @@ it.each([
     sessionId: f.sessionId,
     text: "title request",
   })
-  expect((await f.store.sessionPresentation(f.sessionId)).title).toBeUndefined()
+  expect(
+    (await f.store.sidebar.presentation(f.sessionId)).title,
+  ).toBeUndefined()
   expect((await f.store.readUsageSummary()).totals).toMatchObject({
     turns: 0,
     inputTokens: kind === "no-usage" ? 0 : 11,
@@ -251,14 +257,14 @@ it("aborts and drains observed usage before closing the writer and fences late a
     sessionId: f.sessionId,
     text: "late event",
   })
-  const reopened = new JsonlThreadStore({ root: f.root })
+  const reopened = createTestSessionStorage({ root: f.root })
   expect((await reopened.readUsageSummary()).totals).toMatchObject({
     turns: 0,
     inputTokens: 29,
     outputTokens: 4,
   })
   expect(
-    (await reopened.sessionPresentation(f.sessionId)).title,
+    (await reopened.sidebar.presentation(f.sessionId)).title,
   ).toBeUndefined()
   expect(
     (await reopened.readThread(f.sessionId))?.rollout.filter(
@@ -327,7 +333,7 @@ it("rebuilds title accounting without double-counting retries of a stored record
   const cache = new DatabaseSync(join(f.root, "thread-usage.sqlite"))
   cache.exec("PRAGMA user_version = 4")
   cache.close()
-  const reopened = new JsonlThreadStore({ root: f.root })
+  const reopened = createTestSessionStorage({ root: f.root })
   const summary = await reopened.readUsageSummary()
   expect(summary.totals).toEqual(before.totals)
   expect(summary.unavailableThreads).toBeUndefined()

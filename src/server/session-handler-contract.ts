@@ -1,9 +1,10 @@
+import type { SessionSidebarStore } from "./session-sidebar-store.ts"
 import type { StoredThread } from "../core/rollout.ts"
-import { type SessionSidebar } from "../core/session-sidebar.ts"
+import type { SessionSidebar } from "../core/session-sidebar.ts"
 import type { ThreadManager } from "../core/thread-manager.ts"
-import { type ThreadStore } from "../core/thread-store.ts"
-import { type RolloutAssets } from "../core/rollout-assets.ts"
-import { type StoredEventEnvelope } from "../kernel/index.ts"
+import type { ThreadStore } from "../core/thread-store.ts"
+import type { RolloutAssets } from "../core/rollout-assets.ts"
+import type { StoredEventEnvelope } from "../kernel/index.ts"
 import type {
   LiveSessionSnapshot,
   SessionActivityResponse,
@@ -19,33 +20,33 @@ import type {
 } from "../runtime/permission-gate.ts"
 import type { SkillMetadata } from "../runtime/skills.ts"
 import type { ApplicationResult } from "./application-result.ts"
-import { InputQueue, type QueuedInput } from "./input-queue.ts"
-import { type OperationalFailureReporter } from "./operational-errors.ts"
+import type { InputQueue, QueuedInput } from "./input-queue.ts"
+import type { OperationalFailureReporter } from "./operational-errors.ts"
 import type {
   ApiClearGoalResponse,
   ApiReadGoalResponse,
   ApiResumeTurnResponse,
   ApiSetGoalResponse,
 } from "./protocol.ts"
-import {
-  type ApiAdmitInputResponse,
-  type ApiCancelInputResponse,
-  type ApiCancelTurnResponse,
-  type ApiCompactSessionResponse,
-  type ApiCreateSessionResponse,
-  type ApiDeleteSessionResponse,
-  type ApiListAgentsResponse,
-  type ApiListSessionsResponse,
-  type ApiListSkillsResponse,
-  type ApiReadSessionEventsResponse,
-  type ApiReadSessionResponse,
-  type ApiReadUsageResponse,
-  type ApiResolvePermissionResponse,
-  type ApiRevertSessionResponse,
-  type ApiSearchSessionOccurrencesResponse,
-  type ApiSearchSessionsResponse,
-  type ApiSessionSummary,
-  type ApiSteerInputResponse,
+import type {
+  ApiAdmitInputResponse,
+  ApiCancelInputResponse,
+  ApiCancelTurnResponse,
+  ApiCompactSessionResponse,
+  ApiCreateSessionResponse,
+  ApiDeleteSessionResponse,
+  ApiListAgentsResponse,
+  ApiListSessionsResponse,
+  ApiListSkillsResponse,
+  ApiReadSessionEventsResponse,
+  ApiReadSessionResponse,
+  ApiReadUsageResponse,
+  ApiResolvePermissionResponse,
+  ApiRevertSessionResponse,
+  ApiSearchSessionOccurrencesResponse,
+  ApiSearchSessionsResponse,
+  ApiSessionSummary,
+  ApiSteerInputResponse,
 } from "./protocol.ts"
 import type { SessionTitleGenerator } from "./session-title.ts"
 import type { ProjectStore } from "./sqlite-project-store.ts"
@@ -60,6 +61,7 @@ export type ThreadServerHandlerOptions = {
   readonly goals?: GoalRuntime
   readonly manager: ThreadManager
   readonly discardThread?: (threadId: string) => Promise<void>
+  readonly sidebar: SessionSidebarStore
   readonly store: ThreadStore
   readonly listAgents?: (
     stored: StoredThread,

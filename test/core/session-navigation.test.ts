@@ -1,8 +1,9 @@
+import { createTestSessionStorage } from "../support/session-storage.ts"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
+import type { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import {
   type CreateThreadMetadata,
   PersistContext,
@@ -18,7 +19,7 @@ afterEach(async () => {
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), "yakitori-navigation-"))
   roots.push(root)
-  const store = new JsonlThreadStore({ root })
+  const store = createTestSessionStorage({ root })
   await store.initialize()
   return { root, store }
 }
@@ -47,7 +48,7 @@ describe("session navigation persistence", () => {
     const { root, store } = await setup()
     await save(store, "session_healthy")
     await save(store, "session_invalid")
-    await store.updateSessionSidebar({
+    await store.sidebar.update({
       type: "session",
       sessionId: "session_healthy",
       title: "Healthy conversation",
@@ -64,21 +65,20 @@ describe("session navigation persistence", () => {
         : JSON.stringify({ ...saved, unsupportedField: true })
     await writeFile(path, contents)
 
-    const restarted = new JsonlThreadStore({ root })
+    const restarted = createTestSessionStorage({ root })
     expect(
-      await restarted.sessionPresentation("session_healthy"),
+      await restarted.sidebar.presentation("session_healthy"),
     ).toMatchObject({
       title: "Healthy conversation",
       sectionId: "pinned",
     })
-    const renamed = await restarted.updateSessionSidebar({
+    const renamed = await restarted.sidebar.update({
       type: "session",
       sessionId: "session_healthy",
       title: "Renamed conversation",
     })
     expect(renamed.entries.session_healthy?.title).toBe("Renamed conversation")
-    const found = await restarted.searchThreads({
-      view: "sessions",
+    const found = await restarted.sidebar.searchSessions({
       searchTerm: "Renamed",
       limit: 10,
     })
@@ -94,19 +94,18 @@ describe("session navigation persistence", () => {
   it("reads one session's presentation independently while surfacing navigation I/O failures", async () => {
     const { root, store } = await setup()
     await save(store, "session_healthy")
-    await store.updateSessionSidebar({
+    await store.sidebar.update({
       type: "session",
       sessionId: "session_healthy",
       title: "Healthy conversation",
     })
     await mkdir(join(root, "threads", "session_unreadable.json"))
 
-    expect(await store.sessionPresentation("session_healthy")).toEqual({
+    expect(await store.sidebar.presentation("session_healthy")).toEqual({
       title: "Healthy conversation",
     })
     await expect(
-      store.searchThreads({
-        view: "sessions",
+      store.sidebar.searchSessions({
         searchTerm: "Healthy",
         limit: 10,
       }),
@@ -121,18 +120,16 @@ describe("session navigation persistence", () => {
       parentThreadId: "session_a",
       metadata: { agent: { kind: "subagent" } },
     })
-    const first = await store.listThreads({ view: "sessions", limit: 1 })
+    const first = await store.sidebar.listSessions({ limit: 1 })
     expect(first.threads.map((thread) => thread.id)).toEqual(["session_b"])
     if (!first.nextCursor) throw new Error("Missing list cursor")
-    const second = await store.listThreads({
-      view: "sessions",
+    const second = await store.sidebar.listSessions({
       limit: 1,
       cursor: first.nextCursor,
     })
     expect(second.threads.map((thread) => thread.id)).toEqual(["session_a"])
     expect(second.nextCursor).toBeUndefined()
-    const search = await store.searchThreads({
-      view: "sessions",
+    const search = await store.sidebar.searchSessions({
       searchTerm: "needle",
       limit: 1,
     })
@@ -140,8 +137,7 @@ describe("session navigation persistence", () => {
       "session_b",
     ])
     if (!search.nextCursor) throw new Error("Missing search cursor")
-    const more = await store.searchThreads({
-      view: "sessions",
+    const more = await store.sidebar.searchSessions({
       searchTerm: "needle",
       limit: 1,
       cursor: search.nextCursor,
@@ -157,26 +153,25 @@ it("keeps names, section membership and archive state across reverts, restarts a
   const { root, store } = await setup()
   await save(store, "session_original")
   await save(store, "session_other")
-  await store.updateSessionSidebar({
+  await store.sidebar.update({
     type: "session",
     sessionId: "session_original",
     title: "Renamed conversation",
     sectionId: "pinned",
   })
   await revertSavedSession(store, "session_original")
-  await store.updateSessionSidebar({
+  await store.sidebar.update({
     type: "session",
     sessionId: "session_original",
     archived: true,
   })
-  const restarted = new JsonlThreadStore({ root })
+  const restarted = createTestSessionStorage({ root })
   expect(
-    (await restarted.listThreads({ view: "sessions", limit: 1 })).threads.map(
+    (await restarted.sidebar.listSessions({ limit: 1 })).threads.map(
       (s) => s.id,
     ),
   ).toEqual(["session_other"])
-  const archived = await restarted.listThreads({
-    view: "sessions",
+  const archived = await restarted.sidebar.listSessions({
     archived: true,
     sectionId: "pinned",
   })
@@ -190,15 +185,13 @@ it("keeps names, section membership and archive state across reverts, restarts a
   ])
   expect(
     (
-      await restarted.searchThreads({
-        view: "sessions",
+      await restarted.sidebar.searchSessions({
         searchTerm: "Renamed",
         limit: 1,
       })
     ).matches,
   ).toEqual([])
-  const found = await restarted.searchThreads({
-    view: "sessions",
+  const found = await restarted.sidebar.searchSessions({
     archived: true,
     searchTerm: "Renamed",
     limit: 1,
@@ -211,73 +204,72 @@ it("keeps names, section membership and archive state across reverts, restarts a
   ])
   expect(
     (
-      await restarted.searchThreads({
-        view: "sessions",
+      await restarted.sidebar.searchSessions({
         archived: true,
         searchTerm: "needle",
         limit: 1,
       })
     ).matches,
   ).toEqual([])
-  await restarted.updateSessionSidebar({
+  await restarted.sidebar.update({
     type: "session",
     sessionId: "session_original",
     archived: false,
   })
   expect(
-    (
-      await restarted.listThreads({ view: "sessions", sectionId: "pinned" })
-    ).threads.map((s) => s.id),
+    (await restarted.sidebar.listSessions({ sectionId: "pinned" })).threads.map(
+      (s) => s.id,
+    ),
   ).toEqual(["session_original"])
   expect(
-    (
-      await restarted.listThreads({ view: "sessions", sectionId: null })
-    ).threads.map((s) => s.id),
+    (await restarted.sidebar.listSessions({ sectionId: null })).threads.map(
+      (s) => s.id,
+    ),
   ).toEqual(["session_other"])
 })
 
 it("persists independent section identities and returns members to default when a section is removed", async () => {
   const { root, store } = await setup()
   await save(store, "session_a")
-  const other = new JsonlThreadStore({ root })
+  const other = createTestSessionStorage({ root })
   await Promise.all([
-    store.updateSessionSidebar({ type: "create-section", name: "Work" }),
-    other.updateSessionSidebar({ type: "create-section", name: "Research" }),
+    store.sidebar.update({ type: "create-section", name: "Work" }),
+    other.sidebar.update({ type: "create-section", name: "Research" }),
   ])
-  const sections = (await store.readSessionSidebar()).sections
+  const sections = (await store.sidebar.read()).sections
   expect(sections.map((s) => s.name).sort()).toEqual(["Research", "Work"])
   const sectionId = sections[0]?.id
   if (!sectionId) throw new Error("Missing section")
-  await store.updateSessionSidebar({
+  await store.sidebar.update({
     type: "session",
     sessionId: "session_a",
     sectionId,
   })
-  await other.updateSessionSidebar({
+  await other.sidebar.update({
     type: "rename-section",
     sectionId,
     name: "Renamed group",
   })
-  await store.updateSessionSidebar({
+  await store.sidebar.update({
     type: "reorder-sections",
     sectionIds: sections.map((s) => s.id).reverse(),
   })
-  expect((await other.readSessionSidebar()).sections.map((s) => s.id)).toEqual(
+  expect((await other.sidebar.read()).sections.map((s) => s.id)).toEqual(
     sections.map((s) => s.id).reverse(),
   )
   expect(
-    (await other.listThreads({ view: "sessions", sectionId })).threads,
+    (await other.sidebar.listSessions({ sectionId })).threads,
   ).toHaveLength(1)
-  await other.updateSessionSidebar({ type: "delete-section", sectionId })
-  const restarted = new JsonlThreadStore({ root })
+  await other.sidebar.update({ type: "delete-section", sectionId })
+  const restarted = createTestSessionStorage({ root })
   expect(
-    (
-      await restarted.listThreads({ view: "sessions", sectionId: null })
-    ).threads.map((s) => s.id),
+    (await restarted.sidebar.listSessions({ sectionId: null })).threads.map(
+      (s) => s.id,
+    ),
   ).toEqual(["session_a"])
   expect(await restarted.readThread("session_a")).toBeDefined()
   await expect(
-    restarted.updateSessionSidebar({
+    restarted.sidebar.update({
       type: "delete-section",
       sectionId: "pinned",
     }),
@@ -289,13 +281,12 @@ it("pages a manual section order without rollout changes shifting the boundary",
   for (const id of ["session_a", "session_b", "session_c", "session_d"])
     await save(store, id)
   for (const id of ["session_d", "session_c", "session_b", "session_a"])
-    await store.updateSessionSidebar({
+    await store.sidebar.update({
       type: "move-session",
       sessionId: id,
       sectionId: "pinned",
     })
-  const first = await store.listThreads({
-    view: "sessions",
+  const first = await store.sidebar.listSessions({
     sectionId: "pinned",
     limit: 2,
   })
@@ -305,9 +296,8 @@ it("pages a manual section order without rollout changes shifting the boundary",
   ])
   if (!first.nextCursor) throw new Error("Missing ordered cursor")
   await revertSavedSession(store, "session_c")
-  const reopened = new JsonlThreadStore({ root })
-  const second = await reopened.listThreads({
-    view: "sessions",
+  const reopened = createTestSessionStorage({ root })
+  const second = await reopened.sidebar.listSessions({
     sectionId: "pinned",
     limit: 2,
     cursor: first.nextCursor,
@@ -318,31 +308,31 @@ it("pages a manual section order without rollout changes shifting the boundary",
   ])
   expect(second.nextCursor).toBeUndefined()
   expect(
-    (
-      await reopened.listThreads({ view: "sessions", sectionId: "pinned" })
-    ).threads.map((thread) => thread.id),
+    (await reopened.sidebar.listSessions({ sectionId: "pinned" })).threads.map(
+      (thread) => thread.id,
+    ),
   ).toEqual(["session_d", "session_c", "session_b", "session_a"])
-  await reopened.updateSessionSidebar({
+  await reopened.sidebar.update({
     type: "move-session",
     sessionId: "session_a",
     sectionId: "pinned",
     beforeSessionId: "session_d",
   })
   expect(
-    (
-      await reopened.listThreads({ view: "sessions", sectionId: "pinned" })
-    ).threads.map((thread) => thread.id),
+    (await reopened.sidebar.listSessions({ sectionId: "pinned" })).threads.map(
+      (thread) => thread.id,
+    ),
   ).toEqual(["session_a", "session_d", "session_c", "session_b"])
-  const before = await reopened.readSessionSidebar()
+  const before = await reopened.sidebar.read()
   await expect(
-    reopened.updateSessionSidebar({
+    reopened.sidebar.update({
       type: "move-session",
       sessionId: "session_b",
       sectionId: "pinned",
       beforeSessionId: "session_missing",
     }),
   ).rejects.toThrow("destination conversation changed")
-  expect(await reopened.readSessionSidebar()).toEqual(before)
+  expect(await reopened.sidebar.read()).toEqual(before)
 })
 
 async function revertSavedSession(store: JsonlThreadStore, id: string) {
@@ -371,28 +361,28 @@ it("renumbers exhausted section positions without changing the requested order",
   const { store, root } = await setup()
   await save(store, "session_a")
   await save(store, "session_b")
-  await store.updateSessionSidebar({
+  await store.sidebar.update({
     type: "move-session",
     sessionId: "session_a",
     sectionId: "pinned",
   })
-  await store.updateSessionSidebar({
+  await store.sidebar.update({
     type: "move-session",
     sessionId: "session_b",
     sectionId: "pinned",
   })
   for (let i = 0; i < 25; i++) {
-    await store.updateSessionSidebar({
+    await store.sidebar.update({
       type: "move-session",
       sessionId: i % 2 === 0 ? "session_a" : "session_b",
       sectionId: "pinned",
       beforeSessionId: i % 2 === 0 ? "session_b" : "session_a",
     })
   }
-  const reopened = new JsonlThreadStore({ root })
+  const reopened = createTestSessionStorage({ root })
   expect(
-    (
-      await reopened.listThreads({ view: "sessions", sectionId: "pinned" })
-    ).threads.map((thread) => thread.id),
+    (await reopened.sidebar.listSessions({ sectionId: "pinned" })).threads.map(
+      (thread) => thread.id,
+    ),
   ).toEqual(["session_a", "session_b"])
 })

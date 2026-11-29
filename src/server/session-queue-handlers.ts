@@ -8,9 +8,9 @@ import {
   QueuedSessionArchivedError,
 } from "./queued-item-service.ts"
 import { invalidInput } from "./thread-handler-errors.ts"
-import {
-  type ThreadServerHandlerOptions,
-  type ThreadServerHandlers,
+import type {
+  ThreadServerHandlerOptions,
+  ThreadServerHandlers,
 } from "./session-handler-contract.ts"
 import { requireStoredThread, requestAttachmentOwners } from "./session-dto.ts"
 import {
@@ -26,7 +26,7 @@ import {
   conflict,
   internalError,
 } from "./session-request-validation.ts"
-import { type SessionEventCoordinator } from "./session-event-coordinator.ts"
+import type { SessionEventCoordinator } from "./session-event-coordinator.ts"
 import {
   DEFAULT_MAX_INPUT_BYTES,
   MAX_QUEUED_INPUT_TEXT_BYTES,
@@ -59,9 +59,7 @@ export function createQueueHandlers(
         )
         if (request.role !== undefined && request.role !== InputRole.User)
           throw invalidInput("Only user input can be queued.")
-        if (
-          (await options.store.sessionPresentation(request.sessionId)).archived
-        )
+        if ((await options.sidebar.presentation(request.sessionId)).archived)
           throw conflict("Restore this conversation before sending a message.")
         requireAvailableProvider(
           request.modelSelection?.provider,

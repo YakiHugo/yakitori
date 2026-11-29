@@ -1133,7 +1133,7 @@ describe("temporary side conversations", () => {
       expect(
         await application.threadStore.readThread(created.id),
       ).toBeUndefined()
-      expect(await application.threadStore.readSessionSidebar()).toMatchObject({
+      expect(await application.sidebar.read()).toMatchObject({
         entries: {},
       })
       expect(
