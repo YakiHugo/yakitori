@@ -129,6 +129,36 @@ afterEach(() => {
 })
 
 describe("partial conversation history", () => {
+  it("releases parked and foreground streams when the API endpoint changes", async () => {
+    await useSessionStore.getState().selectSession("session_1")
+    const first = fakeRef.current.streams[0]
+    emitSnapshot(first)
+    first?.emitReady()
+    await useSessionStore.getState().selectSession("session_2")
+    const second = fakeRef.current.streams[1]
+    expect(first?.closed).toBe(false)
+    useSessionStore.setState({ apiBase: "http://other.test" })
+    expect(first?.closed).toBe(true)
+    expect(second?.closed).toBe(true)
+    await useSessionStore.getState().selectSession("session_2")
+    const reopened = fakeRef.current.streams[2]
+    expect(reopened?.sessionId).toBe("session_2")
+    emitSnapshot(second, {
+      ...sessionDetail,
+      id: "session_2",
+      title: "Old endpoint",
+    })
+    expect(useSessionStore.getState().selectedSession).toBeUndefined()
+    emitSnapshot(reopened, {
+      ...sessionDetail,
+      id: "session_2",
+      title: "New endpoint",
+    })
+    expect(useSessionStore.getState().selectedSession?.title).toBe(
+      "New endpoint",
+    )
+  })
+
   it("publishes a complete snapshot window before replay completion and applies the live tail", async () => {
     await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
@@ -2819,13 +2849,11 @@ describe("project state", () => {
     const pinning = useSidebarStore.getState().toggleProjectPinned("project_a")
     expect(useSidebarStore.getState().projects[0]?.pinned).toBe(true)
     useSidebarStore.setState((state) => ({
-      projects: useSidebarStore
-        .getState()
-        .projects.map((project) =>
-          project.id === "project_a"
-            ? { ...project, name: "Updated elsewhere" }
-            : project,
-        ),
+      projects: state.projects.map((project) =>
+        project.id === "project_a"
+          ? { ...project, name: "Updated elsewhere" }
+          : project,
+      ),
     }))
     gate.reject(new ApiRequestError("Could not save.", "internal_error"))
 
@@ -6302,11 +6330,11 @@ it("restores an unpinned session when pin persistence fails", async () => {
   ).toBe(session.id)
   useSidebarStore.setState((state) => ({
     sidebar: {
-      ...useSidebarStore.getState().sidebar,
+      ...state.sidebar,
       entries: {
-        ...useSidebarStore.getState().sidebar.entries,
+        ...state.sidebar.entries,
         session_1: {
-          ...useSidebarStore.getState().sidebar.entries.session_1,
+          ...state.sidebar.entries.session_1,
           title: "Renamed elsewhere",
         },
       },

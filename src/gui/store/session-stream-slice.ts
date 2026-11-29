@@ -112,6 +112,33 @@ export function createSessionStream(context: SessionContext) {
   let foregroundStream: RetainedSessionStream | undefined
   let runningSessionIds = new Set<string>()
 
+  context.store.subscribe((state, previous) => {
+    if (
+      previous.streamCache === state.streamCache &&
+      previous.apiBase === state.apiBase
+    )
+      return
+    previous.streamCache.clear()
+    activityLoads.clear()
+    runningSessionIds.clear()
+    if (previous.stream === undefined) return
+    previous.stream.close()
+    if (foregroundStream?.source === previous.stream)
+      foregroundStream = undefined
+    if (state.stream === previous.stream) {
+      set({
+        stream: undefined,
+        hydratingSessionId: undefined,
+        historyBefore: undefined,
+        selectedSession: undefined,
+        execution: createExecutionViewState(),
+        queuedItems: [],
+        sessionSelectionIntentRevision:
+          state.sessionSelectionIntentRevision + 1,
+      })
+    }
+  })
+
   const parkSelectedStream = (): void => {
     const state = get()
     const sessionId = state.selection.sessionId
@@ -805,7 +832,9 @@ export function createSessionStream(context: SessionContext) {
             ),
           }))
         })
-        .finally(() => activityLoads.delete(key))
+        .finally(() => {
+          if (activityLoads.get(key) === request) activityLoads.delete(key)
+        })
       activityLoads.set(key, request)
       return request
     },

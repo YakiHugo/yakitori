@@ -40,13 +40,6 @@ export function createSessionContext(
     unpublishedSessionIds,
   } = revisions
   let activeTaskCount = 0
-  store.subscribe((state, previous) => {
-    if (
-      previous.streamCache !== state.streamCache ||
-      previous.apiBase !== state.apiBase
-    )
-      previous.streamCache.clear()
-  })
   const pendingCreateIntents = new Set<number>()
   const inFlightAdmissions = new Set<string>()
   const rejectedAdmissions = new Set<string>()
