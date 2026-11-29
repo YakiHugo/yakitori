@@ -24,6 +24,7 @@ import {
   useAppStore,
   useExecutionView,
   useProvidersStore,
+  useSidebarStore,
   useUiOverlayStore,
 } from "../store/app-store.ts"
 import { usePreferencesStore } from "../store/preferences-store.ts"
@@ -74,7 +75,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const admitInput = useAppStore((state) => state.admitInput)
   const cancelTurn = useAppStore((state) => state.cancelTurn)
   const resumeTurn = useAppStore((state) => state.resumeTurn)
-  const changeSidebar = useAppStore((state) => state.changeSidebar)
+  const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const setGoal = useAppStore((state) => state.setGoal)
   const openGoalDialog = useUiOverlayStore((state) => state.openGoalDialog)
   const view = useExecutionView()
@@ -83,12 +84,15 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
     string | undefined
   >(`${apiBase}:${threadId}`, "composer.attachment-error", undefined)
   const [readingAttachments, setReadingAttachments] = useState(false)
-  const fileSearchCwd = useAppStore(
+  const workingDirectory = useAppStore(
+    (state) => state.selectedSession?.workingDirectory,
+  )
+  const projectRoot = useSidebarStore(
     (state) =>
-      state.selectedSession?.workingDirectory ??
       state.projects.find((project) => project.id === state.currentProject)
         ?.roots[0],
   )
+  const fileSearchCwd = workingDirectory ?? projectRoot
   // The @-mention picker fetches the workspace index once per directory and
   // filters it locally; rescanning ripgrep per keystroke is slow enough on
   // large repos that the picker could return nothing at all.
@@ -348,11 +352,11 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
           if (text === "/init") {
             const cwd =
               useAppStore.getState().selectedSession?.workingDirectory ??
-              useAppStore
+              useSidebarStore
                 .getState()
                 .projects.find(
                   (project) =>
-                    project.id === useAppStore.getState().currentProject,
+                    project.id === useSidebarStore.getState().currentProject,
                 )?.roots[0]
             if (!cwd) {
               useAppStore.setState({

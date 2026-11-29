@@ -12,7 +12,7 @@ import {
   textInputDraft,
 } from "../input-draft.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "./app-store.ts"
+import { useAppStore, useSidebarStore } from "./app-store.ts"
 
 const selectionKey = "yakitori.engineSession"
 const pendingKey = (sessionId: string) => `yakitori.enginePending:${sessionId}`
@@ -260,16 +260,13 @@ export async function sendEngineInput(text: string, content?: InputContent) {
   try {
     let sessionId = state.sessionId
     if (sessionId === undefined) {
-      const app = useAppStore.getState()
-      const cwd = app.projects.find(
-        (project) => project.id === app.currentProject,
-      )?.roots[0]
+      const { projects, currentProject } = useSidebarStore.getState()
+      const cwd = projects.find((project) => project.id === currentProject)
+        ?.roots[0]
       const created = await client().request("engineSession/create", {
         engineId: state.engineId,
         ...(cwd === undefined ? {} : { cwd }),
-        ...(app.currentProject === undefined
-          ? {}
-          : { projectId: app.currentProject }),
+        ...(currentProject === undefined ? {} : { projectId: currentProject }),
       })
       const session = created.session
       useEngineStore.setState((current) => ({

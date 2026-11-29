@@ -1,7 +1,7 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { Folder, FolderPlus, Plus, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { useAppStore } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useAppStore, useSidebarStore } from "../store/app-store.ts"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
 
 export function AddProjectButton() {
@@ -28,7 +28,7 @@ export function CreateProjectDialog({
   onClose,
 }: Readonly<{ open: boolean; onClose(): void }>) {
   const { t } = useTranslation()
-  const addProject = useAppStore((state) => state.addProject)
+  const addProject = useSidebarStore((state) => state.addProject)
   const [name, setName] = useState("")
   const [path, setPath] = useState("")
   const [error, setError] = useState<string>()

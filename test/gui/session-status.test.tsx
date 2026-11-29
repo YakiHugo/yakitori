@@ -12,6 +12,7 @@ import { useSessionRead } from "../../src/gui/hooks/use-session-read.ts"
 import {
   createInitialAppState,
   useAppStore,
+  useSidebarStore,
   useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import { useEngineStore } from "../../src/gui/store/engine-store.ts"
@@ -73,14 +74,14 @@ describe("sidebar session status", () => {
     useSessionReadStore
       .getState()
       .markRead(apiBase, summary.id, summary.rolloutId, 99)
-    useAppStore.setState({
+    setTestRendererState({
       apiBase,
       sessionsByProject: { "": { sessions: [summary] } },
     })
     render(<SessionItems />)
     expect(screen.queryByRole("status", { name: "Unread result" })).toBeNull()
     act(() =>
-      useAppStore.setState({
+      useSidebarStore.setState({
         sessionsByProject: {
           "": {
             sessions: [
@@ -128,7 +129,7 @@ describe("sidebar session status", () => {
       { ...summary, id: "unread", title: "Unread row" },
       { ...summary, id: "idle", title: "Idle row", latestCompletionSeq: 0 },
     ]
-    useAppStore.setState({ sessionsByProject: { "": { sessions } } })
+    useSidebarStore.setState({ sessionsByProject: { "": { sessions } } })
     render(<SessionItems />)
 
     for (const session of sessions)
@@ -146,7 +147,7 @@ describe("sidebar session status", () => {
     const idle = screen.getByRole("button", { name: "Idle row" })
     expect(idle.querySelector('[data-status="idle"]')).not.toBeNull()
     act(() => {
-      useAppStore.setState({
+      useSidebarStore.setState({
         sessionsByProject: {
           "": {
             sessions: sessions.map((session) => ({
@@ -164,7 +165,7 @@ describe("sidebar session status", () => {
   })
 
   it("clears only the acknowledged session result and reveals later completions", () => {
-    useAppStore.setState({
+    setTestRendererState({
       apiBase: "http://server-a",
       sessionsByProject: { "": { sessions: [summary] } },
     })
@@ -182,7 +183,7 @@ describe("sidebar session status", () => {
     )
     expect(screen.queryByRole("status", { name: "Unread result" })).toBeNull()
     act(() =>
-      useAppStore.setState({
+      useSidebarStore.setState({
         sessionsByProject: {
           "": { sessions: [{ ...summary, latestCompletionSeq: 21 }] },
         },
@@ -236,7 +237,9 @@ describe("session read acknowledgement", () => {
     const storageKey = localStorage.key(0)
     if (storageKey === null) throw new Error("Missing persisted read")
     useSessionReadStore.setState({ readSeqs: {} })
-    useAppStore.setState({ sessionsByProject: { "": { sessions: [summary] } } })
+    useSidebarStore.setState({
+      sessionsByProject: { "": { sessions: [summary] } },
+    })
     render(<SessionItems />)
     renderHook(() => useSessionRead())
     expect(screen.getByRole("status", { name: "Unread result" })).toBeDefined()

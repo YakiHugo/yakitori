@@ -18,11 +18,11 @@ import {
 } from "../../src/gui/execution-view.ts"
 import {
   createInitialAppState,
-  sessionListKey,
   useAppStore,
   useProvidersStore,
   useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
+import { sessionListKey } from "../../src/gui/store/sidebar-store.ts"
 import { createEventEnvelope, EventType } from "../../src/kernel/events.ts"
 import type { AppSessionEventEnvelope } from "../../src/protocol/events.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
@@ -125,7 +125,7 @@ describe("app shell", () => {
   })
 
   it("renders an alert with the store error message", () => {
-    useAppStore.setState({
+    setTestRendererState({
       message: "Could not open event stream.",
       // The pinned sidebar group auto-loads on mount, and starting that task
       // clears the transient message; seed the list as already loaded.
@@ -179,7 +179,7 @@ describe("app shell", () => {
     const changeSidebar = vi.fn((_change: SidebarChange) =>
       Promise.resolve(true),
     )
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId },
       selectedSession: sessionDetail({ archived: true }),
       changeSidebar,

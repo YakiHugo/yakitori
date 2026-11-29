@@ -13,8 +13,10 @@ import {
   resolveEffectiveModel,
   useAppStore,
   useProvidersStore,
+  useSidebarStore,
   useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
+import { createInitialSidebarState } from "../../src/gui/store/sidebar-store.ts"
 import {
   clearThreadScopes,
   readThreadScopeValue,
@@ -474,7 +476,7 @@ describe("app store initialization", () => {
   ])("starts with expanded sections when the cached preference is %s", (raw) => {
     globalThis.localStorage.setItem("yakitori.collapsedSections", raw)
     globalThis.localStorage.setItem("unrelated.preference", "keep")
-    expect(createInitialAppState().collapsedSections).toEqual({})
+    expect(createInitialSidebarState().collapsedSections).toEqual({})
     expect(globalThis.localStorage.getItem("unrelated.preference")).toBe("keep")
     expect(globalThis.localStorage.getItem("yakitori.collapsedSections")).toBe(
       raw,
@@ -486,7 +488,9 @@ describe("app store initialization", () => {
       "yakitori.collapsedSections",
       JSON.stringify({ work: true, personal: false, invalid: "true" }),
     )
-    expect(createInitialAppState().collapsedSections).toEqual({ work: true })
+    expect(createInitialSidebarState().collapsedSections).toEqual({
+      work: true,
+    })
   })
 
   it.each([
@@ -502,15 +506,15 @@ describe("app store initialization", () => {
   })
 
   it("rehydrates collapsed sections after closing and reopening them", () => {
-    useAppStore.getState().setSectionOpen("work", false)
-    useAppStore.getState().setSectionOpen("personal", false)
-    expect(createInitialAppState().collapsedSections).toEqual({
+    useSidebarStore.getState().setSectionOpen("work", false)
+    useSidebarStore.getState().setSectionOpen("personal", false)
+    expect(createInitialSidebarState().collapsedSections).toEqual({
       work: true,
       personal: true,
     })
 
-    useAppStore.getState().setSectionOpen("work", true)
-    expect(createInitialAppState().collapsedSections).toEqual({
+    useSidebarStore.getState().setSectionOpen("work", true)
+    expect(createInitialSidebarState().collapsedSections).toEqual({
       personal: true,
     })
   })
@@ -1183,7 +1187,7 @@ describe("app store event stream", () => {
   })
 
   it("streams durable execution events into the store", async () => {
-    useAppStore.setState({
+    useSidebarStore.setState({
       sessionsByProject: { "": { sessions: [sessionDetail] } },
     })
     await useAppStore.getState().selectSession("session_1")
@@ -1329,9 +1333,9 @@ describe("app store event stream", () => {
         resultText: "done",
       }),
     ])
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions[0]?.seq).toBe(
-      5,
-    )
+    expect(
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0]?.seq,
+    ).toBe(5)
   })
 
   it("does not revive a permission resolved before its answer failure returns", async () => {
@@ -1543,7 +1547,7 @@ describe("delete session", () => {
 
   it("removes the session from state", async () => {
     fakeRef.current.respond = respondToDelete([summary("session_2")])
-    useAppStore.setState({
+    useSidebarStore.setState({
       sessionsByProject: {
         "": { sessions: [summary("session_1"), summary("session_2")] },
       },
@@ -1556,7 +1560,7 @@ describe("delete session", () => {
       params: { sessionId: "session_1" },
     })
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .sessionsByProject[""]?.sessions.map((session) => session.id),
     ).toEqual(["session_2"])
@@ -1590,7 +1594,9 @@ describe("delete session", () => {
     expect(
       projectExecutionView(useAppStore.getState().execution).entries,
     ).toEqual([])
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toEqual([])
+    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual(
+      [],
+    )
     expect(stream?.closed).toBe(true)
     expect(useWorkspaceStore.getState().sessionId).toBeUndefined()
     expect(
@@ -1812,7 +1818,7 @@ describe("revert session", () => {
       source: { kind: "file" as const, label: "README", path: "/p/README" },
     }
     const editorState = { undoDepth: 3 }
-    useAppStore.setState({
+    setTestRendererState({
       threadId: "draft_promoted",
       sessionThreadIds: { session_1: "draft_promoted" },
       promptDraft: draft,
@@ -1875,9 +1881,9 @@ describe("revert session", () => {
     expect(useAppStore.getState().sessionThreadIds).toEqual({
       session_1: "draft_promoted",
     })
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toHaveLength(
-      1,
-    )
+    expect(
+      useSidebarStore.getState().sessionsByProject[""]?.sessions,
+    ).toHaveLength(1)
     expect(useWorkspaceStore.getState()).toBe(workspace)
     expect(
       readThreadScopeValue("draft_promoted", "scroll.position", undefined),
@@ -2077,20 +2083,20 @@ describe("revert session", () => {
     await useAppStore.getState().boot()
     await useAppStore.getState().selectSession("session_1")
     fakeRef.current.emitSidebarChanged({ sessionId: "session_1" })
-    const pendingList = useAppStore.getState().loadSessions(undefined)
+    const pendingList = useSidebarStore.getState().loadSessions(undefined)
     await useAppStore.getState().revertSession("input_1", "undo")
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toEqual([
+    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual([
       replacement,
     ])
     expect(
-      useAppStore.getState().sessionsByProject[""]?.loading,
+      useSidebarStore.getState().sessionsByProject[""]?.loading,
     ).toBeUndefined()
     oldSummary.resolve(previous)
     oldList.resolve({ sessions: [previous] })
     expect(await pendingList).toBe(false)
     await Promise.resolve()
     await Promise.resolve()
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toEqual([
+    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual([
       replacement,
     ])
     expect(useAppStore.getState().selectedSession).toEqual(replacement)
@@ -2115,7 +2121,7 @@ describe("revert session", () => {
     await useAppStore.getState().selectSession("session_other")
     const stream = useAppStore.getState().stream
     fakeRef.current.emitHistoryReset("session_1")
-    const row = useAppStore.getState().sessionsByProject[""]?.sessions[0]
+    const row = useSidebarStore.getState().sessionsByProject[""]?.sessions[0]
     expect(row?.seq).toBe(0)
     expect(row?.title).toBe("Retained title")
     expect(row).not.toHaveProperty("active")
@@ -2131,9 +2137,9 @@ describe("revert session", () => {
     }
     freshSummary.resolve(replacement)
     await vi.waitFor(() =>
-      expect(useAppStore.getState().sessionsByProject[""]?.sessions).toEqual([
-        replacement,
-      ]),
+      expect(
+        useSidebarStore.getState().sessionsByProject[""]?.sessions,
+      ).toEqual([replacement]),
     )
     expect(useAppStore.getState().stream).toBe(stream)
     expect(useAppStore.getState().selection.sessionId).toBe("session_other")
@@ -2433,7 +2439,7 @@ describe("project state", () => {
       return notFound()
     }
 
-    await useAppStore.getState().loadProjects()
+    await useSidebarStore.getState().loadProjects()
     await vi.waitFor(() => {
       expect(useAppStore.getState().sessionSkills).toEqual([skill])
     })
@@ -2464,7 +2470,7 @@ describe("project state", () => {
           : second.promise
       return notFound()
     }
-    await useAppStore.getState().loadProjects()
+    await useSidebarStore.getState().loadProjects()
     useAppStore.getState().setNewSessionProject("project_b")
     second.resolve({ skills: [skillB] })
     await vi.waitFor(() => {
@@ -2497,15 +2503,15 @@ describe("project state", () => {
       return notFound()
     }
 
-    await useAppStore.getState().loadProjects()
+    await useSidebarStore.getState().loadProjects()
 
-    expect(useAppStore.getState().projects).toEqual([projectA, projectB])
-    expect(useAppStore.getState().currentProject).toBe("project_a")
+    expect(useSidebarStore.getState().projects).toEqual([projectA, projectB])
+    expect(useSidebarStore.getState().currentProject).toBe("project_a")
 
     fakeRef.current.respond = () => notFound()
-    await useAppStore.getState().loadProjects()
+    await useSidebarStore.getState().loadProjects()
 
-    expect(useAppStore.getState().projects).toEqual([projectA, projectB])
+    expect(useSidebarStore.getState().projects).toEqual([projectA, projectB])
     expect(useAppStore.getState().message).toBeUndefined()
   })
 
@@ -2519,9 +2525,9 @@ describe("project state", () => {
       return notFound()
     }
 
-    await useAppStore.getState().loadProjects()
+    await useSidebarStore.getState().loadProjects()
 
-    expect(useAppStore.getState().currentProject).toBe("project_b")
+    expect(useSidebarStore.getState().currentProject).toBe("project_b")
   })
 
   it("keeps an explicit no-project selection across list refreshes", async () => {
@@ -2533,15 +2539,15 @@ describe("project state", () => {
       return notFound()
     }
 
-    await useAppStore.getState().loadProjects()
-    expect(useAppStore.getState().currentProject).toBe("project_a")
+    await useSidebarStore.getState().loadProjects()
+    expect(useSidebarStore.getState().currentProject).toBe("project_a")
 
     useAppStore.getState().setNewSessionProject(undefined)
     expect(globalThis.localStorage.getItem("yakitori.project")).toBe("")
 
-    await useAppStore.getState().loadProjects()
+    await useSidebarStore.getState().loadProjects()
 
-    expect(useAppStore.getState().currentProject).toBeUndefined()
+    expect(useSidebarStore.getState().currentProject).toBeUndefined()
   })
 
   it("ignores an older project-list failure after a newer read succeeds", async () => {
@@ -2554,15 +2560,15 @@ describe("project state", () => {
       return calls === 1 ? older.promise : newer.promise
     }
 
-    const olderRead = useAppStore.getState().loadProjects()
-    const newerRead = useAppStore.getState().loadProjects()
+    const olderRead = useSidebarStore.getState().loadProjects()
+    const newerRead = useSidebarStore.getState().loadProjects()
     newer.resolve({ projects: [projectB] })
     await newerRead
     older.reject(new ApiRequestError("stale failure", "internal_error"))
     await olderRead
 
-    expect(useAppStore.getState().projects).toEqual([projectB])
-    expect(useAppStore.getState().projectsError).toBeUndefined()
+    expect(useSidebarStore.getState().projects).toEqual([projectB])
+    expect(useSidebarStore.getState().projectsError).toBeUndefined()
   })
 
   it("refreshes model availability when a source is configured outside the GUI", async () => {
@@ -2612,7 +2618,7 @@ describe("project state", () => {
     }
 
     await useAppStore.getState().boot()
-    expect(useAppStore.getState().projects).toEqual([projectA])
+    expect(useSidebarStore.getState().projects).toEqual([projectA])
 
     listed = [projectA, projectB]
     fakeRef.current.requests.length = 0
@@ -2621,7 +2627,7 @@ describe("project state", () => {
       changeType: "created",
     })
     await vi.waitFor(() => {
-      expect(useAppStore.getState().projects).toEqual([projectA, projectB])
+      expect(useSidebarStore.getState().projects).toEqual([projectA, projectB])
     })
     expect(fakeRef.current.requestsFor("project/list")).toHaveLength(1)
   })
@@ -2634,16 +2640,16 @@ describe("project state", () => {
       }
       return notFound()
     }
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [projectA, projectB],
       currentProject: "project_a",
       collapsedProjects: { project_b: true },
     })
 
-    await useAppStore.getState().toggleProject("project_b")
+    await useSidebarStore.getState().toggleProject("project_b")
 
-    expect(useAppStore.getState().currentProject).toBe("project_a")
-    expect(useAppStore.getState().collapsedProjects).toEqual({})
+    expect(useSidebarStore.getState().currentProject).toBe("project_a")
+    expect(useSidebarStore.getState().collapsedProjects).toEqual({})
     expect(globalThis.localStorage.getItem("yakitori.project")).toBeNull()
     expect(globalThis.localStorage.getItem("yakitori.collapsedProjects")).toBe(
       "{}",
@@ -2654,11 +2660,11 @@ describe("project state", () => {
         params: { limit: 30, projectId: "project_b", sectionId: null },
       },
     ])
-    expect(useAppStore.getState().sessionsByProject.project_b).toBeDefined()
+    expect(useSidebarStore.getState().sessionsByProject.project_b).toBeDefined()
 
-    await useAppStore.getState().toggleProject("project_b")
+    await useSidebarStore.getState().toggleProject("project_b")
 
-    expect(useAppStore.getState().collapsedProjects).toEqual({
+    expect(useSidebarStore.getState().collapsedProjects).toEqual({
       project_b: true,
     })
     expect(
@@ -2683,10 +2689,10 @@ describe("project state", () => {
       requestCount += 1
       return requestCount === 1 ? first : second
     }
-    useAppStore.setState({ currentProject: "project_a" })
+    useSidebarStore.setState({ currentProject: "project_a" })
 
-    const slow = useAppStore.getState().loadSessions("project_a")
-    const fast = useAppStore.getState().loadSessions("project_a")
+    const slow = useSidebarStore.getState().loadSessions("project_a")
+    const fast = useSidebarStore.getState().loadSessions("project_a")
     resolveSecond?.({
       sessions: [{ ...sessionDetail, id: "session_new" }],
     })
@@ -2697,7 +2703,7 @@ describe("project state", () => {
     await slow
 
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .sessionsByProject.project_a?.sessions.map((session) => session.id),
     ).toEqual(["session_new"])
@@ -2717,7 +2723,7 @@ describe("project state", () => {
       }
       return notFound()
     }
-    useAppStore.setState({
+    setTestRendererState({
       projects: [projectA],
       currentProject: "project_a",
       selection: { sessionId: "session_existing" },
@@ -2725,18 +2731,20 @@ describe("project state", () => {
       collapsedProjects: { project_b: true },
     })
 
-    await useAppStore.getState().addProject(" /p/b ", "My project")
+    await useSidebarStore.getState().addProject(" /p/b ", "My project")
 
     expect(fakeRef.current.requestsFor("project/open")).toEqual([
       { method: "project/open", params: { path: "/p/b", name: "My project" } },
     ])
-    expect(useAppStore.getState().projects).toEqual([projectA, projectB])
-    expect(useAppStore.getState().currentProject).toBe("project_b")
+    expect(useSidebarStore.getState().projects).toEqual([projectA, projectB])
+    expect(useSidebarStore.getState().currentProject).toBe("project_b")
     expect(useAppStore.getState().selection.sessionId).toBeUndefined()
     expect(
       useAppStore.getState().sessionDrafts.session_existing?.content,
     ).toEqual(inputParts("unfinished message"))
-    expect(useAppStore.getState().collapsedProjects.project_b).toBeUndefined()
+    expect(
+      useSidebarStore.getState().collapsedProjects.project_b,
+    ).toBeUndefined()
     expect(fakeRef.current.requestsFor("session/create")).toEqual([])
   })
 
@@ -2746,14 +2754,14 @@ describe("project state", () => {
       if (method === "project/update") return gate.promise
       return notFound()
     }
-    useAppStore.setState({ projects: [projectB, projectA] })
+    useSidebarStore.setState({ projects: [projectB, projectA] })
 
-    const pinning = useAppStore.getState().toggleProjectPinned("project_a")
+    const pinning = useSidebarStore.getState().toggleProjectPinned("project_a")
 
     expect(
-      useAppStore.getState().projects.map((project) => project.id),
+      useSidebarStore.getState().projects.map((project) => project.id),
     ).toEqual(["project_a", "project_b"])
-    expect(useAppStore.getState().projects[0]?.pinned).toBe(true)
+    expect(useSidebarStore.getState().projects[0]?.pinned).toBe(true)
     expect(fakeRef.current.requestsFor("project/update")).toEqual([
       {
         method: "project/update",
@@ -2765,8 +2773,8 @@ describe("project state", () => {
     gate.resolve({ project: { ...projectA, pinned: true, updatedAt: 1 } })
     expect(await pinning).toBe(true)
     expect(fakeRef.current.requestsFor("project/list")).toHaveLength(0)
-    expect(useAppStore.getState().projects[0]?.pinned).toBe(true)
-    expect(useAppStore.getState().projects[0]?.updatedAt).toBe(1)
+    expect(useSidebarStore.getState().projects[0]?.pinned).toBe(true)
+    expect(useSidebarStore.getState().projects[0]?.updatedAt).toBe(1)
   })
 
   it("restores only a project's pinned field when persistence fails", async () => {
@@ -2775,22 +2783,24 @@ describe("project state", () => {
       if (method === "project/update") return gate.promise
       return notFound()
     }
-    useAppStore.setState({ projects: [projectA, projectB] })
+    useSidebarStore.setState({ projects: [projectA, projectB] })
 
-    const pinning = useAppStore.getState().toggleProjectPinned("project_a")
-    expect(useAppStore.getState().projects[0]?.pinned).toBe(true)
-    useAppStore.setState((state) => ({
-      projects: state.projects.map((project) =>
-        project.id === "project_a"
-          ? { ...project, name: "Updated elsewhere" }
-          : project,
-      ),
+    const pinning = useSidebarStore.getState().toggleProjectPinned("project_a")
+    expect(useSidebarStore.getState().projects[0]?.pinned).toBe(true)
+    useSidebarStore.setState((state) => ({
+      projects: useSidebarStore
+        .getState()
+        .projects.map((project) =>
+          project.id === "project_a"
+            ? { ...project, name: "Updated elsewhere" }
+            : project,
+        ),
     }))
     gate.reject(new ApiRequestError("Could not save.", "internal_error"))
 
     expect(await pinning).toBe(false)
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .projects.find((project) => project.id === "project_a"),
     ).toMatchObject({ name: "Updated elsewhere", pinned: false })
@@ -2802,14 +2812,14 @@ describe("project state", () => {
       if (method === "project/update") return gate.promise
       return notFound()
     }
-    useAppStore.setState({ projects: [projectA, projectB] })
+    useSidebarStore.setState({ projects: [projectA, projectB] })
 
-    const pinning = useAppStore.getState().toggleProjectPinned("project_a")
-    useAppStore.setState({ projects: [projectB] })
+    const pinning = useSidebarStore.getState().toggleProjectPinned("project_a")
+    useSidebarStore.setState({ projects: [projectB] })
     gate.reject(new ApiRequestError("Could not save.", "internal_error"))
 
     expect(await pinning).toBe(false)
-    expect(useAppStore.getState().projects).toEqual([projectB])
+    expect(useSidebarStore.getState().projects).toEqual([projectB])
   })
 
   it("restores the last confirmed project pin after overlapping failures", async () => {
@@ -2821,12 +2831,14 @@ describe("project state", () => {
       calls += 1
       return calls === 1 ? first.promise : second.promise
     }
-    useAppStore.setState({ projects: [projectA, projectB] })
+    useSidebarStore.setState({ projects: [projectA, projectB] })
 
-    const pinning = useAppStore.getState().toggleProjectPinned("project_a")
-    const unpinning = useAppStore.getState().toggleProjectPinned("project_a")
+    const pinning = useSidebarStore.getState().toggleProjectPinned("project_a")
+    const unpinning = useSidebarStore
+      .getState()
+      .toggleProjectPinned("project_a")
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .projects.find((project) => project.id === "project_a")?.pinned,
     ).toBe(false)
@@ -2836,7 +2848,7 @@ describe("project state", () => {
     expect(await pinning).toBe(false)
     expect(await unpinning).toBe(false)
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .projects.find((project) => project.id === "project_a")?.pinned,
     ).toBe(false)
@@ -2849,21 +2861,25 @@ describe("project state", () => {
       if (method === "project/list") return { projects: [projectB] }
       return notFound()
     }
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [projectA, projectB],
       currentProject: "project_a",
       sessionsByProject: { project_a: { sessions: [] } },
     })
 
-    const completed = await useAppStore.getState().removeProject("project_a")
+    const completed = await useSidebarStore
+      .getState()
+      .removeProject("project_a")
 
     expect(completed).toBe(true)
     expect(fakeRef.current.requestsFor("project/delete")).toEqual([
       { method: "project/delete", params: { projectId: "project_a" } },
     ])
-    expect(useAppStore.getState().projects).toEqual([projectB])
-    expect(useAppStore.getState().currentProject).toBe("project_b")
-    expect(useAppStore.getState().sessionsByProject.project_a).toBeUndefined()
+    expect(useSidebarStore.getState().projects).toEqual([projectB])
+    expect(useSidebarStore.getState().currentProject).toBe("project_b")
+    expect(
+      useSidebarStore.getState().sessionsByProject.project_a,
+    ).toBeUndefined()
   })
 
   it("createSession sends the current project id and its first root", async () => {
@@ -2882,7 +2898,7 @@ describe("project state", () => {
       }
       return notFound()
     }
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [projectA],
       currentProject: "project_a",
     })
@@ -4764,7 +4780,7 @@ it("resumes the source event stream after an edit request fails", async () => {
 
 describe("new session drafts", () => {
   it("opens a local draft and only focuses it when new is repeated in the same project", () => {
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_existing" },
       projects: [makeProject("project_a", "/p/a")],
       sessionsByProject: { project_a: { sessions: [] } },
@@ -4793,7 +4809,7 @@ describe("new session drafts", () => {
       composerFocusRevision + 1,
     )
     expect(
-      useAppStore.getState().sessionsByProject.project_a?.sessions,
+      useSidebarStore.getState().sessionsByProject.project_a?.sessions,
     ).toEqual([])
     expect(fakeRef.current.requestsFor("session/create")).toEqual([])
   })
@@ -4960,7 +4976,7 @@ describe("new session drafts", () => {
     expect(useAppStore.getState().promptDraft).toEqual(inputParts("keep this"))
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .sessionsByProject[""]?.sessions.map((session) => session.id),
     ).toContain("session_1")
@@ -5080,7 +5096,7 @@ describe("new session drafts", () => {
     const sending = useAppStore.getState().admitInput(inputParts("hello"))
     expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
     expect(useAppStore.getState().busy).toBe(false)
-    const updating = useAppStore
+    const updating = useSidebarStore
       .getState()
       .updateProject("project_a", { name: "Renamed" })
     expect(useAppStore.getState().busy).toBe(true)
@@ -5300,7 +5316,7 @@ describe("new session drafts", () => {
         }
       return notFound()
     }
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [
         makeProject("project_a", "/p/a"),
         makeProject("project_b", "/p/b"),
@@ -5396,7 +5412,7 @@ describe("new session drafts", () => {
       if (method === "session/create") return create.promise
       return respond(method, params)
     }
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [
         makeProject("project_a", "/p/a"),
         makeProject("project_b", "/p/b"),
@@ -5421,7 +5437,7 @@ describe("new session drafts", () => {
       useAppStore.getState().sessionSelectionIntentRevision,
     ).toBeGreaterThan(revision)
     expect(useAppStore.getState().selection.sessionId).toBeUndefined()
-    expect(useAppStore.getState().currentProject).toBe("project_b")
+    expect(useSidebarStore.getState().currentProject).toBe("project_b")
     expect(useAppStore.getState().threadId).toBe(threadId)
     expect(useAppStore.getState().promptDraft).toEqual(
       inputParts("work in B", [attachment]),
@@ -5452,7 +5468,7 @@ describe("new session drafts", () => {
     })
     await sending
     expect(useAppStore.getState().selection.sessionId).toBe("session_1")
-    expect(useAppStore.getState().currentProject).toBe("project_b")
+    expect(useSidebarStore.getState().currentProject).toBe("project_b")
     expect(useAppStore.getState().selectedSession?.projectId).toBe("project_b")
     expect(useAppStore.getState().threadId).toBe(threadId)
     expect(
@@ -5522,11 +5538,11 @@ describe("new session drafts", () => {
           : { sessions: [created] }
       return respond(method, params)
     }
-    useAppStore.setState({ projects: [makeProject("project_a", "/p/a")] })
+    useSidebarStore.setState({ projects: [makeProject("project_a", "/p/a")] })
     useAppStore.getState().startNewSession("project_a")
     const loading = Promise.all([
-      useAppStore.getState().loadSessions(undefined),
-      useAppStore.getState().loadSessions("project_a"),
+      useSidebarStore.getState().loadSessions(undefined),
+      useSidebarStore.getState().loadSessions("project_a"),
     ])
 
     try {
@@ -5537,11 +5553,11 @@ describe("new session drafts", () => {
       expect(useAppStore.getState().unsentSessionByProject).toEqual({})
       for (const key of ["", "project_a"]) {
         expect(
-          useAppStore
+          useSidebarStore
             .getState()
             .sessionsByProject[key]?.sessions.map(({ id }) => id),
         ).toEqual(["session_1"])
-        expect(useAppStore.getState().sessionsByProject[key]?.loading).toBe(
+        expect(useSidebarStore.getState().sessionsByProject[key]?.loading).toBe(
           false,
         )
       }
@@ -5551,11 +5567,11 @@ describe("new session drafts", () => {
 
       for (const key of ["", "project_a"]) {
         expect(
-          useAppStore
+          useSidebarStore
             .getState()
             .sessionsByProject[key]?.sessions.map(({ id }) => id),
         ).toEqual(["session_1"])
-        expect(useAppStore.getState().sessionsByProject[key]?.loading).toBe(
+        expect(useSidebarStore.getState().sessionsByProject[key]?.loading).toBe(
           false,
         )
       }
@@ -5586,23 +5602,25 @@ describe("new session drafts", () => {
     useAppStore.getState().startNewSession()
     await useAppStore.getState().admitInput(inputParts("first send"))
     expect(useAppStore.getState().unsentSessionByProject).toEqual({})
-    await useAppStore.getState().loadSessions(undefined)
+    await useSidebarStore.getState().loadSessions(undefined)
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .sessionsByProject[""]?.sessions.map(({ id }) => id),
     ).toEqual([sessionDetail.id])
 
     listedSessions = [sessionDetail]
-    await useAppStore.getState().loadSessions(undefined)
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toHaveLength(
-      1,
-    )
+    await useSidebarStore.getState().loadSessions(undefined)
+    expect(
+      useSidebarStore.getState().sessionsByProject[""]?.sessions,
+    ).toHaveLength(1)
 
     // Once publication is observed, ordinary list updates own membership.
     listedSessions = []
-    await useAppStore.getState().loadSessions(undefined)
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toEqual([])
+    await useSidebarStore.getState().loadSessions(undefined)
+    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual(
+      [],
+    )
   })
 
   it("keeps draft edits made during first-send creation when boot recovery finishes late", async () => {
@@ -5665,13 +5683,15 @@ describe("new session drafts", () => {
     }
     fakeRef.current.respond = (method) =>
       method === "session/list" ? { sessions: [found] } : notFound()
-    useAppStore.setState({ collapsedProjects: { project_a: true } })
+    useSidebarStore.setState({ collapsedProjects: { project_a: true } })
     await useAppStore.getState().selectSession(found.id, found)
-    expect(useAppStore.getState().currentProject).toBe("project_a")
-    expect(useAppStore.getState().collapsedProjects.project_a).toBeUndefined()
-    await useAppStore.getState().loadSessions("project_a", { append: true })
+    expect(useSidebarStore.getState().currentProject).toBe("project_a")
     expect(
-      useAppStore
+      useSidebarStore.getState().collapsedProjects.project_a,
+    ).toBeUndefined()
+    await useSidebarStore.getState().loadSessions("project_a", { append: true })
+    expect(
+      useSidebarStore
         .getState()
         .sessionsByProject.project_a?.sessions.map((entry) => entry.id),
     ).toEqual(["session_found"])
@@ -5727,23 +5747,25 @@ it("reveals a grouped search result in its section without inserting it into the
     sectionId: "section_work",
   }
   fakeRef.current.respond = () => notFound()
-  useAppStore.setState({
+  useSidebarStore.setState({
     collapsedSections: { section_work: true },
     sessionsByProject: { project_a: { sessions: [] } },
   })
   await useAppStore.getState().selectSession(found.id, found)
-  expect(useAppStore.getState().collapsedSections.section_work).toBeUndefined()
-  expect(useAppStore.getState().sessionsByProject.project_a?.sessions).toEqual(
-    [],
-  )
   expect(
-    useAppStore
+    useSidebarStore.getState().collapsedSections.section_work,
+  ).toBeUndefined()
+  expect(
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions,
+  ).toEqual([])
+  expect(
+    useSidebarStore
       .getState()
       .sessionsByProject["sidebar:section:section_work"]?.sessions.map(
         (s) => s.id,
       ),
   ).toEqual(["session_found"])
-  expect(useAppStore.getState().currentProject).toBe("project_a")
+  expect(useSidebarStore.getState().currentProject).toBe("project_a")
 })
 
 it("keeps an explicit fork independent from its source when merging session pages", async () => {
@@ -5754,12 +5776,12 @@ it("keeps an explicit fork independent from its source when merging session page
   }
   fakeRef.current.respond = (method) =>
     method === "session/list" ? { sessions: [fork] } : notFound()
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: { "": { sessions: [sessionDetail] } },
   })
-  await useAppStore.getState().loadSessions(undefined, { append: true })
+  await useSidebarStore.getState().loadSessions(undefined, { append: true })
   expect(
-    useAppStore
+    useSidebarStore
       .getState()
       .sessionsByProject[""]?.sessions.map((session) => session.id),
   ).toEqual(["session_1", "session_fork"])
@@ -5785,7 +5807,7 @@ it("moves a session into pinned before persistence completes", async () => {
     if (method === "sidebar/update") return gate.promise
     return notFound()
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
     sessionsByProject: {
       project_a: { sessions: [session] },
@@ -5793,7 +5815,7 @@ it("moves a session into pinned before persistence completes", async () => {
     },
   })
 
-  const pinning = useAppStore.getState().changeSidebar({
+  const pinning = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: session.id,
     sectionId: "pinned",
@@ -5801,11 +5823,11 @@ it("moves a session into pinned before persistence completes", async () => {
   await Promise.resolve()
 
   expect(fakeRef.current.requestsFor("sidebar/update")).toHaveLength(1)
-  expect(useAppStore.getState().sessionsByProject.project_a?.sessions).toEqual(
-    [],
-  )
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions,
+  ).toEqual([])
+  expect(
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([expect.objectContaining({ id: session.id, sectionId: "pinned" })])
 
@@ -5813,10 +5835,10 @@ it("moves a session into pinned before persistence completes", async () => {
   expect(await pinning).toBe(true)
   expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
   expect(
-    useAppStore.getState().sidebar.entries.session_1?.sectionPosition,
+    useSidebarStore.getState().sidebar.entries.session_1?.sectionPosition,
   ).toBe(7_000_000)
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions[0]?.sectionPosition,
   ).toBe(7_000_000)
 })
@@ -5837,7 +5859,7 @@ it("projects rich sidebar notifications without refetching session lists", async
   }
   await useAppStore.getState().boot()
   const session = { ...sessionDetail, projectId: "project_a" }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
     sessionsByProject: {
       project_a: { sessions: [session] },
@@ -5856,11 +5878,11 @@ it("projects rich sidebar notifications without refetching session lists", async
     },
   })
 
-  expect(useAppStore.getState().sessionsByProject.project_a?.sessions).toEqual(
-    [],
-  )
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions,
+  ).toEqual([])
+  expect(
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions[0]?.id,
   ).toBe(session.id)
   expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
@@ -5884,7 +5906,7 @@ it("keeps a pin confirmed by notification when its response is lost", async () =
   }
   await useAppStore.getState().boot()
   const session = { ...sessionDetail, projectId: "project_a" }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
     sessionsByProject: {
       project_a: { sessions: [session] },
@@ -5893,7 +5915,7 @@ it("keeps a pin confirmed by notification when its response is lost", async () =
   })
   fakeRef.current.requests.length = 0
 
-  const pinning = useAppStore.getState().changeSidebar({
+  const pinning = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: session.id,
     sectionId: "pinned",
@@ -5910,9 +5932,9 @@ it("keeps a pin confirmed by notification when its response is lost", async () =
 
   expect(await pinning).toBe(true)
   expect(useAppStore.getState().message).toBeUndefined()
-  expect(useAppStore.getState().sidebar).toEqual(sidebar)
+  expect(useSidebarStore.getState().sidebar).toEqual(sidebar)
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions[0]?.id,
   ).toBe(session.id)
   expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
@@ -5936,7 +5958,7 @@ it("keeps a newer external section when local pin persistence fails", async () =
   }
   await useAppStore.getState().boot()
   const session = { ...sessionDetail, projectId: "project_a" }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: { sections: [{ id: "work", name: "Work" }], entries: {} },
     sessionsByProject: {
       project_a: { sessions: [session] },
@@ -5945,7 +5967,7 @@ it("keeps a newer external section when local pin persistence fails", async () =
     },
   })
 
-  const pinning = useAppStore.getState().changeSidebar({
+  const pinning = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: session.id,
     sectionId: "pinned",
@@ -5964,13 +5986,13 @@ it("keeps a newer external section when local pin persistence fails", async () =
   gate.reject(new ApiRequestError("Could not save.", "internal_error"))
 
   expect(await pinning).toBe(false)
-  expect(useAppStore.getState().sidebar).toEqual(movedElsewhere)
+  expect(useSidebarStore.getState().sidebar).toEqual(movedElsewhere)
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:work"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:work"]
       ?.sessions[0]?.id,
   ).toBe(session.id)
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([])
 })
@@ -5989,18 +6011,18 @@ it("does not let an older session-list response overwrite a pin", async () => {
     if (method === "sidebar/update") return sidebar
     return notFound()
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
     sessionsByProject: {
       project_a: { sessions: [session] },
       "sidebar:section:pinned": { sessions: [] },
     },
   })
-  const staleRead = useAppStore
+  const staleRead = useSidebarStore
     .getState()
     .loadSessions(undefined, { sectionId: "pinned" })
 
-  const pinning = useAppStore.getState().changeSidebar({
+  const pinning = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: session.id,
     sectionId: "pinned",
@@ -6010,11 +6032,12 @@ it("does not let an older session-list response overwrite a pin", async () => {
   expect(await staleRead).toBe(false)
 
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions[0]?.id,
   ).toBe(session.id)
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]?.loading,
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
+      ?.loading,
   ).toBeUndefined()
 })
 
@@ -6037,7 +6060,7 @@ it("keeps a newly pinned session beyond an already loaded page cursor", async ()
     if (method === "sidebar/update") return sidebar
     return notFound()
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: {
       sections: [],
       entries: {
@@ -6054,7 +6077,7 @@ it("keeps a newly pinned session beyond an already loaded page cursor", async ()
   })
 
   expect(
-    await useAppStore.getState().changeSidebar({
+    await useSidebarStore.getState().changeSidebar({
       type: "session",
       sessionId: session.id,
       sectionId: "pinned",
@@ -6062,12 +6085,12 @@ it("keeps a newly pinned session beyond an already loaded page cursor", async ()
   ).toBe(true)
 
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([expect.objectContaining({ id: existing.id })])
-  expect(useAppStore.getState().sessionsByProject.project_a?.sessions).toEqual(
-    [],
-  )
+  expect(
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions,
+  ).toEqual([])
 })
 
 it("drops the page anchor after it moves beyond its old cursor", async () => {
@@ -6093,7 +6116,7 @@ it("drops the page anchor after it moves beyond its old cursor", async () => {
     if (method === "sidebar/update") return sidebar
     return notFound()
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: {
       sections: [],
       entries: {
@@ -6110,7 +6133,7 @@ it("drops the page anchor after it moves beyond its old cursor", async () => {
   })
 
   expect(
-    await useAppStore.getState().changeSidebar({
+    await useSidebarStore.getState().changeSidebar({
       type: "move-session",
       sessionId: moved.id,
       sectionId: "pinned",
@@ -6118,7 +6141,7 @@ it("drops the page anchor after it moves beyond its old cursor", async () => {
   ).toBe(true)
 
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([expect.objectContaining({ id: preceding.id })])
 })
@@ -6135,7 +6158,7 @@ it("moves a session out of pinned before persistence completes", async () => {
     if (method === "sidebar/update") return gate.promise
     return notFound()
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: {
       sections: [],
       entries: {
@@ -6148,7 +6171,7 @@ it("moves a session out of pinned before persistence completes", async () => {
     },
   })
 
-  const unpinning = useAppStore.getState().changeSidebar({
+  const unpinning = useSidebarStore.getState().changeSidebar({
     type: "move-session",
     sessionId: session.id,
     sectionId: null,
@@ -6157,11 +6180,11 @@ it("moves a session out of pinned before persistence completes", async () => {
 
   expect(fakeRef.current.requestsFor("sidebar/update")).toHaveLength(1)
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([])
   const unpinned =
-    useAppStore.getState().sessionsByProject.project_a?.sessions[0]
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions[0]
   expect(unpinned?.id).toBe(session.id)
   expect(unpinned?.sectionId).toBeUndefined()
   expect(unpinned?.sectionPosition).toBeUndefined()
@@ -6178,7 +6201,7 @@ it("restores an unpinned session when pin persistence fails", async () => {
     if (method === "sidebar/update") return gate.promise
     return notFound()
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sidebar: { sections: [], entries: {} },
     sessionsByProject: {
       project_a: { sessions: [session] },
@@ -6186,23 +6209,23 @@ it("restores an unpinned session when pin persistence fails", async () => {
     },
   })
 
-  const pinning = useAppStore.getState().changeSidebar({
+  const pinning = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: session.id,
     sectionId: "pinned",
   })
   await Promise.resolve()
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions[0]?.id,
   ).toBe(session.id)
-  useAppStore.setState((state) => ({
+  useSidebarStore.setState((state) => ({
     sidebar: {
-      ...state.sidebar,
+      ...useSidebarStore.getState().sidebar,
       entries: {
-        ...state.sidebar.entries,
+        ...useSidebarStore.getState().sidebar.entries,
         session_1: {
-          ...state.sidebar.entries.session_1,
+          ...useSidebarStore.getState().sidebar.entries.session_1,
           title: "Renamed elsewhere",
         },
       },
@@ -6212,30 +6235,31 @@ it("restores an unpinned session when pin persistence fails", async () => {
 
   expect(await pinning).toBe(false)
   expect(
-    useAppStore.getState().sessionsByProject.project_a?.sessions[0],
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions[0],
   ).toMatchObject({
     id: session.id,
     title: "Renamed elsewhere",
   })
   expect(
-    useAppStore.getState().sessionsByProject.project_a?.sessions[0]?.sectionId,
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions[0]
+      ?.sectionId,
   ).toBeUndefined()
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([])
-  expect(useAppStore.getState().sidebar.entries.session_1).toEqual({
+  expect(useSidebarStore.getState().sidebar.entries.session_1).toEqual({
     title: "Renamed elsewhere",
   })
   expect(
-    useAppStore.getState().sessionsByProject.project_a?.sessions[0]?.title,
+    useSidebarStore.getState().sessionsByProject.project_a?.sessions[0]?.title,
   ).toBe("Renamed elsewhere")
   expect(useAppStore.getState().message).toBe("Could not save.")
 })
 
 it("clears removed section membership from every loaded list without refetching", async () => {
   const archived = { ...sessionDetail, archived: true, sectionId: "pinned" }
-  useAppStore.setState({
+  setTestRendererState({
     selectedSession: archived,
     selection: { sessionId: archived.id },
     sessionsByProject: {
@@ -6254,7 +6278,7 @@ it("clears removed section membership from every loaded list without refetching"
     return notFound()
   }
   expect(
-    await useAppStore.getState().changeSidebar({
+    await useSidebarStore.getState().changeSidebar({
       type: "session",
       sessionId: archived.id,
       archived: false,
@@ -6264,13 +6288,13 @@ it("clears removed section membership from every loaded list without refetching"
   expect(useAppStore.getState().selectedSession?.archived).toBe(false)
   expect(useAppStore.getState().selectedSession?.sectionId).toBeUndefined()
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([])
   expect(
-    useAppStore.getState().sessionsByProject["sidebar:archived"]?.sessions,
+    useSidebarStore.getState().sessionsByProject["sidebar:archived"]?.sessions,
   ).toEqual([])
-  expect(useAppStore.getState().sessionsByProject[""]).toBeUndefined()
+  expect(useSidebarStore.getState().sessionsByProject[""]).toBeUndefined()
   expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
 })
 
@@ -6285,12 +6309,12 @@ it("serializes rapid sidebar changes so every request reaches the server in clic
     if (method === "session/list") return { sessions: [] }
     return notFound()
   }
-  const pinFirst = useAppStore.getState().changeSidebar({
+  const pinFirst = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: "session_a",
     sectionId: "pinned",
   })
-  const pinSecond = useAppStore.getState().changeSidebar({
+  const pinSecond = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: "session_b",
     sectionId: "pinned",
@@ -6338,7 +6362,7 @@ it("resolves queued relative section moves against the latest sidebar", async ()
     ...initial,
     sections: [sectionB, sectionC, sectionA],
   }
-  useAppStore.setState({ sidebar: initial })
+  useSidebarStore.setState({ sidebar: initial })
   let updateCalls = 0
   fakeRef.current.respond = (method) => {
     if (method === "sidebar/update") {
@@ -6351,8 +6375,8 @@ it("resolves queued relative section moves against the latest sidebar", async ()
     return notFound()
   }
 
-  const moveA = useAppStore.getState().moveSidebarSection("a", "down")
-  const moveC = useAppStore.getState().moveSidebarSection("c", "up")
+  const moveA = useSidebarStore.getState().moveSidebarSection("a", "down")
+  const moveC = useSidebarStore.getState().moveSidebarSection("c", "up")
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(fakeRef.current.requestsFor("sidebar/update")[0]?.params).toEqual({
     type: "reorder-sections",
@@ -6380,12 +6404,12 @@ it("keeps the sidebar queue moving after a failed change", async () => {
     if (method === "session/list") return { sessions: [] }
     return notFound()
   }
-  const failed = useAppStore.getState().changeSidebar({
+  const failed = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: "session_a",
     sectionId: "pinned",
   })
-  const queued = useAppStore.getState().changeSidebar({
+  const queued = useSidebarStore.getState().changeSidebar({
     type: "session",
     sessionId: "session_b",
     sectionId: "pinned",
@@ -6404,7 +6428,7 @@ it("keeps the sidebar queue moving after a failed change", async () => {
 })
 
 it("rebuilds only the lists containing the selected session on durable stream events", async () => {
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: {
       "": { sessions: [{ ...sessionDetail }] },
       project_b: { sessions: [{ ...sessionDetail, id: "session_2" }] },
@@ -6413,7 +6437,7 @@ it("rebuilds only the lists containing the selected session on durable stream ev
   await useAppStore.getState().selectSession("session_1")
   const stream = fakeRef.current.streams[0]
   emitSnapshot(stream, sessionDetail)
-  const before = useAppStore.getState().sessionsByProject
+  const before = useSidebarStore.getState().sessionsByProject
   stream?.emitEvent(
     createEventEnvelope({
       sessionId: "session_1",
@@ -6424,7 +6448,7 @@ it("rebuilds only the lists containing the selected session on durable stream ev
       },
     }),
   )
-  const after = useAppStore.getState().sessionsByProject
+  const after = useSidebarStore.getState().sessionsByProject
   expect(after[""]).not.toBe(before[""])
   expect(after[""]?.sessions[0]?.seq).toBe(2)
   expect(after.project_b).toBe(before.project_b)
@@ -6440,21 +6464,21 @@ it("rebuilds only the lists containing the selected session on durable stream ev
       },
     }),
   )
-  expect(useAppStore.getState().sessionsByProject).toBe(after)
+  expect(useSidebarStore.getState().sessionsByProject).toBe(after)
 })
 
 it("keeps session lists stable when an activity broadcast changes no active flags", async () => {
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: {
       "": { sessions: [{ ...sessionDetail, active: true }] },
     },
   })
   await useAppStore.getState().boot()
-  const before = useAppStore.getState().sessionsByProject
+  const before = useSidebarStore.getState().sessionsByProject
   fakeRef.current.emitSessionActivity(["session_1"])
-  expect(useAppStore.getState().sessionsByProject).toBe(before)
+  expect(useSidebarStore.getState().sessionsByProject).toBe(before)
   fakeRef.current.emitSessionActivity([])
-  const after = useAppStore.getState().sessionsByProject
+  const after = useSidebarStore.getState().sessionsByProject
   expect(after[""]?.sessions[0]?.active).toBe(false)
 })
 
@@ -6464,7 +6488,7 @@ it("loads a running sidebar session in the background and reuses it after detail
     id: "session_background",
     rolloutId: "rollout_background",
   }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: { "": { sessions: [sessionDetail, background] } },
   })
   await useAppStore.getState().boot()
@@ -6523,13 +6547,13 @@ it("loads a running sidebar session in the background and reuses it after detail
 it("keeps the sidebar order when an already listed search result is selected", async () => {
   const first = { ...sessionDetail, id: "session_first" }
   const second = { ...sessionDetail, id: "session_second" }
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: { "": { sessions: [first, second] } },
   })
   fakeRef.current.respond = () => notFound()
   await useAppStore.getState().selectSession(second.id, second)
   expect(
-    useAppStore.getState().sessionsByProject[""]?.sessions.map((s) => s.id),
+    useSidebarStore.getState().sessionsByProject[""]?.sessions.map((s) => s.id),
   ).toEqual(["session_first", "session_second"])
 })
 
@@ -6729,7 +6753,7 @@ it("keeps an unconfirmed delivery notice when older background requests fail", a
   const stream = fakeRef.current.streams.at(-1)
   emitSnapshot(stream)
   stream?.emitReady()
-  const loading = useAppStore.getState().loadSessions(undefined)
+  const loading = useSidebarStore.getState().loadSessions(undefined)
   useAppStore.getState().setPromptDraft(inputParts("Unconfirmed input"))
   const sending = useAppStore
     .getState()
@@ -6878,7 +6902,7 @@ describe("goal projections", () => {
       throw new Error(`Unexpected request: ${method}`)
     }
     await useAppStore.getState().boot()
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       selectedSession: { ...sessionDetail, goal },
       sessionsByProject: { "": { sessions: [{ ...sessionDetail, goal }] } },
@@ -6891,12 +6915,12 @@ describe("goal projections", () => {
     fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal: paused })
     expect(useAppStore.getState().selectedSession?.goal).toEqual(paused)
     expect(
-      useAppStore.getState().sessionsByProject[""]?.sessions[0]?.goal,
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0]?.goal,
     ).toEqual(paused)
     fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal: null })
     expect(useAppStore.getState().selectedSession).not.toHaveProperty("goal")
     expect(
-      useAppStore.getState().sessionsByProject[""]?.sessions[0],
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0],
     ).not.toHaveProperty("goal")
   })
 
@@ -6935,7 +6959,7 @@ describe("goal projections", () => {
     await Promise.resolve()
     expect(useAppStore.getState().selectedSession?.goal).toEqual(goal)
     expect(
-      useAppStore.getState().sessionsByProject[""]?.sessions[0]?.goal,
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0]?.goal,
     ).toEqual(goal)
   })
 
@@ -6967,14 +6991,16 @@ describe("goal projections", () => {
     await boot()
     const response = deferredResponse()
     fakeRef.current.respond = () => response.promise
-    const loading = useAppStore.getState().loadSessions(undefined)
+    const loading = useSidebarStore.getState().loadSessions(undefined)
     fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal: null })
     response.resolve({ sessions: [{ ...sessionDetail, goal }] })
     await loading
     expect(
-      useAppStore.getState().sessionsByProject[""]?.sessions[0],
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0],
     ).not.toHaveProperty("goal")
-    expect(useAppStore.getState().sessionsByProject[""]?.loading).not.toBe(true)
+    expect(useSidebarStore.getState().sessionsByProject[""]?.loading).not.toBe(
+      true,
+    )
   })
 
   it("refreshes the selected goal after reconnect", async () => {

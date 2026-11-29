@@ -25,6 +25,7 @@ import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import {
   selectCurrentThreadId,
   useAppStore,
+  useSidebarStore,
   useUiOverlayStore,
 } from "../store/app-store.ts"
 import { useEngineStore } from "../store/engine-store.ts"
@@ -102,17 +103,20 @@ export function WorkspaceFrame({
   const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
   )
-  const projectName = useAppStore((state) => {
-    const projectId =
-      external && externalSessionId !== undefined
-        ? externalProjectId
-        : state.selection.sessionId === undefined
-          ? state.currentProject
-          : state.selectedSession?.id === state.selection.sessionId
-            ? state.selectedSession.projectId
-            : undefined
-    return state.projects.find((project) => project.id === projectId)?.name
-  })
+  const selectedSession = useAppStore((state) => state.selectedSession)
+  const projects = useSidebarStore((state) => state.projects)
+  const currentProject = useSidebarStore((state) => state.currentProject)
+  const nativeProject =
+    nativeSessionId === undefined
+      ? currentProject
+      : selectedSession?.id === nativeSessionId
+        ? selectedSession.projectId
+        : undefined
+  const projectId =
+    external && externalSessionId !== undefined
+      ? externalProjectId
+      : nativeProject
+  const projectName = projects.find((project) => project.id === projectId)?.name
   const sessionId = external
     ? (externalSessionId ?? `engine-draft:${externalEngine}`)
     : nativeSessionId
@@ -184,14 +188,12 @@ export function WorkspaceFrame({
   const overviewTrigger = useRef<HTMLButtonElement>(null)
   const overview = useRef<HTMLElement>(null)
   const apiBase = useAppStore((state) => state.apiBase)
-  const nativeCwd = useAppStore((state) =>
-    state.selection.sessionId === undefined
-      ? state.projects.find((project) => project.id === state.currentProject)
-          ?.roots[0]
-      : state.selectedSession?.id === state.selection.sessionId
-        ? state.selectedSession.workingDirectory
-        : undefined,
-  )
+  const nativeCwd =
+    nativeSessionId === undefined
+      ? projects.find((project) => project.id === currentProject)?.roots[0]
+      : selectedSession?.id === nativeSessionId
+        ? selectedSession.workingDirectory
+        : undefined
   const cwd = external
     ? externalSessionId === undefined
       ? nativeCwd

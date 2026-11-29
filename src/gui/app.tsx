@@ -30,6 +30,7 @@ import {
   useAppStore,
   useExecutionView,
   useProvidersStore,
+  useSidebarStore,
   useUiOverlayStore,
 } from "./store/app-store.ts"
 import { useEngineStore } from "./store/engine-store.ts"
@@ -39,9 +40,9 @@ export function App() {
   useSessionRead()
   const externalSession = useEngineStore((state) => state.engineId)
   const externalSessionId = useEngineStore((state) => state.sessionId)
-  const taskMessage=useAppStore(state=>state.message)
-  const providersError=useProvidersStore(state=>state.providersError)
-  const message=taskMessage||providersError
+  const taskMessage = useAppStore((state) => state.message)
+  const providersError = useProvidersStore((state) => state.providersError)
+  const message = taskMessage || providersError
   const hydrating = useAppStore(
     (state) =>
       state.hydratingSessionId !== undefined &&
@@ -182,7 +183,7 @@ export function App() {
 function SessionComposer({ route }: Readonly<{ route: ComposerRoute }>) {
   const { t } = useTranslation()
   const session = useAppStore((state) => state.selectedSession)
-  const changeSidebar = useAppStore((state) => state.changeSidebar)
+  const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const cancelTurn = useAppStore((state) => state.cancelTurn)
   const inFlightActions = useAppStore((state) => state.inFlightActions)
   const activeTurnId = useExecutionView().activeTurnId
@@ -240,7 +241,7 @@ function SessionComposer({ route }: Readonly<{ route: ComposerRoute }>) {
 function SessionHeader() {
   const { t } = useTranslation()
   const session = useAppStore((state) => state.selectedSession)
-  const sessionsByProject = useAppStore((state) => state.sessionsByProject)
+  const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
   const selectSession = useAppStore((state) => state.selectSession)
   if (!session) return null
   const parent = Object.values(sessionsByProject)
@@ -277,7 +278,7 @@ function SessionRename() {
   const { t } = useTranslation()
   const session = useAppStore((state) => state.selectedSession)
   const revision = useUiOverlayStore((state) => state.renameDialogRevision)
-  const changeSidebar = useAppStore((state) => state.changeSidebar)
+  const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const [open, setOpen] = useState(false)
   const previousRevision = useRef(revision)
   useEffect(() => {

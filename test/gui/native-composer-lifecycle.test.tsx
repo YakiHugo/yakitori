@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
+import { useAppStore, useSidebarStore } from "../../src/gui/store/app-store.ts"
 import {
   createEventEnvelope,
   EventType,
@@ -252,7 +252,7 @@ it("keeps the welcome layout for a local draft until its first send creates the 
   }
   expectWelcomeLayout()
   act(() =>
-    useAppStore.setState({
+    useSidebarStore.setState({
       currentProject: "project_default",
       projects: [
         {

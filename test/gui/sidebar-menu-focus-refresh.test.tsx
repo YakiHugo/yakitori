@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SessionItems } from "../../src/gui/components/sidebar-sessions.tsx"
 import {
   createInitialAppState,
-  useAppStore,
+  useSidebarStore,
 } from "../../src/gui/store/app-store.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
@@ -64,7 +64,7 @@ it("preserves keyboard dismissal when a focused section disappears during refres
     sections: [{ id: "work", name: "Work" }],
     entries: {},
   }
-  await act(async () => useAppStore.getState().loadSidebar())
+  await act(async () => useSidebarStore.getState().loadSidebar())
   await user.keyboard("{Escape}")
   await waitFor(() =>
     expect(

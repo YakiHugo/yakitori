@@ -1,0 +1,1105 @@
+import { create } from "zustand"
+import type {
+  ApiProject,
+  ApiSessionDetail,
+  ApiSessionSummary,
+} from "../../protocol/application.ts"
+import type { ThreadGoal } from "../../protocol/goal.ts"
+import type { SessionSidebar, SidebarChange } from "../../protocol/sidebar.ts"
+import {
+  ApiRequestError,
+  type AppRpcClient,
+  getAppRpcClient,
+} from "../lib/rpc-client.ts"
+
+// The sidebar loads each expanded Project's sessions independently; the empty
+// key holds the All sessions view, including sessions without a live project.
+export const allSessionsListKey = ""
+
+export type SidebarListFilter = Readonly<{
+  sectionId?: string
+  archived?: boolean
+}>
+export function sessionListKey(
+  projectId: string | undefined,
+  filter: SidebarListFilter = {},
+): string {
+  return filter.archived
+    ? "sidebar:archived"
+    : filter.sectionId === undefined
+      ? (projectId ?? allSessionsListKey)
+      : `sidebar:section:${filter.sectionId}`
+}
+
+export type ProjectSessionList = Readonly<{
+  sessions: ApiSessionSummary[]
+  nextCursor?: string
+  loading?: boolean
+  error?: string
+}>
+
+type SidebarData = {
+  sidebar: SessionSidebar
+  collapsedSections: Record<string, boolean>
+  projects: ApiProject[]
+  // Last project-list load failure; the sidebar keeps the last good list and
+  // shows a retry note while this is set.
+  projectsError: string | undefined
+  sessionsByProject: Record<string, ProjectSessionList>
+  // The Project new sessions are created in (entity-based since the C8-D2
+  // cutover); follows the last clicked project or selected session.
+  currentProject: string | undefined
+  // Project ids the user collapsed in the sidebar; projects expand by
+  // default, so only collapsed ids are recorded (persisted locally).
+  collapsedProjects: Record<string, boolean>
+}
+export type SidebarStore = SidebarData & {
+  invalidateSessionListReads(): void
+  subscribeToNavigation(client: AppRpcClient): void
+
+  loadSessions(
+    projectId: string | undefined,
+    input?: Readonly<{ append?: boolean }> & SidebarListFilter,
+  ): Promise<boolean>
+  setSectionOpen(sectionId: string, open: boolean): void
+  loadSidebar(): Promise<void>
+  refreshSidebar(): Promise<void>
+  changeSidebar(change: SidebarChange): Promise<boolean>
+  moveSidebarSection(
+    sectionId: string,
+    direction: "up" | "down",
+  ): Promise<boolean>
+  loadProjects(): Promise<void>
+  toggleProject(projectId: string): Promise<void>
+  addProject(path: string, name?: string): Promise<boolean>
+  updateProject(
+    projectId: string,
+    input: { readonly name?: string; readonly roots?: readonly string[] },
+  ): Promise<boolean>
+  removeProject(projectId: string): Promise<boolean>
+  toggleProjectPinned(projectId: string): Promise<boolean>
+  moveProject(
+    projectId: string,
+    targetId: string,
+    after: boolean,
+  ): Promise<boolean>
+}
+export function createInitialSidebarState(): SidebarData {
+  return {
+    sidebar: { sections: [], entries: {} },
+    collapsedSections: initialCollapsedFlags("yakitori.collapsedSections"),
+    projects: [],
+    projectsError: undefined,
+    sessionsByProject: {},
+    currentProject: undefined,
+    collapsedProjects: initialCollapsedFlags("yakitori.collapsedProjects"),
+  }
+}
+type NavigationSnapshot = Pick<SidebarData, "sidebar" | "sessionsByProject"> & {
+  selectedSession: ApiSessionDetail | undefined
+}
+function replaceProject(
+  projects: readonly ApiProject[],
+  updated: ApiProject,
+): ApiProject[] {
+  return projects
+    .map((project) => (project.id === updated.id ? updated : project))
+    .sort(
+      (left, right) =>
+        Number(right.pinned) - Number(left.pinned) ||
+        left.position - right.position,
+    )
+}
+
+function optimisticPinnedSidebar(
+  state: NavigationSnapshot,
+  change: Readonly<{ sessionId: string; sectionId: string | null }>,
+): SessionSidebar | undefined {
+  const session = findCachedSession(state, change.sessionId)
+  if (session === undefined) return
+  const entry = { ...state.sidebar.entries[session.id] }
+  if (change.sectionId === null) {
+    delete entry.sectionId
+    delete entry.sectionPosition
+  } else if (entry.sectionId !== change.sectionId) {
+    entry.sectionId = change.sectionId
+    entry.sectionPosition =
+      Math.max(
+        0,
+        ...Object.values(state.sidebar.entries)
+          .filter((candidate) => candidate.sectionId === change.sectionId)
+          .map((candidate) => candidate.sectionPosition ?? 0),
+      ) + 1_000_000
+  }
+  return {
+    ...state.sidebar,
+    entries: {
+      ...state.sidebar.entries,
+      [session.id]: entry,
+    },
+  }
+}
+
+function restoreSidebarSection(
+  current: SessionSidebar,
+  previous: SessionSidebar,
+  sessionId: string,
+): SessionSidebar {
+  const entries = { ...current.entries }
+  const entry = { ...entries[sessionId] }
+  const previousEntry = previous.entries[sessionId]
+  if (previousEntry?.sectionId === undefined) delete entry.sectionId
+  else entry.sectionId = previousEntry.sectionId
+  if (previousEntry?.sectionPosition === undefined) delete entry.sectionPosition
+  else entry.sectionPosition = previousEntry.sectionPosition
+  if (Object.keys(entry).length === 0) delete entries[sessionId]
+  else entries[sessionId] = entry
+  return { ...current, entries }
+}
+
+function projectSidebarSession(
+  state: NavigationSnapshot,
+  sidebar: SessionSidebar,
+  sessionId: string,
+  cachedSession?: ApiSessionSummary,
+): Partial<NavigationSnapshot> {
+  const session = findCachedSession(state, sessionId) ?? cachedSession
+  if (session === undefined) return { sidebar }
+  const projected = withSidebarPresentation(session, sidebar)
+  const sessionsByProject = Object.fromEntries(
+    Object.entries(state.sessionsByProject).map(([key, list]) => {
+      const sessions = list.sessions
+        .filter((candidate) => candidate.id !== session.id)
+        .map((candidate) => withSidebarPresentation(candidate, sidebar))
+      // The opaque cursor describes the pre-mutation row, so keep that
+      // presentation as the page boundary instead of reprojecting it.
+      const anchor = list.sessions.at(-1)
+      if (
+        sessionMatchesList(projected, key) &&
+        (list.nextCursor === undefined ||
+          anchor === undefined ||
+          compareSidebarSessions(key, projected, anchor) <= 0)
+      ) {
+        sessions.push(projected)
+      }
+      sessions.sort((left, right) => compareSidebarSessions(key, left, right))
+      const { loading: _loading, ...settled } = list
+      return [key, { ...settled, sessions }]
+    }),
+  )
+  const selectedSession =
+    state.selectedSession !== undefined &&
+    state.selectedSession.id === session.id
+      ? withSidebarPresentation(state.selectedSession, sidebar)
+      : state.selectedSession
+  return { sidebar, sessionsByProject, selectedSession }
+}
+
+export function findCachedSession(
+  state: NavigationSnapshot,
+  sessionId: string,
+): ApiSessionSummary | undefined {
+  for (const list of Object.values(state.sessionsByProject)) {
+    const session = list.sessions.find(
+      (candidate) => candidate.id === sessionId,
+    )
+    if (session !== undefined) return session
+  }
+  return state.selectedSession?.id === sessionId
+    ? state.selectedSession
+    : undefined
+}
+
+function withSidebarPresentation<T extends ApiSessionSummary>(
+  session: T,
+  sidebar: SessionSidebar,
+): T {
+  const {
+    archived: _archived,
+    sectionId: _sectionId,
+    sectionPosition: _sectionPosition,
+    ...base
+  } = session
+  return {
+    ...base,
+    ...sidebar.entries[session.id],
+  } as T
+}
+
+export function projectGoal(
+  state: NavigationSnapshot,
+  sessionId: string,
+  goal: ThreadGoal | null,
+): Pick<NavigationSnapshot, "selectedSession" | "sessionsByProject"> {
+  const update = <T extends ApiSessionSummary>(session: T): T => {
+    if (session.id !== sessionId) return session
+    return withGoal(session, goal)
+  }
+  return {
+    selectedSession:
+      state.selectedSession === undefined
+        ? undefined
+        : update(state.selectedSession),
+    sessionsByProject: Object.fromEntries(
+      Object.entries(state.sessionsByProject).map(([key, list]) => [
+        key,
+        { ...list, sessions: list.sessions.map(update) },
+      ]),
+    ),
+  }
+}
+
+export function withGoal<T extends ApiSessionSummary>(
+  session: T,
+  goal: ThreadGoal | null,
+): T {
+  const { goal: _goal, ...base } = session
+  return { ...base, ...(goal === null ? {} : { goal }) } as T
+}
+
+function withSidebarStatus(
+  session: ApiSessionSummary,
+  status: ApiSessionSummary,
+): ApiSessionSummary {
+  if (session.rolloutId !== status.rolloutId) return status
+  const latestCompletionSeq = Math.max(
+    session.latestCompletionSeq ?? 0,
+    status.latestCompletionSeq ?? 0,
+  )
+  return {
+    ...session,
+    seq: Math.max(session.seq, status.seq),
+    active: status.active === true,
+    ...(status.status === undefined ? {} : { status: status.status }),
+    ...(latestCompletionSeq > 0 ? { latestCompletionSeq } : {}),
+  }
+}
+
+function projectSessionSummary(
+  list: ProjectSessionList,
+  key: string,
+  summary: ApiSessionSummary,
+): ProjectSessionList {
+  if (list.sessions.some((session) => session.id === summary.id))
+    return {
+      ...list,
+      sessions: list.sessions.map((session) =>
+        session.id === summary.id
+          ? withSidebarStatus(session, summary)
+          : session,
+      ),
+    }
+  const agent = summary.metadata?.agent
+  if (
+    typeof agent === "object" &&
+    agent !== null &&
+    !Array.isArray(agent) &&
+    "kind" in agent &&
+    agent.kind === "subagent"
+  )
+    return list
+  const sessions = [...list.sessions]
+  const anchor = list.sessions.at(-1)
+  if (
+    sessionMatchesList(summary, key) &&
+    (list.nextCursor === undefined ||
+      anchor === undefined ||
+      compareSidebarSessions(key, summary, anchor) <= 0)
+  ) {
+    sessions.push(summary)
+  }
+  if (sessions.length === list.sessions.length && !sessions.includes(summary))
+    return list
+  sessions.sort((left, right) => compareSidebarSessions(key, left, right))
+  return { ...list, sessions }
+}
+
+function sessionMatchesList(session: ApiSessionSummary, key: string): boolean {
+  if (key === "sidebar:archived") return session.archived === true
+  if (session.archived === true) return false
+  if (key.startsWith("sidebar:section:")) {
+    return session.sectionId === key.slice("sidebar:section:".length)
+  }
+  if (key === allSessionsListKey) return true
+  return session.projectId === key && session.sectionId === undefined
+}
+
+function compareSidebarSessions(
+  key: string,
+  left: Pick<ApiSessionSummary, "id" | "sectionPosition" | "updatedAt">,
+  right: Pick<ApiSessionSummary, "id" | "sectionPosition" | "updatedAt">,
+): number {
+  if (key.startsWith("sidebar:section:")) {
+    const position =
+      (left.sectionPosition ?? Number.MAX_SAFE_INTEGER) -
+      (right.sectionPosition ?? Number.MAX_SAFE_INTEGER)
+    if (position !== 0) return position
+    return (
+      right.updatedAt.localeCompare(left.updatedAt) ||
+      right.id.localeCompare(left.id)
+    )
+  }
+  return (
+    right.updatedAt.localeCompare(left.updatedAt) ||
+    right.id.localeCompare(left.id)
+  )
+}
+
+export function findSessionSummary(
+  state: Pick<SidebarData, "sessionsByProject">,
+  sessionId: string,
+): ApiSessionSummary | undefined {
+  for (const list of Object.values(state.sessionsByProject)) {
+    const found = list.sessions.find((session) => session.id === sessionId)
+    if (found !== undefined) return found
+  }
+  return undefined
+}
+
+function initialCollapsedFlags(storageKey: string): Record<string, boolean> {
+  const raw = globalThis.localStorage.getItem(storageKey)
+  if (raw === null) return {}
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return {}
+    }
+    return Object.fromEntries(
+      Object.entries(parsed).filter(([, value]) => value === true),
+    )
+  } catch {
+    return {}
+  }
+}
+
+export function persistCollapsedProjects(
+  collapsedProjects: Readonly<Record<string, boolean>>,
+): void {
+  globalThis.localStorage.setItem(
+    "yakitori.collapsedProjects",
+    JSON.stringify(collapsedProjects),
+  )
+}
+
+export function createSidebarRevisions() {
+  const sessionListRevisions: Record<string, number> = {}
+  // Snapshot identity distinguishes a later clear from an earlier null goal.
+  const goalSnapshots = new Map<string, Readonly<{ goal: ThreadGoal | null }>>()
+  const summarySnapshots = new Map<string, ApiSessionSummary>()
+  const summaryReadRevisions = new Map<string, number>()
+
+  const unpublishedSessionIds = new Set<string>()
+  return {
+    sessionListRevisions,
+    goalSnapshots,
+    summarySnapshots,
+    summaryReadRevisions,
+    unpublishedSessionIds,
+    sidebarReadRevision: 0,
+  }
+}
+type SidebarHost = {
+  read(): {
+    apiBase: string
+    selectedSession: ApiSessionDetail | undefined
+    selection: { sessionId?: string }
+    unsentSessionByProject: Readonly<Record<string, string>>
+    message: string | undefined
+    inFlightActions: ReadonlySet<string>
+  }
+  setSelected(session: ApiSessionDetail | undefined): void
+  setMessage(message: string | undefined): void
+  markAction(key: string, active: boolean): void
+  startNewSession(projectId: string): void
+  runTask(
+    task: () => Promise<void>,
+    isCurrent?: () => boolean,
+    clearMessage?: boolean,
+    tracksBusy?: boolean,
+    options?: { preserveInputRecoveryNotice?: boolean },
+  ): Promise<boolean>
+  preloadRunningSession(id: string): void
+  loadDraftSkills(projectId: string | undefined): void
+}
+export function createSidebarStore(
+  revisions: ReturnType<typeof createSidebarRevisions>,
+  host: SidebarHost,
+) {
+  const {
+    sessionListRevisions,
+    goalSnapshots,
+    unpublishedSessionIds,
+    summarySnapshots,
+    summaryReadRevisions,
+  } = revisions
+  const { runTask, preloadRunningSession, loadDraftSkills } = host
+  return create<SidebarStore>()((set, get) => {
+    const snapshot = () => ({
+      ...get(),
+      selectedSession: host.read().selectedSession,
+    })
+    function present(
+      state: SidebarData,
+      sidebar: SessionSidebar,
+      id: string,
+      cached?: ApiSessionSummary,
+    ) {
+      const result = projectSidebarSession(
+        { ...state, selectedSession: host.read().selectedSession },
+        sidebar,
+        id,
+        cached,
+      )
+      const { selectedSession, ...navigation } = result
+      if ("selectedSession" in result) host.setSelected(selectedSession)
+      return navigation
+    }
+    let projectReadRevision = 0
+    // Sidebar mutations are serialized through this chain so rapid pin/move
+    // clicks each reach the server in click order instead of being dropped
+    // while an earlier change is in flight. runTask never rejects, so a failed
+    // change cannot wedge the queue.
+    let sidebarQueue: Promise<boolean> = Promise.resolve(true)
+    let sidebarQueueDepth = 0
+    let sidebarQueueError: string | undefined
+    const pendingSidebarSessionIds = new Set<string>()
+    const pendingSidebarPins = new Map<
+      string,
+      { readonly sectionId: string | null }
+    >()
+    const confirmedSidebarPins = new Set<string>()
+    const supersededSidebarPins = new Set<string>()
+    const projectPinRevisions: Record<string, number> = {}
+    const confirmedProjectPins: Record<string, boolean> = {}
+    const pendingProjectPins: Record<string, number> = {}
+    const invalidateSessionListReads = (): void => {
+      for (const key of Object.keys(get().sessionsByProject)) {
+        sessionListRevisions[key] = (sessionListRevisions[key] ?? 0) + 1
+      }
+    }
+
+    const enqueueSidebarChange = (
+      resolveChange: () => SidebarChange | undefined,
+    ): Promise<boolean> => {
+      if (sidebarQueueDepth === 0) {
+        sidebarQueueError = undefined
+        host.setMessage(undefined)
+      }
+      sidebarQueueDepth += 1
+      host.markAction("sidebar-update", true)
+      const run = sidebarQueue.then(async () => {
+        const change = resolveChange()
+        if (change === undefined) return false
+        const sessionChange =
+          change.type === "session" || change.type === "move-session"
+            ? change
+            : undefined
+        const pinChange =
+          (change.type === "session" ||
+            (change.type === "move-session" &&
+              change.beforeSessionId === undefined)) &&
+          (change.sectionId === "pinned" || change.sectionId === null)
+            ? change
+            : undefined
+        const changedSession =
+          sessionChange === undefined
+            ? undefined
+            : findCachedSession(snapshot(), sessionChange.sessionId)
+        if (sessionChange !== undefined)
+          pendingSidebarSessionIds.add(sessionChange.sessionId)
+        if (pinChange !== undefined && changedSession !== undefined) {
+          confirmedSidebarPins.delete(pinChange.sessionId)
+          supersededSidebarPins.delete(pinChange.sessionId)
+          pendingSidebarPins.set(pinChange.sessionId, {
+            sectionId: pinChange.sectionId ?? null,
+          })
+        }
+        const previousSidebar =
+          pinChange === undefined ? undefined : get().sidebar
+        if (previousSidebar !== undefined && pinChange !== undefined) {
+          const sidebar = optimisticPinnedSidebar(snapshot(), {
+            sessionId: pinChange.sessionId,
+            sectionId: pinChange.sectionId ?? null,
+          })
+          if (sidebar !== undefined) {
+            revisions.sidebarReadRevision += 1
+            invalidateSessionListReads()
+            set((state) =>
+              present(state, sidebar, pinChange.sessionId, changedSession),
+            )
+          }
+        }
+        let completed = await runTask(
+          async () => {
+            const sidebar = await getAppRpcClient(host.read().apiBase).request(
+              "sidebar/update",
+              change,
+            )
+            revisions.sidebarReadRevision += 1
+            invalidateSessionListReads()
+            set((state) =>
+              sessionChange !== undefined
+                ? present(
+                    state,
+                    sidebar,
+                    sessionChange.sessionId,
+                    changedSession,
+                  )
+                : { sidebar },
+            )
+            if (sessionChange?.sectionId)
+              get().setSectionOpen(sessionChange.sectionId, true)
+          },
+          () => true,
+          false,
+        )
+        if (
+          !completed &&
+          pinChange !== undefined &&
+          confirmedSidebarPins.has(pinChange.sessionId)
+        ) {
+          completed = true
+          host.setMessage(undefined)
+        }
+        if (!completed) {
+          sidebarQueueError = host.read().message
+          if (
+            previousSidebar !== undefined &&
+            pinChange !== undefined &&
+            !supersededSidebarPins.has(pinChange.sessionId)
+          ) {
+            revisions.sidebarReadRevision += 1
+            invalidateSessionListReads()
+            set((state) => {
+              const sidebar =
+                changedSession === undefined
+                  ? previousSidebar
+                  : restoreSidebarSection(
+                      state.sidebar,
+                      previousSidebar,
+                      changedSession.id,
+                    )
+              return present(
+                state,
+                sidebar,
+                pinChange.sessionId,
+                changedSession,
+              )
+            })
+          }
+        } else if (sidebarQueueError !== undefined) {
+          host.setMessage(sidebarQueueError)
+        }
+        if (sessionChange !== undefined)
+          pendingSidebarSessionIds.delete(sessionChange.sessionId)
+        if (pinChange !== undefined) {
+          pendingSidebarPins.delete(pinChange.sessionId)
+          confirmedSidebarPins.delete(pinChange.sessionId)
+          supersededSidebarPins.delete(pinChange.sessionId)
+        }
+        return completed
+      })
+      sidebarQueue = run
+      void run.then(() => {
+        sidebarQueueDepth -= 1
+        if (sidebarQueueDepth !== 0) return
+        host.markAction("sidebar-update", false)
+      })
+      return run
+    }
+
+    return {
+      ...createInitialSidebarState(),
+      invalidateSessionListReads,
+      subscribeToNavigation(client) {
+        client.subscribeToSidebarChanges((notification) => {
+          if (getAppRpcClient(host.read().apiBase) !== client) return
+          const sidebar = notification.sidebar
+          const sessionId = notification.sessionId
+          if (sidebar === undefined && sessionId !== undefined) {
+            const revision = (summaryReadRevisions.get(sessionId) ?? 0) + 1
+            summaryReadRevisions.set(sessionId, revision)
+            // Discovery must not restore membership captured before a sidebar
+            // change or while its optimistic presentation is still pending.
+            const presentationRevision = revisions.sidebarReadRevision
+            const startedDuringMutation =
+              pendingSidebarSessionIds.has(sessionId)
+            const isCurrent = () =>
+              getAppRpcClient(host.read().apiBase) === client &&
+              summaryReadRevisions.get(sessionId) === revision &&
+              revisions.sidebarReadRevision === presentationRevision &&
+              !startedDuringMutation &&
+              !pendingSidebarSessionIds.has(sessionId)
+            // Runtime status notifications must not reload the first page of
+            // every list: those lists may already contain paginated rows.
+            void runTask(
+              async () => {
+                const response = await client.request("session/summary", {
+                  sessionId,
+                })
+                if (!isCurrent()) return
+                const goal = goalSnapshots.get(sessionId)
+                const summary =
+                  goal === undefined ? response : withGoal(response, goal.goal)
+                summarySnapshots.set(sessionId, summary)
+                set((state) => ({
+                  sessionsByProject: Object.fromEntries(
+                    Object.entries(state.sessionsByProject).map(
+                      ([key, list]) => [
+                        key,
+                        projectSessionSummary(list, key, summary),
+                      ],
+                    ),
+                  ),
+                }))
+                if (summary.active) preloadRunningSession(sessionId)
+              },
+              isCurrent,
+              false,
+              false,
+              { preserveInputRecoveryNotice: true },
+            )
+            return
+          }
+          if (sidebar !== undefined && sessionId !== undefined) {
+            const pendingPin = pendingSidebarPins.get(sessionId)
+            if (
+              pendingPin !== undefined &&
+              (sidebar.entries[sessionId]?.sectionId ?? null) ===
+                pendingPin.sectionId
+            ) {
+              confirmedSidebarPins.add(sessionId)
+            } else if (pendingPin !== undefined) {
+              supersededSidebarPins.add(sessionId)
+            }
+            const session = findCachedSession(snapshot(), sessionId)
+            if (
+              session !== undefined ||
+              pendingSidebarSessionIds.has(sessionId)
+            ) {
+              revisions.sidebarReadRevision += 1
+              invalidateSessionListReads()
+              set((state) => present(state, sidebar, sessionId, session))
+              return
+            }
+          }
+          void get().refreshSidebar()
+        })
+        client.subscribeToProjectChanges(() => {
+          void get().loadProjects()
+        })
+      },
+
+      loadSessions: async (projectId, input = {}) => {
+        const goalsAtRequest = new Map(goalSnapshots)
+        const summariesAtRequest = new Map(summarySnapshots)
+        const key = sessionListKey(projectId, input)
+        const requestRevision = (sessionListRevisions[key] ?? 0) + 1
+        sessionListRevisions[key] = requestRevision
+        const cursor = input.append
+          ? get().sessionsByProject[key]?.nextCursor
+          : undefined
+        set((state) => ({
+          sessionsByProject: {
+            ...state.sessionsByProject,
+            [key]: {
+              ...state.sessionsByProject[key],
+              sessions: state.sessionsByProject[key]?.sessions ?? [],
+              loading: true,
+            },
+          },
+        }))
+        let applied = false
+        const completed = await runTask(
+          async () => {
+            const response = await getAppRpcClient(host.read().apiBase).request(
+              "session/list",
+              {
+                limit: 30,
+                ...(input.archived ? { archived: true } : {}),
+                ...(input.sectionId === undefined
+                  ? projectId === undefined
+                    ? {}
+                    : { sectionId: null }
+                  : { sectionId: input.sectionId }),
+                ...(cursor === undefined ? {} : { cursor }),
+                ...(projectId === undefined ? {} : { projectId }),
+              },
+            )
+            if (sessionListRevisions[key] !== requestRevision) return
+            const sessions = response.sessions.map((session) => {
+              const latestGoal = goalSnapshots.get(session.id)
+              return latestGoal !== undefined &&
+                latestGoal !== goalsAtRequest.get(session.id)
+                ? withGoal(session, latestGoal.goal)
+                : session
+            })
+            for (const session of sessions)
+              unpublishedSessionIds.delete(session.id)
+            set((state) => {
+              const current = state.sessionsByProject[key]
+              const unsentIds = new Set(
+                Object.values(host.read().unsentSessionByProject),
+              )
+              const preserved = (current?.sessions ?? []).filter(
+                (session) =>
+                  (unsentIds.has(session.id) ||
+                    unpublishedSessionIds.has(session.id)) &&
+                  !sessions.some((entry) => entry.id === session.id),
+              )
+              let list: ProjectSessionList = {
+                sessions: input.append
+                  ? [
+                      ...new Map(
+                        [...(current?.sessions ?? []), ...sessions].map(
+                          (session) => [session.id, session],
+                        ),
+                      ).values(),
+                    ]
+                  : [...preserved, ...sessions],
+                ...(response.nextCursor === undefined
+                  ? {}
+                  : { nextCursor: response.nextCursor }),
+              }
+              for (const [sessionId, summary] of summarySnapshots) {
+                if (summary !== summariesAtRequest.get(sessionId))
+                  list = projectSessionSummary(list, key, summary)
+              }
+              return {
+                sessionsByProject: {
+                  ...state.sessionsByProject,
+                  [key]: list,
+                },
+              }
+            })
+            const selectedId = host.read().selection.sessionId
+            const loaded = get().sessionsByProject[key]?.sessions ?? []
+            for (const session of loaded) {
+              if (
+                session.active &&
+                (selectedId !== undefined || session !== loaded[0])
+              )
+                preloadRunningSession(session.id)
+            }
+            applied = true
+          },
+          () => sessionListRevisions[key] === requestRevision,
+          true,
+          true,
+          { preserveInputRecoveryNotice: true },
+        )
+        if (!completed && sessionListRevisions[key] === requestRevision) {
+          set((state) => ({
+            sessionsByProject: {
+              ...state.sessionsByProject,
+              [key]: {
+                ...state.sessionsByProject[key],
+                sessions: state.sessionsByProject[key]?.sessions ?? [],
+                loading: false,
+                error: "Could not load sessions.",
+              },
+            },
+          }))
+        }
+        return completed && applied
+      },
+
+      setSectionOpen: (sectionId, open) => {
+        const collapsedSections = { ...get().collapsedSections }
+        if (open) delete collapsedSections[sectionId]
+        else collapsedSections[sectionId] = true
+        set({ collapsedSections })
+        globalThis.localStorage.setItem(
+          "yakitori.collapsedSections",
+          JSON.stringify(collapsedSections),
+        )
+      },
+      loadSidebar: async () => {
+        const revision = ++revisions.sidebarReadRevision
+        await runTask(
+          async () => {
+            const sidebar = await getAppRpcClient(host.read().apiBase).request(
+              "sidebar/read",
+              {},
+            )
+            if (revision !== revisions.sidebarReadRevision) return
+            set((state) => {
+              const selectedSession = host.read().selectedSession
+              if (!selectedSession) return { sidebar }
+              const {
+                archived: _,
+                sectionId: __,
+                sectionPosition: ___,
+                ...session
+              } = selectedSession
+              host.setSelected({ ...session, ...sidebar.entries[session.id] })
+              return { sidebar }
+            })
+          },
+          () => revision === revisions.sidebarReadRevision,
+          true,
+          true,
+          {
+            preserveInputRecoveryNotice: true,
+          },
+        )
+      },
+      refreshSidebar: async () => {
+        await get().loadSidebar()
+        await Promise.all(
+          [
+            ...new Set([
+              sessionListKey(get().currentProject),
+              ...Object.keys(get().sessionsByProject),
+            ]),
+          ].map((key) =>
+            key === "sidebar:archived"
+              ? get().loadSessions(undefined, { archived: true })
+              : key.startsWith("sidebar:section:")
+                ? get().loadSessions(undefined, {
+                    sectionId: key.slice("sidebar:section:".length),
+                  })
+                : get().loadSessions(
+                    key === allSessionsListKey ? undefined : key,
+                  ),
+          ),
+        )
+      },
+      changeSidebar: (change) => enqueueSidebarChange(() => change),
+
+      moveSidebarSection: (sectionId, direction) =>
+        enqueueSidebarChange(() => {
+          const sectionIds = get().sidebar.sections.map((section) => section.id)
+          const index = sectionIds.indexOf(sectionId)
+          const target = index + (direction === "up" ? -1 : 1)
+          if (index < 0 || target < 0 || target >= sectionIds.length) return
+          const [removed] = sectionIds.splice(index, 1)
+          if (removed === undefined) return
+          sectionIds.splice(target, 0, removed)
+          return { type: "reorder-sections", sectionIds }
+        }),
+
+      loadProjects: async () => {
+        const revision = ++projectReadRevision
+        try {
+          const response = await getAppRpcClient(host.read().apiBase).request(
+            "project/list",
+            {},
+          )
+          if (revision !== projectReadRevision) return
+          const projects = [...response.projects]
+          for (const project of projects) {
+            if ((pendingProjectPins[project.id] ?? 0) > 0) {
+              confirmedProjectPins[project.id] = project.pinned
+            }
+          }
+          set((state) => {
+            const liveIds = new Set(projects.map((project) => project.id))
+            const sessionsByProject = Object.fromEntries(
+              Object.entries(state.sessionsByProject).filter(
+                ([key]) =>
+                  key === allSessionsListKey ||
+                  key.startsWith("sidebar:") ||
+                  liveIds.has(key),
+              ),
+            )
+            const collapsedProjects = Object.fromEntries(
+              Object.entries(state.collapsedProjects).filter(([id]) =>
+                liveIds.has(id),
+              ),
+            )
+            persistCollapsedProjects(collapsedProjects)
+            const remembered =
+              globalThis.localStorage.getItem("yakitori.project")
+            // An empty remembered value is an explicit "No project" choice
+            // (written by setNewSessionProject/selectSession); only a missing
+            // key falls back to the first project.
+            const currentProject =
+              state.currentProject !== undefined &&
+              liveIds.has(state.currentProject)
+                ? state.currentProject
+                : remembered === ""
+                  ? undefined
+                  : remembered !== null && liveIds.has(remembered)
+                    ? remembered
+                    : projects[0]?.id
+            return {
+              projects,
+              projectsError: undefined,
+              currentProject,
+              sessionsByProject,
+              collapsedProjects,
+            }
+          })
+          if (host.read().selection.sessionId === undefined)
+            loadDraftSkills(get().currentProject)
+        } catch (error) {
+          if (revision !== projectReadRevision) return
+          // Servers without a project store answer not_found; the switcher
+          // stays hidden there. Other failures keep the last good list and
+          // surface a retry note instead of silently showing an empty sidebar.
+          if (error instanceof ApiRequestError && error.code === "not_found") {
+            set({ projectsError: undefined })
+            return
+          }
+          set({ projectsError: "Could not load projects." })
+        }
+      },
+
+      toggleProject: async (projectId) => {
+        const collapsedProjects = { ...get().collapsedProjects }
+        const expanding = collapsedProjects[projectId] === true
+        if (expanding) delete collapsedProjects[projectId]
+        else collapsedProjects[projectId] = true
+        set({ collapsedProjects })
+        persistCollapsedProjects(collapsedProjects)
+        if (
+          expanding &&
+          get().sessionsByProject[sessionListKey(projectId)] === undefined
+        ) {
+          await get().loadSessions(projectId)
+        }
+      },
+
+      addProject: async (path, name) => {
+        const trimmed = path.trim()
+        if (trimmed === "" || host.read().inFlightActions.has("project-open"))
+          return false
+        host.markAction("project-open", true)
+        const completed = await runTask(async () => {
+          const { project } = await getAppRpcClient(
+            host.read().apiBase,
+          ).request("project/open", {
+            path: trimmed,
+            ...(name === undefined ? {} : { name: name.trim() }),
+          })
+          set((state) => ({
+            projects: [
+              ...state.projects.filter((entry) => entry.id !== project.id),
+              project,
+            ].sort(
+              (a, b) =>
+                Number(b.pinned) - Number(a.pinned) || a.position - b.position,
+            ),
+            collapsedProjects: Object.fromEntries(
+              Object.entries(state.collapsedProjects).filter(
+                ([id]) => id !== project.id,
+              ),
+            ),
+          }))
+          persistCollapsedProjects(get().collapsedProjects)
+          globalThis.localStorage.setItem("yakitori.project", project.id)
+          host.startNewSession(project.id)
+        })
+        host.markAction("project-open", false)
+        return completed
+      },
+
+      updateProject: async (projectId, input) => {
+        const completed = await runTask(async () => {
+          await getAppRpcClient(host.read().apiBase).request("project/update", {
+            projectId,
+            ...(input.name === undefined ? {} : { name: input.name }),
+            ...(input.roots === undefined ? {} : { roots: [...input.roots] }),
+          })
+        })
+        if (completed) await get().loadProjects()
+        return completed
+      },
+
+      removeProject: async (projectId) => {
+        const completed = await runTask(async () => {
+          await getAppRpcClient(host.read().apiBase).request("project/delete", {
+            projectId,
+          })
+        })
+        if (completed) await get().loadProjects()
+        return completed
+      },
+
+      moveProject: async (projectId, targetId, after) => {
+        if (host.read().inFlightActions.has("project-order")) return false
+        const source = get().projects.find(
+          (project) => project.id === projectId,
+        )
+        const target = get().projects.find((project) => project.id === targetId)
+        if (
+          !source ||
+          !target ||
+          source.id === target.id ||
+          source.pinned !== target.pinned
+        )
+          return false
+        const ordered = [...get().projects]
+          .sort((a, b) => a.position - b.position)
+          .filter((project) => project.id !== projectId)
+        const position =
+          ordered.findIndex((project) => project.id === targetId) +
+          (after ? 1 : 0)
+        host.markAction("project-order", true)
+        const done = await runTask(async () => {
+          await getAppRpcClient(host.read().apiBase).request("project/move", {
+            projectId,
+            toPosition: position,
+          })
+          await get().loadProjects()
+        })
+        host.markAction("project-order", false)
+        return done
+      },
+
+      toggleProjectPinned: async (projectId) => {
+        const project = get().projects.find(
+          (candidate) => candidate.id === projectId,
+        )
+        if (project === undefined) return false
+        const revision = (projectPinRevisions[projectId] ?? 0) + 1
+        projectPinRevisions[projectId] = revision
+        if ((pendingProjectPins[projectId] ?? 0) === 0)
+          confirmedProjectPins[projectId] = project.pinned
+        pendingProjectPins[projectId] = (pendingProjectPins[projectId] ?? 0) + 1
+        const optimistic = { ...project, pinned: !project.pinned }
+        set((state) => ({
+          projects: replaceProject(state.projects, optimistic),
+        }))
+        const completed = await runTask(async () => {
+          const { project: updated } = await getAppRpcClient(
+            host.read().apiBase,
+          ).request("project/update", {
+            projectId,
+            pinned: optimistic.pinned,
+          })
+          confirmedProjectPins[projectId] = updated.pinned
+          if (projectPinRevisions[projectId] !== revision) return
+          set((state) => ({
+            projects: replaceProject(state.projects, updated),
+          }))
+        })
+        if (!completed && projectPinRevisions[projectId] === revision) {
+          set((state) => {
+            const current = state.projects.find(
+              (candidate) => candidate.id === projectId,
+            )
+            if (current === undefined) return {}
+            return {
+              projects: replaceProject(state.projects, {
+                ...current,
+                pinned: confirmedProjectPins[projectId] ?? project.pinned,
+              }),
+            }
+          })
+        }
+        pendingProjectPins[projectId] -= 1
+        if (pendingProjectPins[projectId] === 0) {
+          delete pendingProjectPins[projectId]
+          delete confirmedProjectPins[projectId]
+        }
+        return completed
+      },
+    }
+  })
+}

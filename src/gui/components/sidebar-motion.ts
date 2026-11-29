@@ -1,14 +1,14 @@
 import { useLayoutEffect, useRef } from "react"
-import { useAppStore } from "../store/app-store.ts"
+import { useSidebarStore } from "../store/app-store.ts"
 
 // FLIP only committed list changes. Pointer feedback lives in the drag surface;
 // expanding a group keeps Radix's continuous height animation.
 export function useSidebarMotion() {
   const ref = useRef<HTMLElement>(null)
   const previous = useRef(new Map<string, number>())
-  const sidebar = useAppStore((state) => state.sidebar)
-  const projects = useAppStore((state) => state.projects)
-  const lists = useAppStore((state) => state.sessionsByProject)
+  const sidebar = useSidebarStore((state) => state.sidebar)
+  const projects = useSidebarStore((state) => state.projects)
+  const lists = useSidebarStore((state) => state.sessionsByProject)
   // biome-ignore lint/correctness/useExhaustiveDependencies: These committed snapshots trigger DOM measurements; pointer and disclosure updates must not restart layout motion.
   useLayoutEffect(() => {
     const nav = ref.current

@@ -1,18 +1,17 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { Check, ChevronDown, Folder, Plus, Search, X } from "lucide-react"
 import { useId, useLayoutEffect, useRef, useState } from "react"
-import { useAppStore } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useAppStore, useSidebarStore } from "../store/app-store.ts"
 import { CreateProjectDialog } from "./sidebar-add-project.tsx"
 import "./new-session-welcome.css"
 
 export function NewSessionWelcome() {
   const { t } = useTranslation()
-  const projects = useAppStore((state) => state.projects)
-  const projectId = useAppStore((state) =>
-    state.selectedSession === undefined
-      ? state.currentProject
-      : state.selectedSession.projectId,
-  )
+  const projects = useSidebarStore((state) => state.projects)
+  const selectedSession = useAppStore((state) => state.selectedSession)
+  const currentProject = useSidebarStore((state) => state.currentProject)
+  const projectId =
+    selectedSession === undefined ? currentProject : selectedSession.projectId
   const hasSession = useAppStore(
     (state) => state.selection.sessionId !== undefined,
   )

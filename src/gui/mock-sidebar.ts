@@ -1,6 +1,6 @@
 import type { ApiSessionSummary } from "../protocol/application.ts"
 import { createExecutionViewState } from "./execution-view.ts"
-import { useAppStore } from "./store/app-store.ts"
+import { useAppStore, useSidebarStore } from "./store/app-store.ts"
 import {
   sessionReadKey,
   useSessionReadStore,
@@ -57,7 +57,7 @@ export function seedMockSidebar(): void {
       )
     ]
   useSessionReadStore.setState({ readSeqs })
-  useAppStore.setState({
+  useSidebarStore.setState({
     projects: [
       {
         id: projectId,
@@ -77,6 +77,8 @@ export function seedMockSidebar(): void {
       [projectId]: { sessions },
     },
     loadSessions: async () => true,
+  })
+  useAppStore.setState({
     selectSession: async (sessionId, supplied) => {
       if (supplied === undefined) return
       useAppStore.setState({

@@ -2,12 +2,14 @@ import {
   type AppStore,
   useAppStore,
   useProvidersStore,
+  useSidebarStore,
   useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import type { ProvidersStore } from "../../src/gui/store/providers-store.ts"
+import type { SidebarStore } from "../../src/gui/store/sidebar-store.ts"
 import type { UiOverlayStore } from "../../src/gui/store/ui-overlay-store.ts"
 
-type RendererState = AppStore & UiOverlayStore & ProvidersStore
+type RendererState = AppStore & UiOverlayStore & ProvidersStore & SidebarStore
 
 // Integration fixtures can seed multiple independent renderer stores together.
 export function setTestRendererState(
@@ -22,6 +24,7 @@ export function setTestRendererState(
           ...useAppStore.getState(),
           ...useUiOverlayStore.getState(),
           ...useProvidersStore.getState(),
+          ...useSidebarStore.getState(),
         })
       : patch
   const apply = <T extends object>(store: {
@@ -36,6 +39,7 @@ export function setTestRendererState(
       store.setState({ ...(replace && initial), ...values })
   }
   apply(useProvidersStore)
+  apply(useSidebarStore)
   apply(useAppStore)
   apply(useUiOverlayStore)
 }

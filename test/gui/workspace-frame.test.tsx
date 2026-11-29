@@ -24,6 +24,7 @@ import {
 import {
   createInitialAppState,
   useAppStore,
+  useSidebarStore,
 } from "../../src/gui/store/app-store.ts"
 import {
   selectWorkspacePresentation,
@@ -203,7 +204,7 @@ async function addView(user: ReturnType<typeof userEvent.setup>, name: string) {
 
 it("opens project actions in a dismissible overview instead of a persistent card", async () => {
   const user = userEvent.setup()
-  useAppStore.setState({
+  setTestRendererState({
     selection: { sessionId: "session-two" },
     selectedSession: {
       ...session("session-two", "/project/two"),
@@ -417,7 +418,7 @@ it("moves tab selection and focus with arrow, Home, and End keys", async () => {
 })
 
 it("restores each session's workspace tabs and roots across selection changes", async () => {
-  useAppStore.setState({
+  setTestRendererState({
     projects: [
       project("project-one", "/project/one"),
       project("project-two", "/project/two"),
@@ -433,7 +434,7 @@ it("restores each session's workspace tabs and roots across selection changes", 
   )
   expect(screen.getByText("Changes at /session/one")).toBeDefined()
 
-  act(() => useAppStore.setState({ currentProject: "project-two" }))
+  act(() => useSidebarStore.setState({ currentProject: "project-two" }))
   expect(screen.getByText("Changes at /session/one")).toBeDefined()
   expect(screen.queryByText("Changes at /project/two")).toBeNull()
   await addView(user, "Files")

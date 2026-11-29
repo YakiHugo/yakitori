@@ -7,12 +7,14 @@ import {
   createInitialAppState,
   useAppStore,
   useProvidersStore,
+  useSidebarStore,
 } from "../../src/gui/store/app-store.ts"
 import type {
   ApiProject,
   ApiSessionSummary,
   ApiSubscriptionSummary,
 } from "../../src/server/protocol.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
 
 function project(
@@ -55,7 +57,7 @@ afterEach(() => {
 
 describe("sidebar", () => {
   it("shows sessions under expanded projects and hides collapsed ones", () => {
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [project("project_1", "yakitori"), project("project_2", "bbq")],
       currentProject: "project_1",
       collapsedProjects: { project_2: true },
@@ -74,7 +76,7 @@ describe("sidebar", () => {
 
   it("surfaces a project-list load failure with a retry action", async () => {
     const loadProjects = vi.fn(async () => {})
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [project("project_1", "yakitori")],
       projectsError: "Could not load projects.",
       loadProjects,
@@ -91,7 +93,7 @@ describe("sidebar", () => {
 
   it("toggles a project from its row", async () => {
     const toggleProject = vi.fn()
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [project("project_1", "yakitori"), project("project_2", "bbq")],
       currentProject: "project_1",
       toggleProject,
@@ -273,7 +275,7 @@ describe("sidebar", () => {
 
   it("confirms before deleting a session", async () => {
     const deleteSession = vi.fn().mockResolvedValue(undefined)
-    useAppStore.setState({
+    setTestRendererState({
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
       sessionsByProject: {
@@ -298,7 +300,7 @@ describe("sidebar", () => {
 
   it("offers Show more only when the project session list has another page", async () => {
     const loadSessions = vi.fn()
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
       sessionsByProject: {
@@ -312,7 +314,7 @@ describe("sidebar", () => {
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull()
 
     act(() => {
-      useAppStore.setState({
+      useSidebarStore.setState({
         sessionsByProject: {
           project_1: {
             sessions: [session("session_1", "fix the thing")],
@@ -329,7 +331,7 @@ describe("sidebar", () => {
   it("selecting a conversation selects it in the store", async () => {
     const summary = session("session_1", "fix the thing")
     const selectSession = vi.fn()
-    useAppStore.setState({
+    setTestRendererState({
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
       sessionsByProject: { project_1: { sessions: [summary] } },
@@ -349,14 +351,14 @@ describe("sidebar", () => {
     // mocked actions across resets, so restore the real toggle behavior here.
     const toggleProject = vi.fn(async (projectId: string) => {
       const collapsedProjects = {
-        ...useAppStore.getState().collapsedProjects,
+        ...useSidebarStore.getState().collapsedProjects,
       }
       if (collapsedProjects[projectId] === true)
         delete collapsedProjects[projectId]
       else collapsedProjects[projectId] = true
-      useAppStore.setState({ collapsedProjects })
+      useSidebarStore.setState({ collapsedProjects })
     })
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
       collapsedProjects: { project_1: true },
@@ -374,7 +376,7 @@ describe("sidebar", () => {
 
     loadSessions.mockClear()
     act(() => {
-      useAppStore.setState({
+      useSidebarStore.setState({
         sessionsByProject: {
           project_1: { sessions: [session("session_1", "fix the thing")] },
           "sidebar:section:pinned": { sessions: [] },
@@ -389,7 +391,7 @@ describe("sidebar", () => {
 
   it("archives a conversation from its row menu", async () => {
     const changeSidebar = vi.fn().mockResolvedValue(true)
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
       sessionsByProject: {
@@ -416,7 +418,7 @@ describe("sidebar", () => {
 
   it("pins a project from its row menu", async () => {
     const toggleProjectPinned = vi.fn()
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
       toggleProjectPinned,
@@ -434,7 +436,7 @@ describe("sidebar", () => {
 
   it("saves a renamed project from the edit dialog", async () => {
     const updateProject = vi.fn().mockResolvedValue(true)
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
       updateProject,
@@ -459,7 +461,7 @@ describe("sidebar", () => {
 
   it("saves edited source folders from the edit dialog", async () => {
     const updateProject = vi.fn().mockResolvedValue(true)
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [
         project("project_1", "yakitori", {
           roots: ["/workspaces/yakitori", "/workspaces/extra"],
@@ -489,7 +491,7 @@ describe("sidebar", () => {
 
   it("removes a project after confirmation", async () => {
     const removeProject = vi.fn().mockResolvedValue(true)
-    useAppStore.setState({
+    useSidebarStore.setState({
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
       removeProject,
@@ -511,7 +513,7 @@ describe("sidebar", () => {
 
 it("reveals older project conversations without refetching already loaded rows", async () => {
   const loadSessions = vi.fn()
-  useAppStore.setState({
+  useSidebarStore.setState({
     projects: [project("project_1", "yakitori")],
     currentProject: "project_1",
     sessionsByProject: {
@@ -535,7 +537,7 @@ it("reveals older project conversations without refetching already loaded rows",
 
 it("moves a conversation through a keyboard-accessible section submenu", async () => {
   const changeSidebar = vi.fn().mockResolvedValue(true)
-  useAppStore.setState({
+  useSidebarStore.setState({
     projects: [project("project_1", "yakitori")],
     currentProject: "project_1",
     sidebar: { sections: [{ id: "section_work", name: "Work" }], entries: {} },
@@ -574,7 +576,7 @@ it("keeps the folder path visible when adding a project fails and allows retry",
     useAppStore.setState({ message: "This folder does not exist." })
     return false
   })
-  useAppStore.setState({ addProject })
+  useSidebarStore.setState({ addProject })
   const user = userEvent.setup()
   render(<App />)
   await user.click(screen.getByRole("button", { name: "Add project" }))
@@ -609,7 +611,7 @@ it("cancelling the native folder picker leaves the current conversation untouche
     configurable: true,
     value: { pickProjectFolder },
   })
-  useAppStore.setState({
+  setTestRendererState({
     addProject,
     selection: { sessionId: "session_current" },
     promptDraft: inputParts("keep my draft"),
@@ -646,7 +648,7 @@ it("selecting a source folder waits for explicit creation and preserves the chos
     configurable: true,
     value: { pickProjectFolder },
   })
-  useAppStore.setState({ addProject })
+  useSidebarStore.setState({ addProject })
   try {
     const user = userEvent.setup()
     render(<App />)

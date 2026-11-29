@@ -1,26 +1,27 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import {
   Archive,
+  ChevronDown,
   ChevronRight,
   ChevronUp,
-  ChevronDown,
   FolderPlus,
   Pencil,
   Trash2,
 } from "lucide-react"
-import { useEffect, useState, type ReactNode } from "react"
-import { sessionListKey, useAppStore } from "../store/app-store.ts"
-import { SidebarDialog, SidebarMenu } from "./sidebar-surfaces.tsx"
+import { type ReactNode, useEffect, useState } from "react"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useAppStore, useSidebarStore } from "../store/app-store.ts"
+import { sessionListKey } from "../store/sidebar-store.ts"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
 import { SessionItems } from "./sidebar-sessions.tsx"
-import { Collapsible, CollapsibleContent } from "./ui/collapsible.tsx"
+import { SidebarDialog, SidebarMenu } from "./sidebar-surfaces.tsx"
 import { Button } from "./ui/button.tsx"
+import { Collapsible, CollapsibleContent } from "./ui/collapsible.tsx"
 
 export function SidebarGroups({
   pinnedProjects,
 }: Readonly<{ pinnedProjects: readonly ReactNode[] }>) {
   const { t } = useTranslation()
-  const sections = useAppStore((state) => state.sidebar.sections)
+  const sections = useSidebarStore((state) => state.sidebar.sections)
   return (
     <>
       <SidebarGroup id="pinned" name={t("Pinned")}>
@@ -35,8 +36,8 @@ export function SidebarGroups({
 
 export function SidebarOptions() {
   const { t } = useTranslation()
-  const changeSidebar = useAppStore((state) => state.changeSidebar)
-  const loadSessions = useAppStore((state) => state.loadSessions)
+  const changeSidebar = useSidebarStore((state) => state.changeSidebar)
+  const loadSessions = useSidebarStore((state) => state.loadSessions)
   const [creating, setCreating] = useState(false)
   const [archives, setArchives] = useState(false)
   return (
@@ -94,19 +95,21 @@ function SidebarGroup({
   children,
 }: Readonly<{ id: string; name: string; children?: ReactNode }>) {
   const { t } = useTranslation()
-  const open = useAppStore((state) => !state.collapsedSections[id])
-  const setSectionOpen = useAppStore((state) => state.setSectionOpen)
+  const open = useSidebarStore((state) => !state.collapsedSections[id])
+  const setSectionOpen = useSidebarStore((state) => state.setSectionOpen)
   const [renaming, setRenaming] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const loaded = useAppStore(
+  const loaded = useSidebarStore(
     (state) =>
       state.sessionsByProject[sessionListKey(undefined, { sectionId: id })] !==
       undefined,
   )
-  const sections = useAppStore((state) => state.sidebar.sections)
-  const loadSessions = useAppStore((state) => state.loadSessions)
-  const changeSidebar = useAppStore((state) => state.changeSidebar)
-  const moveSidebarSection = useAppStore((state) => state.moveSidebarSection)
+  const sections = useSidebarStore((state) => state.sidebar.sections)
+  const loadSessions = useSidebarStore((state) => state.loadSessions)
+  const changeSidebar = useSidebarStore((state) => state.changeSidebar)
+  const moveSidebarSection = useSidebarStore(
+    (state) => state.moveSidebarSection,
+  )
   const pending = useAppStore((state) =>
     state.inFlightActions.has("sidebar-update"),
   )
@@ -114,7 +117,7 @@ function SidebarGroup({
     if ((open || id === "pinned") && !loaded)
       void loadSessions(undefined, { sectionId: id })
   }, [open, loaded, id, loadSessions])
-  const empty = useAppStore((state) => {
+  const empty = useSidebarStore((state) => {
     const list =
       state.sessionsByProject[sessionListKey(undefined, { sectionId: id })]
     return list !== undefined && !list.error && list.sessions.length === 0

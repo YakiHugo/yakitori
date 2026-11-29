@@ -11,6 +11,7 @@ import { App } from "../../src/gui/app.tsx"
 import {
   createInitialAppState,
   useAppStore,
+  useSidebarStore,
 } from "../../src/gui/store/app-store.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
@@ -138,7 +139,7 @@ it("cancels with Escape and preserves ordinary row clicks below the drag thresho
 })
 
 it("dropping on the lower half of a row moves after it", async () => {
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: {
       "sidebar:section:pinned": { sessions: [] },
       "sidebar:section:section_work": {

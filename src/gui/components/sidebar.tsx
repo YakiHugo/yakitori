@@ -1,6 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
-import { startNewEngineSession } from "../store/engine-store.ts"
-import { EngineSelector, EngineSessionItems } from "./engine-session.tsx"
 import {
   ArrowDown,
   ArrowUp,
@@ -16,8 +13,12 @@ import {
 } from "lucide-react"
 import { useContext, useEffect, useRef, useState } from "react"
 import type { ApiProject } from "../../protocol/application.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { cn } from "../lib/utils.ts"
-import { sessionListKey, useAppStore } from "../store/app-store.ts"
+import { useAppStore, useSidebarStore } from "../store/app-store.ts"
+import { startNewEngineSession } from "../store/engine-store.ts"
+import { sessionListKey } from "../store/sidebar-store.ts"
+import { EngineSelector, EngineSessionItems } from "./engine-session.tsx"
 import { AddProjectButton } from "./sidebar-add-project.tsx"
 import { SidebarDragKind } from "./sidebar-drag.tsx"
 import { SidebarGroups, SidebarOptions } from "./sidebar-groups.tsx"
@@ -31,7 +32,7 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
   const { t } = useTranslation()
   const navRef = useSidebarMotion()
   const dragging = useContext(SidebarDragKind)
-  const emptyPinned = useAppStore((state) => {
+  const emptyPinned = useSidebarStore((state) => {
     const list =
       state.sessionsByProject[
         sessionListKey(undefined, { sectionId: "pinned" })
@@ -45,9 +46,9 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
   })
   const showPinTarget =
     emptyPinned && (dragging === "session" || dragging === "project")
-  const projects = useAppStore((state) => state.projects)
+  const projects = useSidebarStore((state) => state.projects)
   const [showAll, setShowAll] = useState(false)
-  const loadSessions = useAppStore((state) => state.loadSessions)
+  const loadSessions = useSidebarStore((state) => state.loadSessions)
   return (
     <>
       <div className="sidebar-heading group">
@@ -137,9 +138,9 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
 
 function ProjectsSection() {
   const { t } = useTranslation()
-  const projects = useAppStore((state) => state.projects)
-  const projectsError = useAppStore((state) => state.projectsError)
-  const loadProjects = useAppStore((state) => state.loadProjects)
+  const projects = useSidebarStore((state) => state.projects)
+  const projectsError = useSidebarStore((state) => state.projectsError)
+  const loadProjects = useSidebarStore((state) => state.loadProjects)
 
   return (
     <div className="flex flex-col gap-1">
@@ -172,21 +173,23 @@ function ProjectsSection() {
 
 function ProjectItem({ project }: { readonly project: ApiProject }) {
   const { t } = useTranslation()
-  const collapsed = useAppStore(
+  const collapsed = useSidebarStore(
     (state) => state.collapsedProjects[project.id] === true,
   )
-  const listLoaded = useAppStore(
+  const listLoaded = useSidebarStore(
     (state) =>
       state.sessionsByProject[sessionListKey(project.id)] !== undefined,
   )
-  const projects = useAppStore((state) => state.projects)
-  const moveProject = useAppStore((state) => state.moveProject)
+  const projects = useSidebarStore((state) => state.projects)
+  const moveProject = useSidebarStore((state) => state.moveProject)
   const siblings = projects.filter((entry) => entry.pinned === project.pinned)
   const index = siblings.findIndex((entry) => entry.id === project.id)
-  const toggleProject = useAppStore((state) => state.toggleProject)
-  const toggleProjectPinned = useAppStore((state) => state.toggleProjectPinned)
+  const toggleProject = useSidebarStore((state) => state.toggleProject)
+  const toggleProjectPinned = useSidebarStore(
+    (state) => state.toggleProjectPinned,
+  )
   const startNewSession = useAppStore((state) => state.startNewSession)
-  const loadSessions = useAppStore((state) => state.loadSessions)
+  const loadSessions = useSidebarStore((state) => state.loadSessions)
   const [editing, setEditing] = useState(false)
   useEffect(() => {
     if (!collapsed && !listLoaded) void loadSessions(project.id)
@@ -306,8 +309,8 @@ function EditProjectDialog({
 }) {
   const { t } = useTranslation()
   const busy = useAppStore((state) => state.busy)
-  const updateProject = useAppStore((state) => state.updateProject)
-  const removeProject = useAppStore((state) => state.removeProject)
+  const updateProject = useSidebarStore((state) => state.updateProject)
+  const removeProject = useSidebarStore((state) => state.removeProject)
   const [name, setName] = useState(project.name)
   const [roots, setRoots] = useState<string[]>([...project.roots])
   const [rootDraft, setRootDraft] = useState("")

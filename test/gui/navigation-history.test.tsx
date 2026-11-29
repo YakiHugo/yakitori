@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { useNavigationHistory } from "../../src/gui/hooks/use-navigation-history.ts"
 import {
   useAppStore,
+  useSidebarStore,
   useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import {
@@ -11,6 +12,7 @@ import {
   initialEngineState,
   useEngineStore,
 } from "../../src/gui/store/engine-store.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 beforeEach(() => {
   localStorage.clear()
@@ -44,7 +46,7 @@ it("traverses settings, ignores unrelated updates and truncates forward history 
 
 it("returns to project drafts without creating sessions", async () => {
   const createSession = vi.fn(async () => undefined)
-  useAppStore.setState({
+  setTestRendererState({
     currentProject: "project-a",
     sessionSelectionIntentRevision: 1,
     threadId: "draft-a",
@@ -56,10 +58,10 @@ it("returns to project drafts without creating sessions", async () => {
     useAppStore.getState().setNewSessionProject("project-b"),
   )
   await act(async () => result.current.back())
-  expect(useAppStore.getState().currentProject).toBe("project-a")
+  expect(useSidebarStore.getState().currentProject).toBe("project-a")
   expect(useAppStore.getState().threadId).toBe("draft-a")
   await act(async () => result.current.forward())
-  expect(useAppStore.getState().currentProject).toBe("project-b")
+  expect(useSidebarStore.getState().currentProject).toBe("project-b")
   expect(useAppStore.getState().threadId).toBe("draft-a")
   expect(createSession).not.toHaveBeenCalled()
 })
@@ -79,7 +81,7 @@ it("replaces a draft when it receives a server ID rather than adding a second vi
 })
 
 it("coalesces cross-store engine selection and restores the engine draft", async () => {
-  useAppStore.setState({
+  setTestRendererState({
     currentProject: "project-a",
     sessionSelectionIntentRevision: 1,
   })
@@ -90,7 +92,7 @@ it("coalesces cross-store engine selection and restores the engine draft", async
   expect(result.current.canGoBack).toBe(false)
   await act(async () => result.current.forward())
   expect(useEngineStore.getState().engineId).toBe("acp")
-  expect(useAppStore.getState().currentProject).toBe("project-a")
+  expect(useSidebarStore.getState().currentProject).toBe("project-a")
   expect(result.current.canGoForward).toBe(false)
 })
 

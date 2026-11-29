@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react"
-import { useAppStore, useUiOverlayStore } from "../store/app-store.ts"
+import {
+  useAppStore,
+  useSidebarStore,
+  useUiOverlayStore,
+} from "../store/app-store.ts"
 import {
   chooseNewEngine,
   clearEngineSelection,
@@ -42,7 +46,7 @@ function currentVisit(): Visit {
           kind: "engine",
           engineId: engine.engineId,
           sessionId: engine.sessionId,
-          projectId: app.currentProject,
+          projectId: useSidebarStore.getState().currentProject,
         }
       : app.selection.sessionId
         ? {
@@ -52,7 +56,7 @@ function currentVisit(): Visit {
           }
         : {
             kind: "draft",
-            projectId: app.currentProject,
+            projectId: useSidebarStore.getState().currentProject,
             threadId: app.threadId,
           },
     settings:
@@ -135,11 +139,13 @@ export function useNavigationHistory() {
         setPosition({ back: index > 0, forward: index < visits.length - 1 })
       })
     }
+    const unsubscribeSidebar = useSidebarStore.subscribe(record)
     const unsubscribeApp = useAppStore.subscribe(record)
     const unsubscribeOverlay = useUiOverlayStore.subscribe(record)
     const unsubscribeEngine = useEngineStore.subscribe(record)
     return () => {
       active = false
+      unsubscribeSidebar()
       unsubscribeApp()
       unsubscribeOverlay()
       unsubscribeEngine()

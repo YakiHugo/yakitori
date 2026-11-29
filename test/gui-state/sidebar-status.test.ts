@@ -5,6 +5,7 @@ import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
   createInitialAppState,
   useAppStore,
+  useSidebarStore,
 } from "../../src/gui/store/app-store.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import { createEventEnvelope, EventType } from "../../src/kernel/events.ts"
@@ -70,7 +71,7 @@ function sessionSummary(
 }
 
 function firstRow() {
-  return useAppStore.getState().sessionsByProject[""]?.sessions[0]
+  return useSidebarStore.getState().sessionsByProject[""]?.sessions[0]
 }
 
 function completeItem() {
@@ -181,7 +182,7 @@ describe("sidebar status authority", () => {
       method === "session/list"
         ? staleList.promise
         : sessionSummary({ active: true, status: "waiting" })
-    const loading = useAppStore.getState().loadSessions(undefined)
+    const loading = useSidebarStore.getState().loadSessions(undefined)
     fakeRef.current.emitSidebarChanged({ sessionId: session.id })
     await vi.waitFor(() => expect(firstRow()?.status).toBe("waiting"))
     staleList.resolve({ sessions: [session] })
@@ -240,12 +241,12 @@ it("updates unopened rows without dropping loaded pages or the next cursor", asy
       ? { sessions: rows.slice(30, 60), nextCursor: "page_3" }
       : { sessions: rows.slice(60) }
   }
-  await useAppStore.getState().loadSessions(undefined, { append: true })
-  const before = useAppStore.getState().sessionsByProject[""]
+  await useSidebarStore.getState().loadSessions(undefined, { append: true })
+  const before = useSidebarStore.getState().sessionsByProject[""]
   const listReads = fakeRef.current.requestsFor("session/list").length
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: {
-      ...useAppStore.getState().sessionsByProject,
+      ...useSidebarStore.getState().sessionsByProject,
       "sidebar:section:pinned": {
         sessions: [{ ...session, id: "session_45", sectionId: "pinned" }],
         nextCursor: "pinned_page_2",
@@ -256,11 +257,11 @@ it("updates unopened rows without dropping loaded pages or the next cursor", asy
   fakeRef.current.emitSidebarChanged({ sessionId: "session_45" })
   await vi.waitFor(() =>
     expect(
-      useAppStore.getState().sessionsByProject[""]?.sessions[44]?.status,
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[44]?.status,
     ).toBe("waiting"),
   )
 
-  const lists = useAppStore.getState().sessionsByProject
+  const lists = useSidebarStore.getState().sessionsByProject
   expect(lists[""]?.sessions.map((row) => row.id)).toEqual(
     before?.sessions.map((row) => row.id),
   )
@@ -272,10 +273,10 @@ it("updates unopened rows without dropping loaded pages or the next cursor", asy
   expect(fakeRef.current.requestsFor("session/list")).toHaveLength(listReads)
   expect(fakeRef.current.requestsFor("session/read")).toEqual([])
 
-  await useAppStore.getState().loadSessions(undefined, { append: true })
-  expect(useAppStore.getState().sessionsByProject[""]?.sessions).toHaveLength(
-    61,
-  )
+  await useSidebarStore.getState().loadSessions(undefined, { append: true })
+  expect(
+    useSidebarStore.getState().sessionsByProject[""]?.sessions,
+  ).toHaveLength(61)
   expect(
     fakeRef.current.requestsFor("session/list").at(-1)?.params,
   ).toMatchObject({
@@ -302,7 +303,7 @@ describe("sidebar session discovery", () => {
       }),
     )
     await boot([])
-    useAppStore.setState({
+    useSidebarStore.setState({
       sessionsByProject: {
         "": { sessions: rows, nextCursor: "all_page_3" },
         project_1: { sessions: rows, nextCursor: "project_page_3" },
@@ -316,7 +317,7 @@ describe("sidebar session discovery", () => {
     fakeRef.current.emitSidebarChanged({ sessionId: independent.id })
     await vi.waitFor(() => expect(firstRow()?.title).toBe("Independent worker"))
 
-    const lists = useAppStore.getState().sessionsByProject
+    const lists = useSidebarStore.getState().sessionsByProject
     for (const key of ["", "project_1"]) {
       expect(lists[key]?.sessions).toHaveLength(61)
       expect(lists[key]?.sessions[0]).toEqual(independent)
@@ -341,18 +342,18 @@ describe("sidebar session discovery", () => {
     }>()
     fakeRef.current.respond = (method) =>
       method === "session/list" ? staleList.promise : independent
-    const loading = useAppStore.getState().loadSessions(undefined)
+    const loading = useSidebarStore.getState().loadSessions(undefined)
     fakeRef.current.emitSidebarChanged({ sessionId: independent.id })
     await vi.waitFor(() => expect(firstRow()?.id).toBe(independent.id))
     staleList.resolve({ sessions: [session], nextCursor: "page_2" })
     await loading
 
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .sessionsByProject[""]?.sessions.map((row) => row.id),
     ).toEqual(["independent_worker", "session_1"])
-    expect(useAppStore.getState().sessionsByProject[""]?.nextCursor).toBe(
+    expect(useSidebarStore.getState().sessionsByProject[""]?.nextCursor).toBe(
       "page_2",
     )
   })
@@ -369,7 +370,7 @@ describe("sidebar session discovery", () => {
     await new Promise<void>((resolve) => setImmediate(resolve))
 
     expect(
-      useAppStore
+      useSidebarStore
         .getState()
         .sessionsByProject[""]?.sessions.map((row) => row.id),
     ).toEqual(["session_1"])
@@ -386,7 +387,7 @@ describe("sidebar session discovery", () => {
     expectedKeys,
   }) => {
     await boot([])
-    useAppStore.setState({
+    useSidebarStore.setState({
       sessionsByProject: {
         "": { sessions: [] },
         project_1: { sessions: [] },
@@ -398,7 +399,9 @@ describe("sidebar session discovery", () => {
     fakeRef.current.emitSidebarChanged({ sessionId: independent.id })
     await new Promise<void>((resolve) => setImmediate(resolve))
 
-    const populated = Object.entries(useAppStore.getState().sessionsByProject)
+    const populated = Object.entries(
+      useSidebarStore.getState().sessionsByProject,
+    )
       .filter(([, list]) =>
         list.sessions.some((row) => row.id === independent.id),
       )
@@ -420,10 +423,10 @@ describe("sidebar session discovery", () => {
       expect(firstRow()?.rolloutId).toBe("rollout_replacement"),
     )
 
-    expect(useAppStore.getState().sessionsByProject[""]?.sessions).toEqual([
+    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual([
       replacement,
     ])
-    expect(useAppStore.getState().sessionsByProject[""]?.nextCursor).toBe(
+    expect(useSidebarStore.getState().sessionsByProject[""]?.nextCursor).toBe(
       "page_2",
     )
   })
@@ -431,7 +434,7 @@ describe("sidebar session discovery", () => {
   it("keeps confirmed archive membership when a summary read predates the mutation", async () => {
     const row = sessionSummary({ projectId: "project_1" })
     await boot([row])
-    useAppStore.setState({
+    useSidebarStore.setState({
       sessionsByProject: {
         "": { sessions: [row], nextCursor: "all_page_2" },
         project_1: { sessions: [row], nextCursor: "project_page_2" },
@@ -443,7 +446,7 @@ describe("sidebar session discovery", () => {
     fakeRef.current.respond = (method) =>
       method === "session/summary" ? staleSummary.promise : update.promise
     fakeRef.current.emitSidebarChanged({ sessionId: session.id })
-    const changing = useAppStore.getState().changeSidebar({
+    const changing = useSidebarStore.getState().changeSidebar({
       type: "session",
       sessionId: session.id,
       archived: true,
@@ -461,7 +464,7 @@ describe("sidebar session discovery", () => {
     staleSummary.resolve(row)
     await new Promise<void>((resolve) => setImmediate(resolve))
 
-    const lists = useAppStore.getState().sessionsByProject
+    const lists = useSidebarStore.getState().sessionsByProject
     expect(lists[""]?.sessions).toEqual([])
     expect(lists.project_1?.sessions).toEqual([])
     expect(lists["sidebar:archived"]?.sessions).toMatchObject([
@@ -478,19 +481,19 @@ describe("sidebar session discovery", () => {
     fakeRef.current.emitSidebarChanged({ sessionId: session.id })
     await vi.waitFor(() =>
       expect(
-        useAppStore.getState().sessionsByProject["sidebar:archived"]
+        useSidebarStore.getState().sessionsByProject["sidebar:archived"]
           ?.sessions[0]?.status,
       ).toBe("waiting"),
     )
     expect(
-      useAppStore.getState().sessionsByProject.project_1?.sessions,
+      useSidebarStore.getState().sessionsByProject.project_1?.sessions,
     ).toEqual([])
   })
 
   it("keeps optimistic and confirmed pin membership when summary reads start during the mutation", async () => {
     const row = sessionSummary({ projectId: "project_1" })
     await boot([row])
-    useAppStore.setState({
+    useSidebarStore.setState({
       sessionsByProject: {
         project_1: { sessions: [row], nextCursor: "project_page_2" },
         "sidebar:section:pinned": { sessions: [], nextCursor: "pinned_page_2" },
@@ -506,7 +509,7 @@ describe("sidebar session discovery", () => {
         : ++summaryReads === 1
           ? firstSummary.promise
           : secondSummary.promise
-    const changing = useAppStore.getState().changeSidebar({
+    const changing = useSidebarStore.getState().changeSidebar({
       type: "session",
       sessionId: session.id,
       sectionId: "pinned",
@@ -518,10 +521,10 @@ describe("sidebar session discovery", () => {
     firstSummary.resolve(row)
     await new Promise<void>((resolve) => setImmediate(resolve))
     expect(
-      useAppStore.getState().sessionsByProject.project_1?.sessions,
+      useSidebarStore.getState().sessionsByProject.project_1?.sessions,
     ).toEqual([])
     expect(
-      useAppStore.getState().sessionsByProject["sidebar:section:pinned"]
+      useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
         ?.sessions,
     ).toMatchObject([{ id: session.id, sectionId: "pinned" }])
 
@@ -534,7 +537,7 @@ describe("sidebar session discovery", () => {
     secondSummary.resolve(row)
     await new Promise<void>((resolve) => setImmediate(resolve))
 
-    const lists = useAppStore.getState().sessionsByProject
+    const lists = useSidebarStore.getState().sessionsByProject
     expect(lists.project_1?.sessions).toEqual([])
     expect(lists["sidebar:section:pinned"]?.sessions).toMatchObject([
       { id: session.id, sectionId: "pinned", sectionPosition: 1 },

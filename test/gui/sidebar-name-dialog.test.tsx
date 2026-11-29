@@ -5,9 +5,10 @@ import { SessionItems } from "../../src/gui/components/sidebar-sessions.tsx"
 import { SidebarDialog } from "../../src/gui/components/sidebar-surfaces.tsx"
 import {
   createInitialAppState,
-  sessionListKey,
   useAppStore,
+  useSidebarStore,
 } from "../../src/gui/store/app-store.ts"
+import { sessionListKey } from "../../src/gui/store/sidebar-store.ts"
 
 beforeEach(() => useAppStore.setState(createInitialAppState()))
 afterEach(cleanup)
@@ -20,7 +21,7 @@ it("keeps a reopened rename dialog when a cancelled dialog's save finishes", asy
         finish = resolve
       }),
   )
-  useAppStore.setState({
+  useSidebarStore.setState({
     changeSidebar,
     sessionsByProject: {
       [sessionListKey(undefined)]: {

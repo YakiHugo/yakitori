@@ -6,6 +6,7 @@ import { App } from "../../src/gui/app.tsx"
 import {
   createInitialAppState,
   useAppStore,
+  useSidebarStore,
 } from "../../src/gui/store/app-store.ts"
 import type { ApiProject } from "../../src/server/protocol.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
@@ -87,7 +88,7 @@ it("keeps a reopened project draft when a dismissed editor's save completes", as
 
   await act(async () => resolveSaved())
 
-  expect(useAppStore.getState().projects[0]?.name).toBe("First saved name")
+  expect(useSidebarStore.getState().projects[0]?.name).toBe("First saved name")
   expect(
     screen.getByRole("dialog", { name: "Edit project First saved name" }),
   ).toBeDefined()
