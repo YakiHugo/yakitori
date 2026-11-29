@@ -1,19 +1,19 @@
-import { useTranslation } from "../i18n/use-translation.ts"
-import type { Message, Translate } from "../i18n/messages.ts"
 import { PanelRight, Pause, Play, Target, Trash2, Undo2, X } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
 import {
   GoalStatus,
   type GoalStatus as GoalStatusValue,
 } from "../../protocol/goal.ts"
-import { useAppStore } from "../store/app-store.ts"
+import type { Message, Translate } from "../i18n/messages.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useAppStore, useUiOverlayStore } from "../store/app-store.ts"
 import { Button } from "./ui/button.tsx"
 
 export function GoalBar() {
   const { locale, t } = useTranslation()
   const session = useAppStore((state) => state.selectedSession)
   const setGoal = useAppStore((state) => state.setGoal)
-  const openGoalEditor = useAppStore((state) => state.openGoalDialog)
+  const openGoalEditor = useUiOverlayStore((state) => state.openGoalDialog)
   const clearGoal = useAppStore((state) => state.clearGoal)
   const saving = useAppStore((state) =>
     state.inFlightActions.has(`goal:${session?.id}`),
@@ -88,7 +88,9 @@ export function GoalEditor() {
   const { t } = useTranslation()
   const session = useAppStore((state) => state.selectedSession)
   const setGoal = useAppStore((state) => state.setGoal)
-  const goalDialogRevision = useAppStore((state) => state.goalDialogRevision)
+  const goalDialogRevision = useUiOverlayStore(
+    (state) => state.goalDialogRevision,
+  )
   const [open, setOpen] = useState(false)
   const [seenRevision, setSeenRevision] = useState(goalDialogRevision)
   const [draft, setDraft] = useState(session?.goal?.objective ?? "")

@@ -1,8 +1,5 @@
-import { inputFixture } from "../fixtures/user-input.ts"
-import { bindExecution } from "../support/session-execution.ts"
 import "./setup-store-environment.ts"
 import { afterEach, expect, it, vi } from "vitest"
-import type { ContextExcerpt } from "../../src/protocol/input-context.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createExecutionViewState } from "../../src/gui/execution-view.ts"
 import { inputRecoveryMemory } from "../../src/gui/input-recovery-memory.ts"
@@ -11,17 +8,21 @@ import {
   createInitialAppState,
   useAppStore,
 } from "../../src/gui/store/app-store.ts"
+import type { ContextExcerpt } from "../../src/protocol/input-context.ts"
 import { createSessionExecutionPolicy } from "../../src/runtime/limits.ts"
 import { createSessionEventHub } from "../../src/server/event-hub.ts"
 import { createThreadServerHandlers } from "../../src/server/handlers.ts"
 import { MessageProcessor } from "../../src/server/rpc/message-processor.ts"
 import { MemoryThreadStore } from "../core/memory-thread-store.ts"
+import { inputFixture } from "../fixtures/user-input.ts"
 import { FakeRpcClient } from "../gui/fake-rpc-client.ts"
 import { inputParts } from "../gui/input-fixtures.ts"
 import {
   initializeConnection,
   openTestConnection,
 } from "../server/rpc/testkit.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
+import { bindExecution } from "../support/session-execution.ts"
 
 const fakeRef = vi.hoisted(() => ({
   current: undefined as unknown as FakeRpcClient,
@@ -136,7 +137,7 @@ it("reconciles a committed queued input by ID without resending after its RPC ac
         messageId: "answer_one",
       },
     }
-    useAppStore.setState({
+    setTestRendererState({
       ...createInitialAppState(),
       apiBase: "http://api.test",
       selection: { sessionId },

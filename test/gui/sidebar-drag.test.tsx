@@ -12,6 +12,7 @@ import {
   createInitialAppState,
   useAppStore,
 } from "../../src/gui/store/app-store.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const move = vi.fn().mockResolvedValue(true)
 const select = vi.fn().mockResolvedValue(undefined)
@@ -19,7 +20,7 @@ beforeEach(() => {
   window.localStorage.clear()
   move.mockClear()
   select.mockClear()
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     changeSidebar: move,
     selectSession: select,

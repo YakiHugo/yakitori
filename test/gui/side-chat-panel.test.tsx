@@ -30,6 +30,7 @@ import type {
   SideChatSnapshot,
 } from "../../src/server/side-chat.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
 import { pastePrompt, selectPrompt } from "./prompt-editor-helpers.ts"
 
@@ -168,7 +169,7 @@ beforeEach(() => {
       listeners.delete(listener)
     }
   })
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     selection: { sessionId: "main-session" },
     modelSelections: { "main-session": modelA },

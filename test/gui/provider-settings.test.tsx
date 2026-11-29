@@ -15,6 +15,7 @@ import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
 import {
   createInitialAppState,
   useAppStore,
+  useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import {
   type ProviderPreset,
@@ -22,6 +23,7 @@ import {
 } from "../../src/runtime/models/provider-presets.ts"
 import type { ApiConfiguredProvider } from "../../src/server/provider-configuration.ts"
 import type { SubscriptionConnection } from "../../src/server/subscription-connections.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const { request, detailRequest, loadProviders, providerChanges } = vi.hoisted(
   () => ({
@@ -142,7 +144,7 @@ beforeEach(() => {
         },
   )
   loadProviders.mockReset().mockResolvedValue()
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     loadProviders,
     loadUsage: async () => {},
@@ -289,7 +291,7 @@ it("shows why a local subscription account could not be imported and allows retr
 
 it("opens provider settings and saves a preset connection with an API key", async () => {
   const user = userEvent.setup()
-  useAppStore.setState({ settingsSection: "general" })
+  useUiOverlayStore.setState({ settingsSection: "general" })
   render(<SettingsPage />)
   await user.click(screen.getByRole("button", { name: "Providers" }))
   const navigation = screen.getByRole("complementary", {

@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { connectBrowserViewRequests } from "../../src/gui/browser-view-requests.ts"
+import {
+  useAppStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/app-store.ts"
+import {
+  selectWorkspacePresentation,
+  useWorkspaceStore,
+} from "../../src/gui/store/workspace-store.ts"
 import type {
   WorkspaceBrowserShowRequest,
   WorkspaceBrowserShowResult,
   WorkspaceBrowserState,
 } from "../../src/protocol/workspace-browser.ts"
-import { connectBrowserViewRequests } from "../../src/gui/browser-view-requests.ts"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
-import {
-  selectWorkspacePresentation,
-  useWorkspaceStore,
-} from "../../src/gui/store/workspace-store.ts"
 
 const request = {
   requestId: "browser_show_00000000-0000-4000-8000-000000000001",
@@ -171,7 +174,7 @@ it.each([
   const f = fixture()
   if (kind === "conversation") useWorkspaceStore.getState().setSession("other")
   if (kind === "settings")
-    useAppStore.setState({ settingsSection: "providers" })
+    useUiOverlayStore.setState({ settingsSection: "providers" })
   f.emit({
     ...request,
     tabId:

@@ -7,6 +7,7 @@ import {
   useAppStore,
 } from "../../src/gui/store/app-store.ts"
 import type { ModelRoutePreview } from "../../src/protocol/model-routing.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 afterEach(() => {
   cleanup()
@@ -15,7 +16,7 @@ afterEach(() => {
 
 it("shows the actual route restriction and keeps the directory label after menu dismissal", () => {
   const selection = { provider: "tencent", model: "vision" }
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     providers: [
       {

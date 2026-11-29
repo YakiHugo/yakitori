@@ -16,6 +16,7 @@ import {
   InputRole,
 } from "../../src/kernel/events.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
 import { inputParts } from "./input-fixtures.ts"
 
@@ -49,7 +50,7 @@ beforeEach(() => {
     if (method === "session/list") return { sessions: [] }
     throw new ApiRequestError("Unavailable", "not_found")
   }
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     selection: { sessionId: "session_1" },
     apiBase: "http://api.test",

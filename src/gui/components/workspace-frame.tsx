@@ -1,4 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import {
   Files,
   FolderOpen,
@@ -20,9 +19,14 @@ import { flushSync } from "react-dom"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
 import { connectBrowserViewRequests } from "../browser-view-requests.ts"
 import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { hasInputDraft, trimInputDraft } from "../input-draft.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
-import { selectCurrentThreadId, useAppStore } from "../store/app-store.ts"
+import {
+  selectCurrentThreadId,
+  useAppStore,
+  useUiOverlayStore,
+} from "../store/app-store.ts"
 import { useEngineStore } from "../store/engine-store.ts"
 import {
   isSideChatExpired,
@@ -95,7 +99,7 @@ export function WorkspaceFrame({
         ?.projectId,
   )
   const external = externalEngine !== undefined
-  const settingsOpen = useAppStore(
+  const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
   )
   const projectName = useAppStore((state) => {
@@ -371,7 +375,7 @@ export function WorkspaceFrame({
   }, [])
   useEffect(() => {
     return window.yakitoriDesktop?.browser?.onShortcut((action) => {
-      if (useAppStore.getState().settingsSection !== undefined) return
+      if (useUiOverlayStore.getState().settingsSection !== undefined) return
       if (action === "toggle-workspace")
         setOpen(!selectWorkspacePresentation(useWorkspaceStore.getState()).open)
       else if (!external || action !== "new-side-chat")
@@ -389,7 +393,7 @@ export function WorkspaceFrame({
     const keydown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
-        useAppStore.getState().settingsSection !== undefined ||
+        useUiOverlayStore.getState().settingsSection !== undefined ||
         document.querySelector("dialog[open]") ||
         event.isComposing
       )

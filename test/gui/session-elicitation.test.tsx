@@ -8,6 +8,7 @@ import {
   useAppStore,
 } from "../../src/gui/store/app-store.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const { request, openUrlTarget } = vi.hoisted(() => ({
   request:
@@ -66,7 +67,7 @@ function answerCalls() {
 beforeEach(() => {
   request.mockReset().mockResolvedValue({ requests: [] })
   openUrlTarget.mockReset().mockResolvedValue()
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     selectedSession: session("work"),
   })

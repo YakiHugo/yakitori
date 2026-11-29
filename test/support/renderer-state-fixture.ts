@@ -1,0 +1,34 @@
+import {
+  type AppStore,
+  useAppStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/app-store.ts"
+import type { UiOverlayStore } from "../../src/gui/store/ui-overlay-store.ts"
+
+type RendererState = AppStore & UiOverlayStore
+
+// Integration fixtures can seed multiple independent renderer stores together.
+export function setTestRendererState(
+  patch:
+    | Partial<RendererState>
+    | ((state: RendererState) => Partial<RendererState>),
+  replace = false,
+) {
+  const state =
+    typeof patch === "function"
+      ? patch({ ...useAppStore.getState(), ...useUiOverlayStore.getState() })
+      : patch
+  const apply = <T extends object>(store: {
+    getInitialState(): T
+    setState(patch: Partial<T>): void
+  }) => {
+    const initial = store.getInitialState()
+    const values = Object.fromEntries(
+      Object.entries(state).filter(([key]) => Object.hasOwn(initial, key)),
+    ) as Partial<T>
+    if (replace || Object.keys(values).length)
+      store.setState({ ...(replace && initial), ...values })
+  }
+  apply(useAppStore)
+  apply(useUiOverlayStore)
+}

@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { useAppStore } from "../store/app-store.ts"
+import { useAppStore, useUiOverlayStore } from "../store/app-store.ts"
 import { useEngineStore } from "../store/engine-store.ts"
 import { useSessionReadStore } from "../store/session-read-store.ts"
 
@@ -16,10 +16,13 @@ export function useSessionRead(): void {
       ? state.selectedSession?.latestCompletionSeq
       : undefined,
   )
+  const settingsOpen = useUiOverlayStore(
+    (state) => state.settingsSection !== undefined,
+  )
   const visible = useAppStore(
     (state) =>
       state.hydratingSessionId === undefined &&
-      state.settingsSection === undefined &&
+      !settingsOpen &&
       state.execution.lastSeq >=
         (state.selectedSession?.latestCompletionSeq ?? 0),
   )

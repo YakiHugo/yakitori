@@ -2,7 +2,10 @@
 import { act, cleanup, renderHook } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { useNavigationHistory } from "../../src/gui/hooks/use-navigation-history.ts"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
+import {
+  useAppStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/app-store.ts"
 import {
   chooseNewEngine,
   initialEngineState,
@@ -18,23 +21,25 @@ afterEach(cleanup)
 it("traverses settings, ignores unrelated updates and truncates forward history on a new visit", async () => {
   const { result } = renderHook(useNavigationHistory)
   expect(result.current.canGoBack).toBe(false)
-  await act(async () => useAppStore.getState().openSettings("general"))
-  await act(async () => useAppStore.getState().openSettings("notifications"))
+  await act(async () => useUiOverlayStore.getState().openSettings("general"))
+  await act(async () =>
+    useUiOverlayStore.getState().openSettings("notifications"),
+  )
   await act(async () =>
     useAppStore.setState({ message: "A background update" }),
   )
   await act(async () => result.current.back())
-  expect(useAppStore.getState().settingsSection).toBe("general")
+  expect(useUiOverlayStore.getState().settingsSection).toBe("general")
   expect(result.current.canGoForward).toBe(true)
   await act(async () => result.current.back())
-  expect(useAppStore.getState().settingsSection).toBeUndefined()
+  expect(useUiOverlayStore.getState().settingsSection).toBeUndefined()
   expect(result.current.canGoBack).toBe(false)
   await act(async () => result.current.forward())
-  expect(useAppStore.getState().settingsSection).toBe("general")
-  await act(async () => useAppStore.getState().openSettings("mcp"))
+  expect(useUiOverlayStore.getState().settingsSection).toBe("general")
+  await act(async () => useUiOverlayStore.getState().openSettings("mcp"))
   expect(result.current.canGoForward).toBe(false)
   await act(async () => result.current.back())
-  expect(useAppStore.getState().settingsSection).toBe("general")
+  expect(useUiOverlayStore.getState().settingsSection).toBe("general")
 })
 
 it("returns to project drafts without creating sessions", async () => {
@@ -61,7 +66,7 @@ it("returns to project drafts without creating sessions", async () => {
 
 it("replaces a draft when it receives a server ID rather than adding a second visit", async () => {
   const { result } = renderHook(useNavigationHistory)
-  await act(async () => useAppStore.getState().openSettings("general"))
+  await act(async () => useUiOverlayStore.getState().openSettings("general"))
   await act(async () =>
     useAppStore.getState().clearSessionSelection({ projectId: "project-a" }),
   )
@@ -69,7 +74,7 @@ it("replaces a draft when it receives a server ID rather than adding a second vi
     useAppStore.setState({ selection: { sessionId: "created-session" } }),
   )
   await act(async () => result.current.back())
-  expect(useAppStore.getState().settingsSection).toBe("general")
+  expect(useUiOverlayStore.getState().settingsSection).toBe("general")
   expect(useAppStore.getState().selection.sessionId).toBeUndefined()
 })
 
@@ -91,7 +96,7 @@ it("coalesces cross-store engine selection and restores the engine draft", async
 
 it("drops destinations belonging to a previous API server", async () => {
   const { result } = renderHook(useNavigationHistory)
-  await act(async () => useAppStore.getState().openSettings("general"))
+  await act(async () => useUiOverlayStore.getState().openSettings("general"))
   expect(result.current.canGoBack).toBe(true)
   await act(async () =>
     useAppStore.setState({ apiBase: "http://127.0.0.1:5999" }),
@@ -102,7 +107,7 @@ it("drops destinations belonging to a previous API server", async () => {
 
 it("traverses account creation, details and the model configuration pane", async () => {
   const { result } = renderHook(useNavigationHistory)
-  const app = () => useAppStore.getState()
+  const app = () => useUiOverlayStore.getState()
   await act(async () => app().openSettings("providers"))
   await act(async () => app().setProviderSettingsPage({ kind: "catalog" }))
   await act(async () => result.current.back())

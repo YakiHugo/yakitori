@@ -1,11 +1,9 @@
-import { turnHistoryFixture } from "../fixtures/turn-history.ts"
-import { inputFixture } from "../fixtures/user-input.ts"
 import "./setup-store-environment.ts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadGoal } from "../../src/core/goal.ts"
 import {
-  executionEntries,
   createExecutionViewState,
+  executionEntries,
   projectExecutionView,
 } from "../../src/gui/execution-view.ts"
 import { inputRecoveryMemory } from "../../src/gui/input-recovery-memory.ts"
@@ -14,6 +12,7 @@ import {
   createInitialAppState,
   resolveEffectiveModel,
   useAppStore,
+  useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import {
   clearThreadScopes,
@@ -32,11 +31,14 @@ import type {
   ApiProviderSummary,
   ApiSessionDetail,
 } from "../../src/server/protocol.ts"
+import { turnHistoryFixture } from "../fixtures/turn-history.ts"
+import { inputFixture } from "../fixtures/user-input.ts"
 import {
   FakeRpcClient,
   type FakeSessionStream,
 } from "../gui/fake-rpc-client.ts"
 import { inputParts } from "../gui/input-fixtures.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const fakeRef = vi.hoisted(() => ({
   current: undefined as unknown as FakeRpcClient,
@@ -109,7 +111,7 @@ beforeEach(() => {
   inputRecoveryMemory.clear()
   clearThreadScopes()
   fakeRef.current = new FakeRpcClient()
-  useAppStore.setState(
+  setTestRendererState(
     { ...useAppStore.getInitialState(), ...createInitialAppState() },
     true,
   )
@@ -3726,7 +3728,7 @@ describe("model selection", () => {
     ).toHaveLength(1)
 
     useAppStore.getState().stream?.close()
-    useAppStore.setState({
+    setTestRendererState({
       ...createInitialAppState(),
       apiBase: "http://api.test",
     })
@@ -3750,7 +3752,7 @@ describe("model selection", () => {
     )
 
     useAppStore.getState().stream?.close()
-    useAppStore.setState({
+    setTestRendererState({
       ...createInitialAppState(),
       apiBase: "http://api.test",
     })
@@ -3819,7 +3821,7 @@ describe("model selection", () => {
     expect(useAppStore.getState().promptDraft).toBeUndefined()
 
     useAppStore.getState().stream?.close()
-    useAppStore.setState({
+    setTestRendererState({
       ...createInitialAppState(),
       apiBase: "http://api.test",
     })
@@ -3957,7 +3959,7 @@ describe("model selection", () => {
     )
     if (receipt === "after navigation") {
       useAppStore.getState().stream?.close()
-      useAppStore.setState({
+      setTestRendererState({
         ...createInitialAppState(),
         apiBase: "http://api.test",
       })
@@ -4250,7 +4252,7 @@ describe("model selection", () => {
     expect(useAppStore.getState().promptDraft).toBeUndefined()
 
     useAppStore.getState().stream?.close()
-    useAppStore.setState({
+    setTestRendererState({
       ...createInitialAppState(),
       apiBase: "http://api.test",
     })
@@ -4765,7 +4767,7 @@ describe("new session drafts", () => {
     useAppStore.getState().setPromptDraft(inputParts("keep this"))
     const { threadId, sessionSelectionIntentRevision, composerFocusRevision } =
       useAppStore.getState()
-    useAppStore.setState({
+    useUiOverlayStore.setState({
       settingsSection: "general",
       commandPanel: { kind: "status" },
     })
@@ -4774,8 +4776,8 @@ describe("new session drafts", () => {
 
     expect(useAppStore.getState().selection.sessionId).toBeUndefined()
     expect(useAppStore.getState().selectedSession).toBeUndefined()
-    expect(useAppStore.getState().settingsSection).toBeUndefined()
-    expect(useAppStore.getState().commandPanel).toBeUndefined()
+    expect(useUiOverlayStore.getState().settingsSection).toBeUndefined()
+    expect(useUiOverlayStore.getState().commandPanel).toBeUndefined()
     expect(useAppStore.getState().promptDraft).toEqual(inputParts("keep this"))
     expect(useAppStore.getState().threadId).toBe(threadId)
     expect(useAppStore.getState().sessionSelectionIntentRevision).toBe(
@@ -4831,7 +4833,7 @@ describe("new session drafts", () => {
     creation.reject(new ApiRequestError("Creation failed", "internal_error"))
     await sending
 
-    useAppStore.setState({
+    setTestRendererState({
       ...createInitialAppState(),
       apiBase: "http://api.test",
     })
@@ -4884,7 +4886,7 @@ describe("new session drafts", () => {
     ])
 
     useAppStore.getState().stream?.close()
-    useAppStore.setState({
+    setTestRendererState({
       ...createInitialAppState(),
       apiBase: "http://api.test",
     })

@@ -1,6 +1,6 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { type CSSProperties, useEffect, useLayoutEffect, useState } from "react"
-import { useAppStore } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useUiOverlayStore } from "../store/app-store.ts"
 import { startNewEngineSession } from "../store/engine-store.ts"
 import {
   selectWorkspacePresentation,
@@ -58,7 +58,7 @@ export function SidebarFrame({
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (
-        useAppStore.getState().settingsSection !== undefined ||
+        useUiOverlayStore.getState().settingsSection !== undefined ||
         (!event.metaKey && !event.ctrlKey) ||
         event.altKey ||
         event.shiftKey ||

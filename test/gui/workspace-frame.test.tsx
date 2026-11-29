@@ -30,6 +30,7 @@ import {
   useWorkspaceStore,
 } from "../../src/gui/store/workspace-store.ts"
 import type { ApiProject, ApiSessionDetail } from "../../src/server/protocol.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
 
 const browserSelections = vi.hoisted(
@@ -176,7 +177,7 @@ beforeEach(() => {
       "": { open: true, expanded: false, activeId: "changes" },
     },
   })
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     projects: [project("project-one", "/project/one")],
     currentProject: "project-one",

@@ -2,11 +2,9 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ProviderUsage } from "../../src/gui/components/provider-usage.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { createInitialAppState } from "../../src/gui/store/app-store.ts"
 import type { ThreadUsageSummary } from "../../src/protocol/usage.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const { request } = vi.hoisted(() => ({
   request:
@@ -82,7 +80,7 @@ const summary: ThreadUsageSummary = {
   threads: [],
 }
 beforeEach(() => {
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     usage: { summary, loading: false },
     loadUsage: async () => {},

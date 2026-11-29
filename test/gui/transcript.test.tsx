@@ -24,6 +24,7 @@ import {
 import { createEventEnvelope } from "../../src/kernel/events.ts"
 import type { ContextExcerpt } from "../../src/protocol/input-context.ts"
 import { fileReadExecution } from "../../src/runtime/tools/execution-descriptors.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
 
 const at = "2026-09-12T00:00:00Z"
@@ -140,7 +141,7 @@ beforeEach(() => {
     return nextFrame
   })
   vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id))
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     ...historyActions,
     selection: { sessionId: "session_1" },

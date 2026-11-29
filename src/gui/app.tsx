@@ -1,5 +1,3 @@
-import { executionEntries } from "./execution-view.ts"
-import { useTranslation } from "./i18n/use-translation.ts"
 import { GitFork, LoaderCircle, Square } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { ApprovalBar } from "./components/approval-bar.tsx"
@@ -19,14 +17,20 @@ import { SidebarNameDialog } from "./components/sidebar-name-dialog.tsx"
 import { Transcript } from "./components/transcript.tsx"
 import { TooltipProvider } from "./components/ui/tooltip.tsx"
 import { WorkspaceFrame } from "./components/workspace-frame.tsx"
+import { executionEntries } from "./execution-view.ts"
 import { useChatInterrupt } from "./hooks/use-chat-interrupt.ts"
 import {
   type ComposerRoute,
   useComposerRoute,
 } from "./hooks/use-composer-route.ts"
 import { useSessionRead } from "./hooks/use-session-read.ts"
+import { useTranslation } from "./i18n/use-translation.ts"
 import { UNCONFIRMED_INPUT_NOTICE } from "./input-recovery-memory.ts"
-import { useAppStore, useExecutionView } from "./store/app-store.ts"
+import {
+  useAppStore,
+  useExecutionView,
+  useUiOverlayStore,
+} from "./store/app-store.ts"
 import { useEngineStore } from "./store/engine-store.ts"
 
 export function App() {
@@ -63,7 +67,7 @@ export function App() {
       session.counts.items === 0
     )
   })
-  const settingsOpen = useAppStore(
+  const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
   )
   const showSessionHeader =
@@ -92,7 +96,7 @@ export function App() {
         state.selection.sessionId === interruptSessionId &&
         state.execution.activeTurnId === interruptTurnId &&
         interruptTurnId !== undefined &&
-        state.settingsSection === undefined &&
+        useUiOverlayStore.getState().settingsSection === undefined &&
         useEngineStore.getState().engineId === undefined
       )
         void state.cancelTurn(interruptTurnId)
@@ -269,7 +273,7 @@ function SessionHeader() {
 function SessionRename() {
   const { t } = useTranslation()
   const session = useAppStore((state) => state.selectedSession)
-  const revision = useAppStore((state) => state.renameDialogRevision)
+  const revision = useUiOverlayStore((state) => state.renameDialogRevision)
   const changeSidebar = useAppStore((state) => state.changeSidebar)
   const [open, setOpen] = useState(false)
   const previousRevision = useRef(revision)

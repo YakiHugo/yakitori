@@ -12,11 +12,12 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { QueuedInputs } from "../../src/gui/components/queued-inputs.tsx"
 import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
+import { textInputDraft } from "../../src/gui/input-draft.ts"
 import {
   createInitialAppState,
   useAppStore,
 } from "../../src/gui/store/app-store.ts"
-import { textInputDraft } from "../../src/gui/input-draft.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { pastePrompt } from "./prompt-editor-helpers.ts"
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }))
@@ -26,7 +27,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
 
 beforeEach(() => {
   request.mockReset()
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     selection: { sessionId: "session_1" },
     queuedItems: [

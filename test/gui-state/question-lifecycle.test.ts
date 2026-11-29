@@ -16,6 +16,7 @@ import { createEventEnvelope } from "../../src/kernel/events.ts"
 import type { ApiSessionDetail } from "../../src/protocol/application.ts"
 import { inputContent } from "../../src/protocol/user-input.ts"
 import { FakeRpcClient } from "../gui/fake-rpc-client.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const fakeRef = vi.hoisted(() => ({
   current: undefined as unknown as FakeRpcClient,
@@ -108,7 +109,7 @@ beforeEach(() => {
   inputRecoveryMemory.clear()
   questionAnswerMemory.clear()
   fakeRef.current = new FakeRpcClient()
-  useAppStore.setState(
+  setTestRendererState(
     { ...useAppStore.getInitialState(), ...createInitialAppState() },
     true,
   )

@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadGoal } from "../../src/core/goal.ts"
 import { UserMessageCell } from "../../src/gui/components/cells/user-message-cell.tsx"
 import { GoalBar, GoalEditor } from "../../src/gui/components/session-goal.tsx"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
+import {
+  useAppStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/app-store.ts"
 import type {
   ApiSessionDetail,
   ApiSetGoalRequest,
@@ -163,7 +166,7 @@ describe("session goal", () => {
       }),
     )
     expect(screen.queryByRole("region", { name: "Session goal" })).toBeNull()
-    act(() => useAppStore.getState().openGoalDialog())
+    act(() => useUiOverlayStore.getState().openGoalDialog())
     expect(screen.getByRole("textbox", { name: "Goal" })).toHaveProperty(
       "value",
       goal.objective,
@@ -174,7 +177,7 @@ describe("session goal", () => {
   it("sets an explicit token budget and removes it when the editor is blank", async () => {
     const user = userEvent.setup()
     render(<GoalEditor />)
-    act(() => useAppStore.getState().openGoalDialog())
+    act(() => useUiOverlayStore.getState().openGoalDialog())
     const input = screen.getByRole("spinbutton", {
       name: "Token budget (optional)",
     })
@@ -197,7 +200,7 @@ describe("session goal", () => {
   it("preserves unsaved edits when live accounting arrives and omits an unchanged budget", async () => {
     const user = userEvent.setup()
     render(<GoalEditor />)
-    act(() => useAppStore.getState().openGoalDialog())
+    act(() => useUiOverlayStore.getState().openGoalDialog())
     await user.type(
       screen.getByRole("textbox", { name: "Goal" }),
       " and test it",
@@ -226,7 +229,7 @@ it("keeps goal saves scoped to their conversation while the editor switches sess
     return new Promise((resolve) => pending.push(resolve))
   }
   render(<GoalEditor />)
-  act(() => useAppStore.getState().openGoalDialog())
+  act(() => useUiOverlayStore.getState().openGoalDialog())
   fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), {
     target: { value: "Save first goal" },
   })
@@ -296,7 +299,7 @@ it("does not mark a superseded goal write as the saved draft", async () => {
     })
   }
   render(<GoalEditor />)
-  act(() => useAppStore.getState().openGoalDialog())
+  act(() => useUiOverlayStore.getState().openGoalDialog())
   fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), {
     target: { value: "My pending change" },
   })
@@ -334,7 +337,7 @@ it.each([
   "1e2",
 ])("successful numeric budget %s is clean after canonical server save", async (budget) => {
   render(<GoalEditor />)
-  act(() => useAppStore.getState().openGoalDialog())
+  act(() => useUiOverlayStore.getState().openGoalDialog())
   fireEvent.change(
     screen.getByRole("spinbutton", { name: "Token budget (optional)" }),
     { target: { value: budget } },

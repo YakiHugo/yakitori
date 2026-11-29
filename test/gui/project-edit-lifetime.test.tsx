@@ -8,6 +8,7 @@ import {
   useAppStore,
 } from "../../src/gui/store/app-store.ts"
 import type { ApiProject } from "../../src/server/protocol.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
 
 const fakeRef = vi.hoisted(() => ({
@@ -32,7 +33,7 @@ const project: ApiProject = {
 beforeEach(() => {
   fakeRef.current = new FakeRpcClient()
   window.localStorage.clear()
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     projects: [project],
     currentProject: project.id,

@@ -11,18 +11,20 @@ import {
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import {
+  ChatGPTAccountActions,
   ChatGPTAccountDialogs,
   ChatGPTAccountRows,
-  ChatGPTAccountActions,
 } from "../../src/gui/components/chatgpt-connections.tsx"
-import { useChatGPTConnections } from "../../src/gui/components/use-chatgpt-connections.ts"
 import { ChatGPTUsageLink } from "../../src/gui/components/chatgpt-usage-link.tsx"
 import { ModelSelector } from "../../src/gui/components/model-selector.tsx"
+import { useChatGPTConnections } from "../../src/gui/components/use-chatgpt-connections.ts"
 import {
   createInitialAppState,
   useAppStore,
+  useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import type { ChatGPTConnectionState } from "../../src/server/chatgpt-connections.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const { request, changes, loadProviders } = vi.hoisted(() => ({
   request:
@@ -110,7 +112,7 @@ beforeEach(() => {
     throw new Error(`Unexpected RPC ${method}`)
   })
   loadProviders.mockReset().mockResolvedValue()
-  useAppStore.setState({ ...createInitialAppState(), loadProviders })
+  setTestRendererState({ ...createInitialAppState(), loadProviders })
 })
 afterEach(() => {
   cleanup()
@@ -655,7 +657,7 @@ it("shows an account catalog failure while keeping other model choices available
   await user.click(
     screen.getByRole("button", { name: "Some accounts need attention" }),
   )
-  expect(useAppStore.getState().settingsSection).toBe("providers")
+  expect(useUiOverlayStore.getState().settingsSection).toBe("providers")
 })
 
 it("resynchronizes signout and its revocation warning after navigating away during the request", async () => {

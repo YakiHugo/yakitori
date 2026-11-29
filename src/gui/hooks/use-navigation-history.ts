@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react"
-import {
-  type SettingsSection,
-  type ProviderSettingsPage,
-  useAppStore,
-} from "../store/app-store.ts"
+import { useAppStore, useUiOverlayStore } from "../store/app-store.ts"
 import {
   chooseNewEngine,
   clearEngineSelection,
   selectEngineSession,
   useEngineStore,
 } from "../store/engine-store.ts"
+import type {
+  ProviderSettingsPage,
+  SettingsSection,
+} from "../store/ui-overlay-store.ts"
 
 type Destination =
   | { kind: "session"; sessionId: string; threadId: string }
@@ -34,6 +34,7 @@ type Visit = {
 
 function currentVisit(): Visit {
   const app = useAppStore.getState()
+  const overlay = useUiOverlayStore.getState()
   const engine = useEngineStore.getState()
   return {
     destination: engine.engineId
@@ -55,12 +56,12 @@ function currentVisit(): Visit {
             threadId: app.threadId,
           },
     settings:
-      app.settingsSection === undefined
+      overlay.settingsSection === undefined
         ? undefined
         : {
-            section: app.settingsSection,
-            ...(app.settingsSection === "providers"
-              ? { providerPage: app.providerSettingsPage }
+            section: overlay.settingsSection,
+            ...(overlay.settingsSection === "providers"
+              ? { providerPage: overlay.providerSettingsPage }
               : {}),
           },
     intent: app.sessionSelectionIntentRevision,
@@ -135,10 +136,12 @@ export function useNavigationHistory() {
       })
     }
     const unsubscribeApp = useAppStore.subscribe(record)
+    const unsubscribeOverlay = useUiOverlayStore.subscribe(record)
     const unsubscribeEngine = useEngineStore.subscribe(record)
     return () => {
       active = false
       unsubscribeApp()
+      unsubscribeOverlay()
       unsubscribeEngine()
     }
   }, [])
@@ -176,10 +179,12 @@ export function useNavigationHistory() {
       }
     }
     if (visit.settings) {
-      app.openSettings(visit.settings.section)
+      useUiOverlayStore.getState().openSettings(visit.settings.section)
       if (visit.settings.providerPage)
-        app.setProviderSettingsPage(visit.settings.providerPage)
-    } else app.closeSettings()
+        useUiOverlayStore
+          .getState()
+          .setProviderSettingsPage(visit.settings.providerPage)
+    } else useUiOverlayStore.getState().closeSettings()
     setPosition({ back: index > 0, forward: index < state.visits.length - 1 })
   }
   return {

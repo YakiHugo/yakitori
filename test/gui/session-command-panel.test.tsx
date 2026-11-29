@@ -9,6 +9,7 @@ import {
   useAppStore,
 } from "../../src/gui/store/app-store.ts"
 import type { ApiReadSubscriptionResponse } from "../../src/protocol/application.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const { request } = vi.hoisted(() => ({
   request: vi.fn<(method: string, params: object) => Promise<unknown>>(),
@@ -51,7 +52,7 @@ it("shows the selected session's MCP servers and their connection state", async 
       },
     ],
   })
-  useAppStore.setState({
+  setTestRendererState({
     selection: { sessionId: "session_a" },
     commandPanel: { kind: "mcp", sessionId: "session_a" },
   })
@@ -81,7 +82,7 @@ it("uses the last model context and the provider's reported quota window", async
       },
     },
   })
-  useAppStore.setState({
+  setTestRendererState({
     selection: { sessionId: "session_a" },
     selectedSession: {
       id: "session_a",
@@ -151,7 +152,7 @@ it("keeps quota values and errors with their provider while the same status pane
       responses.set(provider, pending)
     })
   })
-  useAppStore.setState({
+  setTestRendererState({
     accounts: ["codex", "grok", "kimi-code"].map((name) => ({
       name,
       models: [],
@@ -243,7 +244,7 @@ it("shows the active API key's reported budget and refresh time in session statu
     },
   }
   request.mockResolvedValue(response)
-  useAppStore.setState({
+  setTestRendererState({
     accounts: [{ name: "router-work", models: [] }],
     selection: { sessionId: "session_a" },
     commandPanel: { kind: "status", sessionId: "session_a" },
@@ -285,7 +286,7 @@ it("renders a financial permission failure as unknown in session status", async 
     },
   }
   request.mockResolvedValue(response)
-  useAppStore.setState({
+  setTestRendererState({
     accounts: [{ name: "deepseek-work", models: [] }],
     selection: { sessionId: "session_a" },
     commandPanel: { kind: "status", sessionId: "session_a" },

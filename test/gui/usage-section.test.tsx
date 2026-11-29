@@ -19,6 +19,7 @@ import {
   usageCalendar,
   usageView,
 } from "../../src/gui/usage-view.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const latest = {
   ...emptyUsage,
@@ -71,7 +72,7 @@ const summary: ThreadUsageSummary = {
 }
 
 beforeEach(() =>
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     usage: { summary, loading: false },
   }),

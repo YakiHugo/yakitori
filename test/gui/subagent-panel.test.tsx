@@ -18,6 +18,7 @@ import {
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
 import { turnHistoryFixture } from "../fixtures/turn-history.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient, type FakeSessionStream } from "./fake-rpc-client.ts"
 import { inputParts } from "./input-fixtures.ts"
 
@@ -233,7 +234,7 @@ beforeEach(() => {
   rpc = new FakeRpcClient()
   seq = 0
   vi.mocked(createAppRpcClient).mockReturnValue(rpc as unknown as AppRpcClient)
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     selection: { sessionId: "parent" },
     promptDraft: inputParts("Parent draft"),

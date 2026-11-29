@@ -7,6 +7,7 @@ import {
   createInitialAppState,
   useAppStore,
 } from "../../src/gui/store/app-store.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
 
 const fakeRef = vi.hoisted(() => ({
@@ -20,7 +21,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", async (importOriginal) => ({
 beforeEach(() => {
   fakeRef.current = new FakeRpcClient()
   window.localStorage.clear()
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     sidebar: {
       sections: [

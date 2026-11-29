@@ -1,12 +1,12 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { useEffect, useRef, useState } from "react"
 import type {
   ModelCatalogResponse,
   ProviderModelSettings,
 } from "../../protocol/providers.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { createSettingsWriter } from "../lib/settings-writer.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useAppStore, useUiOverlayStore } from "../store/app-store.ts"
 import { ModelConfigurationPanel } from "./model-configuration-panel.tsx"
 import { ProviderModels } from "./provider-models.tsx"
 import { Button } from "./ui/button.tsx"
@@ -63,8 +63,8 @@ function AccountModels({
   const request = useRef(0)
   const readNeeded = useRef(false)
   const mounted = useRef(true)
-  const page = useAppStore((state) => state.providerSettingsPage)
-  const navigate = useAppStore((state) => state.setProviderSettingsPage)
+  const page = useUiOverlayStore((state) => state.providerSettingsPage)
+  const navigate = useUiOverlayStore((state) => state.setProviderSettingsPage)
   const editing =
     page.kind === "account"
       ? catalog?.models.find((model) => model.id === page.modelId)

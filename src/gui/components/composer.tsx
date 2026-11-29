@@ -1,4 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { useCallback, useContext, useRef, useState } from "react"
 import { GOAL_DIRECTIVE } from "../../protocol/directives.ts"
 import { canResumeTurn } from "../../protocol/turn-recovery.ts"
@@ -12,6 +11,7 @@ import {
   type ComposerRoute,
   useComposerRoute,
 } from "../hooks/use-composer-route.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import {
   attachmentInputDraft,
   sameInputDraft,
@@ -23,6 +23,7 @@ import {
   selectCurrentThreadId,
   useAppStore,
   useExecutionView,
+  useUiOverlayStore,
 } from "../store/app-store.ts"
 import { usePreferencesStore } from "../store/preferences-store.ts"
 import { useThreadScopeState } from "../store/thread-scope-store.ts"
@@ -60,8 +61,10 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const inFlightActions = useAppStore((state) => state.inFlightActions)
   const sendShortcut = usePreferencesStore((state) => state.sendShortcut)
   const sessionId = useAppStore((state) => state.selection.sessionId)
-  const commandPanel = useAppStore((state) => state.commandPanel)
-  const closeCommandPanel = useAppStore((state) => state.closeCommandPanel)
+  const commandPanel = useUiOverlayStore((state) => state.commandPanel)
+  const closeCommandPanel = useUiOverlayStore(
+    (state) => state.closeCommandPanel,
+  )
   const selectionRevision = useAppStore(
     (state) => state.sessionSelectionIntentRevision,
   )
@@ -72,7 +75,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const resumeTurn = useAppStore((state) => state.resumeTurn)
   const changeSidebar = useAppStore((state) => state.changeSidebar)
   const setGoal = useAppStore((state) => state.setGoal)
-  const openGoalDialog = useAppStore((state) => state.openGoalDialog)
+  const openGoalDialog = useUiOverlayStore((state) => state.openGoalDialog)
   const view = useExecutionView()
   const lastTurn = Object.entries(view.turnTimings).at(-1)
   const [attachmentError, setAttachmentError] = useThreadScopeState<
@@ -282,14 +285,14 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
         conversationScroll?.jumpToBottom()
         if (images.length === 0 && excerpts.length === 0) {
           if (text === "/status" || text === "/mcp") {
-            useAppStore
+            useUiOverlayStore
               .getState()
               .openCommandPanel(text.slice(1) as "status" | "mcp")
             setPromptDraft(textInputDraft(""))
             return
           }
           if (text === "/model") {
-            useAppStore.getState().openModelPicker()
+            useUiOverlayStore.getState().openModelPicker()
             setPromptDraft(textInputDraft(""))
             return
           }
@@ -298,12 +301,12 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
             return
           }
           if (text === "/rename" && sessionId) {
-            useAppStore.getState().openRenameDialog()
+            useUiOverlayStore.getState().openRenameDialog()
             setPromptDraft(textInputDraft(""))
             return
           }
           if (text === "/usage") {
-            useAppStore.getState().openSettings("subscriptions")
+            useUiOverlayStore.getState().openSettings("subscriptions")
             setPromptDraft(textInputDraft(""))
             return
           }

@@ -20,6 +20,7 @@ import {
 } from "../../src/gui/store/workspace-store.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
 import type { GitStatusResponse } from "../../src/server/workspace.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
 
 const { request, listAgents, openUrlTarget } = vi.hoisted(() => ({
@@ -72,7 +73,7 @@ beforeEach(() => {
       ? { available: true, pullRequests: [] }
       : { repository: true, branch: "main", entries: [] },
   )
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     selection: { sessionId: "session-1" },
     selectedSession: session(),

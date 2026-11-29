@@ -33,9 +33,9 @@ import type { InputContent, InputDraft } from "../../protocol/user-input.ts"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import { parseUserQuestions } from "../../protocol/user-interaction.ts"
 import {
+  appendTurnActivityPage,
   createExecutionViewState,
   type ExecutionView,
-  appendTurnActivityPage,
   type ExecutionViewState,
   executionEntries,
   projectExecutionView,
@@ -72,17 +72,19 @@ import {
 import { questionAnswerMemory } from "../question-answer-memory.ts"
 import { type RetainedSessionStream } from "./background-session-streams.ts"
 import {
+  createSessionStreamCache,
+  type EarlierHistoryPage,
+  executionViewKey,
+  type SessionSelection,
+} from "./session-stream-cache.ts"
+import {
   readThreadScopeValue,
   removeThreadScope,
   writeThreadScopeValue,
 } from "./thread-scope-store.ts"
+import { createUiOverlayStore } from "./ui-overlay-store.ts"
 import { useWorkspaceStore } from "./workspace-store.ts"
-import {
-  type SessionSelection,
-  type EarlierHistoryPage,
-  executionViewKey,
-  createSessionStreamCache,
-} from "./session-stream-cache.ts"
+
 const createDraftThreadId = (): string => `draft_${crypto.randomUUID()}`
 const firstInputDraftSessionId = "draft_first_input"
 const unsentProjectKey = (projectId: string | undefined): string =>
@@ -133,29 +135,11 @@ export type SubscriptionUsageState = Readonly<{
   updatedAt?: number
 }>
 
-export type SettingsSection =
-  | "general"
-  | "runtime"
-  | "notifications"
-  | "providers"
-  | "subscriptions"
-  | "mcp"
-  | "usage"
-
 export type UsageState = Readonly<{
   summary?: ApiReadUsageResponse["usage"]
   loading: boolean
   error?: string
 }>
-
-export type ProviderSettingsPage =
-  | Readonly<{ kind: "accounts" | "catalog" }>
-  | Readonly<{
-      kind: "account"
-      accountKind: "configured" | "chatgpt"
-      accountId: string
-      modelId?: string
-    }>
 
 export type AppStoreData = {
   streamCache: ReturnType<typeof createSessionStreamCache>
@@ -223,20 +207,7 @@ export type AppStoreData = {
   // Project ids the user collapsed in the sidebar; projects expand by
   // default, so only collapsed ids are recorded (persisted locally).
   collapsedProjects: Record<string, boolean>
-  // The settings page replaces the main conversation area while set.
-  settingsSection: SettingsSection | undefined
-  providerSettingsPage: ProviderSettingsPage
   usage: UsageState
-  // Incremented to ask the session header to open its goal editor.
-  goalDialogRevision: number
-  modelPickerRevision: number
-  renameDialogRevision: number
-  commandPanel:
-    | Readonly<{
-        sessionId?: string
-        kind: "status" | "mcp"
-      }>
-    | undefined
 }
 
 export type AppStoreActions = {
@@ -322,17 +293,9 @@ export type AppStoreActions = {
     sessionId: string | undefined,
     selection: ModelSelection | undefined,
   ): void
-  openSettings(section?: SettingsSection): void
-  closeSettings(): void
-  setProviderSettingsPage(page: ProviderSettingsPage): void
   loadUsage(): Promise<void>
-  openGoalDialog(): void
   setGoal(input: ApiSetGoalRequest): Promise<boolean>
   clearGoal(sessionId: string): Promise<boolean>
-  openModelPicker(): void
-  openRenameDialog(): void
-  openCommandPanel(kind: "status" | "mcp"): void
-  closeCommandPanel(): void
   // False while any provider's quota snapshot is missing or older than 30s.
   subscriptionsFresh(): boolean
 }
@@ -411,16 +374,20 @@ export function createInitialAppState(): AppStoreData {
     stream: undefined,
     currentProject: undefined,
     collapsedProjects: initialCollapsedFlags("yakitori.collapsedProjects"),
-    settingsSection: undefined,
-    providerSettingsPage: { kind: "accounts" },
     usage: { loading: false },
-    goalDialogRevision: 0,
-    modelPickerRevision: 0,
-    renameDialogRevision: 0,
-    commandPanel: undefined,
   }
 }
 
+export const useUiOverlayStore = createUiOverlayStore({
+  selectedSessionId: (): string | undefined =>
+    useAppStore.getState().selection.sessionId,
+  opened(section) {
+    const state = useAppStore.getState()
+    if (section === "subscriptions" && !state.subscriptionsFresh())
+      void state.loadSubscriptions()
+    if (section === "usage") void state.loadUsage()
+  },
+})
 export const useAppStore = create<AppStore>()((set, get, store) => {
   let activeTaskCount = 0
   store.subscribe((state, previous) => {
@@ -724,8 +691,8 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
     const before = get().historyBefore
     const rolloutId = get().selectedSession?.rolloutId
     if (!selection || before === undefined || rolloutId === undefined) return
-    const cached=get().streamCache.earlierHistoryPage
-    if(cached && isCurrentEarlierPage(cached))return cached
+    const cached = get().streamCache.earlierHistoryPage
+    if (cached && isCurrentEarlierPage(cached)) return cached
     const response = getAppRpcClient(selection.apiBase)
       .request("session/turns/list", {
         sessionId: selection.sessionId,
@@ -2650,6 +2617,10 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
     },
 
     clearSessionSelection: (input) => {
+      useUiOverlayStore.setState({
+        settingsSection: undefined,
+        commandPanel: undefined,
+      })
       parkSelectedStream()
       set((state) => ({
         sessionDrafts: stashSessionDraft(state),
@@ -2663,7 +2634,6 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         queuedItems: [],
         sessionSkills: [],
         sessionSkillsError: undefined,
-        commandPanel: undefined,
         promptDraft:
           state.selection.sessionId === undefined
             ? state.promptDraft
@@ -2673,7 +2643,6 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
             ? state.promptExcerpts
             : state.newSessionExcerpts,
         hydratingSessionId: undefined,
-        settingsSection: undefined,
         sessionSelectionIntentRevision:
           state.sessionSelectionIntentRevision + 1,
       }))
@@ -2696,14 +2665,20 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         get().selection.sessionId === undefined &&
         get().currentProject === projectId
       ) {
-        set((state) => ({
+        useUiOverlayStore.setState({
           settingsSection: undefined,
           commandPanel: undefined,
+        })
+        set((state) => ({
           composerFocusRevision: state.composerFocusRevision + 1,
         }))
         return
       }
       const state = get()
+      useUiOverlayStore.setState({
+        settingsSection: undefined,
+        commandPanel: undefined,
+      })
       parkSelectedStream()
       set({
         sessionDrafts: stashSessionDraft(state),
@@ -2716,8 +2691,6 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         hydratingSessionId: undefined,
         historyBefore: undefined,
         sessionSkills: [],
-        commandPanel: undefined,
-        settingsSection: undefined,
         promptExcerpts:
           state.selection.sessionId === undefined
             ? state.promptExcerpts
@@ -3469,6 +3442,10 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         (get().stream !== undefined || get().hydratingSessionId === sessionId)
       )
         return
+      useUiOverlayStore.setState({
+        settingsSection: undefined,
+        commandPanel: undefined,
+      })
       const summary = suppliedSummary ?? findSessionSummary(get(), sessionId)
       if (suppliedSummary !== undefined) {
         const key = sessionListKey(suppliedSummary.projectId, {
@@ -3577,8 +3554,6 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         ),
         queuedItems: cached?.queuedItems ?? [],
         sessionSkills: [],
-        commandPanel: undefined,
-        settingsSection: undefined,
         ...takeSessionDraft(stashSessionDraft(state), sessionId),
       }))
       if (retained !== undefined) retained.activate(selection.revision)
@@ -4289,21 +4264,6 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
         set({ userPreference: response.userPreference })
       }, isCurrent)
     },
-
-    openSettings: (section = "general") => {
-      set({
-        settingsSection: section,
-        providerSettingsPage: { kind: "accounts" },
-      })
-      if (section === "subscriptions" && !get().subscriptionsFresh())
-        void get().loadSubscriptions()
-      if (section === "usage") void get().loadUsage()
-    },
-    closeSettings: () => set({ settingsSection: undefined }),
-    setProviderSettingsPage: (page) =>
-      set({ settingsSection: "providers", providerSettingsPage: page }),
-    openGoalDialog: () =>
-      set((state) => ({ goalDialogRevision: state.goalDialogRevision + 1 })),
     setGoal: async (input) => {
       const apiBase = get().apiBase
       const historyAtRequest = historyRevision(apiBase, input.sessionId)
@@ -4375,24 +4335,6 @@ export const useAppStore = create<AppStore>()((set, get, store) => {
       })
       return completed
     },
-    openModelPicker: () =>
-      set((state) => ({
-        modelPickerRevision: state.modelPickerRevision + 1,
-      })),
-    openRenameDialog: () =>
-      set((state) => ({
-        renameDialogRevision: state.renameDialogRevision + 1,
-      })),
-    openCommandPanel: (kind) =>
-      set({
-        commandPanel: {
-          ...(get().selection.sessionId === undefined
-            ? {}
-            : { sessionId: get().selection.sessionId }),
-          kind,
-        },
-      }),
-    closeCommandPanel: () => set({ commandPanel: undefined }),
     subscriptionsFresh: () => {
       const states = get().subscriptionsByProvider
       return (

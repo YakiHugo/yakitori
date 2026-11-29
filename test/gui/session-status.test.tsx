@@ -12,6 +12,7 @@ import { useSessionRead } from "../../src/gui/hooks/use-session-read.ts"
 import {
   createInitialAppState,
   useAppStore,
+  useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import { useEngineStore } from "../../src/gui/store/engine-store.ts"
 import {
@@ -22,6 +23,7 @@ import type {
   ApiSessionDetail,
   ApiSessionSummary,
 } from "../../src/protocol/application.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const summary: ApiSessionSummary = {
   id: "session_status",
@@ -285,14 +287,14 @@ describe("session read acknowledgement", () => {
     renderHook(() => useSessionRead())
     expect(useSessionReadStore.getState().readSeqs).toEqual({})
     act(() =>
-      useAppStore.setState({
+      setTestRendererState({
         hydratingSessionId: undefined,
         settingsSection: "general",
       }),
     )
     expect(useSessionReadStore.getState().readSeqs).toEqual({})
     vi.mocked(document.hasFocus).mockReturnValue(false)
-    act(() => useAppStore.setState({ settingsSection: undefined }))
+    act(() => useUiOverlayStore.setState({ settingsSection: undefined }))
     expect(useSessionReadStore.getState().readSeqs).toEqual({})
     vi.mocked(document.hasFocus).mockReturnValue(true)
     act(() => window.dispatchEvent(new Event("focus")))

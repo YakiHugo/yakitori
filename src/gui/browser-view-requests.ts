@@ -2,7 +2,7 @@ import type {
   WorkspaceBrowserBridge,
   WorkspaceBrowserShowRequest,
 } from "../protocol/workspace-browser.ts"
-import { useAppStore } from "./store/app-store.ts"
+import { useAppStore, useUiOverlayStore } from "./store/app-store.ts"
 import {
   selectWorkspacePresentation,
   useWorkspaceStore,
@@ -23,7 +23,7 @@ export function connectBrowserViewRequests(
         app.sessionThreadIds[request.ownerSessionId] ?? request.ownerSessionId
       return (
         mounted &&
-        app.settingsSection === undefined &&
+        useUiOverlayStore.getState().settingsSection === undefined &&
         workspace.sessionId === ownerThreadId &&
         workspace.tabs.some(
           (tab) =>

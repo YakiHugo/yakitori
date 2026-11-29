@@ -25,6 +25,7 @@ import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
   createInitialAppState,
   useAppStore,
+  useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import {
   defaultPreferences,
@@ -39,6 +40,7 @@ import {
 } from "../../src/kernel/events.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
 import { inputParts } from "./input-fixtures.ts"
 import { pastePrompt, selectPrompt } from "./prompt-editor-helpers.ts"
@@ -1699,7 +1701,7 @@ describe("slash command menu", () => {
       },
     }
     const openModelPicker = vi.fn()
-    useAppStore.setState({
+    setTestRendererState({
       selection: { sessionId: "session_1" },
       promptDraft: inputParts("/mod", [image]),
       openModelPicker,
@@ -1789,7 +1791,7 @@ describe("slash command menu", () => {
     // Cycle back to the first command.
     await user.keyboard("{ArrowDown}{ArrowUp}{Enter}")
 
-    expect(useAppStore.getState().commandPanel?.kind).toBe("status")
+    expect(useUiOverlayStore.getState().commandPanel?.kind).toBe("status")
   })
 
   it("routes status and MCP commands to data panels without sending a message", async () => {
@@ -1806,7 +1808,7 @@ describe("slash command menu", () => {
 
     await pastePrompt(screen.getByRole("textbox"), "/status")
     await user.keyboard("{Enter}")
-    expect(useAppStore.getState().commandPanel).toEqual({
+    expect(useUiOverlayStore.getState().commandPanel).toEqual({
       kind: "status",
       sessionId: "session_1",
     })
@@ -1819,7 +1821,7 @@ describe("slash command menu", () => {
 
     await pastePrompt(screen.getByRole("textbox"), "/mcp")
     await user.keyboard("{Enter}")
-    expect(useAppStore.getState().commandPanel).toEqual({
+    expect(useUiOverlayStore.getState().commandPanel).toEqual({
       kind: "mcp",
       sessionId: "session_1",
     })
@@ -1838,7 +1840,7 @@ describe("slash command menu", () => {
 
     await pastePrompt(screen.getByRole("textbox"), "/model")
     await user.keyboard("{Enter}")
-    expect(useAppStore.getState().modelPickerRevision).toBe(1)
+    expect(useUiOverlayStore.getState().modelPickerRevision).toBe(1)
     expect(useAppStore.getState().promptDraft).toEqual(inputParts(""))
   })
 
@@ -2065,7 +2067,7 @@ describe("goal command", () => {
     // second submits the bare directive.
     await user.keyboard("{Enter}")
     await user.keyboard("{Enter}")
-    expect(useAppStore.getState().goalDialogRevision).toBe(1)
+    expect(useUiOverlayStore.getState().goalDialogRevision).toBe(1)
     expect(admitInput).not.toHaveBeenCalled()
   })
 })
@@ -2488,7 +2490,7 @@ describe("model selector", () => {
     await user.click(combinedSelector())
     expect(screen.queryByRole("group")).toBeNull()
     await user.click(screen.getByRole("button", { name: "Manage accounts" }))
-    expect(useAppStore.getState().settingsSection).toBe("providers")
+    expect(useUiOverlayStore.getState().settingsSection).toBe("providers")
   })
 
   it.each([
@@ -2517,7 +2519,7 @@ describe("model selector", () => {
     ).toEqual(unavailable)
     await user.click(combinedSelector())
     expect(screen.queryByRole("button", { name: /^Default/ })).toBeNull()
-    expect(useAppStore.getState().settingsSection).toBeUndefined()
+    expect(useUiOverlayStore.getState().settingsSection).toBeUndefined()
     await user.click(screen.getByRole("button", { name: "GPT 5.1 Codex" }))
     expect(useAppStore.getState().modelSelections.session_1).toEqual({
       provider: "openai",

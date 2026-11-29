@@ -1,4 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import {
   ArrowUpRight,
   ChartNoAxesColumnIncreasing,
@@ -6,8 +5,9 @@ import {
 } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import type { ApiReadSubscriptionResponse } from "../../protocol/application.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useAppStore, useUiOverlayStore } from "../store/app-store.ts"
 import { AccountFinancials } from "./account-financials.tsx"
 import { ChatGPTUsageLink } from "./chatgpt-usage-link.tsx"
 import { formatPlan, formatResetTime } from "./subscription-panel.tsx"
@@ -48,7 +48,7 @@ function AccountUsagePopover({
     (state) => state.usage.summary?.recentAccountIds,
   )
   const loadUsage = useAppStore((state) => state.loadUsage)
-  const openSettings = useAppStore((state) => state.openSettings)
+  const openSettings = useUiOverlayStore((state) => state.openSettings)
   const [open, setOpen] = useState(false)
   const [tooltip, setTooltip] = useState(false)
   const [showAccounts, setShowAccounts] = useState(false)

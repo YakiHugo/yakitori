@@ -20,6 +20,7 @@ import {
   createInitialAppState,
   sessionListKey,
   useAppStore,
+  useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import { createEventEnvelope, EventType } from "../../src/kernel/events.ts"
 import type { AppSessionEventEnvelope } from "../../src/protocol/events.ts"
@@ -89,7 +90,7 @@ describe("app shell", () => {
     expect(
       within(toolbar).getByRole("heading", { name: "Renamed task" }),
     ).toBeDefined()
-    act(() => useAppStore.getState().openSettings())
+    act(() => useUiOverlayStore.getState().openSettings())
     expect(
       within(toolbar).queryByRole("heading", { name: "Renamed task" }),
     ).toBeNull()

@@ -1,10 +1,11 @@
 import { createRoot } from "react-dom/client"
 import { ModelSelector } from "../../../src/gui/components/model-selector.tsx"
 import { SettingsPage } from "../../../src/gui/components/settings-page.tsx"
-import { useAppStore } from "../../../src/gui/store/app-store.ts"
+import { useUiOverlayStore } from "../../../src/gui/store/app-store.ts"
+import { setTestRendererState } from "../../support/renderer-state-fixture.ts"
 import "../../../src/gui/styles/globals.css"
 
-useAppStore.setState({
+setTestRendererState({
   apiBase: window.location.origin,
   settingsSection: "providers",
   providers: [
@@ -24,7 +25,7 @@ useAppStore.setState({
   defaultModel: "qa-model",
 })
 function RendererFixture() {
-  const settings = useAppStore((state) => state.settingsSection)
+  const settings = useUiOverlayStore((state) => state.settingsSection)
   return (
     <div style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
       {settings ? (
@@ -34,7 +35,9 @@ function RendererFixture() {
           <h1>Conversation</h1>
           <button
             type="button"
-            onClick={() => useAppStore.getState().openSettings("providers")}
+            onClick={() =>
+              useUiOverlayStore.getState().openSettings("providers")
+            }
           >
             Open Providers settings
           </button>

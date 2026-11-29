@@ -14,6 +14,7 @@ import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
 import {
   createInitialAppState,
   useAppStore,
+  useUiOverlayStore,
 } from "../../src/gui/store/app-store.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
 
@@ -97,7 +98,7 @@ afterEach(() => {
 
 it("opens MCP settings with global status when no conversation is selected", async () => {
   const user = userEvent.setup()
-  useAppStore.setState({ settingsSection: "general" })
+  useUiOverlayStore.setState({ settingsSection: "general" })
   render(<SettingsPage />)
   await user.click(screen.getByRole("button", { name: "MCP servers" }))
   expect(await screen.findByText("docs")).toBeDefined()

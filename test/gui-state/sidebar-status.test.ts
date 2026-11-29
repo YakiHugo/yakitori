@@ -14,6 +14,7 @@ import type {
 } from "../../src/protocol/application.ts"
 import type { SessionSidebar } from "../../src/protocol/sidebar.ts"
 import { FakeRpcClient } from "../gui/fake-rpc-client.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const fakeRef = vi.hoisted(() => ({
   current: undefined as unknown as FakeRpcClient,
@@ -103,7 +104,7 @@ beforeEach(() => {
   globalThis.localStorage.clear()
   inputRecoveryMemory.clear()
   fakeRef.current = new FakeRpcClient()
-  useAppStore.setState(
+  setTestRendererState(
     { ...useAppStore.getInitialState(), ...createInitialAppState() },
     true,
   )

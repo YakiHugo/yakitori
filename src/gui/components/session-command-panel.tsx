@@ -1,10 +1,14 @@
-import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { Gauge, Server } from "lucide-react"
 import { useEffect, useState } from "react"
 import type { ApiSubscriptionProvider } from "../../protocol/application.ts"
 import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
+import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore, useExecutionView } from "../store/app-store.ts"
+import {
+  useAppStore,
+  useExecutionView,
+  useUiOverlayStore,
+} from "../store/app-store.ts"
 import { AccountFinancials } from "./account-financials.tsx"
 
 type McpServers = RpcMethodResponses["mcp/status"]["servers"]
@@ -13,7 +17,7 @@ type Subscription = RpcMethodResponses["subscription/read"]["subscription"]
 const number = new Intl.NumberFormat()
 
 export function SessionCommandPanel() {
-  const panel = useAppStore((state) => state.commandPanel)
+  const panel = useUiOverlayStore((state) => state.commandPanel)
   const selectedId = useAppStore((state) => state.selection.sessionId)
   if (!panel || panel.sessionId !== selectedId) return null
   return (
@@ -30,7 +34,7 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
   const session = useAppStore((state) => state.selectedSession)
   const selectedId = useAppStore((state) => state.selection.sessionId)
   const providers = useAppStore((state) => state.accounts)
-  const close = useAppStore((state) => state.closeCommandPanel)
+  const close = useUiOverlayStore((state) => state.closeCommandPanel)
   const view = useExecutionView()
   const [servers, setServers] = useState<McpServers>()
   const [subscriptionResult, setSubscriptionResult] =

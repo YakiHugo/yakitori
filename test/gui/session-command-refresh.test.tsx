@@ -2,11 +2,9 @@
 import { act, cleanup, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SessionCommandPanel } from "../../src/gui/components/session-command-panel.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { createInitialAppState } from "../../src/gui/store/app-store.ts"
 import type { McpStatusChangedNotification } from "../../src/protocol/rpc-methods.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const { request, changes } = vi.hoisted(() => ({
   request: vi.fn<(method: string, params: object) => Promise<unknown>>(),
@@ -24,7 +22,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
   }),
 }))
 beforeEach(() => {
-  useAppStore.setState({
+  setTestRendererState({
     ...createInitialAppState(),
     selection: { sessionId: "session-a" },
     commandPanel: { kind: "mcp", sessionId: "session-a" },
