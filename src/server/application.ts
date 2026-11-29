@@ -695,7 +695,7 @@ export async function createYakitoriApplication(
           attachmentUploads,
           reportOperationalFailure: reporter,
           userAgent: serverUserAgent,
-          onMessageProcessor: (processor) => {
+          subscribeNotifications: (processor) => {
             const publish = (method: string, params: unknown) =>
               processor.broadcastNotification(method, params)
             subscribers.add(publish)

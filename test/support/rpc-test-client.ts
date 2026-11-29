@@ -4,7 +4,7 @@ import type {
   RpcMethodResponses,
 } from "../../src/protocol/rpc-methods.ts"
 
-export async function createChatGPTRpcClient(baseUrl: string) {
+export async function createRpcTestClient(baseUrl: string) {
   const ws = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/rpc`)
   await new Promise<void>((resolve, reject) => {
     ws.once("open", resolve)
@@ -31,7 +31,7 @@ export async function createChatGPTRpcClient(baseUrl: string) {
     })
   }
   await request("initialize", {
-    clientInfo: { name: "siwc-fixture", version: "1" },
+    clientInfo: { name: "rpc-test", version: "1" },
   })
   return { request, frames, close: () => ws.close() }
 }

@@ -69,9 +69,9 @@ type YakitoriHttpServerCommonOptions = {
   readonly messageProcessor?: MessageProcessor
   // Server-initiated notifications (session activity, server-side renames)
   // reach every connected client through the processor's broadcast.
-  readonly onMessageProcessor?: (
+  readonly subscribeNotifications?: (
     processor: Pick<MessageProcessor, "broadcastNotification">,
-  ) => void | (() => void)
+  ) => () => void
   readonly userAgent?: string
   readonly diagnostics?: () => Readonly<Record<string, number>>
 }
@@ -179,8 +179,10 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
         ? {}
         : { diagnostics: options.diagnostics }),
     })
-  const unsubscribe = options.onMessageProcessor?.(messageProcessor)
-  if (unsubscribe) server.once("close", unsubscribe)
+  server.on("listening", () => {
+    const unsubscribe = options.subscribeNotifications?.(messageProcessor)
+    if (unsubscribe) server.once("close", unsubscribe)
+  })
   attachWebsocketRpcTransport(server, {
     processor: messageProcessor,
     reportOperationalFailure: reporter,

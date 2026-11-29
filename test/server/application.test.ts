@@ -18,16 +18,22 @@ import { PersistContext } from "../../src/core/thread-store.ts"
 import { createMateKernel } from "../../src/mates/mate-kernel.ts"
 import { createSqliteMateStore } from "../../src/mates/sqlite-mate-store.ts"
 import { BrowserControlError } from "../../src/protocol/desktop-browser.ts"
+import type {
+  SkillsSnapshot,
+  SkillsSource,
+} from "../../src/runtime/extensions/skills.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
+import {
+  type ModelRequest,
+  ModelStopReason,
+} from "../../src/runtime/models/model.ts"
+import { listCatalogModels } from "../../src/runtime/models/model-catalog.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { toolContentText } from "../../src/runtime/models/model-tool-content.ts"
 import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
 import codexRelease from "../../src/runtime/providers/codex-client-version.json" with {
   type: "json",
 }
-import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
-import { type ModelRequest, ModelStopReason } from "../../src/runtime/models/model.ts"
-import { listCatalogModels } from "../../src/runtime/models/model-catalog.ts"
-import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
-import { toolContentText } from "../../src/runtime/models/model-tool-content.ts"
-import type { SkillsSnapshot, SkillsSource } from "../../src/runtime/extensions/skills.ts"
 import {
   createYakitoriApplication,
   resolveWorkspaceDirectory,
@@ -52,6 +58,7 @@ import {
   createFauxProvider,
   readRequestAsset,
 } from "../support/faux-provider.ts"
+import { createRpcTestClient } from "../support/rpc-test-client.ts"
 import { deferred } from "./rpc/testkit.ts"
 
 async function listen(server: HttpServer): Promise<string> {
@@ -533,6 +540,69 @@ describe("application composition", () => {
       } finally {
         await application?.close()
         fetchMock.mockRestore()
+      }
+    })
+  })
+
+  it("delivers goal changes through each listening HTTP server and keeps the remaining server subscribed after close", async () => {
+    await withApplicationRoot(async (rootDir, workspace) => {
+      const application = await createYakitoriApplication(
+        testApplicationOptions({ rootDir, workspace }),
+      )
+      const first = application.createHttpServer()
+      const second = application.createHttpServer()
+      const clients = await Promise.all(
+        [first, second].map(async (server) =>
+          createRpcTestClient(await listen(server)),
+        ),
+      )
+      try {
+        const created = await application.handlers.createSession()
+        expectOk(created)
+        const sessionId = created.value.session.id
+        expectOk(
+          await application.handlers.setGoal({
+            sessionId,
+            objective: "First objective",
+            status: "paused",
+          }),
+        )
+        for (const client of clients) {
+          await vi.waitFor(() =>
+            expect(
+              client.frames
+                .map((frame) => JSON.parse(frame))
+                .filter((frame) => frame.method === "goal/changed"),
+            ).toMatchObject([
+              { params: { sessionId, goal: { objective: "First objective" } } },
+            ]),
+          )
+        }
+        clients[1]?.close()
+        await closeServer(second)
+        expectOk(
+          await application.handlers.setGoal({
+            sessionId,
+            objective: "Updated objective",
+            status: "paused",
+          }),
+        )
+        await vi.waitFor(() =>
+          expect(
+            clients[0]?.frames
+              .map((frame) => JSON.parse(frame))
+              .filter((frame) => frame.method === "goal/changed"),
+          ).toMatchObject([
+            { params: { goal: { objective: "First objective" } } },
+            { params: { goal: { objective: "Updated objective" } } },
+          ]),
+        )
+      } finally {
+        for (const client of clients) client.close()
+        await Promise.all(
+          [first, second].filter((server) => server.listening).map(closeServer),
+        )
+        await application.close()
       }
     })
   })
