@@ -1,19 +1,18 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { Check, ChevronDown, Folder, Plus, Search, X } from "lucide-react"
 import { useId, useLayoutEffect, useRef, useState } from "react"
-import { useAppStore } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { CreateProjectDialog } from "./sidebar-add-project.tsx"
 import "./new-session-welcome.css"
 
 export function NewSessionWelcome() {
   const { t } = useTranslation()
-  const projects = useAppStore((state) => state.projects)
-  const projectId = useAppStore((state) =>
-    state.selectedSession === undefined
-      ? state.currentProject
-      : state.selectedSession.projectId,
-  )
-  const hasSession = useAppStore(
+  const projects = useSidebarStore((state) => state.projects)
+  const selectedSession = useSessionStore((state) => state.selectedSession)
+  const currentProject = useSidebarStore((state) => state.currentProject)
+  const projectId =
+    selectedSession === undefined ? currentProject : selectedSession.projectId
+  const hasSession = useSessionStore(
     (state) => state.selection.sessionId !== undefined,
   )
   const [query, setQuery] = useState("")
@@ -38,7 +37,7 @@ export function NewSessionWelcome() {
   }, [pickerOpen])
   const select = (id?: string) => {
     pickerRef.current?.hidePopover()
-    useAppStore.getState().setNewSessionProject(id)
+    useSessionStore.getState().setNewSessionProject(id)
   }
 
   return (

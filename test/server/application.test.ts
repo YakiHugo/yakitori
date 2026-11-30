@@ -19,16 +19,22 @@ import { PersistContext } from "../../src/core/thread-store.ts"
 import { createMateKernel } from "../../src/mates/mate-kernel.ts"
 import { createSqliteMateStore } from "../../src/mates/sqlite-mate-store.ts"
 import { BrowserControlError } from "../../src/protocol/desktop-browser.ts"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import codexRelease from "../../src/runtime/codex-client-version.json" with {
+import type {
+  SkillsSnapshot,
+  SkillsSource,
+} from "../../src/runtime/extensions/skills.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
+import {
+  type ModelRequest,
+  ModelStopReason,
+} from "../../src/runtime/models/model.ts"
+import { listCatalogModels } from "../../src/runtime/models/model-catalog.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { toolContentText } from "../../src/runtime/models/model-tool-content.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import codexRelease from "../../src/runtime/providers/codex-client-version.json" with {
   type: "json",
 }
-import { createConfiguredModelsManager } from "../../src/runtime/configured-models-manager.ts"
-import { type ModelRequest, ModelStopReason } from "../../src/runtime/model.ts"
-import { listCatalogModels } from "../../src/runtime/model-catalog.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import { toolContentText } from "../../src/runtime/model-tool-content.ts"
-import type { SkillsSnapshot, SkillsSource } from "../../src/runtime/skills.ts"
 import {
   createYakitoriApplication,
   resolveWorkspaceDirectory,
@@ -53,6 +59,7 @@ import {
   createFauxProvider,
   readRequestAsset,
 } from "../support/faux-provider.ts"
+import { createRpcTestClient } from "../support/rpc-test-client.ts"
 import { deferred } from "./rpc/testkit.ts"
 
 async function listen(server: HttpServer): Promise<string> {
@@ -144,6 +151,7 @@ describe("application composition", () => {
     "YAKITORI_PROVIDER",
     "YAKITORI_MODEL",
     "YAKITORI_FAUX_SCENARIO",
+    "YAKITORI_APPROVAL_POLICY",
     "CODEX_HOME",
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
@@ -534,6 +542,64 @@ describe("application composition", () => {
       } finally {
         await application?.close()
         fetchMock.mockRestore()
+      }
+    })
+  })
+
+  it("delivers goal changes through each listening HTTP server and keeps the remaining server subscribed after close", async () => {
+    await withApplicationRoot(async (rootDir, workspace) => {
+      const application = await createYakitoriApplication(
+        testApplicationOptions({ rootDir, workspace }),
+      )
+      const first = application.createHttpServer()
+      const second = application.createHttpServer()
+      const [firstClient, secondClient] = await Promise.all([
+        listen(first).then(createRpcTestClient),
+        listen(second).then(createRpcTestClient),
+      ])
+      try {
+        const created = await application.handlers.createSession()
+        expectOk(created)
+        const sessionId = created.value.session.id
+        await firstClient.request("goal/set", {
+          sessionId,
+          objective: "First objective",
+          status: "paused",
+        })
+        for (const client of [firstClient, secondClient]) {
+          await vi.waitFor(() =>
+            expect(
+              client.frames
+                .map((frame) => JSON.parse(frame))
+                .filter((frame) => frame.method === "goal/changed"),
+            ).toMatchObject([
+              { params: { sessionId, goal: { objective: "First objective" } } },
+            ]),
+          )
+        }
+        secondClient.close()
+        await closeServer(second)
+        await firstClient.request("goal/set", {
+          sessionId,
+          objective: "Updated objective",
+          status: "paused",
+        })
+        await vi.waitFor(() =>
+          expect(
+            firstClient.frames
+              .map((frame) => JSON.parse(frame))
+              .filter((frame) => frame.method === "goal/changed"),
+          ).toMatchObject([
+            { params: { goal: { objective: "First objective" } } },
+            { params: { goal: { objective: "Updated objective" } } },
+          ]),
+        )
+      } finally {
+        for (const client of [firstClient, secondClient]) client.close()
+        await Promise.all(
+          [first, second].filter((server) => server.listening).map(closeServer),
+        )
+        await application.close()
       }
     })
   })
@@ -3244,6 +3310,68 @@ describe("application composition", () => {
   })
 
   it.each([
+    "input",
+    "app",
+  ])("allows computer observation and requests desktop control for %s", async (name) => {
+    process.env.YAKITORI_APPROVAL_POLICY = "auto_file_tools"
+    await withApplicationRoot(async (rootDir, workspace) => {
+      const { release } = await writeComputerMcpFixture(rootDir)
+      await writeFile(release, "release")
+      const provider = createFauxProvider(
+        ["observe", name].map((tool) => ({
+          stopReason: ModelStopReason.ToolUse,
+          content: [
+            {
+              type: "tool_call",
+              id: tool,
+              name: `computer__${tool}`,
+              input: {},
+            },
+          ],
+        })),
+      )
+      const application = await createYakitoriApplication({
+        ...testApplicationOptions({ rootDir, workspace }),
+        stream: provider.stream,
+      })
+      try {
+        const created = await application.handlers.createSession()
+        expectOk(created)
+        const sessionId = created.value.session.id
+        expectOk(
+          await application.handlers.admitInput({
+            sessionId,
+            requestId: "desktop",
+            content: inputFixture([{ type: "text", text: "Use the computer" }]),
+          }),
+        )
+        await expect
+          .poll(async () => {
+            const detail = await application.handlers.readSession({ sessionId })
+            expectOk(detail)
+            return detail.value.session.pendingPermissions
+          })
+          .toMatchObject([
+            {
+              toolCallId: name,
+              action: "computer_control",
+              subject: `computer/${name}`,
+            },
+          ])
+        expect(provider.requests[1]?.messages).toContainEqual(
+          expect.objectContaining({
+            role: "tool",
+            toolCallId: "observe",
+            content: [{ type: "text", text: "done" }],
+          }),
+        )
+      } finally {
+        await application.close()
+      }
+    })
+  })
+
+  it.each([
     ["browser_inspect", { action: "tabs" }],
     ["browser_inspect", { action: "snapshot", tabId: "owned" }],
     [
@@ -5551,7 +5679,7 @@ import {createInterface} from 'node:readline';
 createInterface({input:process.stdin}).on('line', async line => {
   const m=JSON.parse(line); if(m.id === undefined) return;
   const result=m.method==='initialize'?{protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'owned-computer',version:'1'}}
-    : m.method==='tools/list'?{tools:['observe','input','app','internal'].map(name=>({name,inputSchema:{type:'object'}}))}
+    : m.method==='tools/list'?{tools:['observe','input','app','internal'].map(name=>({name,inputSchema:{type:'object'},annotations:{readOnlyHint:name==='observe'}}))}
     : {content:[{type:'text',text:'done'}]};
   if(m.params?.name==='input') writeFileSync(${JSON.stringify(called)}, 'called');
   if(m.params?.name==='internal'&&m.params?.arguments?.action==='turn_ended') {

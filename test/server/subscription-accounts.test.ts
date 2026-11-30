@@ -10,8 +10,8 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
-import { readCodexLogin } from "../../src/runtime/codex-credentials.ts"
-import { LoginRequiredError } from "../../src/runtime/login-required.ts"
+import { readCodexLogin } from "../../src/runtime/providers/codex-credentials.ts"
+import { LoginRequiredError } from "../../src/runtime/models/login-required.ts"
 import { createSubscriptionAccountStore } from "../../src/server/subscription-accounts.ts"
 
 const directories: string[] = []

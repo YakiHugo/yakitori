@@ -9,9 +9,11 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
 import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+  useSessionStore,
+  useSidebarStore,
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const move = vi.fn().mockResolvedValue(true)
 const select = vi.fn().mockResolvedValue(undefined)
@@ -19,8 +21,8 @@ beforeEach(() => {
   window.localStorage.clear()
   move.mockClear()
   select.mockClear()
-  useAppStore.setState({
-    ...createInitialAppState(),
+  setTestRendererState({
+    ...createInitialSessionState(),
     changeSidebar: move,
     selectSession: select,
     sidebar: { sections: [{ id: "section_work", name: "Work" }], entries: {} },
@@ -137,7 +139,7 @@ it("cancels with Escape and preserves ordinary row clicks below the drag thresho
 })
 
 it("dropping on the lower half of a row moves after it", async () => {
-  useAppStore.setState({
+  useSidebarStore.setState({
     sessionsByProject: {
       "sidebar:section:pinned": { sessions: [] },
       "sidebar:section:section_work": {
@@ -191,7 +193,7 @@ it("dropping on the lower half of a row moves after it", async () => {
 })
 
 it("ignores pointer down while a sidebar update is in flight", async () => {
-  useAppStore.setState({ inFlightActions: new Set(["sidebar-update"]) })
+  useSessionStore.setState({ inFlightActions: new Set(["sidebar-update"]) })
   render(<App />)
   const source = screen.getByRole("button", { name: "Task b" })
   const target = screen.getByRole("button", { name: "Task a" })
@@ -216,7 +218,7 @@ it("ignores pointer down while a sidebar update is in flight", async () => {
   fireEvent.click(source)
   expect(move).not.toHaveBeenCalled()
   expect(select).toHaveBeenCalledTimes(1)
-  useAppStore.setState({ inFlightActions: new Set() })
+  useSessionStore.setState({ inFlightActions: new Set() })
   vi.spyOn(document, "elementFromPoint").mockReturnValue(target)
   vi.spyOn(
     target.parentElement?.parentElement as HTMLElement,

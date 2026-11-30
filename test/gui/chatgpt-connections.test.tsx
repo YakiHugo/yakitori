@@ -11,18 +11,21 @@ import {
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import {
+  ChatGPTAccountActions,
   ChatGPTAccountDialogs,
   ChatGPTAccountRows,
-  ChatGPTAccountActions,
 } from "../../src/gui/components/chatgpt-connections.tsx"
-import { useChatGPTConnections } from "../../src/gui/components/use-chatgpt-connections.ts"
 import { ChatGPTUsageLink } from "../../src/gui/components/chatgpt-usage-link.tsx"
 import { ModelSelector } from "../../src/gui/components/model-selector.tsx"
+import { useChatGPTConnections } from "../../src/gui/components/use-chatgpt-connections.ts"
 import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+  useProvidersStore,
+  useSessionStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ChatGPTConnectionState } from "../../src/server/chatgpt-connections.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const { request, changes, loadProviders } = vi.hoisted(() => ({
   request:
@@ -110,7 +113,7 @@ beforeEach(() => {
     throw new Error(`Unexpected RPC ${method}`)
   })
   loadProviders.mockReset().mockResolvedValue()
-  useAppStore.setState({ ...createInitialAppState(), loadProviders })
+  setTestRendererState({ ...createInitialSessionState(), loadProviders })
 })
 afterEach(() => {
   cleanup()
@@ -429,7 +432,7 @@ it("disambiguates matching model labels by service and returns the logical selec
     instructionProfileId: "test",
     displayName: "Test model",
   }
-  useAppStore.setState({
+  useProvidersStore.setState({
     providers: [
       { name: "openai", displayName: "OpenAI", models: [model] },
       { name: "other", displayName: "Other", models: [model] },
@@ -482,7 +485,7 @@ it("attempts cancellation after an unresolved launch unmounts and reports failur
   expect(request).toHaveBeenCalledWith("chatgpt/cancel", {
     attemptId: "attempt-one",
   })
-  expect(useAppStore.getState().message).toBe(
+  expect(useSessionStore.getState().message).toBe(
     "Could not confirm ChatGPT sign-in cancellation. Reopen Providers settings to cancel it.",
   )
 })
@@ -623,7 +626,7 @@ it("retries a failed reconnect against the same saved registration", async () =>
 })
 
 it("shows an account catalog failure while keeping other model choices available", async () => {
-  useAppStore.setState({
+  useProvidersStore.setState({
     providers: [
       {
         name: "chatgpt-personal",
@@ -655,7 +658,7 @@ it("shows an account catalog failure while keeping other model choices available
   await user.click(
     screen.getByRole("button", { name: "Some accounts need attention" }),
   )
-  expect(useAppStore.getState().settingsSection).toBe("providers")
+  expect(useUiOverlayStore.getState().settingsSection).toBe("providers")
 })
 
 it("resynchronizes signout and its revocation warning after navigating away during the request", async () => {

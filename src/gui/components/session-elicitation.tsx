@@ -1,11 +1,11 @@
-import { translate, useTranslation } from "../i18n/use-translation.ts"
 import type { ElicitResult } from "@modelcontextprotocol/sdk/types.js"
 import { ExternalLink } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import type { PendingElicitation } from "../../protocol/interactions.ts"
+import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import {
   type ElicitationValue,
   parseElicitationSchema,
@@ -16,8 +16,8 @@ import { Field, FieldGroup, FieldLabel, Input } from "./ui/field.tsx"
 import { Select } from "./ui/select.tsx"
 
 export function SessionElicitation() {
-  const apiBase = useAppStore((state) => state.apiBase)
-  const sessionId = useAppStore((state) => state.selectedSession?.id)
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const sessionId = useSessionStore((state) => state.selectedSession?.id)
   return sessionId === undefined ? null : (
     <SessionRequests
       key={`${apiBase}:${sessionId}`}

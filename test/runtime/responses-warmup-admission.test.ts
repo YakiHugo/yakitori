@@ -3,8 +3,8 @@ import { createServer } from "node:http"
 import OpenAI from "openai"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { type WebSocket, WebSocketServer } from "ws"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
-import { createOpenAITurnTransport } from "../../src/runtime/openai-provider.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
+import { createOpenAITurnTransport } from "../../src/runtime/providers/openai-provider.ts"
 
 const constructorState = vi.hoisted(() => ({ calls: 0, failNext: false }))
 vi.mock("openai/resources/responses/ws", async (importOriginal) => {

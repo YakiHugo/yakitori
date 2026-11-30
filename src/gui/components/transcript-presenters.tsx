@@ -1,45 +1,20 @@
 import {
   Component,
-  type ComponentType,
   createContext,
   type ReactNode,
   useContext,
   useMemo,
 } from "react"
-import type { ExecutionEntry } from "../execution-view.ts"
-import type { ToolPresentation } from "../tool-presentation.ts"
-import { transcriptPresenterRegistry } from "../transcript-presenter-registry.tsx"
+import {
+  type SlotContexts,
+  type SlotName,
+  type Presenter,
+  type PresenterProps,
+  type TranscriptPresenterRegistry,
+  transcriptPresenterRegistry,
+} from "../transcript-presenter-registry.tsx"
 import { ConversationScopeContext } from "./conversation-scope.tsx"
 
-type SlotContexts = {
-  entry: Readonly<{ entry: ExecutionEntry }>
-  tool_detail: Readonly<{
-    entry: Extract<ExecutionEntry, { kind: "tool" }>
-    presentation: ToolPresentation
-  }>
-  turn_activity: Readonly<{
-    turnId: string
-    entries: readonly ExecutionEntry[]
-    active: boolean
-  }>
-}
-type SlotName = keyof SlotContexts
-type PresenterProps<Name extends SlotName> = Readonly<{
-  context: SlotContexts[Name] & Readonly<{ engineId?: string }>
-  fallback: ReactNode
-}>
-type Presenter<Name extends SlotName> = Readonly<{
-  id: string
-  entryKind?: Name extends "entry" ? ExecutionEntry["kind"] : never
-  matches(context: PresenterProps<Name>["context"]): boolean
-  before?: ComponentType<PresenterProps<Name>>
-  replace?: ComponentType<PresenterProps<Name>>
-  after?: ComponentType<PresenterProps<Name>>
-}>
-
-export type TranscriptPresenterRegistry = Readonly<{
-  [Name in SlotName]?: readonly Presenter<Name>[]
-}>
 export const TranscriptPresenters = createContext<TranscriptPresenterRegistry>(
   transcriptPresenterRegistry,
 )

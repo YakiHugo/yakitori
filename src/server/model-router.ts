@@ -9,10 +9,10 @@ import type {
   ModelRouteRequirements,
 } from "../protocol/model-routing.ts"
 import type { ConfiguredModel } from "../protocol/providers.ts"
-import { ModelNotConfiguredError } from "../runtime/configured-models-manager.ts"
-import type { ResolvedModel } from "../runtime/model-catalog.ts"
-import { NonChatModelError } from "../runtime/model-kind.ts"
-import type { ProviderRegistry } from "../runtime/provider-registry.ts"
+import { ModelNotConfiguredError } from "../runtime/models/configured-models-manager.ts"
+import type { ResolvedModel } from "../runtime/models/model-catalog.ts"
+import { NonChatModelError } from "../runtime/models/model-kind.ts"
+import type { ProviderRegistry } from "../runtime/models/provider-registry.ts"
 
 export type AccountModelSource = Readonly<{
   accountId: string

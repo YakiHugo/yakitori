@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { resolveProviderBackend } from "../../src/runtime/provider-backend.ts"
-import { providerServices } from "../../src/runtime/provider-services.ts"
+import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
+import { providerServices } from "../../src/runtime/models/provider-services.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 
 const native = {

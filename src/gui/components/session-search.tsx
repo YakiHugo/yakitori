@@ -1,18 +1,18 @@
-import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { Search } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ApiSearchSessionsResponse } from "../../protocol/application.ts"
 import type { EngineSessionSearchResult } from "../../protocol/engine.ts"
+import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
 import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
 
 export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
   const { t } = useTranslation()
-  const apiBase = useAppStore((state) => state.apiBase)
-  const selectSession = useAppStore((state) => state.selectSession)
-  const projects = useAppStore((state) => state.projects)
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const selectSession = useSessionStore((state) => state.selectSession)
+  const projects = useSidebarStore((state) => state.projects)
   const engines = useEngineStore((state) => state.engines)
   const observedAvailable = useEngineStore((state) => state.sessions.length > 0)
   const [query, setQuery] = useState("")
@@ -120,7 +120,7 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
     onClose()
     if (location === undefined) void selectSession(session.id, session)
     else
-      useAppStore.setState({
+      useSessionStore.setState({
         historyMatch: {
           sessionId: session.id,
           location,

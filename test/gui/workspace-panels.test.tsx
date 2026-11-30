@@ -10,10 +10,8 @@ import {
   WorkspaceFilePreview,
   WorkspaceFiles,
 } from "../../src/gui/components/workspace-files.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type {
   GitDiffResponse,
   GitStatusResponse,
@@ -33,11 +31,11 @@ vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
 
 beforeEach(() => {
   request.mockReset()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 afterEach(() => {
   cleanup()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 function deferred<T>() {
@@ -400,7 +398,7 @@ it("stages untracked files and renders renamed staged entries", async () => {
 })
 
 it("reloads changes when the active agent turn completes", async () => {
-  useAppStore.setState((state) => ({
+  useSessionStore.setState((state) => ({
     execution: { ...state.execution, activeTurnId: "turn-editing" },
   }))
   let edited = false
@@ -419,7 +417,7 @@ it("reloads changes when the active agent turn completes", async () => {
 
   edited = true
   act(() => {
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: { ...state.execution, activeTurnId: undefined },
     }))
   })

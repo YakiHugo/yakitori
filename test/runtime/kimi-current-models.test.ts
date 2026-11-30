@@ -4,8 +4,8 @@ import type {
   ModelMessage,
   ModelRequest,
   ModelStreamEvent,
-} from "../../src/runtime/model.ts"
-import { prepareModelMedia } from "../../src/runtime/model-media.ts"
+} from "../../src/runtime/models/model.ts"
+import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { captureStepContext } from "../../src/runtime/tools/spec-plan.ts"

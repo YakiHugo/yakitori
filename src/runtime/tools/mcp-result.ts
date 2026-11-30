@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
 import type { JsonValue, ModelToolContentBlock } from "../../kernel/index.ts"
-import { imageDecodeError } from "../prepare-model-image.ts"
+import { imageDecodeError } from "../models/prepare-model-image.ts"
 import { finalizeToolContent } from "./result-output.ts"
 import type { ToolExecutionContext, ToolExecutionResult } from "./types.ts"
 

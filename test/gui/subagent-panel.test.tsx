@@ -6,10 +6,8 @@ import {
   type AppRpcClient,
   createAppRpcClient,
 } from "../../src/gui/lib/rpc-client.ts"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
   createEventEnvelope,
   type KernelEvent,
@@ -18,6 +16,7 @@ import {
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
 import { turnHistoryFixture } from "../fixtures/turn-history.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient, type FakeSessionStream } from "./fake-rpc-client.ts"
 import { inputParts } from "./input-fixtures.ts"
 
@@ -134,7 +133,9 @@ it("shows the child agent's initial task without treating it as the user's messa
   const task = screen.getByRole("article", { name: "Agent task" })
   expect(task.textContent).toContain("Inspect the child task boundary")
   expect(screen.queryByRole("button", { name: "Edit & resubmit" })).toBeNull()
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts("Parent draft"))
+  expect(useSessionStore.getState().promptDraft).toEqual(
+    inputParts("Parent draft"),
+  )
 })
 
 it("renders the recent child trace immediately and fetches older history on demand", async () => {
@@ -233,8 +234,8 @@ beforeEach(() => {
   rpc = new FakeRpcClient()
   seq = 0
   vi.mocked(createAppRpcClient).mockReturnValue(rpc as unknown as AppRpcClient)
-  useAppStore.setState({
-    ...createInitialAppState(),
+  setTestRendererState({
+    ...createInitialSessionState(),
     selection: { sessionId: "parent" },
     promptDraft: inputParts("Parent draft"),
   })
@@ -274,7 +275,7 @@ it("keeps a streaming child Mermaid answer as source until the answer completes"
 })
 
 it("replays a child with readable markdown answers and disclosed activity without changing the parent", () => {
-  const before = useAppStore.getState()
+  const before = useSessionStore.getState()
   mount()
   act(() => {
     start()
@@ -313,9 +314,11 @@ it("replays a child with readable markdown answers and disclosed activity withou
   fireEvent.click(screen.getByRole("button", { name: "Reasoning" }))
   expect(screen.getByText("Inspecting the layout")).toBeDefined()
   expect(screen.queryByRole("textbox")).toBeNull()
-  expect(useAppStore.getState().selection).toBe(before.selection)
-  expect(useAppStore.getState().execution).toBe(before.execution)
-  expect(useAppStore.getState().promptDraft).toEqual(inputParts("Parent draft"))
+  expect(useSessionStore.getState().selection).toBe(before.selection)
+  expect(useSessionStore.getState().execution).toBe(before.execution)
+  expect(useSessionStore.getState().promptDraft).toEqual(
+    inputParts("Parent draft"),
+  )
   fireEvent.click(screen.getByRole("button", { name: "Back to agents" }))
   expect(props.onBack).toHaveBeenCalledOnce()
 })

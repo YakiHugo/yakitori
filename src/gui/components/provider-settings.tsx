@@ -1,4 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { Plus } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type {
@@ -8,14 +7,18 @@ import type {
   ProviderPreset,
   SubscriptionConnection,
 } from "../../protocol/providers.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
 import {
+  useProvidersStore,
+  useSessionStore,
+  useUiOverlayStore,
+} from "../store/renderer-stores.ts"
+import {
+  ChatGPTAccountActions,
   ChatGPTAccountDialogs,
   ChatGPTAccountRows,
-  ChatGPTAccountActions,
 } from "./chatgpt-connections.tsx"
-import { useChatGPTConnections } from "./use-chatgpt-connections.ts"
 import { ProviderAccountDetail } from "./provider-account-detail.tsx"
 import { ProviderCatalog } from "./provider-catalog.tsx"
 import { ProviderConnectionList } from "./provider-connection-list.tsx"
@@ -23,21 +26,22 @@ import { type ProviderDraft, ProviderEditor } from "./provider-editor.tsx"
 import { ProviderSubscription } from "./provider-subscription.tsx"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
 import { Button } from "./ui/button.tsx"
+import { useChatGPTConnections } from "./use-chatgpt-connections.ts"
 import "./provider-settings.css"
 
 export function ProviderSettings() {
-  const apiBase = useAppStore((state) => state.apiBase)
+  const apiBase = useSessionStore((state) => state.apiBase)
   return <ProviderConnections key={apiBase} apiBase={apiBase} />
 }
 
 function ProviderConnections({ apiBase }: Readonly<{ apiBase: string }>) {
   const { t } = useTranslation()
-  const loadProviders = useAppStore((state) => state.loadProviders)
+  const loadProviders = useProvidersStore((state) => state.loadProviders)
   const chatGPT = useChatGPTConnections(apiBase, true)
   const [providers, setProviders] = useState<readonly ApiConfiguredProvider[]>()
   const [presets, setPresets] = useState<readonly ProviderPreset[]>([])
-  const page = useAppStore((state) => state.providerSettingsPage)
-  const navigate = useAppStore((state) => state.setProviderSettingsPage)
+  const page = useUiOverlayStore((state) => state.providerSettingsPage)
+  const navigate = useUiOverlayStore((state) => state.setProviderSettingsPage)
   const adding = page.kind === "catalog"
   const selectedAccount =
     page.kind === "account"

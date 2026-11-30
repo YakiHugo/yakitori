@@ -3,15 +3,15 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
-import { createGrokProvider } from "../../src/runtime/grok-provider.ts"
-import type { ModelStreamEvent } from "../../src/runtime/model.ts"
+import { createGrokProvider } from "../../src/runtime/providers/grok-provider.ts"
+import type { ModelStreamEvent } from "../../src/runtime/models/model.ts"
 
 const endpoint = vi.hoisted(() => ({ baseURL: "" }))
 // Route the real Grok stream, SDK, fetch, and dispatcher to a local provider.
-vi.mock("../../src/runtime/openai-provider.ts", async (importOriginal) => {
+vi.mock("../../src/runtime/providers/openai-provider.ts", async (importOriginal) => {
   const original =
     await importOriginal<
-      typeof import("../../src/runtime/openai-provider.ts")
+      typeof import("../../src/runtime/providers/openai-provider.ts")
     >()
   return {
     ...original,

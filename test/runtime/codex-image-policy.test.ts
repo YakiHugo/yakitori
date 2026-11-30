@@ -6,17 +6,17 @@ import {
   CODEX_IMAGE_REQUEST_SAFETY_BYTES,
   prepareCodexImage,
   validateCodexImageRequest,
-} from "../../src/runtime/codex-image-policy.ts"
+} from "../../src/runtime/providers/codex-image-policy.ts"
 import type {
   ModelImageBlock,
   ModelMessage,
   ModelRequest,
-} from "../../src/runtime/model.ts"
-import { discoverCodexModels } from "../../src/runtime/model-discovery.ts"
-import { prepareModelMedia } from "../../src/runtime/model-media.ts"
-import { createStaticModelsManager } from "../../src/runtime/models-manager.ts"
-import { createOpenAIProvider } from "../../src/runtime/openai-provider.ts"
-import { codexResponsesProfile } from "../../src/runtime/openai-responses-profiles.ts"
+} from "../../src/runtime/models/model.ts"
+import { discoverCodexModels } from "../../src/runtime/models/model-discovery.ts"
+import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
+import { createStaticModelsManager } from "../../src/runtime/models/models-manager.ts"
+import { createOpenAIProvider } from "../../src/runtime/providers/openai-provider.ts"
+import { codexResponsesProfile } from "../../src/runtime/providers/openai-responses-profiles.ts"
 import { withSDKResponse } from "../support/sdk-response.ts"
 
 async function fixture(width: number, height: number) {

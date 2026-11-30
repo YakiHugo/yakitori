@@ -1,7 +1,7 @@
 import { deflateSync } from "node:zlib"
 import sharp from "sharp"
 import { describe, expect, it } from "vitest"
-import { prepareAnthropicImage } from "../../src/runtime/anthropic-image-policy.ts"
+import { prepareAnthropicImage } from "../../src/runtime/providers/anthropic-image-policy.ts"
 
 function chunk(type: string, data: Buffer): Buffer {
   const content = Buffer.concat([Buffer.from(type), data])

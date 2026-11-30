@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { isContextOverflowError } from "../../src/runtime/compaction.ts"
 import { ModelFailureError } from "../../src/runtime/errors.ts"
-import type { ModelFailure } from "../../src/runtime/model.ts"
-import { modelFailureFromUnknown } from "../../src/runtime/model-failure.ts"
+import type { ModelFailure } from "../../src/runtime/models/model.ts"
+import { modelFailureFromUnknown } from "../../src/runtime/models/model-failure.ts"
 
 function failure(overrides: Partial<ModelFailure> = {}): ModelFailureError {
   return new ModelFailureError({

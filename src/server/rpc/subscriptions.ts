@@ -2,6 +2,9 @@ import { isKernelEvent } from "../../kernel/index.ts"
 import type {
   LiveSessionSnapshot,
   OpenSessionSnapshot,
+  SessionPermissionRequestParams,
+  SessionPermissionRequestResult,
+  SessionSubscriptionErrorNotification,
 } from "../../protocol/rpc-methods.ts"
 import {
   sessionEventMethod,
@@ -18,7 +21,7 @@ import type {
   SessionEventHub,
   SessionEventSubscription,
 } from "../event-hub.ts"
-import type { ServerHandlers } from "../handlers.ts"
+import type { ServerHandlers } from "../session-handler-contract.ts"
 import {
   consoleOperationalFailureReporter,
   type OperationalFailureReporter,
@@ -26,11 +29,6 @@ import {
 } from "../operational-errors.ts"
 import type { ApiPendingPermission } from "../protocol.ts"
 import { INTERNAL_ERROR } from "./messages.ts"
-import type {
-  SessionPermissionRequestParams,
-  SessionPermissionRequestResult,
-  SessionSubscriptionErrorNotification,
-} from "./methods.ts"
 import {
   isTurnTransitionRejection,
   type PendingServerRequest,

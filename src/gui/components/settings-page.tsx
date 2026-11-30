@@ -1,4 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import {
   ArrowLeft,
   Bell,
@@ -11,7 +10,9 @@ import {
 } from "lucide-react"
 import { useEffect } from "react"
 import type { Message } from "../i18n/messages.ts"
-import { type SettingsSection, useAppStore } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useUiOverlayStore } from "../store/renderer-stores.ts"
+import type { SettingsSection } from "../store/ui-overlay-store.ts"
 import { McpSettings } from "./mcp-settings.tsx"
 import { ProviderSettings } from "./provider-settings.tsx"
 import { RuntimeSettings } from "./runtime-settings.tsx"
@@ -48,9 +49,10 @@ const sectionAria: Record<SettingsSection, Message> = {
 
 export function SettingsPage() {
   const { t } = useTranslation()
-  const section = useAppStore((state) => state.settingsSection) ?? "general"
-  const openSettings = useAppStore((state) => state.openSettings)
-  const closeSettings = useAppStore((state) => state.closeSettings)
+  const section =
+    useUiOverlayStore((state) => state.settingsSection) ?? "general"
+  const openSettings = useUiOverlayStore((state) => state.openSettings)
+  const closeSettings = useUiOverlayStore((state) => state.closeSettings)
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

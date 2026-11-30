@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { inputContentAttachments } from "../../src/core/user-input.ts"
-import { ModelStopReason } from "../../src/runtime/model.ts"
+import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import {
   createYakitoriApplication,
   type YakitoriApplication,

@@ -1,6 +1,6 @@
 import { ArrowUpRight, Globe, Search } from "lucide-react"
 import { type Ref, useEffect, useState } from "react"
-import { normalizeBrowserUrl } from "../../desktop/workspace-browser-url.ts"
+import { normalizeBrowserUrl } from "../../protocol/workspace-browser-url.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"

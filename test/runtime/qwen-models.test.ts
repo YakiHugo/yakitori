@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
-import { providerServices } from "../../src/runtime/provider-services.ts"
-import { resolveProviderBackend } from "../../src/runtime/provider-backend.ts"
-import { qwenEndpointPolicy } from "../../src/runtime/qwen-endpoints.ts"
+import { providerServices } from "../../src/runtime/models/provider-services.ts"
+import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
+import { qwenEndpointPolicy } from "../../src/runtime/providers/qwen-endpoints.ts"
 
 const native = {
   service: "qwen",

@@ -14,9 +14,9 @@ import { isModelMessage, type ModelMessage } from "../../src/kernel/index.ts"
 import {
   createGeminiProvider,
   toGeminiContents,
-} from "../../src/runtime/gemini-provider.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/providers/gemini-provider.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import {
   createToolRegistry,
   plainToolName,

@@ -13,15 +13,17 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ProviderSettings } from "../../src/gui/components/provider-settings.tsx"
 import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
 import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+  useSessionStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
   type ProviderPreset,
   providerPresets,
-} from "../../src/runtime/provider-presets.ts"
+} from "../../src/runtime/models/provider-presets.ts"
 import type { ApiConfiguredProvider } from "../../src/server/provider-configuration.ts"
 import type { SubscriptionConnection } from "../../src/server/subscription-connections.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const { request, detailRequest, loadProviders, providerChanges } = vi.hoisted(
   () => ({
@@ -142,8 +144,8 @@ beforeEach(() => {
         },
   )
   loadProviders.mockReset().mockResolvedValue()
-  useAppStore.setState({
-    ...createInitialAppState(),
+  setTestRendererState({
+    ...createInitialSessionState(),
     loadProviders,
     loadUsage: async () => {},
   })
@@ -152,7 +154,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   providerChanges.clear()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 async function openAccountSettings() {
@@ -289,7 +291,7 @@ it("shows why a local subscription account could not be imported and allows retr
 
 it("opens provider settings and saves a preset connection with an API key", async () => {
   const user = userEvent.setup()
-  useAppStore.setState({ settingsSection: "general" })
+  useUiOverlayStore.setState({ settingsSection: "general" })
   render(<SettingsPage />)
   await user.click(screen.getByRole("button", { name: "Providers" }))
   const navigation = screen.getByRole("complementary", {

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { connectStateStore } from "../core/sqlite.ts"
+import { connectStateStore } from "../kernel/sqlite.ts"
 import { createYakitoriError, YakitoriErrorCode } from "../kernel/errors.ts"
 import {
   createMateEventEnvelope,

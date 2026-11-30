@@ -22,9 +22,15 @@ import {
   isImageAttachment,
   isPdfAttachment,
   type UserAttachment,
-} from "./asset-types.ts"
-import type { ModelDeveloperMessage, ModelUserMessage } from "./conversation.ts"
-import { type ContextExcerpt, isContextExcerpts } from "./input-context.ts"
+} from "../protocol/asset-types.ts"
+import type {
+  ModelDeveloperMessage,
+  ModelUserMessage,
+} from "../kernel/conversation.ts"
+import {
+  type ContextExcerpt,
+  isContextExcerpts,
+} from "../protocol/input-context.ts"
 
 export function inputContentToModelMessage(
   content: InputContent,

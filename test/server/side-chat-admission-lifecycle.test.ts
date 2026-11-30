@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import { inputContentAttachments } from "../../src/core/user-input.ts"
-import { ModelStopReason } from "../../src/runtime/model.ts"
+import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import {

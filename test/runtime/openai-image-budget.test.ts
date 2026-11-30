@@ -1,15 +1,15 @@
-import { prepareModelMedia } from "../../src/runtime/model-media.ts"
+import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
 import { describe, expect, it } from "vitest"
 import type {
   ModelImageBlock,
   ModelMessage,
   ModelRequest,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import {
   estimateHistoryTokens,
   estimateModelRequestBudget,
-} from "../../src/runtime/model-request-budget.ts"
-import { openAIImageTokenEstimator } from "../../src/runtime/openai-image-budget.ts"
+} from "../../src/runtime/models/model-request-budget.ts"
+import { openAIImageTokenEstimator } from "../../src/runtime/providers/openai-image-budget.ts"
 
 const context = {
   serviceId: "openai",

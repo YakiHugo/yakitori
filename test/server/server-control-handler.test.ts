@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { ServerControlResponse } from "../../src/desktop/server-control.ts"
+import type { ServerControlResponse } from "../../src/protocol/server-control.ts"
 import { createRequestGate } from "../../src/server/request-gate.ts"
 import { createServerControlMessageHandler } from "../../src/server/server-control-handler.ts"
 

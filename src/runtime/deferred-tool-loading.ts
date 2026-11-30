@@ -1,4 +1,4 @@
-import type { ModelRequest } from "./model.ts"
+import type { ModelRequest } from "./models/model.ts"
 
 export type NativeDeferredToolProtocol = "anthropic" | "openai"
 

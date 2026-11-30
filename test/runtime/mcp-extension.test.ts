@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { createMcpExtension } from "../../src/runtime/mcp-extension.ts"
+import { createMcpExtension } from "../../src/runtime/extensions/mcp-extension.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 
 it("keeps captured MCP tools usable through configuration withdrawal and unmounts before registry disposal", async () => {
@@ -15,7 +15,11 @@ import {createInterface} from 'node:readline';
 createInterface({input:process.stdin}).on('line', line => {
   const m=JSON.parse(line); if(m.id === undefined) return;
   const result = m.method === 'initialize' ? {protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}
-    : m.method === 'tools/list' ? {tools:[{name:'echo',inputSchema:{type:'object'}}]}
+    : m.method === 'tools/list' ? {tools:[
+      {name:'echo',inputSchema:{type:'object'}},
+      {name:'inspect',inputSchema:{type:'object'},annotations:{readOnlyHint:true}},
+      {name:'remove',inputSchema:{type:'object'},annotations:{destructiveHint:true}},
+    ]}
     : {content:[{type:'text',text:m.params.arguments.text}]};
   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');
 });
@@ -42,7 +46,18 @@ createInterface({input:process.stdin}).on('line', line => {
         {},
         { workspaceRoot: root },
       ),
-    ).toMatchObject({ kind: "approval", action: "command_execution" })
+    ).toEqual({ kind: "approval", action: "mcp_tool", subject: "demo/echo" })
+    const context = { workspaceRoot: root }
+    expect(
+      await active.approvalRequirement("demo__inspect", {}, context),
+    ).toEqual({ kind: "none" })
+    expect(
+      await active.approvalRequirement("demo__remove", {}, context),
+    ).toMatchObject({
+      action: "mcp_tool",
+      subject: "demo/remove",
+      reason: expect.stringContaining("destructive"),
+    })
     await extension.prepare({})
     const next = registry.finalize({
       enabledTrustedTools: new Set(),

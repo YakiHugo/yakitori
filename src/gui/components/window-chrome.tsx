@@ -1,8 +1,8 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { ArrowLeft, ArrowRight, House, PanelLeft, Settings } from "lucide-react"
 import { type ReactNode, useEffect } from "react"
 import { useNavigationHistory } from "../hooks/use-navigation-history.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { useUiOverlayStore } from "../store/renderer-stores.ts"
 import { AppUpdate } from "./app-update.tsx"
 import { SidebarAccountUsage } from "./sidebar-account-usage.tsx"
 
@@ -20,11 +20,11 @@ export function WindowChrome({
   usageAccountId?: string | undefined
 }>) {
   const { t } = useTranslation()
-  const settingsOpen = useAppStore(
+  const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
   )
-  const openSettings = useAppStore((state) => state.openSettings)
-  const closeSettings = useAppStore((state) => state.closeSettings)
+  const openSettings = useUiOverlayStore((state) => state.openSettings)
+  const closeSettings = useUiOverlayStore((state) => state.closeSettings)
   const history = useNavigationHistory()
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {

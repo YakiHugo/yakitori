@@ -5,12 +5,12 @@ import {
   createCodexAuthProvider,
   defaultCodexAuthPath,
   readCodexLogin,
-} from "../runtime/codex-credentials.ts"
+} from "../runtime/providers/codex-credentials.ts"
 import {
   defaultGrokCredentialsPath,
   resolveGrokCredentials,
-} from "../runtime/grok-credentials.ts"
-import { LoginRequiredError } from "../runtime/login-required.ts"
+} from "../runtime/providers/grok-credentials.ts"
+import { LoginRequiredError } from "../runtime/models/login-required.ts"
 import { ConfigurationError } from "./config-errors.ts"
 
 // File imports have their own credential owner. Sharing a copied refresh token

@@ -9,7 +9,7 @@ import type {
   ModelRequest,
   ModelResponse,
   StreamFn,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import {
   createYakitoriApplication,
@@ -125,7 +125,7 @@ async function readGoal(
   application: YakitoriApplication,
   sessionId: string,
 ): Promise<ThreadGoal | null> {
-  return body(await application.handlers.readGoal({ sessionId })).goal
+  return body(await application.goals.read({ sessionId })).goal
 }
 
 async function createSession(
@@ -141,7 +141,7 @@ describe("goal handlers", () => {
     const { application, rootDir } = await app(script(first).stream)
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Do the work",
       }),
@@ -192,7 +192,7 @@ describe("goal handlers", () => {
     ]
     for (const fields of invalid) {
       expect(
-        await application.handlers.setGoal({
+        await application.goals.set({
           sessionId,
           objective: "Should not save",
           ...fields,
@@ -201,7 +201,7 @@ describe("goal handlers", () => {
       expect(await readGoal(application, sessionId)).toBeNull()
     }
     const original = body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Keep this goal",
         status: "paused",
@@ -210,7 +210,7 @@ describe("goal handlers", () => {
     ).goal
     for (const fields of invalid) {
       expect(
-        await application.handlers.setGoal({ sessionId, ...fields }),
+        await application.goals.set({ sessionId, ...fields }),
       ).toMatchObject({ ok: false })
       expect(await readGoal(application, sessionId)).toEqual(original)
     }
@@ -233,19 +233,19 @@ describe("goal handlers", () => {
       { objective: "Must not start", status: "active" },
     ]) {
       expect(
-        await application.handlers.setGoal({ sessionId, ...fields }),
+        await application.goals.set({ sessionId, ...fields }),
       ).toMatchObject({ ok: false, error: { code: "conflict" } })
       expect(await readGoal(application, sessionId)).toBeNull()
     }
     const paused = body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Saved for later",
         status: "paused",
       }),
     ).goal
     expect(
-      await application.handlers.setGoal({ sessionId, status: "active" }),
+      await application.goals.set({ sessionId, status: "active" }),
     ).toMatchObject({ ok: false })
     expect(await readGoal(application, sessionId)).toEqual(paused)
     expect(provider.requests).toHaveLength(0)
@@ -256,7 +256,7 @@ describe("goal handlers", () => {
     const { application, rootDir } = await app(provider.stream)
     const sessionId = await createSession(application)
     const paused = body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Wait for an enabled completion tool",
         status: "paused",
@@ -288,7 +288,7 @@ describe("goal handlers", () => {
     for (const live of [false, true]) {
       if (live) await application.threadManager.resumeThread(sessionId)
       expect(
-        await application.handlers.setGoal({ sessionId, status: "active" }),
+        await application.goals.set({ sessionId, status: "active" }),
       ).toMatchObject({ ok: false, error: { code: "conflict" } })
       expect(await readGoal(application, sessionId)).toEqual(paused)
     }
@@ -302,7 +302,7 @@ describe("goal handlers", () => {
     const retainedId = await createSession(application)
     for (const sessionId of [clearedId, deletedId, retainedId])
       body(
-        await application.handlers.setGoal({
+        await application.goals.set({
           sessionId,
           objective: "Keep until cleared",
           status: "paused",
@@ -310,7 +310,7 @@ describe("goal handlers", () => {
         }),
       )
     const retained = await readGoal(application, retainedId)
-    body(await application.handlers.clearGoal({ sessionId: clearedId }))
+    body(await application.goals.clear({ sessionId: clearedId }))
     expect(await readGoal(application, clearedId)).toBeNull()
     body(await application.handlers.deleteSession({ sessionId: deletedId }))
     expect(await application.threadStore.readThread(deletedId)).toBeUndefined()
@@ -331,7 +331,7 @@ describe("goal handlers", () => {
     const { application, rootDir } = await app(script().stream)
     const sessionId = await createSession(application)
     const goal = body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Work when resumed",
         status: "paused",
@@ -341,7 +341,7 @@ describe("goal handlers", () => {
     const { application: reopened } = await app(script().stream, rootDir)
     expect(await readGoal(reopened, sessionId)).toEqual(goal)
     const updated = body(
-      await reopened.handlers.setGoal({ sessionId, tokenBudget: 50 }),
+      await reopened.goals.set({ sessionId, tokenBudget: 50 }),
     ).goal
     expect(updated).toMatchObject({
       id: goal.id,

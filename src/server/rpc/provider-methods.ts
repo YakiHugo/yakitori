@@ -14,7 +14,7 @@ import {
   requireProviderConfiguration,
   requireProviderId,
 } from "../provider-configuration.ts"
-import type { RpcMethodDefinition } from "./methods.ts"
+import type { RpcMethodDefinition } from "./method-types.ts"
 
 export const providerMethods: readonly RpcMethodDefinition[] = [
   {

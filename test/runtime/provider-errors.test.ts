@@ -1,12 +1,12 @@
 import { createServer } from "node:http"
 import OpenAI from "openai"
 import { describe, expect, it } from "vitest"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import { createGeminiProvider } from "../../src/runtime/gemini-provider.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
-import { createOpenAIProvider } from "../../src/runtime/openai-provider.ts"
-import { grokResponsesProfile } from "../../src/runtime/openai-responses-profiles.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import { createGeminiProvider } from "../../src/runtime/providers/gemini-provider.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
+import { createOpenAIProvider } from "../../src/runtime/providers/openai-provider.ts"
+import { grokResponsesProfile } from "../../src/runtime/providers/openai-responses-profiles.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 
 const request: ModelRequest = {

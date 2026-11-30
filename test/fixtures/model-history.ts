@@ -2,7 +2,7 @@ import type { JsonObject } from "../../src/kernel/index.ts"
 import type {
   ModelMessage,
   ModelOpaqueCheckpoint,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 
 export function opaqueCheckpoint(
   identity: Omit<ModelOpaqueCheckpoint["owner"], "wireApi">,

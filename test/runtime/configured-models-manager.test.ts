@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { createConfiguredModelsManager } from "../../src/runtime/configured-models-manager.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 
 describe("configured models manager", () => {

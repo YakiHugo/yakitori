@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import type { GitStatusResponse } from "../../protocol/workspace.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 
 export function useWorkspaceGitStatus({
   cwd,
@@ -18,7 +18,7 @@ export function useWorkspaceGitStatus({
   refresh(): void
   revision: number
 } {
-  const activeTurnId = useAppStore((state) => state.execution.activeTurnId)
+  const activeTurnId = useSessionStore((state) => state.execution.activeTurnId)
   const [requestRevision, setRequestRevision] = useState(0)
   const [snapshot, setSnapshot] = useState<{
     cwd: string | undefined

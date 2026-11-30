@@ -6,16 +6,16 @@ import {
 } from "node:http"
 import { extname, join, resolve, sep } from "node:path"
 import { pipeline } from "node:stream/promises"
-import type { RolloutAssets } from "../kernel/index.ts"
+import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { ModelRoutePreviewer } from "../protocol/model-routing.ts"
 import type { AttachmentUploads } from "./attachment-uploads.ts"
+import type { BrowserControl } from "./browser-control.ts"
 import type { ChatGPTConnections } from "./chatgpt-connections.ts"
 import type { ComputerControl } from "./computer-control.ts"
-import type { BrowserControl } from "./browser-control.ts"
 import type { ComputerPreviewService } from "./computer-preview.ts"
+import { isAllowedCorsOrigin } from "./cors.ts"
 import type { EngineRegistry } from "./engine-registry.ts"
 import { createSessionEventHub, type SessionEventHub } from "./event-hub.ts"
-import type { ServerHandlers } from "./handlers.ts"
 import type { McpService } from "./mcp-service.ts"
 import {
   consoleOperationalFailureReporter,
@@ -32,6 +32,8 @@ import type { ProviderService } from "./provider-service.ts"
 import { createRequestGate, type RequestGate } from "./request-gate.ts"
 import { MessageProcessor } from "./rpc/message-processor.ts"
 import { attachWebsocketRpcTransport } from "./rpc/websocket-transport.ts"
+import type { SessionGoalService } from "./session-goal-handlers.ts"
+import type { ServerHandlers } from "./session-handler-contract.ts"
 import type { SideChatService } from "./side-chat.ts"
 import type { ProjectStore } from "./sqlite-project-store.ts"
 import type { UserConfigStore } from "./user-config.ts"
@@ -47,6 +49,7 @@ type YakitoriHttpServerCommonOptions = {
   readonly mcp?: McpService
   readonly interactions?: SessionInteractions
   readonly engines?: EngineRegistry
+  readonly goals?: SessionGoalService
   readonly sideChats?: SideChatService
   readonly eventHub?: SessionEventHub
   readonly staticAssets?: YakitoriStaticAssets
@@ -68,9 +71,9 @@ type YakitoriHttpServerCommonOptions = {
   readonly messageProcessor?: MessageProcessor
   // Server-initiated notifications (session activity, server-side renames)
   // reach every connected client through the processor's broadcast.
-  readonly onMessageProcessor?: (
+  readonly subscribeNotifications?: (
     processor: Pick<MessageProcessor, "broadcastNotification">,
-  ) => void
+  ) => () => void
   readonly userAgent?: string
   readonly diagnostics?: () => Readonly<Record<string, number>>
 }
@@ -150,6 +153,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
       ...(options.sideChats === undefined
         ? {}
         : { sideChats: options.sideChats }),
+      ...(options.goals && { goals: options.goals }),
       handlers,
       eventHub,
       requestGate,
@@ -178,7 +182,10 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
         ? {}
         : { diagnostics: options.diagnostics }),
     })
-  options.onMessageProcessor?.(messageProcessor)
+  server.on("listening", () => {
+    const unsubscribe = options.subscribeNotifications?.(messageProcessor)
+    if (unsubscribe) server.once("close", unsubscribe)
+  })
   attachWebsocketRpcTransport(server, {
     processor: messageProcessor,
     reportOperationalFailure: reporter,
@@ -553,20 +560,6 @@ function applyCorsHeaders(
 function requestOrigin(request: IncomingMessage): string | undefined {
   if (typeof request.headers.origin === "string") return request.headers.origin
   return undefined
-}
-
-export function isAllowedCorsOrigin(origin: string): boolean {
-  try {
-    const url = new URL(origin)
-    return (
-      url.protocol === "http:" &&
-      (url.hostname === "127.0.0.1" ||
-        url.hostname === "localhost" ||
-        url.hostname === "[::1]")
-    )
-  } catch {
-    return false
-  }
 }
 
 type Route =

@@ -1,4 +1,3 @@
-import { useTranslation } from "../../i18n/use-translation.ts"
 import {
   ArrowUpRight,
   Check,
@@ -19,13 +18,14 @@ import {
 import { useEffect, useId, useState } from "react"
 import { parseUserQuestions } from "../../../protocol/user-interaction.ts"
 import type { ExecutionEntry } from "../../execution-view.ts"
+import { useTranslation } from "../../i18n/use-translation.ts"
 import {
   fileActionLabel,
   openFileTarget,
   openUrlTarget,
 } from "../../lib/open-resource.ts"
 import { cn } from "../../lib/utils.ts"
-import { useAppStore } from "../../store/app-store.ts"
+import { useSessionStore } from "../../store/renderer-stores.ts"
 import { useThreadScopeState } from "../../store/thread-scope-store.ts"
 import { presentTool, type ToolTarget } from "../../tool-presentation.ts"
 import { useConversationScope } from "../conversation-scope.tsx"
@@ -55,7 +55,7 @@ export function ToolCell({
   apiBase?: string | undefined
 }>) {
   const { t } = useTranslation()
-  const storeApiBase = useAppStore((state) => state.apiBase)
+  const storeApiBase = useSessionStore((state) => state.apiBase)
   const apiBase = apiBaseOverride ?? storeApiBase
   const presentation = presentTool(entry, t)
   const resultParts = separateMedia

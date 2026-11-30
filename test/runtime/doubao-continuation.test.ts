@@ -4,9 +4,9 @@ import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import {
   createToolRegistry,

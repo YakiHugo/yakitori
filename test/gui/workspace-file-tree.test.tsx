@@ -10,10 +10,8 @@ import {
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { WorkspaceFileTree } from "../../src/gui/components/workspace-file-tree.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { WorkspaceListResponse } from "../../src/server/workspace.ts"
 
 const { request } = vi.hoisted(() => ({
@@ -27,7 +25,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
 }))
 beforeEach(() => {
   request.mockReset()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 afterEach(cleanup)
 
@@ -194,7 +192,7 @@ it("refreshes expanded directories after save, focus, turn changes, and explicit
   }
   version += 1
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: { ...state.execution, activeTurnId: "turn_changed" },
     })),
   )

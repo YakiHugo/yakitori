@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
-import { ModelStopReason, type StreamFn } from "../../src/runtime/model.ts"
+import { ModelStopReason, type StreamFn } from "../../src/runtime/models/model.ts"
 import { createYakitoriApplication } from "../../src/server/application.ts"
 
 const done = {

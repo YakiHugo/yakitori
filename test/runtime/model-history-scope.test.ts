@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest"
 import { isModelMessage } from "../../src/kernel/index.ts"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import { createGeminiInteractionsProvider } from "../../src/runtime/gemini-interactions-provider.ts"
-import { createGeminiProvider } from "../../src/runtime/gemini-provider.ts"
-import type { ModelRequest, ModelWireApi } from "../../src/runtime/model.ts"
-import { validateModelHistoryScope } from "../../src/runtime/model-native.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import { createGeminiInteractionsProvider } from "../../src/runtime/providers/gemini-interactions-provider.ts"
+import { createGeminiProvider } from "../../src/runtime/providers/gemini-provider.ts"
+import type { ModelRequest, ModelWireApi } from "../../src/runtime/models/model.ts"
+import { validateModelHistoryScope } from "../../src/runtime/models/model-native.ts"
 import {
   createOpenAIProvider,
   toOpenAIInput,
-} from "../../src/runtime/openai-provider.ts"
+} from "../../src/runtime/providers/openai-provider.ts"
 import { opaqueCheckpoint } from "../fixtures/model-history.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 

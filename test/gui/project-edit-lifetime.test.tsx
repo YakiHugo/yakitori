@@ -4,10 +4,12 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
 import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+  useSessionStore,
+  useSidebarStore,
+} from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ApiProject } from "../../src/server/protocol.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
 
 const fakeRef = vi.hoisted(() => ({
@@ -32,8 +34,8 @@ const project: ApiProject = {
 beforeEach(() => {
   fakeRef.current = new FakeRpcClient()
   window.localStorage.clear()
-  useAppStore.setState({
-    ...createInitialAppState(),
+  setTestRendererState({
+    ...createInitialSessionState(),
     projects: [project],
     currentProject: project.id,
     sessionsByProject: {
@@ -71,7 +73,7 @@ it("keeps a reopened project draft when a dismissed editor's save completes", as
     projectId: project.id,
     name: "First saved name",
   })
-  expect(useAppStore.getState().busy).toBe(true)
+  expect(useSessionStore.getState().busy).toBe(true)
   await user.click(screen.getByRole("button", { name: "Cancel" }))
   expect(screen.queryByRole("dialog")).toBeNull()
   await user.click(
@@ -86,7 +88,7 @@ it("keeps a reopened project draft when a dismissed editor's save completes", as
 
   await act(async () => resolveSaved())
 
-  expect(useAppStore.getState().projects[0]?.name).toBe("First saved name")
+  expect(useSidebarStore.getState().projects[0]?.name).toBe("First saved name")
   expect(
     screen.getByRole("dialog", { name: "Edit project First saved name" }),
   ).toBeDefined()

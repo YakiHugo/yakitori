@@ -2,8 +2,8 @@ import { afterEach, expect, it, vi } from "vitest"
 import {
   createChatCompletionsProvider,
   toChatCompletionsMessages,
-} from "../../src/runtime/chat-completions-provider.ts"
-import type { ModelRequest } from "../../src/runtime/model.ts"
+} from "../../src/runtime/providers/chat-completions-provider.ts"
+import type { ModelRequest } from "../../src/runtime/models/model.ts"
 import { fixtureChatDialect } from "../fixtures/chat-dialects.ts"
 import { pngImageBase64 } from "../fixtures/images.ts"
 

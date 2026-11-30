@@ -94,8 +94,8 @@ import {
   type ImageDetail,
   isAssetSource,
   isImageAttachment,
-} from "../core/asset-types.ts"
-import { isContextExcerpts } from "../core/input-context.ts"
+} from "../protocol/asset-types.ts"
+import { isContextExcerpts } from "../protocol/input-context.ts"
 import { createEventId, isStorageKey } from "./ids.ts"
 import { jsonValuesEqual } from "./json-equality.ts"
 
@@ -106,8 +106,8 @@ export type {
   PdfAttachment,
   RolloutAssetReference,
   UserAttachment,
-} from "../core/asset-types.ts"
-export { isImageAttachment, isPdfAttachment } from "../core/asset-types.ts"
+} from "../protocol/asset-types.ts"
+export { isImageAttachment, isPdfAttachment } from "../protocol/asset-types.ts"
 
 export const EVENT_SCHEMA_VERSION = 7
 
@@ -116,14 +116,14 @@ export const EVENT_SCHEMA_VERSION = 7
 export const MISSING_TOOL_RESULT_TEXT =
   "No tool result was recorded. Execution status and side effects are unknown. Inspect the current state before retrying."
 
-export { type InputContent, isInputContent } from "../core/user-input.ts"
+export { type InputContent, isInputContent } from "../protocol/user-input.ts"
 
 import type {
   FileObservation,
   ModelDocumentBlock,
   ModelMessage,
   ModelToolContentBlock,
-} from "../core/conversation.ts"
+} from "./conversation.ts"
 
 export type {
   FileObservation,
@@ -148,7 +148,7 @@ export type {
   ModelToolResultMessage,
   ModelUserContentBlock,
   ModelUserMessage,
-} from "../core/conversation.ts"
+} from "./conversation.ts"
 
 export type TurnExecutionLimits = Readonly<{
   modelVisibleToolResultBytes: number
@@ -913,7 +913,7 @@ function isModelResponseOrigin(value: unknown): boolean {
 
 function isModelNativeItem(
   value: unknown,
-): value is import("../core/conversation.ts").ModelNativeItem {
+): value is import("./conversation.ts").ModelNativeItem {
   return (
     isRecord(value) &&
     onlyKeys(value, ["provider", "scope", "model", "wireApi", "value"]) &&

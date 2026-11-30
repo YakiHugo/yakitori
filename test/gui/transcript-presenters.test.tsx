@@ -2,8 +2,8 @@
 import { cleanup, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { ConversationScopeContext } from "../../src/gui/components/conversation-scope.tsx"
+import type { TranscriptPresenterRegistry } from "../../src/gui/transcript-presenter-registry.tsx"
 import {
-  type TranscriptPresenterRegistry,
   TranscriptPresenterSlot,
   TranscriptPresenters,
 } from "../../src/gui/components/transcript-presenters.tsx"

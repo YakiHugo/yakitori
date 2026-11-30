@@ -1,26 +1,26 @@
 import type { AgentConfiguration } from "../protocol/configuration.ts"
-import type { SessionTaskRunner } from "../core/session-task.ts"
+import type { SessionTaskRunner } from "../core/session.ts"
 import type { JsonValue } from "../kernel/index.ts"
 import {
   createGoalSection,
   createProjectInstructionsSection,
-} from "./native-context-sections.ts"
+} from "./models/native-context-sections.ts"
 import {
   createProjectInstructionsLoader,
   type loadProjectInstructions,
 } from "./project-instructions.ts"
-import { createSkillsExtension } from "./skills-extension.ts"
+import { createSkillsExtension } from "./extensions/skills-extension.ts"
 import type {
   SkillConfiguration,
   SkillMcpServer,
   SkillsSource,
-} from "./skills.ts"
+} from "./extensions/skills.ts"
 import { createToolRegistry } from "./tools/registry.ts"
-import {
-  createTurnLoop,
-  type PreparedStepContext,
-  type TurnLoopOptions,
-} from "./turn-loop.ts"
+import { createTurnLoop } from "./turn-loop.ts"
+import type {
+  PreparedStepContext,
+  TurnLoopOptions,
+} from "./turn-loop-options.ts"
 
 export type TurnProcessorOptions = Omit<
   TurnLoopOptions,

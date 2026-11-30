@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   requireAssetBaseUrl,
   rolloutAssetUrl,
-} from "../../src/server/asset-url.ts"
+} from "../../src/protocol/asset-url.ts"
 
 describe("asset access addresses", () => {
   const file = {

@@ -4,14 +4,12 @@ import { useState } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SidebarFrame } from "../../src/gui/components/sidebar-frame.tsx"
 import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
-import {
   chooseNewEngine,
   initializeEngineSessions,
   useEngineStore,
 } from "../../src/gui/store/engine-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 
 vi.mock("../../src/gui/components/sidebar.tsx", () => ({
@@ -201,12 +199,12 @@ it("resizes relative to the sidebar edge and saves the clamped width on release"
 })
 
 it("keeps the selected external engine when the new-session shortcut clears native selection", async () => {
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
   await initializeEngineSessions()
   chooseNewEngine("external")
   render(<Frame />)
   fireEvent.keyDown(window, { key: "n", metaKey: true })
   expect(useEngineStore.getState().engineId).toBe("external")
   expect(useEngineStore.getState().sessionId).toBeUndefined()
-  expect(useAppStore.getState().selection.sessionId).toBeUndefined()
+  expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
 })

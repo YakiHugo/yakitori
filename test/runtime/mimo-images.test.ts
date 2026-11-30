@@ -1,13 +1,13 @@
 import sharp from "sharp"
 import { afterEach, expect, it, vi } from "vitest"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import { createDeclarativeChatImagePolicy } from "../../src/runtime/chat-image-admission.ts"
-import { mimoImageSpec } from "../../src/runtime/chat-image-specs.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import { createDeclarativeChatImagePolicy } from "../../src/runtime/models/chat-image-admission.ts"
+import { mimoImageSpec } from "../../src/runtime/models/chat-image-specs.ts"
 import type {
   ModelImageBlock,
   ModelRequest,
   ModelStreamEvent,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 

@@ -7,7 +7,7 @@ import { createSessionId } from "../../src/kernel/ids.ts"
 import {
   createNativePdfBudget,
   prepareModelDocuments,
-} from "../../src/runtime/prepare-model-document.ts"
+} from "../../src/runtime/models/prepare-model-document.ts"
 import { mcpResult } from "../../src/runtime/tools/mcp-result.ts"
 import { finalizeToolOutput } from "../../src/runtime/tools/result-output.ts"
 import { pdfFixture } from "./tools/pdf-fixture.ts"

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest"
 import type {
   ModelImageBlock,
   ModelToolResultMessage,
-} from "../../src/runtime/model.ts"
-import { adaptImagesForModel } from "../../src/runtime/model-images.ts"
+} from "../../src/runtime/models/model.ts"
+import { adaptImagesForModel } from "../../src/runtime/models/model-images.ts"
 
 const imageMessage = {
   role: "user" as const,

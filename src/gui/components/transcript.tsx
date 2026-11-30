@@ -1,5 +1,3 @@
-import { executionEntries } from "../execution-view.ts"
-import { useTranslation } from "../i18n/use-translation.ts"
 import { ArrowDown } from "lucide-react"
 import {
   type ReactNode,
@@ -10,14 +8,13 @@ import {
   useState,
 } from "react"
 import type { ExecutionEntry } from "../execution-view.ts"
+import { executionEntries } from "../execution-view.ts"
 import { ConversationScrollContext } from "../hooks/conversation-scroll-context.ts"
 import { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { cn } from "../lib/utils.ts"
-import {
-  selectCurrentThreadId,
-  useAppStore,
-  useExecutionView,
-} from "../store/app-store.ts"
+import { useExecutionView, useSessionStore } from "../store/renderer-stores.ts"
+import { selectCurrentThreadId } from "../store/session-state.ts"
 import { ConversationFind } from "./conversation-find.tsx"
 import { ConversationNavigation } from "./conversation-navigation.tsx"
 import {
@@ -54,25 +51,29 @@ export function Transcript({
 }>) {
   const { t } = useTranslation()
   const view = useExecutionView()
-  const sessionId = useAppStore((state) => state.selection.sessionId)
-  const historyRevision = useAppStore((state) =>
+  const sessionId = useSessionStore((state) => state.selection.sessionId)
+  const historyRevision = useSessionStore((state) =>
     sessionId === undefined
       ? 0
       : (state.sessionHistoryRevisions[sessionId] ?? 0),
   )
-  const historyBefore = useAppStore((state) => state.historyBefore)
-  const loadEarlierHistory = useAppStore((state) => state.loadEarlierHistory)
-  const prefetchEarlierHistory = useAppStore(
+  const historyBefore = useSessionStore((state) => state.historyBefore)
+  const loadEarlierHistory = useSessionStore(
+    (state) => state.loadEarlierHistory,
+  )
+  const prefetchEarlierHistory = useSessionStore(
     (state) => state.prefetchEarlierHistory,
   )
-  const loadHistoryThrough = useAppStore((state) => state.loadHistoryThrough)
-  const historyLoading = useAppStore((state) =>
+  const loadHistoryThrough = useSessionStore(
+    (state) => state.loadHistoryThrough,
+  )
+  const historyLoading = useSessionStore((state) =>
     state.inFlightActions.has(`history:${state.selection.sessionId}`),
   )
-  const hydrating = useAppStore(
+  const hydrating = useSessionStore(
     (state) => state.hydratingSessionId === state.selection.sessionId,
   )
-  const threadId = useAppStore(selectCurrentThreadId)
+  const threadId = useSessionStore(selectCurrentThreadId)
   const scroll = usePinnedScroll(threadId, historyRevision)
   const surfaceRef = useRef<HTMLDivElement>(null)
   const dockRef = useRef<HTMLDivElement>(null)
@@ -80,7 +81,7 @@ export function Transcript({
   const [visibleInputs, setVisibleInputs] = useState<ReadonlySet<string>>(
     new Set(),
   )
-  const selectionRevision = useAppStore(
+  const selectionRevision = useSessionStore(
     (state) => state.sessionSelectionIntentRevision,
   )
   const loadingEarlier = useRef<
@@ -124,11 +125,14 @@ export function Transcript({
     const revealSource = (event: Event) => {
       const navigation = (event as CustomEvent<ContextSourceNavigation>).detail
       const source = navigation.source
-      const state = useAppStore.getState()
+      const state = useSessionStore.getState()
       if (
         source.kind !== "message" ||
         source.sessionId !== state.selection.sessionId ||
-        containsMessageSource(executionEntries(state.execution), source.messageId)
+        containsMessageSource(
+          executionEntries(state.execution),
+          source.messageId,
+        )
       )
         return
       setPendingSource({
@@ -157,7 +161,7 @@ export function Transcript({
     if (containsMessageSource(view.entries, source.messageId)) {
       // The new TurnBlock must mount its disclosure listener before retrying.
       const frame = requestAnimationFrame(() => {
-        const state = useAppStore.getState()
+        const state = useSessionStore.getState()
         if (
           state.selection.sessionId !== source.sessionId ||
           state.sessionSelectionIntentRevision !==
@@ -178,11 +182,14 @@ export function Transcript({
     }
     if (!historyLoading && historyBefore !== undefined) {
       void loadHistoryThrough(source.messageId).then((found) => {
-        const state = useAppStore.getState()
+        const state = useSessionStore.getState()
         if (
           !found &&
           !state.inFlightActions.has(`history:${source.sessionId}`) &&
-          !containsMessageSource(executionEntries(state.execution), source.messageId)
+          !containsMessageSource(
+            executionEntries(state.execution),
+            source.messageId,
+          )
         )
           setPendingSource((current) =>
             current === pendingSource ? undefined : current,
@@ -267,7 +274,7 @@ export function Transcript({
       loadingEarlier.current = request
       void loadEarlierHistory({
         beforePrepend: () => {
-          const state = useAppStore.getState()
+          const state = useSessionStore.getState()
           if (
             loadingEarlier.current !== request ||
             state.selection.sessionId !== sessionId ||

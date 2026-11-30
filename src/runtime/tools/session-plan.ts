@@ -1,4 +1,4 @@
-import { parseSessionPlan } from "../../kernel/user-interaction.ts"
+import { parseSessionPlan } from "../../protocol/user-interaction.ts"
 import { plainToolName } from "./tool-name.ts"
 import type { RuntimeTool } from "./types.ts"
 

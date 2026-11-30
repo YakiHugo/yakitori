@@ -8,48 +8,32 @@ describe("tool permission policy", () => {
     ).toBeUndefined()
   })
 
-  it("bypasses every approval requirement in always-approve mode", () => {
-    expect(
-      resolveToolPermissionRequest(
-        { kind: "approval", action: "command_execution" },
-        "always_approve",
-      ),
-    ).toBeUndefined()
-    expect(
-      resolveToolPermissionRequest(
-        { kind: "approval", action: "file_change" },
-        "always_approve",
-      ),
-    ).toBeUndefined()
+  it.each([
+    "file_change",
+    "network_fetch",
+  ] as const)("auto-approves %s under both policies", (action) => {
+    for (const policy of ["always_approve", "auto_file_tools"]) {
+      expect(
+        resolveToolPermissionRequest({ kind: "approval", action }, policy),
+      ).toBeUndefined()
+    }
   })
 
-  it("auto-allows file changes and requests command approval", () => {
+  it.each([
+    "command_execution",
+    "browser_action",
+    "browser_file_upload",
+    "computer_control",
+    "mcp_tool",
+  ] as const)("requests approval for %s only under auto_file_tools", (action) => {
+    const details = { action, subject: "target", reason: "specific reason" }
+    const requirement = { kind: "approval", ...details } as const
     expect(
-      resolveToolPermissionRequest(
-        {
-          kind: "approval",
-          action: "file_change",
-          subject: "src/a.ts",
-        },
-        "auto_file_tools",
-      ),
+      resolveToolPermissionRequest(requirement, "always_approve"),
     ).toBeUndefined()
     expect(
-      resolveToolPermissionRequest(
-        {
-          kind: "approval",
-          action: "command_execution",
-          subject: "git status",
-          reason: "host authority",
-        },
-        "auto_file_tools",
-      ),
-    ).toEqual({
-      kind: "tool",
-      action: "command_execution",
-      subject: "git status",
-      reason: "host authority",
-    })
+      resolveToolPermissionRequest(requirement, "auto_file_tools"),
+    ).toEqual({ kind: "tool", ...details })
   })
 
   it("rejects an unknown persisted approval policy", () => {

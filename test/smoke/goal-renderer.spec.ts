@@ -18,14 +18,14 @@ test("goal dock keeps output separate and long objectives readable", async ({
     await page.goto(`${origin}?mock=transcript&sample=activity`)
     await page.getByText("Worked for 46s").waitFor()
     await page.evaluate(async (text) => {
-      const modulePath = "/src/gui/store/app-store.ts"
-      const { useAppStore } = (await import(
+      const modulePath = "/src/gui/store/renderer-stores.ts"
+      const { useSessionStore } = (await import(
         modulePath
-      )) as typeof import("../../src/gui/store/app-store.ts")
-      const state = useAppStore.getState()
+      )) as typeof import("../../src/gui/store/renderer-stores.ts")
+      const state = useSessionStore.getState()
       const session = state.selectedSession
       if (session === undefined) throw new Error("Mock session is missing.")
-      useAppStore.setState({
+      useSessionStore.setState({
         execution: {
           ...state.execution,
           entries: state.execution.entries.map((entry) =>

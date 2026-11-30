@@ -6,13 +6,13 @@ import { expect, it, vi } from "vitest"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import type { JsonObject } from "../../src/kernel/index.ts"
-import type { ModelResponse } from "../../src/runtime/model.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
+import type { ModelResponse } from "../../src/runtime/models/model.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
 import {
   createOpenAIProvider,
   toOpenAIInput,
-} from "../../src/runtime/openai-provider.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/providers/openai-provider.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"

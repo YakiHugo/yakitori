@@ -2,7 +2,7 @@ import { type BrowserWindow, ipcMain, Notification } from "electron"
 import type {
   CompletionNotificationRequest,
   NotificationDeliveryResult,
-} from "./completion-notification-types.ts"
+} from "../protocol/completion-notifications.ts"
 import { requireTrustedSender } from "./resource-opener.ts"
 
 export function registerCompletionNotifications(window: BrowserWindow): void {

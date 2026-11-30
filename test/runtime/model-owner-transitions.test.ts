@@ -2,14 +2,14 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
-import type { ModelProvider } from "../../src/runtime/model-provider.ts"
-import { createFileModelsCacheStore } from "../../src/runtime/models-cache-store.ts"
+import type { ModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { createFileModelsCacheStore } from "../../src/runtime/models/models-cache-store.ts"
 import {
   createDiscoveringModelsManager,
   createStaticModelsManager,
   type PersistedModelsCache,
-} from "../../src/runtime/models-manager.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/models/models-manager.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 
 function deferred<T>() {
   let resolve!: (value: T) => void

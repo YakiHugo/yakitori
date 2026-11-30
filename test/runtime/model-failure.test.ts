@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   modelFailureFromUnknown,
   providerErrorMessage,
-} from "../../src/runtime/model-failure.ts"
+} from "../../src/runtime/models/model-failure.ts"
 
 const input = {
   provider: "kimi-code",

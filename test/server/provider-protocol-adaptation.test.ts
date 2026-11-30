@@ -1,9 +1,9 @@
 import { createServer, type IncomingMessage } from "node:http"
 import { describe, expect, it, vi } from "vitest"
 import { isJsonObject, type JsonObject } from "../../src/kernel/index.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
-import type { ModelProvider } from "../../src/runtime/model-provider.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
+import type { ModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { requireProviderConfiguration } from "../../src/server/provider-configuration.ts"
 

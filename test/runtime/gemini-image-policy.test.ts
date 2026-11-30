@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto"
 import sharp from "sharp"
 import { describe, expect, it } from "vitest"
-import { createGeminiProvider } from "../../src/runtime/gemini-provider.ts"
+import { createGeminiProvider } from "../../src/runtime/providers/gemini-provider.ts"
 import type {
   ModelImageBlock,
   ModelMessage,
   ModelRequest,
   ModelStreamEvent,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import { messageContent } from "../fixtures/model-history.ts"
 
 const endpoint = "https://generativelanguage.googleapis.com/v1beta"

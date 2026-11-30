@@ -13,7 +13,6 @@ import {
   EngineSelector,
 } from "../../src/gui/components/engine-session.tsx"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
 import {
   cancelEngineTurn,
   chooseNewEngine,
@@ -23,6 +22,7 @@ import {
   startNewEngineSession,
   useEngineStore,
 } from "../../src/gui/store/engine-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import type {
   EngineDescriptor,
   EngineEvent,
@@ -755,7 +755,7 @@ describe("external engine workspace", () => {
 
   it("does not create a native session when switching engine or selecting external history", async () => {
     const createNative = vi.fn()
-    useAppStore.setState({ createSession: createNative })
+    useSessionStore.setState({ createSession: createNative })
     render(<EngineSelector />)
     const user = userEvent.setup()
     await user.click(
@@ -770,16 +770,16 @@ describe("external engine workspace", () => {
   })
 
   it("clears native running state when switching back from an external draft", () => {
-    const app = useAppStore.getState()
-    useAppStore.setState({
+    const app = useSessionStore.getState()
+    useSessionStore.setState({
       selection: { sessionId: "native" },
       execution: { ...app.execution, activeTurnId: "native_turn" },
     })
     chooseNewEngine("external")
     chooseNewEngine("")
-    expect(useAppStore.getState().selection).toEqual({})
-    expect(useAppStore.getState().execution.activeTurnId).toBeUndefined()
-    expect(useAppStore.getState().sessionSkills).toEqual([])
+    expect(useSessionStore.getState().selection).toEqual({})
+    expect(useSessionStore.getState().execution.activeTurnId).toBeUndefined()
+    expect(useSessionStore.getState().sessionSkills).toEqual([])
   })
 
   it("an older send response cannot erase a newer durable admission marker", async () => {

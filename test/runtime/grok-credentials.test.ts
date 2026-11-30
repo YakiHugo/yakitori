@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   resolveGrokCredentials,
   resolveGrokModelCredentials,
-} from "../../src/runtime/grok-credentials.ts"
+} from "../../src/runtime/providers/grok-credentials.ts"
 
 describe("Grok OIDC credentials (read-only)", () => {
   let dir: string

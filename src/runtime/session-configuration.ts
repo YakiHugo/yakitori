@@ -13,18 +13,18 @@ import {
   createSessionExecutionPolicy,
   type SessionExecutionPolicy,
 } from "./limits.ts"
-import type { ModelSystemSection, ModelTarget } from "./model.ts"
+import type { ModelSystemSection, ModelTarget } from "./models/model.ts"
 import {
   catalogModelCapacity,
   DefaultToolOutputTruncation,
   type ResolvedModel,
   validateModelSelection,
-} from "./model-catalog.ts"
-import type { ModelRequestPolicy } from "./model-request.ts"
+} from "./models/model-catalog.ts"
+import type { ModelRequestPolicy } from "./models/model-request.ts"
 import {
   createStaticModelsManager,
   type ModelsManager,
-} from "./models-manager.ts"
+} from "./models/models-manager.ts"
 import { getModelInstructions } from "./prompt-registry.ts"
 
 export type { ApprovalPolicy } from "../kernel/index.ts"

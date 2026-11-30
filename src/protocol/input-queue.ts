@@ -1,4 +1,4 @@
-import type { EventMetadata, ModelSelection } from "./events.ts"
+import type { EventMetadata, ModelSelection } from "./event-primitives.ts"
 import type { InputContent } from "./user-input.ts"
 
 // Assigned by the host routing an independent thread, never by user text.

@@ -1,14 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest"
 import type { JsonObject } from "../../src/kernel/index.ts"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
 import type {
   ModelMessage,
   ModelRequest,
   ModelStreamEvent,
-} from "../../src/runtime/model.ts"
-import { modelNativeItems } from "../../src/runtime/model-native.ts"
-import { resolveProviderBackend } from "../../src/runtime/provider-backend.ts"
-import { providerServices } from "../../src/runtime/provider-services.ts"
+} from "../../src/runtime/models/model.ts"
+import { modelNativeItems } from "../../src/runtime/models/model-native.ts"
+import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
+import { providerServices } from "../../src/runtime/models/provider-services.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 import { persistModelMessages } from "../support/persist-model-messages.ts"

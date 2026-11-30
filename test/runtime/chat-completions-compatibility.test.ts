@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { chatCompletionsIncompatibility } from "../../src/runtime/chat-completions-compatibility.ts"
-import type { ModelMessage, ModelRequest } from "../../src/runtime/model.ts"
+import { chatCompletionsIncompatibility } from "../../src/runtime/providers/chat-completions-compatibility.ts"
+import type { ModelMessage, ModelRequest } from "../../src/runtime/models/model.ts"
 
 const official = { baseURL: "https://api.openai.com/v1", model: "fallback" }
 const tools: ModelRequest["tools"] = [

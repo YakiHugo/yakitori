@@ -4,7 +4,7 @@ import type {
   AgentGraphStore,
   ThreadSpawnEdge,
 } from "../../src/core/agent-graph-store.ts"
-import type { SessionTaskRunner } from "../../src/core/session-task.ts"
+import type { SessionTaskRunner } from "../../src/core/session.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createSessionId } from "../../src/kernel/ids.ts"
 import type { AgentControl } from "../../src/runtime/agent-control.ts"

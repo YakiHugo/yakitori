@@ -1,4 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { Check, ChevronDown, ChevronLeft, Zap } from "lucide-react"
 import {
   type CSSProperties,
@@ -11,11 +10,17 @@ import type { ApiProviderModel } from "../../protocol/application.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
 import { sortModelCatalog } from "../../protocol/model-catalog-order.ts"
 import type { ModelRoutePreview } from "../../protocol/model-routing.ts"
-import type { Message, Translate } from "../i18n/messages.ts"
 import { useModelRoutePreview } from "../hooks/use-model-route-preview.ts"
+import type { Message, Translate } from "../i18n/messages.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { cn } from "../lib/utils.ts"
-import { resolveEffectiveModel, useAppStore } from "../store/app-store.ts"
+import {
+  useProvidersStore,
+  useSessionStore,
+  useUiOverlayStore,
+} from "../store/renderer-stores.ts"
+import { resolveEffectiveModel } from "../store/session-state.ts"
 import { ProviderLogo } from "./provider-logo.tsx"
 import "./ui/select.css"
 
@@ -59,18 +64,20 @@ export function ModelSelector({
   onChange?: (selection: ModelSelection | undefined) => void
 }> = {}) {
   const { t } = useTranslation()
-  const sessionId = useAppStore((state) => state.selection.sessionId)
-  const providers = useAppStore((state) => state.providers)
-  const defaultProvider = useAppStore((state) => state.defaultProvider)
-  const defaultModel = useAppStore((state) => state.defaultModel)
-  const userPreference = useAppStore((state) => state.userPreference)
-  const sessionCurrent = useAppStore((state) =>
+  const sessionId = useSessionStore((state) => state.selection.sessionId)
+  const providers = useProvidersStore((state) => state.providers)
+  const defaultProvider = useProvidersStore((state) => state.defaultProvider)
+  const defaultModel = useProvidersStore((state) => state.defaultModel)
+  const userPreference = useProvidersStore((state) => state.userPreference)
+  const sessionCurrent = useSessionStore((state) =>
     state.selection.sessionId === undefined
       ? state.draftModelSelection
       : state.modelSelections[state.selection.sessionId],
   )
-  const setModelSelection = useAppStore((state) => state.setModelSelection)
-  const modelPickerRevision = useAppStore((state) => state.modelPickerRevision)
+  const setModelSelection = useSessionStore((state) => state.setModelSelection)
+  const modelPickerRevision = useUiOverlayStore(
+    (state) => state.modelPickerRevision,
+  )
   const current = onChange === undefined ? sessionCurrent : selection
   const changeSelection = (value: ModelSelection | undefined) => {
     if (onChange) onChange(value)
@@ -483,7 +490,7 @@ export function ModelSelector({
                       className="text-xs underline"
                       onClick={() => {
                         setMenu(undefined)
-                        useAppStore.getState().openSettings("providers")
+                        useUiOverlayStore.getState().openSettings("providers")
                       }}
                     >
                       {t("Manage accounts")}
@@ -498,7 +505,7 @@ export function ModelSelector({
                     className="px-2.5 py-2 text-xs underline"
                     onClick={() => {
                       setMenu(undefined)
-                      useAppStore.getState().openSettings("providers")
+                      useUiOverlayStore.getState().openSettings("providers")
                     }}
                   >
                     {t("Some accounts need attention")}

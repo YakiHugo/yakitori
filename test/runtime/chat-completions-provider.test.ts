@@ -15,16 +15,16 @@ import { isModelMessage, type ModelMessage } from "../../src/kernel/index.ts"
 import {
   createChatCompletionsProvider,
   toChatCompletionsMessages,
-} from "../../src/runtime/chat-completions-provider.ts"
-import { createConfiguredModelsManager } from "../../src/runtime/configured-models-manager.ts"
+} from "../../src/runtime/providers/chat-completions-provider.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
 import {
   type ModelRequest,
   ModelStopReason,
   type ModelStreamEvent,
-} from "../../src/runtime/model.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/models/model.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import {
   createToolRegistry,
   plainToolName,

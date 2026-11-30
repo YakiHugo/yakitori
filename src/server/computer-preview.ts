@@ -5,7 +5,7 @@ import type {
   ComputerPreviewTarget,
 } from "../protocol/computer-preview.ts"
 import { computerUseServerName } from "../protocol/connections.ts"
-import { McpClient, McpConnectionError } from "../runtime/mcp-client.ts"
+import { McpClient, McpConnectionError } from "../runtime/extensions/mcp-client.ts"
 import {
   type ComputerUseDiscoveryOptions,
   computerInternalTool,

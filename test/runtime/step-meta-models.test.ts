@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import type { ModelRequest } from "../../src/runtime/model.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import type { ModelRequest } from "../../src/runtime/models/model.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { connectStateStore } from "./sqlite.ts"
+import { connectStateStore } from "../kernel/sqlite.ts"
 import {
   createGoalId,
   GoalStatus,

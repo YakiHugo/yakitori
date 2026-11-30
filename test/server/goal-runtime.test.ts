@@ -8,7 +8,7 @@ import type {
   ModelRequest,
   ModelResponse,
   StreamFn,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import type { UserShellEnv } from "../../src/runtime/user-shell-env.ts"
 import {
   createYakitoriApplication,
@@ -158,7 +158,7 @@ async function readGoal(
   application: YakitoriApplication,
   sessionId: string,
 ): Promise<ThreadGoal | null> {
-  return body(await application.handlers.readGoal({ sessionId })).goal
+  return body(await application.goals.read({ sessionId })).goal
 }
 
 async function createSession(
@@ -177,7 +177,7 @@ describe("goal runtime", () => {
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Implement the complete feature",
       }),
@@ -227,20 +227,20 @@ describe("goal runtime", () => {
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Keep working",
       }),
     )
     const running = await first.entered.promise
-    body(await application.handlers.setGoal({ sessionId, status: "paused" }))
+    body(await application.goals.set({ sessionId, status: "paused" }))
     expect(running.signal?.aborted).toBe(false)
     release.resolve()
     await idle(application, sessionId)
     expect((await readGoal(application, sessionId))?.status).toBe("paused")
     expect(provider.requests).toHaveLength(1)
 
-    body(await application.handlers.setGoal({ sessionId, status: "active" }))
+    body(await application.goals.set({ sessionId, status: "active" }))
     await wrap.entered.promise
     await idle(application, sessionId)
     expect((await readGoal(application, sessionId))?.status).toBe("complete")
@@ -254,7 +254,7 @@ describe("goal runtime", () => {
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Keep working after this conversation is restored",
       }),
@@ -264,11 +264,11 @@ describe("goal runtime", () => {
     const eligibilityEntered = deferred<void>()
     const releaseEligibility = deferred<void>()
     const archivedEligibilityRead = deferred<void>()
-    const readPresentation = application.threadStore.sessionPresentation.bind(
-      application.threadStore,
+    const readPresentation = application.sidebar.presentation.bind(
+      application.sidebar,
     )
     let delayIdleRead = true
-    vi.spyOn(application.threadStore, "sessionPresentation").mockImplementation(
+    vi.spyOn(application.sidebar, "presentation").mockImplementation(
       async (id) => {
         if (id === sessionId && delayIdleRead && thread?.status === "idle") {
           delayIdleRead = false
@@ -324,7 +324,7 @@ describe("goal runtime", () => {
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Keep working",
       }),
@@ -383,7 +383,7 @@ describe("goal runtime", () => {
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Work within the requested budget",
         tokenBudget: 50,
@@ -396,8 +396,8 @@ describe("goal runtime", () => {
       tokenBudget: 50,
     })
     expect(
-      body(await application.handlers.setGoal({ sessionId, tokenBudget: 25 }))
-        .goal.status,
+      body(await application.goals.set({ sessionId, tokenBudget: 25 })).goal
+        .status,
     ).toBe("budget_limited")
     release.resolve()
     const wrapRequest = await wrap.entered.promise
@@ -422,7 +422,7 @@ describe("goal runtime", () => {
     const { application, rootDir } = await app(provider.stream)
     const completedId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId: completedId,
         objective: "Finish and persist",
       }),
@@ -432,7 +432,7 @@ describe("goal runtime", () => {
     const completed = await readGoal(application, completedId)
     const activeId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId: activeId,
         objective: "Continue after loading",
       }),
@@ -473,7 +473,7 @@ describe("goal runtime", () => {
     await original.entered.promise
     await idle(application, sessionId)
     const goal = body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Continue once queued user work has been recovered",
         status: "paused",
@@ -522,15 +522,15 @@ describe("goal runtime", () => {
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     const original = body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Original objective",
       }),
     ).goal
     await oldCompletion.entered.promise
-    body(await application.handlers.clearGoal({ sessionId }))
+    body(await application.goals.clear({ sessionId }))
     const replacement = body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "New objective",
       }),
@@ -543,7 +543,7 @@ describe("goal runtime", () => {
       status: "active",
       objective: "New objective",
     })
-    body(await application.handlers.setGoal({ sessionId, status: "paused" }))
+    body(await application.goals.set({ sessionId, status: "paused" }))
     finishRelease.resolve()
     await idle(application, sessionId)
     expect((await readGoal(application, sessionId))?.id).toBe(replacement.id)
@@ -570,7 +570,7 @@ describe("goal runtime", () => {
     await first.entered.promise
     await idle(application, sessionId)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Carry the goal through undo",
         status: "paused",
@@ -596,7 +596,7 @@ describe("goal runtime", () => {
     expect(goalAfterUndo).toEqual(sourceGoal)
     expect(provider.requests).toHaveLength(1)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId: revertedId,
         status: "active",
       }),
@@ -612,7 +612,7 @@ describe("goal runtime", () => {
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Make progress",
       }),
@@ -632,7 +632,7 @@ describe("goal runtime", () => {
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Request rejected by the provider",
       }),
@@ -675,7 +675,7 @@ describe("goal runtime", () => {
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Produce the requested answer",
       }),
@@ -719,7 +719,7 @@ describe("goal runtime", () => {
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Finish this task",
         tokenBudget: 10,
@@ -789,7 +789,7 @@ describe("goal runtime", () => {
     })
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Delegate and inspect the result",
       }),
@@ -801,7 +801,7 @@ describe("goal runtime", () => {
     expect(childId).toBeDefined()
     await idle(application, childId ?? "")
     expect((await readGoal(application, sessionId))?.tokensUsed).toBe(47)
-    body(await application.handlers.setGoal({ sessionId, status: "paused" }))
+    body(await application.goals.set({ sessionId, status: "paused" }))
     releaseRoot.resolve()
     await idle(application, sessionId)
     expect(await readGoal(application, childId ?? "")).toBeNull()
@@ -841,7 +841,7 @@ describe("goal runtime", () => {
     await first.entered.promise
     await idle(application, sessionId)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Continue on the selected branch",
       }),
@@ -912,14 +912,14 @@ describe("goal runtime", () => {
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Original objective",
       }),
     )
     const active = await first.entered.promise
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Updated objective",
       }),
@@ -974,7 +974,7 @@ describe("goal runtime", () => {
     let now = Date.now()
     vi.spyOn(Date, "now").mockImplementation(() => now)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Accumulate work time",
       }),
@@ -984,12 +984,12 @@ describe("goal runtime", () => {
     firstRelease.resolve()
     await second.entered.promise
     now += 600
-    body(await application.handlers.setGoal({ sessionId, status: "paused" }))
+    body(await application.goals.set({ sessionId, status: "paused" }))
     now += 5_000
     secondRelease.resolve()
     await idle(application, sessionId)
     expect((await readGoal(application, sessionId))?.timeUsedSeconds).toBe(1)
-    body(await application.handlers.setGoal({ sessionId, status: "active" }))
+    body(await application.goals.set({ sessionId, status: "active" }))
     await finish.entered.promise
     now += 900
     finishRelease.resolve()
@@ -1021,7 +1021,7 @@ describe("goal runtime", () => {
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     const original = body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "First goal",
       }),
@@ -1059,7 +1059,7 @@ describe("goal runtime", () => {
     let now = Date.now()
     vi.spyOn(Date, "now").mockImplementation(() => now)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Resume after reopening",
       }),
@@ -1109,7 +1109,7 @@ describe("goal runtime", () => {
     })
     const sessionId = await createSession(application)
     body(
-      await application.handlers.setGoal({
+      await application.goals.set({
         sessionId,
         objective: "Run the requested command",
       }),

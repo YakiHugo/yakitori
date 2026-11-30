@@ -9,14 +9,12 @@ import {
 } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ModelCatalogSettings } from "../../src/gui/components/model-catalog-settings.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type {
   ModelCatalogResponse,
   ProviderModelSettings,
 } from "../../src/protocol/providers.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const { request, listeners } = vi.hoisted(() => ({
   request:
@@ -78,8 +76,8 @@ beforeEach(() => {
           }
         : source,
   )
-  useAppStore.setState({
-    ...createInitialAppState(),
+  setTestRendererState({
+    ...createInitialSessionState(),
     loadProviders: async () => {},
     providerSettingsPage: {
       kind: "account",

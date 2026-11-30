@@ -1,4 +1,3 @@
-import { translate, useTranslation } from "../i18n/use-translation.ts"
 import {
   useCallback,
   useEffect,
@@ -7,16 +6,18 @@ import {
   useState,
 } from "react"
 import type { AppSessionEventEnvelope } from "../../protocol/events.ts"
-import { prependSessionTurns } from "../lib/session-turn-history.ts"
 import {
-  createExecutionViewState,
   appendTurnActivityPage,
+  createExecutionViewState,
   type ExecutionViewState,
   prependExecutionHistory,
   projectExecutionView,
 } from "../execution-view.ts"
+import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { type HistoryMatch, useAppStore } from "../store/app-store.ts"
+import { prependSessionTurns } from "../lib/session-turn-history.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
+import type { HistoryMatch } from "../store/session-state.ts"
 import { ConversationMessages } from "./conversation-messages.tsx"
 import { ConversationScopeContext } from "./conversation-scope.tsx"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
@@ -109,8 +110,8 @@ async function readHistoryMatchPage(
 }
 
 export function HistoryMatchDialog() {
-  const match = useAppStore((state) => state.historyMatch)
-  const apiBase = useAppStore((state) => state.apiBase)
+  const match = useSessionStore((state) => state.historyMatch)
+  const apiBase = useSessionStore((state) => state.apiBase)
   if (match === undefined) return null
   return (
     <HistoryMatchPage
@@ -133,7 +134,7 @@ function HistoryMatchPage({
   const [error, setError] = useState<string>()
   const viewport = useRef<HTMLDivElement>(null)
   const requestVersion = useRef(0)
-  const close = () => useAppStore.setState({ historyMatch: undefined })
+  const close = () => useSessionStore.setState({ historyMatch: undefined })
   useEffect(() => {
     const revision = ++requestVersion.current
     setPage(undefined)
@@ -287,7 +288,9 @@ function HistoryMatchPage({
           className="ml-auto underline"
           onClick={() => {
             close()
-            void useAppStore.getState().selectSession(sessionId, match.summary)
+            void useSessionStore
+              .getState()
+              .selectSession(sessionId, match.summary)
           }}
         >
           {t("Open conversation")}

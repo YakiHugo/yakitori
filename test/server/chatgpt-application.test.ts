@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { expect, it } from "vitest"
 import { createYakitoriApplication } from "../../src/server/application.ts"
 import { createChatGPTFixture } from "../support/chatgpt-fixture.ts"
-import { createChatGPTRpcClient } from "../support/chatgpt-rpc-client.ts"
+import { createRpcTestClient } from "../support/rpc-test-client.ts"
 
 it("routes verified ChatGPT accounts through live RPC/model selection and removes disconnected providers", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-siwc-app-"))
@@ -31,7 +31,7 @@ it("routes verified ChatGPT accounts through live RPC/model selection and remove
   const address = server.address()
   if (!address || typeof address === "string")
     throw new Error("Missing fixture port")
-  const rpc = await createChatGPTRpcClient(`http://127.0.0.1:${address.port}`)
+  const rpc = await createRpcTestClient(`http://127.0.0.1:${address.port}`)
   try {
     expect((await rpc.request("chatgpt/read", {})).accounts).toEqual([])
     const initial = await rpc.request("chatgpt/signIn", { label: "Personal" })
@@ -137,7 +137,7 @@ it("returns cancellable attempts over live RPC while the system-browser launcher
   const address = server.address()
   if (!address || typeof address === "string")
     throw new Error("Missing fixture port")
-  const rpc = await createChatGPTRpcClient(`http://127.0.0.1:${address.port}`)
+  const rpc = await createRpcTestClient(`http://127.0.0.1:${address.port}`)
   try {
     const first = await rpc.request("chatgpt/signIn", { label: "Slow launch" })
     expect(first.attempt?.state).toBe("waiting")

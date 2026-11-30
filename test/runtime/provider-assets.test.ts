@@ -1,15 +1,15 @@
 import Anthropic from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 import { describe, expect, it } from "vitest"
-import { createAnthropicTurnTransport } from "../../src/runtime/anthropic-provider.ts"
-import { prepareProviderMedia } from "../../src/runtime/asset-media.ts"
-import { toChatCompletionsMessages } from "../../src/runtime/chat-completions-provider.ts"
+import { createAnthropicTurnTransport } from "../../src/runtime/providers/anthropic-provider.ts"
+import { prepareProviderMedia } from "../../src/runtime/models/asset-media.ts"
+import { toChatCompletionsMessages } from "../../src/runtime/providers/chat-completions-provider.ts"
 import type {
   ModelRequest,
   ModelStreamEvent,
   StreamFn,
-} from "../../src/runtime/model.ts"
-import { createOpenAITurnTransport } from "../../src/runtime/openai-provider.ts"
+} from "../../src/runtime/models/model.ts"
+import { createOpenAITurnTransport } from "../../src/runtime/providers/openai-provider.ts"
 
 const bytes = Buffer.from("portable PDF content")
 function request(): ModelRequest {

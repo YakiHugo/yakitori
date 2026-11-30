@@ -1,4 +1,4 @@
-import { loadLocalEnvFile, resolveYakitoriHome } from "./env-file.ts"
+import { loadLocalEnvFile, resolveYakitoriHome } from "../kernel/env-file.ts"
 import { runYakitoriServerProcess } from "./server-process.ts"
 
 // Sidecar entry for the Electron desktop shell. Runs in a plain Node child

@@ -1,16 +1,16 @@
 import OpenAI from "openai"
 import { describe, expect, it, vi } from "vitest"
-import type { CodexAuthProvider } from "../../src/runtime/codex-credentials.ts"
-import { createCodexProvider } from "../../src/runtime/codex-provider.ts"
+import type { CodexAuthProvider } from "../../src/runtime/providers/codex-credentials.ts"
+import { createCodexProvider } from "../../src/runtime/providers/codex-provider.ts"
 import {
   type ModelRequest,
   ModelStopReason,
   type ModelStreamEvent,
   type StreamFn,
-} from "../../src/runtime/model.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import type { OpenAIProviderOptions } from "../../src/runtime/openai-provider.ts"
-import { createOpenAIProvider } from "../../src/runtime/openai-provider.ts"
+} from "../../src/runtime/models/model.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import type { OpenAIProviderOptions } from "../../src/runtime/providers/openai-provider.ts"
+import { createOpenAIProvider } from "../../src/runtime/providers/openai-provider.ts"
 
 describe("Codex provider auth recovery", () => {
   it("refreshes once after a pre-output 401 and hides the failed attempt", async () => {

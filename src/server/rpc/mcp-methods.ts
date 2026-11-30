@@ -5,7 +5,7 @@ export type {
 
 import { McpServiceError } from "../mcp-service.ts"
 import { INTERNAL_ERROR, INVALID_PARAMS } from "./messages.ts"
-import { type RpcMethodDefinition, RpcMethodError } from "./methods.ts"
+import { type RpcMethodDefinition, RpcMethodError } from "./method-types.ts"
 
 export const mcpMethods: readonly RpcMethodDefinition[] = (
   ["mcp/status", "mcp/login", "mcp/logout", "mcp/reconnect"] as const

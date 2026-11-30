@@ -1,4 +1,6 @@
 import type {
+  InputPurpose,
+  InputSource,
   ThreadMessageProvenance,
   TurnInput,
 } from "../protocol/input-queue.ts"
@@ -67,8 +69,8 @@ export type ResponseItemEnvelope = Readonly<{
   toolContentBlockCount?: number
   providerMetadata?: JsonObject
   submissionMetadata?: Readonly<{
-    source?: import("./session-io.ts").InputSource
-    purpose?: import("./session-io.ts").InputPurpose
+    source?: InputSource
+    purpose?: InputPurpose
     // Preserve editor ranges and references; model blocks cannot reconstruct them.
     content?: InputContent
     modelSelection?: ModelSelection
@@ -149,8 +151,8 @@ export type RolloutItem =
       type: "turn_started"
       turnId: string
       inputItemId?: string
-      source?: import("./session-io.ts").InputSource
-      purpose?: import("./session-io.ts").InputPurpose
+      source?: InputSource
+      purpose?: InputPurpose
       requestFingerprint?: string
     }>
   | Readonly<{
@@ -241,9 +243,6 @@ export type StoredThread = {
 export type ThreadSummary = ThreadMetadata &
   ThreadStatusProjection &
   Readonly<{
-    archived?: boolean
-    sectionId?: string
-    sectionPosition?: number
     seq: number
   }>
 

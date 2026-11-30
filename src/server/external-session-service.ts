@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import type { PreparedAttachments } from "../core/rollout-assets.ts"
-import { connectStateStore } from "../core/sqlite.ts"
+import { connectStateStore } from "../kernel/sqlite.ts"
 import type { UserAttachment } from "../protocol/asset-types.ts"
 import type { InputContent } from "../protocol/user-input.ts"
 import type {

@@ -5,30 +5,13 @@ import {
   open,
   readdir,
   readFile,
-  rename,
   rm,
   stat,
-  truncate,
 } from "node:fs/promises"
-import { basename, dirname, join, resolve } from "node:path"
-// Node has no advisory file-lock API; fs-ext supplies the same OS flock
-// ownership boundary that Codex uses for cross-process rollout writers.
-import { flock } from "fs-ext"
+import { basename, join, resolve } from "node:path"
 import { createYakitoriError, YakitoriErrorCode } from "../kernel/errors.ts"
-import {
-  EventType,
-  isJsonObject,
-  isKernelEvent,
-  isModelMessage,
-  isModelSelection,
-  isSessionConfigurationSnapshot,
-  isTokenUsage,
-  isTurnCompletion,
-  isTurnMetrics,
-} from "../kernel/events.ts"
 import { isStorageKey } from "../kernel/ids.ts"
 import type { HistoryLocation } from "../protocol/application.ts"
-import { isThreadMessageProvenance } from "../protocol/input-queue.ts"
 import { ContextManager } from "./context-manager.ts"
 import {
   type DisplayWindowRead,
@@ -37,7 +20,6 @@ import {
   displayRecord,
   displayTailReady,
   type RolloutRecordLocation,
-  readJsonlBatch,
   readJsonlFirst,
   readJsonlRecordAt,
   readJsonlTail,
@@ -52,30 +34,6 @@ import type {
   ThreadMetadata,
   ThreadSummary,
 } from "./rollout.ts"
-import { sessionEntries } from "./session-navigation.ts"
-import {
-  changeSessionSidebar,
-  compareSectionSessions,
-  emptySessionSidebar,
-  presentSession,
-  type SessionPresentation,
-  type SessionSidebar,
-  type SidebarChange,
-  sectionSessionCursor,
-  sessionInView,
-  startAfterSectionCursor,
-} from "./session-sidebar.ts"
-import {
-  type RolloutProjectionStamp,
-  type SqliteRolloutProjection,
-  ThreadProjectionChangedError,
-} from "./sqlite-rollout-projection.ts"
-import { SqliteThreadHistoryProjection } from "./sqlite-thread-history-projection.ts"
-import { SqliteThreadSearchProjection } from "./sqlite-thread-search-projection.ts"
-import {
-  SqliteThreadUsageProjection,
-  type ThreadUsageSummary,
-} from "./sqlite-thread-usage-projection.ts"
 import {
   compareThreadSummaries,
   startAfterThreadCursor,
@@ -107,15 +65,38 @@ import {
   type ThreadStoreSearchInput,
 } from "./thread-store.ts"
 import { readUsageHistory } from "./usage-history.ts"
-import { isInputContent } from "./user-input.ts"
-
-type PendingWrite = {
-  readonly entry: StoredRolloutItem
-  readonly bytes: Buffer
-  offset: number
-  needsRecovery: boolean
-}
-
+import {
+  type OwnedFileLock,
+  acquireOwnedLock,
+  lockPathIsHeld,
+  hasAnyLiveLock,
+  releaseOwnedLock,
+  hasErrorCode,
+} from "./file-lock.ts"
+import {
+  type PendingWrite,
+  readPhysicalRollout,
+  readRolloutRecords,
+  repairTrailingJsonLine,
+  reconcilePendingTail,
+  atomicWrite,
+  durableRemove,
+  durableRemoveTree,
+  syncDirectory,
+  pathExists,
+  settleStorageWork,
+} from "./rollout-io.ts"
+import {
+  type RolloutSegment,
+  requireThreadId,
+  normalizeMetadata,
+  InvalidThreadMetadataError,
+  isThreadMetadata,
+  parseRolloutLine,
+  validateRolloutSegment,
+  isRecord,
+} from "./rollout-schema.ts"
+import { RolloutProjectionCoordinator } from "./rollout-projection-coordinator.ts"
 type LiveWriter = {
   file: FileHandle
   readonly rolloutId: string
@@ -133,45 +114,25 @@ type StagedThread = {
   readonly rollout: StoredRolloutItem[]
   materializing: Promise<void> | undefined
   shutdownPromise: Promise<void> | undefined
-  sidebar: SessionPresentation | undefined
   pendingDurableAppend:
     | (RolloutAppend & { readonly items: readonly RolloutItem[] })
     | undefined
   accepting: boolean
 }
 
-type PhysicalRolloutRecord = {
-  readonly entry: StoredRolloutItem
-  readonly startByteOffset: number
-  readonly endByteOffset: number
-}
-
-type RolloutSegment = Readonly<{
-  rolloutId: string
-  sessionMeta: StoredRolloutItem & {
-    item: Extract<RolloutItem, { type: "session_meta" }>
-  }
-  position?: HistoryPosition
-}>
-
 type ForkReservation = {
   readonly prepared: PreparedFork
   readonly lock: OwnedFileLock
 }
 
-type OwnedFileLock = {
-  readonly path: string
-  readonly file: FileHandle
-  readonly removeOnRelease: boolean
-  released: boolean
+export type ThreadStorageLifecycle = {
+  publish(id: string, openWriter: () => Promise<void>): Promise<void>
+  discardStaged(id: string): Promise<void>
+  delete(id: string, remove: () => Promise<void>): Promise<void>
 }
-
 export class JsonlThreadStore implements ThreadStore {
-  readonly #historyProjection: SqliteThreadHistoryProjection
-  readonly #searchProjectionPath: string
-  #searchIndex: SqliteThreadSearchProjection | undefined
-  readonly #usageProjection: SqliteThreadUsageProjection
-  readonly #sessionSidebarPath: string
+  readonly #projections: RolloutProjectionCoordinator
+  readonly #lifecycle: ThreadStorageLifecycle | undefined
   readonly #threadsDirectory: string
   readonly #rolloutsDirectory: string
   readonly #writerLocksDirectory: string
@@ -186,35 +147,13 @@ export class JsonlThreadStore implements ThreadStore {
   readonly #operations = new Set<Promise<unknown>>()
   readonly #ready: Promise<void>
   #gcReady: Promise<void> | undefined
-  readonly #scheduledProjectionRepairs = new Map<
-    string,
-    { runAgain: boolean }
-  >()
-  readonly #searchProjectionErrors = new Map<string, unknown>()
-  readonly #threadHistoryProjectionTails = new Map<string, Promise<void>>()
-  readonly #threadSearchProjectionTails = new Map<string, Promise<void>>()
-  readonly #searchProjectionPublications = new Set<Promise<void>>()
-  // Startup does no global repair. The first explicit search must discover
-  // every durable Thread, including unopened histories after a schema reset.
-  readonly #searchChangesDuringRepair = new Set<string>()
-  #searchProjectionRepair: Promise<void> | undefined
-  #usageProjectionTail: Promise<void> = Promise.resolve()
-
-  constructor(input: { readonly root: string }) {
+  constructor(input: { root: string; lifecycle?: ThreadStorageLifecycle }) {
     const root = resolve(input.root)
-    this.#historyProjection = new SqliteThreadHistoryProjection(
-      join(root, "thread-history.sqlite"),
-    )
-    this.#searchProjectionPath = join(root, "thread-search.sqlite")
-    try {
-      this.#usageProjection = new SqliteThreadUsageProjection(
-        join(root, "thread-usage.sqlite"),
-      )
-    } catch (error) {
-      this.#historyProjection.close()
-      throw error
-    }
-    this.#sessionSidebarPath = join(root, "session-sidebar.json")
+    this.#projections = new RolloutProjectionCoordinator(root, {
+      readMetadata: (id) => this.#readMetadata(id),
+      rolloutLineage: (id) => this.#rolloutLineage(id),
+    })
+    this.#lifecycle = input.lifecycle
     this.#threadsDirectory = join(root, "threads")
     this.#rolloutsDirectory = join(root, "rollouts")
     this.#writerLocksDirectory = join(root, "locks", "writers")
@@ -249,8 +188,7 @@ export class JsonlThreadStore implements ThreadStore {
   close(): Promise<void> {
     if (this.#closePromise !== undefined) return this.#closePromise
     this.#closed = true
-    for (const work of this.#scheduledProjectionRepairs.values())
-      work.runAgain = false
+    this.#projections.stopRepairs()
     this.#closePromise = this.#close()
     return this.#closePromise
   }
@@ -283,42 +221,14 @@ export class JsonlThreadStore implements ThreadStore {
       }
     }
 
-    // Startup promises are memoized. Usage retains its latest settled tail as
-    // a queue head, so verify its identity after draining the observable queues.
     const startup = await Promise.allSettled([this.#ready, this.#gcReady])
     for (const result of startup)
       if (result.status === "rejected" && !errors.includes(result.reason))
         errors.push(result.reason)
-    for (;;) {
-      const usageTail = this.#usageProjectionTail
-      const results = await Promise.allSettled([
-        ...this.#threadHistoryProjectionTails.values(),
-        ...this.#threadSearchProjectionTails.values(),
-        ...this.#searchProjectionPublications,
-        this.#searchProjectionRepair,
-        usageTail,
-      ])
-      for (const result of results)
-        if (result.status === "rejected") errors.push(result.reason)
-      if (
-        this.#threadHistoryProjectionTails.size === 0 &&
-        this.#threadSearchProjectionTails.size === 0 &&
-        this.#searchProjectionPublications.size === 0 &&
-        this.#searchProjectionRepair === undefined &&
-        this.#usageProjectionTail === usageTail
-      )
-        break
-    }
-    for (const projection of [
-      this.#historyProjection,
-      this.#searchIndex,
-      this.#usageProjection,
-    ]) {
-      try {
-        projection?.close()
-      } catch (error) {
-        errors.push(error)
-      }
+    try {
+      await this.#projections.close()
+    } catch (error) {
+      errors.push(error)
     }
     if (errors.length === 1) throw errors[0]
     if (errors.length > 1)
@@ -326,13 +236,6 @@ export class JsonlThreadStore implements ThreadStore {
   }
 
   initialize = this.#operation(this.#initializeStorage)
-
-  get #searchProjection(): SqliteThreadSearchProjection {
-    this.#searchIndex ??= new SqliteThreadSearchProjection(
-      this.#searchProjectionPath,
-    )
-    return this.#searchIndex
-  }
 
   #initializeStorage(): Promise<void> {
     // Collection belongs to an awaited initialization/mutation boundary.
@@ -446,14 +349,16 @@ export class JsonlThreadStore implements ThreadStore {
       try {
         const locations = new Map<number, RolloutRecordLocation>()
         const stored = await this.#readRequiredThread(normalized.id, locations)
-        await this.#withThreadHistoryProjection(normalized.id, async () =>
-          this.#historyProjection.rebuild(
-            stored,
-            await this.#rolloutProjectionStamp(normalized),
-            locations,
-          ),
+        await this.#projections.withThreadHistoryProjection(
+          normalized.id,
+          async () =>
+            this.#projections.historyProjection.rebuild(
+              stored,
+              await this.#projections.rolloutProjectionStamp(normalized),
+              locations,
+            ),
         )
-        this.#noteSearchChange(normalized.id)
+        this.#projections.noteSearchChange(normalized.id)
         return stored
       } catch (error) {
         await this.#rollbackCreatedThread(normalized.id)
@@ -484,7 +389,6 @@ export class JsonlThreadStore implements ThreadStore {
         rollout: [sessionMeta],
         materializing: undefined,
         shutdownPromise: undefined,
-        sidebar: undefined,
         pendingDurableAppend: undefined,
         accepting: true,
       })
@@ -662,6 +566,7 @@ export class JsonlThreadStore implements ThreadStore {
           : this.#discardStagedThread(staged).then(
               () => {
                 this.#staged.delete(threadId)
+                return this.#lifecycle?.discardStaged(threadId)
               },
               (error: unknown) => {
                 staged.shutdownPromise = undefined
@@ -722,6 +627,7 @@ export class JsonlThreadStore implements ThreadStore {
       }
       staged.accepting = false
       this.#staged.delete(threadId)
+      await this.#lifecycle?.discardStaged(threadId)
       await this.#discardStagedThread(staged)
       return
     }
@@ -853,14 +759,16 @@ export class JsonlThreadStore implements ThreadStore {
       this.#reservations.delete(input.prepared.reservationId)
       const locations = new Map<number, RolloutRecordLocation>()
       const thread = await this.#readRequiredThread(metadata.id, locations)
-      await this.#withThreadHistoryProjection(metadata.id, async () =>
-        this.#historyProjection.rebuild(
-          thread,
-          await this.#rolloutProjectionStamp(metadata),
-          locations,
-        ),
+      await this.#projections.withThreadHistoryProjection(
+        metadata.id,
+        async () =>
+          this.#projections.historyProjection.rebuild(
+            thread,
+            await this.#projections.rolloutProjectionStamp(metadata),
+            locations,
+          ),
       )
-      this.#noteSearchChange(metadata.id)
+      this.#projections.noteSearchChange(metadata.id)
       return {
         thread,
         ...(input.prepared.historyPosition === undefined
@@ -913,104 +821,120 @@ export class JsonlThreadStore implements ThreadStore {
       const claimedLock = writerLock
       // History readers wait for the canonical metadata switch and rebuild. Reservations and the writer lease also protect the
       // old immutable prefix from collection throughout publication/rollback.
-      const reverting = this.#withThreadHistoryProjection(input.threadId, () =>
-        this.#withUsageProjection(async () => {
-          const coordinationLock = await acquireOwnedLock(
-            this.#coordinationLockPath,
-            "Thread storage is being updated.",
-            false,
-            true,
-          )
-          let rolloutDirectory: string | undefined
-          let prior: StoredThread | undefined
-          const priorLocations = new Map<number, RolloutRecordLocation>()
-          let metadataWriteAttempted = false
-          try {
-            const metadata = await this.#readMetadata(input.threadId)
-            if (metadata.rolloutId !== input.expectedRolloutId) {
-              throw new Error(
-                `Thread ${input.threadId} rollout changed before revert.`,
+      const reverting = this.#projections.withThreadHistoryProjection(
+        input.threadId,
+        () =>
+          this.#projections.withUsageProjection(async () => {
+            const coordinationLock = await acquireOwnedLock(
+              this.#coordinationLockPath,
+              "Thread storage is being updated.",
+              false,
+              true,
+            )
+            let rolloutDirectory: string | undefined
+            let prior: StoredThread | undefined
+            const priorLocations = new Map<number, RolloutRecordLocation>()
+            let metadataWriteAttempted = false
+            try {
+              const metadata = await this.#readMetadata(input.threadId)
+              if (metadata.rolloutId !== input.expectedRolloutId) {
+                throw new Error(
+                  `Thread ${input.threadId} rollout changed before revert.`,
+                )
+              }
+              prior = await this.#readRequiredThread(
+                input.threadId,
+                priorLocations,
               )
-            }
-            prior = await this.#readRequiredThread(
-              input.threadId,
-              priorLocations,
-            )
-            const { historyBase: _historyBase, ...identity } = metadata
-            const target = normalizeMetadata({
-              ...identity,
-              rolloutId: `rollout_${globalThis.crypto.randomUUID()}`,
-              previousRolloutId: metadata.rolloutId,
-              updatedAt: new Date().toISOString(),
-              ...(prepared.historyPosition === undefined
-                ? {}
-                : { historyBase: prepared.historyPosition }),
-            })
-            const directory = this.#rolloutDirectory(target.rolloutId)
-            await mkdir(directory)
-            rolloutDirectory = directory
-            await syncDirectory(this.#rolloutsDirectory)
-            await this.#writePhysicalRollout(target)
-            const locations = new Map<number, RolloutRecordLocation>()
-            const thread: StoredThread = {
-              metadata: target,
-              rollout: await this.#materialize(target.rolloutId, locations),
-            }
-            // Opening the new writer can still fail; do it before publishing.
-            await this.#openClaimedWriter(target, false, claimedLock, false)
-            metadataWriteAttempted = true
-            await atomicWrite(
-              this.#metadataPath(input.threadId),
-              `${JSON.stringify(target)}\n`,
-            )
-            const stamp = await this.#rolloutProjectionStamp(target)
-            this.#historyProjection.rebuild(thread, stamp, locations)
-            this.#usageProjection.rebuild(
-              await readUsageHistory(target, this.#rolloutsDirectory),
-              stamp,
-            )
-            this.#noteSearchChange(input.threadId)
-            const writer = this.#writers.get(input.threadId)
-            if (writer === undefined)
-              throw new Error("Revert writer is missing.")
-            writer.accepting = true
-            lockTransferred = true
-            return {
-              thread,
-              ...(prepared.historyPosition === undefined
-                ? {}
-                : {
-                    historyEndSeqExclusive:
-                      prepared.historyPosition.endSeqExclusive,
-                  }),
-            }
-          } catch (error) {
-            const writer = this.#writers.get(input.threadId)
-            if (writer?.lock === claimedLock) {
-              this.#writers.delete(input.threadId)
-              await writer.file.close()
-            }
-            if (metadataWriteAttempted && prior !== undefined) {
-              this.#noteSearchChange(input.threadId)
+              const { historyBase: _historyBase, ...identity } = metadata
+              const target = normalizeMetadata({
+                ...identity,
+                rolloutId: `rollout_${globalThis.crypto.randomUUID()}`,
+                previousRolloutId: metadata.rolloutId,
+                updatedAt: new Date().toISOString(),
+                ...(prepared.historyPosition === undefined
+                  ? {}
+                  : { historyBase: prepared.historyPosition }),
+              })
+              const directory = this.#rolloutDirectory(target.rolloutId)
+              await mkdir(directory)
+              rolloutDirectory = directory
+              await syncDirectory(this.#rolloutsDirectory)
+              await this.#writePhysicalRollout(target)
+              const locations = new Map<number, RolloutRecordLocation>()
+              const thread: StoredThread = {
+                metadata: target,
+                rollout: await this.#materialize(target.rolloutId, locations),
+              }
+              // Opening the new writer can still fail; do it before publishing.
+              await this.#openClaimedWriter(target, false, claimedLock, false)
+              metadataWriteAttempted = true
               await atomicWrite(
                 this.#metadataPath(input.threadId),
-                `${JSON.stringify(prior.metadata)}\n`,
+                `${JSON.stringify(target)}\n`,
               )
-              const stamp = await this.#rolloutProjectionStamp(prior.metadata)
-              this.#historyProjection.rebuild(prior, stamp, priorLocations)
-              this.#usageProjection.rebuild(
-                await readUsageHistory(prior.metadata, this.#rolloutsDirectory),
+              const stamp =
+                await this.#projections.rolloutProjectionStamp(target)
+              this.#projections.historyProjection.rebuild(
+                thread,
+                stamp,
+                locations,
+              )
+              this.#projections.usageProjection.rebuild(
+                await readUsageHistory(target, this.#rolloutsDirectory),
                 stamp,
               )
+              this.#projections.noteSearchChange(input.threadId)
+              const writer = this.#writers.get(input.threadId)
+              if (writer === undefined)
+                throw new Error("Revert writer is missing.")
+              writer.accepting = true
+              lockTransferred = true
+              return {
+                thread,
+                ...(prepared.historyPosition === undefined
+                  ? {}
+                  : {
+                      historyEndSeqExclusive:
+                        prepared.historyPosition.endSeqExclusive,
+                    }),
+              }
+            } catch (error) {
+              const writer = this.#writers.get(input.threadId)
+              if (writer?.lock === claimedLock) {
+                this.#writers.delete(input.threadId)
+                await writer.file.close()
+              }
+              if (metadataWriteAttempted && prior !== undefined) {
+                this.#projections.noteSearchChange(input.threadId)
+                await atomicWrite(
+                  this.#metadataPath(input.threadId),
+                  `${JSON.stringify(prior.metadata)}\n`,
+                )
+                const stamp = await this.#projections.rolloutProjectionStamp(
+                  prior.metadata,
+                )
+                this.#projections.historyProjection.rebuild(
+                  prior,
+                  stamp,
+                  priorLocations,
+                )
+                this.#projections.usageProjection.rebuild(
+                  await readUsageHistory(
+                    prior.metadata,
+                    this.#rolloutsDirectory,
+                  ),
+                  stamp,
+                )
+              }
+              if (rolloutDirectory !== undefined) {
+                await durableRemoveTree(rolloutDirectory)
+              }
+              throw error
+            } finally {
+              await releaseOwnedLock(coordinationLock)
             }
-            if (rolloutDirectory !== undefined) {
-              await durableRemoveTree(rolloutDirectory)
-            }
-            throw error
-          } finally {
-            await releaseOwnedLock(coordinationLock)
-          }
-        }),
+          }),
       )
       return await reverting
     } finally {
@@ -1079,20 +1003,20 @@ export class JsonlThreadStore implements ThreadStore {
     await this.#ready
     requireThreadId(threadId)
     if (this.#staged.has(threadId)) return undefined
-    return this.#withThreadHistoryProjection(threadId, async () => {
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
       const metadata = await this.#readThreadMetadata(threadId)
       if (
         metadata === undefined ||
         (snapshot && snapshot.rolloutId !== metadata.rolloutId)
       )
         return undefined
-      await this.#catchUpHistoryProjection(threadId)
+      await this.#projections.catchUpHistoryProjection(threadId)
       if (
-        this.#historyProjection.readSummary(threadId)?.rolloutId !==
+        this.#projections.historyProjection.readSummary(threadId)?.rolloutId !==
         metadata.rolloutId
       )
         return undefined
-      const indexed = this.#historyProjection.findTranscriptItem(
+      const indexed = this.#projections.historyProjection.findTranscriptItem(
         threadId,
         itemId,
         snapshot?.through,
@@ -1172,11 +1096,11 @@ export class JsonlThreadStore implements ThreadStore {
   ) {
     await this.#ready
     requireThreadId(threadId)
-    return this.#withThreadHistoryProjection(threadId, async () => {
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
       const metadata = await this.#readThreadMetadata(threadId)
       if (metadata?.rolloutId !== location.rolloutId) return undefined
-      await this.#catchUpHistoryProjection(threadId)
-      const window = this.#historyProjection.readDisplayLocation(
+      await this.#projections.catchUpHistoryProjection(threadId)
+      const window = this.#projections.historyProjection.readDisplayLocation(
         threadId,
         location,
         page,
@@ -1217,11 +1141,14 @@ export class JsonlThreadStore implements ThreadStore {
     if (!(await pathExists(this.#metadataPath(threadId)))) return undefined
     const metadata = await this.#readMetadata(threadId)
     const source = await stat(this.#rolloutPath(metadata.rolloutId))
-    const current = this.#historyProjection.readCurrentSummary(metadata, source)
+    const current = this.#projections.historyProjection.readCurrentSummary(
+      metadata,
+      source,
+    )
     if (current !== undefined) {
       return {
         metadata,
-        ...this.#historyProjection.readDisplayWindow(
+        ...this.#projections.historyProjection.readDisplayWindow(
           threadId,
           beforeSeqExclusive,
           transcript,
@@ -1230,7 +1157,7 @@ export class JsonlThreadStore implements ThreadStore {
         projectionReady: true,
       }
     }
-    if (scheduleRepair) this.#scheduleProjectionRepair(threadId)
+    if (scheduleRepair) this.#projections.scheduleProjectionRepair(threadId)
     const lineage = await this.#rolloutLineage(metadata.rolloutId)
     let records: readonly StoredRolloutItem[] = []
     let endSeq = 0
@@ -1287,11 +1214,15 @@ export class JsonlThreadStore implements ThreadStore {
   ): Promise<ThreadDisplayActivity | undefined> {
     const metadata = await this.#readThreadMetadata(threadId)
     if (metadata?.rolloutId !== rolloutId) return undefined
-    return this.#withThreadHistoryProjection(threadId, async () => {
-      await this.#catchUpHistoryProjection(threadId)
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
+      await this.#projections.catchUpHistoryProjection(threadId)
       if ((await this.#readThreadMetadata(threadId))?.rolloutId !== rolloutId)
         return undefined
-      return this.#historyProjection.readDisplayActivity(threadId, turnId, page)
+      return this.#projections.historyProjection.readDisplayActivity(
+        threadId,
+        turnId,
+        page,
+      )
     })
   }
 
@@ -1329,18 +1260,22 @@ export class JsonlThreadStore implements ThreadStore {
     }
     if (staged?.materializing !== undefined) await staged.materializing
     if (!(await pathExists(this.#metadataPath(threadId)))) return undefined
-    return this.#withThreadHistoryProjection(threadId, async () => {
-      await this.#catchUpHistoryProjection(threadId)
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
+      await this.#projections.catchUpHistoryProjection(threadId)
       const metadata = await this.#readMetadata(threadId)
-      const endSeq = this.#historyProjection.readSummary(threadId)?.seq ?? 0
+      const endSeq =
+        this.#projections.historyProjection.readSummary(threadId)?.seq ?? 0
       const through = Math.max(
         input.after,
         Math.min(input.through ?? endSeq, endSeq),
       )
-      const page = this.#historyProjection.readThreadEvents(threadId, {
-        ...input,
-        through,
-      })
+      const page = this.#projections.historyProjection.readThreadEvents(
+        threadId,
+        {
+          ...input,
+          through,
+        },
+      )
       if (input.after < 0 && through >= 0) {
         const header: StoredRolloutItem = {
           threadId,
@@ -1392,15 +1327,16 @@ export class JsonlThreadStore implements ThreadStore {
     }
     if (staged?.materializing !== undefined) await staged.materializing
     if (!(await pathExists(this.#metadataPath(threadId)))) return undefined
-    return this.#withThreadHistoryProjection(threadId, async () => {
-      await this.#catchUpHistoryProjection(threadId)
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
+      await this.#projections.catchUpHistoryProjection(threadId)
       return {
         metadata: await this.#readMetadata(threadId),
-        records: this.#historyProjection.readInputAdmissions(
+        records: this.#projections.historyProjection.readInputAdmissions(
           threadId,
           requestIds,
         ),
-        endSeq: this.#historyProjection.readSummary(threadId)?.seq ?? 0,
+        endSeq:
+          this.#projections.historyProjection.readSummary(threadId)?.seq ?? 0,
       }
     })
   }
@@ -1423,19 +1359,7 @@ export class JsonlThreadStore implements ThreadStore {
   ): Promise<ThreadStoreListResult> {
     await this.#ready
     const summaries = await this.#threadSummaries()
-    const sidebar =
-      input.view === "sessions"
-        ? await this.#readSessionSidebar()
-        : emptySessionSidebar()
-    const entries =
-      input.view === "sessions"
-        ? sessionEntries(summaries)
-            .map((entry) => presentSession(entry, sidebar))
-            .filter((entry) => sessionInView(entry, input))
-        : summaries
-    const ordered =
-      input.view === "sessions" && typeof input.sectionId === "string"
-    const matching = entries
+    const matching = summaries
       .filter(
         (thread) =>
           (input.workingDirectory === undefined ||
@@ -1443,10 +1367,8 @@ export class JsonlThreadStore implements ThreadStore {
           (input.projectId === undefined ||
             thread.projectId === input.projectId),
       )
-      .sort(ordered ? compareSectionSessions : compareThreadSummaries)
-    const start = ordered
-      ? startAfterSectionCursor(matching, input.cursor)
-      : startAfterThreadCursor(matching, input.cursor)
+      .sort(compareThreadSummaries)
+    const start = startAfterThreadCursor(matching, input.cursor)
     const limit = input.limit ?? 50
     const threads = matching.slice(start, start + limit)
     const last = threads.at(-1)
@@ -1454,9 +1376,7 @@ export class JsonlThreadStore implements ThreadStore {
       threads: structuredClone(threads),
       ...(last !== undefined && start + limit < matching.length
         ? {
-            nextCursor: ordered
-              ? sectionSessionCursor(last)
-              : threadCursor(last),
+            nextCursor: threadCursor(last),
           }
         : {}),
     }
@@ -1481,7 +1401,10 @@ export class JsonlThreadStore implements ThreadStore {
     if (!(await pathExists(this.#metadataPath(threadId)))) return undefined
     const metadata = await this.#readMetadata(threadId)
     const source = await stat(this.#rolloutPath(metadata.rolloutId))
-    const current = this.#historyProjection.readCurrentSummary(metadata, source)
+    const current = this.#projections.historyProjection.readCurrentSummary(
+      metadata,
+      source,
+    )
     if (current !== undefined) return current
     // Sidebar enumeration needs a bounded summary, not a queued repair of
     // every history ahead of the selected Session's recovery/model barrier.
@@ -1517,10 +1440,12 @@ export class JsonlThreadStore implements ThreadStore {
       )
     }
     if (staged?.materializing !== undefined) await staged.materializing
-    return this.#withThreadHistoryProjection(threadId, async () => {
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
       if (!(await pathExists(this.#metadataPath(threadId)))) return undefined
-      await this.#catchUpHistoryProjection(threadId)
-      return this.#historyProjection.readModelRouting(threadId) ?? {}
+      await this.#projections.catchUpHistoryProjection(threadId)
+      return (
+        this.#projections.historyProjection.readModelRouting(threadId) ?? {}
+      )
     })
   }
 
@@ -1541,7 +1466,7 @@ export class JsonlThreadStore implements ThreadStore {
         : { rolloutId, seq: 1, turns: [] }
     }
     if (staged?.materializing !== undefined) await staged.materializing
-    return this.#withThreadHistoryProjection(threadId, async () => {
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
       const metadata = await this.#readThreadMetadata(threadId)
       if (
         metadata === undefined ||
@@ -1549,8 +1474,11 @@ export class JsonlThreadStore implements ThreadStore {
           metadata.rolloutId !== query.rolloutId)
       )
         return undefined
-      await this.#catchUpHistoryProjection(threadId)
-      return this.#historyProjection.readCompletedTurns(threadId, query)
+      await this.#projections.catchUpHistoryProjection(threadId)
+      return this.#projections.historyProjection.readCompletedTurns(
+        threadId,
+        query,
+      )
     })
   }
 
@@ -1565,14 +1493,16 @@ export class JsonlThreadStore implements ThreadStore {
     if (staged !== undefined && staged.materializing === undefined)
       return { ...staged.metadata, seq: 0 }
     if (staged?.materializing !== undefined) await staged.materializing
-    return this.#withThreadHistoryProjection(threadId, async () => {
+    return this.#projections.withThreadHistoryProjection(threadId, async () => {
       if (!(await pathExists(this.#metadataPath(threadId)))) return undefined
-      await this.#catchUpHistoryProjection(threadId)
-      return this.#historyProjection.readSummary(threadId)
+      await this.#projections.catchUpHistoryProjection(threadId)
+      return this.#projections.historyProjection.readSummary(threadId)
     })
   }
 
+  listThreadSummaries = this.#operation(this.#threadSummaries)
   async #threadSummaries(): Promise<ThreadSummary[]> {
+    await this.#ready
     const files = await readdir(this.#threadsDirectory)
     const summaries = await Promise.all(
       files
@@ -1591,7 +1521,12 @@ export class JsonlThreadStore implements ThreadStore {
     )
   }
 
+  listThreadMetadata = this.#operation(async () => ({
+    durable: await this.#navigationMetadata(),
+    staged: [...this.#staged.values()].map((x) => x.metadata),
+  }))
   async #navigationMetadata(): Promise<ThreadMetadata[]> {
+    await this.#ready
     const files = await readdir(this.#threadsDirectory)
     const entries = await Promise.all(
       files
@@ -1614,189 +1549,40 @@ export class JsonlThreadStore implements ThreadStore {
     )
   }
 
-  readSessionSidebar = this.#operation(this.#readSessionSidebar)
-
-  async #readSessionSidebar(): Promise<SessionSidebar> {
-    await this.#ready
-    const state = await this.#readDurableSessionSidebar()
-    return {
-      ...state,
-      entries: {
-        ...state.entries,
-        ...Object.fromEntries(
-          [...this.#staged].flatMap(([id, staged]) =>
-            staged.sidebar === undefined ? [] : [[id, staged.sidebar]],
-          ),
-        ),
-      },
-    }
-  }
-
-  async #readDurableSessionSidebar(): Promise<SessionSidebar> {
-    try {
-      // Canonical UI state is separate from the disposable search projection.
-      const value: unknown = JSON.parse(
-        await readFile(this.#sessionSidebarPath, "utf8"),
-      )
-      if (
-        !isRecord(value) ||
-        !Array.isArray(value.sections) ||
-        !isRecord(value.entries) ||
-        !value.sections.every(
-          (section) =>
-            isRecord(section) &&
-            typeof section.id === "string" &&
-            typeof section.name === "string",
-        ) ||
-        !Object.values(value.entries).every(
-          (entry) =>
-            isRecord(entry) &&
-            (entry.title === undefined || typeof entry.title === "string") &&
-            (entry.archived === undefined ||
-              typeof entry.archived === "boolean") &&
-            (entry.sectionId === undefined ||
-              typeof entry.sectionId === "string") &&
-            (entry.sectionPosition === undefined ||
-              (typeof entry.sectionPosition === "number" &&
-                Number.isSafeInteger(entry.sectionPosition))),
-        )
-      ) {
-        throw new Error("Invalid session sidebar state.")
-      }
-      return value as SessionSidebar
-    } catch (error) {
-      if (isRecord(error) && error.code === "ENOENT")
-        return emptySessionSidebar()
-      throw error
-    }
-  }
-
-  sessionPresentation = this.#operation(this.#sessionPresentation)
-
-  async #sessionPresentation(threadId: string): Promise<SessionPresentation> {
-    const metadata = await this.#readThreadMetadata(threadId)
-    if (metadata === undefined || sessionEntries([metadata]).length === 0)
-      return {}
-    const state = await this.#readSessionSidebar()
-    return { ...state.entries[threadId] }
-  }
-
-  updateSessionSidebar = this.#operation(this.#updateSessionSidebar)
-
-  async #updateSessionSidebar(
-    change: SidebarChange,
-    options: { onlyIfUntitled?: boolean } = {},
-  ): Promise<SessionSidebar> {
-    await this.#ready
-    if ("sessionId" in change) {
-      await this.#staged.get(change.sessionId)?.materializing
-    }
-    const lock = await acquireOwnedLock(
-      this.#coordinationLockPath,
-      "Sidebar is being updated.",
-      false,
-      true,
-    )
-    try {
-      const metadata = await this.#navigationMetadata()
-      const sessions = sessionEntries([
-        ...metadata,
-        ...[...this.#staged.values()]
-          .filter(
-            ({ metadata: staged }) =>
-              !metadata.some(({ id }) => id === staged.id),
-          )
-          .map(({ metadata }) => metadata),
-      ])
-      const durable = await this.#readDurableSessionSidebar()
-      const current = await this.#readSessionSidebar()
-      if (options.onlyIfUntitled && change.type === "session") {
-        const session = sessions.find((entry) => entry.id === change.sessionId)
-        if (
-          session !== undefined &&
-          (session.title !== undefined ||
-            current.entries[session.id]?.title !== undefined)
-        )
-          return current
-      }
-      const state = changeSessionSidebar(current, change, sessions)
-      const stagedIds = new Set(this.#staged.keys())
-      const persisted: SessionSidebar = {
-        sections: state.sections,
-        entries: Object.fromEntries(
-          Object.entries(state.entries).filter(([id]) => !stagedIds.has(id)),
-        ),
-      }
-      if (JSON.stringify(persisted) !== JSON.stringify(durable)) {
-        await atomicWrite(this.#sessionSidebarPath, JSON.stringify(persisted))
-      }
-      for (const [id, staged] of this.#staged) {
-        staged.sidebar = state.entries[id]
-      }
-      return state
-    } finally {
-      await releaseOwnedLock(lock)
-    }
-  }
-
   searchThreads = this.#operation(this.#searchThreads)
 
   async #searchThreads(input: ThreadStoreSearchInput) {
     await this.#ready
-    const sidebar =
-      input.view === "sessions"
-        ? await this.#readSessionSidebar()
-        : emptySessionSidebar()
-    const entries =
-      input.view === "sessions"
-        ? sessionEntries(await this.#navigationMetadata())
-            .map((entry) => presentSession(entry, sidebar))
-            .filter((entry) => sessionInView(entry, input))
-        : undefined
-    await this.#repairSearchProjection()
+    await this.#projections.repairSearchProjection()
     // SQLite transactions are synchronous. Wait for partial rebuilds, then
     // query without yielding so another rebuild cannot start in between.
-    while (this.#searchProjectionPublications.size > 0)
-      await Promise.all(this.#searchProjectionPublications)
+    while (this.#projections.searchProjectionPublications.size > 0)
+      await Promise.all(this.#projections.searchProjectionPublications)
     const threadIds =
-      entries?.map((entry) => entry.id) ??
-      (this.#searchProjectionErrors.size === 0
+      input.threadIds ??
+      (this.#projections.searchProjectionErrors.size === 0
         ? undefined
-        : this.#searchProjection.indexedThreadIds())
-    const result = this.#searchProjection.searchThreads({
+        : this.#projections.searchProjection.indexedThreadIds())
+    const result = this.#projections.searchProjection.searchThreads({
       ...input,
       ...(threadIds === undefined
         ? {}
         : {
             threadIds: threadIds.filter(
-              (threadId) => !this.#searchProjectionErrors.has(threadId),
-            ),
-          }),
-      ...(entries === undefined
-        ? {}
-        : {
-            titles: Object.fromEntries(
-              entries.flatMap((entry) =>
-                entry.title === undefined ? [] : [[entry.id, entry.title]],
-              ),
+              (threadId) =>
+                !this.#projections.searchProjectionErrors.has(threadId),
             ),
           }),
     })
     const unavailableThreadCount =
-      entries === undefined
-        ? this.#searchProjectionErrors.size
-        : entries.filter((entry) => this.#searchProjectionErrors.has(entry.id))
-            .length
+      input.threadIds === undefined
+        ? this.#projections.searchProjectionErrors.size
+        : input.threadIds.filter((id) =>
+            this.#projections.searchProjectionErrors.has(id),
+          ).length
     return {
       ...result,
       ...(unavailableThreadCount === 0 ? {} : { unavailableThreadCount }),
-      matches: result.matches.map((match) => ({
-        ...match,
-        summary: {
-          ...match.summary,
-          ...sidebar.entries[match.summary.id],
-        },
-      })),
     }
   }
 
@@ -1811,18 +1597,26 @@ export class JsonlThreadStore implements ThreadStore {
   }) {
     await this.#ready
     requireThreadId(input.threadId)
-    return this.#withThreadSearchProjection(input.threadId, async () => {
-      if (!(await pathExists(this.#metadataPath(input.threadId))))
-        return undefined
-      try {
-        await this.#catchUpSelectedSearchProjection(input.threadId)
-      } catch (error) {
-        throw new Error(`Cannot search unreadable Thread ${input.threadId}.`, {
-          cause: error,
-        })
-      }
-      return this.#searchProjection.searchThreadOccurrences(input)
-    })
+    return this.#projections.withThreadSearchProjection(
+      input.threadId,
+      async () => {
+        if (!(await pathExists(this.#metadataPath(input.threadId))))
+          return undefined
+        try {
+          await this.#projections.catchUpSelectedSearchProjection(
+            input.threadId,
+          )
+        } catch (error) {
+          throw new Error(
+            `Cannot search unreadable Thread ${input.threadId}.`,
+            {
+              cause: error,
+            },
+          )
+        }
+        return this.#projections.searchProjection.searchThreadOccurrences(input)
+      },
+    )
   }
 
   deleteThread = this.#operation(this.#deleteThread)
@@ -1861,7 +1655,9 @@ export class JsonlThreadStore implements ThreadStore {
       ) {
         throw new Error(`Thread ${threadId} has an active fork reservation.`)
       }
-      await durableRemove(this.#metadataPath(threadId))
+      const remove = () => durableRemove(this.#metadataPath(threadId))
+      if (this.#lifecycle) await this.#lifecycle.delete(threadId, remove)
+      else await remove()
     } finally {
       try {
         if (coordinationLock !== undefined) {
@@ -1871,22 +1667,24 @@ export class JsonlThreadStore implements ThreadStore {
         await releaseOwnedLock(lock)
       }
     }
-    this.#noteSearchChange(threadId)
-    await this.#withThreadHistoryProjection(threadId, () => {
-      this.#historyProjection.delete(threadId)
+    this.#projections.noteSearchChange(threadId)
+    await this.#projections.withThreadHistoryProjection(threadId, () => {
+      this.#projections.historyProjection.delete(threadId)
     })
-    if (await pathExists(this.#searchProjectionPath)) {
-      await this.#withThreadSearchProjection(threadId, async () => {
-        if (await pathExists(this.#metadataPath(threadId))) return
-        this.#searchProjection.delete(threadId)
-        this.#searchProjectionErrors.delete(threadId)
-      }).catch((error: unknown) => {
-        // Search reconciles deleted threads from canonical metadata on read.
-        if (!hasErrorCode(error, "ERR_SQLITE_ERROR")) throw error
-      })
+    if (await pathExists(this.#projections.searchProjectionPath)) {
+      await this.#projections
+        .withThreadSearchProjection(threadId, async () => {
+          if (await pathExists(this.#metadataPath(threadId))) return
+          this.#projections.searchProjection.delete(threadId)
+          this.#projections.searchProjectionErrors.delete(threadId)
+        })
+        .catch((error: unknown) => {
+          // Search reconciles deleted threads from canonical metadata on read.
+          if (!hasErrorCode(error, "ERR_SQLITE_ERROR")) throw error
+        })
     }
-    await this.#withUsageProjection(() =>
-      this.#usageProjection.delete(threadId),
+    await this.#projections.withUsageProjection(() =>
+      this.#projections.usageProjection.delete(threadId),
     )
     await this.#collectUnreferencedRollouts()
   }
@@ -1902,19 +1700,22 @@ export class JsonlThreadStore implements ThreadStore {
         staged.lock,
       )
       this.#staged.delete(threadId)
-      this.#noteSearchChange(threadId)
-      await this.#withThreadHistoryProjection(threadId, async () => {
-        try {
-          const locations = new Map<number, RolloutRecordLocation>()
-          this.#historyProjection.rebuild(
-            await this.#readRequiredThread(threadId, locations),
-            await this.#rolloutProjectionStamp(staged.metadata),
-            locations,
-          )
-        } catch {
-          // A claimed history can be rebuilt from its published rollout.
-        }
-      })
+      this.#projections.noteSearchChange(threadId)
+      await this.#projections.withThreadHistoryProjection(
+        threadId,
+        async () => {
+          try {
+            const locations = new Map<number, RolloutRecordLocation>()
+            this.#projections.historyProjection.rebuild(
+              await this.#readRequiredThread(threadId, locations),
+              await this.#projections.rolloutProjectionStamp(staged.metadata),
+              locations,
+            )
+          } catch {
+            // A claimed history can be rebuilt from its published rollout.
+          }
+        },
+      )
     } catch (error) {
       staged.materializing = undefined
       throw error
@@ -1968,9 +1769,6 @@ export class JsonlThreadStore implements ThreadStore {
     let ownsCreationPaths = false
     let hadAssetDirectory = false
     let coordinationLock: OwnedFileLock | undefined
-    let priorSidebar: SessionSidebar | undefined
-    let hadSidebarFile = false
-    let sidebarWriteAttempted = false
     try {
       coordinationLock = await acquireOwnedLock(
         this.#coordinationLockPath,
@@ -1992,34 +1790,21 @@ export class JsonlThreadStore implements ThreadStore {
         await syncDirectory(this.#rolloutsDirectory)
       }
       await this.#writePhysicalRollout(normalized, initialRollout)
-      await atomicWrite(metadataPath, `${JSON.stringify(normalized)}\n`)
-      const sidebar =
-        stagedLock === undefined
-          ? undefined
-          : this.#staged.get(normalized.id)?.sidebar
-      if (sidebar !== undefined) {
-        hadSidebarFile = await pathExists(this.#sessionSidebarPath)
-        priorSidebar = await this.#readDurableSessionSidebar()
-        sidebarWriteAttempted = true
-        await atomicWrite(
-          this.#sessionSidebarPath,
-          JSON.stringify({
-            ...priorSidebar,
-            entries: { ...priorSidebar.entries, [normalized.id]: sidebar },
-          }),
-        )
+      const openWriter = async () => {
+        try {
+          await atomicWrite(metadataPath, `${JSON.stringify(normalized)}\n`)
+          await this.#openClaimedWriter(normalized, false, writerLock)
+        } catch (error) {
+          // Undo metadata publication while the lifecycle owner still holds its lock.
+          await durableRemove(metadataPath)
+          throw error
+        }
       }
-      await this.#openClaimedWriter(normalized, false, writerLock)
+      if (stagedLock && this.#lifecycle)
+        await this.#lifecycle.publish(normalized.id, openWriter)
+      else await openWriter()
       lockTransferred = true
     } catch (error) {
-      if (sidebarWriteAttempted && priorSidebar !== undefined) {
-        if (hadSidebarFile)
-          await atomicWrite(
-            this.#sessionSidebarPath,
-            JSON.stringify(priorSidebar),
-          )
-        else await durableRemove(this.#sessionSidebarPath)
-      }
       // atomicWrite can publish its final path before a directory fsync fails.
       // Both names were absent under the storage lock, so unconditional rollback
       // cannot remove another creator's state.
@@ -2131,19 +1916,19 @@ export class JsonlThreadStore implements ThreadStore {
     } catch (error) {
       // Earlier records may already be committed and removed from pending.
       // A later drain must rebuild rather than stamp only its remaining suffix.
-      this.#noteSearchChange(threadId)
+      this.#projections.noteSearchChange(threadId)
       throw error
     }
-    if (drained.length > 0) this.#noteSearchChange(threadId)
-    if (this.#threadHistoryProjectionTails.has(threadId)) {
-      this.#scheduleProjectionRepair(threadId, true)
+    if (drained.length > 0) this.#projections.noteSearchChange(threadId)
+    if (this.#projections.threadHistoryProjectionTails.has(threadId)) {
+      this.#projections.scheduleProjectionRepair(threadId, true)
       return
     }
-    await this.#withThreadHistoryProjection(threadId, async () => {
+    await this.#projections.withThreadHistoryProjection(threadId, async () => {
       try {
         const metadata = await this.#readMetadata(threadId)
-        const stamp = await this.#rolloutProjectionStamp(metadata)
-        const checkpoint = this.#historyProjection.checkpoint(
+        const stamp = await this.#projections.rolloutProjectionStamp(metadata)
+        const checkpoint = this.#projections.historyProjection.checkpoint(
           threadId,
           metadata.rolloutId,
         )
@@ -2152,10 +1937,13 @@ export class JsonlThreadStore implements ThreadStore {
           checkpoint === undefined ||
           checkpoint.endByteOffset !== stamp.rolloutSize - drainedBytes ||
           (drainedBytes === 0 &&
-            this.#historyProjection.hasSameSizeRewrite(threadId, stamp)) ||
+            this.#projections.historyProjection.hasSameSizeRewrite(
+              threadId,
+              stamp,
+            )) ||
           (drained[0] !== undefined && checkpoint.nextSeq !== drained[0].seq)
         ) {
-          this.#scheduleProjectionRepair(threadId, true)
+          this.#projections.scheduleProjectionRepair(threadId, true)
           return
         }
         const locations = new Map<number, RolloutRecordLocation>()
@@ -2167,7 +1955,7 @@ export class JsonlThreadStore implements ThreadStore {
           locations.set(entry.seq, { start, length })
           start += length
         }
-        this.#historyProjection.append(
+        this.#projections.historyProjection.append(
           metadata,
           drained,
           stamp,
@@ -2390,7 +2178,9 @@ export class JsonlThreadStore implements ThreadStore {
       true,
     )
     try {
-      await durableRemove(this.#metadataPath(threadId))
+      const remove = () => durableRemove(this.#metadataPath(threadId))
+      if (this.#lifecycle) await this.#lifecycle.delete(threadId, remove)
+      else await remove()
       await durableRemoveTree(
         this.#rolloutDirectory(
           writer?.rolloutId ?? metadata?.rolloutId ?? threadId,
@@ -2407,358 +2197,19 @@ export class JsonlThreadStore implements ThreadStore {
         }
       }
     }
-    await this.#withThreadHistoryProjection(threadId, () => {
-      this.#historyProjection.delete(threadId)
-      this.#noteSearchChange(threadId)
+    await this.#projections.withThreadHistoryProjection(threadId, () => {
+      this.#projections.historyProjection.delete(threadId)
+      this.#projections.noteSearchChange(threadId)
     })
-    await this.#withUsageProjection(() =>
-      this.#usageProjection.delete(threadId),
+    await this.#projections.withUsageProjection(() =>
+      this.#projections.usageProjection.delete(threadId),
     )
   }
 
-  async #synchronizeSearchProjection(): Promise<void> {
-    const threadIds = new Set(
-      (await readdir(this.#threadsDirectory))
-        .filter((file) => file.endsWith(".json"))
-        .map((file) => basename(file, ".json"))
-        .filter(isStorageKey),
-    )
-    for (const threadId of threadIds) {
-      if (this.#closed) throw new Error("Thread store is closed.")
-      await this.#withThreadSearchProjection(threadId, async () => {
-        // Catch-up records unreadable histories. Continue indexing healthy ones.
-        await this.#catchUpSelectedSearchProjection(threadId).catch(() => {})
-      })
-    }
-    if (this.#closed) throw new Error("Thread store is closed.")
-    const knownThreadIds = new Set([
-      ...this.#searchProjection.indexedThreadIds(),
-      ...this.#searchProjectionErrors.keys(),
-    ])
-    for (const threadId of knownThreadIds) {
-      if (threadIds.has(threadId)) continue
-      if (this.#closed) throw new Error("Thread store is closed.")
-      await this.#withThreadSearchProjection(threadId, async () => {
-        // A Thread can be created after the directory snapshot above.
-        if (await pathExists(this.#metadataPath(threadId))) return
-        this.#searchProjection.delete(threadId)
-        this.#searchProjectionErrors.delete(threadId)
-      })
-    }
-    while (this.#searchChangesDuringRepair.size > 0) {
-      const changed = [...this.#searchChangesDuringRepair]
-      this.#searchChangesDuringRepair.clear()
-      for (const threadId of changed) {
-        if (this.#closed) throw new Error("Thread store is closed.")
-        await this.#withThreadSearchProjection(threadId, () =>
-          this.#catchUpSelectedSearchProjection(threadId).catch(() => {}),
-        )
-      }
-    }
-  }
-
-  #scheduleProjectionRepair(threadId: string, afterWrite = false): void {
-    if (this.#closed) return
-    const scheduled = this.#scheduledProjectionRepairs.get(threadId)
-    if (scheduled !== undefined) {
-      // An append can land after a repair has checked the file length but
-      // before it publishes its final stamp.
-      if (afterWrite) scheduled.runAgain = true
-      return
-    }
-    const work = { runAgain: true }
-    this.#scheduledProjectionRepairs.set(threadId, work)
-    const repair = this.#withThreadHistoryProjection(threadId, async () => {
-      try {
-        while (work.runAgain) {
-          work.runAgain = false
-          await this.#catchUpHistoryProjection(threadId)
-        }
-      } finally {
-        this.#scheduledProjectionRepairs.delete(threadId)
-      }
-    })
-    void repair.catch(() => {})
-  }
-
-  #catchUpSelectedSearchProjection(threadId: string): Promise<void> {
-    return this.#trackSearchProjectionPublication(
-      this.#repairThreadSearch(threadId),
-    )
-  }
-
-  async #catchUpHistoryProjection(threadId: string): Promise<void> {
-    for (;;) {
-      try {
-        await this.#catchUpProjectionOnce(threadId, this.#historyProjection)
-        return
-      } catch (error) {
-        if (!(error instanceof ThreadProjectionChangedError)) throw error
-      }
-    }
-  }
-
-  async #repairThreadSearch(threadId: string): Promise<void> {
-    for (;;) {
-      try {
-        await this.#catchUpProjectionOnce(threadId, this.#searchProjection)
-        this.#searchProjectionErrors.delete(threadId)
-        return
-      } catch (error) {
-        if (error instanceof ThreadProjectionChangedError) continue
-        // Keep committed checkpoints for retry. Searches exclude unavailable
-        // histories until catch-up has published their complete projection.
-        if (
-          isMissing(error) &&
-          !(await pathExists(this.#metadataPath(threadId)))
-        ) {
-          this.#searchProjection.delete(threadId)
-          this.#searchProjectionErrors.delete(threadId)
-        } else {
-          this.#searchProjectionErrors.set(threadId, error)
-        }
-        throw error
-      }
-    }
-  }
-
-  async #catchUpProjectionOnce(
-    threadId: string,
-    projection: SqliteRolloutProjection,
-  ): Promise<void> {
-    const metadata = await this.#readMetadata(threadId)
-    let stamp = await this.#rolloutProjectionStamp(metadata)
-    if (projection.isCurrent(threadId, stamp)) return
-    const summary = projection.readSummary(threadId)
-    const currentCheckpoint = projection.checkpoint(
-      threadId,
-      metadata.rolloutId,
-    )
-    const canContinue =
-      summary?.rolloutId === metadata.rolloutId &&
-      (currentCheckpoint === undefined ||
-        currentCheckpoint.endByteOffset <= stamp.rolloutSize) &&
-      !projection.hasSameSizeRewrite(threadId, stamp)
-    if (!canContinue) projection.begin(metadata)
-    const preserveAncestors = canContinue && currentCheckpoint !== undefined
-    const lineage = await this.#rolloutLineage(metadata.rolloutId)
-    for (const segment of lineage) {
-      let checkpoint = projection.checkpoint(threadId, segment.rolloutId)
-      // A completed projection already contains immutable inherited prefixes.
-      if (segment.position !== undefined && preserveAncestors) continue
-      while (true) {
-        const batch = await readJsonlBatch(
-          this.#rolloutPath(segment.rolloutId),
-          {
-            ...segment.position,
-            startByteOffset: checkpoint?.endByteOffset ?? 0,
-            parse: parseRolloutLine,
-          },
-        )
-        validateRolloutSegment(batch.records, segment)
-        const firstContent = batch.records.find(
-          ({ item }) => item.type !== "session_meta",
-        )
-        if (
-          checkpoint !== undefined &&
-          firstContent !== undefined &&
-          firstContent.seq !== checkpoint.nextSeq
-        )
-          throw new Error("Rollout checkpoint has discontinuous sequence.")
-        const last = batch.records.at(-1)
-        checkpoint = {
-          rolloutId: segment.rolloutId,
-          endByteOffset: batch.endByteOffset,
-          nextSeq:
-            last === undefined || last.item.type === "session_meta"
-              ? (checkpoint?.nextSeq ??
-                segment.sessionMeta.item.metadata.historyBase
-                  ?.endSeqExclusive ??
-                1)
-              : last.seq + 1,
-        }
-        // A projection's rows and complete-line offset commit together.
-        // Stamps remain invalid until every segment has been applied.
-        const locations =
-          projection === this.#historyProjection
-            ? new Map(
-                batch.records.map((record, index) => {
-                  const location = batch.locations[index]
-                  if (location === undefined)
-                    throw new Error("Missing rollout record position.")
-                  return [record.seq, location]
-                }),
-              )
-            : undefined
-        projection.append(
-          metadata,
-          batch.records,
-          {
-            metadataSize: -1,
-            metadataMtimeMs: -1,
-            rolloutSize: -1,
-            rolloutMtimeMs: -1,
-          },
-          checkpoint,
-          locations,
-        )
-        if (batch.reachedEnd) {
-          if (segment.position === undefined) {
-            stamp = await this.#rolloutProjectionStamp(metadata)
-            // Appends may finish writing while their projection update waits
-            // behind this repair. Never stamp unconsumed bytes as indexed.
-            if (stamp.rolloutSize !== batch.observedByteSize) continue
-          }
-          break
-        }
-      }
-    }
-    const checkpoint = projection.checkpoint(threadId, metadata.rolloutId)
-    if (checkpoint === undefined)
-      throw new Error("Current rollout checkpoint is missing.")
-    const currentMetadata = await this.#readMetadata(threadId)
-    if (currentMetadata.rolloutId !== metadata.rolloutId)
-      throw new ThreadProjectionChangedError()
-    projection.append(currentMetadata, [], stamp, checkpoint)
-  }
-
-  #noteSearchChange(threadId: string): void {
-    if (!this.#closed && this.#searchProjectionRepair !== undefined)
-      this.#searchChangesDuringRepair.add(threadId)
-  }
-
-  #repairSearchProjection(): Promise<void> {
-    this.#searchProjectionRepair ??=
-      this.#synchronizeSearchProjection().finally(() => {
-        this.#searchProjectionRepair = undefined
-      })
-    return this.#searchProjectionRepair
-  }
-
-  readUsageSummary = this.#operation(this.#readUsageSummary)
-
-  async #readUsageSummary(): Promise<ThreadUsageSummary> {
+  readUsageSummary = this.#operation(async () => {
     await this.#ready
-    return this.#withUsageProjection(async () => {
-      const unavailableThreads = await this.#synchronizeUsageProjection()
-      return {
-        ...this.#usageProjection.readUsage(),
-        ...(unavailableThreads === 0 ? {} : { unavailableThreads }),
-      }
-    })
-  }
-
-  async #synchronizeUsageProjection(): Promise<number> {
-    let unavailableThreads = 0
-    const threadIds = new Set(
-      (await readdir(this.#threadsDirectory))
-        .filter((file) => file.endsWith(".json"))
-        .map((file) => basename(file, ".json"))
-        .filter(isStorageKey),
-    )
-    for (const threadId of threadIds) {
-      try {
-        const metadata = await this.#readMetadata(threadId)
-        const stamp = await this.#rolloutProjectionStamp(metadata)
-        if (this.#usageProjection.isCurrent(threadId, stamp)) continue
-        this.#usageProjection.rebuild(
-          await readUsageHistory(metadata, this.#rolloutsDirectory),
-          stamp,
-        )
-      } catch {
-        // Keep healthy histories usable, but make omissions explicit rather
-        // than presenting a partial sum as complete. Never estimate lost usage.
-        unavailableThreads += 1
-        this.#usageProjection.delete(threadId)
-      }
-    }
-    for (const indexedThreadId of this.#usageProjection.indexedThreadIds()) {
-      if (!threadIds.has(indexedThreadId)) {
-        this.#usageProjection.delete(indexedThreadId)
-      }
-    }
-    return unavailableThreads
-  }
-
-  #withUsageProjection<T>(operation: () => T | Promise<T>): Promise<T> {
-    const result = this.#usageProjectionTail.then(operation)
-    this.#usageProjectionTail = result.then(
-      () => undefined,
-      () => undefined,
-    )
-    return result
-  }
-
-  async #rolloutProjectionStamp(
-    metadata: ThreadMetadata,
-  ): Promise<RolloutProjectionStamp> {
-    const [metadataStat, rolloutStat] = await Promise.all([
-      stat(this.#metadataPath(metadata.id)),
-      stat(this.#rolloutPath(metadata.rolloutId)),
-    ])
-    return {
-      metadataSize: metadataStat.size,
-      metadataMtimeMs: metadataStat.mtimeMs,
-      rolloutSize: rolloutStat.size,
-      rolloutMtimeMs: rolloutStat.mtimeMs,
-    }
-  }
-
-  #withThreadHistoryProjection<T>(
-    threadId: string,
-    operation: () => T | Promise<T>,
-  ): Promise<T> {
-    return this.#withThreadProjection(
-      this.#threadHistoryProjectionTails,
-      threadId,
-      operation,
-    )
-  }
-
-  #withThreadSearchProjection<T>(
-    threadId: string,
-    operation: () => T | Promise<T>,
-  ): Promise<T> {
-    return this.#withThreadProjection(
-      this.#threadSearchProjectionTails,
-      threadId,
-      operation,
-    )
-  }
-
-  #withThreadProjection<T>(
-    tails: Map<string, Promise<void>>,
-    threadId: string,
-    operation: () => T | Promise<T>,
-  ): Promise<T> {
-    // Keep a Thread's repair and appends ordered. Each SQLite batch commits
-    // synchronously, so other Threads can write while this one reads its log.
-    const result = (tails.get(threadId) ?? Promise.resolve()).then(operation)
-    const tail = result.then(
-      () => undefined,
-      () => undefined,
-    )
-    tails.set(threadId, tail)
-    void tail.then(() => {
-      if (tails.get(threadId) === tail) tails.delete(threadId)
-    })
-    return result
-  }
-
-  async #trackSearchProjectionPublication<T>(
-    publication: Promise<T>,
-  ): Promise<T> {
-    const settled = publication.then(
-      () => undefined,
-      () => undefined,
-    )
-    this.#searchProjectionPublications.add(settled)
-    try {
-      return await publication
-    } finally {
-      this.#searchProjectionPublications.delete(settled)
-    }
-  }
+    return this.#projections.readUsageSummary()
+  })
 
   async #collectUnreferencedRollouts(): Promise<void> {
     const coordinationLock = await acquireOwnedLock(
@@ -2960,390 +2411,6 @@ function modelContextAt(
   return ContextManager.fromStoredThread({ rollout }).snapshot().history
 }
 
-async function readPhysicalRollout(
-  path: string,
-  expected: { readonly rolloutId: string; readonly threadId?: string },
-  position?: HistoryPosition,
-  locations?: Map<number, RolloutRecordLocation>,
-): Promise<readonly StoredRolloutItem[]> {
-  const records = await readRolloutRecords(path, position?.endByteOffset)
-  if (position !== undefined) {
-    const last = records.at(-1)
-    if (
-      position.rolloutId !== expected.rolloutId ||
-      last?.entry.seq !== position.endSeqExclusive - 1 ||
-      last.endByteOffset !== position.endByteOffset
-    ) {
-      throw new Error("Thread history contains an invalid cutoff position.")
-    }
-  }
-  const entries = records.map((record) => record.entry)
-  const sessionMeta = entries[0]
-  if (sessionMeta?.item.type !== "session_meta" || sessionMeta.seq !== 0) {
-    throw new Error(
-      `Rollout ${expected.rolloutId} has invalid Session metadata.`,
-    )
-  }
-  const logicalThreadId = sessionMeta.item.metadata.id
-  if (
-    sessionMeta.rolloutId !== expected.rolloutId ||
-    sessionMeta.item.metadata.rolloutId !== expected.rolloutId ||
-    (expected.threadId !== undefined && logicalThreadId !== expected.threadId)
-  ) {
-    throw new Error(`Rollout ${expected.rolloutId} has mismatched identity.`)
-  }
-  let expectedSeq = sessionMeta.item.metadata.historyBase?.endSeqExclusive ?? 1
-  for (const entry of entries.slice(1)) {
-    if (
-      entry.item.type === "session_meta" ||
-      entry.threadId !== logicalThreadId ||
-      entry.rolloutId !== expected.rolloutId ||
-      entry.seq !== expectedSeq
-    ) {
-      throw new Error(
-        `Rollout ${expected.rolloutId} has invalid local ordering.`,
-      )
-    }
-    expectedSeq += 1
-  }
-  if (locations !== undefined)
-    for (const { entry, startByteOffset, endByteOffset } of records)
-      if (entry.seq !== 0)
-        locations.set(entry.seq, {
-          start: startByteOffset,
-          length: endByteOffset - startByteOffset,
-        })
-  return entries
-}
-
-async function readRolloutRecords(
-  path: string,
-  endByteOffset?: number,
-): Promise<readonly PhysicalRolloutRecord[]> {
-  const bytes =
-    endByteOffset === undefined
-      ? await readFile(path)
-      : await readRolloutPrefix(path, endByteOffset)
-  if (bytes.length === 0) return []
-  const completeLength =
-    bytes.at(-1) === 10 ? bytes.length : bytes.lastIndexOf(10) + 1
-  const records: PhysicalRolloutRecord[] = []
-  let start = 0
-  for (let index = 0; index < completeLength; index += 1) {
-    if (bytes[index] !== 10) continue
-    if (index === start) {
-      start = index + 1
-      continue
-    }
-    const value = normalizeStoredModelContent(
-      JSON.parse(bytes.subarray(start, index).toString("utf8")),
-    )
-    if (!isStoredRolloutItem(value)) {
-      throw new Error(`Rollout ${path} contains an invalid item.`)
-    }
-    records.push({
-      entry: value,
-      startByteOffset: start,
-      endByteOffset: index + 1,
-    })
-    start = index + 1
-  }
-  return records
-}
-
-async function readRolloutPrefix(
-  path: string,
-  endByteOffset: number,
-): Promise<Buffer> {
-  const file = await open(path, "r")
-  try {
-    if (
-      !Number.isSafeInteger(endByteOffset) ||
-      endByteOffset <= 0 ||
-      endByteOffset > (await file.stat()).size
-    ) {
-      throw new Error("Thread history contains an invalid cutoff position.")
-    }
-    const bytes = Buffer.alloc(endByteOffset)
-    let offset = 0
-    while (offset < endByteOffset) {
-      const { bytesRead } = await file.read(
-        bytes,
-        offset,
-        endByteOffset - offset,
-        offset,
-      )
-      if (bytesRead === 0) {
-        throw new Error("Thread history contains an invalid cutoff position.")
-      }
-      offset += bytesRead
-    }
-    if (bytes.at(-1) !== 10) {
-      throw new Error("Thread history contains an invalid cutoff position.")
-    }
-    return bytes
-  } finally {
-    await file.close()
-  }
-}
-
-async function repairTrailingJsonLine(path: string): Promise<void> {
-  const bytes = await readFile(path)
-  if (bytes.length === 0 || bytes.at(-1) === 10) return
-  const completeLength = bytes.lastIndexOf(10) + 1
-  const trailing = bytes.subarray(completeLength)
-  try {
-    const value = normalizeStoredModelContent(
-      JSON.parse(trailing.toString("utf8")),
-    )
-    if (!isStoredRolloutItem(value)) throw new Error("invalid rollout item")
-  } catch {
-    await truncate(path, completeLength)
-    return
-  }
-  // A filesystem failure does not make a valid trailing record corrupt.
-  // Preserve it and let resume retry rather than discarding its bytes.
-  await appendFileNewline(path)
-}
-
-async function reconcilePendingTail(
-  path: string,
-  pending: PendingWrite,
-): Promise<boolean> {
-  const bytes = await readFile(path)
-  if (
-    bytes.length >= pending.bytes.length &&
-    bytes.subarray(bytes.length - pending.bytes.length).equals(pending.bytes)
-  ) {
-    return true
-  }
-  const completeLength = bytes.lastIndexOf(10) + 1
-  if (bytes.length === completeLength) return false
-  const expectedWithoutNewline = pending.bytes.subarray(
-    0,
-    pending.bytes.length - 1,
-  )
-  const trailing = bytes.subarray(completeLength)
-  if (trailing.equals(expectedWithoutNewline)) {
-    await appendFileNewline(path)
-    return true
-  }
-  let value: unknown
-  try {
-    value = normalizeStoredModelContent(JSON.parse(trailing.toString("utf8")))
-  } catch {
-    await truncate(path, completeLength)
-    return false
-  }
-  if (isStoredRolloutItem(value)) {
-    throw new Error("Rollout contains an unexpected complete trailing item.")
-  }
-  await truncate(path, completeLength)
-  return false
-}
-
-async function appendFileNewline(path: string): Promise<void> {
-  const file = await open(path, "a")
-  try {
-    await file.writeFile("\n")
-    await file.sync()
-  } finally {
-    await file.close()
-  }
-}
-
-async function atomicWrite(path: string, contents: string): Promise<void> {
-  const temporary = join(
-    dirname(path),
-    `.${basename(path)}.${globalThis.crypto.randomUUID()}.tmp`,
-  )
-  try {
-    const file = await open(temporary, "wx")
-    try {
-      await file.writeFile(contents)
-      await file.sync()
-    } finally {
-      await file.close()
-    }
-    await rename(temporary, path)
-    await syncDirectory(dirname(path))
-  } catch (error) {
-    await rm(temporary, { force: true })
-    throw error
-  }
-}
-
-async function durableRemove(path: string): Promise<void> {
-  try {
-    await rm(path)
-  } catch (error) {
-    if (isMissing(error)) return
-    throw error
-  }
-  await syncDirectory(dirname(path))
-}
-
-async function durableRemoveTree(path: string): Promise<void> {
-  try {
-    await rm(path, { recursive: true })
-  } catch (error) {
-    if (isMissing(error)) return
-    throw error
-  }
-  await syncDirectory(dirname(path))
-}
-
-async function syncDirectory(path: string): Promise<void> {
-  const directory = await open(path, constants.O_RDONLY)
-  try {
-    await directory.sync()
-  } finally {
-    await directory.close()
-  }
-}
-
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await stat(path)
-    return true
-  } catch (error) {
-    if (isMissing(error)) return false
-    throw error
-  }
-}
-
-function isMissing(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    (error as Error & { readonly code?: string }).code === "ENOENT"
-  )
-}
-
-async function settleStorageWork(tasks: Promise<unknown>[]): Promise<void> {
-  const results = await Promise.allSettled(tasks)
-  const errors = results.flatMap((result) =>
-    result.status === "rejected" ? [result.reason] : [],
-  )
-  if (errors.length === 1) throw errors[0]
-  if (errors.length > 1)
-    throw new AggregateError(errors, "Thread storage operations failed.")
-}
-
-function requireThreadId(threadId: string): void {
-  if (!isStorageKey(threadId)) {
-    throw new Error("Thread id contains unsupported characters.")
-  }
-}
-
-function normalizeMetadata(metadata: ThreadMetadata): ThreadMetadata {
-  const copy = structuredClone(metadata)
-  requireThreadId(copy.id)
-  requireThreadId(copy.rolloutId)
-  return copy
-}
-
-class InvalidThreadMetadataError extends Error {
-  constructor(threadId: string, options?: ErrorOptions) {
-    super(`Thread ${threadId} has invalid metadata.`, options)
-  }
-}
-
-function isThreadMetadata(value: unknown): value is ThreadMetadata {
-  return (
-    isRecord(value) &&
-    hasOnlyKeys(value, [
-      "id",
-      "rolloutId",
-      "conversationId",
-      "createdAt",
-      "updatedAt",
-      "title",
-      "workingDirectory",
-      "gitInfo",
-      "projectId",
-      "mateId",
-      "mateRevisionId",
-      "parentThreadId",
-      "forkedFromTurnId",
-      "historyBase",
-      "previousRolloutId",
-      "metadata",
-    ]) &&
-    isStorageKey(value.id) &&
-    isStorageKey(value.rolloutId) &&
-    typeof value.conversationId === "string" &&
-    typeof value.createdAt === "string" &&
-    typeof value.updatedAt === "string" &&
-    optionalString(value.title) &&
-    optionalString(value.workingDirectory) &&
-    (value.gitInfo === undefined || isGitInfo(value.gitInfo)) &&
-    optionalString(value.projectId) &&
-    optionalString(value.mateId) &&
-    optionalString(value.mateRevisionId) &&
-    optionalString(value.parentThreadId) &&
-    optionalString(value.forkedFromTurnId) &&
-    (value.historyBase === undefined || isHistoryPosition(value.historyBase)) &&
-    (value.previousRolloutId === undefined ||
-      isStorageKey(value.previousRolloutId)) &&
-    (value.metadata === undefined || isJsonObject(value.metadata))
-  )
-}
-
-function isGitInfo(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    hasOnlyKeys(value, ["sha", "branch", "originUrl"]) &&
-    optionalString(value.sha) &&
-    optionalString(value.branch) &&
-    optionalString(value.originUrl) &&
-    (value.sha !== undefined ||
-      value.branch !== undefined ||
-      value.originUrl !== undefined)
-  )
-}
-
-function parseRolloutLine(line: string): StoredRolloutItem {
-  const value = normalizeStoredModelContent(JSON.parse(line))
-  if (!isStoredRolloutItem(value)) {
-    throw new Error("Rollout contains an invalid item.")
-  }
-  return value
-}
-
-function validateRolloutSegment(
-  records: readonly StoredRolloutItem[],
-  segment: RolloutSegment,
-): void {
-  const metadata = segment.sessionMeta.item.metadata
-  const startSeq = metadata.historyBase?.endSeqExclusive ?? 1
-  let expectedSeq: number | undefined
-  for (const record of records) {
-    if (record.item.type === "session_meta") {
-      if (expectedSeq !== undefined || record.seq !== 0) {
-        throw new Error(
-          `Rollout ${segment.rolloutId} has invalid local ordering.`,
-        )
-      }
-      expectedSeq = startSeq
-      continue
-    }
-    if (
-      record.rolloutId !== segment.rolloutId ||
-      record.threadId !== metadata.id ||
-      record.seq < startSeq ||
-      (expectedSeq !== undefined && record.seq !== expectedSeq) ||
-      (segment.position !== undefined &&
-        record.seq >= segment.position.endSeqExclusive)
-    ) {
-      throw new Error(
-        `Rollout ${segment.rolloutId} has invalid local ordering.`,
-      )
-    }
-    expectedSeq = record.seq + 1
-  }
-}
-
 function windowFromRecords(
   metadata: ThreadMetadata,
   records: readonly StoredRolloutItem[],
@@ -3415,639 +2482,3 @@ function eventsFromRecords(
 
 // Existing rollouts stored user/tool text and media in separate arrays. Normalize
 // only that shipped shape on read; all new writes and runtime IR are ordered.
-function normalizeStoredModelContent(value: unknown): unknown {
-  if (!isRecord(value) || !isRecord(value.item)) return value
-  const rollout = value.item
-  const normalizeReasoning = (block: unknown): unknown => {
-    if (
-      !isRecord(block) ||
-      block.type !== "reasoning" ||
-      !("representation" in block)
-    )
-      return block
-    const { representation, ...reasoning } = block
-    return { ...reasoning, format: reasoning.format ?? representation }
-  }
-  if (
-    rollout.type === "item_completed" &&
-    isRecord(rollout.item) &&
-    rollout.item.type === "reasoning"
-  ) {
-    return {
-      ...value,
-      item: { ...rollout, item: normalizeReasoning(rollout.item) },
-    }
-  }
-  const normalize = (envelope: unknown): unknown => {
-    if (!isRecord(envelope) || !isRecord(envelope.item)) return envelope
-    const message = envelope.item
-    if (message.role === "assistant" && Array.isArray(message.content)) {
-      return {
-        ...envelope,
-        item: { ...message, content: message.content.map(normalizeReasoning) },
-      }
-    }
-    if (message.role === "tool" && typeof message.content === "string") {
-      const { images, documents, ...tool } = message
-      if (
-        (images !== undefined && !Array.isArray(images)) ||
-        (documents !== undefined && !Array.isArray(documents))
-      )
-        return envelope
-      if (
-        (images ?? []).some(
-          (block: unknown) => !isRecord(block) || block.type !== "image",
-        ) ||
-        (documents ?? []).some(
-          (block: unknown) => !isRecord(block) || block.type !== "document",
-        )
-      )
-        return envelope
-      // The old format already lost interleaving; preserve its actual text,
-      // images, documents order without guessing or rewriting stored bytes.
-      const canonical = {
-        ...tool,
-        content: [
-          { type: "text", text: message.content },
-          ...(images ?? []),
-          ...(documents ?? []),
-        ],
-      }
-      return isModelMessage(canonical)
-        ? { ...envelope, item: canonical }
-        : envelope
-    }
-    if (
-      message.role !== "user" ||
-      !Array.isArray(message.images) ||
-      !message.images.every(
-        (block) => isRecord(block) && block.type === "image",
-      ) ||
-      !Array.isArray(message.content) ||
-      !message.content.every(
-        (block) => isRecord(block) && block.type === "text",
-      )
-    )
-      return envelope
-    const { images, ...user } = message
-    // Validate the original text-only portion as well as the combined result.
-    // Mixed new content plus a legacy side array is ambiguous and stays invalid.
-    if (!isModelMessage(user)) return envelope
-    const canonical = { ...user, content: [...message.content, ...images] }
-    return isModelMessage(canonical)
-      ? { ...envelope, item: canonical }
-      : envelope
-  }
-  if (rollout.type === "response_item" || rollout.type === "agent_message") {
-    return { ...value, item: { ...rollout, item: normalize(rollout.item) } }
-  }
-  if (rollout.type === "compacted" && Array.isArray(rollout.replacement)) {
-    return {
-      ...value,
-      item: { ...rollout, replacement: rollout.replacement.map(normalize) },
-    }
-  }
-  return value
-}
-
-function isStoredRolloutItem(value: unknown): value is StoredRolloutItem {
-  return (
-    isRecord(value) &&
-    hasOnlyKeys(value, ["threadId", "rolloutId", "seq", "createdAt", "item"]) &&
-    isStorageKey(value.threadId) &&
-    isStorageKey(value.rolloutId) &&
-    typeof value.seq === "number" &&
-    Number.isSafeInteger(value.seq) &&
-    value.seq >= 0 &&
-    typeof value.createdAt === "string" &&
-    isRolloutItem(value.item)
-  )
-}
-
-function isRolloutItem(value: unknown): value is RolloutItem {
-  if (!isRecord(value) || typeof value.type !== "string") return false
-  if (value.type === "session_meta") {
-    return (
-      hasOnlyKeys(value, ["type", "metadata"]) &&
-      isThreadMetadata(value.metadata)
-    )
-  }
-  if (value.type === "response_item") {
-    return hasOnlyKeys(value, ["type", "item"]) && isResponseItem(value.item)
-  }
-  if (value.type === "turn_context") {
-    return (
-      hasOnlyKeys(value, ["type", "context"]) &&
-      isRecord(value.context) &&
-      hasOnlyKeys(value.context, ["turnId", "configuration", "selection"]) &&
-      typeof value.context.turnId === "string" &&
-      isSessionConfigurationSnapshot(value.context.configuration) &&
-      isModelSelection(value.context.selection)
-    )
-  }
-  if (value.type === "model_context") {
-    return (
-      hasOnlyKeys(value, ["type", "settings"]) &&
-      isRecord(value.settings) &&
-      hasOnlyKeys(value.settings, ["provider", "model", "compactionHash"]) &&
-      typeof value.settings.provider === "string" &&
-      value.settings.provider.length > 0 &&
-      typeof value.settings.model === "string" &&
-      value.settings.model.length > 0 &&
-      (value.settings.compactionHash === undefined ||
-        typeof value.settings.compactionHash === "string")
-    )
-  }
-  if (
-    value.type === "thread_message_admitted" ||
-    value.type === "thread_message_consumed"
-  ) {
-    const base = [
-      "type",
-      "sourceThreadId",
-      "sourceRequestId",
-      "submissionId",
-      "targetTurnId",
-      "inputItemId",
-    ]
-    if (
-      ![
-        value.sourceThreadId,
-        value.sourceRequestId,
-        value.submissionId,
-        value.targetTurnId,
-        value.inputItemId,
-      ].every((id) => typeof id === "string" && id.trim().length > 0)
-    )
-      return false
-    if (value.type === "thread_message_consumed")
-      return hasOnlyKeys(value, base)
-    return (
-      hasOnlyKeys(value, [
-        ...base,
-        "requestFingerprint",
-        "input",
-        "delivery",
-      ]) &&
-      typeof value.requestFingerprint === "string" &&
-      /^[a-f0-9]{64}$/.test(value.requestFingerprint) &&
-      (value.delivery === "started" || value.delivery === "steered") &&
-      isRecord(value.input) &&
-      hasOnlyKeys(value.input, [
-        "submissionId",
-        "content",
-        "provenance",
-        "source",
-        "purpose",
-        "modelSelection",
-        "metadata",
-        "parentInputId",
-      ]) &&
-      value.input.submissionId === value.submissionId &&
-      isInputSource(value.input.source) &&
-      isInputPurpose(value.input.purpose) &&
-      isThreadMessageProvenance(value.input.provenance) &&
-      value.input.provenance.sourceThreadId === value.sourceThreadId &&
-      value.input.provenance.sourceRequestId === value.sourceRequestId &&
-      isInputContent(value.input.content) &&
-      value.input.content.attachments.length === 0 &&
-      (value.input.content.references?.length ?? 0) === 0 &&
-      (value.input.modelSelection === undefined ||
-        isModelSelection(value.input.modelSelection)) &&
-      (value.input.metadata === undefined ||
-        isJsonObject(value.input.metadata)) &&
-      optionalString(value.input.parentInputId)
-    )
-  }
-  if (value.type === "turn_started") {
-    return (
-      hasOnlyKeys(value, [
-        "type",
-        "turnId",
-        "inputItemId",
-        "requestFingerprint",
-        "source",
-        "purpose",
-      ]) &&
-      typeof value.turnId === "string" &&
-      (value.purpose === "continuation"
-        ? value.inputItemId === undefined && value.source === "runtime"
-        : typeof value.inputItemId === "string") &&
-      isInputSource(value.source) &&
-      isInputPurpose(value.purpose) &&
-      (value.requestFingerprint === undefined ||
-        typeof value.requestFingerprint === "string")
-    )
-  }
-  if (value.type === "auxiliary_usage") {
-    return (
-      hasOnlyKeys(value, [
-        "type",
-        "source",
-        "occurredAt",
-        "requestId",
-        "provider",
-        "model",
-        "usage",
-      ]) &&
-      value.source === "session_title" &&
-      typeof value.occurredAt === "string" &&
-      Number.isFinite(Date.parse(value.occurredAt)) &&
-      typeof value.requestId === "string" &&
-      value.requestId.length > 0 &&
-      typeof value.provider === "string" &&
-      value.provider.length > 0 &&
-      typeof value.model === "string" &&
-      value.model.length > 0 &&
-      isTokenUsage(value.usage)
-    )
-  }
-  if (value.type === "model_attempt") {
-    const attempt = value.attempt
-    return (
-      hasOnlyKeys(value, ["type", "turnId", "attempt"]) &&
-      typeof value.turnId === "string" &&
-      isRecord(attempt) &&
-      hasOnlyKeys(attempt, [
-        "origin",
-        "wireApi",
-        "outcome",
-        "providerResponseId",
-        "providerRequestId",
-        "responseMetadata",
-        "stopReason",
-        "rawStopReason",
-        "lengthReason",
-        "incompleteToolCalls",
-        "usage",
-        "error",
-      ]) &&
-      isRecord(attempt.origin) &&
-      isModelMessage({
-        role: "assistant",
-        content: [],
-        response: attempt.origin,
-      }) &&
-      typeof attempt.wireApi === "string" &&
-      ["completed", "failed", "retry", "cancelled"].includes(
-        String(attempt.outcome),
-      ) &&
-      [
-        "providerResponseId",
-        "providerRequestId",
-        "stopReason",
-        "rawStopReason",
-      ].every(
-        (key) => attempt[key] === undefined || typeof attempt[key] === "string",
-      ) &&
-      (attempt.lengthReason === undefined ||
-        ["output", "context", "unknown"].includes(
-          String(attempt.lengthReason),
-        )) &&
-      (attempt.incompleteToolCalls === undefined ||
-        typeof attempt.incompleteToolCalls === "boolean") &&
-      (attempt.responseMetadata === undefined ||
-        isModelMessage({
-          role: "assistant",
-          content: [],
-          native: [attempt.responseMetadata],
-        })) &&
-      (attempt.usage === undefined ||
-        (isRecord(attempt.usage) &&
-          hasOnlyKeys(attempt.usage, [
-            "inputTokens",
-            "outputTokens",
-            "cacheReadInputTokens",
-            "cacheWriteInputTokens",
-            "activeContextTokens",
-            "rolloutBudgetUnits",
-          ]) &&
-          Object.values(attempt.usage).every(
-            (value) =>
-              typeof value === "number" && Number.isFinite(value) && value >= 0,
-          ))) &&
-      (attempt.error === undefined || isRolloutError(attempt.error))
-    )
-  }
-  if (value.type === "turn_usage") {
-    return (
-      hasOnlyKeys(value, ["type", "turnId", "usage"]) &&
-      typeof value.turnId === "string" &&
-      isTokenUsage(value.usage)
-    )
-  }
-  if (value.type === "turn_completed") {
-    return (
-      hasOnlyKeys(value, [
-        "type",
-        "turnId",
-        "outcome",
-        "lastRequestStartedAt",
-        "completion",
-        "usage",
-        "metrics",
-        "error",
-      ]) &&
-      typeof value.turnId === "string" &&
-      (value.outcome === "completed" ||
-        value.outcome === "failed" ||
-        value.outcome === "interrupted") &&
-      (value.lastRequestStartedAt === undefined ||
-        (typeof value.lastRequestStartedAt === "string" &&
-          !Number.isNaN(Date.parse(value.lastRequestStartedAt)) &&
-          new Date(value.lastRequestStartedAt).toISOString() ===
-            value.lastRequestStartedAt)) &&
-      (value.completion === undefined ||
-        (value.outcome === "completed" &&
-          isTurnCompletion(value.completion))) &&
-      (value.usage === undefined || isTokenUsage(value.usage)) &&
-      (value.metrics === undefined || isTurnMetrics(value.metrics)) &&
-      (value.error === undefined || isRolloutError(value.error))
-    )
-  }
-  if (value.type === "agent_status") {
-    return (
-      hasOnlyKeys(value, ["type", "status", "error"]) &&
-      value.status === "errored" &&
-      typeof value.error === "string"
-    )
-  }
-  if (value.type === "agent_message") {
-    return (
-      hasOnlyKeys(value, ["type", "messageId", "item"]) &&
-      typeof value.messageId === "string" &&
-      isResponseItem(value.item)
-    )
-  }
-  if (value.type === "item_started" || value.type === "item_completed") {
-    return (
-      hasOnlyKeys(value, ["type", "turnId", "item"]) &&
-      typeof value.turnId === "string" &&
-      isKernelEvent({
-        type:
-          value.type === "item_started"
-            ? EventType.ItemStarted
-            : EventType.ItemCompleted,
-        data: { turnId: value.turnId, item: value.item },
-      })
-    )
-  }
-  if (value.type === "world_state") {
-    return (
-      hasOnlyKeys(value, ["type", "turnId", "full", "state"]) &&
-      typeof value.turnId === "string" &&
-      typeof value.full === "boolean" &&
-      isJsonObject(value.state)
-    )
-  }
-  if (value.type === "compacted") {
-    return (
-      hasOnlyKeys(value, ["type", "turnId", "replacement", "summary"]) &&
-      typeof value.turnId === "string" &&
-      typeof value.summary === "string" &&
-      Array.isArray(value.replacement) &&
-      value.replacement.every(isResponseItem)
-    )
-  }
-  if (value.type === "token_count") {
-    return (
-      hasOnlyKeys(value, [
-        "type",
-        "turnId",
-        "activeContextTokens",
-        "autoCompactPrefillTokens",
-        "autoCompactPrefillEstimated",
-        "historyAnchorItemId",
-        "historyAnchorTokens",
-        "provider",
-        "model",
-        "capacityTokens",
-      ]) &&
-      typeof value.turnId === "string" &&
-      typeof value.activeContextTokens === "number" &&
-      Number.isSafeInteger(value.activeContextTokens) &&
-      value.activeContextTokens >= 0 &&
-      (value.autoCompactPrefillTokens === undefined ||
-        (typeof value.autoCompactPrefillTokens === "number" &&
-          Number.isSafeInteger(value.autoCompactPrefillTokens) &&
-          value.autoCompactPrefillTokens >= 0)) &&
-      (value.autoCompactPrefillEstimated === undefined ||
-        typeof value.autoCompactPrefillEstimated === "boolean") &&
-      (value.historyAnchorTokens === undefined ||
-        (typeof value.historyAnchorTokens === "number" &&
-          Number.isSafeInteger(value.historyAnchorTokens) &&
-          value.historyAnchorTokens >= 0)) &&
-      (value.historyAnchorItemId === undefined ||
-        typeof value.historyAnchorItemId === "string") &&
-      (value.provider === undefined || typeof value.provider === "string") &&
-      (value.model === undefined || typeof value.model === "string") &&
-      (value.capacityTokens === undefined ||
-        (typeof value.capacityTokens === "number" &&
-          Number.isSafeInteger(value.capacityTokens) &&
-          value.capacityTokens >= 0))
-    )
-  }
-  return false
-}
-
-function isResponseItem(value: unknown): value is ResponseItemEnvelope {
-  return (
-    isRecord(value) &&
-    hasOnlyKeys(value, [
-      "id",
-      "turnId",
-      "createdAt",
-      "item",
-      "providerMetadata",
-      "submissionMetadata",
-      "historyOutputBudget",
-      "toolContentBlockCount",
-    ]) &&
-    typeof value.id === "string" &&
-    typeof value.turnId === "string" &&
-    typeof value.createdAt === "string" &&
-    isModelMessage(value.item) &&
-    (value.toolContentBlockCount === undefined ||
-      (typeof value.toolContentBlockCount === "number" &&
-        Number.isSafeInteger(value.toolContentBlockCount) &&
-        value.toolContentBlockCount >= 0 &&
-        value.item.role === "tool" &&
-        value.toolContentBlockCount <= value.item.content.length)) &&
-    (value.historyOutputBudget === undefined ||
-      (isRecord(value.historyOutputBudget) &&
-        hasOnlyKeys(value.historyOutputBudget, ["maxBytes", "maxLines"]) &&
-        [
-          value.historyOutputBudget.maxBytes,
-          value.historyOutputBudget.maxLines,
-        ].every(
-          (limit) =>
-            typeof limit === "number" &&
-            Number.isSafeInteger(limit) &&
-            limit >= 0,
-        ))) &&
-    (value.providerMetadata === undefined ||
-      isJsonObject(value.providerMetadata)) &&
-    (value.submissionMetadata === undefined ||
-      isSubmissionMetadata(value.submissionMetadata))
-  )
-}
-
-function isSubmissionMetadata(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    hasOnlyKeys(value, [
-      "content",
-      "modelSelection",
-      "parentInputId",
-      "metadata",
-      "requestFingerprint",
-      "provenance",
-      "source",
-      "purpose",
-    ]) &&
-    (value.provenance === undefined ||
-      isThreadMessageProvenance(value.provenance)) &&
-    isInputSource(value.source) &&
-    isInputPurpose(value.purpose) &&
-    (value.content === undefined || isInputContent(value.content)) &&
-    (value.modelSelection === undefined ||
-      isModelSelection(value.modelSelection)) &&
-    optionalString(value.parentInputId) &&
-    (value.requestFingerprint === undefined ||
-      (typeof value.requestFingerprint === "string" &&
-        /^[a-f0-9]{64}$/.test(value.requestFingerprint))) &&
-    (value.metadata === undefined || isJsonObject(value.metadata))
-  )
-}
-
-function isRolloutError(
-  value: unknown,
-): value is import("../kernel/index.ts").KernelError {
-  return (
-    isRecord(value) &&
-    hasOnlyKeys(value, ["message", "code", "details"]) &&
-    typeof value.message === "string" &&
-    optionalString(value.code) &&
-    (value.details === undefined || isJsonObject(value.details))
-  )
-}
-
-function isHistoryPosition(value: unknown): value is HistoryPosition {
-  return (
-    isRecord(value) &&
-    isStorageKey(value.rolloutId) &&
-    Number.isInteger(value.endSeqExclusive) &&
-    Number(value.endSeqExclusive) >= 1 &&
-    Number.isInteger(value.endByteOffset) &&
-    Number(value.endByteOffset) > 0
-  )
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function hasOnlyKeys(
-  value: Record<string, unknown>,
-  keys: readonly string[],
-): boolean {
-  return Object.keys(value).every((key) => keys.includes(key))
-}
-
-function optionalString(value: unknown): boolean {
-  return value === undefined || typeof value === "string"
-}
-
-async function acquireOwnedLock(
-  path: string,
-  conflictMessage: string,
-  removeOnRelease = false,
-  waitForOwnership = false,
-): Promise<OwnedFileLock> {
-  const file = await open(path, "a+")
-  try {
-    await flockPromise(file.fd, waitForOwnership ? "ex" : "exnb")
-    return { path, file, removeOnRelease, released: false }
-  } catch (error) {
-    await file.close()
-    if (isLockConflict(error)) throw new Error(conflictMessage)
-    throw error
-  }
-}
-
-async function lockPathIsHeld(path: string): Promise<boolean> {
-  const file = await open(path, "a+")
-  try {
-    await flockPromise(file.fd, "exnb")
-    await flockPromise(file.fd, "un")
-    return false
-  } catch (error) {
-    if (isLockConflict(error)) return true
-    throw error
-  } finally {
-    await file.close()
-  }
-}
-
-async function hasAnyLiveLock(directory: string): Promise<boolean> {
-  for (const file of await readdir(directory)) {
-    if (!file.endsWith(".lock")) continue
-    if (await lockPathIsHeld(join(directory, file))) return true
-  }
-  return false
-}
-
-async function releaseOwnedLock(lock: OwnedFileLock): Promise<void> {
-  if (!lock.released) {
-    try {
-      await flockPromise(lock.file.fd, "un")
-    } finally {
-      lock.released = true
-      await lock.file.close()
-    }
-  }
-  if (lock.removeOnRelease) await rm(lock.path, { force: true })
-}
-
-function flockPromise(
-  fileDescriptor: number,
-  operation: "ex" | "exnb" | "un",
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    flock(fileDescriptor, operation, (error) => {
-      if (error === null) resolve()
-      else reject(error)
-    })
-  })
-}
-
-function isLockConflict(error: unknown): boolean {
-  return hasErrorCode(error, "EAGAIN") || hasErrorCode(error, "EWOULDBLOCK")
-}
-
-function hasErrorCode(error: unknown, code: string): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    (error as Error & { readonly code?: string }).code === code
-  )
-}
-
-function isInputSource(value: unknown): boolean {
-  return (
-    value === undefined ||
-    value === "human" ||
-    value === "agent" ||
-    value === "runtime"
-  )
-}
-
-function isInputPurpose(value: unknown): boolean {
-  return (
-    value === undefined ||
-    value === "message" ||
-    value === "task" ||
-    value === "question_answer" ||
-    value === "continuation"
-  )
-}

@@ -6,7 +6,7 @@ import type {
   ToolExecutionDescriptor,
 } from "../../kernel/index.ts"
 import type { BoundAgentControl } from "../agent-control.ts"
-import type { ModelToolInputFormat } from "../model.ts"
+import type { ModelToolInputFormat } from "../models/model.ts"
 import type { BoundThreadCollaboration } from "../thread-collaboration.ts"
 import type { ToolName } from "./tool-name.ts"
 import type { VisibleFileObservations } from "./visible-file-observations.ts"
@@ -20,7 +20,14 @@ export type ToolSearchMetadata = Readonly<{
   source?: string
 }>
 
-export type ToolApprovalAction = "command_execution" | "file_change"
+export type ToolApprovalAction =
+  | "file_change"
+  | "command_execution"
+  | "network_fetch"
+  | "browser_action"
+  | "browser_file_upload"
+  | "computer_control"
+  | "mcp_tool"
 
 export type ToolApprovalRequirement =
   | Readonly<{ kind: "none" }>

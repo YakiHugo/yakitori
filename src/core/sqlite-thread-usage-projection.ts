@@ -7,7 +7,7 @@ export type {
 } from "../protocol/usage.ts"
 
 import type { DatabaseSync } from "node:sqlite"
-import { closeSqliteDatabase, openSqliteDatabase } from "./sqlite.ts"
+import { closeSqliteDatabase, openSqliteDatabase } from "../kernel/sqlite.ts"
 import type { StoredThread } from "./rollout.ts"
 import type { RolloutProjectionStamp } from "./sqlite-rollout-projection.ts"
 import type { UsageHistory } from "./usage-history.ts"

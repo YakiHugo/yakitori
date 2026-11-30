@@ -1,12 +1,12 @@
 import sharp from "sharp"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
 import type {
   ModelImageBlock,
   ModelRequest,
   ModelStreamEvent,
-} from "../../src/runtime/model.ts"
-import { createStepfunImagePolicy } from "../../src/runtime/stepfun-image-policy.ts"
+} from "../../src/runtime/models/model.ts"
+import { createStepfunImagePolicy } from "../../src/runtime/providers/stepfun-image-policy.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 

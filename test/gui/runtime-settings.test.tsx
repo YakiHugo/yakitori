@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import type { ConfigurationSnapshot } from "../../src/protocol/configuration.ts"
 import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
+import type { ConfigurationSnapshot } from "../../src/protocol/configuration.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const { request } = vi.hoisted(() => ({
   request:
@@ -28,8 +26,8 @@ function snapshot(enabled = false, version = "first"): ConfigurationSnapshot {
 }
 beforeEach(() => {
   vi.useFakeTimers()
-  useAppStore.setState({
-    ...createInitialAppState(),
+  setTestRendererState({
+    ...createInitialSessionState(),
     settingsSection: "general",
   })
   request

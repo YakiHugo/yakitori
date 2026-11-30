@@ -5,7 +5,7 @@ import {
   closeSqliteDatabase,
   openReadOnlySqliteDatabase,
   openSqliteDatabase,
-} from "../core/sqlite.ts"
+} from "../kernel/sqlite.ts"
 import { initializeAgentGraphTables } from "../core/sqlite-agent-graph-store.ts"
 import { initializeGoalTables } from "../core/sqlite-goal-store.ts"
 import { initializeMateTables } from "../mates/sqlite-mate-store.ts"

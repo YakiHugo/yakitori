@@ -2,21 +2,24 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { ApprovalBar } from "../../src/gui/components/approval-bar.tsx"
+import { PermissionCell } from "../../src/gui/components/cells/permission-cell.tsx"
+import { usePreferencesStore } from "../../src/gui/store/preferences-store.ts"
+import {
+  ApprovalBar,
+  ApprovalRequests,
+} from "../../src/gui/components/approval-bar.tsx"
 import {
   createExecutionViewState,
   reduceExecutionView,
 } from "../../src/gui/execution-view.ts"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { LiveSessionEvent } from "../../src/runtime/live-events.ts"
 
 const sessionId = "session_1"
 
 beforeEach(() => {
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 afterEach(() => {
@@ -24,6 +27,89 @@ afterEach(() => {
 })
 
 describe("approval bar", () => {
+  it("uses the same localized action title in pending requests and history", () => {
+    const language = usePreferencesStore.getState().language
+    usePreferencesStore.setState({ language: "zh-CN" })
+    try {
+      const entry = {
+        toolCallId: "tool_1",
+        kind: "permission",
+        state: "resolved",
+        behavior: "allow",
+        turnId: "turn_1",
+        permissionRequestId: "permission_1",
+        action: "browser_file_upload",
+        subject: "note.txt",
+      } as const
+      render(
+        <>
+          <ApprovalRequests
+            pending={[entry]}
+            isResolving={() => false}
+            onResolve={() => {}}
+          />
+          <PermissionCell entry={entry} />
+        </>,
+      )
+      const group = screen.getByRole("group", {
+        name: "权限请求 · 浏览器文件上传：note.txt",
+      })
+      expect(
+        within(group).getByText("允许网页读取所选的本机文件。"),
+      ).toBeTruthy()
+      expect(screen.getAllByText("权限请求 · 浏览器文件上传")).toHaveLength(2)
+    } finally {
+      cleanup()
+      usePreferencesStore.setState({ language })
+    }
+  })
+
+  it("localizes the built-in MCP warning and preserves custom reasons", () => {
+    const language = usePreferencesStore.getState().language
+    usePreferencesStore.setState({ language: "zh-CN" })
+    try {
+      const customReason = "This tool will remove the selected deployment."
+      render(
+        <ApprovalRequests
+          pending={[
+            {
+              turnId: "turn_1",
+              permissionRequestId: "permission_1",
+              action: "mcp_tool",
+              subject: "demo/remove",
+              reason:
+                "The MCP server marks this tool as potentially destructive.",
+            },
+            {
+              turnId: "turn_1",
+              permissionRequestId: "permission_2",
+              action: "mcp_tool",
+              subject: "demo/cleanup",
+              reason: customReason,
+            },
+          ]}
+          isResolving={() => false}
+          onResolve={() => {}}
+        />,
+      )
+      const builtin = screen.getByRole("group", {
+        name: "权限请求 · MCP 工具：demo/remove",
+      })
+      expect(
+        within(builtin).getByText(
+          "该 MCP 服务已将此工具标记为可能具有破坏性。",
+        ),
+      ).toBeTruthy()
+      const custom = screen.getByRole("group", {
+        name: "权限请求 · MCP 工具：demo/cleanup",
+      })
+      expect(within(custom).getByText(customReason)).toBeTruthy()
+    } finally {
+      cleanup()
+      usePreferencesStore.setState({ language })
+    }
+  })
+
   it("routes allow and deny clicks through the store action", async () => {
     const user = userEvent.setup()
     const resolvePermission = vi.fn(
@@ -33,7 +119,7 @@ describe("approval bar", () => {
         _behavior: "allow" | "deny",
       ) => Promise.resolve(),
     )
-    useAppStore.setState({
+    useSessionStore.setState({
       execution: seedExecution([
         {
           type: "permission.requested",
@@ -82,13 +168,13 @@ describe("approval bar", () => {
       action: "run_command",
       createdAt: "2026-08-25T00:00:00.000Z",
     }
-    useAppStore.setState({ execution: seedExecution([requested]) })
+    useSessionStore.setState({ execution: seedExecution([requested]) })
     const { container } = render(<ApprovalBar />)
 
     expect(screen.getByRole("button", { name: "Allow" })).not.toBeNull()
 
     act(() => {
-      useAppStore.setState({
+      useSessionStore.setState({
         execution: seedExecution([
           requested,
           {
@@ -108,7 +194,7 @@ describe("approval bar", () => {
   })
 
   it("disables actions while the permission resolution is in flight", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       execution: seedExecution([
         {
           type: "permission.requested",
@@ -143,7 +229,7 @@ describe("approval bar", () => {
         _behavior: "allow" | "deny",
       ) => Promise.resolve(),
     )
-    useAppStore.setState({
+    useSessionStore.setState({
       execution: seedExecution([
         {
           type: "permission.requested",

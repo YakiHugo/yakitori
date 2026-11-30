@@ -13,7 +13,7 @@ import { isJsonObject } from "../protocol/json.ts"
 import {
   anthropicCitations,
   openAICitations,
-} from "../runtime/model-citations.ts"
+} from "../runtime/models/model-citations.ts"
 import { invalidInput } from "./thread-handler-errors.ts"
 
 export function mapRolloutEvent(

@@ -1,9 +1,9 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { useEffect, useRef, useState } from "react"
 import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
 
@@ -19,8 +19,8 @@ const stateLabels = {
 } as const
 
 export function McpSettings() {
-  const apiBase = useAppStore((state) => state.apiBase)
-  const sessionId = useAppStore((state) => state.selectedSession?.id)
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const sessionId = useSessionStore((state) => state.selectedSession?.id)
   return (
     <McpServerList
       key={`${apiBase}:${sessionId ?? ""}`}

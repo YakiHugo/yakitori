@@ -2,7 +2,7 @@
 import { cleanup, render, screen } from "@testing-library/react"
 import { afterEach, expect, it } from "vitest"
 import { ProviderEditor } from "../../src/gui/components/provider-editor.tsx"
-import { providerPresets } from "../../src/runtime/provider-presets.ts"
+import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
 
 afterEach(cleanup)
 it("discloses static catalog, bearer-only US routing, long waits and no retries before connecting", () => {

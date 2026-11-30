@@ -27,11 +27,11 @@ import type {
   WorkspaceBrowserShowResult,
   WorkspaceBrowserState,
   WorkspaceBrowserViewport,
-} from "./workspace-browser-types.ts"
+} from "../protocol/workspace-browser.ts"
 import {
   isBrowserNavigation,
   normalizeBrowserUrl,
-} from "./workspace-browser-url.ts"
+} from "../protocol/workspace-browser-url.ts"
 
 type BrowserTab = {
   instanceId: string

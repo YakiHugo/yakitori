@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import sharp from "sharp"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { ContextExcerpt } from "../../src/core/input-context.ts"
+import type { ContextExcerpt } from "../../src/protocol/input-context.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
 import { draftToEditorParts } from "../../src/gui/input-draft.ts"
 import { type InputContent, isKernelEvent } from "../../src/kernel/events.ts"
@@ -11,7 +11,7 @@ import {
   type ModelRequest,
   ModelStopReason,
   type StreamFn,
-} from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
 import {
   createYakitoriApplication,
   type YakitoriApplication,

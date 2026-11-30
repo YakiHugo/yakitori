@@ -2,12 +2,12 @@ import { expect, it } from "vitest"
 import {
   resolveModel,
   resolveModelWireEffort,
-} from "../../src/runtime/model-catalog.ts"
-import { discoverCodexModels } from "../../src/runtime/model-discovery.ts"
+} from "../../src/runtime/models/model-catalog.ts"
+import { discoverCodexModels } from "../../src/runtime/models/model-discovery.ts"
 import {
   createDiscoveringModelsManager,
   createStaticModelsManager,
-} from "../../src/runtime/models-manager.ts"
+} from "../../src/runtime/models/models-manager.ts"
 import { getModelInstructions } from "../../src/runtime/prompt-registry.ts"
 
 // Metadata verified against openai/codex models.json @ 7e8143a8970394e38830ff7b30143da539bd0a18.

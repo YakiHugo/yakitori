@@ -48,11 +48,10 @@ async function fetchUrl(
 }
 
 describe("web_fetch contract", () => {
-  it("requires no approval, is read-only, and is in the default tool set", () => {
+  it("is read-only and is in the default tool set", () => {
     const tool = createWebFetchTool()
     expect(tool).toMatchObject({
       toolName: { name: "web_fetch" },
-      approvalRequirement: { kind: "none" },
       effect: "observe",
       inputSchema: {
         additionalProperties: false,
@@ -63,6 +62,23 @@ describe("web_fetch contract", () => {
     expect(createDefaultTools().map((entry) => entry.toolName.name)).toContain(
       "web_fetch",
     )
+  })
+
+  it("classifies the normalized request URL and skips approval for invalid URLs", async () => {
+    const { approvalRequirement } = createWebFetchTool()
+    if (typeof approvalRequirement !== "function")
+      throw new Error("Expected URL-specific approval")
+    const context = { workspaceRoot: process.cwd() }
+    expect(
+      await approvalRequirement({ url: "http://example.com/a" }, context),
+    ).toEqual({
+      kind: "approval",
+      action: "network_fetch",
+      subject: "https://example.com/a",
+    })
+    expect(
+      await approvalRequirement({ url: "file:///tmp/a" }, context),
+    ).toEqual({ kind: "none" })
   })
 
   it("fetches plain text with a status line", async () => {

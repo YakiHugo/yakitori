@@ -3,6 +3,7 @@ import {
   access,
   appendFile,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   utimes,
@@ -400,6 +401,45 @@ describe("persisted display projection", () => {
     expect((await searching).matches.map(({ summary }) => summary.id)).toEqual([
       coldId,
     ])
+  })
+
+  it("finishes a pending history repair before releasing the projection databases", async () => {
+    const { root, store, id } = await createStore()
+    await store.appendItems(id, turn("first"))
+    await store.searchThreads({ searchTerm: "first", limit: 1 })
+    const database = new DatabaseSync(join(root, "thread-history.sqlite"))
+    database
+      .prepare("DELETE FROM projection_threads WHERE thread_id = ?")
+      .run(id)
+    database.close()
+
+    // A missing checkpoint makes the next append schedule a background rebuild.
+    const repairing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    io.beforeOpen = async (path) => {
+      if (path !== join(root, "rollouts", id, "rollout.jsonl")) return
+      io.beforeOpen = undefined
+      repairing.resolve()
+      await release.promise
+    }
+    const append = store.appendItems(id, turn("second"))
+    try {
+      await repairing.promise
+      await append
+      const closing = store.close()
+      await expect(store.readThreadSummary(id)).rejects.toThrow("closed")
+      release.resolve()
+      await closing
+      expect(checkpoint(root, id)).toMatchObject({ next_seq: 11 })
+      expect(
+        (await readdir(root)).filter((file) => /-(wal|shm)$/.test(file)),
+      ).toEqual([])
+      await rm(root, { recursive: true })
+    } finally {
+      release.resolve()
+      await append
+      await store.close()
+    }
   })
 
   it.each([

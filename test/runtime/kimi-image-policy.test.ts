@@ -7,12 +7,12 @@ import type {
   ModelImageBlock,
   ModelRequest,
   ModelStreamEvent,
-} from "../../src/runtime/model.ts"
-import { createOpenAIProvider } from "../../src/runtime/openai-provider.ts"
+} from "../../src/runtime/models/model.ts"
+import { createOpenAIProvider } from "../../src/runtime/providers/openai-provider.ts"
 import {
   kimiResponsesProfile,
   openAIResponsesProfile,
-} from "../../src/runtime/openai-responses-profiles.ts"
+} from "../../src/runtime/providers/openai-responses-profiles.ts"
 import { messageContent } from "../fixtures/model-history.ts"
 
 const endpoint = "https://api.moonshot.ai/v1"

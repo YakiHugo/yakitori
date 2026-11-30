@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest"
 import {
   prepareProviderMedia,
   readAssetSource,
-} from "../../src/runtime/asset-media.ts"
-import type { ModelRequest } from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/asset-media.ts"
+import type { ModelRequest } from "../../src/runtime/models/model.ts"
 import { messageContent } from "../fixtures/model-history.ts"
 
 describe("request asset access", () => {

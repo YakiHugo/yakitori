@@ -4,8 +4,8 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { createMcpConnectionManager } from "../../src/runtime/mcp-connection-manager.ts"
-import { createMcpOAuth } from "../../src/runtime/mcp-oauth.ts"
+import { createMcpConnectionManager } from "../../src/runtime/extensions/mcp-connection-manager.ts"
+import { createMcpOAuth } from "../../src/runtime/extensions/mcp-oauth.ts"
 
 it("logs in with SDK discovery and PKCE, persists credentials, refreshes once, and logs out", async () => {
   const directory = await mkdtemp(join(tmpdir(), "yakitori-mcp-oauth-"))

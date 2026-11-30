@@ -4,7 +4,7 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { ToolCell } from "../../src/gui/components/cells/tool-cell.tsx"
 import type { ExecutionEntry, ToolDiff } from "../../src/gui/execution-view.ts"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import type {
   ImageAttachment,
   JsonValue,
@@ -500,7 +500,7 @@ describe("tool cell", () => {
     expected,
   }) => {
     const user = userEvent.setup()
-    useAppStore.setState({ apiBase: "http://api.test:4444/base/" })
+    useSessionStore.setState({ apiBase: "http://api.test:4444/base/" })
     const screenshot: ImageAttachment = {
       name: "screenshot.png",
       mediaType: "image/png",

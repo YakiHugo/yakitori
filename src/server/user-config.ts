@@ -47,14 +47,14 @@ import {
   HookEvent,
   type HookHandler,
   type HookMatcherGroup,
-} from "../runtime/hooks.ts"
-import type { McpServerConfig } from "../runtime/mcp-config.ts"
-import { MAX_TIMER_DELAY_MS } from "../runtime/model-request.ts"
+} from "../runtime/extensions/hooks.ts"
+import type { McpServerConfig } from "../runtime/extensions/mcp-config.ts"
+import { MAX_TIMER_DELAY_MS } from "../runtime/models/model-request.ts"
 import type { RolloutBudgetConfig } from "../runtime/rollout-budget.ts"
-import type { SkillConfiguration } from "../runtime/skills.ts"
+import type { SkillConfiguration } from "../runtime/extensions/skills.ts"
 import type { ShellEnvironmentPolicy } from "../runtime/user-shell-env.ts"
 import { ConfigurationError } from "./config-errors.ts"
-import { resolveYakitoriHome } from "./env-file.ts"
+import { resolveYakitoriHome } from "../kernel/env-file.ts"
 import { mcpServersFromConfig } from "./mcp-configuration.ts"
 import type { ApiUserModelPreference } from "./protocol.ts"
 import {

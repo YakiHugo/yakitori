@@ -2,21 +2,20 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { ModelSelector } from "../../src/gui/components/model-selector.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ModelRoutePreview } from "../../src/protocol/model-routing.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 afterEach(() => {
   cleanup()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 it("shows the actual route restriction and keeps the directory label after menu dismissal", () => {
   const selection = { provider: "tencent", model: "vision" }
-  useAppStore.setState({
-    ...createInitialAppState(),
+  setTestRendererState({
+    ...createInitialSessionState(),
     providers: [
       {
         name: "tencent",

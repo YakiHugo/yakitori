@@ -1,4 +1,4 @@
-import type { AssetSource } from "../../src/core/asset-types.ts"
+import type { AssetSource } from "../../src/protocol/asset-types.ts"
 import type {
   ModelContentBlock,
   ModelFailure,
@@ -7,8 +7,8 @@ import type {
   ModelStopReason,
   ModelStreamEvent,
   StreamFn,
-} from "../../src/runtime/model.ts"
-import { ModelStopReason as StopReason } from "../../src/runtime/model.ts"
+} from "../../src/runtime/models/model.ts"
+import { ModelStopReason as StopReason } from "../../src/runtime/models/model.ts"
 
 export type FauxRequestAssertion = (
   request: ModelRequest,

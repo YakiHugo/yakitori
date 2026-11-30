@@ -1289,7 +1289,7 @@ async function runApprovalAndInterruption(
   })
   const interrupt = page.getByRole("button", { name: "Interrupt", exact: true })
   const permission = page.getByRole("group", {
-    name: "Permission · command_execution: printf smoke-approved-command",
+    name: "Permission · Command execution: printf smoke-approved-command",
     exact: true,
   })
   await composer.fill("Verify approval and interrupted streaming.")

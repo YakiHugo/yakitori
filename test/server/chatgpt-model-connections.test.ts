@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
-import type { ChatGPTPlanAccess } from "../../src/runtime/chatgpt-plan-provider.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
-import { captureModelsManager } from "../../src/runtime/models-manager.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+import type { ChatGPTPlanAccess } from "../../src/runtime/providers/chatgpt-plan-provider.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
+import { captureModelsManager } from "../../src/runtime/models/models-manager.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createChatGPTModelConnections } from "../../src/server/chatgpt-model-connections.ts"
 import { createModelDirectory } from "../../src/server/model-directory.ts"
 

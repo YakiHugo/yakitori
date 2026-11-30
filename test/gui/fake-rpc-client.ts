@@ -1,4 +1,4 @@
-import type { SessionSidebar } from "../../src/core/session-sidebar.ts"
+import type { SessionSidebar } from "../../src/protocol/sidebar.ts"
 import type {
   SessionStream,
   SessionStreamHandlers,
@@ -14,7 +14,7 @@ import type {
   SessionCompletedNotification,
   SessionPermissionRequestResult,
   SidebarChangedNotification,
-} from "../../src/server/rpc/methods.ts"
+} from "../../src/protocol/rpc-methods.ts"
 
 // Test double for the GUI's RPC channel: subscriptions are driven explicitly
 // (emit* mirrors the server's notifications), requests route through a

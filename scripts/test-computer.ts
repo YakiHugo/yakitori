@@ -15,7 +15,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
-import { McpClient } from "../src/runtime/mcp-client.ts"
+import { McpClient } from "../src/runtime/extensions/mcp-client.ts"
 import {
   bindComputerFixture,
   prepareComputerFixture,

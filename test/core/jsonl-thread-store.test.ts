@@ -1,3 +1,4 @@
+import { createTestSessionStorage } from "../support/session-storage.ts"
 import { spawn } from "node:child_process"
 import {
   access,
@@ -31,9 +32,9 @@ import {
   kernelErrorFromUnknown,
   YakitoriErrorCode,
 } from "../../src/kernel/errors.ts"
-import { createAnthropicTurnTransport } from "../../src/runtime/anthropic-provider.ts"
+import { createAnthropicTurnTransport } from "../../src/runtime/providers/anthropic-provider.ts"
 import { ModelFailureError } from "../../src/runtime/errors.ts"
-import type { ModelStreamEvent } from "../../src/runtime/model.ts"
+import type { ModelStreamEvent } from "../../src/runtime/models/model.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { requireStoredAssetSource } from "../support/asset-source.ts"
 import { MemoryThreadStore } from "./memory-thread-store.ts"
@@ -972,23 +973,24 @@ describe("JsonlThreadStore", () => {
   })
 
   it("keeps staged presentation in memory until the first turn and persists it across restart", async () => {
-    const { root, store } = await createStore()
+    const root = await createRoot()
+    const store = createTestSessionStorage({ root })
     const id = "thread_staged_sidebar"
     await store.createThread(metadata(id))
-    await store.updateSessionSidebar({
+    await store.sidebar.update({
       type: "session",
       sessionId: id,
       title: "Renamed draft",
       archived: true,
       sectionId: "pinned",
     })
-    expect(await store.sessionPresentation(id)).toEqual({
+    expect(await store.sidebar.presentation(id)).toEqual({
       title: "Renamed draft",
       archived: true,
       sectionId: "pinned",
       sectionPosition: expect.any(Number),
     })
-    expect((await store.readSessionSidebar()).entries[id]).toMatchObject({
+    expect((await store.sidebar.read()).entries[id]).toMatchObject({
       title: "Renamed draft",
       sectionId: "pinned",
     })
@@ -998,12 +1000,11 @@ describe("JsonlThreadStore", () => {
       code: "ENOENT",
     })
     expect(
-      (await store.listThreads({ view: "sessions", archived: true })).threads,
+      (await store.sidebar.listSessions({ archived: true })).threads,
     ).toEqual([])
     expect(
       (
-        await store.searchThreads({
-          view: "sessions",
+        await store.sidebar.searchSessions({
           archived: true,
           searchTerm: "Renamed draft",
           limit: 10,
@@ -1012,24 +1013,24 @@ describe("JsonlThreadStore", () => {
     ).toEqual([])
     await store.persistThread(id, "turn_start")
     await store.shutdownThread(id)
-    const reopened = new JsonlThreadStore({ root })
-    expect(await reopened.sessionPresentation(id)).toEqual({
+    const reopened = createTestSessionStorage({ root })
+    expect(await reopened.sidebar.presentation(id)).toEqual({
       title: "Renamed draft",
       archived: true,
       sectionId: "pinned",
       sectionPosition: expect.any(Number),
     })
     expect(
-      (await reopened.listThreads({ view: "sessions", archived: true }))
-        .threads[0],
+      (await reopened.sidebar.listSessions({ archived: true })).threads[0],
     ).toMatchObject({ id, title: "Renamed draft", sectionId: "pinned" })
   })
 
   it("retries staged presentation after a failed first turn without publishing an orphan sidebar entry", async () => {
-    const { root, store } = await createStore()
+    const root = await createRoot()
+    const store = createTestSessionStorage({ root })
     const id = "thread_sidebar_retry"
     await store.createThread(metadata(id))
-    await store.updateSessionSidebar({
+    await store.sidebar.update({
       type: "session",
       sessionId: id,
       title: "Keep this title",
@@ -1052,17 +1053,17 @@ describe("JsonlThreadStore", () => {
       await probe.close()
     }
     expect(await store.listThreadIds()).toEqual([])
-    expect((await store.readSessionSidebar()).entries[id]?.title).toBe(
+    expect((await store.sidebar.read()).entries[id]?.title).toBe(
       "Keep this title",
     )
-    const restartedBeforeRetry = new JsonlThreadStore({ root })
+    const restartedBeforeRetry = createTestSessionStorage({ root })
     expect(
-      (await restartedBeforeRetry.readSessionSidebar()).entries[id],
+      (await restartedBeforeRetry.sidebar.read()).entries[id],
     ).toBeUndefined()
     await store.persistThread(id, "turn_start")
     await store.shutdownThread(id)
-    const restartedAfterRetry = new JsonlThreadStore({ root })
-    expect((await restartedAfterRetry.sessionPresentation(id)).title).toBe(
+    const restartedAfterRetry = createTestSessionStorage({ root })
+    expect((await restartedAfterRetry.sidebar.presentation(id)).title).toBe(
       "Keep this title",
     )
   })

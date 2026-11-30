@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { ImageAttachment } from "../../src/core/asset-types.ts"
+import type { ImageAttachment } from "../../src/protocol/asset-types.ts"
 import {
   createUserInput,
   inputContentToModelMessage,

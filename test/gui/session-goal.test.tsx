@@ -5,11 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadGoal } from "../../src/core/goal.ts"
 import { UserMessageCell } from "../../src/gui/components/cells/user-message-cell.tsx"
 import { GoalBar, GoalEditor } from "../../src/gui/components/session-goal.tsx"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
+import {
+  useSessionStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/renderer-stores.ts"
 import type {
   ApiSessionDetail,
   ApiSetGoalRequest,
 } from "../../src/server/protocol.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
 import { inputParts } from "./input-fixtures.ts"
 
@@ -53,7 +57,7 @@ const session: ApiSessionDetail = {
 
 beforeEach(() => {
   fakeRef.current = new FakeRpcClient()
-  useAppStore.setState({
+  useSessionStore.setState({
     selection: { sessionId: session.id },
     selectedSession: session,
   })
@@ -61,7 +65,7 @@ beforeEach(() => {
     if (method === "goal/clear") return { goal: null }
     if (method !== "goal/set") throw new Error(`Unexpected request: ${method}`)
     const input = params as ApiSetGoalRequest
-    const previous = useAppStore.getState().selectedSession?.goal ?? goal
+    const previous = useSessionStore.getState().selectedSession?.goal ?? goal
     const { tokenBudget: _tokenBudget, ...base } = previous
     return {
       goal: {
@@ -82,7 +86,7 @@ afterEach(cleanup)
 
 describe("session goal", () => {
   it("marks the originating goal message without offering a goal action", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selectedSession: { ...session, goal: { ...goal, inputId: "input_1" } },
     })
     render(
@@ -128,7 +132,7 @@ describe("session goal", () => {
     "usage_limited",
     "budget_limited",
   ] as const)("shows the allowed control for %s", (status) => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selectedSession: {
         ...session,
         goal: { ...goal, status, tokenBudget: 1000 },
@@ -142,7 +146,7 @@ describe("session goal", () => {
   })
 
   it("hides a completed goal when opening a session", () => {
-    useAppStore.setState({
+    useSessionStore.setState({
       selectedSession: { ...session, goal: { ...goal, status: "complete" } },
     })
     render(<GoalBar />)
@@ -158,12 +162,12 @@ describe("session goal", () => {
     )
     expect(screen.getByRole("region", { name: "Session goal" })).toBeDefined()
     act(() =>
-      useAppStore.setState({
+      useSessionStore.setState({
         selectedSession: { ...session, goal: { ...goal, status: "complete" } },
       }),
     )
     expect(screen.queryByRole("region", { name: "Session goal" })).toBeNull()
-    act(() => useAppStore.getState().openGoalDialog())
+    act(() => useUiOverlayStore.getState().openGoalDialog())
     expect(screen.getByRole("textbox", { name: "Goal" })).toHaveProperty(
       "value",
       goal.objective,
@@ -174,7 +178,7 @@ describe("session goal", () => {
   it("sets an explicit token budget and removes it when the editor is blank", async () => {
     const user = userEvent.setup()
     render(<GoalEditor />)
-    act(() => useAppStore.getState().openGoalDialog())
+    act(() => useUiOverlayStore.getState().openGoalDialog())
     const input = screen.getByRole("spinbutton", {
       name: "Token budget (optional)",
     })
@@ -197,13 +201,13 @@ describe("session goal", () => {
   it("preserves unsaved edits when live accounting arrives and omits an unchanged budget", async () => {
     const user = userEvent.setup()
     render(<GoalEditor />)
-    act(() => useAppStore.getState().openGoalDialog())
+    act(() => useUiOverlayStore.getState().openGoalDialog())
     await user.type(
       screen.getByRole("textbox", { name: "Goal" }),
       " and test it",
     )
     act(() =>
-      useAppStore.setState({
+      useSessionStore.setState({
         selectedSession: { ...session, goal: { ...goal, tokensUsed: 800 } },
       }),
     )
@@ -226,13 +230,13 @@ it("keeps goal saves scoped to their conversation while the editor switches sess
     return new Promise((resolve) => pending.push(resolve))
   }
   render(<GoalEditor />)
-  act(() => useAppStore.getState().openGoalDialog())
+  act(() => useUiOverlayStore.getState().openGoalDialog())
   fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), {
     target: { value: "Save first goal" },
   })
   fireEvent.click(screen.getByRole("button", { name: "Save" }))
   act(() =>
-    useAppStore.setState({
+    useSessionStore.setState({
       selection: { sessionId: "session_2" },
       selectedSession: {
         ...session,
@@ -281,13 +285,13 @@ it("keeps goal saves scoped to their conversation while the editor switches sess
 })
 
 it("does not mark a superseded goal write as the saved draft", async () => {
-  useAppStore.setState({
+  setTestRendererState({
     loadSidebar: async () => {},
     loadProviders: async () => {},
     loadProjects: async () => {},
     loadSessions: async () => false,
   })
-  await useAppStore.getState().boot()
+  await useSessionStore.getState().boot()
   let finish: ((value: unknown) => void) | undefined
   fakeRef.current.respond = (method) => {
     if (method !== "goal/set") throw new Error(method)
@@ -296,7 +300,7 @@ it("does not mark a superseded goal write as the saved draft", async () => {
     })
   }
   render(<GoalEditor />)
-  act(() => useAppStore.getState().openGoalDialog())
+  act(() => useUiOverlayStore.getState().openGoalDialog())
   fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), {
     target: { value: "My pending change" },
   })
@@ -310,7 +314,7 @@ it("does not mark a superseded goal write as the saved draft", async () => {
   await act(async () =>
     finish?.({ goal: { ...goal, objective: "My pending change" } }),
   )
-  expect(useAppStore.getState().selectedSession?.goal?.objective).toBe(
+  expect(useSessionStore.getState().selectedSession?.goal?.objective).toBe(
     "New authoritative goal",
   )
   expect(screen.getByRole("textbox", { name: "Goal" })).toHaveProperty(
@@ -334,7 +338,7 @@ it.each([
   "1e2",
 ])("successful numeric budget %s is clean after canonical server save", async (budget) => {
   render(<GoalEditor />)
-  act(() => useAppStore.getState().openGoalDialog())
+  act(() => useUiOverlayStore.getState().openGoalDialog())
   fireEvent.change(
     screen.getByRole("spinbutton", { name: "Token budget (optional)" }),
     { target: { value: budget } },
@@ -342,7 +346,9 @@ it.each([
   await act(async () =>
     fireEvent.click(screen.getByRole("button", { name: "Save" })),
   )
-  expect(useAppStore.getState().selectedSession?.goal?.tokenBudget).toBe(100)
+  expect(useSessionStore.getState().selectedSession?.goal?.tokenBudget).toBe(
+    100,
+  )
   expect(screen.getByRole("button", { name: "Save" })).toHaveProperty(
     "disabled",
     true,

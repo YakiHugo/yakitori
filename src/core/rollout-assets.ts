@@ -17,9 +17,11 @@ import { inspectImageBytes } from "../kernel/image-metadata.ts"
 import type {
   AssetSource,
   RolloutAssetReference,
-  StoredAttachment,
   UserAttachment,
-} from "./asset-types.ts"
+} from "../protocol/asset-types.ts"
+
+export type StoredAttachment = UserAttachment &
+  Readonly<{ file: RolloutAssetReference }>
 
 // Bound disk snapshots, allocations and parser input independently of provider
 // quotas. A request may contain multiple attachments subject to runtime budgets.

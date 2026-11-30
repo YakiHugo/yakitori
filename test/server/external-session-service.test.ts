@@ -1,4 +1,4 @@
-import { openReadOnlySqliteDatabase } from "../../src/core/sqlite.ts"
+import { openReadOnlySqliteDatabase } from "../../src/kernel/sqlite.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"

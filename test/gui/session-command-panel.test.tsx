@@ -4,11 +4,10 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SessionCommandPanel } from "../../src/gui/components/session-command-panel.tsx"
 import { createExecutionViewState } from "../../src/gui/execution-view.ts"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ApiReadSubscriptionResponse } from "../../src/protocol/application.ts"
+import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
 const { request } = vi.hoisted(() => ({
   request: vi.fn<(method: string, params: object) => Promise<unknown>>(),
@@ -21,13 +20,13 @@ vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
 }))
 
 beforeEach(() => {
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
   request.mockReset()
 })
 
 afterEach(() => {
   cleanup()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 it("shows the selected session's MCP servers and their connection state", async () => {
@@ -51,7 +50,7 @@ it("shows the selected session's MCP servers and their connection state", async 
       },
     ],
   })
-  useAppStore.setState({
+  setTestRendererState({
     selection: { sessionId: "session_a" },
     commandPanel: { kind: "mcp", sessionId: "session_a" },
   })
@@ -81,7 +80,7 @@ it("uses the last model context and the provider's reported quota window", async
       },
     },
   })
-  useAppStore.setState({
+  setTestRendererState({
     selection: { sessionId: "session_a" },
     selectedSession: {
       id: "session_a",
@@ -151,7 +150,7 @@ it("keeps quota values and errors with their provider while the same status pane
       responses.set(provider, pending)
     })
   })
-  useAppStore.setState({
+  setTestRendererState({
     accounts: ["codex", "grok", "kimi-code"].map((name) => ({
       name,
       models: [],
@@ -182,7 +181,7 @@ it("keeps quota values and errors with their provider while the same status pane
   await act(async () => answer("codex", 0, "ChatGPT quota"))
   expect(screen.getByText("ChatGPT quota")).toBeDefined()
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: {
         ...state.execution,
         lastModel: { provider: "grok", model: "grok-model" },
@@ -199,7 +198,7 @@ it("keeps quota values and errors with their provider while the same status pane
   expect(screen.getByRole("alert").textContent).toBe("Grok quota unavailable")
   expect(screen.queryByText("ChatGPT quota")).toBeNull()
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: {
         ...state.execution,
         lastModel: { provider: "codex", model: "codex-model" },
@@ -209,7 +208,7 @@ it("keeps quota values and errors with their provider while the same status pane
   expect(screen.queryByRole("alert")).toBeNull()
   expect(screen.getByText("Loading usage limits…")).toBeDefined()
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: {
         ...state.execution,
         lastModel: { provider: "kimi-code", model: "kimi-model" },
@@ -243,7 +242,7 @@ it("shows the active API key's reported budget and refresh time in session statu
     },
   }
   request.mockResolvedValue(response)
-  useAppStore.setState({
+  setTestRendererState({
     accounts: [{ name: "router-work", models: [] }],
     selection: { sessionId: "session_a" },
     commandPanel: { kind: "status", sessionId: "session_a" },
@@ -285,7 +284,7 @@ it("renders a financial permission failure as unknown in session status", async 
     },
   }
   request.mockResolvedValue(response)
-  useAppStore.setState({
+  setTestRendererState({
     accounts: [{ name: "deepseek-work", models: [] }],
     selection: { sessionId: "session_a" },
     commandPanel: { kind: "status", sessionId: "session_a" },

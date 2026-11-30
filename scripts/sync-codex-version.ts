@@ -46,7 +46,7 @@ export async function syncCodexVersion(workspace: string): Promise<void> {
       "The Codex release registry did not return a stable version.",
     )
 
-  const target = join(workspace, "src/runtime/codex-client-version.json")
+  const target = join(workspace, "src/runtime/providers/codex-client-version.json")
   const contents = `${JSON.stringify({ clientVersion: release.version }, null, 2)}\n`
   if ((await readFile(target, "utf8")) === contents) {
     console.log(`Codex catalog client version is already ${release.version}.`)

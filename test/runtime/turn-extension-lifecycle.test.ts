@@ -10,13 +10,13 @@ import { TaskCleanupError } from "../../src/core/session-task.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
 import type { JsonObject } from "../../src/kernel/index.ts"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
 import {
   createHookRunner,
   HookEvent,
   hookHandlerHash,
-} from "../../src/runtime/hooks.ts"
-import { ModelStopReason } from "../../src/runtime/model.ts"
+} from "../../src/runtime/extensions/hooks.ts"
+import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import type { RuntimeTool } from "../../src/runtime/tools/types.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"

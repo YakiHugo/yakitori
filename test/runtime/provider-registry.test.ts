@@ -11,7 +11,7 @@ import {
 import {
   createDiscoveringModelsManager,
   type DiscoveredModel,
-} from "../../src/runtime/models-manager.ts"
+} from "../../src/runtime/models/models-manager.ts"
 
 describe("provider registry", () => {
   it("applies provider replacements to future Turns while retaining active transports", async () => {

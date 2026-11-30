@@ -1,15 +1,15 @@
 import sharp from "sharp"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createChatCompletionsProvider } from "../../src/runtime/chat-completions-provider.ts"
-import { createDeclarativeChatImagePolicy } from "../../src/runtime/chat-image-admission.ts"
-import { glmImageSpec } from "../../src/runtime/chat-image-specs.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
+import { createDeclarativeChatImagePolicy } from "../../src/runtime/models/chat-image-admission.ts"
+import { glmImageSpec } from "../../src/runtime/models/chat-image-specs.ts"
 import type {
   ModelImageBlock,
   ModelMessage,
   ModelRequest,
-} from "../../src/runtime/model.ts"
-import { prepareModelMedia } from "../../src/runtime/model-media.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/models/model.ts"
+import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { captureStepContext } from "../../src/runtime/tools/spec-plan.ts"

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { ModelStopReason } from "../../src/runtime/model.ts"
+import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import {
   createYakitoriApplication,
   type YakitoriApplication,

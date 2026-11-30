@@ -10,8 +10,8 @@ import {
   createHookRunner,
   HookEvent,
   hookHandlerHash,
-} from "../../src/runtime/hooks.ts"
-import { ModelStopReason } from "../../src/runtime/model.ts"
+} from "../../src/runtime/extensions/hooks.ts"
+import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnLoop } from "../../src/runtime/turn-loop.ts"
 import { createFauxProvider } from "../support/faux-provider.ts"

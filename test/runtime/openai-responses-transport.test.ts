@@ -5,9 +5,9 @@ import { ResponsesWS } from "openai/resources/responses/ws"
 import type { Response } from "openai/resources/responses/responses"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { WebSocketServer, type WebSocket } from "ws"
-import { createOpenAITurnTransport } from "../../src/runtime/openai-provider.ts"
+import { createOpenAITurnTransport } from "../../src/runtime/providers/openai-provider.ts"
 import { supportsOpenAIRequestWarmup } from "../../src/shared/request-warmup-policy.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/model.ts"
+import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
 
 const cleanup: Array<() => void> = []
 afterEach(() => {

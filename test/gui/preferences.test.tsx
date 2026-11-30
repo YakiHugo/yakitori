@@ -4,12 +4,12 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { PreferencesEffects } from "../../src/gui/components/preferences-effects.tsx"
 import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
-import { useAppStore } from "../../src/gui/store/app-store.ts"
 import {
   defaultPreferences,
   readPreferences,
   usePreferencesStore,
 } from "../../src/gui/store/preferences-store.ts"
+import { useUiOverlayStore } from "../../src/gui/store/renderer-stores.ts"
 
 beforeEach(() => {
   localStorage.clear()
@@ -123,7 +123,7 @@ describe("interface language", () => {
   it("follows changes to supported system languages until the user overrides it", () => {
     const languages = vi.spyOn(navigator, "languages", "get")
     languages.mockReturnValue(["fr-FR", "zh-Hans-CN", "en-US"])
-    useAppStore.setState({ settingsSection: "general" })
+    useUiOverlayStore.setState({ settingsSection: "general" })
     render(
       <>
         <PreferencesEffects />
@@ -205,7 +205,7 @@ describe("appearance", () => {
 describe("settings page", () => {
   it("uses a dedicated navigation surface and returns to the app", async () => {
     const closeSettings = vi.fn()
-    useAppStore.setState({ settingsSection: "general", closeSettings })
+    useUiOverlayStore.setState({ settingsSection: "general", closeSettings })
     render(<SettingsPage />)
 
     expect(
@@ -223,7 +223,7 @@ describe("settings page", () => {
 
   it("saves changes from general and notification controls", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({ settingsSection: "general" })
+    useUiOverlayStore.setState({ settingsSection: "general" })
     render(<SettingsPage />)
 
     await user.click(screen.getByRole("combobox", { name: "Appearance" }))
@@ -259,7 +259,7 @@ describe("settings page", () => {
 
   it("shows a failed save without changing the selected preference and allows retry", async () => {
     const user = userEvent.setup()
-    useAppStore.setState({ settingsSection: "general" })
+    useUiOverlayStore.setState({ settingsSection: "general" })
     render(<SettingsPage />)
     vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => {
       throw new DOMException("Storage full", "QuotaExceededError")

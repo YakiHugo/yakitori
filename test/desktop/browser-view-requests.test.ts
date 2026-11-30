@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events"
 import type { BrowserWindow } from "electron"
 import { afterEach, expect, it, vi } from "vitest"
 import { BrowserViewRequests } from "../../src/desktop/browser-view-requests.ts"
-import type { WorkspaceBrowserShowRequest } from "../../src/desktop/workspace-browser-types.ts"
+import type { WorkspaceBrowserShowRequest } from "../../src/protocol/workspace-browser.ts"
 
 const owner = { sessionId: "session_owned", turnId: "turn_owned" }
 const owners: BrowserViewRequests[] = []

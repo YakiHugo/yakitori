@@ -1,11 +1,11 @@
+import type { YakitoriApplicationOptions } from "./application-options.ts"
 import type {
   ServerControlRequest,
   ServerControlResponse,
-} from "../desktop/server-control.ts"
+} from "../protocol/server-control.ts"
 import {
   createYakitoriApplication,
   type YakitoriApplication,
-  type YakitoriApplicationOptions,
 } from "./application.ts"
 import { createDesktopBrowserClient } from "./desktop-browser.ts"
 import {

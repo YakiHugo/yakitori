@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
-import type { ModelMessage } from "../../src/runtime/model.ts"
-import { prepareModelMedia } from "../../src/runtime/model-media.ts"
+import type { ModelMessage } from "../../src/runtime/models/model.ts"
+import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
 import { pngImageBase64 } from "../fixtures/images.ts"
 
 it("identifies the earlier corrupt inline image without mutating history or the current message", async () => {

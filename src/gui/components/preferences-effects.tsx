@@ -2,13 +2,13 @@ import { useEffect } from "react"
 import { startCompletionNotifications } from "../completion-notifications.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
 import { usePreferencesStore } from "../store/preferences-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 
 export function PreferencesEffects() {
   const { locale } = useTranslation()
   const appearance = usePreferencesStore((state) => state.appearance)
-  const apiBase = useAppStore((state) => state.apiBase)
+  const apiBase = useSessionStore((state) => state.apiBase)
   useEffect(
     () => startCompletionNotifications(getAppRpcClient(apiBase), apiBase),
     [apiBase],

@@ -1,10 +1,9 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import {
   ArrowLeft,
   ArrowRight,
-  Hand,
   ExternalLink,
   Globe,
+  Hand,
   LoaderCircle,
   MessageSquare,
   Plus,
@@ -15,10 +14,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type {
   WorkspaceBrowserSelection,
   WorkspaceBrowserState,
-} from "../../desktop/workspace-browser-types.ts"
-import { normalizeBrowserUrl } from "../../desktop/workspace-browser-url.ts"
+} from "../../protocol/workspace-browser.ts"
+import { normalizeBrowserUrl } from "../../protocol/workspace-browser-url.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useAppStore } from "../store/app-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 
 export type BrowserPanelProps = Readonly<{
   tabId: string
@@ -301,10 +301,9 @@ export function BrowserPanel({
               void perform(async () => {
                 setTakingOver(true)
                 try {
-                  await getAppRpcClient(useAppStore.getState().apiBase).request(
-                    "browser/takeover",
-                    { tabId },
-                  )
+                  await getAppRpcClient(
+                    useSessionStore.getState().apiBase,
+                  ).request("browser/takeover", { tabId })
                 } finally {
                   setTakingOver(false)
                 }

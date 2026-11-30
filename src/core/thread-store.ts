@@ -12,7 +12,6 @@ import type {
   ThreadMetadata,
   ThreadSummary,
 } from "./rollout.ts"
-import type { SessionSidebar, SidebarChange } from "./session-sidebar.ts"
 import type { ThreadSearchOccurrence } from "./thread-search.ts"
 
 export type { DisplayWindowRead } from "./display-window.ts"
@@ -70,9 +69,6 @@ export type RevertThreadResult = Readonly<{
 }>
 
 export type ThreadStoreListInput = Readonly<{
-  view?: "sessions"
-  archived?: boolean
-  sectionId?: string | null
   cursor?: string
   limit?: number
   workingDirectory?: string
@@ -85,9 +81,8 @@ export type ThreadStoreListResult = {
 }
 
 export type ThreadStoreSearchInput = Readonly<{
-  view?: "sessions"
-  archived?: boolean
-  sectionId?: string | null
+  threadIds?: readonly string[]
+  titles?: Readonly<Record<string, string>>
   searchTerm: string
   toolActivity?: boolean
   cursor?: string
@@ -241,16 +236,11 @@ export type ThreadStore = {
     requestIds: readonly string[],
   ): Promise<ThreadInputAdmissionsRead | undefined>
   listThreadIds(): Promise<readonly string[]>
-  readSessionSidebar(): Promise<SessionSidebar>
-  // Generated titles must test absence inside the same storage mutation lock
-  // as a manual rename, matching Grok's generated_title_if_absent contract.
-  updateSessionSidebar(
-    change: SidebarChange,
-    options?: { onlyIfUntitled?: boolean },
-  ): Promise<SessionSidebar>
-  sessionPresentation(
-    threadId: string,
-  ): Promise<import("./session-sidebar.ts").SessionPresentation>
+  listThreadMetadata(): Promise<{
+    durable: readonly ThreadMetadata[]
+    staged: readonly ThreadMetadata[]
+  }>
+  listThreadSummaries(): Promise<readonly ThreadSummary[]>
   listThreads(input?: ThreadStoreListInput): Promise<ThreadStoreListResult>
   searchThreads(input: ThreadStoreSearchInput): Promise<ThreadStoreSearchResult>
   searchThreadOccurrences(

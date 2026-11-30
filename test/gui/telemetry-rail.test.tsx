@@ -3,22 +3,20 @@ import { act, cleanup, render, screen, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, expect, it } from "vitest"
 import { TelemetryRail } from "../../src/gui/components/telemetry-rail.tsx"
-import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
 import { reduceExecutionView } from "../../src/gui/execution-view.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { createEventEnvelope } from "../../src/kernel/events.ts"
 
 afterEach(() => {
   cleanup()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
 })
 
 it("restores completed-turn usage and timing metrics", async () => {
   const user = userEvent.setup()
-  useAppStore.setState(createInitialAppState())
-  useAppStore.setState((state) => ({
+  useSessionStore.setState(createInitialSessionState())
+  useSessionStore.setState((state) => ({
     execution: reduceExecutionView(state.execution, {
       type: "durable",
       event: createEventEnvelope({
@@ -62,14 +60,14 @@ it("restores completed-turn usage and timing metrics", async () => {
 })
 
 it("shows unavailable timing without reusing measurements from a previous turn", () => {
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
   render(<TelemetryRail />)
   const summary = screen.getByText("Avg TTFT").closest("summary")
   expect(summary?.textContent).toContain("Avg TTFT —")
   expect(summary?.textContent).toContain("Cache hit —")
   expect(summary?.textContent).toContain("TPS —")
   act(() =>
-    useAppStore.setState((state) => ({
+    useSessionStore.setState((state) => ({
       execution: reduceExecutionView(
         {
           ...state.execution,

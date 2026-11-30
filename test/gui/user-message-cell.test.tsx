@@ -13,13 +13,11 @@ import { UserMessageCell } from "../../src/gui/components/cells/user-message-cel
 import { Transcript } from "../../src/gui/components/transcript.tsx"
 import { createExecutionViewState } from "../../src/gui/execution-view.ts"
 import {
-  createInitialAppState,
-  useAppStore,
-} from "../../src/gui/store/app-store.ts"
-import {
   defaultPreferences,
   usePreferencesStore,
 } from "../../src/gui/store/preferences-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
   selectWorkspacePresentation,
   useWorkspaceStore,
@@ -49,7 +47,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", async (importOriginal) => ({
 
 beforeEach(() => {
   fakeRef.current = new FakeRpcClient()
-  useAppStore.setState(createInitialAppState())
+  useSessionStore.setState(createInitialSessionState())
   usePreferencesStore.setState(defaultPreferences)
 })
 
@@ -226,7 +224,7 @@ describe("user message revert actions", () => {
     const user = userEvent.setup()
     const revertSession = vi.fn(async () => {})
     usePreferencesStore.setState({ sendShortcut: "mod-enter" })
-    useAppStore.setState({ revertSession })
+    useSessionStore.setState({ revertSession })
     render(<UserMessageCell entry={entry} queued={false} />)
     await user.click(screen.getByRole("button", { name: "Edit & resubmit" }))
     await user.keyboard("{Enter}")
@@ -241,7 +239,7 @@ describe("user message revert actions", () => {
   it("edits and resubmits the message in the same session", async () => {
     const user = userEvent.setup()
     const revertSession = vi.fn(async () => {})
-    useAppStore.setState({ revertSession })
+    useSessionStore.setState({ revertSession })
     render(<UserMessageCell entry={entry} queued={false} />)
 
     await user.click(screen.getByRole("button", { name: "Edit & resubmit" }))
@@ -259,7 +257,7 @@ describe("user message revert actions", () => {
   it("disables revert actions and edit controls while the session is busy", async () => {
     const user = userEvent.setup()
     const revertSession = vi.fn(async () => {})
-    useAppStore.setState({ busy: true, revertSession })
+    useSessionStore.setState({ busy: true, revertSession })
     render(<UserMessageCell entry={entry} queued={false} />)
 
     expect(
@@ -270,9 +268,9 @@ describe("user message revert actions", () => {
       false,
     )
 
-    act(() => useAppStore.setState({ busy: false }))
+    act(() => useSessionStore.setState({ busy: false }))
     await user.click(screen.getByRole("button", { name: "Edit & resubmit" }))
-    act(() => useAppStore.setState({ busy: true }))
+    act(() => useSessionStore.setState({ busy: true }))
 
     expect(
       screen
@@ -294,7 +292,7 @@ describe("user message revert actions", () => {
   it("blocks submitting an emptied edit unless attachments remain", async () => {
     const user = userEvent.setup()
     const revertSession = vi.fn(async () => {})
-    useAppStore.setState({ revertSession })
+    useSessionStore.setState({ revertSession })
     render(<UserMessageCell entry={entry} queued={false} />)
 
     await user.click(screen.getByRole("button", { name: "Edit & resubmit" }))
@@ -313,7 +311,7 @@ describe("user message revert actions", () => {
 it("edits in place, cancels with Escape and preserves skill mentions when sending", async () => {
   const user = userEvent.setup()
   const revertSession = vi.fn(async () => {})
-  useAppStore.setState({ revertSession })
+  useSessionStore.setState({ revertSession })
   render(
     <UserMessageCell
       entry={{
@@ -385,7 +383,7 @@ it("keeps the edited draft until replacement history is activated in the same se
     if (method === "session/list") return { sessions: [replacement] }
     throw new Error(`Unexpected RPC: ${method}`)
   }
-  useAppStore.setState({
+  useSessionStore.setState({
     apiBase: "http://api.test",
     selection: { sessionId: source.id },
     selectedSession: source,
@@ -410,7 +408,7 @@ it("keeps the edited draft until replacement history is activated in the same se
       },
     },
   ])
-  expect(useAppStore.getState().selection.sessionId).toBe("session_source")
+  expect(useSessionStore.getState().selection.sessionId).toBe("session_source")
   expect(screen.getByRole("textbox", { name: "Edit message" })).toHaveProperty(
     "textContent",
     "Keep this draft",
@@ -442,9 +440,9 @@ it("keeps the edited draft until replacement history is activated in the same se
       ],
     })
   })
-  expect(useAppStore.getState().selection.sessionId).toBe("session_source")
+  expect(useSessionStore.getState().selection.sessionId).toBe("session_source")
   expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull()
   expect(screen.getByText("Keep this draft", { selector: "p" })).toBeDefined()
   expect(screen.queryByText("Original request")).toBeNull()
-  expect(useAppStore.getState().message).toBeUndefined()
+  expect(useSessionStore.getState().message).toBeUndefined()
 })

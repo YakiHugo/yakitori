@@ -6,7 +6,7 @@ import {
   createHookRunner,
   HookEvent,
   hookHandlerHash,
-} from "../../src/runtime/hooks.ts"
+} from "../../src/runtime/extensions/hooks.ts"
 
 describe("hook runner", () => {
   it.skipIf(process.platform === "win32")(

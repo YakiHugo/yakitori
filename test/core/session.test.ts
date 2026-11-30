@@ -2,10 +2,8 @@ import { describe, expect, it } from "vitest"
 import type { AgentThread } from "../../src/core/agent-thread.ts"
 import type { RolloutItem } from "../../src/core/rollout.ts"
 import { SessionStatus, type TurnInput } from "../../src/core/session-io.ts"
-import type {
-  SessionTaskRunner,
-  TurnControl,
-} from "../../src/core/session-task.ts"
+import type { SessionTaskRunner } from "../../src/core/session.ts"
+import type { TurnControl } from "../../src/core/session-task.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput, inputContentText } from "../../src/core/user-input.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
@@ -463,7 +461,7 @@ describe("live Session actor", () => {
       sourceThreadId: edited.id,
       beforeTurnId: "turn_edited",
     })
-    const ids = (await store.listThreads({ view: "sessions" })).threads.map(
+    const ids = (await store.sidebar.listSessions({})).threads.map(
       (thread) => thread.id,
     )
     expect(ids).toHaveLength(2)

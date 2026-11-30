@@ -1,5 +1,5 @@
 import { KernelErrorException } from "../kernel/index.ts"
-import type { ModelFailure } from "./model.ts"
+import type { ModelFailure } from "./models/model.ts"
 
 export class ModelFailureError extends KernelErrorException {
   readonly failure: ModelFailure

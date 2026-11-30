@@ -10,10 +10,10 @@ import {
   type ModelRequest,
   ModelStopReason,
   type StreamFn,
-} from "../../src/runtime/model.ts"
-import { createModelProvider } from "../../src/runtime/model-provider.ts"
-import { createModelRequestStream } from "../../src/runtime/model-request.ts"
-import { createProviderRegistry } from "../../src/runtime/provider-registry.ts"
+} from "../../src/runtime/models/model.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
+import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
+import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { readPdf } from "../../src/runtime/tools/read-pdf.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
@@ -1133,7 +1133,7 @@ describe("temporary side conversations", () => {
       expect(
         await application.threadStore.readThread(created.id),
       ).toBeUndefined()
-      expect(await application.threadStore.readSessionSidebar()).toMatchObject({
+      expect(await application.sidebar.read()).toMatchObject({
         entries: {},
       })
       expect(
