@@ -58,7 +58,7 @@ import { resolveProjectConfigRoot } from "./session-workspace.ts"
 export function createSessionTurnFactory({
   options,
   workspace,
-  ownedProjectStore,
+  projectStore,
   createSessionUserConfig,
   goalRuntime,
   providerConfiguration,
@@ -85,7 +85,7 @@ export function createSessionTurnFactory({
 }: {
   options: YakitoriApplicationOptions
   workspace: string
-  ownedProjectStore: ProjectStore
+  projectStore: ProjectStore
   createSessionUserConfig: (root: string) => UserConfigStore
   goalRuntime: GoalRuntime
   providerConfiguration: ReturnType<typeof createProviderService>
@@ -162,7 +162,7 @@ export function createSessionTurnFactory({
   ): Promise<SessionTaskRunner> => {
     const workingDirectory = stored.metadata.workingDirectory ?? workspace
     const configRoot = await resolveProjectConfigRoot(
-      ownedProjectStore,
+      projectStore,
       workingDirectory,
       stored.metadata.projectId,
     )

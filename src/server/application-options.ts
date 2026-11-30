@@ -22,6 +22,7 @@ export type YakitoriApplicationOptions = Readonly<{
   activeMateId?: string
   guiStaticDir?: string
   attachmentUploadOrigins?: readonly string[]
+  // Optional locations of pre-consolidation stores for the one-time import.
   mateDatabasePath?: string
   projectDatabasePath?: string
   rootDir?: string
