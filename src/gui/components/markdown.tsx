@@ -37,6 +37,7 @@ import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { FileGlyph } from "./file-glyph.tsx"
 import { MarkdownCitation } from "./markdown-citation.tsx"
 import { MarkdownImage, MarkdownImageInLink } from "./markdown-image.tsx"
+import { MarkdownTable } from "./markdown-table.tsx"
 import { MermaidDiagram } from "./mermaid-diagram.tsx"
 import { CopyIconButton } from "./response-actions.tsx"
 
@@ -346,6 +347,7 @@ function createMarkdownComponents(
       />
     ),
     pre: MarkdownPre,
+    table: MarkdownTable,
     ...(citations.length && citationListId !== undefined
       ? {
           sup: ({ node, ...props }) => {
