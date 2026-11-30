@@ -2353,6 +2353,50 @@ test("shows summary, raw and encrypted reasoning live and after reopening persis
   await checkCompleted()
 })
 
+test("copies and expands the selected Markdown table in a response", async ({
+  page,
+  context,
+  renderingApp,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  const prompt = "Compare the checks in two tables"
+  await renderingApp.send(prompt)
+  await renderingApp.append(
+    prompt,
+    [
+      "| Area | Result |",
+      "| --- | --- |",
+      "| Storage | Passed |",
+      "",
+      "| Command | Status |",
+      "| --- | --- |",
+      "| `pnpm lint` | **Ready** |",
+    ].join("\n"),
+  )
+  await renderingApp.finish(prompt)
+  const table = page.getByRole("table").filter({ hasText: "pnpm lint" })
+  await table.hover()
+  const expand = page.getByRole("button", { name: "Expand table" }).last()
+  await page.getByRole("button", { name: "Copy table" }).last().click()
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe("Command\tStatus\npnpm lint\tReady")
+  await expand.click()
+  const dialog = page.getByRole("dialog", { name: "Expanded table" })
+  await expect(
+    dialog.getByRole("columnheader", { name: "Command" }),
+  ).toBeVisible()
+  await expect(dialog.locator("td code")).toHaveText("pnpm lint")
+  await expect(dialog.getByRole("cell", { name: "Storage" })).toHaveCount(0)
+  await dialog.getByRole("button", { name: "Close preview" }).click()
+  await expect(expand).toBeFocused()
+  await expand.press("Enter")
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(expand).toBeFocused()
+})
+
 test("preserves streamed reasoning and the final answer through completion and reload", async ({
   page,
   renderingApp,

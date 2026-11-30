@@ -7,7 +7,7 @@ import { writeClipboardText } from "../lib/clipboard.ts"
 export function CopyIconButton({
   text,
   label,
-}: Readonly<{ text: string; label: Message }>) {
+}: Readonly<{ text: string | (() => string); label: Message }>) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string>()
@@ -30,7 +30,7 @@ export function CopyIconButton({
           setError(undefined)
           clearTimeout(reset.current)
           try {
-            await writeClipboardText(text)
+            await writeClipboardText(typeof text === "function" ? text() : text)
             setCopied(true)
             clearTimeout(reset.current)
             reset.current = setTimeout(() => setCopied(false), 1500)

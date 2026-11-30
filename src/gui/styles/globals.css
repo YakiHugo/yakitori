@@ -446,6 +446,19 @@
   border-bottom: 1px solid var(--border);
   font-weight: 600;
 }
+.markdown-table > table > thead > tr > th:last-child {
+  padding-inline-end: 4.25rem;
+}
+@media (hover: hover) {
+  .markdown-table:not(:hover, :focus-within) > .markdown-table-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.markdown-table-preview > table {
+  display: table;
+  font-size: inherit;
+}
 .markdown :where(tbody tr:not(:last-child) td) {
   border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
 }
