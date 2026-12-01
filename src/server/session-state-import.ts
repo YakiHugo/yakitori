@@ -4,12 +4,15 @@ import {
   fsyncSync,
   openSync,
   readdirSync,
+  readFileSync,
   existsSync,
   mkdirSync,
   renameSync,
   rmSync,
   statSync,
 } from "node:fs"
+import { isRecord } from "../core/rollout-schema.ts"
+import { initializeSidebarTables } from "./session-sidebar-store.ts"
 import { isStorageKey } from "../kernel/ids.ts"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -64,15 +67,15 @@ export function initializeAppStateDatabase(
             "projects",
             "project_roots",
             "project_idempotency_keys",
+            "external_sessions",
+            "external_events",
+            "external_requests",
             "thread_spawn_edges",
             "thread_goals",
             "goal_usage_receipts",
             "goal_continuation_deferrals",
             "input_queue",
             "input_queue_revisions",
-            "external_sessions",
-            "external_events",
-            "external_requests",
           ],
           1,
         )
@@ -86,6 +89,11 @@ export function initializeAppStateDatabase(
           database,
           paths.projectDatabasePath ?? join(paths.rootDir, "projects.sqlite"),
           ["projects", "project_roots", "project_idempotency_keys"],
+        )
+        importLegacyStore(
+          database,
+          join(paths.rootDir, "external-sessions.sqlite"),
+          ["external_sessions", "external_events", "external_requests"],
         )
         importLegacyStore(
           database,
@@ -105,11 +113,6 @@ export function initializeAppStateDatabase(
           database,
           join(paths.sessionStoreRoot, "input-queue.sqlite"),
           ["input_queue", "input_queue_revisions"],
-        )
-        importLegacyStore(
-          database,
-          join(paths.rootDir, "external-sessions.sqlite"),
-          ["external_sessions", "external_events", "external_requests"],
         )
       }
       // External session records keep their file references across the cutover.
@@ -143,6 +146,17 @@ export function initializeAppStateDatabase(
       initializeInputQueueRevisions(database)
       database.exec("INSERT INTO app_state_import VALUES(1)")
     }
+    if (
+      !database
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='sidebar_sections'")
+        .get()
+    ) {
+      initializeSidebarTables(database)
+      importLegacySidebar(
+        database,
+        join(paths.sessionStoreRoot, "session-sidebar.json"),
+      )
+    }
     database.exec("COMMIT")
   } finally {
     if (database.isTransaction) database.exec("ROLLBACK")
@@ -166,6 +180,69 @@ function syncCopiedTree(directory: string) {
     else if (entry.isFile()) syncPath(path)
   }
   syncPath(directory)
+}
+
+function importLegacySidebar(db: DatabaseSync, path: string) {
+  if (!statSync(path, { throwIfNoEntry: false })) return
+  const raw = readFileSync(path, "utf8")
+  let sidebar: unknown
+  try {
+    sidebar = JSON.parse(raw)
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    process.emitWarning(`Skipping malformed legacy sidebar at ${path}`)
+    return
+  }
+  if (
+    !isRecord(sidebar) ||
+    !Array.isArray(sidebar.sections) ||
+    !isRecord(sidebar.entries)
+  ) {
+    process.emitWarning(`Skipping malformed legacy sidebar at ${path}`)
+    return
+  }
+  const section = db.prepare(
+    "INSERT OR IGNORE INTO sidebar_sections(id,name,position) VALUES(?,?,?)",
+  )
+  for (const [position, row] of sidebar.sections.entries()) {
+    if (
+      isRecord(row) &&
+      typeof row.id === "string" &&
+      typeof row.name === "string"
+    )
+      section.run(row.id, row.name, position)
+  }
+  const entry =
+    db.prepare(`INSERT INTO sidebar_entries(thread_id,title,archived,section_id,section_position)
+    SELECT id,?,?,?,? FROM sessions WHERE id=?`)
+  for (const [id, row] of Object.entries(sidebar.entries)) {
+    if (!isRecord(row)) continue
+    entry.run(
+      typeof row.title === "string" ? row.title : null,
+      typeof row.archived === "boolean" ? Number(row.archived) : null,
+      typeof row.sectionId === "string" ? row.sectionId : null,
+      typeof row.sectionPosition === "number" &&
+        Number.isSafeInteger(row.sectionPosition)
+        ? row.sectionPosition
+        : null,
+      id,
+    )
+  }
+}
+
+// Resolve legacy ownership against the destination, where native history starts
+// fresh and external sessions have already been restored.
+function retainedOwner(column: string) {
+  return `(${column} IN (SELECT id FROM sessions) OR ${column} IN (SELECT id FROM external_sessions))`
+}
+const importConditions: Record<string, string> = {
+  thread_spawn_edges: `${retainedOwner("parent_thread_id")} AND ${retainedOwner("child_thread_id")}`,
+  thread_goals: retainedOwner("thread_id"),
+  goal_usage_receipts: "goal_id IN (SELECT id FROM thread_goals)",
+  goal_continuation_deferrals:
+    "thread_id IN (SELECT thread_id FROM thread_goals)",
+  input_queue: retainedOwner("session_id"),
+  input_queue_revisions: retainedOwner("session_id"),
 }
 
 function importLegacyStore(
@@ -196,8 +273,12 @@ function importLegacyStore(
       const columns = read
         .columns()
         .map(({ name }) => `"${name.replaceAll('"', '""')}"`)
+      const condition = importConditions[table]
+      const rows = condition
+        ? `SELECT * FROM (SELECT ${columns.map((c) => `? AS ${c}`).join(", ")}) WHERE ${condition}`
+        : `VALUES (${columns.map(() => "?").join(", ")})`
       const insert = database.prepare(
-        `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+        `INSERT INTO ${table} (${columns.join(", ")}) ${rows}`,
       )
       for (const row of read.iterate()) insert.run(...Object.values(row))
       if (table === "input_queue_revisions") {

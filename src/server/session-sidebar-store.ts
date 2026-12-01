@@ -1,5 +1,3 @@
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import type { SessionDatabase } from "../core/session-database.ts"
 import { SqliteThreadStore } from "../core/sqlite-thread-store.ts"
@@ -29,6 +27,11 @@ import {
   startAfterSectionCursor,
 } from "./session-sidebar.ts"
 
+export function initializeSidebarTables(db: DatabaseSync) {
+  db.exec(`CREATE TABLE IF NOT EXISTS sidebar_sections(id TEXT PRIMARY KEY,name TEXT NOT NULL,position INTEGER NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS sidebar_entries(thread_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,title TEXT,archived INTEGER CHECK(archived IN (0,1)),section_id TEXT,section_position INTEGER) STRICT;`)
+}
+
 export async function createSessionStorage(owner: SessionDatabase) {
   const store = SqliteThreadStore.using(owner)
   try {
@@ -57,21 +60,12 @@ export class SessionSidebarStore {
     this.#db = db
     db.exec("BEGIN IMMEDIATE")
     try {
-      const fresh = !db
-        .prepare("SELECT 1 FROM sqlite_schema WHERE name='sidebar_sections'")
-        .get()
-      db.exec(`CREATE TABLE IF NOT EXISTS sidebar_sections(id TEXT PRIMARY KEY,name TEXT NOT NULL,position INTEGER NOT NULL) STRICT;
-        CREATE TABLE IF NOT EXISTS sidebar_entries(thread_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,title TEXT,archived INTEGER CHECK(archived IN (0,1)),section_id TEXT,section_position INTEGER) STRICT;
-        CREATE TEMP TABLE IF NOT EXISTS staged_sidebar(thread_id TEXT PRIMARY KEY,title TEXT,archived INTEGER CHECK(archived IN (0,1)),section_id TEXT,section_position INTEGER) STRICT;
+      initializeSidebarTables(db)
+      db.exec(`CREATE TEMP TABLE IF NOT EXISTS staged_sidebar(thread_id TEXT PRIMARY KEY,title TEXT,archived INTEGER CHECK(archived IN (0,1)),section_id TEXT,section_position INTEGER) STRICT;
         CREATE TEMP TRIGGER IF NOT EXISTS publish_sidebar AFTER INSERT ON main.sessions BEGIN
           INSERT INTO sidebar_entries SELECT * FROM staged_sidebar WHERE thread_id=NEW.id;
           DELETE FROM staged_sidebar WHERE thread_id=NEW.id;
         END;`)
-      const oldPath = join(owner.root, "session-sidebar.json")
-      if (fresh && existsSync(oldPath)) {
-        const old: SessionSidebar = JSON.parse(readFileSync(oldPath, "utf8"))
-        this.#write(old)
-      }
       db.exec("COMMIT")
     } finally {
       if (db.isTransaction) db.exec("ROLLBACK")

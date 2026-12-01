@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, expect, it } from "vitest"
+import { initializeSessionJournal } from "../../src/core/sqlite-session-journal.ts"
 import { initializeAppStateDatabase } from "../../src/server/session-state-import.ts"
 
 const roots: string[] = []
@@ -18,6 +19,7 @@ function openAppStateDatabase(
 ) {
   const db = new DatabaseSync(join(paths.sessionStoreRoot, "sessions.sqlite"))
   try {
+    initializeSessionJournal(db)
     initializeAppStateDatabase(db, paths)
     return db
   } catch (e) {
@@ -72,6 +74,7 @@ it.each([
     join(paths.sessionStoreRoot, "agent-graph.sqlite"),
     `
     CREATE TABLE thread_spawn_edges AS SELECT 'parent' AS parent_thread_id, 'child' AS child_thread_id, 'closed' AS status;
+    INSERT INTO thread_spawn_edges VALUES('parent','gone','open'),('gone','s','closed');
   `,
   )
   seed(
@@ -81,6 +84,9 @@ it.each([
       7 AS tokens_used, 1 AS time_used_seconds, 'start' AS created_at, 'end' AS updated_at;
     CREATE TABLE goal_usage_receipts AS SELECT 'g' AS goal_id, 'charged' AS event_id;
     CREATE TABLE goal_continuation_deferrals AS SELECT 'child' AS thread_id;
+    INSERT INTO thread_goals VALUES('gone','old-goal','retired','paused',2,0,'start','end');
+    INSERT INTO goal_usage_receipts VALUES('old-goal','old-charge');
+    INSERT INTO goal_continuation_deferrals VALUES('gone');
   `,
   )
   seed(
@@ -89,8 +95,9 @@ it.each([
     CREATE TABLE input_queue AS SELECT 'q' AS id, 'child' AS session_id, 'r' AS request_id,
       '{}' AS input_json, 7 AS queue_order, 'start' AS created_at;
     CREATE TABLE input_queue_revisions(revision INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT UNIQUE);
-    INSERT INTO input_queue_revisions VALUES(17, 'child'),(90,'deleted');
+    INSERT INTO input_queue_revisions VALUES(17, 'child'),(18,'gone'),(90,'deleted');
     DELETE FROM input_queue_revisions WHERE revision = 90;
+    INSERT INTO input_queue VALUES('old-input','gone','x','{}',1,'start');
   `,
   )
   using journal = new DatabaseSync(
@@ -99,16 +106,37 @@ it.each([
   journal.exec(`
     PRAGMA journal_mode=WAL;
     CREATE TABLE external_sessions AS SELECT 's' AS id, 'engine' AS engine_id, '{}' AS data;
+    INSERT INTO external_sessions VALUES('parent','engine','{}');
     CREATE TABLE external_events AS SELECT 's' AS session_id, 9007199254740993 AS seq, 'observed' AS data;
     CREATE TABLE external_requests AS SELECT 's' AS session_id, 'r' AS request_id, 'accepted' AS data;
   `)
   if (source === "consolidated app-state.sqlite") {
     const priorPath = join(paths.sessionStoreRoot, "app-state.sqlite")
     using prior = new DatabaseSync(":memory:")
-    initializeAppStateDatabase(prior, {
-      ...paths,
-      projectDatabasePath: projects,
-    })
+    for (const path of [
+      projects,
+      join(paths.rootDir, "mates.sqlite"),
+      join(paths.rootDir, "external-sessions.sqlite"),
+      ...[
+        "agent-graph.sqlite",
+        "thread-goals.sqlite",
+        "input-queue.sqlite",
+      ].map((name) => join(paths.sessionStoreRoot, name)),
+    ]) {
+      prior.prepare("ATTACH ? AS old").run(path)
+      for (const { name, sql } of prior
+        .prepare(
+          "SELECT name,sql FROM old.sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+        )
+        .all()) {
+        prior.exec(String(sql))
+        prior.exec(`INSERT INTO main.${name} SELECT * FROM old.${name}`)
+      }
+      prior.exec("DETACH old")
+    }
+    prior.exec(
+      "UPDATE sqlite_sequence SET seq=90 WHERE name='input_queue_revisions'",
+    )
     prior.exec("PRAGMA user_version=1")
     prior.prepare("VACUUM INTO ?").run(priorPath)
 
@@ -126,6 +154,24 @@ it.each([
     mkdirSync(directory, { recursive: true })
     writeFileSync(join(directory, "external.txt"), "external session asset")
   }
+  {
+    using destination = new DatabaseSync(
+      join(paths.sessionStoreRoot, "sessions.sqlite"),
+    )
+    initializeSessionJournal(destination)
+    destination.exec(`INSERT INTO segments(id,identity) VALUES('child','{}');
+      INSERT INTO sessions VALUES('child','child','now')`)
+  }
+  writeFileSync(
+    join(paths.sessionStoreRoot, "session-sidebar.json"),
+    JSON.stringify({
+      sections: [{ id: "work", name: "Work" }],
+      entries: {
+        child: { title: "Retained title", sectionId: "work" },
+        gone: { title: "Retired title" },
+      },
+    }),
+  )
   using priorWriter =
     source === "consolidated app-state.sqlite"
       ? new DatabaseSync(join(paths.sessionStoreRoot, "app-state.sqlite"))
@@ -183,6 +229,29 @@ it.each([
         )
         .get(),
     ).toEqual({ id: "q", revision: 17 })
+    for (const table of [
+      "thread_spawn_edges",
+      "thread_goals",
+      "goal_usage_receipts",
+      "goal_continuation_deferrals",
+      "input_queue",
+      "input_queue_revisions",
+    ]) {
+      expect(
+        db.prepare(`SELECT count(*) AS n FROM ${table}`).get(),
+        table,
+      ).toEqual({ n: 1 })
+    }
+    expect(db.prepare("SELECT id,name FROM sidebar_sections").all()).toEqual([
+      { id: "work", name: "Work" },
+    ])
+    expect(
+      db
+        .prepare("SELECT thread_id,title,section_id FROM sidebar_entries")
+        .all(),
+    ).toEqual([
+      { thread_id: "child", title: "Retained title", section_id: "work" },
+    ])
     db.exec("INSERT INTO input_queue VALUES('q2','other','new','{}',0,'now')")
     expect(
       db
@@ -228,6 +297,15 @@ it("rolls back earlier imports when a later source is invalid and retries from t
     CREATE TABLE thread_spawn_edges AS SELECT 'parent' AS parent_thread_id, 'child' AS child_thread_id, 'open' AS status;
   `,
   )
+  seed(
+    join(paths.rootDir, "external-sessions.sqlite"),
+    `
+    CREATE TABLE external_sessions(id TEXT, engine_id TEXT, data TEXT);
+    INSERT INTO external_sessions VALUES('parent','engine','{}'),('child','engine','{}');
+    CREATE TABLE external_events(session_id TEXT, seq INTEGER, data TEXT);
+    CREATE TABLE external_requests(session_id TEXT, request_id TEXT, data TEXT);
+  `,
+  )
   const queue = join(paths.sessionStoreRoot, "input-queue.sqlite")
   seed(queue, "CREATE TABLE unexpected(id)")
   expect(() => openAppStateDatabase(paths)).toThrow(/input-queue\.sqlite/)
@@ -236,11 +314,12 @@ it("rolls back earlier imports when a later source is invalid and retries from t
       join(paths.sessionStoreRoot, "sessions.sqlite"),
       { readOnly: true },
     )
-    expect(failed.prepare("PRAGMA user_version").get()).toEqual({
-      user_version: 0,
-    })
     expect(
-      failed.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all(),
+      failed
+        .prepare(
+          "SELECT name FROM sqlite_schema WHERE name IN ('app_state_import','thread_spawn_edges')",
+        )
+        .all(),
     ).toEqual([])
   }
   rmSync(queue)
@@ -248,5 +327,20 @@ it("rolls back earlier imports when a later source is invalid and retries from t
   expect(
     retried.prepare("SELECT child_thread_id FROM thread_spawn_edges").all(),
   ).toEqual([{ child_thread_id: "child" }])
-  expect(readdirSync(paths.rootDir)).toEqual(["custom-sessions"])
+  expect(readdirSync(paths.rootDir).sort()).toEqual([
+    "custom-sessions",
+    "external-sessions.sqlite",
+  ])
+})
+
+it.each([
+  "{",
+  '{"sections":null,"entries":{}}',
+])("opens a fresh session database despite a malformed legacy sidebar (%s)", (raw) => {
+  const paths = fixture()
+  const file = join(paths.sessionStoreRoot, "session-sidebar.json")
+  writeFileSync(file, raw)
+  using db = openAppStateDatabase(paths)
+  expect(db.prepare("SELECT id FROM sidebar_sections").all()).toEqual([])
+  expect(readFileSync(file, "utf8")).toBe(raw)
 })
