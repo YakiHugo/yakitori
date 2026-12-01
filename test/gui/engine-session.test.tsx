@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -28,7 +29,10 @@ import type {
   EngineEvent,
   EngineSessionSnapshot,
 } from "../../src/protocol/engine.ts"
-import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
+import {
+  createEngineSessionProjection,
+  projectEngineSession,
+} from "../../src/shared/acp-execution-view.ts"
 
 const request = vi.hoisted(() => vi.fn())
 const subscribeToEngineSessionChanges = vi.hoisted(() =>
@@ -82,6 +86,21 @@ function snapshot(events: EngineEvent[] = []): EngineSessionSnapshot {
     requests: [],
     history: "observed",
   }
+}
+// Rendering between deliveries must produce the same timeline as opening
+// the observed transcript at that watermark, including changes to older turns.
+function renderAtEachWatermark(history: EngineSessionSnapshot) {
+  const projection = createEngineSessionProjection()
+  for (const [index, event] of history.events.entries()) {
+    projection.append([event])
+    expect(projection.view(history)).toEqual(
+      projectEngineSession({
+        ...history,
+        events: history.events.slice(0, index + 1),
+      }),
+    )
+  }
+  return projection.view(history)
 }
 const permission: EngineEvent = {
   type: "permission.requested",
@@ -275,8 +294,75 @@ describe("external engine workspace", () => {
     expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull()
   })
 
+  it("keeps independent foreground and background approvals pending until each engine reply", async () => {
+    const current = snapshot([
+      { type: "turn.status", turnId: "turn", status: "running" },
+      permission,
+      { type: "turn.background", turnId: "job" },
+      {
+        ...permission,
+        turnId: "job",
+        requestId: "job-approval",
+        description: "Write report",
+        options: [{ id: "report:only-this-file", label: "Write once" }],
+      },
+    ])
+    useEngineStore.setState({
+      engineId: engine.id,
+      sessionId: current.session.id,
+      snapshot: current,
+    })
+    const foreground = Promise.withResolvers<boolean>()
+    const background = Promise.withResolvers<boolean>()
+    request.mockImplementation((method, params) =>
+      method === "engineSession/respondPermission"
+        ? params.requestId === "job-approval"
+          ? background.promise
+          : foreground.promise
+        : Promise.resolve(current),
+    )
+    render(<EngineConversation />)
+    const fg = screen.getByRole("group", { name: "Permission · Run command" })
+    const bg = screen.getByRole("group", { name: "Permission · Write report" })
+    expect(within(fg).getByText("Current turn")).toBeTruthy()
+    expect(within(bg).getByText("Background activity")).toBeTruthy()
+    const first = within(fg).getByRole("button", { name: "Allow once" })
+    const second = within(bg).getByRole("button", { name: "Write once" })
+    fireEvent.click(first)
+    fireEvent.click(second)
+    fireEvent.click(first)
+    expect(
+      request.mock.calls
+        .filter(([method]) => method === "engineSession/respondPermission")
+        .map(([, params]) => params),
+    ).toEqual([
+      {
+        sessionId: current.session.id,
+        turnId: "turn",
+        requestId: "permission",
+        optionId: "allow",
+      },
+      {
+        sessionId: current.session.id,
+        turnId: "job",
+        requestId: "job-approval",
+        optionId: "report:only-this-file",
+      },
+    ])
+    await act(async () => {
+      background.resolve(false)
+      await background.promise
+    })
+    expect(first.hasAttribute("disabled")).toBe(true)
+    expect(second.hasAttribute("disabled")).toBe(false)
+    await act(async () => {
+      foreground.resolve(false)
+      await foreground.promise
+    })
+  })
+
   it("renders background messages and approvals after a prompt ends while admitting the next prompt", () => {
-    const view = projectEngineSession(
+    const view = renderAtEachWatermark(
       snapshot([
         { type: "turn.status", turnId: "first", status: "completed" },
         { type: "turn.background", turnId: "background" },
@@ -353,7 +439,7 @@ describe("external engine workspace", () => {
     })
     const chunk = (channel: string, text: string) =>
       update({ sessionUpdate: channel, content: { type: "text", text } })
-    const view = projectEngineSession(
+    const view = renderAtEachWatermark(
       snapshot([
         {
           type: "input.submitted",
@@ -550,7 +636,7 @@ describe("external engine workspace", () => {
         kind: "read",
       },
     }
-    const { executionView } = projectEngineSession(
+    const { executionView } = renderAtEachWatermark(
       snapshot([
         {
           type: "input.submitted",

@@ -15,6 +15,7 @@ import {
 } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { presentTool } from "../tool-presentation.ts"
+import { ApprovalPrompt } from "./approval-prompt.tsx"
 import { ToolDetailView, ToolFileLocations } from "./cells/tool-detail.tsx"
 import { NewSessionWelcome } from "./new-session-welcome.tsx"
 import { ComposerSurface } from "./composer-surface.tsx"
@@ -78,7 +79,6 @@ export function EngineConversation() {
         : (state.view ?? projectEngineSession(state.snapshot)),
     [state.snapshot, state.view],
   )
-  const [permissionBusy, setPermissionBusy] = useState<string>()
   const [configuring, setConfiguring] = useState(false)
   const promptCapabilities =
     view?.chrome.prompt ?? descriptor?.capabilities.prompt
@@ -208,12 +208,28 @@ export function EngineConversation() {
         </p>
       )}
       {view?.permissions.map((permission) => (
-        <fieldset
-          key={permission.requestId}
-          aria-label={t("Permission · {0}", permission.description)}
-          className="border-t bg-amber-50 px-5 py-3 dark:bg-amber-950/40"
+        <ApprovalPrompt
+          key={JSON.stringify([state.sessionId, permission.requestId])}
+          label={t("Permission · {0}", permission.description)}
+          title={t("Permission · {0}", permission.description)}
+          options={permission.options.map((option) => ({
+            ...option,
+            secondary: option.kind?.startsWith("reject") ?? false,
+          }))}
+          onChoose={(option) => {
+            if (useEngineStore.getState().sessionId === state.sessionId)
+              return answerEnginePermission(
+                permission.turnId,
+                permission.requestId,
+                option,
+              )
+          }}
         >
-          <legend className="text-sm">{permission.description}</legend>
+          <p className="text-xs text-muted-foreground">
+            {permission.background
+              ? t("Background activity")
+              : t("Current turn")}
+          </p>
           {permission.tool === undefined ? null : (
             <>
               <ToolFileLocations
@@ -226,27 +242,7 @@ export function EngineConversation() {
               />
             </>
           )}
-          <div className="flex gap-2">
-            {permission.options.map((option) => (
-              <button
-                type="button"
-                className="rounded-md border px-3 py-1.5 text-sm"
-                key={option.id}
-                disabled={permissionBusy === permission.requestId}
-                onClick={() => {
-                  setPermissionBusy(permission.requestId)
-                  void answerEnginePermission(
-                    permission.turnId,
-                    permission.requestId,
-                    option.id,
-                  ).finally(() => setPermissionBusy(undefined))
-                }}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        </fieldset>
+        </ApprovalPrompt>
       ))}
       {capabilities.supportsContextExcerpts && state.sessionId !== undefined ? (
         <>

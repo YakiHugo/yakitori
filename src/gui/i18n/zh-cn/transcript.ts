@@ -1,4 +1,6 @@
 export const zhCNTranscript = {
+  "Background activity": "后台活动",
+  "Current turn": "当前回合",
   "· Engine-managed model": "· 模型由引擎管理",
   "Agent activity": "代理活动",
   "agent message": "代理消息",
