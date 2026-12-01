@@ -537,6 +537,7 @@ describe("external ACP v1 process boundary", () => {
     const cwd = await realpath(process.cwd())
     const first = await adapter.listSessions({ cwd })
     expect(first).toEqual({
+      historyAccess: "load",
       sessions: [
         {
           engineSessionId: "fixture:history/first",
@@ -550,6 +551,7 @@ describe("external ACP v1 process boundary", () => {
     const cursor = first.nextCursor
     if (cursor === undefined) throw new Error("Expected another history page")
     expect(await adapter.listSessions({ cwd, cursor })).toEqual({
+      historyAccess: "load",
       sessions: [
         {
           engineSessionId: "fixture:history/second",
@@ -559,6 +561,7 @@ describe("external ACP v1 process boundary", () => {
       ],
     })
     expect(await adapter.listSessions({ cwd: join(cwd, "another") })).toEqual({
+      historyAccess: "load",
       sessions: [],
     })
     await expect(adapter.listSessions({ cursor: "expired" })).rejects.toThrow(

@@ -9,7 +9,10 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import type { EngineSessionChange } from "../../src/protocol/engine.ts"
+import type {
+  EngineHistoryAccess,
+  EngineSessionChange,
+} from "../../src/protocol/engine.ts"
 import { EngineHistory } from "../../src/server/engine-history.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
 import { afterEach, describe, expect, it } from "vitest"
@@ -264,6 +267,7 @@ describe("external app session persistence", () => {
     const { engine } = testEngine()
     let cwd = join(database, "missing")
     engine.listSessions = async () => ({
+      historyAccess: "load",
       sessions: [{ engineSessionId: "opaque-external-session", cwd }],
     })
     const service = createExternalSessionService({
@@ -298,22 +302,30 @@ describe("external app session persistence", () => {
     }
   })
 
-  it("lets list-only engines reopen observed local history but cannot attach a remote-only row", async () => {
+  it("uses each catalog handle's negotiated history access across unrelated engine handshakes", async () => {
     const fixture = testEngine()
-    const engine = {
+    let access: EngineHistoryAccess = "list"
+    let latestLoad = true
+    const engine: EngineAdapter = {
       ...fixture.engine,
-      capabilities: {
-        ...fixture.engine.capabilities,
-        list: true,
-        resume: false,
-        load: false,
+      get capabilities() {
+        return {
+          ...fixture.engine.capabilities,
+          list: true,
+          resume: false,
+          load: latestLoad,
+        }
       },
       async listSessions() {
         return {
+          historyAccess: access,
           sessions: [
-            { engineSessionId: "opaque-external-session", cwd: "/project" },
+            { engineSessionId: "opaque-external-session", cwd: tmpdir() },
           ],
         }
+      },
+      async attachSession(input) {
+        return { ...input, engineId: fixture.engine.id }
       },
     }
     const service = createExternalSessionService({
@@ -331,6 +343,19 @@ describe("external app session persistence", () => {
       )
       const local = await service.create({ cwd: row.cwd })
       expect(await catalog.open(row.historyId)).toBe(local.id)
+      await service.delete(local.id)
+
+      access = "load"
+      const next = await catalog.list()
+      expect(next.historyAccess).toBe("load")
+      latestLoad = false
+      await expect(catalog.open(row.historyId)).rejects.toThrow("Refresh")
+      const updated = next.sessions[0]
+      if (!updated) throw new Error("Missing catalog entry")
+      const imported = await catalog.open(updated.historyId)
+      expect(service.read(imported)?.session.binding.engineSessionId).toBe(
+        "opaque-external-session",
+      )
     } finally {
       await service.close()
     }

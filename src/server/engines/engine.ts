@@ -1,5 +1,8 @@
 import type { EventMetadata, ModelSelection } from "../../protocol/events.ts"
-import type { EnginePromptCapabilities } from "../../protocol/engine.ts"
+import type {
+  EngineHistoryAccess,
+  EnginePromptCapabilities,
+} from "../../protocol/engine.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
 
 // An engine owns the complete agent loop and its context. Model providers are
@@ -19,6 +22,7 @@ export type EngineHistorySession = Readonly<{
 }>
 
 export type EngineHistoryPage = Readonly<{
+  historyAccess: EngineHistoryAccess
   sessions: readonly EngineHistorySession[]
   nextCursor?: string
 }>

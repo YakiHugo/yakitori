@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { stat } from "node:fs/promises"
 import { isAbsolute } from "node:path"
 import type {
+  EngineHistoryAccess,
   EngineHistoryPage,
   EngineHistorySession,
 } from "../protocol/engine.ts"
@@ -13,6 +14,7 @@ import type { ExternalSessionService } from "./external-session-service.ts"
 
 type CatalogEntry = {
   historyId: string
+  historyAccess: EngineHistoryAccess
   engineSessionId: string
   cwd: string
   title?: string
@@ -46,21 +48,24 @@ export class EngineHistory {
       const existing = bindings.length === 1 ? bindings[0] : undefined
       const previous = this.#catalog.get(row.engineSessionId)
       const historyId =
-        previous?.cwd === row.cwd ? previous.historyId : randomUUID()
+        previous?.cwd === row.cwd &&
+        previous.historyAccess === page.historyAccess
+          ? previous.historyId
+          : randomUUID()
       const local =
         existing?.cwd === row.cwd ? { localSessionId: existing.id } : {}
-      this.#catalog.set(row.engineSessionId, { ...row, historyId, ...local })
+      this.#catalog.set(row.engineSessionId, {
+        ...row,
+        historyId,
+        historyAccess: page.historyAccess,
+        ...local,
+      })
       const { engineSessionId: _, ...metadata } = row
       sessions.push({ ...metadata, historyId, ...local })
     }
-    const capabilities = this.#engine.capabilities
     return {
       sessions,
-      historyAccess: capabilities.load
-        ? "load"
-        : capabilities.resume
-          ? "resume"
-          : "list",
+      historyAccess: page.historyAccess,
       ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
     }
   }
@@ -79,7 +84,7 @@ export class EngineHistory {
         throw new EngineSessionStateError(
           "This local conversation was deleted. Refresh engine history before opening it again.",
         )
-      if (!this.#engine.capabilities.load && !this.#engine.capabilities.resume)
+      if (row.historyAccess === "list")
         throw new EngineSessionStateError(
           "This engine can list history but cannot load or resume it.",
         )

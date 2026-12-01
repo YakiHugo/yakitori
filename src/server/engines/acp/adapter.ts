@@ -109,7 +109,12 @@ export class AcpEngine implements EngineAdapter {
         throw new EngineSessionStateError(
           "External agent does not support session/list",
         )
-      return readAcpHistoryPage(connection, input)
+      const historyAccess = capabilities.load
+        ? "load"
+        : capabilities.resume
+          ? "resume"
+          : "list"
+      return readAcpHistoryPage(connection, input, historyAccess)
     })
   }
 

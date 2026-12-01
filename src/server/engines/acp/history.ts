@@ -9,6 +9,7 @@ const catalogRequestSafetyTimeoutMs = 30_000
 export async function readAcpHistoryPage(
   connection: AcpStdioConnection,
   input: Readonly<{ cwd?: string; cursor?: string }>,
+  historyAccess: EngineHistoryPage["historyAccess"],
 ): Promise<EngineHistoryPage> {
   const deadline = setTimeout(
     () => void connection.close(new Error("ACP session/list timed out")),
@@ -49,5 +50,9 @@ export async function readAcpHistoryPage(
       ...(updatedAt == null ? {} : { updatedAt }),
     }
   })
-  return { sessions, ...(cursor == null ? {} : { nextCursor: cursor }) }
+  return {
+    sessions,
+    historyAccess,
+    ...(cursor == null ? {} : { nextCursor: cursor }),
+  }
 }

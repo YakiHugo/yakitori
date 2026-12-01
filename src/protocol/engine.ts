@@ -163,10 +163,12 @@ export type EngineHistorySession = Readonly<{
   localSessionId?: string
 }>
 
+export type EngineHistoryAccess = "list" | "resume" | "load"
+
 export type EngineHistoryPage = Readonly<{
   sessions: readonly EngineHistorySession[]
   nextCursor?: string
-  historyAccess: "list" | "resume" | "load"
+  historyAccess: EngineHistoryAccess
 }>
 
 export type EngineRpcParams = {
