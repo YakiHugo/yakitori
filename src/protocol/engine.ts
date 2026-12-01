@@ -39,6 +39,7 @@ export type EngineSessionSearchResult = Readonly<{
 }>
 
 export type EngineEvent =
+  | Readonly<{ type: "observation.ended" }>
   | Readonly<{ type: "turn.background"; turnId: string }>
   | Readonly<{
       type: "turn.status"

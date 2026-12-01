@@ -27,6 +27,7 @@ export type ObservedEngineEvent = Readonly<{
   createdAt: number
   event:
     | EngineEvent
+    | Readonly<{ type: "observation.ended" }>
     | Readonly<{
         type: "input.submitted"
         requestId: string
@@ -63,7 +64,9 @@ type PrepareEngineAttachments = (
 // This is an app display/index store for external engines, never their context
 // database. Native Yakitori sessions continue to use their canonical rollout.
 export class ExternalSessionService {
-  readonly #changed: ((sessionId: string) => void) | undefined
+  readonly #changed:
+    | ((sessionId: string, listChanged?: true) => void)
+    | undefined
   readonly #engine: EngineAdapter
   readonly #closeDatabase: () => void
   readonly #database: DatabaseSync
@@ -83,7 +86,7 @@ export class ExternalSessionService {
   constructor(options: {
     engine: EngineAdapter
     database: DatabaseSync | string
-    changed?: (sessionId: string) => void
+    changed?: (sessionId: string, listChanged?: true) => void
     prepareAttachments?: PrepareEngineAttachments
   }) {
     this.#changed = options.changed
@@ -112,6 +115,15 @@ export class ExternalSessionService {
             })
         }
       }
+      // A background tool or approval can outlive every prompt receipt.
+      // Fence the old stream once, even if the application died before EOF.
+      const backgrounds = this.#database
+        .prepare(
+          "SELECT id FROM external_sessions WHERE engine_id = ? AND json_extract(data, '$.observingBackground') = 1",
+        )
+        .all(this.#engine.id)
+      for (const row of backgrounds)
+        this.#append(String(row.id), { type: "observation.ended" })
     } catch (error) {
       this.#closeDatabase()
       throw error
@@ -158,8 +170,8 @@ export class ExternalSessionService {
       )
       .run(id, this.#engine.id, JSON.stringify(session))
     this.#listen(binding)
-    this.#changed?.(id)
-    return session
+    this.#changed?.(id, true)
+    return this.#require(id)
   }
 
   list(): ExternalAppSession[] {
@@ -167,7 +179,7 @@ export class ExternalSessionService {
     return this.#database
       .prepare("SELECT data FROM external_sessions WHERE engine_id = ?")
       .all(this.#engine.id)
-      .map((row) => JSON.parse(String(row.data)) as ExternalAppSession)
+      .map((row) => storedSession(String(row.data)))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
@@ -449,6 +461,17 @@ export class ExternalSessionService {
       createdAt: Date.now(),
       event,
     }
+    const reportedTitle =
+      event.type === "session.update" &&
+      event.update.sessionUpdate === "session_info_update"
+        ? event.update.title
+        : undefined
+    const titlePatch =
+      typeof reportedTitle === "string" || reportedTitle === null
+        ? reportedTitle
+        : undefined
+    const previousTitle =
+      titlePatch === undefined ? undefined : this.#require(id).title
     this.#database.exec("BEGIN IMMEDIATE")
     try {
       this.#database
@@ -463,22 +486,38 @@ export class ExternalSessionService {
             : ["completed", "failed", "cancelled"].includes(event.status)
               ? "terminal"
               : undefined
-        if (status !== undefined)
+        if (status !== undefined) {
           for (const request of this.#requests(id)) {
             if (request.turnId === event.turnId)
               this.#saveRequest(id, { ...request, status })
           }
+        }
       }
-      const session = this.#require(id)
       this.#database
-        .prepare("UPDATE external_sessions SET data = ? WHERE id = ?")
-        .run(JSON.stringify({ ...session, updatedAt: observed.createdAt }), id)
+        .prepare(
+          "UPDATE external_sessions SET data = json_patch(data, ?) WHERE id = ?",
+        )
+        .run(
+          JSON.stringify({
+            updatedAt: observed.createdAt,
+            engineTitle: titlePatch,
+            observingBackground:
+              event.type === "turn.background"
+                ? true
+                : event.type === "observation.ended"
+                  ? null
+                  : undefined,
+          }),
+          id,
+        )
       this.#database.exec("COMMIT")
     } catch (error) {
       this.#database.exec("ROLLBACK")
       throw error
     }
-    this.#changed?.(id)
+    const titleChanged =
+      titlePatch !== undefined && this.#require(id).title !== previousTitle
+    this.#changed?.(id, titleChanged || undefined)
     for (const listener of this.#listeners.get(id) ?? []) listener(observed)
   }
 
@@ -505,9 +544,7 @@ export class ExternalSessionService {
         "SELECT data FROM external_sessions WHERE id = ? AND engine_id = ?",
       )
       .get(id, this.#engine.id)
-    return row === undefined
-      ? undefined
-      : (JSON.parse(String(row.data)) as ExternalAppSession)
+    return row === undefined ? undefined : storedSession(String(row.data))
   }
 
   #require(id: string): ExternalAppSession {
@@ -539,10 +576,25 @@ export class ExternalSessionService {
   }
 }
 
+function storedSession(data: string): ExternalAppSession {
+  const {
+    engineTitle,
+    observingBackground: _observingBackground,
+    ...session
+  } = JSON.parse(data) as ExternalAppSession & {
+    observingBackground?: true
+    engineTitle?: string
+  }
+  // A locally assigned title takes precedence over the engine's suggested title.
+  return session.title === undefined && engineTitle !== undefined
+    ? { ...session, title: engineTitle }
+    : session
+}
+
 export function createExternalSessionService(options: {
   engine: EngineAdapter
   database: DatabaseSync | string
-  changed?: (sessionId: string) => void
+  changed?: (sessionId: string, listChanged?: true) => void
 }): ExternalSessionService {
   return new ExternalSessionService(options)
 }

@@ -1,3 +1,4 @@
+import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
 import { openReadOnlySqliteDatabase } from "../../src/kernel/sqlite.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -151,6 +152,104 @@ describe("external app session persistence", () => {
       ).toEqual([1, 2, 3, 4])
       using reader = openReadOnlySqliteDatabase(path)
       expect(listStoredExternalEngineIds(reader)).toEqual(["test-external"])
+    } finally {
+      await service.close()
+    }
+  })
+
+  it("persists engine title patches and keeps an explicit local title", async () => {
+    const path = await databasePath()
+    const external = testEngine()
+    const changes: string[] = []
+    let service = createExternalSessionService({
+      engine: external.engine,
+      database: path,
+      changed: (id, listChanged) => {
+        if (listChanged) changes.push(id)
+      },
+    })
+    const untitled = await service.create({ cwd: "/project" })
+    const report = (fields: Record<string, unknown>) =>
+      external.emit({
+        type: "session.update",
+        update: { sessionUpdate: "session_info_update", ...fields },
+      })
+    try {
+      changes.length = 0
+      report({ title: "First title" })
+      report({ updatedAt: "2026-11-15T10:00:00Z" })
+      expect(service.list()[0]?.title).toBe("First title")
+      report({ title: null })
+      expect(service.read(untitled.id)?.session.title).toBeUndefined()
+      report({ title: "Second title" })
+      expect(changes).toEqual([untitled.id, untitled.id, untitled.id])
+      const named = await service.create({ cwd: "/project", title: "My title" })
+      report({ title: "Suggested title" })
+      await service.close()
+      service = createExternalSessionService({
+        engine: testEngine().engine,
+        database: path,
+      })
+      expect(service.read(untitled.id)?.session.title).toBe("Second title")
+      expect(service.read(named.id)?.session.title).toBe("My title")
+    } finally {
+      await service.close()
+    }
+  })
+
+  it("fences a lost observation stream once and retires background tools and approvals on restart", async () => {
+    const path = await databasePath()
+    const external = testEngine()
+    let service = createExternalSessionService({
+      engine: external.engine,
+      database: path,
+    })
+    try {
+      const session = await service.create({ cwd: "/project" })
+      external.emit({ type: "turn.background", turnId: "background" })
+      external.emit({
+        type: "session.update",
+        turnId: "background",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "tool",
+          status: "in_progress",
+        },
+      })
+      external.emit({
+        type: "permission.requested",
+        turnId: "background",
+        requestId: "permission",
+        description: "Read file",
+        options: [{ id: "allow", label: "Allow" }],
+      })
+      for (let i = 0; i < 2; i++) {
+        await service.close()
+        service = createExternalSessionService({
+          engine: testEngine().engine,
+          database: path,
+        })
+        const snapshot = service.read(session.id)
+        if (!snapshot) throw new Error("Missing session")
+        expect(
+          snapshot.events.filter(
+            ({ event }) => event.type === "observation.ended",
+          ),
+        ).toHaveLength(1)
+        const view = projectEngineSession({
+          ...snapshot,
+          session: {
+            ...snapshot.session,
+            cwd: "/project",
+            engineId: external.engine.id,
+          },
+        })
+        expect(view.permissions).toEqual([])
+        expect(view.executionView.entries).toMatchObject([
+          { kind: "tool", state: "interrupted" },
+          { kind: "permission", state: "resolved" },
+        ])
+      }
     } finally {
       await service.close()
     }

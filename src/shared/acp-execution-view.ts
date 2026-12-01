@@ -31,6 +31,7 @@ type Turn = {
   id: string
   startedAt: string
   completedAt?: string
+  background?: true
   replayed?: boolean
   input?: Extract<ExecutionEntry, { kind: "user_input" }>
   inputMessageId?: string
@@ -296,12 +297,14 @@ function projectObserved(events: readonly ObservedEvent[], replay = false) {
       turnId: turn.id,
       text,
       status:
-        replay || turn.completedAt !== undefined ? "completed" : "streaming",
+        replay || turn.background || turn.completedAt !== undefined
+          ? "completed"
+          : "streaming",
       at,
       ...(kind === "reasoning"
         ? {
             format: "raw",
-            ...(replay || turn.completedAt !== undefined
+            ...(replay || turn.background || turn.completedAt !== undefined
               ? {}
               : { startedAt: at }),
           }
@@ -375,6 +378,13 @@ function projectObserved(events: readonly ObservedEvent[], replay = false) {
     previousRawText = undefined
     if (event.type === "permission.resolved") {
       resolvePermission(event.requestId, event.optionId)
+      continue
+    }
+    if (event.type === "observation.ended") {
+      for (const [id, permission] of permissions)
+        if (turns.get(permission.turnId)?.background) resolvePermission(id)
+      for (const turn of turns.values())
+        if (turn.background) settleTurnTools(turn, "interrupted")
       continue
     }
     const wireTurnId = event.turnId
@@ -521,7 +531,9 @@ function projectObserved(events: readonly ObservedEvent[], replay = false) {
       continue
     }
     const turn = turnFor(event.turnId, at)
-    if (event.type === "message.delta") {
+    if (event.type === "turn.background") {
+      turn.background = true
+    } else if (event.type === "message.delta") {
       if (
         formerText?.kind === event.channel &&
         formerText.text === event.text &&

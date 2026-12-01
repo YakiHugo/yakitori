@@ -258,6 +258,73 @@ describe("external engine workspace", () => {
     expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull()
   })
 
+  it("renders background messages and approvals after a prompt ends while admitting the next prompt", () => {
+    const view = projectEngineSession(
+      snapshot([
+        { type: "turn.status", turnId: "first", status: "completed" },
+        { type: "turn.background", turnId: "background" },
+        {
+          type: "session.update",
+          turnId: "background",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Job ready" },
+          },
+        },
+        { ...permission, turnId: "background" },
+      ]),
+    )
+    expect(view.activeTurnId).toBeUndefined()
+    expect(view.permissions).toMatchObject([
+      { turnId: "background", requestId: "permission" },
+    ])
+    expect(view.executionView.entries).toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        turnId: "background",
+        text: "Job ready",
+        status: "completed",
+      }),
+    )
+  })
+
+  it("projects Antigravity command output and file paths from raw tool payloads", () => {
+    const tools = [
+      {
+        toolCallId: "shell",
+        kind: "execute",
+        title: "Run command",
+        rawInput: { CommandLine: "pwd" },
+        rawOutput: { output: "/project\n" },
+      },
+      {
+        toolCallId: "read",
+        kind: "read",
+        rawInput: { Path: "/project/README.md" },
+      },
+    ]
+    const view = projectEngineSession(
+      snapshot(
+        tools.map((tool) => ({
+          type: "session.update",
+          turnId: "turn",
+          update: { sessionUpdate: "tool_call", status: "completed", ...tool },
+        })),
+      ),
+    )
+    expect(view.executionView.entries).toMatchObject([
+      {
+        kind: "tool",
+        execution: { type: "command_execution", command: "pwd" },
+        resultText: "/project\n",
+      },
+      {
+        kind: "tool",
+        execution: { type: "file_read", path: "/project/README.md" },
+      },
+    ])
+  })
+
   it("keeps ACP text, tools, reasoning, and plans in order while a late tool update follows the next turn", () => {
     const update = (
       fields: Record<string, unknown>,

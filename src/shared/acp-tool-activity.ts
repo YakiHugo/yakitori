@@ -32,7 +32,11 @@ export function projectAcpTool(
     locations.set(JSON.stringify(target), target)
   }
   const location = locations.values().next().value
-  const path = acpString(location?.path ?? input.path)
+  const path = location?.path ?? acpString(input.path) ?? acpString(input.Path)
+  const command =
+    acpString(input.command) ??
+    acpString(input.cmd) ??
+    acpString(input.CommandLine)
   const line = location?.line
   const parts = Array.isArray(wire.content) ? wire.content.map(acpRecord) : []
   const images = parts.flatMap((part) => {
@@ -57,7 +61,9 @@ export function projectAcpTool(
           return [`Terminal ${part.terminalId}`]
         return []
       })
-      .join("\n") || acpString(wire.rawOutput)
+      .join("\n") ||
+    acpString(wire.rawOutput) ||
+    acpString(acpRecord(wire.rawOutput).output)
   const changes = parts.flatMap((part): FileChange[] => {
     if (
       part.type !== "diff" ||
@@ -118,16 +124,13 @@ export function projectAcpTool(
         ? { offset: line }
         : {}),
     }
-  } else if (
-    wire.kind === "execute" ||
-    acpString(input.command ?? input.cmd) !== undefined
-  ) {
-    const command = acpString(input.command ?? input.cmd) ?? title
-    if (command !== undefined)
+  } else if (wire.kind === "execute" || command !== undefined) {
+    const commandLine = command ?? title
+    if (commandLine !== undefined)
       descriptor = {
         type: "command_execution",
-        command,
-        ...(title === undefined || title === command
+        command: commandLine,
+        ...(title === undefined || title === commandLine
           ? {}
           : { description: title }),
       }
