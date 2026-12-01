@@ -101,6 +101,45 @@ it("retains earlier rows and retries the same opaque cursor after a page fails",
     { engineId: "fixture", cursor },
   ])
 })
+it("keeps the access advertised for each conversation across history pages", async () => {
+  request
+    .mockResolvedValueOnce({
+      historyAccess: "resume",
+      sessions: [first],
+      nextCursor: "next",
+    })
+    .mockResolvedValueOnce({
+      historyAccess: "list",
+      sessions: [second],
+      nextCursor: "last",
+    })
+    .mockResolvedValueOnce({
+      historyAccess: "load",
+      sessions: [{ ...first, historyId: "three", title: "Third conversation" }],
+    })
+  browse()
+  const loadMore = () =>
+    screen.findByRole("button", { name: "Load more conversations" })
+  fireEvent.click(await loadMore())
+  await screen.findByRole("button", { name: "Second conversation" })
+  const resumable = screen.getByRole<HTMLButtonElement>("button", {
+    name: "First conversation",
+  })
+  expect(resumable.disabled).toBe(false)
+  expect(resumable.getAttribute("aria-description")).toContain(
+    "Earlier messages appear if the engine sends them.",
+  )
+  fireEvent.click(await loadMore())
+  await screen.findByRole("button", { name: "Third conversation" })
+  const browseOnly = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Second conversation",
+  })
+  expect(browseOnly.disabled).toBe(true)
+  expect(browseOnly.getAttribute("aria-description")).toContain("Browse only")
+  expect(
+    screen.queryByText("This engine supports browsing history only."),
+  ).toBeNull()
+})
 it("ignores a late catalog response when the selected engine is disabled", async () => {
   const late = Promise.withResolvers<unknown>()
   request.mockImplementation(async (_method, params) =>

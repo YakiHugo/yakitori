@@ -1,6 +1,10 @@
 import { History } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import type { EngineRpcResponses } from "../../protocol/engine.ts"
+import type {
+  EngineHistoryAccess,
+  EngineHistoryPage,
+  EngineHistorySession,
+} from "../../protocol/engine.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
@@ -82,7 +86,12 @@ function HistorySessions({
 }>) {
   const { t, locale } = useTranslation()
   const [result, setResult] = useState<
-    EngineRpcResponses["engineHistory/list"] & { repeatedCursor: boolean }
+    Omit<EngineHistoryPage, "sessions"> & {
+      sessions: (EngineHistorySession & {
+        historyAccess: EngineHistoryAccess
+      })[]
+      repeatedCursor: boolean
+    }
   >()
   const [page, setPage] = useState<{ cursor?: string }>({})
   const visitedCursors = useRef(new Set<string>())
@@ -111,12 +120,12 @@ function HistorySessions({
           setResult((previous) => {
             const prior =
               page.cursor === undefined ? [] : (previous?.sessions ?? [])
-            const sessions = new Map(
-              [...prior, ...response.sessions].map((row) => [
-                row.historyId,
-                row,
-              ]),
-            )
+            const sessions = new Map(prior.map((row) => [row.historyId, row]))
+            for (const row of response.sessions)
+              sessions.set(row.historyId, {
+                ...row,
+                historyAccess: response.historyAccess,
+              })
             return {
               ...response,
               sessions: [...sessions.values()],
@@ -174,19 +183,23 @@ function HistorySessions({
     (result?.repeatedCursor
       ? t("The engine repeated a history page.")
       : undefined)
+  const commonAccess =
+    result?.sessions[0]?.historyAccess ?? result?.historyAccess
+  const mixedAccess = result?.sessions.some(
+    (row) => row.historyAccess !== commonAccess,
+  )
+  const resumeHint = t(
+    "The engine resumes its context. Earlier messages appear if the engine sends them.",
+  )
   return (
     <>
-      {result?.historyAccess === "list" && (
+      {!mixedAccess && commonAccess === "list" && (
         <p className="mb-2 text-sm text-muted-foreground">
           {t("This engine supports browsing history only.")}
         </p>
       )}
-      {result?.historyAccess === "resume" && (
-        <p className="mb-2 text-sm text-muted-foreground">
-          {t(
-            "The engine resumes its context. Earlier messages appear if the engine sends them.",
-          )}
-        </p>
+      {!mixedAccess && commonAccess === "resume" && (
+        <p className="mb-2 text-sm text-muted-foreground">{resumeHint}</p>
       )}
       {result && (
         <ul
@@ -195,6 +208,13 @@ function HistorySessions({
         >
           {result.sessions.map((row) => {
             const title = row.title?.trim() || t("Untitled session")
+            const browseOnly =
+              row.historyAccess === "list" && !row.localSessionId
+            const accessHint =
+              mixedAccess &&
+              (row.historyAccess === "resume"
+                ? resumeHint
+                : browseOnly && t("Browse only"))
             const updated =
               row.updatedAt &&
               new Date(row.updatedAt).toLocaleString(locale, {
@@ -210,14 +230,12 @@ function HistorySessions({
                     row.cwd,
                     updated,
                     row.localSessionId && t("In workbench"),
+                    accessHint,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
                   className="search-result disabled:opacity-60"
-                  disabled={
-                    opening !== undefined ||
-                    (result.historyAccess === "list" && !row.localSessionId)
-                  }
+                  disabled={opening !== undefined || browseOnly}
                   onClick={() => void open(row.historyId)}
                 >
                   <span className="flex items-baseline justify-between gap-3">
@@ -243,6 +261,11 @@ function HistorySessions({
                     >
                       {updated}
                     </time>
+                  )}
+                  {accessHint && (
+                    <span className="block text-xs text-muted-foreground">
+                      {accessHint}
+                    </span>
                   )}
                 </button>
               </li>

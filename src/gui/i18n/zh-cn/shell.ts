@@ -77,6 +77,7 @@ export const zhCNShell = {
   "Available conversations": "可用的对话",
   "In workbench": "已在工作台",
   "This engine supports browsing history only.": "此引擎仅支持浏览历史会话。",
+  "Browse only": "仅可浏览",
   "The engine resumes its context. Earlier messages appear if the engine sends them.":
     "引擎会接续原有上下文。此处会显示引擎发回的历史消息。",
   "No conversations in this engine.": "此引擎还没有历史会话。",
