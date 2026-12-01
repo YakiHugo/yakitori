@@ -46,6 +46,9 @@ export type McpElicitationHandler = (
   signal: AbortSignal,
 ) => Promise<ElicitResult>
 
+// A response can satisfy the wire envelope and still violate the captured tool schema.
+export class McpOutputSchemaError extends McpError {}
+
 export class McpConnectionError extends Error {
   readonly code:
     | "initialization_failed"
@@ -501,14 +504,14 @@ export class McpClient {
       }
       if (validate !== undefined) {
         if (result.structuredContent === undefined && !result.isError)
-          throw new McpError(
+          throw new McpOutputSchemaError(
             ErrorCode.InvalidRequest,
             `MCP tool ${name} did not return its declared structured output.`,
           )
         if (result.structuredContent !== undefined) {
           const validation = validate(result.structuredContent)
           if (!validation.valid)
-            throw new McpError(
+            throw new McpOutputSchemaError(
               ErrorCode.InvalidParams,
               `MCP tool ${name} returned invalid structured output: ${validation.errorMessage}`,
             )

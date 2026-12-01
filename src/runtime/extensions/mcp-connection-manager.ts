@@ -6,6 +6,7 @@ import { computerUseServerName } from "../../protocol/connections.ts"
 import {
   McpClient,
   McpConnectionError,
+  McpOutputSchemaError,
   type McpElicitationHandler,
   type McpToolDescription,
 } from "./mcp-client.ts"
@@ -707,7 +708,16 @@ function runtimeTool(
             structuredContentInText,
           )
         },
-        mcpResponseFailure,
+        (error: unknown) => {
+          if (!(error instanceof McpOutputSchemaError))
+            return mcpResponseFailure(error)
+          return {
+            ok: false,
+            code: "invalid_mcp_result",
+            message: error.message,
+            content: error.message,
+          }
+        },
       )
     },
   }

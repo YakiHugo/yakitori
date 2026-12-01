@@ -455,7 +455,7 @@ if(m.method==='tools/list') {
  reply(m.params?.cursor ? {tools:[{name:'last',inputSchema:{type:'object'},outputSchema:schema}]} : {
   tools:[{name:'first',inputSchema:{type:'object'},outputSchema:schema},{name:'task',inputSchema:{type:'object'},execution:{taskSupport:'required'}}],nextCursor:'next'});
 }
-if(m.method==='tools/call') {if(m.params.name==='task')appendFileSync(process.argv[2],'side effect');reply({content:[],structuredContent:{answer:'WRONG'}});}`,
+if(m.method==='tools/call') {if(m.params.name==='task')appendFileSync(process.argv[2],'side effect');reply(m.params.name==='first'?{content:[]}:{content:[],structuredContent:{answer:'WRONG'}});}`,
     async ({ root, manager, config }) => {
       await manager.update(config)
       for (const name of ["first", "last"]) {
@@ -463,7 +463,15 @@ if(m.method==='tools/call') {if(m.params.name==='task')appendFileSync(process.ar
         expect(tool).toBeDefined()
         await expect(
           tool?.execute({}, { workspaceRoot: root }),
-        ).rejects.toMatchObject({ code: -32602 })
+        ).resolves.toMatchObject({
+          ok: false,
+          code: "invalid_mcp_result",
+          message: expect.stringContaining(
+            name === "first"
+              ? "did not return its declared structured output"
+              : "returned invalid structured output",
+          ),
+        })
       }
       await expect(
         manager
