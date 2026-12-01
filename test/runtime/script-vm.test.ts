@@ -121,6 +121,37 @@ it("marks oversized completed replies without granting unseen file revisions", a
   expect(result.fileObservations).toEqual([])
 })
 
+it("retains the child failure and guest stack for diagnostics", async () => {
+  const failed = await runScript("return await tools.call('large', {})", null, {
+    ...noCalls,
+    toolCalls: {
+      execute: async () => ({
+        toolCallId: "child",
+        result: {
+          ok: false,
+          code: "child_failure",
+          message: "No such file",
+          content: "No such file",
+        },
+        content: [{ type: "text", text: "x".repeat(2 * 1024 * 1024) }],
+      }),
+    },
+  })
+  expect(failed.outcome).toMatchObject({
+    ok: true,
+    value: { ok: false, truncated: true, message: "No such file" },
+  })
+  const thrown = await runScript(
+    "function namedGuestFrame(){throw new Error('failed')} namedGuestFrame()",
+    null,
+    noCalls,
+  )
+  expect(thrown.outcome).toMatchObject({
+    ok: false,
+    message: expect.stringContaining("namedGuestFrame"),
+  })
+})
+
 it("does not acknowledge a tool reply that the guest cannot decode", async () => {
   const wasm = await WebAssembly.compile(
     await readFile(new URL(import.meta.resolve("quickjs-wasi/quickjs.wasm"))),

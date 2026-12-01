@@ -26,6 +26,7 @@ type Match = {
   readonly path: string
   readonly line: number
   readonly text: string
+  readonly focus?: number
 }
 
 type SearchEntry = {
@@ -241,12 +242,25 @@ function parseRipgrepJson(record: string, onlyMatching: boolean): Match[] {
     }
     return matches
   }
+  const first = Array.isArray(event.data.submatches)
+    ? event.data.submatches[0]
+    : undefined
+  const start =
+    isRecord(first) && typeof first.start === "number" ? first.start : undefined
   const text = lines.replace(/\r\n$|\n$|\r$/u, "")
   return [
     {
       path: normalizePath(path),
       line,
       text,
+      ...(start === undefined
+        ? {}
+        : {
+            focus:
+              start === 0
+                ? 0
+                : Buffer.from(lines).subarray(0, start).toString("utf8").length,
+          }),
     },
   ]
 }
@@ -261,29 +275,35 @@ function buildSuccess(input: {
   readonly allowNextPage: boolean
   readonly maxOutputBytes: number
 }): ToolExecutionResult {
-  const entries = [...input.entries]
   let output = makeOutput({
     ...input,
-    entries,
-    hasMore: input.hasMore && input.allowNextPage && entries.length > 0,
+    hasMore: input.hasMore && input.allowNextPage && input.entries.length > 0,
   })
-  while (
-    entries.length > 0 &&
-    Buffer.byteLength(JSON.stringify(output), "utf8") > input.maxOutputBytes
+  if (
+    Buffer.byteLength(JSON.stringify(output)) > input.maxOutputBytes &&
+    input.entries.length > 0
   ) {
-    entries.pop()
-    const reduced = {
-      ...input,
-      entries,
-      hasMore: input.allowNextPage && entries.length > 0,
+    const preview = (count: number) =>
+      makeOutput({
+        ...input,
+        entries: input.entries.slice(0, count),
+        hasMore: input.allowNextPage && count > 0,
+        ...(input.timedOut ? {} : { truncationReason: "output_byte_limit" }),
+      })
+    let low = 0
+    let high = input.entries.length - 1
+    while (low < high) {
+      const count = Math.ceil((low + high) / 2)
+      if (
+        Buffer.byteLength(JSON.stringify(preview(count))) <=
+        input.maxOutputBytes
+      )
+        low = count
+      else high = count - 1
     }
-    output = makeOutput(
-      input.timedOut
-        ? reduced
-        : { ...reduced, truncationReason: "output_byte_limit" },
-    )
+    output = preview(low)
   }
-  if (input.timedOut && entries.length === 0) {
+  if (input.timedOut && output.count === 0) {
     return failure(
       "search_timeout",
       "Grep search timed out after returning 0 results.",
@@ -419,22 +439,50 @@ function boundLine(entry: SearchEntry, maxCharacters: number) {
     return entry
   }
   const marker = "…[line truncated]…"
-  const available = Math.max(0, maxCharacters - marker.length)
-  const prefix = Math.ceil(available / 2)
-  const suffix = Math.floor(available / 2)
+  const shorten = (value: string, budget: number) => {
+    if (value.length <= budget) return value
+    const available = Math.max(0, budget - marker.length)
+    return (
+      value.slice(0, Math.ceil(available / 2)) +
+      marker.slice(0, budget) +
+      value.slice(value.length - Math.floor(available / 2))
+    )
+  }
+  const match = entry.match
+  if (!match)
+    return {
+      ...entry,
+      content: shorten(entry.content, maxCharacters),
+      lineTruncated: true,
+    }
+  const prefix = entry.content.slice(
+    0,
+    entry.content.length - displayText(match.text).length,
+  )
+  const budget = Math.max(0, maxCharacters - prefix.length)
+  let text = match.text
+  if (
+    displayText(text).length > budget &&
+    text.length > 0 &&
+    budget > marker.length * 2 &&
+    match.focus !== undefined
+  ) {
+    const width = budget - marker.length * 2
+    const start = Math.max(
+      0,
+      Math.min(text.length - width, match.focus - Math.floor(width / 3)),
+    )
+    const end = Math.min(text.length, start + width)
+    text =
+      (start > 0 ? marker : "") +
+      text.slice(start, end) +
+      (end < match.text.length ? marker : "")
+  } else {
+    text = shorten(text, maxCharacters)
+  }
   return {
-    ...entry,
-    ...(entry.match === undefined || entry.match.text.length <= maxCharacters
-      ? {}
-      : {
-          match: {
-            ...entry.match,
-            text: `${entry.match.text.slice(0, prefix)}${marker}${entry.match.text.slice(entry.match.text.length - suffix)}`,
-          },
-        }),
-    content: `${entry.content.slice(0, prefix)}${marker}${entry.content.slice(
-      entry.content.length - suffix,
-    )}`,
+    match: { ...match, text },
+    content: shorten(prefix + displayText(text), maxCharacters),
     lineTruncated: true,
   }
 }

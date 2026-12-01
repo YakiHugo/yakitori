@@ -636,7 +636,7 @@ describe("workspace search tools", () => {
     await withWorkspace(async (workspace) => {
       await writeFile(
         join(workspace, "generated.txt"),
-        `needle ${"x".repeat(60_000)}\n`,
+        `${"猫".repeat(18_000)}needle${"x".repeat(30_000)}\n`,
       )
       const result = await createGrepTool().execute(
         { pattern: "needle", output_mode: "content" },

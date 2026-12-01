@@ -86,6 +86,18 @@ describe("read_file contract", () => {
     })
   })
 
+  it("shortens astral characters at code point boundaries", async () => {
+    await withWorkspace(async (workspace) => {
+      await writeFile(join(workspace, "emoji.txt"), "🐈".repeat(3_000))
+      const result = await createReadFileTool().execute(
+        { path: "emoji.txt" },
+        { workspaceRoot: workspace },
+      )
+      expect(result.content).toContain("🐈…[line truncated]…🐈")
+      expect(result.content.isWellFormed()).toBe(true)
+    })
+  })
+
   it("anchors the first and tenth lines of a tail page using absolute line numbers", async () => {
     await withWorkspace(async (workspace) => {
       const path = "log.txt"

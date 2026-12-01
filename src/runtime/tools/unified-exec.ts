@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process"
 import { randomInt } from "node:crypto"
-import { closeSync, fsyncSync, openSync, writeSync } from "node:fs"
+import { createWriteStream, type WriteStream } from "node:fs"
+import { finished } from "node:stream/promises"
 import { basename } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { type IPty, spawn as spawnPty } from "node-pty"
@@ -274,7 +275,7 @@ export function createUnifiedExecTools(
           minimum: MIN_YIELD_MS,
           maximum: MAX_EMPTY_POLL_MS,
           description:
-            "Wait before yielding. Non-empty writes default to 250 ms; empty polls default to 5000 ms.",
+            "Wait before yielding. Non-empty writes accept 250–30000 ms (default 250); empty polls accept 250–300000 ms (default 5000).",
         },
         max_output_tokens: {
           type: "integer",
@@ -384,7 +385,7 @@ export function createUnifiedExecProcessManager(
           ? launchPty(input, output)
           : launchPipe(input, output)
       } catch (error) {
-        output.finish()
+        await output.finish()
         throw error
       }
       const timeout =
@@ -399,7 +400,10 @@ export function createUnifiedExecProcessManager(
         id,
         handle: spawned.handle,
         output,
-        exit: spawned.exit,
+        exit: spawned.exit.then(async (exit) => {
+          await output.finish()
+          return exit
+        }),
         timeout,
         tty: input.tty,
         interaction: Promise.resolve(),
@@ -409,7 +413,6 @@ export function createUnifiedExecProcessManager(
       entries.set(id, entry)
       ownedProcesses.add(entry)
       void entry.exit.then((exit) => {
-        output.finish()
         entry.exited = exit
         clearTimeout(timeout)
         ownedProcesses.delete(entry)
@@ -469,15 +472,7 @@ export function createUnifiedExecProcessManager(
             entry.handle.write(input.chars)
           }
           const startedAt = Date.now()
-          const yieldTimeMs =
-            input.chars.length === 0
-              ? clamp(
-                  input.yieldTimeMs,
-                  DEFAULT_EMPTY_POLL_MS,
-                  MAX_EMPTY_POLL_MS,
-                )
-              : clamp(input.yieldTimeMs, MIN_YIELD_MS, MAX_YIELD_MS)
-          await waitForExitOrYield(entry, yieldTimeMs, signal)
+          await waitForExitOrYield(entry, input.yieldTimeMs, signal)
           return observe(
             entry,
             Date.now() - startedAt,
@@ -645,12 +640,12 @@ async function waitForExitOrYield(
   }
 }
 
-function observe(
+async function observe(
   entry: ProcessEntry,
   wallTimeMs: number,
   maxOutputTokens: number,
   entries: Map<number, ProcessEntry>,
-): UnifiedExecOutput {
+): Promise<UnifiedExecOutput> {
   const captured = entry.output.drain(
     Math.min(MAX_OUTPUT_BYTES, maxOutputTokens * 4),
   )
@@ -659,6 +654,7 @@ function observe(
     entries.delete(entry.id)
     clearTimeout(entry.timeout)
   }
+  await entry.output.flush()
   return {
     chunk_id: globalThis.crypto.randomUUID().slice(0, 6),
     wall_time_seconds: wallTimeMs / 1_000,
@@ -686,14 +682,21 @@ class IntervalOutputBuffer {
 
   readonly path: string | undefined
   error: string | undefined
-  #logFd: number | undefined
+  readonly #log: WriteStream | undefined
+  readonly #logClosed: Promise<void> | undefined
   #loggedBytes = 0
   readonly #onLogFailure: (() => void) | undefined
 
   constructor(maxBytes: number, path?: string, onLogFailure?: () => void) {
     this.path = path
     this.#onLogFailure = onLogFailure
-    this.#logFd = path === undefined ? undefined : openSync(path, "a")
+    if (path !== undefined) {
+      this.#log = createWriteStream(path, { flags: "a", flush: true })
+      this.#logClosed = finished(this.#log).catch((error: Error) => {
+        this.error = `Command log incomplete: ${error.message}`
+        this.#onLogFailure?.()
+      })
+    }
     this.#headLimit = Math.floor(maxBytes * OUTPUT_HEAD_RATIO)
     this.#tailLimit = maxBytes - this.#headLimit
   }
@@ -701,19 +704,14 @@ class IntervalOutputBuffer {
   append(value: Buffer | string): void {
     const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value)
     for (const observer of this.#observers) observer(bytes)
-    if (this.#logFd !== undefined && this.error === undefined) {
-      try {
-        if (this.#loggedBytes + bytes.length > COMMAND_LOG_SAFETY_BYTES)
-          throw new Error(
-            "Command log reached the disk safety boundary; process terminated, log incomplete.",
-          )
-        let offset = 0
-        while (offset < bytes.length)
-          offset += writeSync(this.#logFd, bytes, offset)
-        this.#loggedBytes += bytes.length
-      } catch (error) {
-        this.error = `Command log incomplete: ${error instanceof Error ? error.message : String(error)}`
+    if (this.#log && this.error === undefined) {
+      if (this.#loggedBytes + bytes.length > COMMAND_LOG_SAFETY_BYTES) {
+        this.error =
+          "Command log reached the disk safety boundary; process terminated, log incomplete."
         this.#onLogFailure?.()
+      } else {
+        this.#loggedBytes += bytes.length
+        this.#log.write(bytes)
       }
     }
     this.#totalBytes += bytes.byteLength
@@ -746,16 +744,20 @@ class IntervalOutputBuffer {
     }
   }
 
-  finish(): void {
-    if (this.#logFd === undefined) return
-    try {
-      fsyncSync(this.#logFd)
-    } catch (error) {
-      this.error = `Command log sync failed: ${error instanceof Error ? error.message : String(error)}`
-    } finally {
-      closeSync(this.#logFd)
-      this.#logFd = undefined
+  async finish(): Promise<void> {
+    this.#log?.end()
+    await this.#logClosed
+  }
+
+  async flush(): Promise<void> {
+    if (!this.#log) return
+    if (this.#log.writable) {
+      // The published output path must contain every byte in this observation.
+      await new Promise<void>((resolve) =>
+        this.#log?.write("", () => resolve()),
+      )
     }
+    if (!this.#log.writable) await this.#logClosed
   }
 
   drain(maxBytes: number): {
@@ -763,24 +765,39 @@ class IntervalOutputBuffer {
     readonly originalBytes: number
   } {
     const originalBytes = this.#totalBytes
-    let retained = Buffer.concat([this.#head, this.#tail])
-    const omittedByStorage = Math.max(0, originalBytes - retained.byteLength)
-    if (retained.byteLength > maxBytes) {
+    let text: string
+    if (
+      originalBytes <= maxBytes &&
+      originalBytes === this.#head.length + this.#tail.length
+    ) {
+      text = Buffer.concat([this.#head, this.#tail]).toString("utf8")
+    } else {
+      // Both the storage and response bounds keep the same head/tail ratio.
+      // Clip each side independently; decoding across the omitted gap would
+      // manufacture replacement characters from otherwise valid output.
+      const retained = Buffer.concat([this.#head, this.#tail])
       const headBytes = Math.floor(maxBytes * OUTPUT_HEAD_RATIO)
-      const tailBytes = maxBytes - headBytes
-      retained = Buffer.concat([
-        retained.subarray(0, headBytes),
-        retained.subarray(retained.byteLength - tailBytes),
-      ])
+      let end = Math.min(headBytes, this.#head.length)
+      let last = end - 1
+      while (
+        last > 0 &&
+        end - last < 4 &&
+        ((retained[last] ?? 0) & 0xc0) === 0x80
+      )
+        last--
+      const lead = retained[last] ?? 0
+      const width = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1
+      if (last >= 0 && last + width > end) end = last
+      const head = retained.subarray(0, end).toString("utf8")
+      let start = Math.max(end, retained.length - (maxBytes - headBytes))
+      while (
+        start < retained.length &&
+        ((retained[start] ?? 0) & 0xc0) === 0x80
+      )
+        start++
+      const omitted = originalBytes - end - (retained.length - start)
+      text = `${head}\n... ${omitted} bytes omitted ...\n${retained.subarray(start).toString("utf8")}`
     }
-    const omitted = Math.max(
-      omittedByStorage,
-      originalBytes - retained.byteLength,
-    )
-    const text =
-      omitted === 0
-        ? retained.toString("utf8")
-        : `${retained.subarray(0, Math.floor(retained.byteLength * OUTPUT_HEAD_RATIO)).toString("utf8")}\n... ${omitted} bytes omitted ...\n${retained.subarray(Math.floor(retained.byteLength * OUTPUT_HEAD_RATIO)).toString("utf8")}`
     this.#head = Buffer.alloc(0)
     this.#tail = Buffer.alloc(0)
     this.#totalBytes = 0
@@ -864,7 +881,7 @@ function parseWriteInput(
     input.yield_time_ms,
     chars.length === 0 ? DEFAULT_EMPTY_POLL_MS : MIN_YIELD_MS,
     MIN_YIELD_MS,
-    MAX_EMPTY_POLL_MS,
+    chars.length === 0 ? MAX_EMPTY_POLL_MS : MAX_YIELD_MS,
   )
   if (!yieldTimeMs.ok) return invalid(`write_stdin ${yieldTimeMs.message}`)
   const maxOutputTokens = positiveIntegerField(

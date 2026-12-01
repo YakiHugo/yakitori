@@ -248,14 +248,15 @@ describe("unified exec tools", () => {
     const output = requireOutput(
       await execCommand.execute(
         {
-          cmd: "printf 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'",
+          cmd: "printf '猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫'",
           max_output_tokens: 5,
         },
         context,
       ),
     )
 
-    expect(output.original_token_count).toBe(13)
+    expect(output.original_token_count).toBe(14)
+    expect(output.output).not.toContain("�")
     expect(output.output).toContain("bytes omitted")
     await execCommand.dispose?.()
   })
@@ -734,6 +735,12 @@ describe("unified exec tools", () => {
     await expect(
       execCommand.execute({ cmd: "rm -rf /" }, context),
     ).resolves.toMatchObject({ ok: false, code: "command_blocked" })
+    await expect(
+      writeStdin.execute(
+        { session_id: 999_999, chars: "x", yield_time_ms: 30_001 },
+        context,
+      ),
+    ).resolves.toMatchObject({ ok: false, code: "invalid_tool_input" })
     await expect(
       writeStdin.execute({ session_id: 999_999 }, context),
     ).resolves.toMatchObject({ ok: false, code: "write_stdin_failed" })

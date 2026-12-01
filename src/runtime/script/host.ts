@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { Worker } from "node:worker_threads"
 import { settleTaskResources } from "../../core/session-task.ts"
+import { utf8Prefix } from "../instruction-files.ts"
 import {
   isJsonObject,
   isJsonValue,
@@ -193,15 +194,19 @@ export async function runScript(
                 encoded = JSON.stringify({
                   callId: message.id,
                   ok: result.result.ok,
+                  truncated: true,
                   ...(result.result.ok
-                    ? {}
+                    ? {
+                        message:
+                          "The operation completed, but its result exceeded the 2MiB bridge safety boundary. Inspect its execution record; do not replay it automatically.",
+                      }
                     : {
                         code: result.result.code,
-                        message: result.result.message,
+                        message: utf8Prefix(
+                          result.result.message,
+                          scriptSafety.outputBytes,
+                        ),
                       }),
-                  truncated: true,
-                  message:
-                    "The operation completed, but its result exceeded the 2MiB bridge safety boundary. Inspect its execution record; do not replay it automatically.",
                 })
               entry.state = "sent"
               post({ type: "reply", id: message.id, resultJson: encoded })

@@ -406,10 +406,12 @@ function renderBoundedLine(
   const available = Math.max(0, maxCharacters - prefix.length - marker.length)
   const leading = Math.ceil(available / 2)
   const trailing = Math.floor(available / 2)
-  const head = line.full ?? line.head ?? ""
-  const tail = line.full ?? line.tail ?? ""
+  const head = Array.from(line.full ?? line.head ?? "")
+    .slice(0, leading)
+    .join("")
+  const tail = Array.from(line.full ?? line.tail ?? "")
   return {
-    content: `${prefix}${head.slice(0, leading)}${marker}${tail.slice(tail.length - trailing)}`,
+    content: `${prefix}${head}${marker}${tail.slice(Math.max(0, tail.length - trailing)).join("")}`,
     truncated: true,
   }
 }

@@ -33,6 +33,9 @@ export function createRunScriptTool(): RuntimeTool {
       if (
         typeof input !== "object" ||
         input === null ||
+        Object.keys(input).some(
+          (key) => key !== "code" && key !== "arguments",
+        ) ||
         !("code" in input) ||
         typeof input.code !== "string" ||
         ("arguments" in input && !isJsonValue(input.arguments))
