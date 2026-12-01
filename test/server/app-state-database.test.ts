@@ -4,14 +4,27 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, expect, it } from "vitest"
-import { openAppStateDatabase } from "../../src/server/app-state-database.ts"
+import { initializeAppStateDatabase } from "../../src/server/session-state-import.ts"
 
 const roots: string[] = []
+function openAppStateDatabase(
+  paths: Parameters<typeof initializeAppStateDatabase>[1],
+) {
+  const db = new DatabaseSync(join(paths.sessionStoreRoot, "sessions.sqlite"))
+  try {
+    initializeAppStateDatabase(db, paths)
+    return db
+  } catch (e) {
+    db.close()
+    throw e
+  }
+}
 function fixture() {
   const rootDir = mkdtempSync(join(tmpdir(), "yakitori-app-state-"))
   roots.push(rootDir)
@@ -32,7 +45,10 @@ function seed(path: string, sql: string) {
   }
 }
 
-it("imports all six stores including WAL rows, receipts, and the queue revision high-water mark", () => {
+it.each([
+  "individual stores",
+  "consolidated app-state.sqlite",
+])("imports %s including WAL rows, receipts, and the queue revision high-water mark", (source) => {
   const paths = fixture()
   const projects = join(paths.rootDir, "custom-projects.sqlite")
   seed(
@@ -86,6 +102,37 @@ it("imports all six stores including WAL rows, receipts, and the queue revision 
     CREATE TABLE external_events AS SELECT 's' AS session_id, 9007199254740993 AS seq, 'observed' AS data;
     CREATE TABLE external_requests AS SELECT 's' AS session_id, 'r' AS request_id, 'accepted' AS data;
   `)
+  if (source === "consolidated app-state.sqlite") {
+    const priorPath = join(paths.sessionStoreRoot, "app-state.sqlite")
+    using prior = new DatabaseSync(":memory:")
+    initializeAppStateDatabase(prior, {
+      ...paths,
+      projectDatabasePath: projects,
+    })
+    prior.exec("PRAGMA user_version=1")
+    prior.prepare("VACUUM INTO ?").run(priorPath)
+
+    seed(
+      join(paths.sessionStoreRoot, "thread-goals.sqlite"),
+      "DROP TABLE thread_goals",
+    )
+    const directory = join(
+      paths.sessionStoreRoot,
+      "rollouts",
+      "s",
+      "files",
+      "tools",
+    )
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, "external.txt"), "external session asset")
+  }
+  using priorWriter =
+    source === "consolidated app-state.sqlite"
+      ? new DatabaseSync(join(paths.sessionStoreRoot, "app-state.sqlite"))
+      : undefined
+  priorWriter?.exec(
+    "PRAGMA journal_mode=WAL; UPDATE projects SET name='latest'",
+  )
   {
     using db = openAppStateDatabase({ ...paths, projectDatabasePath: projects })
     expect(
@@ -94,7 +141,12 @@ it("imports all six stores including WAL rows, receipts, and the queue revision 
           "SELECT name, pinned, path, key FROM projects JOIN project_roots ON projects.id=project_roots.project_id JOIN project_idempotency_keys ON projects.id=project_idempotency_keys.project_id",
         )
         .get(),
-    ).toEqual({ name: "project", pinned: 0, path: "/original", key: "once" })
+    ).toEqual({
+      name: source === "individual stores" ? "project" : "latest",
+      pinned: 0,
+      path: "/original",
+      key: "once",
+    })
     expect(
       db
         .prepare(
@@ -151,6 +203,13 @@ it("imports all six stores including WAL rows, receipts, and the queue revision 
       event: "observed",
       request: "accepted",
     })
+    if (source === "consolidated app-state.sqlite")
+      expect(
+        readFileSync(
+          join(paths.sessionStoreRoot, "files", "s", "tools", "external.txt"),
+          "utf8",
+        ),
+      ).toBe("external session asset")
     db.exec("DELETE FROM projects")
   }
   expect(readFileSync(projects)).toEqual(original)
@@ -174,7 +233,7 @@ it("rolls back earlier imports when a later source is invalid and retries from t
   expect(() => openAppStateDatabase(paths)).toThrow(/input-queue\.sqlite/)
   {
     using failed = new DatabaseSync(
-      join(paths.sessionStoreRoot, "app-state.sqlite"),
+      join(paths.sessionStoreRoot, "sessions.sqlite"),
       { readOnly: true },
     )
     expect(failed.prepare("PRAGMA user_version").get()).toEqual({
