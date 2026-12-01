@@ -243,6 +243,7 @@ export async function runIndependentSessionFlow(
     path: string | undefined
     body: Record<string, unknown>
   }[] = []
+  const workerMayFinish = Promise.withResolvers<void>()
   let creationRequested = false
   const endpoint = createServer((request, response) => {
     if (request.method === "GET") {
@@ -255,7 +256,7 @@ export async function runIndependentSessionFlow(
     request.on("data", (chunk: string) => {
       body += chunk
     })
-    request.on("end", () => {
+    request.on("end", async () => {
       const sent = JSON.parse(body) as Record<string, unknown>
       requests.push({ path: request.url, body: sent })
       const worker = request.url?.startsWith("/worker/") === true
@@ -268,6 +269,7 @@ export async function runIndependentSessionFlow(
           "Create a separate independent task",
         )
       if (first) creationRequested = true
+      if (worker) await workerMayFinish.promise
       response.writeHead(200, { "content-type": "text/event-stream" })
       response.end(
         `data: ${JSON.stringify({
@@ -375,6 +377,18 @@ export async function runIndependentSessionFlow(
         ),
       )
       .toBe(true)
+    // Reload opens the most recently updated session. Finish the worker last
+    // regardless of how quickly either provider or the store commits.
+    await expect
+      .poll(async () =>
+        (await client.request("session/list", {})).sessions.some(
+          (session) =>
+            session.title !== "Independent worker" &&
+            (session.latestCompletionSeq ?? 0) > 0,
+        ),
+      )
+      .toBe(true)
+    workerMayFinish.resolve()
     await page
       .getByRole("button", { name: "Independent worker", exact: true })
       .click()
@@ -426,6 +440,7 @@ export async function runIndependentSessionFlow(
       path: testInfo.outputPath("independent-session.png"),
     })
   } finally {
+    workerMayFinish.resolve()
     const requestsPath = testInfo.outputPath("independent-model-requests.json")
     await writeFile(requestsPath, JSON.stringify(requests, null, 2))
     await testInfo.attach("independent-session-model-requests", {
