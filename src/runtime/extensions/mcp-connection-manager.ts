@@ -11,7 +11,7 @@ import {
 } from "./mcp-client.ts"
 import type { McpServerConfig } from "./mcp-config.ts"
 import { mcpResourceTools } from "./mcp-resources.ts"
-import { mcpResult } from "../tools/mcp-result.ts"
+import { mcpResponseFailure, mcpResult } from "../tools/mcp-result.ts"
 import type { ToolName } from "../tools/tool-name.ts"
 import type { RuntimeTool, ToolExecutionContext } from "../tools/types.ts"
 
@@ -64,6 +64,10 @@ export function createMcpConnectionManager(
       name: string,
       config: McpServerConfig,
     ) => OAuthClientProvider | undefined
+    mapTools?: (
+      name: string,
+      tools: readonly RuntimeTool[],
+    ) => readonly RuntimeTool[]
     installTools?: (name: string, tools: readonly RuntimeTool[]) => void
     turnEndTools?: Readonly<
       Record<
@@ -263,6 +267,31 @@ export function createMcpConnectionManager(
         }
       })
     }
+    const installCatalog = (descriptions: readonly McpToolDescription[]) => {
+      turnEndTool = descriptions.find(
+        (tool) => tool.name === options.turnEndTools?.[name]?.name,
+      )
+      const available = makeTools(
+        name,
+        client,
+        descriptions,
+        config,
+        names,
+        markUsed,
+      )
+      const mapped = options.mapTools?.(name, available) ?? available
+      // Only successfully installed tools own a reference. A mapper can omit
+      // or wrap a tool; an active registry snapshot can outlive this catalog.
+      const tools = mapped.map((tool) => ({
+        ...tool,
+        dispose: () => client.release(),
+      }))
+      publish(name, tools, () => {
+        client.retain(tools.length)
+        connections.set(name, { fingerprint: identity, client, tools })
+        failures.delete(name)
+      })
+    }
     const refresh = () => {
       if (!initialized) {
         refreshPending = true
@@ -281,20 +310,7 @@ export function createMcpConnectionManager(
             refreshing.set(client, false)
             const descriptions = await client.listTools()
             if (closed || connections.get(name)?.client !== client) return
-            turnEndTool = descriptions.find(
-              (tool) => tool.name === options.turnEndTools?.[name]?.name,
-            )
-            const tools = makeTools(
-              name,
-              client,
-              descriptions,
-              config,
-              names,
-              markUsed,
-            )
-            publish(name, tools, () =>
-              connections.set(name, { fingerprint: identity, client, tools }),
-            )
+            installCatalog(descriptions)
           }
         } finally {
           refreshing.delete(client)
@@ -352,21 +368,7 @@ export function createMcpConnectionManager(
           "MCP server disconnected during discovery.",
           { code: "disconnected", retryable: true },
         )
-      turnEndTool = descriptions.find(
-        (tool) => tool.name === options.turnEndTools?.[name]?.name,
-      )
-      const tools = makeTools(
-        name,
-        client,
-        descriptions,
-        config,
-        names,
-        markUsed,
-      )
-      publish(name, tools, () => {
-        connections.set(name, { fingerprint: identity, client, tools })
-        failures.delete(name)
-      })
+      installCatalog(descriptions)
       initialized = true
       if (refreshPending) refresh()
     } catch (error) {
@@ -692,15 +694,22 @@ function runtimeTool(
           },
     async execute(input, context) {
       markUsed(context)
-      const result = await call(asJsonValue(input), context.signal, context)
-      // Native input supplies a size-bounded, data-only rendering of the diff.
-      const structuredContentInText =
-        serverName === computerUseServerName &&
-        tool.name === "input" &&
-        result._meta?.["yakitori/structuredContentInText"] === true
-      return mcpResult(asJsonValue(result), context, structuredContentInText)
+      return call(asJsonValue(input), context.signal, context).then(
+        (result) => {
+          // Native input supplies a size-bounded, data-only rendering of the diff.
+          const structuredContentInText =
+            serverName === computerUseServerName &&
+            tool.name === "input" &&
+            result._meta?.["yakitori/structuredContentInText"] === true
+          return mcpResult(
+            asJsonValue(result),
+            context,
+            structuredContentInText,
+          )
+        },
+        mcpResponseFailure,
+      )
     },
-    dispose: () => client.release(),
   }
 }
 
@@ -769,15 +778,12 @@ function makeTools(
   markUsed: (context: ToolExecutionContext) => void,
 ): readonly RuntimeTool[] {
   const seen = new Set<string>()
-  const resourceTools = mcpResourceTools(name, client, names)
+  const enabled = (rawName: string) =>
+    !config.disabledTools?.includes(rawName) &&
+    (config.enabledTools === undefined || config.enabledTools.includes(rawName))
+  const resourceTools = mcpResourceTools(name, client, names, enabled, markUsed)
   const tools = descriptions.flatMap((tool) => {
-    if (
-      seen.has(tool.name) ||
-      config.disabledTools?.includes(tool.name) ||
-      (config.enabledTools !== undefined &&
-        !config.enabledTools.includes(tool.name))
-    )
-      return []
+    if (seen.has(tool.name) || !enabled(tool.name)) return []
     seen.add(tool.name)
     return [
       runtimeTool(
@@ -789,13 +795,7 @@ function makeTools(
       ),
     ]
   })
-  // Prepare the complete catalog before taking ownership; schema compilation
-  // can fail and must not retain a partially constructed set of tools.
-  tools.push(...resourceTools)
-  tools.forEach(() => {
-    client.retain()
-  })
-  return tools
+  return [...tools, ...resourceTools]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
