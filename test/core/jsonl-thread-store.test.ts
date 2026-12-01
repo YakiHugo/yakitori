@@ -16,6 +16,7 @@ import { DatabaseSync } from "node:sqlite"
 import Anthropic from "@anthropic-ai/sdk"
 import { afterEach, describe, expect, it } from "vitest"
 import { ContextManager } from "../../src/core/context-manager.ts"
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type {
   ResponseItemEnvelope,
@@ -1591,8 +1592,15 @@ describe("JsonlThreadStore", () => {
     await store.shutdownThread("thread_source")
   })
 
-  it("rejects forged lineage fields on an empty-history fork target", async () => {
-    const { store } = await createStore()
+  it.each([
+    "jsonl",
+    "sqlite",
+  ])("rejects forged lineage fields on an empty-history fork target in %s", async (kind) => {
+    const root = await createRoot()
+    const store =
+      kind === "sqlite"
+        ? await openTestSqliteThreadStore(root)
+        : new JsonlThreadStore({ root })
     await createPersistentThread(store, metadata("thread_empty_source"))
     const prepared = await store.prepareFork({
       sourceThreadId: "thread_empty_source",
@@ -1614,6 +1622,7 @@ describe("JsonlThreadStore", () => {
     ).rejects.toThrow("cannot provide physical rollout or inherited history")
     await store.releasePreparedFork(prepared)
     await store.shutdownThread("thread_empty_source")
+    await store.close()
   })
 
   it("rejects inherited history and physical identity outside the fork protocol", async () => {
@@ -1872,14 +1881,22 @@ describe("JsonlThreadStore", () => {
     })
   })
 
-  it("serializes asset creation with deletion and cannot revive a bundle", async () => {
-    const { root, store } = await createStore()
+  it.each([
+    "jsonl",
+    "sqlite",
+  ])("serializes asset creation with deletion and cannot revive a bundle in %s", async (kind) => {
+    const root = await createRoot()
+    const store =
+      kind === "sqlite"
+        ? await openTestSqliteThreadStore(root)
+        : new JsonlThreadStore({ root })
     const rolloutId = "thread_asset_race"
     await createPersistentThread(store, metadata(rolloutId))
     await store.shutdownThread(rolloutId)
     const entered = deferred<void>()
     const release = deferred<void>()
     const assets = createRolloutAssets(root, {
+      ...(kind === "sqlite" ? { layout: "standalone" as const } : {}),
       withMutationLease: (candidate, mutate) =>
         store.withRolloutAssetMutation(candidate, async () => {
           entered.resolve()
@@ -1912,8 +1929,9 @@ describe("JsonlThreadStore", () => {
       ),
     ).rejects.toMatchObject({ code: YakitoriErrorCode.NotFound })
     await expect(
-      access(join(root, "rollouts", rolloutId)),
+      access(join(root, kind === "sqlite" ? "files" : "rollouts", rolloutId)),
     ).rejects.toMatchObject({ code: "ENOENT" })
+    await store.close()
   })
 
   it("holds and releases a source deletion reservation around fork preparation", async () => {
@@ -1933,8 +1951,15 @@ describe("JsonlThreadStore", () => {
     expect(await store.readThread("thread_source")).toBeUndefined()
   })
 
-  it("prepares bounded model context after compaction replacement", async () => {
-    const { store } = await createStore()
+  it.each([
+    "jsonl",
+    "sqlite",
+  ])("prepares bounded model context after compaction replacement in %s", async (kind) => {
+    const root = await createRoot()
+    const store =
+      kind === "sqlite"
+        ? await openTestSqliteThreadStore(root)
+        : new JsonlThreadStore({ root })
     await createPersistentThread(store, metadata("thread_source"))
     const replacement = response("turn_summary", "summary")
     const later = response("turn_later", "later")
@@ -1959,6 +1984,7 @@ describe("JsonlThreadStore", () => {
     ])
     await store.releasePreparedFork(prepared)
     await store.shutdownThread("thread_source")
+    await store.close()
   })
 
   it("repairs an incomplete trailing JSON line before resuming appends", async () => {
@@ -2463,8 +2489,15 @@ describe("JsonlThreadStore", () => {
     )
   })
 
-  it("uses original BeforeTurn and newest ThroughTurn occurrences", async () => {
-    const { store } = await createStore()
+  it.each([
+    "jsonl",
+    "sqlite",
+  ])("uses original BeforeTurn and newest ThroughTurn occurrences in %s", async (kind) => {
+    const root = await createRoot()
+    const store =
+      kind === "sqlite"
+        ? await openTestSqliteThreadStore(root)
+        : new JsonlThreadStore({ root })
     await createPersistentThread(store, metadata("thread_boundary"))
     await store.appendItems("thread_boundary", [
       {
@@ -2496,6 +2529,7 @@ describe("JsonlThreadStore", () => {
     expect(through.historyPosition?.endSeqExclusive).toBe(7)
     await store.releasePreparedFork(through)
     await store.shutdownThread("thread_boundary")
+    await store.close()
   })
 
   it("keeps healthy Threads listable when an index points to no rollout", async () => {

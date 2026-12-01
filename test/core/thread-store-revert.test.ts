@@ -2,6 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { RolloutItem, StoredThread } from "../../src/core/rollout.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
@@ -22,10 +23,13 @@ afterEach(async () => {
   )
 })
 
-describe.each(["jsonl", "memory"] as const)("%s revert contract", (kind) => {
+describe.each([
+  "jsonl",
+  "memory",
+  "sqlite",
+] as const)("%s revert contract", (kind) => {
   it("retains identity and ancestry while replacing the rollout and its writable suffix", async () => {
-    const store =
-      kind === "jsonl" ? (await jsonlStore()).store : new MemoryThreadStore()
+    const store = await contractStore(kind)
     const id = "session_stable"
     await createThread(store, metadata(id))
     await store.appendItems(id, [...turn("one", 10), ...turn("two", 20)])
@@ -45,7 +49,7 @@ describe.each(["jsonl", "memory"] as const)("%s revert contract", (kind) => {
       historyBase: {
         rolloutId: prior.metadata.rolloutId,
         endSeqExclusive: 5,
-        endByteOffset: expect.any(Number),
+        ...(kind === "sqlite" ? {} : { endByteOffset: expect.any(Number) }),
       },
     })
     expect(result.thread.metadata.rolloutId).not.toBe(prior.metadata.rolloutId)
@@ -75,11 +79,11 @@ describe.each(["jsonl", "memory"] as const)("%s revert contract", (kind) => {
       }),
     ).rejects.toThrow("rollout changed")
     expect(await store.readThread(id)).toEqual(head)
+    await store.close()
   })
 
   it("rejects a live writer and supports reverting to an empty prefix", async () => {
-    const store =
-      kind === "jsonl" ? (await jsonlStore()).store : new MemoryThreadStore()
+    const store = await contractStore(kind)
     const id = "session_empty_prefix"
     await createThread(store, metadata(id))
     await store.appendItems(id, turn("first", 10))
@@ -99,6 +103,7 @@ describe.each(["jsonl", "memory"] as const)("%s revert contract", (kind) => {
     const appended = await store.appendItems(id, turn("new", 20))
     expect(appended.records[0]?.seq).toBe(1)
     await store.shutdownThread(id)
+    await store.close()
   })
 })
 
@@ -375,6 +380,14 @@ describe("JSONL stable session history", () => {
     ).toHaveLength(9)
   })
 })
+
+async function contractStore(kind: "sqlite" | "memory" | "jsonl") {
+  if (kind === "memory") return new MemoryThreadStore()
+  if (kind === "jsonl") return (await jsonlStore()).store
+  const root = await mkdtemp(join(tmpdir(), "yakitori-revert-"))
+  roots.push(root)
+  return openTestSqliteThreadStore(root)
+}
 
 async function jsonlStore() {
   const root = await mkdtemp(join(tmpdir(), "yakitori-revert-"))

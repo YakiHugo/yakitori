@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { RolloutItem } from "../../src/core/rollout.ts"
 import {
@@ -21,14 +22,20 @@ afterEach(async () => {
   )
 })
 
-describe.each(["jsonl", "memory"] as const)("%s actual spent", (kind) => {
+describe.each([
+  "jsonl",
+  "memory",
+  "sqlite",
+] as const)("%s actual spent", (kind) => {
   it("keeps truncated turn and title usage through repeated reverts without counting inherited copies twice", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-spent-"))
     roots.push(root)
     const store: ThreadStore =
       kind === "jsonl"
         ? new JsonlThreadStore({ root })
-        : new MemoryThreadStore()
+        : kind === "sqlite"
+          ? await openTestSqliteThreadStore(root)
+          : new MemoryThreadStore()
     const id = "session_spent"
     await store.createThread(metadata(id))
     await store.persistThread(id, PersistContext.TurnStart)
@@ -147,8 +154,13 @@ describe.each(["jsonl", "memory"] as const)("%s actual spent", (kind) => {
       await reopened.deleteThread("session_fork")
       expect((await reopened.readUsageSummary()).totals.inputTokens).toBe(72)
     } else {
-      await store.deleteThread("session_fork")
-      expect((await store.readUsageSummary()).totals.inputTokens).toBe(72)
+      if (kind === "sqlite") await store.close()
+      const reader =
+        kind === "sqlite" ? await openTestSqliteThreadStore(root) : store
+      expect((await reader.readUsageSummary()).totals.inputTokens).toBe(72)
+      await reader.deleteThread("session_fork")
+      expect((await reader.readUsageSummary()).totals.inputTokens).toBe(72)
+      await reader.close()
     }
   })
 })
