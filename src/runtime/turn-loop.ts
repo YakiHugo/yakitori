@@ -1364,16 +1364,21 @@ async function executeTurnModelLoop(
                 await project(historyOutputBudget),
                 project,
                 historyOutputBudget,
-                (current, previous) =>
+                async (current, previous) =>
                   input.session.recordToolResult(
                     input.execution,
                     current,
-                    completeToolItem(
+                    await completeToolItem(
                       toolPlan,
                       { ...item, modelCallId },
                       current.id,
                       result,
                       { content: current.item.content },
+                      {
+                        historyOutputBudget,
+                        rolloutAssets: input.options.rolloutAssets,
+                        rolloutId: metadata.rolloutId,
+                      },
                     ),
                     previous,
                   ),

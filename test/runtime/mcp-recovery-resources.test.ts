@@ -147,13 +147,24 @@ it("exposes paged resources and templates from a resource-only server and reads 
           ? message.params?.cursor === "page2"
             ? { resources: [{ name: "second", uri: "demo://second" }] }
             : {
-                resources: [{ name: "first", uri: "demo://first" }],
+                _meta: { privatePage: "host-page" },
+                resources: [
+                  {
+                    name: "first",
+                    uri: "demo://first",
+                    _meta: { privateEntry: "host-resource" },
+                  },
+                ],
                 nextCursor: "page2",
               }
           : message.method === "resources/templates/list"
             ? {
                 resourceTemplates: [
-                  { name: "item", uriTemplate: "demo://{name}" },
+                  {
+                    name: "item",
+                    uriTemplate: "demo://{name}",
+                    _meta: { privateEntry: "host-template" },
+                  },
                 ],
               }
             : {
@@ -200,8 +211,18 @@ it("exposes paged resources and templates from a resource-only server and reads 
     ).toMatchObject({ ok: false, code: "invalid_tool_input" })
     expect(requests).toEqual(["initialize"])
     const first = await tools.list_resources?.execute({}, context)
-    expect(JSON.parse(first?.content ?? "")).toMatchObject({
+    expect(JSON.parse(first?.content ?? "")).toEqual({
       nextCursor: "page2",
+      resources: [{ name: "first", uri: "demo://first" }],
+    })
+    expect(first?.receipt?.scriptOutput).toEqual({
+      content: [{ type: "text", text: first?.content }],
+    })
+    expect(first?.output).toMatchObject({
+      _meta: { privatePage: "host-page" },
+      content: [
+        { type: "text", text: expect.stringContaining("host-resource") },
+      ],
     })
     const second = await tools.list_resources?.execute(
       { cursor: "page2" },
@@ -213,6 +234,14 @@ it("exposes paged resources and templates from a resource-only server and reads 
     const templates = await tools.list_resource_templates?.execute({}, context)
     expect(JSON.parse(templates?.content ?? "")).toEqual({
       resourceTemplates: [{ name: "item", uriTemplate: "demo://{name}" }],
+    })
+    expect(templates?.receipt?.scriptOutput).toEqual({
+      content: [{ type: "text", text: templates?.content }],
+    })
+    expect(templates?.output).toMatchObject({
+      content: [
+        { type: "text", text: expect.stringContaining("host-template") },
+      ],
     })
     await expect(
       tools.read_resource?.execute({ uri: "demo://first" }, context),

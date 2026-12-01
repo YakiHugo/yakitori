@@ -134,6 +134,7 @@ export function createSkillTool(
         return {
           ok: true,
           output: { ...metadata, body },
+          receipt: { storage: "spillable" },
           content: [JSON.stringify(metadata), body].join("\n"),
         }
       } catch (error) {

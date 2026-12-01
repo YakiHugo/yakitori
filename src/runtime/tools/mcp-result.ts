@@ -1,6 +1,10 @@
 import { isDeepStrictEqual } from "node:util"
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
-import type { JsonValue, ModelToolContentBlock } from "../../kernel/index.ts"
+import type {
+  JsonObject,
+  JsonValue,
+  ModelToolContentBlock,
+} from "../../kernel/index.ts"
 import { imageDecodeError } from "../models/prepare-model-image.ts"
 import { finalizeToolContent } from "./result-output.ts"
 import type {
@@ -22,7 +26,7 @@ export async function mcpResult(
     text.push(value)
     parts.push({ type: "text", text: value })
   }
-  const visible: JsonValue[] = []
+  const visible: JsonObject[] = []
   for (const [index, block] of blocks.entries()) {
     const item = record(block)
     if (item === undefined) continue
@@ -121,11 +125,21 @@ export async function mcpResult(
   )
     appendText(JSON.stringify(structuredContent))
   const content = text.join("\n")
+  const structured =
+    structuredContent === undefined ? {} : { structuredContent }
+  const scriptOutput = {
+    ...structured,
+    content: visible.map(({ _meta, resource, ...block }) => {
+      if (resource === undefined) return block
+      const embedded = record(resource)
+      if (!embedded) return { ...block, resource }
+      const { _meta: resourceMeta, ...publicResource } = embedded
+      return { ...block, resource: publicResource }
+    }),
+  }
   const output = {
+    ...structured,
     content: visible,
-    ...(result?.structuredContent === undefined
-      ? {}
-      : { structuredContent: result.structuredContent }),
     // MCP metadata belongs to the host/UI, never the model projection.
     ...(result?._meta === undefined ? {} : { _meta: result._meta }),
   }
@@ -136,6 +150,7 @@ export async function mcpResult(
   // Text offload remains the common policy, while media never enters text truncation.
   return {
     ...base,
+    receipt: { storage: "spillable", scriptOutput },
     presentation: {
       async toModelContent(budget) {
         return finalizeToolContent(parts, budget, context)

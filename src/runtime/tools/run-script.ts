@@ -83,6 +83,7 @@ export function createRunScriptTool(): RuntimeTool {
         ? {
             ok: true,
             output,
+            receipt: { storage: "spillable" },
             content,
             ...(presentation ? { presentation } : {}),
           }
@@ -91,6 +92,7 @@ export function createRunScriptTool(): RuntimeTool {
             code: result.outcome.code,
             message: result.outcome.message,
             output,
+            receipt: { storage: "spillable" },
             content,
             ...(presentation ? { presentation } : {}),
           }

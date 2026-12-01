@@ -5,6 +5,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { mapRolloutEvent } from "../../src/server/session-event-projection.ts"
+import {
+  createExecutionViewState,
+  reduceExecutionView,
+} from "../../src/shared/execution-view.ts"
 import { ContextManager } from "../../src/core/context-manager.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import type { SessionEvent } from "../../src/core/session-io.ts"
@@ -48,6 +53,7 @@ import { createThreadCollaboration } from "../../src/runtime/thread-collaboratio
 import { mcpResult } from "../../src/runtime/tools/mcp-result.ts"
 import { createReadDocumentTool } from "../../src/runtime/tools/read-media.ts"
 import {
+  createDefaultTools,
   createToolRegistry,
   plainToolName,
   type RuntimeTool,
@@ -4964,6 +4970,235 @@ describe("Turn processor", () => {
           ),
       ),
     ).toBe(false)
+  })
+
+  it("recovers large skill, script and child MCP receipts without exposing private metadata to scripts or history", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yakitori-receipts-"))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const store = await createTestSessionStorage({ root })
+    const assets = createRolloutAssets(root, {
+      withMutationLease: (id, mutate) =>
+        store.withRolloutAssetMutation(id, mutate),
+    })
+    const hidden = "large-payload-middle"
+    const body = `HEAD${"a".repeat(2000)}${hidden}${"z".repeat(2000)}TAIL`
+    const publicValue = { payload: body, _meta: "application-field" }
+    const mcpError = [
+      JSON.stringify(publicValue),
+      "sample: remote://sample",
+      "resource preview",
+    ].join("\n")
+    const privateValue = "server-private-metadata"
+    const tools = createToolRegistry([
+      ...createDefaultTools(),
+      {
+        toolName: plainToolName("remote_result"),
+        description: "Get a remote result",
+        inputSchema: { type: "object" },
+        effect: "observe",
+        approvalRequirement: { kind: "none" },
+        execute: (_input, context) =>
+          mcpResult(
+            {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify(publicValue),
+                  _meta: { token: privateValue },
+                },
+                {
+                  type: "resource_link",
+                  name: "sample",
+                  uri: "remote://sample",
+                  _meta: { token: privateValue },
+                },
+                {
+                  type: "resource",
+                  resource: {
+                    uri: "remote://sample",
+                    text: "resource preview",
+                    _meta: { token: privateValue },
+                  },
+                },
+              ],
+              structuredContent: publicValue,
+              _meta: { token: privateValue },
+            },
+            context,
+          ),
+      },
+    ])
+    const provider = createFauxProvider([
+      {
+        stopReason: ModelStopReason.ToolUse,
+        content: [
+          {
+            type: "tool_call",
+            id: "skill_call",
+            name: "skill",
+            input: { name: "example" },
+          },
+        ],
+      },
+      {
+        stopReason: ModelStopReason.ToolUse,
+        content: [
+          {
+            type: "tool_call",
+            id: "script_call",
+            name: "run_script",
+            input: {
+              code: `const reply = await tools.call("remote_result", {})
+                if (reply.ok || reply.code !== "mcp_tool_error") throw Error("Expected MCP failure")
+                if ("_meta" in reply.output || reply.output.content.some(block =>
+                  "_meta" in block || (block.resource && "_meta" in block.resource))) throw Error("Exposed host metadata")
+                if (reply.output.structuredContent._meta !== "application-field") throw Error("Missing application data")
+                return reply.output.structuredContent.payload`,
+            },
+          },
+        ],
+      },
+      { content: [{ type: "text", text: "done" }] },
+    ])
+    const hookResponses = new Map<string, unknown>()
+    const runtime = await createRuntime(
+      provider.stream,
+      tools,
+      {
+        rolloutAssets: assets,
+        executionPolicy: createSessionExecutionPolicy({
+          modelVisibleToolResultBytes: 1024,
+        }),
+        skillsSource: {
+          async load() {
+            return {
+              diagnostics: [],
+              skills: [
+                {
+                  name: "example",
+                  path: "remote://example/SKILL.md",
+                  description: "Sample skill",
+                  scope: "repo",
+                },
+              ],
+              resources: {
+                async resolve(path) {
+                  return path
+                },
+                async read() {
+                  return {
+                    text: body,
+                    truncated: false,
+                    byteCount: Buffer.byteLength(body),
+                  }
+                },
+              },
+            }
+          },
+        },
+        hookRunner: {
+          async dispose() {},
+          async run(request) {
+            if (request.event === HookEvent.PostToolUse && request.matcher) {
+              hookResponses.set(request.matcher, request.payload.tool_response)
+              return {
+                continue: true,
+                additionalContext: [`hook for ${request.matcher}`],
+              }
+            }
+            return { continue: true, additionalContext: [] }
+          },
+        },
+      },
+      undefined,
+      store,
+    )
+    const thread = await runtime.createThread()
+    await thread.startIfIdle({
+      content: createUserInput(
+        "Load the example and run the remote operation.",
+      ),
+    })
+    await expect.poll(() => thread.agentStatus).toEqual({ completed: "done" })
+
+    expect(hookResponses.get("skill")).toMatchObject({ body })
+    expect(hookResponses.get("remote_result")).toMatchObject({
+      _meta: { token: privateValue },
+    })
+    expect(hookResponses.get("run_script")).toMatchObject({
+      ok: true,
+      value: body,
+    })
+    await runtime.manager.shutdown()
+    const reopened = await createTestSessionStorage({ root })
+    const stored = await reopened.readThread(thread.id)
+    if (!stored) throw new Error("Missing rollout")
+    expect(JSON.stringify(stored.rollout)).not.toContain(hidden)
+    expect(JSON.stringify(stored.rollout)).not.toContain(privateValue)
+    const records = stored.rollout.flatMap(({ item }) =>
+      item.type === "item_completed" && "toolCallId" in item.item
+        ? [item.item]
+        : [],
+    )
+    expect(records.map((item) => item.name)).toEqual([
+      "skill",
+      "remote_result",
+      "run_script",
+    ])
+    const view = stored.rollout.reduce(
+      (state, record) =>
+        reduceExecutionView(state, {
+          type: "durable",
+          event: mapRolloutEvent(record, thread.id),
+          replay: true,
+        }),
+      createExecutionViewState(),
+    )
+    const modelHistory =
+      ContextManager.fromStoredThread(stored).snapshot().history
+    for (const item of records) {
+      if (!item.receiptFile || item.content.kind !== "tool_result")
+        throw new Error("Missing tool receipt")
+      expect(item.output).toBeUndefined()
+      const full = JSON.parse((await assets.read(item.receiptFile)).toString())
+      expect(full.output).toEqual(hookResponses.get(item.name))
+      if (item.name === "remote_result") {
+        expect(item.parentToolCallId).toBe("script_call")
+        expect(item.error?.code).toBe("mcp_tool_error")
+        expect(item.error?.message).toContain("[Error message truncated.]")
+        expect(full.error).toEqual({
+          code: "mcp_tool_error",
+          message: mcpError,
+        })
+      } else {
+        const message = modelHistory.find(
+          ({ item: message }) =>
+            message.role === "tool" && message.toolCallId === item.toolCallId,
+        )?.item
+        expect(message).toMatchObject({
+          role: "tool",
+          content: item.content.parts,
+        })
+      }
+      const text = toolContentText(item.content.parts)
+      expect(text).toContain(`hook for ${item.name}`)
+      const path = text.match(/saved to (.+?result\.txt)\. Use/)?.[1]
+      if (!path) throw new Error("Missing model's full text asset")
+      const publicText = await readFile(path, "utf8")
+      expect(publicText).toContain(hidden)
+      expect(publicText).not.toContain(privateValue)
+      expect(text).not.toContain("receipt.json")
+      expect(
+        view.entries.find(
+          (entry) =>
+            entry.kind === "tool" && entry.toolCallId === item.toolCallId,
+        ),
+      ).toMatchObject({
+        state: item.error ? "failed" : "completed",
+        resultText: text,
+      })
+    }
   })
 
   it("applies tool-result visibility limits to compaction sources", async () => {

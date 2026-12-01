@@ -106,18 +106,39 @@ export function mcpResourceTools(
         markUsed(context)
         const request =
           operation === "list_resources"
-            ? client.listResources(cursor, context.signal)
-            : client.listResourceTemplates(cursor, context.signal)
-        // Protocol metadata is UI-only, just as for tools/call results.
-        return request.then((result) => {
-          const { _meta, ...content } = result
-          return mcpResult(
+            ? client.listResources(cursor, context.signal).then((result) => ({
+                result,
+                key: "resources",
+                entries: result.resources,
+              }))
+            : client
+                .listResourceTemplates(cursor, context.signal)
+                .then((result) => ({
+                  result,
+                  key: "resourceTemplates",
+                  entries: result.resourceTemplates,
+                }))
+        return request.then(async ({ result, key, entries }) => {
+          const { _meta, ...page } = result
+          const output = {
+            content: [{ type: "text", text: JSON.stringify(page) }],
+            ...(_meta === undefined ? {} : { _meta: _meta as JsonValue }),
+          }
+          if (!entries.some((entry) => entry._meta !== undefined))
+            return mcpResult(output, context)
+          // Each descriptor can carry its own protocol metadata. Keep the full
+          // page in the host receipt and project the same public page to scripts and models.
+          const publicPage = {
+            ...page,
+            [key]: entries.map(({ _meta, ...entry }) => entry),
+          }
+          const projected = await mcpResult(
             {
-              content: [{ type: "text", text: JSON.stringify(content) }],
-              ...(_meta === undefined ? {} : { _meta: _meta as JsonValue }),
+              content: [{ type: "text", text: JSON.stringify(publicPage) }],
             },
             context,
           )
+          return { ...projected, output }
         }, mcpResponseFailure)
       },
     }))

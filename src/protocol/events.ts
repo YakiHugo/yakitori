@@ -2,7 +2,7 @@ import type { EventMetadata, ModelSelection } from "./event-primitives.ts"
 export type { EventMetadata, ModelSelection } from "./event-primitives.ts"
 import type { JsonValue } from "./json.ts"
 export type { JsonObject, JsonValue } from "./json.ts"
-import type { ImageAttachment } from "./asset-types.ts"
+import type { ImageAttachment, RolloutAssetReference } from "./asset-types.ts"
 import type {
   ModelAssistantTextBlock,
   ModelToolContentBlock,
@@ -395,6 +395,7 @@ export type CompletedExecutionItem =
         resultItemId: string
         content: ItemContent
         output?: JsonValue
+        receiptFile?: RolloutAssetReference
         error?: KernelError
       }>)
 

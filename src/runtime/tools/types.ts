@@ -112,7 +112,12 @@ export type ToolFailure = Readonly<{
   output?: JsonValue
 }>
 
-export type ToolExecutionResult = ToolSuccess | ToolFailure
+export type ToolExecutionResult = (ToolSuccess | ToolFailure) &
+  Readonly<{
+    // A large opaque output can live in a rollout asset when the UI uses the
+    // model preview. Scripts may receive a separate, public structured value.
+    receipt?: Readonly<{ storage: "spillable"; scriptOutput?: JsonValue }>
+  }>
 
 export type RuntimeTool = Readonly<{
   toolName: ToolName

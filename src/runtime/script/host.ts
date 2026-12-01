@@ -182,10 +182,19 @@ export async function runScript(
             .then((result) => {
               entry.result = result
               const body = {
-                ...result.result,
                 callId: message.id,
+                ok: result.result.ok,
+                output:
+                  result.result.receipt?.scriptOutput === undefined
+                    ? result.result.output
+                    : result.result.receipt.scriptOutput,
                 content: result.content,
-                presentation: undefined,
+                ...(result.result.ok
+                  ? {}
+                  : {
+                      code: result.result.code,
+                      message: result.result.message,
+                    }),
               }
               let encoded = JSON.stringify(body)
               entry.complete =
