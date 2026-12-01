@@ -27,17 +27,17 @@ import {
 import type { createMcpOAuth } from "../runtime/extensions/mcp-oauth.ts"
 import type { SkillsSource } from "../runtime/extensions/skills.ts"
 import type { createThreadCollaboration } from "../runtime/thread-collaboration.ts"
-import type {
-  ToolExecutionContext,
-  ToolFailure,
-} from "../runtime/tools/types.ts"
 import { rolloutAssetUrl } from "../protocol/asset-url.ts"
 import { createBrowserActTool } from "./browser-act-tool.ts"
 import { createBrowserInspectTool } from "./browser-inspect-tool.ts"
 import { createBrowserWaitTool } from "./browser-wait-tool.ts"
 import type { ComputerControl, ComputerUseOwner } from "./computer-control.ts"
 import type { BrowserControl } from "./browser-control.ts"
-import { computerInternalTool, computerModelTools } from "./computer-use.ts"
+import {
+  computerInternalTool,
+  computerModelTools,
+  bindComputerTool,
+} from "./computer-use.ts"
 import { type createModelRouter, ModelRouteError } from "./model-router.ts"
 import { createModelSourceTool } from "./model-source-tools.ts"
 import {
@@ -183,26 +183,6 @@ export function createSessionTurnFactory({
           : { shellEnvironmentPolicy }),
       })
     let activeComputerTurn: ComputerUseOwner | undefined
-    function claimComputer(
-      context: ToolExecutionContext,
-    ): ToolFailure | undefined {
-      context.signal?.throwIfAborted()
-      if (context.turnId === undefined)
-        throw new Error("Computer use requires an active turn.")
-      if (activeComputerTurn?.turnId !== context.turnId)
-        throw new Error("Computer tool has no owning task.")
-      const refusal = computerControl.acquire(activeComputerTurn)
-      if (!refusal) return
-      const message =
-        refusal === "computer_taken_over"
-          ? "The user took over the computer. Do not retry input until computer use is reconnected."
-          : refusal === "computer_disconnected"
-            ? "Computer use is disconnected. Reconnect computer use before sending another action."
-            : refusal === "computer_cleanup_pending"
-              ? "Computer input cleanup is unconfirmed. Do not send more input until the owning turn confirms cleanup."
-              : "Computer use is busy in another conversation. Wait for that turn to finish before retrying."
-      return { ok: false, code: refusal, message, content: message }
-    }
     const toolRegistry = createToolRegistry([
       ...createTrustedTools(sessionShellEnv, !sideConversation).filter(
         (tool) =>
@@ -253,23 +233,13 @@ export function createSessionTurnFactory({
                     .filter((tool) =>
                       computerModelTools.includes(tool.toolName.name),
                     )
-                    .map((tool) => ({
-                      ...tool,
-                      approvalRequirement:
-                        typeof tool.approvalRequirement === "object" &&
-                        tool.approvalRequirement.kind === "approval"
-                          ? {
-                              ...tool.approvalRequirement,
-                              action: "computer_control",
-                            }
-                          : tool.approvalRequirement,
-                      supportsParallelToolCalls: false,
-                      async execute(input, context) {
-                        const refusal = claimComputer(context)
-                        if (refusal) return refusal
-                        return tool.execute(input, context)
-                      },
-                    })),
+                    .map((tool) =>
+                      bindComputerTool(
+                        tool,
+                        computerControl,
+                        () => activeComputerTurn,
+                      ),
+                    ),
           })
     const mcpManager = mcpExtension?.manager
     mcpManager?.subscribeStatus(() =>
@@ -479,10 +449,10 @@ export function createSessionTurnFactory({
             activeComputerTurn = owner
             const releaseComputer = async () => {
               try {
-                if (computerControl.owner === owner) {
-                  await mcpManager?.finishTurn()
-                  computerControl.release(owner)
-                }
+                // Read-only native sessions retain observation tickets as well.
+                // The MCP manager only cleans up connections actually used.
+                await mcpManager?.finishTurn()
+                computerControl.release(owner)
                 released.resolve()
               } catch (cause) {
                 computerControl.markCleanupPending(owner)

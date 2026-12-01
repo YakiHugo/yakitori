@@ -10,6 +10,7 @@ export class ComputerControlError extends Error {}
 // The lease lasts through native and browser cleanup, including between model steps.
 // Taking over seals admission synchronously before requesting cancellation.
 export class ComputerControl {
+  readonly #readers = new Map<ComputerUseOwner, number>()
   #owner: ComputerUseOwner | undefined
   #takenOver = false
   #disconnected = false
@@ -36,6 +37,7 @@ export class ComputerControl {
 
   acquire(
     owner: ComputerUseOwner,
+    operation: "observe" | "input" = "input",
   ):
     | "computer_busy"
     | "computer_taken_over"
@@ -46,8 +48,21 @@ export class ComputerControl {
     if (this.#disconnected) return "computer_disconnected"
     if (this.#cleanupPending) return "computer_cleanup_pending"
     if (this.#owner && this.#owner !== owner) return "computer_busy"
-    this.#owner = owner
+    if (operation === "observe") {
+      this.#readers.set(owner, (this.#readers.get(owner) ?? 0) + 1)
+    } else {
+      if (this.#readers.size > 0) return "computer_busy"
+      this.#owner = owner
+    }
     return undefined
+  }
+
+  finishObservation(owner: ComputerUseOwner): void {
+    const count = this.#readers.get(owner)
+    if (count === undefined)
+      throw new Error("Computer observation has no active reader.")
+    if (count === 1) this.#readers.delete(owner)
+    else this.#readers.set(owner, count - 1)
   }
 
   markCleanupPending(owner: ComputerUseOwner): void {
@@ -69,14 +84,14 @@ export class ComputerControl {
     this.#takenOver = true
     this.#epoch++
     if (this.#stopping) return this.#stopping
-    const owner = this.#owner
+    const active = new Set(this.#readers.keys())
+    if (this.#owner) active.add(this.#owner)
     const stopping = Promise.allSettled([
       Promise.resolve().then(disconnect),
-      (async () => {
-        if (!owner) return
+      ...[...active].map(async (owner) => {
         await owner.interrupt()
         await owner.released
-      })(),
+      }),
     ]).then((results) => {
       const errors = results.flatMap((result) =>
         result.status === "rejected" ? [result.reason] : [],
@@ -92,7 +107,7 @@ export class ComputerControl {
   }
 
   #assertCanResume(): void {
-    if (this.#stopping || this.#owner)
+    if (this.#stopping || this.#owner || this.#readers.size > 0)
       throw new ComputerControlError(
         "Wait for computer input and resource cleanup to stop before reconnecting.",
       )

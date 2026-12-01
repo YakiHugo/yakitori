@@ -139,3 +139,23 @@ describe("computer input ownership", () => {
     expect(control.acquire(other.owner)).toBeUndefined()
   })
 })
+
+it("admits simultaneous native readers and joins both on takeover", async () => {
+  const control = new ComputerControl()
+  const first = lease("first"),
+    second = lease("second"),
+    writer = lease("writer")
+  expect(control.acquire(first.owner, "observe")).toBeUndefined()
+  expect(control.acquire(second.owner, "observe")).toBeUndefined()
+  expect(control.acquire(writer.owner)).toBe("computer_busy")
+  const stopped = control.takeOver()
+  await Promise.all([first.interrupted, second.interrupted])
+  control.finishObservation(first.owner)
+  first.released.resolve()
+  control.finishObservation(second.owner)
+  second.released.resolve()
+  await stopped
+  control.resume(control.prepareResume())
+  expect(control.acquire(writer.owner)).toBeUndefined()
+  expect(control.acquire(first.owner, "observe")).toBe("computer_busy")
+})

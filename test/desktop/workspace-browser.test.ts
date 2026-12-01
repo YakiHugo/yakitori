@@ -788,7 +788,17 @@ it("isolates host menus and workspace shortcuts during agent ownership and resto
               },
             },
           }
-        if (method === "Accessibility.getFullAXTree") return { nodes: [] }
+        if (method === "Accessibility.getFullAXTree")
+          return {
+            nodes: [
+              {
+                nodeId: "action",
+                backendDOMNodeId: 12,
+                role: { value: "button" },
+                name: { value: "Click" },
+              },
+            ],
+          }
         throw new Error(`Unexpected command ${method}`)
       },
     },
@@ -796,7 +806,9 @@ it("isolates host menus and workspace shortcuts during agent ownership and resto
   const listed = await browser.request({ action: "list" })
   const target = (listed.tabs as { target: BrowserTarget }[])[0]?.target
   if (!target) throw new Error("Missing owned target")
-  await browser.request({ action: "observe", target })
+  const observation = await browser.request({ action: "observe", target })
+  const token = (observation.nodes as { ref: string }[])[0]?.ref
+  if (!token) throw new Error("Missing observation ref")
   const shortcut = {
     type: "keyDown",
     key: "t",
@@ -807,6 +819,27 @@ it("isolates host menus and workspace shortcuts during agent ownership and resto
     isComposing: false,
     isAutoRepeat: false,
   }
+  // Idle debug connections carry refs but leave read-only views interactive.
+  expect(view.webContents.setIgnoreMenuShortcuts).not.toHaveBeenCalledWith(true)
+  const otherOwner = { sessionId: "session_other", turnId: "turn_other" }
+  await controller.request({ action: "observe", target }, otherOwner)
+  await expect(
+    controller.request(
+      { action: "file_target", target, reference: token },
+      otherOwner,
+    ),
+  ).rejects.toMatchObject({ code: "browser_reference_stale" })
+  await browser.request({ action: "observe", target })
+  await controller.finishTurn(otherOwner)
+  expect(attached).toBe(true)
+  await browser.request({
+    action: "stop",
+    target,
+    fromUrl: "https://owned.test/",
+  })
+  await expect(
+    controller.request({ action: "observe", target }, otherOwner),
+  ).rejects.toMatchObject({ code: "browser_busy" })
   sent.mockClear()
   view.webContents.emit(
     "before-input-event",

@@ -2,7 +2,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { ComputerControl } from "../../src/server/computer-control.ts"
 import {
+  bindComputerTool,
   connectComputerUse,
   disconnectComputerUse,
   readComputerUseStatus,
@@ -136,4 +138,53 @@ describe("computer use connection", () => {
       'instructions = "preserve this"\n',
     )
   })
+})
+
+it("admits AX-only computer observations for text models and releases the reader on completion", async () => {
+  const control = new ComputerControl()
+  const owner = {
+    sessionId: "session",
+    turnId: "turn",
+    interrupt: async () => {},
+    released: Promise.resolve(),
+  }
+  const tool = bindComputerTool(
+    {
+      toolName: { namespace: "computer", name: "observe" },
+      description: "observe",
+      inputSchema: {},
+      approvalRequirement: { kind: "none" },
+      effect: "observe",
+      async execute() {
+        return { ok: true, output: {}, content: "observed" }
+      },
+    },
+    control,
+    () => owner,
+  )
+  const context = { workspaceRoot: "/", turnId: owner.turnId }
+  for (const input of [
+    { action: "observe" },
+    { action: "zoom" },
+    { action: "wait_for_change", mode: "vision" },
+  ]) {
+    expect(await tool.execute(input, context)).toMatchObject({
+      ok: false,
+      code: "unsupported_model",
+    })
+    expect(
+      await tool.execute(input, {
+        ...context,
+        documentReading: { images: true, nativePdf: false },
+      }),
+    ).toMatchObject({ ok: true })
+  }
+  for (const input of [
+    { action: "list" },
+    { action: "query" },
+    { action: "observe", mode: "ax" },
+    { action: "wait_for" },
+  ])
+    expect(await tool.execute(input, context)).toMatchObject({ ok: true })
+  expect(control.acquire({ ...owner, sessionId: "other" })).toBeUndefined()
 })

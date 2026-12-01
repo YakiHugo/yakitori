@@ -89,3 +89,73 @@ it("keeps a timed-out mutation quarantined until the owning tab cleanup is confi
     control.request({ action: "observe", target: tab }, second),
   ).resolves.toEqual({ ok: true })
 })
+
+it("allows another turn to use a tab after a read completes and retains an active writer", async () => {
+  const reading = Promise.withResolvers<void>()
+  const entered = Promise.withResolvers<void>()
+  const control = new BrowserControl({
+    async request(_input, owner) {
+      if (owner === first) {
+        entered.resolve()
+        await reading.promise
+      }
+      return { ok: true }
+    },
+    async finishTurn() {},
+    async closeSession() {},
+  })
+  control.track(first, async () => {})
+  control.track(second, async () => {})
+  const read = control.request({ action: "observe", target: tab }, first)
+  await entered.promise
+  const write = {
+    action: "stop" as const,
+    target: tab,
+    fromUrl: "https://fixture.test/",
+  }
+  await expect(control.request(write, second)).rejects.toMatchObject({
+    code: "browser_busy",
+  })
+  reading.resolve()
+  await read
+  await expect(control.request(write, second)).resolves.toEqual({ ok: true })
+  await expect(
+    control.request({ action: "observe", target: tab }, first),
+  ).rejects.toMatchObject({ code: "browser_busy" })
+  await control.finishTurn(first)
+  await control.finishTurn(second)
+})
+
+it("keeps failed observer cleanup attached to the retiring turn", async () => {
+  let rejectHandoff = true
+  const control = new BrowserControl({
+    async request(_input, owner) {
+      if (owner === second && rejectHandoff) {
+        rejectHandoff = false
+        throw new BrowserControlError(
+          "browser_cleanup_pending",
+          "Debugger did not detach",
+        )
+      }
+      return { ok: true }
+    },
+    async finishTurn() {},
+    async closeSession() {},
+  })
+  control.track(first, async () => {})
+  control.track(second, async () => {})
+  const third = { sessionId: "third", turnId: "third" }
+  control.track(third, async () => {})
+  const read = { action: "observe" as const, target: tab }
+  await control.request(read, first)
+  await expect(control.request(read, second)).rejects.toMatchObject({
+    code: "browser_cleanup_pending",
+  })
+  await control.finishTurn(second)
+  await expect(control.request(read, third)).rejects.toMatchObject({
+    code: "browser_cleanup_pending",
+  })
+  await control.finishTurn(first)
+  await expect(control.request(read, third)).resolves.toEqual({ ok: true })
+  await control.finishTurn(third)
+})

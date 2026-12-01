@@ -13,10 +13,13 @@ type BrowserTurn = {
   released: PromiseWithResolvers<void>
   stopping?: Promise<void>
   closing: boolean
+  usedTabs?: boolean
 }
 
 type TabLease = {
   turn: BrowserTurn
+  exclusive: boolean
+  active: number
   cleanupPending: boolean
   instanceId?: string
 }
@@ -60,19 +63,27 @@ export class BrowserControl implements DesktopBrowser {
     )
       return this.#browser.request(input, owner, signal)
     const tabId = input.action === "new_tab" ? input.tabId : input.target.tabId
-    let lease = this.#tabs.get(tabId)
+    const previous = this.#tabs.get(tabId)
+    let lease = previous
     if (lease?.cleanupPending)
       throw new BrowserControlError(
         "browser_cleanup_pending",
         "This tab cannot be operated until its previous input cleanup is confirmed.",
       )
-    if (lease && lease.turn !== turn)
+    if (
+      lease &&
+      lease.turn !== turn &&
+      (lease.exclusive ||
+        lease.active > 0 ||
+        lease.turn.closing ||
+        lease.turn.stopping)
+    )
       throw new BrowserControlError(
         "browser_busy",
         "Another turn owns this tab. Choose another tab or wait for that turn to finish.",
       )
-    if (!lease) {
-      lease = { turn, cleanupPending: false }
+    if (!lease || lease.turn !== turn) {
+      lease = { turn, active: 0, exclusive: false, cleanupPending: false }
       this.#tabs.set(tabId, lease)
     }
     if (input.action !== "new_tab") {
@@ -83,9 +94,22 @@ export class BrowserControl implements DesktopBrowser {
         )
       lease.instanceId = input.target.instanceId
     }
+    turn.usedTabs = true
+    if (browserRequestMutates(input)) lease.exclusive = true
+    lease.active++
     try {
       return await this.#browser.request(input, owner, signal)
     } catch (cause) {
+      if (
+        cause instanceof BrowserControlError &&
+        cause.code === "browser_cleanup_pending" &&
+        previous &&
+        previous !== lease
+      ) {
+        // The desktop rejected the handoff before opening the new connection.
+        previous.cleanupPending = true
+        this.#tabs.set(tabId, previous)
+      }
       if (
         cause instanceof BrowserControlError &&
         (cause.code === "browser_cleanup_failed" ||
@@ -94,6 +118,8 @@ export class BrowserControl implements DesktopBrowser {
         lease.cleanupPending = true
       }
       throw cause
+    } finally {
+      lease.active--
     }
   }
 
@@ -106,7 +132,7 @@ export class BrowserControl implements DesktopBrowser {
       ([, lease]) => lease.turn === turn,
     )
     try {
-      if (leases.length > 0) await this.#browser.finishTurn(owner)
+      if (turn.usedTabs) await this.#browser.finishTurn(owner)
       for (const [tabId] of leases) this.#tabs.delete(tabId)
       this.#turns.delete(key)
       turn.released.resolve()
