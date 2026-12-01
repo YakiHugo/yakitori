@@ -3861,7 +3861,7 @@ describe("Turn processor", () => {
                 input: {
                   session_id: processId,
                   chars: "",
-                  yield_time_ms: 1_000,
+                  yield_time_ms: 5_000,
                   max_output_tokens: 100,
                 },
               },
