@@ -124,6 +124,21 @@ it("publishes staged presentation and short Chinese search hits with the journal
     expect(
       owner.connection.prepare("SELECT title FROM sidebar_entries").get(),
     ).toEqual({ title: "Draft" })
+    await sidebar.update({
+      type: "session",
+      sessionId: id,
+      title: "Renamed conversation",
+    })
+    const exported = await promisify(execFile)(process.execPath, [
+      "scripts/export-session.ts",
+      "--database",
+      join(root, "sessions.sqlite"),
+      "--session",
+      id,
+      "--format",
+      "markdown",
+    ])
+    expect(exported.stdout.split("\n")[0]).toBe("# Renamed conversation")
     for (const [searchTerm, ends] of [
       ["好", [2, 5]],
       ["你好", [2, 5]],

@@ -28,16 +28,28 @@ else {
   const head = journal.head(values.session)
   if (!head) throw new Error("Session not found.")
   const thread = journal.read(head.rolloutId)
+  const sidebarTitle =
+    values.format === "markdown" &&
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE name='sidebar_entries'").get()
+      ? db
+          .prepare("SELECT title FROM sidebar_entries WHERE thread_id=?")
+          .get(values.session)?.title
+      : undefined
   db.exec("COMMIT")
   for (const record of thread.rollout) {
     const line =
-      values.format === "jsonl" ? JSON.stringify(record) : markdown(record)
+      values.format === "jsonl"
+        ? JSON.stringify(record)
+        : markdown(
+            record,
+            typeof sidebarTitle === "string" ? sidebarTitle : undefined,
+          )
     if (!process.stdout.write(`${line}\n`)) await once(process.stdout, "drain")
   }
 }
-function markdown({ seq, item }: StoredRolloutItem) {
+function markdown({ seq, item }: StoredRolloutItem, title?: string) {
   if (item.type === "session_meta")
-    return `# ${item.metadata.title ?? item.metadata.id}\n\nSession \`${item.metadata.id}\` · rollout \`${item.metadata.rolloutId}\`\n`
+    return `# ${title ?? item.metadata.title ?? item.metadata.id}\n\nSession \`${item.metadata.id}\` · rollout \`${item.metadata.rolloutId}\`\n`
   if (item.type === "response_item" || item.type === "agent_message") {
     const message = item.item.item
     return `## ${seq}. ${message.role}\n\n${"content" in message ? message.content.map((part) => ("text" in part ? part.text : JSON.stringify(part))).join("\n") : JSON.stringify(message)}\n`
