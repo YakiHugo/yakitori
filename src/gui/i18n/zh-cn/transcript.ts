@@ -84,6 +84,9 @@ export const zhCNTranscript = {
   "Computer control": "桌面控制",
   "Can control local apps, send input, and access the clipboard.":
     "可控制本机应用、发送输入并访问剪贴板。",
+  "Model source": "模型来源",
+  "Changes a model connection or uses credentials to contact a model source.":
+    "修改模型连接，或使用凭据访问模型来源。",
   "MCP tool": "MCP 工具",
   "The MCP server marks this tool as potentially destructive.":
     "该 MCP 服务已将此工具标记为可能具有破坏性。",

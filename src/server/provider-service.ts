@@ -17,6 +17,8 @@ export type {
   ProviderWriteInput,
 } from "../protocol/providers.ts"
 
+import { isDeepStrictEqual } from "node:util"
+import { waitForTurnReadiness } from "../runtime/turn-readiness.ts"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { ModelNotConfiguredError } from "../runtime/models/configured-models-manager.ts"
@@ -48,6 +50,24 @@ import type {
 import { createSubscriptionProvider } from "./subscription-provider.ts"
 import type { UserConfigStore } from "./user-config.ts"
 
+type ProviderDraftContext = Readonly<{
+  signal?: AbortSignal | undefined
+  previous?: ProviderConfiguration | undefined
+}>
+
+function checkDraftSource(
+  context: ProviderDraftContext | undefined,
+  stored: StoredProviderConfiguration | undefined,
+) {
+  context?.signal?.throwIfAborted()
+  if (!context?.previous) return
+  const { credentialRef: _credential, ...configuration } = stored ?? {}
+  if (!isDeepStrictEqual(configuration, context.previous))
+    throw new ConfigurationError(
+      "The source changed after this request was prepared. Review it and try again.",
+    )
+}
+
 export type ProviderService = {
   resolveCredential(id: string): Promise<string | undefined>
   readModels(provider: string): Promise<ModelCatalogResponse>
@@ -63,25 +83,45 @@ export type ProviderService = {
   ): Promise<ModelCatalogResponse>
   refreshCatalog(provider: string): Promise<ModelCatalogResponse>
   read(): Promise<ProviderConfigurationResponse>
-  write(input: ProviderWriteInput): Promise<ProviderConfigurationResponse>
-  delete(id: string): Promise<ProviderConfigurationResponse>
+  write(
+    input: ProviderWriteInput,
+    context?: ProviderDraftContext,
+  ): Promise<ProviderConfigurationResponse>
+  delete(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<ProviderConfigurationResponse>
   test(input: ProviderWriteInput): Promise<Readonly<{ ok: true }>>
   discover(
     input: ProviderWriteInput,
+    context?: ProviderDraftContext,
   ): Promise<
     readonly import("../runtime/models/provider-presets.ts").ConfiguredModel[]
   >
   reload(): Promise<Readonly<Record<string, ModelProvider>>>
-  refreshModels(id: string): Promise<ProviderConfigurationResponse>
-  preview(input: ProviderWriteInput): Promise<
+  refreshModels(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<ProviderConfigurationResponse>
+  preview(
+    input: ProviderWriteInput,
+    context?: ProviderDraftContext,
+  ): Promise<
     Readonly<{
       configuration: ProviderConfiguration
       models: readonly ConfiguredModel[]
       credentialChanges: boolean
     }>
   >
-  restore(undoId: string): Promise<ProviderConfigurationResponse>
-  move(id: string, beforeId?: string): Promise<ProviderConfigurationResponse>
+  restore(
+    undoId: string,
+    signal?: AbortSignal,
+  ): Promise<ProviderConfigurationResponse>
+  move(
+    id: string,
+    beforeId?: string,
+    signal?: AbortSignal,
+  ): Promise<ProviderConfigurationResponse>
   login(
     id: string,
     reauthenticate?: boolean,
@@ -146,7 +186,8 @@ export function createProviderService(
       catalog = createProviderModelCatalog({
         directory: join(input.credentialDirectory, "..", "provider-models"),
         identity,
-        discover: () => discoverProviderModels(configuration, key),
+        discover: (signal) =>
+          discoverProviderModels(configuration, key, signal),
         changed: () => input.changed?.(),
         ...(input.now ? { now: input.now } : {}),
         ...(input.catalogTtlMs === undefined
@@ -354,12 +395,17 @@ export function createProviderService(
       )
     return { id, configuration, apiKey: value.apiKey }
   }
-  const discoverInput = async (value: ProviderWriteInput) => {
+  const discoverInput = async (
+    value: ProviderWriteInput,
+    context?: ProviderDraftContext,
+  ) => {
+    context?.signal?.throwIfAborted()
     const { id, configuration, apiKey } = validateInput(value)
     const previous =
       id === undefined
         ? undefined
         : (await input.userConfig.readConfiguration()).modelProviders?.[id]
+    checkDraftSource(context, previous)
     if (
       configuration.authentication === "codex_cli" ||
       configuration.authentication === "grok_cli"
@@ -374,7 +420,10 @@ export function createProviderService(
         throw new ConfigurationError(
           "Connect this CLI account before loading its models.",
         )
-      await modelManager(id).refresh({ force: true })
+      const refreshing = modelManager(id).refresh({ force: true })
+      if (context?.signal)
+        await waitForTurnReadiness(refreshing, context.signal)
+      else await refreshing
       return (await readModels(id)).models
     }
     const key =
@@ -389,7 +438,7 @@ export function createProviderService(
       throw new ConfigurationError(
         "Enter an API key or choose a local service that needs no key.",
       )
-    return discoverProviderModels(configuration, key)
+    return discoverProviderModels(configuration, key, context?.signal)
   }
   const modelManager = (provider: string) => {
     requireModelSettingsProvider(provider)
@@ -561,7 +610,8 @@ export function createProviderService(
     },
     reload,
     discover: discoverInput,
-    async move(id, beforeId) {
+    async move(id, beforeId, signal) {
+      signal?.throwIfAborted()
       if (beforeId !== undefined) requireProviderId(beforeId)
       const snapshot = await input.userConfig.readSnapshot()
       const entries = Object.entries(await readConfigurations())
@@ -579,6 +629,7 @@ export function createProviderService(
           : next.findIndex((entry) => entry[0] === beforeId)
       if (id === beforeId) return read()
       next.splice(index, 0, source)
+      signal?.throwIfAborted()
       await input.userConfig.writeValue({
         keyPath: ["model_providers"],
         value: Object.fromEntries(
@@ -591,18 +642,20 @@ export function createProviderService(
       await reload()
       return read()
     },
-    async preview(value) {
+    async preview(value, context) {
+      context?.signal?.throwIfAborted()
       const validated = validateInput(value)
       const models = validated.configuration.models.length
         ? validated.configuration.models
-        : await discoverInput(value)
+        : await discoverInput(value, context)
       return {
         configuration: validated.configuration,
         models,
         credentialChanges: value.apiKey !== undefined,
       }
     },
-    async restore(undoId) {
+    async restore(undoId, signal) {
+      signal?.throwIfAborted()
       const snapshot = await input.userConfig.readSnapshot()
       const current = snapshot.configuration.modelProviders ?? {}
       const change = await history.read(undoId, current)
@@ -614,6 +667,7 @@ export function createProviderService(
         current[change.id],
         change.before,
       )
+      signal?.throwIfAborted()
       await input.userConfig.writeValue({
         keyPath: ["model_providers"],
         value: Object.fromEntries(
@@ -630,7 +684,8 @@ export function createProviderService(
       await reload()
       return { ...(await read()), undoId: redoId }
     },
-    async refreshModels(id) {
+    async refreshModels(id, signal) {
+      signal?.throwIfAborted()
       const configuration = (await readConfigurations())[requireProviderId(id)]
       if (!configuration)
         throw new ConfigurationError("Provider connection does not exist.")
@@ -638,13 +693,16 @@ export function createProviderService(
         configuration.authentication === "codex_cli" ||
         configuration.authentication === "grok_cli"
       ) {
-        await modelManager(id).refresh({ force: true })
+        signal?.throwIfAborted()
+        const refreshing = modelManager(id).refresh({ force: true })
+        if (signal) await waitForTurnReadiness(refreshing, signal)
+        else await refreshing
         return read()
       }
       const key = await resolveKey(configuration)
       if (!key)
         throw new ConfigurationError("This connection needs an API key.")
-      await catalogFor(id, configuration, key).refresh()
+      await catalogFor(id, configuration, key).refresh(signal)
       await reload()
       return read()
     },
@@ -670,7 +728,8 @@ export function createProviderService(
         throw new ConfigurationError("Subscription login is unavailable.")
       return subscriptions.importAccount(id, text)
     },
-    async write(value) {
+    async write(value, context) {
+      context?.signal?.throwIfAborted()
       const validated = validateInput(value)
       const configuration = validated.configuration
       let snapshot = await input.userConfig.readSnapshot()
@@ -678,6 +737,7 @@ export function createProviderService(
         validated.id === undefined
           ? undefined
           : snapshot.configuration.modelProviders?.[validated.id]
+      checkDraftSource(context, before)
       const sameSource =
         before !== undefined &&
         validated.apiKey === undefined &&
@@ -699,11 +759,12 @@ export function createProviderService(
         configuration.authentication === "codex_cli" ||
         configuration.authentication === "grok_cli"
           ? undefined
-          : await discoverInput(value)
+          : await discoverInput(value, context)
       const apiKey = validated.apiKey
       if (discovered) snapshot = await input.userConfig.readSnapshot()
       const previous = snapshot.configuration.modelProviders ?? {}
       const id = validated.id ?? `account_${randomUUID()}`
+      checkDraftSource(context, previous[id])
       const newReference =
         apiKey === undefined ? undefined : await credentials.write(apiKey)
       const credentialRef =
@@ -722,6 +783,7 @@ export function createProviderService(
           const key = apiKey ?? (await resolveKey(stored))
           if (key) await catalogFor(id, configuration, key).seed(discovered)
         }
+        context?.signal?.throwIfAborted()
         await input.userConfig.writeValue({
           keyPath: ["model_providers"],
           value: Object.fromEntries(
@@ -742,7 +804,8 @@ export function createProviderService(
       connections.delete(id)
       return { ...(await read()), undoId }
     },
-    async delete(value) {
+    async delete(value, signal) {
+      signal?.throwIfAborted()
       const id = requireProviderId(value)
       const snapshot = await input.userConfig.readSnapshot()
       const previous = snapshot.configuration.modelProviders ?? {}
@@ -755,6 +818,7 @@ export function createProviderService(
           .map(([name, provider]) => [name, providerConfigValue(provider)]),
       )
       const undoId = await history.record(id, removed, undefined)
+      signal?.throwIfAborted()
       await input.userConfig.writeValue({
         keyPath: ["model_providers"],
         value: next,

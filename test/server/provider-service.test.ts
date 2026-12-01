@@ -8,6 +8,8 @@ import {
   type ModelRequest,
 } from "../../src/runtime/index.ts"
 import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
+import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
+import { resolveToolPermissionRequest } from "../../src/runtime/tool-permissions.ts"
 import { ConfigurationError } from "../../src/server/config-errors.ts"
 import { createModelSourceTool } from "../../src/server/model-source-tools.ts"
 import {
@@ -71,6 +73,168 @@ const configuration = {
 } as const
 
 describe("provider configuration", () => {
+  it("requests approval before using a new credential binding or changing a model source", async () => {
+    const { service } = await fixture()
+    const saved = await service.write({
+      id: "personal",
+      configuration,
+      apiKey: "test-key",
+    })
+    const registry = createToolRegistry([createModelSourceTool(service)])
+    const plan = registry.finalize({
+      enabledTrustedTools: new Set(["configure_model_sources"]),
+      customToolMode: "function",
+      wireProtocol: "meta_dispatch",
+    })
+    const context = { workspaceRoot: tmpdir() }
+    const permission = async (args: Record<string, unknown>) =>
+      resolveToolPermissionRequest(
+        await plan.approvalRequirement(
+          "configure_model_sources",
+          args,
+          context,
+        ),
+        "auto_file_tools",
+      )
+    try {
+      for (const args of [
+        {
+          action: "discover",
+          id: "personal",
+          base_url: "https://catalog.example/v1",
+        },
+        {
+          action: "preview",
+          id: "personal",
+          model_ids: [],
+          api_backend: "messages",
+        },
+        {
+          action: "preview",
+          base_url: "https://catalog.example/v1",
+          env_key: "FIXTURE_MODEL_KEY",
+        },
+        {
+          action: "discover",
+          base_url: "https://catalog.example/v1",
+          api_key: "test-key",
+        },
+        { action: "save", id: "personal" },
+        { action: "remove", id: "personal" },
+        { action: "move", id: "personal" },
+        { action: "restore", undo_id: saved.undoId },
+      ]) {
+        const requirement = await permission(args)
+        expect(requirement).toMatchObject({
+          action: "model_source_change",
+          subject: expect.stringContaining(args.action),
+        })
+        expect(JSON.stringify(requirement)).not.toContain("test-key")
+      }
+      for (const args of [
+        { action: "list" },
+        { action: "discover", id: "personal" },
+        {
+          action: "preview",
+          id: "personal",
+          base_url: "https://catalog.example/v1",
+          model_ids: ["chosen"],
+        },
+        {
+          action: "discover",
+          authentication: "none",
+          base_url: "https://catalog.example/v1",
+        },
+      ])
+        expect(await permission(args)).toBeUndefined()
+      // Settings can change while another tool waits for approval in this batch.
+      const read = { action: "discover", id: "personal" }
+      expect(await permission(read)).toBeUndefined()
+      await service.write({
+        id: "personal",
+        configuration: {
+          ...configuration,
+          baseURL: "http://127.0.0.1:2/v1",
+          enabled: false,
+        },
+        apiKey: "replacement",
+      })
+      const fetch = vi.fn()
+      vi.stubGlobal("fetch", fetch)
+      expect(
+        await plan.execute("configure_model_sources", read, context),
+      ).toMatchObject({
+        ok: false,
+        message: expect.stringContaining("source changed"),
+      })
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      await plan.release()
+      await registry.dispose()
+    }
+  })
+
+  it("clears the environment binding when the tool switches to a different credential source", async () => {
+    const { service } = await fixture()
+    await service.write({
+      id: "personal",
+      configuration: {
+        ...configuration,
+        authentication: "environment",
+        envKey: "SOURCE_TOKEN",
+      },
+    })
+    const tool = createModelSourceTool(service)
+    for (const authentication of ["none", "stored"]) {
+      const result = await tool.execute(
+        { action: "preview", id: "personal", authentication },
+        { workspaceRoot: tmpdir() },
+      )
+      expect(result).toMatchObject({
+        ok: true,
+        output: { configuration: { authentication } },
+      })
+      if (
+        !result.ok ||
+        typeof result.output !== "object" ||
+        !result.output ||
+        !("configuration" in result.output)
+      )
+        throw new Error("Missing preview")
+      expect(result.output.configuration).not.toHaveProperty("envKey")
+    }
+  })
+
+  it("aborts catalog discovery before a model-authored save can persist the source", async () => {
+    const { service } = await fixture()
+    const started = Promise.withResolvers<AbortSignal>()
+    vi.stubGlobal("fetch", (_url: URL, { signal }: RequestInit) => {
+      if (!signal)
+        throw new Error("Catalog request did not receive the turn signal")
+      started.resolve(signal)
+      return new Promise<Response>((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      )
+    })
+    const controller = new AbortController()
+    const tool = createModelSourceTool(service)
+    const pending = tool.execute(
+      {
+        action: "save",
+        base_url: "https://catalog.example/v1",
+        authentication: "none",
+      },
+      { workspaceRoot: tmpdir(), signal: controller.signal },
+    )
+    const signal = await started.promise
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" })
+    expect(signal.aborted).toBe(true)
+    expect((await service.read()).providers).toEqual([])
+  })
+
   it("applies account metadata changes without requiring another catalog request", async () => {
     const fetch = vi
       .fn()

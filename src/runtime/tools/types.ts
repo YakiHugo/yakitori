@@ -26,6 +26,7 @@ export type ToolApprovalAction =
   | "network_fetch"
   | "browser_action"
   | "browser_file_upload"
+  | "model_source_change"
   | "computer_control"
   | "mcp_tool"
 
