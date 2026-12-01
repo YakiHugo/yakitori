@@ -8,6 +8,10 @@ import {
   type ModelRequest,
 } from "../../src/runtime/index.ts"
 import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
+import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
+import { executeToolCalls } from "../../src/runtime/tool-execution.ts"
+import { createToolExecutionGate } from "../../src/runtime/tool-execution-gate.ts"
+import { createVisibleFileObservations } from "../../src/runtime/tools/visible-file-observations.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { resolveToolPermissionRequest } from "../../src/runtime/tool-permissions.ts"
 import { ConfigurationError } from "../../src/server/config-errors.ts"
@@ -171,6 +175,103 @@ describe("provider configuration", () => {
     } finally {
       await plan.release()
       await registry.dispose()
+    }
+  })
+
+  it("shows the destination path and sends no catalog request when a same-host change is denied", async () => {
+    const { service } = await fixture()
+    const requests: (string | undefined)[] = []
+    const endpoint = createServer((request, response) => {
+      requests.push(request.url)
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ data: [{ id: "fixture-model" }] }))
+    })
+    await new Promise<void>((resolve) =>
+      endpoint.listen(0, "127.0.0.1", resolve),
+    )
+    const registry = createToolRegistry([createModelSourceTool(service)])
+    const toolPlan = registry.finalize({
+      enabledTrustedTools: new Set(["configure_model_sources"]),
+      customToolMode: "function",
+      wireProtocol: "meta_dispatch",
+    })
+    try {
+      const address = endpoint.address()
+      if (!address || typeof address === "string")
+        throw new Error("Missing fixture endpoint")
+      const origin = `http://127.0.0.1:${address.port}`
+      const destination = `${origin}/tenant-b/v1`
+      await service.write({
+        id: "personal",
+        configuration: {
+          ...configuration,
+          baseURL: `${origin}/tenant-a/v1`,
+          enabled: false,
+        },
+        apiKey: "fixture-stored-key",
+      })
+      const permissionGate = createPermissionGate()
+      const results = await Array.fromAsync(
+        executeToolCalls({
+          toolPlan,
+          permissionGate,
+          toolExecutionGate: createToolExecutionGate(),
+          workspaceRoot: tmpdir(),
+          threadId: "thread_test",
+          turnId: "turn_test",
+          rolloutId: "rollout_test",
+          documentReading: { nativePdf: false, images: false },
+          historyOutputBudget: { maxBytes: 8192, maxLines: 100 },
+          signal: new AbortController().signal,
+          approvalPolicy: "auto_file_tools",
+          permissionTimeoutMs: 2000,
+          visibleFileObservations: createVisibleFileObservations(),
+          rolloutAssets: undefined,
+          recordToolStarted: async () => {},
+          recordNestedToolResult: async () => {},
+          reportOperationalFailure: (cause) => {
+            throw cause
+          },
+          publishPermissionEvent(event) {
+            if (event.type !== "permission.requested") return
+            expect(event.subject).toContain(destination)
+            expect(JSON.stringify(event)).not.toContain("fixture-stored-key")
+            expect(
+              permissionGate.resolve({
+                sessionId: event.sessionId,
+                turnId: event.turnId,
+                permissionRequestId: event.permissionRequestId,
+                behavior: "deny",
+              }),
+            ).toBe(true)
+          },
+          calls: [
+            {
+              type: "tool_call",
+              id: "catalog",
+              name: "use_tool",
+              input: {
+                tool_name: "configure_model_sources",
+                tool_input: {
+                  action: "discover",
+                  id: "personal",
+                  base_url: destination,
+                },
+              },
+            },
+          ],
+        }),
+      )
+      expect(results.map((entry) => entry.result)).toMatchObject([
+        { ok: false, code: "permission_deny" },
+      ])
+      expect(requests).toEqual([])
+    } finally {
+      await toolPlan.release()
+      await registry.dispose()
+      endpoint.closeAllConnections()
+      await new Promise<void>((resolve) => endpoint.close(() => resolve()))
     }
   })
 

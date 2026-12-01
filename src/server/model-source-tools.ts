@@ -349,10 +349,11 @@ async function parseDraft(input: unknown, service: ProviderService) {
         (record.action === "preview" && !configuration.models.length)) &&
       providerDiscoveryPolicy(providerServiceForEndpoint(configuration))
         .source !== "preset"
+    const endpoint = new URL(configuration.baseURL)
     const savedBinding =
       previous !== undefined &&
       params.apiKey === undefined &&
-      new URL(configuration.baseURL).href === new URL(previous.baseURL).href &&
+      endpoint.href === new URL(previous.baseURL).href &&
       configuration.wireApi === previous.wireApi &&
       configuration.authentication === previous.authentication &&
       configuration.envKey === previous.envKey
@@ -361,7 +362,7 @@ async function parseDraft(input: unknown, service: ProviderService) {
     const subject = [
       record.action,
       id,
-      new URL(configuration.baseURL).origin,
+      `${endpoint.origin}${endpoint.pathname}`,
       configuration.wireApi,
       configuration.authentication === "environment"
         ? configuration.envKey
