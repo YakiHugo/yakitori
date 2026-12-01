@@ -1,5 +1,6 @@
 import {
   BrowserControlError,
+  browserDownloadObservationState,
   type DesktopBrowser,
   parseBrowserRequest,
 } from "../protocol/desktop-browser.ts"
@@ -74,6 +75,12 @@ export function createBrowserWaitTool(browser: DesktopBrowser): RuntimeTool {
         return {
           ok: true,
           output,
+          observationState:
+            until === "download"
+              ? browserDownloadObservationState(data.state, data.expired)
+              : data.matched === false
+                ? "pending"
+                : "settled",
           content: browserDataText("browser-wait", JSON.stringify(output)),
         }
       } catch (cause) {

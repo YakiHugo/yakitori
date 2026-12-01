@@ -1,6 +1,6 @@
 import type { ModelToolResultMessage } from "../kernel/index.ts"
 import { fingerprintOperation } from "../kernel/operation.ts"
-import { isJsonObject, type JsonValue } from "../protocol/json.ts"
+import type { JsonValue } from "../protocol/json.ts"
 import type { ToolEffect, ToolExecutionResult } from "./tools/types.ts"
 
 // Local execution safety boundaries. Give the model three opportunities to
@@ -29,16 +29,12 @@ export class RepeatedToolCalls {
   ): void {
     // A successful opaque/mutating call can advance external state with an
     // identical receipt (in particular write_stdin on a quiet live process or
-    // a mailbox timeout). An unmatched browser wait is also legitimate work.
+    // a mailbox timeout). A tool that knows it only observed state may override
+    // its default effect for this result.
     if (
-      (result.ok &&
-        (effect !== "observe" ||
-          (name === "browser_wait" &&
-            isJsonObject(result.output) &&
-            result.output.matched === false))) ||
-      (!result.ok &&
-        name === "browser_wait" &&
-        result.code === "browser_timeout")
+      result.ok &&
+      (result.observationState === "pending" ||
+        (result.observationState === undefined && effect !== "observe"))
     ) {
       this.reset()
       return

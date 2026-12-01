@@ -2,8 +2,12 @@ import { expect, it } from "vitest"
 import {
   BrowserControlError,
   type BrowserRequest,
+  type DesktopBrowser,
 } from "../../src/protocol/desktop-browser.ts"
+import type { JsonObject } from "../../src/protocol/events.ts"
+import { RepeatedToolCalls } from "../../src/runtime/repeated-tool-calls.ts"
 import { createBrowserActTool } from "../../src/server/browser-act-tool.ts"
+import { createBrowserWaitTool } from "../../src/server/browser-wait-tool.ts"
 
 const target = {
   tabId: "selected",
@@ -15,6 +19,85 @@ const context = {
   threadId: "session",
   turnId: "turn",
 }
+
+it.each([
+  ["browser_wait", { until: "download" }],
+  ["browser_act", { action: "download", operation: "status" }],
+  ["browser_act", { action: "download", operation: "wait" }],
+] as const)(
+  "detects repeated terminal download observations through %s %j and allows pending polls",
+  async (name, parameters) => {
+    const downloadId = "browser_download_00000000-0000-4000-8000-000000000001"
+    let snapshot: JsonObject = { state: "armed", expired: false }
+    const browser: DesktopBrowser = {
+      async request(request) {
+        if (request.action === "download_target") return { target }
+        if (
+          request.action === "download_status" ||
+          request.action === "download_wait"
+        )
+          return { downloadId, ...snapshot }
+        throw new Error(`Unexpected ${request.action}`)
+      },
+      async finishTurn() {},
+      async closeSession() {},
+    }
+    const tool =
+      name === "browser_wait"
+        ? createBrowserWaitTool(browser)
+        : createBrowserActTool(browser)
+    const input = { ...parameters, downloadId }
+    const calls = new RepeatedToolCalls()
+    async function sample() {
+      const result = await tool.execute(input, context)
+      if (!result.ok) throw new Error(result.message)
+      calls.observe(tool.toolName.name, input, tool.effect, result, {
+        content: [{ type: "text", text: result.content }],
+      })
+      return calls.beforeSampling()
+    }
+    for (const state of ["armed", "progressing"]) {
+      snapshot = { state, expired: state === "progressing" }
+      for (let i = 0; i < 13; i++) expect(await sample()).toBeUndefined()
+    }
+    for (const state of ["interrupted", "cancelled", "completed", "armed"]) {
+      snapshot = { state, expired: true }
+      for (let i = 1; i < 12; i++) {
+        const reminder = await sample()
+        if (i === 3) expect(reminder).toContain("3 consecutive times")
+      }
+      await expect(sample()).rejects.toThrow("12 consecutive calls")
+    }
+  },
+)
+
+it("continues waiting for a page condition and counts repeated desktop failures", async () => {
+  let disconnected = false
+  const tool = createBrowserWaitTool({
+    async request(request) {
+      if (request.action === "target")
+        return { target, url: "https://page.test" }
+      if (disconnected)
+        throw new BrowserControlError("browser_timeout", "Desktop timed out.")
+      return { target, matched: false, timedOut: true }
+    },
+    async finishTurn() {},
+    async closeSession() {},
+  })
+  const calls = new RepeatedToolCalls()
+  const input = { until: "text", value: "ready" }
+  async function sample() {
+    const result = await tool.execute(input, context)
+    calls.observe(tool.toolName.name, input, tool.effect, result, {
+      content: [{ type: "text", text: result.content }],
+    })
+    return calls.beforeSampling()
+  }
+  for (let i = 0; i < 13; i++) expect(await sample()).toBeUndefined()
+  disconnected = true
+  for (let i = 1; i < 12; i++) await sample()
+  await expect(sample()).rejects.toThrow("12 consecutive calls")
+})
 
 it("preflights all batch steps against one tab and stops at the first unconfirmed action", async () => {
   const actions: BrowserRequest[] = []

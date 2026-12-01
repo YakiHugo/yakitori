@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
 import {
   BrowserControlError,
+  browserDownloadObservationState,
   isBrowserDownloadUrl,
   type BrowserTarget,
   type DesktopBrowser,
@@ -603,6 +604,15 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
         return {
           ok: true,
           output,
+          ...(action === "download" &&
+          (fields.operation === "status" || fields.operation === "wait")
+            ? {
+                observationState: browserDownloadObservationState(
+                  result.state,
+                  result.expired,
+                ),
+              }
+            : {}),
           content: browserDataText(
             "browser-action-result",
             JSON.stringify(output),

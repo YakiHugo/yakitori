@@ -101,6 +101,9 @@ export type ToolSuccess = Readonly<{
   output: JsonValue
   content: string
   presentation?: ToolResultPresentation
+  // A mixed-effect tool can report a read-only result. Pending observations
+  // can still change externally even when several polls return the same data.
+  observationState?: "pending" | "settled"
 }>
 
 export type ToolFailure = Readonly<{
