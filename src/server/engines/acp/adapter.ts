@@ -34,6 +34,7 @@ type Session = {
   connection?: AcpStdioConnection
   capabilities?: EngineCapabilities
   startupUpdates: { sessionId: string; update: Record<string, unknown> }[]
+  observingBackground: boolean
   backgroundTurnId?: string
   messageTurns: Map<string, string>
   tools: Map<string, { turnId: string; background: boolean; open: boolean }>
@@ -185,6 +186,10 @@ export class AcpEngine implements EngineAdapter {
                 status: "disconnected",
                 message: error.message,
               })
+            if (session.observingBackground) {
+              session.observingBackground = false
+              this.emit(session, { type: "observation.ended" })
+            }
           }
           void connection
             .close()
@@ -270,6 +275,7 @@ export class AcpEngine implements EngineAdapter {
       messageTurns: new Map(),
       tools: new Map(),
       startupUpdates: [],
+      observingBackground: false,
       listeners: new Set(),
       backlog: [],
       requests: new Map(),
@@ -477,6 +483,7 @@ export class AcpEngine implements EngineAdapter {
     const turnId = `acp_turn_${randomUUID()}`
     const result = { status: "accepted" as const, turnId }
     session.requests.set(input.requestId, result)
+    // A new prompt starts a new display group. Background observation lasts until disconnect.
     delete session.backgroundTurnId
     session.active = { turnId, cancelling: false }
     this.emit(session, { type: "turn.status", turnId, status: "accepted" })
@@ -679,6 +686,7 @@ export class AcpEngine implements EngineAdapter {
       // ACP v1 has no prompt ID on notifications and no terminal response for unsolicited activity.
       // A local display turn groups it without occupying the foreground prompt slot.
       session.backgroundTurnId = `acp_turn_${randomUUID()}`
+      session.observingBackground = true
       this.emit(session, {
         type: "turn.background",
         turnId: session.backgroundTurnId,

@@ -44,7 +44,6 @@ export type ObservedEngineEvent = Readonly<{
   createdAt: number
   event:
     | EngineEvent
-    | Readonly<{ type: "observation.ended" }>
     | Readonly<{
         type: "input.submitted"
         requestId: string
@@ -156,8 +155,7 @@ export class ExternalSessionService {
             })
         }
       }
-      // A background tool or approval can outlive every prompt receipt.
-      // Fence the old stream once, even if the application died before EOF.
+      // End any background observation that survived a crash before EOF.
       const backgrounds = this.#database
         .prepare(
           "SELECT id FROM external_sessions WHERE engine_id = ? AND json_extract(data, '$.observingBackground') = 1",

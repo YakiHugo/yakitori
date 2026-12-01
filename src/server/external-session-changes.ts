@@ -82,10 +82,12 @@ export function externalSessionActivity(
 ): EngineSessionActivity {
   const row = db
     .prepare(`SELECT
-    (SELECT turn_id FROM external_activity_turns WHERE session_id=? AND background=0) AS foreground,
-    (SELECT COUNT(*) FROM external_activity_permissions WHERE session_id=?) AS permissions,
-    EXISTS(SELECT 1 FROM external_activity_tools WHERE session_id=?) AS background`)
-    .get(id, id, id)
+    (SELECT turn_id FROM external_activity_turns WHERE session_id=s.id AND background=0) AS foreground,
+    (SELECT COUNT(*) FROM external_activity_permissions WHERE session_id=s.id) AS permissions,
+    (json_extract(s.data,'$.observingBackground') = 1 OR
+     EXISTS(SELECT 1 FROM external_activity_tools WHERE session_id=s.id)) AS background
+    FROM external_sessions s WHERE s.id=?`)
+    .get(id)
   const activeTurnId =
     typeof row?.foreground === "string" ? row.foreground : undefined
   const pendingApprovalCount = Number(row?.permissions ?? 0)
@@ -113,7 +115,7 @@ export function updateExternalActivity(
     db.prepare(
       "INSERT OR IGNORE INTO external_activity_turns VALUES (?,?,1)",
     ).run(id, event.turnId)
-    return false
+    return true
   }
   if (event.type === "observation.ended") {
     db.prepare(

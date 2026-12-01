@@ -419,7 +419,7 @@ describe("external app session persistence", () => {
       const { id } = await service.create({ cwd: "/project" })
       const cursor = service.cursor(id)
       fixture.emit({ type: "turn.background", turnId: "wake" })
-      expect(service.summary(id).activity?.status).toBe("idle")
+      expect(service.summary(id).activity?.status).toBe("background")
       fixture.emit({
         type: "session.update",
         turnId: "wake",
@@ -431,6 +431,7 @@ describe("external app session persistence", () => {
       })
       expect(service.summary(id).activity?.status).toBe("background")
       fixture.emit({ type: "turn.status", turnId: "next", status: "running" })
+      expect(service.summary(id).activity?.status).toBe("running")
       fixture.emit({
         type: "permission.requested",
         turnId: "wake",
@@ -463,7 +464,7 @@ describe("external app session persistence", () => {
           status: "completed",
         },
       })
-      expect(service.summary(id).activity?.status).toBe("idle")
+      expect(service.summary(id).activity?.status).toBe("background")
       fixture.failNext()
       await expect(
         service.send(id, { requestId: "lost", text: "one" }),
@@ -626,6 +627,7 @@ describe("external app session persistence", () => {
         })
         const snapshot = service.read(session.id)
         if (!snapshot) throw new Error("Missing session")
+        expect(service.summary(session.id).activity?.status).toBe("idle")
         expect(
           snapshot.events.filter(
             ({ event }) => event.type === "observation.ended",

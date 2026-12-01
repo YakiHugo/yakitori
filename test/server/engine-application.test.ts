@@ -205,6 +205,57 @@ it("pushes transcript changes only to a subscribed connection and catches up aft
   expect(rpc.events.at(-1)?.seq).toBe(after)
 })
 
+it("shows unsolicited text as background activity and accepts a new foreground prompt", async () => {
+  const rpc = await start()
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const sessionId = session.id
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "schedule",
+    text: "wake",
+  })
+  await vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", { sessionId })
+    expect(
+      snapshot.events.some(({ event }) => observedText(event, "Morning")),
+    ).toBe(true)
+  })
+  const background = { status: "background", pendingApprovalCount: 0 }
+  await vi.waitFor(() =>
+    expect(rpc.summaries.at(-1)?.activity).toEqual(background),
+  )
+  await expect(rpc.callRaw("workbench/list", {})).resolves.toMatchObject({
+    sessions: [{ id: sessionId, active: false, activity: background }],
+  })
+  const beforeFollowup = rpc.summaries.length
+  await expect(
+    rpc.call("engineSession/send", {
+      sessionId,
+      requestId: "followup",
+      text: "overlap",
+    }),
+  ).resolves.toMatchObject({ status: "accepted" })
+  await vi.waitFor(() => {
+    const followup = rpc.summaries.slice(beforeFollowup)
+    expect(followup.map((session) => session.activity?.status)).toContain(
+      "running",
+    )
+    expect(followup.at(-1)?.activity).toEqual(background)
+  })
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "disconnect",
+    text: "die",
+  })
+  const idle = { status: "idle", pendingApprovalCount: 0 }
+  await vi.waitFor(() => expect(rpc.summaries.at(-1)?.activity).toEqual(idle))
+  await expect(rpc.callRaw("workbench/list", {})).resolves.toMatchObject({
+    sessions: [{ id: sessionId, active: false, activity: idle }],
+  })
+})
+
 it("runs configured ACP through production RPC, persists observed history, and retains it when unconfigured", async () => {
   let rpc = await start()
   const engines = await rpc.call("engine/list", {})
