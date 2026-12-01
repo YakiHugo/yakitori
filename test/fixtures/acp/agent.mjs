@@ -47,6 +47,9 @@ const outputMedia = (sessionId) => {
     update(sessionId, { sessionUpdate: "agent_message_chunk", content })
 }
 let prompt
+const historyCwd = process.env.ACP_HISTORY_CWD ?? process.cwd()
+const remoteIds = ["fixture:history/first", "fixture:history/second"]
+let resumedId
 let pendingPermission
 let effort = "fast"
 const configOptions = () => [
@@ -80,20 +83,88 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     reply(m.id, {
       protocolVersion: mode === "v2" ? 2 : 1,
       agentCapabilities: {
-        ...(["load", "load-media"].includes(mode) ? { loadSession: true } : {}),
+        ...(["history", "load", "load-media"].includes(mode)
+          ? { loadSession: true }
+          : {}),
         ...(mode === "config"
           ? { promptCapabilities: { image: true, embeddedContext: true } }
           : {}),
-        sessionCapabilities: ["resume", "config", "rejected-new"].includes(mode)
+        sessionCapabilities: [
+          "history",
+          "resume",
+          "config",
+          "rejected-new",
+        ].includes(mode)
           ? { resume: {}, list: {} }
-          : {},
+          : mode.startsWith("catalog-")
+            ? { list: {} }
+            : {},
       },
       authMethods: [],
       ...(mode === "steering"
         ? { _meta: { steering: { supported: true } } }
         : {}),
     })
+  } else if (m.method === "session/list") {
+    if (mode === "catalog-hang") {
+      process.stderr.write(`catalog pending ${process.pid}\n`)
+      return
+    }
+    if (mode === "catalog-malformed") {
+      reply(m.id, {
+        sessions: [{ sessionId: "invalid", cwd: "relative-path" }],
+      })
+      return
+    }
+    if (["resume", "config", "rejected-new"].includes(mode)) {
+      reply(m.id, { sessions: [] })
+      return
+    }
+    if (mode !== "history") process.exit(22)
+    if (m.params.cwd !== undefined && m.params.cwd !== historyCwd) {
+      reply(m.id, { sessions: [] })
+      return
+    }
+    if (m.params.cursor === undefined)
+      reply(m.id, {
+        sessions: [
+          {
+            sessionId: remoteIds[0],
+            cwd: historyCwd,
+            title: "History notes",
+            updatedAt: "2026-11-29T10:00:00Z",
+          },
+        ],
+        nextCursor: "page:2/+==",
+      })
+    else if (m.params.cursor === "page:2/+==")
+      reply(m.id, {
+        sessions: [
+          {
+            sessionId: remoteIds[1],
+            cwd: historyCwd,
+            title: "Older history",
+            updatedAt: null,
+          },
+        ],
+        nextCursor: null,
+      })
+    else
+      send({
+        id: m.id,
+        error: { code: -32602, message: "Unknown history cursor" },
+      })
   } else if (m.method === "session/new") {
+    if (mode === "history") {
+      send({
+        id: m.id,
+        error: {
+          code: -32601,
+          message: "New sessions are unavailable in this fixture",
+        },
+      })
+      return
+    }
     if (mode === "rejected-new") {
       process.stderr.write(`child ${process.pid}\n`)
       reply(m.id, {})
@@ -123,11 +194,25 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       process.exit(17)
     effort = m.params.value
     reply(m.id, { configOptions: configOptions() })
-  } else if (m.method === "session/resume") {
-    if (!["resume", "config", "rejected-new"].includes(mode)) process.exit(13)
-    reply(m.id, {})
-  } else if (m.method === "session/load") {
-    if (mode === "load") text(m.params.sessionId, "replayed history")
+  } else if (m.method === "session/resume" || m.method === "session/load") {
+    if (mode === "history" && !remoteIds.includes(m.params.sessionId)) {
+      send({
+        id: m.id,
+        error: { code: -32602, message: "Unknown historical session" },
+      })
+      return
+    }
+    resumedId = m.params.sessionId
+    if (m.method === "session/resume") {
+      if (!["history", "resume", "config", "rejected-new"].includes(mode))
+        process.exit(13)
+    } else if (mode === "history") {
+      update(resumedId, {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "Earlier historical question" },
+      })
+      text(resumedId, "Saved history reply")
+    } else if (mode === "load") text(m.params.sessionId, "replayed history")
     else if (mode === "load-media") {
       const user = (messageId, content) =>
         update(m.params.sessionId, {
@@ -160,7 +245,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (m.method === "session/prompt") {
     prompt = m
     const content = m.params.prompt[0].text
-    if (content === "Use the quote") {
+    if (content === "continue history") {
+      if (!resumedId || m.params.sessionId !== resumedId) process.exit(23)
+      text(resumedId, "Continued original history")
+      reply(m.id, { stopReason: "end_turn" })
+    } else if (content === "Use the quote") {
       const resource = m.params.prompt.find(
         (part) => part.type === "resource",
       )?.resource

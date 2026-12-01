@@ -5,10 +5,13 @@ import type {
   EngineBinding,
   EngineCapabilities,
   EngineEvent,
+  EngineHistoryPage,
   EngineInput,
   EnginePermissionResponse,
   EngineSendResult,
 } from "../engine.ts"
+import { EngineSessionStateError } from "../engine.ts"
+import { readAcpHistoryPage } from "./history.ts"
 import { initializeAcp } from "./initialize.ts"
 import {
   type AcpCommand,
@@ -16,6 +19,10 @@ import {
   AcpStdioConnection,
   object,
 } from "./stdio.ts"
+
+type BindInput = Pick<EngineBinding, "cwd" | "appSessionId"> & {
+  engineSessionId?: string
+}
 
 type Permission = {
   turnId: string
@@ -84,20 +91,44 @@ export class AcpEngine implements EngineAdapter {
   connect(): Promise<void> {
     if (this.closed) return Promise.reject(new Error("ACP engine is closed"))
     if (this.connecting) return this.connecting
-    this.connecting = this.inspect().finally(() => {
+    this.connecting = this.withCatalogConnection(() => {}).finally(() => {
       this.connecting = undefined
     })
     return this.connecting
   }
 
-  private async inspect(): Promise<void> {
+  listSessions(
+    input: Readonly<{ cursor?: string; cwd?: string }> = {},
+  ): Promise<EngineHistoryPage> {
+    if (input.cwd !== undefined && !isAbsolute(input.cwd))
+      return Promise.reject(
+        new EngineSessionStateError("ACP history cwd must be absolute"),
+      )
+    return this.withCatalogConnection((connection, capabilities) => {
+      if (!capabilities.list)
+        throw new EngineSessionStateError(
+          "External agent does not support session/list",
+        )
+      return readAcpHistoryPage(connection, input)
+    })
+  }
+
+  private async withCatalogConnection<T>(
+    use: (
+      connection: AcpStdioConnection,
+      capabilities: EngineCapabilities,
+    ) => T | Promise<T>,
+  ): Promise<T> {
     const connection = await this.openConnection(
       this.options.cwd ?? process.cwd(),
     )
     try {
-      this.negotiated = (
-        await initializeAcp(connection, this.options.initializeTimeoutMs)
-      ).capabilities
+      const { capabilities } = await initializeAcp(
+        connection,
+        this.options.initializeTimeoutMs,
+      )
+      this.negotiated = capabilities
+      return await use(connection, capabilities)
     } finally {
       await connection.close()
     }
@@ -107,6 +138,7 @@ export class AcpEngine implements EngineAdapter {
     cwd: string,
     session?: Session,
   ): Promise<AcpStdioConnection> {
+    if (this.closed) throw new Error("ACP engine is closed")
     const environment = this.options.resolveEnvironment
       ? await this.options.resolveEnvironment(cwd)
       : process.env
@@ -161,25 +193,42 @@ export class AcpEngine implements EngineAdapter {
     return connection
   }
 
-  bind(input: {
-    appSessionId: string
-    engineSessionId?: string
-    cwd: string
-  }): Promise<EngineBinding> {
+  bind(input: BindInput): Promise<EngineBinding> {
+    return this.queueBind(input, false)
+  }
+
+  attachSession(
+    input: Readonly<{
+      appSessionId: string
+      engineSessionId: string
+      cwd: string
+    }>,
+  ): Promise<EngineBinding> {
+    if (!input.engineSessionId.trim())
+      return Promise.reject(
+        new EngineSessionStateError("Missing external session ID"),
+      )
+    return this.queueBind(input, true)
+  }
+
+  private queueBind(
+    input: BindInput,
+    observeHistory: boolean,
+  ): Promise<EngineBinding> {
     const pending = this.bindingRequests.get(input.appSessionId)
-    if (pending) return pending.then(() => this.bind(input))
-    const binding = this.bindSession(input).finally(() =>
+    if (pending)
+      return pending.then(() => this.queueBind(input, observeHistory))
+    const binding = this.bindSession(input, observeHistory).finally(() =>
       this.bindingRequests.delete(input.appSessionId),
     )
     this.bindingRequests.set(input.appSessionId, binding)
     return binding
   }
 
-  private async bindSession(input: {
-    appSessionId: string
-    engineSessionId?: string
-    cwd: string
-  }): Promise<EngineBinding> {
+  private async bindSession(
+    input: BindInput,
+    observeHistory: boolean,
+  ): Promise<EngineBinding> {
     if (!isAbsolute(input.cwd))
       throw new Error("ACP session cwd must be absolute")
     if (this.closed) throw new Error("ACP engine is closed")
@@ -243,15 +292,15 @@ export class AcpEngine implements EngineAdapter {
       const params = { cwd: input.cwd, mcpServers: [] }
       let result: Record<string, unknown>
       if (engineSessionId) {
-        const method = capabilities.resume
-          ? "session/resume"
-          : capabilities.load
-            ? "session/load"
-            : undefined
-        if (!method)
-          throw new Error(
+        if (!capabilities.load && !capabilities.resume)
+          throw new EngineSessionStateError(
             "External agent cannot reconnect: no session resume/load capability",
           )
+        // First takeover requests the transcript; a local reconnect already has one.
+        const method =
+          capabilities.load && (observeHistory || !capabilities.resume)
+            ? "session/load"
+            : "session/resume"
         session.loading = method === "session/load"
         result = object(
           await connection.request(method, {
@@ -259,6 +308,13 @@ export class AcpEngine implements EngineAdapter {
             sessionId: engineSessionId,
           }),
         )
+        if (
+          result.sessionId !== undefined &&
+          result.sessionId !== engineSessionId
+        )
+          throw new EngineSessionStateError(
+            "External agent returned a different session ID",
+          )
       } else {
         result = object(await connection.request("session/new", params))
         if (typeof result.sessionId !== "string" || !result.sessionId)

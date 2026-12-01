@@ -532,6 +532,147 @@ describe("external ACP v1 process boundary", () => {
       .toBe(true)
   })
 
+  it("browses engine-owned history by cwd and opaque continuation without opening a conversation", async () => {
+    const adapter = engine("history")
+    const cwd = await realpath(process.cwd())
+    const first = await adapter.listSessions({ cwd })
+    expect(first).toEqual({
+      sessions: [
+        {
+          engineSessionId: "fixture:history/first",
+          cwd,
+          title: "History notes",
+          updatedAt: "2026-11-29T10:00:00Z",
+        },
+      ],
+      nextCursor: "page:2/+==",
+    })
+    const cursor = first.nextCursor
+    if (cursor === undefined) throw new Error("Expected another history page")
+    expect(await adapter.listSessions({ cwd, cursor })).toEqual({
+      sessions: [
+        {
+          engineSessionId: "fixture:history/second",
+          cwd,
+          title: "Older history",
+        },
+      ],
+    })
+    expect(await adapter.listSessions({ cwd: join(cwd, "another") })).toEqual({
+      sessions: [],
+    })
+    await expect(adapter.listSessions({ cursor: "expired" })).rejects.toThrow(
+      "Unknown history cursor",
+    )
+  })
+
+  it("reports unavailable history discovery and malformed catalog rows", async () => {
+    await expect(engine("none").listSessions({})).rejects.toThrow(
+      "does not support session/list",
+    )
+    await expect(engine("catalog-malformed").listSessions({})).rejects.toThrow(
+      "absolute cwd",
+    )
+  })
+
+  it.each([
+    "history",
+    "resume",
+  ])("takes over an existing %s conversation and sends to its original remote identity", async (mode) => {
+    const adapter = engine(mode)
+    const input = {
+      appSessionId: "imported",
+      engineSessionId: "fixture:history/first",
+      cwd: "/tmp",
+    }
+    const binding = await adapter.attachSession(input)
+    expect(binding).toEqual({ ...input, engineId: "fixture" })
+    const events: EngineEvent[] = []
+    adapter.subscribe(binding, (event) => events.push(event))
+    const replayed = events.filter(
+      (event) => event.type === "session.update" && event.replayed,
+    )
+    if (mode === "history") {
+      expect(replayed).toMatchObject([
+        {
+          update: {
+            sessionUpdate: "user_message_chunk",
+            content: { text: "Earlier historical question" },
+          },
+        },
+        {
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { text: "Saved history reply" },
+          },
+        },
+      ])
+    } else expect(replayed).toEqual([])
+    expect(
+      await adapter.send(binding, {
+        requestId: "followup",
+        text: "continue history",
+      }),
+    ).toMatchObject({ status: "accepted" })
+    await expect
+      .poll(() => events)
+      .toContainEqual(
+        expect.objectContaining({
+          type: "session.update",
+          update: expect.objectContaining({
+            content: { type: "text", text: "Continued original history" },
+          }),
+        }),
+      )
+    // Once local observation exists, reconnection prefers a lightweight resume.
+    await adapter.releaseBinding(binding)
+    const reopened = await adapter.bind(input)
+    const reconnect: EngineEvent[] = []
+    adapter.subscribe(reopened, (event) => reconnect.push(event))
+    expect(
+      reconnect.filter(
+        (event) => event.type === "session.update" && event.replayed,
+      ),
+    ).toEqual([])
+  })
+
+  it("rejects missing and unknown remote identities without creating a replacement conversation", async () => {
+    const adapter = engine("history")
+    const input = { appSessionId: "local", cwd: "/tmp" }
+    await expect(
+      adapter.attachSession({ ...input, engineSessionId: "" }),
+    ).rejects.toThrow("Missing external session ID")
+    await expect(
+      adapter.attachSession({ ...input, engineSessionId: "missing" }),
+    ).rejects.toThrow("Unknown historical session")
+    const valid = await adapter.attachSession({
+      ...input,
+      engineSessionId: "fixture:history/first",
+    })
+    expect(valid.engineSessionId).toBe("fixture:history/first")
+  })
+
+  it("settles a pending catalog read and releases its child during shutdown", async () => {
+    const pending = Promise.withResolvers<number>()
+    const adapter = createAcpEngine({
+      id: "fixture",
+      command: process.execPath,
+      args: [fixture, "catalog-hang"],
+      onStderr: (text) => {
+        const match = /catalog pending (\d+)/u.exec(text)
+        if (match) pending.resolve(Number(match[1]))
+      },
+    })
+    engines.push(adapter)
+    const rejected = expect(adapter.listSessions({})).rejects.toThrow(
+      "ACP connection closed",
+    )
+    const pid = await pending.promise
+    await adapter.close()
+    await rejected
+    expect(() => process.kill(pid, 0)).toThrow()
+  })
+
   it("rejects unsupported reconnection and incompatible protocol versions", async () => {
     const adapter = engine("none")
     await expect(

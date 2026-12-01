@@ -11,6 +11,18 @@ export type EngineBinding = Readonly<{
   cwd: string
 }>
 
+export type EngineHistorySession = Readonly<{
+  engineSessionId: string
+  cwd: string
+  title?: string
+  updatedAt?: string
+}>
+
+export type EngineHistoryPage = Readonly<{
+  sessions: readonly EngineHistorySession[]
+  nextCursor?: string
+}>
+
 export type EngineCapabilities = Readonly<{
   resume: boolean
   load: boolean
@@ -91,6 +103,18 @@ export interface EngineAdapter {
   readonly id: string
   readonly capabilities: EngineCapabilities
   connect(): Promise<void>
+  listSessions?(
+    input: Readonly<{ cwd?: string; cursor?: string }>,
+  ): Promise<EngineHistoryPage>
+  // Open an existing engine-owned conversation and observe its initial history
+  // when supported. Later reconnects use bind and the persisted identity.
+  attachSession?(
+    input: Readonly<{
+      appSessionId: string
+      engineSessionId: string
+      cwd: string
+    }>,
+  ): Promise<EngineBinding>
   bind(
     input: Readonly<{
       appSessionId: string
