@@ -128,9 +128,12 @@ it("allows another turn to use a tab after a read completes and retains an activ
 
 it("keeps failed observer cleanup attached to the retiring turn", async () => {
   let rejectHandoff = true
+  const finishSecond = Promise.withResolvers<void>()
+  const closeHandoff = Promise.withResolvers<void>()
   const control = new BrowserControl({
     async request(_input, owner) {
       if (owner === second && rejectHandoff) {
+        await closeHandoff.promise
         rejectHandoff = false
         throw new BrowserControlError(
           "browser_cleanup_pending",
@@ -139,7 +142,9 @@ it("keeps failed observer cleanup attached to the retiring turn", async () => {
       }
       return { ok: true }
     },
-    async finishTurn() {},
+    async finishTurn(owner) {
+      if (owner === second) await finishSecond.promise
+    },
     async closeSession() {},
   })
   control.track(first, async () => {})
@@ -148,14 +153,54 @@ it("keeps failed observer cleanup attached to the retiring turn", async () => {
   control.track(third, async () => {})
   const read = { action: "observe" as const, target: tab }
   await control.request(read, first)
-  await expect(control.request(read, second)).rejects.toMatchObject({
+  const handoff = control.request(read, second)
+  const finishing = control.finishTurn(second)
+  closeHandoff.resolve()
+  await expect(handoff).rejects.toMatchObject({
     code: "browser_cleanup_pending",
   })
-  await control.finishTurn(second)
+  finishSecond.resolve()
+  await finishing
   await expect(control.request(read, third)).rejects.toMatchObject({
     code: "browser_cleanup_pending",
   })
   await control.finishTurn(first)
   await expect(control.request(read, third)).resolves.toEqual({ ok: true })
   await control.finishTurn(third)
+})
+
+it("interrupts the idle tab observer and waits for debugger cleanup on takeover", async () => {
+  const interrupted = Promise.withResolvers<void>()
+  const detach = Promise.withResolvers<void>()
+  const control = new BrowserControl({
+    async request() {
+      return {}
+    },
+    async finishTurn() {
+      await detach.promise
+    },
+    async closeSession() {},
+  })
+  control.track(first, async () => interrupted.resolve())
+  control.track(second, async () => {})
+  await control.request({ action: "observe", target: tab }, first)
+  const takeover = control.takeOver(tab.tabId)
+  await interrupted.promise
+  const write = {
+    action: "stop" as const,
+    target: tab,
+    fromUrl: "https://fixture.test/",
+  }
+  await expect(control.request(write, first)).rejects.toMatchObject({
+    code: "browser_cancelled",
+  })
+  await expect(control.request(write, second)).rejects.toMatchObject({
+    code: "browser_busy",
+  })
+  const finishing = control.finishTurn(first)
+  detach.resolve()
+  await Promise.all([takeover, finishing])
+  await expect(control.request(write, first)).rejects.toMatchObject({
+    code: "browser_cancelled",
+  })
 })

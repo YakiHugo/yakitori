@@ -128,16 +128,17 @@ export class BrowserControl implements DesktopBrowser {
     const turn = this.#turns.get(key)
     if (!turn) return
     turn.closing = true
-    const leases = [...this.#tabs.entries()].filter(
-      ([, lease]) => lease.turn === turn,
-    )
     try {
       if (turn.usedTabs) await this.#browser.finishTurn(owner)
-      for (const [tabId] of leases) this.#tabs.delete(tabId)
+      // A failed debugger handoff can restore the previous owner's lease
+      // while the desktop drains this turn's pending requests.
+      for (const [tabId, lease] of this.#tabs)
+        if (lease.turn === turn) this.#tabs.delete(tabId)
       this.#turns.delete(key)
       turn.released.resolve()
     } catch (cause) {
-      for (const [, lease] of leases) lease.cleanupPending = true
+      for (const lease of this.#tabs.values())
+        if (lease.turn === turn) lease.cleanupPending = true
       turn.released.reject(cause)
       throw cause
     }

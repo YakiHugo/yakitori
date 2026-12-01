@@ -151,11 +151,32 @@ it("admits simultaneous native readers and joins both on takeover", async () => 
   const stopped = control.takeOver()
   await Promise.all([first.interrupted, second.interrupted])
   control.finishObservation(first.owner)
+  control.release(first.owner)
   first.released.resolve()
   control.finishObservation(second.owner)
+  control.release(second.owner)
   second.released.resolve()
   await stopped
   control.resume(control.prepareResume())
   expect(control.acquire(writer.owner)).toBeUndefined()
   expect(control.acquire(first.owner, "observe")).toBe("computer_busy")
+})
+
+it("retires idle observation tickets before reconnecting after takeover", async () => {
+  const control = new ComputerControl()
+  const reader = lease("reader"),
+    writer = lease("writer")
+  expect(control.acquire(reader.owner, "observe")).toBeUndefined()
+  control.finishObservation(reader.owner)
+  expect(control.acquire(writer.owner)).toBeUndefined()
+  control.release(writer.owner)
+  const takeover = control.takeOver()
+  await reader.interrupted
+  expect(reader.cancellations()).toBe(1)
+  expect(() => control.prepareResume()).toThrow("resource cleanup")
+  control.release(reader.owner)
+  reader.released.resolve()
+  await takeover
+  control.resume(control.prepareResume())
+  expect(control.acquire(writer.owner)).toBeUndefined()
 })

@@ -11,6 +11,9 @@ export class ComputerControlError extends Error {}
 // Taking over seals admission synchronously before requesting cancellation.
 export class ComputerControl {
   readonly #readers = new Map<ComputerUseOwner, number>()
+  // A completed observation leaves an input ticket on that turn's native
+  // helper. It does not exclude other turns, but takeover must retire it.
+  readonly #observingTurns = new Set<ComputerUseOwner>()
   #owner: ComputerUseOwner | undefined
   #takenOver = false
   #disconnected = false
@@ -49,6 +52,7 @@ export class ComputerControl {
     if (this.#cleanupPending) return "computer_cleanup_pending"
     if (this.#owner && this.#owner !== owner) return "computer_busy"
     if (operation === "observe") {
+      this.#observingTurns.add(owner)
       this.#readers.set(owner, (this.#readers.get(owner) ?? 0) + 1)
     } else {
       if (this.#readers.size > 0) return "computer_busy"
@@ -70,6 +74,7 @@ export class ComputerControl {
   }
 
   release(owner: ComputerUseOwner): void {
+    this.#observingTurns.delete(owner)
     if (this.#owner === owner) {
       this.#owner = undefined
       this.#cleanupPending = false
@@ -77,6 +82,9 @@ export class ComputerControl {
   }
 
   releaseSession(sessionId: string): void {
+    for (const owner of this.#observingTurns) {
+      if (owner.sessionId === sessionId) this.#observingTurns.delete(owner)
+    }
     if (this.#owner?.sessionId === sessionId) this.release(this.#owner)
   }
 
@@ -84,7 +92,7 @@ export class ComputerControl {
     this.#takenOver = true
     this.#epoch++
     if (this.#stopping) return this.#stopping
-    const active = new Set(this.#readers.keys())
+    const active = new Set(this.#observingTurns)
     if (this.#owner) active.add(this.#owner)
     const stopping = Promise.allSettled([
       Promise.resolve().then(disconnect),
@@ -107,7 +115,12 @@ export class ComputerControl {
   }
 
   #assertCanResume(): void {
-    if (this.#stopping || this.#owner || this.#readers.size > 0)
+    if (
+      this.#stopping ||
+      this.#owner ||
+      this.#readers.size > 0 ||
+      (this.#takenOver && this.#observingTurns.size > 0)
+    )
       throw new ComputerControlError(
         "Wait for computer input and resource cleanup to stop before reconnecting.",
       )
