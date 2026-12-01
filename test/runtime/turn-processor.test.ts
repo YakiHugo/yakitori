@@ -9,6 +9,7 @@ import { ContextManager } from "../../src/core/context-manager.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import type { SessionEvent } from "../../src/core/session-io.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
+import type { ThreadStore } from "../../src/core/thread-store.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
 import {
   type AgentControl,
@@ -4829,11 +4830,10 @@ describe("Turn processor", () => {
   it("freezes the largest streamed results within the step budget and reopens their recovery paths", async () => {
     const assetsRoot = await mkdtemp(join(tmpdir(), "yakitori-result-batch-"))
     cleanups.push(() => rm(assetsRoot, { recursive: true, force: true }))
+    const store = await createTestSessionStorage({ root: assetsRoot })
     const assets = createRolloutAssets(assetsRoot, {
-      withMutationLease: async (id, mutate) => {
-        await mkdir(join(assetsRoot, "files", id), { recursive: true })
-        return mutate()
-      },
+      withMutationLease: (id, mutate) =>
+        store.withRolloutAssetMutation(id, mutate),
     })
     const large = `HEAD\n${"中".repeat(330)}\nTAIL`
     const small = "small".repeat(60)
@@ -4892,6 +4892,8 @@ describe("Turn processor", () => {
           modelVisibleToolResultBytes: 1050,
         }),
       },
+      undefined,
+      store,
     )
     const thread = await runtime.createThread()
     await thread.startIfIdle({ content: createUserInput("sample") })
@@ -6324,9 +6326,9 @@ async function createRuntime(
     createToolRegistry([]),
   options: Omit<Partial<TurnProcessorOptions>, "stream" | "toolRegistry"> = {},
   agentControlFactory?: (threadId: string) => AgentControl,
+  store: ThreadStore = new MemoryThreadStore(),
 ) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-live-turn-"))
-  const store = new MemoryThreadStore()
   const manager = new ThreadManager({
     store,
     createTurnProcessor: (stored) =>
