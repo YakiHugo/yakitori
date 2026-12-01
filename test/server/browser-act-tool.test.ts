@@ -78,8 +78,29 @@ it("names local-file disclosures in browser approval and refuses a context-depen
   ).toMatchObject({
     kind: "approval",
     action: "browser_action",
-    subject: "Browser: click",
+    subject: "Browser: click ref=e1",
   })
+  for (const [action, operation] of [
+    ["dialog", "inspect"],
+    ["download", "status"],
+    ["download", "wait"],
+  ]) {
+    expect(
+      await tool.approvalRequirement({ action, operation }, context),
+    ).toEqual({ kind: "none" })
+  }
+  expect(
+    await tool.approvalRequirement(
+      { action: "navigate", tabId: "selected", url: "https://page.test" },
+      context,
+    ),
+  ).toMatchObject({
+    kind: "approval",
+    subject: expect.stringMatching(/selected.*https:\/\/page.test/),
+  })
+  expect(
+    await tool.execute({ action: "download", operation: "unknown" }, context),
+  ).toMatchObject({ ok: false, code: "invalid_arguments" })
   const upload = {
     action: "upload",
     ref: "e1",
@@ -97,5 +118,46 @@ it("names local-file disclosures in browser approval and refuses a context-depen
   expect(await tool.execute(upload, context)).toMatchObject({
     ok: false,
     code: "invalid_arguments",
+  })
+})
+
+it("preserves the failed chooser operation and reports its cleanup failure", async () => {
+  const tool = createBrowserActTool({
+    async request(request) {
+      switch (request.action) {
+        case "target":
+          return { target, url: "https://page.test" }
+        case "file_target":
+          return { fromUrl: "https://page.test", fileInput: false }
+        case "chooser_arm":
+          return {}
+        case "click":
+          throw new BrowserControlError(
+            "browser_input_unconfirmed",
+            "Click acknowledgement lost.",
+          )
+        case "chooser_disarm":
+          throw new BrowserControlError(
+            "browser_cleanup_failed",
+            "Chooser still armed.",
+          )
+        default:
+          throw new Error("Unexpected browser request.")
+      }
+    },
+    async finishTurn() {},
+    async closeSession() {},
+  })
+  expect(
+    await tool.execute(
+      { action: "upload", tabId: target.tabId, ref: "e1", paths: ["file.txt"] },
+      context,
+    ),
+  ).toMatchObject({
+    ok: false,
+    code: "browser_input_unconfirmed",
+    content: expect.stringMatching(
+      /Click acknowledgement lost.*Chooser still armed/,
+    ),
   })
 })

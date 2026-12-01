@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
 import {
   BrowserControlError,
+  isBrowserDownloadUrl,
   type BrowserTarget,
   type DesktopBrowser,
   parseBrowserRequest,
@@ -31,6 +32,38 @@ const pointerActions = [
   "press",
   "scroll",
 ]
+const pointerFields = {
+  ref: { type: "string" },
+  x: { type: "number" },
+  y: { type: "number" },
+  deltaX: { type: "number" },
+  deltaY: { type: "number" },
+  button: { type: "string", enum: ["left", "middle", "right"] },
+  clickCount: { type: "integer", enum: [1, 2] },
+  text: { type: "string" },
+  key: { type: "string" },
+  modifiers: {
+    type: "array",
+    items: { type: "string", enum: ["Alt", "Control", "Meta", "Shift"] },
+  },
+  options: {
+    type: "array",
+    maxItems: 256,
+    items: {
+      type: "object",
+      additionalProperties: false,
+      minProperties: 1,
+      maxProperties: 1,
+      properties: {
+        value: { type: "string" },
+        label: { type: "string" },
+        index: { type: "integer", minimum: 0 },
+      },
+    },
+  },
+} satisfies JsonObject
+
+const downloadOperations = ["arm", "status", "wait", "cancel", "collect"]
 const operations = [
   "new_tab",
   "close_tab",
@@ -84,19 +117,9 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
         url: { type: "string" },
         expectedUrl: { type: "string" },
         background: { type: "boolean" },
-        ref: { type: "string" },
+        ...pointerFields,
         fromRef: { type: "string" },
         toRef: { type: "string" },
-        x: { type: "number" },
-        y: { type: "number" },
-        deltaX: { type: "number" },
-        deltaY: { type: "number" },
-        button: { type: "string", enum: ["left", "middle", "right"] },
-        clickCount: { type: "integer", enum: [1, 2] },
-        text: { type: "string" },
-        key: { type: "string" },
-        modifiers: { type: "array", items: { type: "string" } },
-        options: { type: "array", items: { type: "object" } },
         paths: { type: "array", items: { type: "string" }, maxItems: 256 },
         directory: { type: "boolean" },
         operation: {
@@ -106,6 +129,17 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
         },
         response: {
           type: "object",
+          required: ["type", "accept"],
+          additionalProperties: false,
+          properties: {
+            type: {
+              type: "string",
+              enum: ["alert", "confirm", "prompt", "beforeunload"],
+            },
+            accept: { type: "boolean" },
+            message: { type: "string" },
+            promptText: { type: "string" },
+          },
           description:
             "Dialog response with type (alert, confirm, prompt or beforeunload), accept, optional exact message, and optional promptText for accepted prompts.",
         },
@@ -115,25 +149,63 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
             "Frame reference from browser_inspect frames for a dialog.",
         },
         downloadId: { type: "string" },
+        timeoutMs: { type: "integer", minimum: 100, maximum: 30000 },
         steps: {
           type: "array",
           minItems: 1,
           maxItems: 32,
-          items: { type: "object" },
+          items: {
+            type: "object",
+            required: ["action"],
+            additionalProperties: false,
+            properties: {
+              action: { type: "string", enum: pointerActions },
+              ...pointerFields,
+            },
+          },
         },
         returnSnapshot: { type: "boolean" },
       },
     },
     effect: "mutate",
     exposure: "deferred",
-    search: { source: "browser", searchText: "浏览器 操作网页 点击 输入 表单 下载 上传 navigate click type" },
+    search: {
+      source: "browser",
+      searchText:
+        "浏览器 操作网页 点击 输入 表单 下载 上传 navigate click type",
+    },
     supportsParallelToolCalls: false,
     approvalRequirement(input) {
+      if (
+        isJsonObject(input) &&
+        ((input.action === "dialog" && input.operation === "inspect") ||
+          (input.action === "download" &&
+            (input.operation === "status" || input.operation === "wait")))
+      )
+        return { kind: "none" }
       if (!isJsonObject(input) || input.action !== "upload") {
+        const target = isJsonObject(input)
+          ? [
+              "operation",
+              "tabId",
+              "ref",
+              "fromRef",
+              "toRef",
+              "url",
+              "expectedUrl",
+            ].flatMap((key) =>
+              typeof input[key] === "string"
+                ? [`${key}=${input[key].slice(0, 256)}`]
+                : [],
+            )
+          : []
         return {
           kind: "approval",
           action: "browser_action",
-          subject: `Browser: ${isJsonObject(input) ? String(input.action) : "operate"}`,
+          subject: [
+            `Browser: ${isJsonObject(input) ? String(input.action) : "operate"}`,
+            ...target,
+          ].join(" "),
         }
       }
       return {
@@ -224,6 +296,7 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
               "invalid_arguments",
               "Upload requires the tabId from the listing or snapshot.",
             )
+          if (action === "download") validateDownloadFields(fields)
           ;({ target, url } =
             action === "download" && fields.operation !== "arm"
               ? await client.resolveDownload(fields.downloadId, tabId)
@@ -422,47 +495,41 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
                     : {}),
                 }),
               )
-              try {
-                await client.request(
-                  stepRequest({ action: "click", ref }, target),
-                )
-                const deadline = performance.now() + 750
-                for (;;) {
-                  const chooser = await client.request({
-                    action: "chooser_inspect",
-                    target,
-                  })
-                  if (
-                    chooser.opened === true &&
-                    typeof chooser.ref === "string"
-                  ) {
-                    receipt = await provide(chooser.ref, directory === true)
-                    break
+              receipt = await withChooserCleanup(
+                async () => {
+                  await client.request(
+                    stepRequest({ action: "click", ref }, target),
+                  )
+                  const deadline = performance.now() + 750
+                  for (;;) {
+                    const chooser = await client.request({
+                      action: "chooser_inspect",
+                      target,
+                    })
+                    if (
+                      chooser.opened === true &&
+                      typeof chooser.ref === "string"
+                    ) {
+                      return provide(chooser.ref, directory === true)
+                    }
+                    if (performance.now() >= deadline)
+                      throw new BrowserControlError(
+                        "browser_chooser_unavailable",
+                        "The click did not open a file input in the observed document.",
+                      )
+                    await delay(50, undefined, { signal: context.signal })
                   }
-                  if (performance.now() >= deadline)
-                    throw new BrowserControlError(
-                      "browser_chooser_unavailable",
-                      "The click did not open a file input in the observed document.",
-                    )
-                  await delay(50, undefined, { signal: context.signal })
-                }
-              } finally {
-                if (!context.signal?.aborted)
-                  await client.request({ action: "chooser_disarm", target })
-              }
+                },
+                async () => {
+                  if (!context.signal?.aborted)
+                    await client.request({ action: "chooser_disarm", target })
+                },
+              )
             }
             if (!receipt.ok || !isJsonObject(receipt.output)) return receipt
             result = receipt.output
           } else if (action === "download") {
             const { operation, ref, ...parameters } = fields
-            if (
-              ref !== undefined &&
-              (operation !== "arm" || typeof ref !== "string")
-            )
-              throw new BrowserControlError(
-                "invalid_arguments",
-                "Only download arm accepts an optional trigger ref.",
-              )
             const trigger =
               ref === undefined
                 ? undefined
@@ -545,5 +612,76 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
         return browserToolFailure(cause)
       }
     },
+  }
+}
+
+function validateDownloadFields(fields: JsonObject): void {
+  const { operation, ref, downloadId, url, timeoutMs } = fields
+  const keys =
+    operation === "arm"
+      ? ["operation", "url", "ref"]
+      : operation === "wait"
+        ? ["operation", "downloadId", "timeoutMs"]
+        : ["operation", "downloadId"]
+  if (
+    !downloadOperations.includes(String(operation)) ||
+    Object.keys(fields).some((key) => !keys.includes(key)) ||
+    (operation !== "arm" && typeof downloadId !== "string") ||
+    (ref !== undefined &&
+      (typeof ref !== "string" || !/^e[1-9][0-9]{0,15}$/.test(ref))) ||
+    (timeoutMs !== undefined &&
+      (typeof timeoutMs !== "number" ||
+        !Number.isInteger(timeoutMs) ||
+        timeoutMs < 100 ||
+        timeoutMs > 30000)) ||
+    (url !== undefined &&
+      (typeof url !== "string" ||
+        url.length > 8192 ||
+        !isBrowserDownloadUrl(url)))
+  )
+    throw new BrowserControlError(
+      "invalid_arguments",
+      "Provide a download operation and its matching arguments. Only arm accepts a trigger ref or URL; other operations require an issued downloadId.",
+    )
+}
+
+async function withChooserCleanup(
+  provide: () => Promise<ToolExecutionResult>,
+  disarm: () => Promise<void>,
+): Promise<ToolExecutionResult> {
+  let receipt: ToolExecutionResult
+  try {
+    receipt = await provide()
+  } catch (cause) {
+    try {
+      await disarm()
+    } catch (cleanup) {
+      if (
+        cause instanceof BrowserControlError &&
+        cleanup instanceof BrowserControlError
+      )
+        throw new BrowserControlError(
+          cause.code,
+          `${cause.message} Chooser cleanup failed: ${cleanup.message}`,
+          { cause: new AggregateError([cause, cleanup]) },
+        )
+      throw new AggregateError(
+        [cause, cleanup],
+        "Upload and chooser cleanup failed.",
+      )
+    }
+    throw cause
+  }
+  try {
+    await disarm()
+    return receipt
+  } catch (cause) {
+    const cleanup = browserToolFailure(cause)
+    const content = `${receipt.content}\nChooser cleanup failed: ${cleanup.message}`
+    return {
+      ...(receipt.ok ? cleanup : receipt),
+      ...(receipt.ok ? { output: receipt.output } : {}),
+      content,
+    }
   }
 }
