@@ -27,6 +27,7 @@ let active = 0
 
 export type ScriptRun = Readonly<{
   outcome: ScriptOutcome
+  calledTools: boolean
   text: string[]
   shown: ComposedToolResult[]
   fileObservations: FileObservationGrant[]
@@ -44,6 +45,7 @@ export async function runScript(
   const argumentsJson = JSON.stringify(args)
   const failure = (code: string, message: string): ScriptRun => ({
     outcome: { ok: false, code, message },
+    calledTools: false,
     text: [],
     shown: [],
     fileObservations: [],
@@ -321,7 +323,7 @@ export async function runScript(
     context.signal?.addEventListener("abort", onAbort, { once: true })
     if (context.signal?.aborted) onAbort()
     const outcome = await terminal.promise
-    return { outcome, text, shown, fileObservations }
+    return { outcome, calledTools: pending.size > 0, text, shown, fileObservations }
   } finally {
     settled = true
     clearTimeout(cpuTimer)

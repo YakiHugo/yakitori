@@ -84,6 +84,7 @@ export function createRunScriptTool(): RuntimeTool {
             ok: true,
             output,
             receipt: { storage: "spillable" },
+            ...(result.calledTools ? {} : { observationState: "settled" }),
             content,
             ...(presentation ? { presentation } : {}),
           }
