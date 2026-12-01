@@ -102,8 +102,15 @@ async function start(
   const ws = socket
   let id = 0
   const notifications: unknown[] = []
+  const events: import("../../src/protocol/engine.ts").EngineSessionChange[] =
+    []
+  const summaries: import("../../src/protocol/engine.ts").EngineSessionSummary[] =
+    []
   ws.on("message", (data) => {
     const frame = JSON.parse(data.toString())
+    if (frame.method === "engineSession/summaryChanged")
+      summaries.push(frame.params.session)
+    if (frame.method === "engineSession/event") events.push(frame.params)
     if (frame.method === "engineSession/changed")
       notifications.push(frame.params)
   })
@@ -133,12 +140,68 @@ async function start(
     configPath: join(root, "config.toml"),
     callRaw,
     notifications,
+    events,
+    summaries,
     call: <M extends keyof EngineRpcParams>(
       method: M,
       params: EngineRpcParams[M],
     ) => callRaw(method, params) as Promise<EngineRpcResponses[M]>,
   }
 }
+
+it("pushes transcript changes only to a subscribed connection and catches up after unsubscribe", async () => {
+  const rpc = await start()
+  const { session, cursor } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const sessionId = session.id
+  const subscribed = await rpc.call("engineSession/subscribe", { sessionId })
+  expect(subscribed.cursor).toBe(cursor)
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "first",
+    text: "hello",
+  })
+  await vi.waitFor(() =>
+    expect(rpc.events).toContainEqual(
+      expect.objectContaining({
+        event: expect.objectContaining({
+          event: expect.objectContaining({
+            type: "turn.status",
+            status: "completed",
+          }),
+        }),
+      }),
+    ),
+  )
+  const after = rpc.events.at(-1)?.seq
+  if (after === undefined) throw new Error("Missing change cursor")
+  await rpc.call("engineSession/unsubscribe", { sessionId })
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "second",
+    text: "hello",
+  })
+  await vi.waitFor(() =>
+    expect(rpc.summaries.at(-1)?.activity?.status).toBe("idle"),
+  )
+  const page = await rpc.call("engineSession/changes", {
+    sessionId,
+    afterSeq: after,
+  })
+  expect(page.changes[0]?.seq).toBe(after + 1)
+  expect(page.changes).toContainEqual(
+    expect.objectContaining({
+      event: expect.objectContaining({
+        event: expect.objectContaining({
+          type: "turn.status",
+          status: "completed",
+        }),
+      }),
+    }),
+  )
+  expect(rpc.events.at(-1)?.seq).toBe(after)
+})
 
 it("runs configured ACP through production RPC, persists observed history, and retains it when unconfigured", async () => {
   let rpc = await start()
@@ -175,7 +238,13 @@ it("runs configured ACP through production RPC, persists observed history, and r
   expect(
     snapshot.events.some(({ event }) => observedText(event, "first")),
   ).toBe(true)
-  expect(rpc.notifications).toContainEqual({ sessionId })
+  expect(rpc.summaries).toContainEqual(
+    expect.objectContaining({
+      id: sessionId,
+      activity: expect.objectContaining({ status: "idle" }),
+    }),
+  )
+  expect(rpc.events).toEqual([])
   expect(JSON.stringify(snapshot)).not.toContain("external-session")
   const count = snapshot.events.length
   const replay = await rpc.call("engineSession/send", {

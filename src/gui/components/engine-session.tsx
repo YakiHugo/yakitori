@@ -119,8 +119,8 @@ export function EngineConversation() {
     () =>
       state.snapshot === undefined
         ? undefined
-        : projectEngineSession(state.snapshot),
-    [state.snapshot],
+        : (state.view ?? projectEngineSession(state.snapshot)),
+    [state.snapshot, state.view],
   )
   const [permissionBusy, setPermissionBusy] = useState<string>()
   const [configuring, setConfiguring] = useState(false)

@@ -44,6 +44,8 @@ export type RpcMethodContext = Readonly<{
   engines?: EngineRegistry
   goals?: SessionGoalService
   sideChats?: SideChatService
+  engineSubscriptions: Map<string, () => void>
+  notify(method: string, params: unknown): void
   connectionId: number
   handlers: ServerHandlers
   subscriptions: SessionSubscriptions

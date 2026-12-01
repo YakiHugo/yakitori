@@ -1,3 +1,4 @@
+import { openEngineSessionStream } from "./engine-session-stream.ts"
 import { create } from "zustand"
 import type {
   EngineDescriptor,
@@ -24,6 +25,7 @@ type EngineState = {
   sessions: readonly EngineSessionSummary[]
   engineId?: string | undefined
   sessionId?: string | undefined
+  view?: ReturnType<typeof projectEngineSession> | undefined
   snapshot?: EngineSessionSnapshot | undefined
   pendingRequestId?: string | undefined
   draft: InputContent
@@ -47,8 +49,7 @@ export const useEngineStore = create<EngineState>(() => initialEngineState)
 const client = () => getAppRpcClient(useSessionStore.getState().apiBase)
 let revision = 0
 let catalogRevision = 0
-let refreshing = false
-let refreshAgain = false
+let stream: ReturnType<typeof openEngineSessionStream> | undefined
 
 function draftKey(engineId: string, sessionId?: string): string {
   return JSON.stringify([engineId, sessionId ?? null])
@@ -72,11 +73,14 @@ export function clearEngineSelection() {
     else delete drafts[key]
   }
   revision += 1
+  stream?.close()
+  stream = undefined
   localStorage.removeItem(selectionKey)
   useEngineStore.setState({
     engineId: undefined,
     sessionId: undefined,
     snapshot: undefined,
+    view: undefined,
     pendingRequestId: undefined,
     draft: textInputDraft(""),
     drafts,
@@ -140,66 +144,60 @@ export async function selectEngineSession(
   await refreshEngineSelection()
 }
 
-// A burst of token notifications causes at most one read in flight and one
-// trailing read. The final notification cannot be lost behind an older read.
-async function refreshEngineSelection() {
-  refreshAgain = true
-  if (refreshing) return
-  refreshing = true
-  try {
-    while (refreshAgain) {
-      refreshAgain = false
-      const captured = revision
-      const id = useEngineStore.getState().sessionId
-      if (id === undefined) continue
-      try {
-        const snapshot = await client().request("engineSession/read", {
-          sessionId: id,
+async function refreshEngineSelection(reconnect = false) {
+  const id = useEngineStore.getState().sessionId
+  if (!id) return
+  if (!stream || stream.id !== id) {
+    stream?.close()
+    const captured = revision
+    stream = openEngineSessionStream(
+      client(),
+      id,
+      (snapshot, view) => {
+        if (revision !== captured || useEngineStore.getState().sessionId !== id)
+          return
+        useEngineStore.setState((current) => {
+          const receipt = snapshot.requests.find(
+            (request) => request.requestId === current.pendingRequestId,
+          )
+          const resolved =
+            receipt !== undefined &&
+            !engineInputAwaitingAcknowledgement(receipt)
+          if (
+            resolved &&
+            localStorage.getItem(pendingKey(id)) === current.pendingRequestId
+          )
+            localStorage.removeItem(pendingKey(id))
+          const stopping =
+            current.stopping && current.stoppingTurnId === view.activeTurnId
+          // A read can confirm admission even when the send response was
+          // lost while this session's draft was parked by navigation.
+          const accepted = resolved && receipt.status !== "rejected"
+          return {
+            snapshot,
+            view,
+            loading: false,
+            pendingRequestId: resolved ? undefined : current.pendingRequestId,
+            draft:
+              accepted &&
+              (receipt.input.content === undefined
+                ? !current.draft.references?.length &&
+                  current.draft.text.trim() === receipt.input.text
+                : sameEngineDraft(current.draft, receipt.input.content))
+                ? textInputDraft("")
+                : current.draft,
+            stopping,
+            stoppingTurnId: stopping ? current.stoppingTurnId : undefined,
+          }
         })
-        if (revision === captured && useEngineStore.getState().sessionId === id)
-          useEngineStore.setState((current) => {
-            const receipt = snapshot.requests.find(
-              (request) => request.requestId === current.pendingRequestId,
-            )
-            const resolved =
-              receipt !== undefined &&
-              !engineInputAwaitingAcknowledgement(receipt)
-            if (
-              resolved &&
-              localStorage.getItem(pendingKey(id)) === current.pendingRequestId
-            )
-              localStorage.removeItem(pendingKey(id))
-            const stopping =
-              current.stopping &&
-              current.stoppingTurnId ===
-                projectEngineSession(snapshot).activeTurnId
-            // A read can confirm admission even when the send response was
-            // lost while this session's draft was parked by navigation.
-            const accepted = resolved && receipt.status !== "rejected"
-            return {
-              snapshot,
-              loading: false,
-              pendingRequestId: resolved ? undefined : current.pendingRequestId,
-              draft:
-                accepted &&
-                (receipt.input.content === undefined
-                  ? !current.draft.references?.length &&
-                    current.draft.text.trim() === receipt.input.text
-                  : sameEngineDraft(current.draft, receipt.input.content))
-                  ? textInputDraft("")
-                  : current.draft,
-              stopping,
-              stoppingTurnId: stopping ? current.stoppingTurnId : undefined,
-            }
-          })
-      } catch (error) {
+      },
+      (error) => {
         if (revision === captured)
           useEngineStore.setState({ error: String(error), loading: false })
-      }
-    }
-  } finally {
-    refreshing = false
+      },
+    )
   }
+  await stream.refresh(reconnect)
 }
 
 export async function initializeEngineSessions() {
@@ -222,7 +220,23 @@ export async function initializeEngineSessions() {
         )
       )
         clearEngineSelection()
-      useEngineStore.setState({ engines, sessions })
+      if (
+        selection.sessionId &&
+        !sessions.some((session) => session.id === selection.sessionId)
+      )
+        clearEngineSelection()
+      const known = new Map(
+        selection.sessions.map((session) => [session.id, session]),
+      )
+      useEngineStore.setState({
+        engines,
+        sessions: sessions.map((session) => {
+          const recent = known.get(session.id)
+          return recent && (recent.revision ?? 0) > (session.revision ?? 0)
+            ? recent
+            : session
+        }),
+      })
       if (restore !== null && localStorage.getItem(selectionKey) === restore) {
         const session = sessions.find((entry) => entry.id === restore)
         restore = null
@@ -233,13 +247,21 @@ export async function initializeEngineSessions() {
         useEngineStore.setState({ error: String(cause) })
     }
   }
+  rpc.subscribeToEngineSummaries((session) => {
+    useEngineStore.setState((state) => ({
+      sessions: [
+        session,
+        ...state.sessions.filter((item) => item.id !== session.id),
+      ],
+    }))
+  })
   rpc.subscribeToEngineSessionChanges((sessionId) => {
     if (sessionId === undefined) void refreshCatalog()
     if (
       sessionId === undefined ||
       sessionId === useEngineStore.getState().sessionId
     )
-      void refreshEngineSelection()
+      void refreshEngineSelection(sessionId === undefined)
   })
   useSessionStore.subscribe((state, previous) => {
     if (
@@ -256,7 +278,7 @@ export async function sendEngineInput(text: string, content?: InputContent) {
   const view =
     state.snapshot === undefined
       ? undefined
-      : projectEngineSession(state.snapshot)
+      : (state.view ?? projectEngineSession(state.snapshot))
   if (
     !state.engineId ||
     state.sending ||
@@ -366,7 +388,7 @@ export async function cancelEngineTurn(turnId: string) {
     !sessionId ||
     state.stopping ||
     !state.snapshot ||
-    projectEngineSession(state.snapshot).activeTurnId !== turnId
+    (state.view ?? projectEngineSession(state.snapshot)).activeTurnId !== turnId
   )
     return
   const captured = revision

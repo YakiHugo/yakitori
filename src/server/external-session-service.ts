@@ -1,3 +1,14 @@
+import type {
+  EngineSessionChange,
+  EngineSessionSummary,
+} from "../protocol/engine.ts"
+import {
+  externalChangeCursor,
+  externalSessionActivity,
+  recordExternalChange,
+  updateExternalActivity,
+  readExternalChanges,
+} from "./external-session-changes.ts"
 import { initializeExternalSessionTables } from "./external-session-schema.ts"
 import {
   ExternalSessionCreation,
@@ -56,6 +67,7 @@ export type ExternalRequest = Readonly<{
 }>
 export type ExternalSessionRead = Readonly<{
   session: ExternalAppSession
+  cursor: number
   events: readonly ObservedEngineEvent[]
   requests: readonly ExternalRequest[]
   history: "observed"
@@ -72,6 +84,7 @@ export class ExternalSessionService {
   readonly #changed:
     | ((sessionId: string, listChanged?: true) => void)
     | undefined
+  readonly #publish: ((change: EngineSessionChange) => void) | undefined
   readonly #engine: EngineAdapter
   readonly #closeDatabase: () => void
   readonly #database: DatabaseSync
@@ -95,10 +108,12 @@ export class ExternalSessionService {
   constructor(options: {
     engine: EngineAdapter
     database: DatabaseSync | string
+    publish?: (change: EngineSessionChange) => void
     changed?: (sessionId: string, listChanged?: true) => void
     prepareAttachments?: PrepareEngineAttachments
     discardAssets?: (id: string) => Promise<void>
   }) {
+    this.#publish = options.publish
     this.#changed = options.changed
     this.#engine = options.engine
     this.#prepareAttachments = options.prepareAttachments
@@ -140,6 +155,42 @@ export class ExternalSessionService {
       this.#closeDatabase()
       throw error
     }
+  }
+
+  cursor(id: string): number {
+    return externalChangeCursor(this.#database, id)
+  }
+  changes(id: string, afterSeq: number) {
+    return readExternalChanges(this.#database, id, afterSeq)
+  }
+  summary(id: string): EngineSessionSummary {
+    const { binding, ...metadata } = this.#require(id)
+    const sidebar = this.#database
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='sidebar_entries'")
+      .get()
+    const title =
+      sidebar &&
+      this.#database
+        .prepare("SELECT title FROM sidebar_entries WHERE thread_id=?")
+        .get(id)?.title
+    return {
+      ...metadata,
+      ...(typeof title === "string" ? { title } : {}),
+      engineId: binding.engineId,
+      cwd: binding.cwd,
+      revision: this.cursor(id),
+      activity: externalSessionActivity(this.#database, id),
+    }
+  }
+  catalogChanged(id: string): void {
+    const change = recordExternalChange(
+      this.#database,
+      id,
+      undefined,
+      undefined,
+      this.summary(id),
+    )
+    this.#publish?.(change)
   }
 
   create(input: ExternalSessionCreate): Promise<ExternalAppSession> {
@@ -190,6 +241,7 @@ export class ExternalSessionService {
       throw error
     }
     this.#listen(binding)
+    this.catalogChanged(id)
     this.#changed?.(id, true)
     return this.#require(id)
   }
@@ -215,6 +267,7 @@ export class ExternalSessionService {
       .map((row) => JSON.parse(String(row.data)) as ObservedEngineEvent)
     return {
       session,
+      cursor: this.cursor(id),
       events,
       requests: this.#requests(id),
       history: "observed",
@@ -232,9 +285,14 @@ export class ExternalSessionService {
 
   async #admit(id: string, input: EngineInput): Promise<EngineSendResult> {
     this.#require(id)
-    const existing = this.#requests(id).find(
-      (request) => request.requestId === input.requestId,
-    )
+    const row = this.#database
+      .prepare(
+        "SELECT data FROM external_requests WHERE session_id=? AND request_id=?",
+      )
+      .get(id, input.requestId)
+    const existing = row
+      ? (JSON.parse(String(row.data)) as ExternalRequest)
+      : undefined
     if (existing !== undefined) {
       if (!isDeepStrictEqual(existing.input, input))
         return { status: "rejected", reason: "request_conflict" }
@@ -313,13 +371,14 @@ export class ExternalSessionService {
         })
         return result
       }
-      const observed = this.read(id)
-        ?.events.slice()
-        .reverse()
-        .find(
-          ({ event }) =>
-            event.type === "turn.status" && event.turnId === result.turnId,
-        )?.event
+      const latest = this.#database
+        .prepare(
+          "SELECT json_extract(data, '$.event') AS event FROM external_events WHERE session_id=? AND json_valid(data) AND json_extract(data, '$.event.type')='turn.status' AND json_extract(data, '$.event.turnId')=? ORDER BY seq DESC LIMIT 1",
+        )
+        .get(id, result.turnId)
+      const observed = latest
+        ? (JSON.parse(String(latest.event)) as EngineEvent)
+        : undefined
       const status =
         observed?.type === "turn.status" && observed.status === "disconnected"
           ? "unknown"
@@ -512,16 +571,7 @@ export class ExternalSessionService {
   }
 
   #append(id: string, event: ObservedEngineEvent["event"]): void {
-    const row = this.#database
-      .prepare(
-        "SELECT COALESCE(MAX(seq), 0) AS seq FROM external_events WHERE session_id = ?",
-      )
-      .get(id)
-    const observed: ObservedEngineEvent = {
-      seq: Number(row?.seq ?? 0) + 1,
-      createdAt: Date.now(),
-      event,
-    }
+    let observed: ObservedEngineEvent
     const reportedTitle =
       event.type === "session.update" &&
       event.update.sessionUpdate === "session_info_update"
@@ -533,8 +583,21 @@ export class ExternalSessionService {
         : undefined
     const previousTitle =
       titlePatch === undefined ? undefined : this.#require(id).title
+    let change: EngineSessionChange
+    const receipts: ExternalRequest[] = []
     this.#database.exec("BEGIN IMMEDIATE")
     try {
+      const head = this.#database
+        .prepare(
+          "SELECT event_seq FROM external_session_heads WHERE session_id=?",
+        )
+        .get(id)
+      observed = {
+        seq: Number(head?.event_seq ?? 0) + 1,
+        createdAt: Date.now(),
+        event,
+      }
+
       this.#database
         .prepare(
           "INSERT INTO external_events (session_id, seq, data) VALUES (?, ?, ?)",
@@ -548,9 +611,16 @@ export class ExternalSessionService {
               ? "terminal"
               : undefined
         if (status !== undefined) {
-          for (const request of this.#requests(id)) {
-            if (request.turnId === event.turnId)
-              this.#saveRequest(id, { ...request, status })
+          const matching = this.#database
+            .prepare(
+              "SELECT data FROM external_requests WHERE session_id=? AND json_valid(data) AND json_extract(data,'$.turnId')=?",
+            )
+            .all(id, event.turnId)
+          for (const row of matching) {
+            const request = JSON.parse(String(row.data)) as ExternalRequest
+            const updated: ExternalRequest = { ...request, status }
+            this.#writeRequest(id, updated)
+            receipts.push(updated)
           }
         }
       }
@@ -571,14 +641,26 @@ export class ExternalSessionService {
           }),
           id,
         )
+      const activityChanged = updateExternalActivity(this.#database, id, event)
+      const titleChanged =
+        titlePatch !== undefined && this.#require(id).title !== previousTitle
+      change = recordExternalChange(
+        this.#database,
+        id,
+        observed,
+        receipts,
+        activityChanged || titleChanged || event.type === "input.submitted"
+          ? this.summary(id)
+          : undefined,
+      )
       this.#database.exec("COMMIT")
     } catch (error) {
       this.#database.exec("ROLLBACK")
       throw error
     }
-    const titleChanged =
-      titlePatch !== undefined && this.#require(id).title !== previousTitle
-    this.#changed?.(id, titleChanged || undefined)
+    this.#publish?.(change)
+    // Standalone service consumers still receive lifecycle invalidations.
+    if (!this.#publish) this.#changed?.(id, change.session ? true : undefined)
     for (const listener of this.#listeners.get(id) ?? []) listener(observed)
   }
 
@@ -592,6 +674,19 @@ export class ExternalSessionService {
   }
 
   #saveRequest(id: string, request: ExternalRequest): void {
+    this.#database.exec("BEGIN IMMEDIATE")
+    let change: EngineSessionChange
+    try {
+      this.#writeRequest(id, request)
+      change = recordExternalChange(this.#database, id, undefined, [request])
+      this.#database.exec("COMMIT")
+    } finally {
+      if (this.#database.isTransaction) this.#database.exec("ROLLBACK")
+    }
+    this.#publish?.(change)
+  }
+
+  #writeRequest(id: string, request: ExternalRequest): void {
     this.#database
       .prepare(
         "INSERT INTO external_requests (session_id, request_id, data) VALUES (?, ?, ?) ON CONFLICT(session_id, request_id) DO UPDATE SET data = excluded.data",

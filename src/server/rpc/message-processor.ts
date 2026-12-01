@@ -105,6 +105,7 @@ export type ConnectionHandle = Readonly<{
 }>
 
 type ConnectionRecord = {
+  engineSubscriptions: Map<string, () => void>
   readonly state: RpcConnectionState
   readonly gate: ConnectionRpcGate
   readonly listeners: Set<(text: string) => void>
@@ -202,6 +203,7 @@ export class MessageProcessor {
   openConnection(): ConnectionHandle {
     const id = this.nextConnectionId++
     const record: ConnectionRecord = {
+      engineSubscriptions: new Map(),
       state: new RpcConnectionState(),
       gate: new ConnectionRpcGate(),
       listeners: new Set(),
@@ -233,6 +235,8 @@ export class MessageProcessor {
       this.computerPreview?.stopConnection(id),
     ])
     this.subscriptions.removeConnection(id)
+    for (const close of connection.engineSubscriptions.values()) close()
+    connection.engineSubscriptions.clear()
     this.connections.delete(id)
     if (preview.status === "rejected") throw preview.reason
     if (drained.status === "rejected") throw drained.reason
@@ -352,6 +356,8 @@ export class MessageProcessor {
         ? {}
         : { providerConfiguration: this.providerConfiguration }),
       connectionId,
+      engineSubscriptions: connection.engineSubscriptions,
+      notify: (method, params) => this.notify(connectionId, method, params),
       ...(this.goals && { goals: this.goals }),
       handlers: this.handlers,
       subscriptions: this.subscriptions,

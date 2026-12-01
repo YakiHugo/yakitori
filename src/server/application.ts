@@ -294,6 +294,8 @@ export async function createYakitoriApplication(
       projectStore,
       rolloutAssets: () => rolloutAssets,
       discardAssets: (id) => discardEngineAssets(id),
+      summaryChanged: (session) =>
+        broadcastNotification("engineSession/summaryChanged", { session }),
       changed: (sessionId) =>
         broadcastNotification(
           "engineSession/changed",

@@ -44,6 +44,12 @@ export type EngineDescriptor = Readonly<{
   capabilities: EngineCapabilities
 }>
 
+export type EngineSessionActivity = Readonly<{
+  status: "idle" | "running" | "background" | "waiting_approval"
+  activeTurnId?: string
+  pendingApprovalCount: number
+}>
+
 export type EngineSessionSummary = Readonly<{
   id: string
   engineId: string
@@ -52,6 +58,8 @@ export type EngineSessionSummary = Readonly<{
   projectId?: string
   createdAt: number
   updatedAt: number
+  revision?: number
+  activity?: EngineSessionActivity
 }>
 
 export type EngineSessionSearchResult = Readonly<{
@@ -123,6 +131,7 @@ export type EngineSendResult =
 
 export type EngineSessionSnapshot = Readonly<{
   session: EngineSessionSummary
+  cursor?: number
   events: readonly Readonly<{
     seq: number
     event: EngineEvent
@@ -136,6 +145,20 @@ export type EngineSessionSnapshot = Readonly<{
     turnId?: string
     reason?: string
   }>[]
+}>
+
+// The change cursor includes catalog and admission changes. Transcript seq remains
+// the stable identifier of an observed event and its rendered items.
+export type EngineSessionChange = Readonly<{
+  sessionId: string
+  seq: number
+  event?: EngineSessionSnapshot["events"][number]
+  receipts?: EngineSessionSnapshot["requests"]
+  session?: EngineSessionSummary
+}>
+export type EngineChangePage = Readonly<{
+  changes: readonly EngineSessionChange[]
+  watermark: number
 }>
 
 export type EngineRpcParams = {
@@ -153,6 +176,9 @@ export type EngineRpcParams = {
   "engineSession/list": Record<string, never>
   "engineSession/search": { term: string; offset?: number }
   "engineSession/read": { sessionId: string }
+  "engineSession/changes": { sessionId: string; afterSeq: number }
+  "engineSession/subscribe": { sessionId: string }
+  "engineSession/unsubscribe": { sessionId: string }
   "engineSession/send": {
     sessionId: string
     requestId: string
@@ -182,6 +208,9 @@ export type EngineRpcResponses = {
   "engineSession/list": { sessions: readonly EngineSessionSummary[] }
   "engineSession/search": EngineSessionSearchResult
   "engineSession/read": EngineSessionSnapshot
+  "engineSession/changes": EngineChangePage
+  "engineSession/subscribe": { cursor: number }
+  "engineSession/unsubscribe": Record<string, never>
   "engineSession/send": EngineSendResult
   "engineSession/cancel": { status: "requested" | "not_running" }
   "engineSession/configure": boolean

@@ -15,6 +15,7 @@ import {
 import { textInputDraft } from "../../src/gui/input-draft.ts"
 import {
   cancelEngineTurn,
+  clearEngineSelection,
   chooseNewEngine,
   initialEngineState,
   initializeEngineSessions,
@@ -37,7 +38,19 @@ const subscribeToEngineSessionChanges = vi.hoisted(() =>
 )
 vi.mock("../../src/gui/lib/rpc-client.ts", async (original) => ({
   ...(await original<object>()),
-  getAppRpcClient: () => ({ request, subscribeToEngineSessionChanges }),
+  getAppRpcClient: () => ({
+    request: (method: string, params: unknown) => {
+      if (method === "engineSession/subscribe")
+        return Promise.resolve({ cursor: 0 })
+      if (method === "engineSession/unsubscribe") return Promise.resolve({})
+      if (method === "engineSession/changes")
+        return Promise.resolve({ changes: [], watermark: 0 })
+      return request(method, params)
+    },
+    subscribeToEngineSessionChanges,
+    subscribeToEngineEvents: () => () => {},
+    subscribeToEngineSummaries: () => () => {},
+  }),
 }))
 const engine: EngineDescriptor = {
   id: "external",
@@ -84,6 +97,7 @@ const permission: EngineEvent = {
   ],
 }
 beforeEach(() => {
+  clearEngineSelection()
   request.mockReset()
   localStorage.clear()
   useEngineStore.setState({ ...initialEngineState, engines: [engine] }, true)

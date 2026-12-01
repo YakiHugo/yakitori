@@ -5,7 +5,11 @@ import { parseAcpEngineSettings } from "../engine-configuration.ts"
 import { ConfigurationError } from "../config-errors.ts"
 import { EngineSessionStateError } from "../engines/engine.ts"
 import { INVALID_PARAMS, METHOD_NOT_FOUND } from "./messages.ts"
-import { type RpcMethodDefinition, RpcMethodError } from "./method-types.ts"
+import {
+  type RpcMethodContext,
+  type RpcMethodDefinition,
+  RpcMethodError,
+} from "./method-types.ts"
 
 function string(params: Record<string, unknown>, key: string): string {
   const value = params[key]
@@ -26,6 +30,7 @@ function entry(
   invoke: (
     registry: EngineRegistry,
     params: Record<string, unknown>,
+    context: RpcMethodContext,
   ) => unknown,
 ): RpcMethodDefinition {
   return {
@@ -53,6 +58,7 @@ function entry(
           result: await invoke(
             context.engines,
             params as Record<string, unknown>,
+            context,
           ),
         }
       } catch (error) {
@@ -105,6 +111,27 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
       ...(title === undefined ? {} : { title }),
       ...(projectId === undefined ? {} : { projectId }),
     })
+  }),
+  entry("engineSession/changes", (registry, params) => {
+    const after = params.afterSeq
+    if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0)
+      throw new EngineRegistryError("Invalid external change cursor")
+    return registry.changes(string(params, "sessionId"), after)
+  }),
+  entry("engineSession/subscribe", (registry, params, context) => {
+    const id = string(params, "sessionId")
+    const stream = registry.subscribe(id, (change) =>
+      context.notify("engineSession/event", change),
+    )
+    context.engineSubscriptions.get(id)?.()
+    context.engineSubscriptions.set(id, stream.close)
+    return { cursor: stream.cursor }
+  }),
+  entry("engineSession/unsubscribe", (_registry, params, context) => {
+    const id = string(params, "sessionId")
+    context.engineSubscriptions.get(id)?.()
+    context.engineSubscriptions.delete(id)
+    return {}
   }),
   entry("engineSession/read", (registry, params) =>
     registry.read(string(params, "sessionId")),

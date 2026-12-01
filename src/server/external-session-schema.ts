@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { initializeExternalSessionChanges } from "./external-session-changes.ts"
 
 export function initializeExternalSessionTables(db: DatabaseSync): void {
   db.exec(`
@@ -34,4 +35,5 @@ export function initializeExternalSessionTables(db: DatabaseSync): void {
   db.exec(`CREATE INDEX IF NOT EXISTS external_by_project ON external_sessions(project_id,updated_at DESC,id DESC) WHERE placement IS NULL;
     CREATE INDEX IF NOT EXISTS external_by_updated ON external_sessions(updated_at DESC,id DESC) WHERE placement IS NULL;
     CREATE INDEX IF NOT EXISTS external_by_engine ON external_sessions(engine_id,id);`)
+  initializeExternalSessionChanges(db)
 }

@@ -10,6 +10,7 @@ import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { UserAttachment } from "../protocol/asset-types.ts"
 import type {
   AcpEngineSettings,
+  EngineSessionChange,
   EngineDescriptor,
   EngineRpcParams,
   EngineSessionSearchResult,
@@ -26,7 +27,6 @@ import { createAcpEngine } from "./engines/acp/adapter.ts"
 import type { EngineAdapter } from "./engines/engine.ts"
 import {
   createExternalSessionService,
-  type ExternalAppSession,
   type ExternalSessionService,
   listStoredExternalEngineIds,
 } from "./external-session-service.ts"
@@ -53,6 +53,7 @@ type RegistryOptions = Readonly<{
   workspace: string
   projectStore: ProjectStore
   shellEnv: UserShellEnv
+  summaryChanged?: (summary: EngineSessionSummary) => void
   changed: (sessionId?: string) => void
   reportReloadError: (cause: unknown) => void
   discardAssets?: (id: string) => Promise<void>
@@ -67,6 +68,10 @@ type RegisteredEngine = {
 }
 
 export class EngineRegistry {
+  readonly #streamListeners = new Map<
+    string,
+    Set<(change: EngineSessionChange) => void>
+  >()
   readonly #entries = new Map<string, RegisteredEngine>()
   readonly #options: RegistryOptions
   readonly #overrides: ReadonlyMap<string, AcpEngineSettings>
@@ -208,6 +213,12 @@ export class EngineRegistry {
       ...(options.discardAssets
         ? { discardAssets: options.discardAssets }
         : {}),
+      publish: (change) => {
+        for (const listener of this.#streamListeners.get(change.sessionId) ??
+          [])
+          listener(change)
+        if (change.session) options.summaryChanged?.(change.session)
+      },
       changed: (sessionId, listChanged) =>
         options.changed(listChanged ? undefined : sessionId),
       ...(assets
@@ -350,8 +361,16 @@ export class EngineRegistry {
 
   list(): readonly EngineSessionSummary[] {
     return [...this.#entries.values()]
-      .flatMap(({ service }) => service.list().map(summary))
+      .flatMap(({ service }) =>
+        service.list().map((session) => service.summary(session.id)),
+      )
       .sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  hasSession(id: string): boolean {
+    return [...this.#entries.values()].some(({ service }) =>
+      service.hasSession(id),
+    )
   }
 
   search(term: string, offset = 0): EngineSessionSearchResult {
@@ -387,17 +406,31 @@ export class EngineRegistry {
     return { matches, ...(end < sessions.length ? { nextOffset: end } : {}) }
   }
 
-  hasSession(id: string): boolean {
-    return [...this.#entries.values()].some(({ service }) =>
-      service.hasSession(id),
-    )
+  catalogChanged(id: string): void {
+    this.#service(id).catalogChanged(id)
+  }
+  changes(id: string, afterSeq: number) {
+    return this.#service(id).changes(id, afterSeq)
+  }
+  subscribe(id: string, listener: (change: EngineSessionChange) => void) {
+    const cursor = this.#service(id).cursor(id)
+    const listeners = this.#streamListeners.get(id) ?? new Set()
+    listeners.add(listener)
+    this.#streamListeners.set(id, listeners)
+    return {
+      cursor,
+      close: () => {
+        listeners.delete(listener)
+        if (!listeners.size) this.#streamListeners.delete(id)
+      },
+    }
   }
 
   read(id: string): EngineSessionSnapshot {
     const snapshot = this.#service(id).read(id)
     if (!snapshot)
       throw new EngineRegistryError(`External session was not found: ${id}`)
-    return { ...snapshot, session: summary(snapshot.session) }
+    return { ...snapshot, session: this.#service(id).summary(id) }
   }
 
   send(input: EngineRpcParams["engineSession/send"]) {
@@ -463,9 +496,4 @@ export class EngineRegistry {
     }
     throw new EngineRegistryError(`External session was not found: ${id}`)
   }
-}
-
-function summary(session: ExternalAppSession): EngineSessionSummary {
-  const { binding, ...metadata } = session
-  return { ...metadata, engineId: binding.engineId, cwd: binding.cwd }
 }

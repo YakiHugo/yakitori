@@ -1,9 +1,11 @@
+import { DatabaseSync } from "node:sqlite"
 import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
 import { openReadOnlySqliteDatabase } from "../../src/kernel/sqlite.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import type { EngineSessionChange } from "../../src/protocol/engine.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
 import { afterEach, describe, expect, it } from "vitest"
 import type {
@@ -89,6 +91,181 @@ function testEngine(id = "test-external") {
 }
 
 describe("external app session persistence", () => {
+  it("keeps the event sequence and change cursor contiguous after a failed write and reopen", async () => {
+    const database = await databasePath()
+    const fixture = testEngine()
+    const service = createExternalSessionService({
+      database,
+      engine: fixture.engine,
+    })
+    const { id } = await service.create({ cwd: "/project" })
+    using writer = new DatabaseSync(database)
+    const event: EngineEvent = {
+      type: "message.delta",
+      channel: "assistant",
+      turnId: "turn",
+      text: "hello",
+    }
+    try {
+      writer.exec(
+        "CREATE TRIGGER reject_external_change BEFORE INSERT ON external_changes BEGIN SELECT RAISE(ABORT,'test change failure'); END",
+      )
+      expect(() => fixture.emit(event)).toThrow("test change failure")
+      expect(() => service.catalogChanged(id)).toThrow("test change failure")
+      expect(service.read(id)).toMatchObject({ cursor: 1, events: [] })
+      writer.exec("DROP TRIGGER reject_external_change")
+      fixture.emit(event)
+      service.catalogChanged(id)
+      expect(service.read(id)).toMatchObject({
+        cursor: 3,
+        events: [{ seq: 1 }],
+      })
+    } finally {
+      await service.close()
+    }
+    const another = testEngine()
+    const reopened = createExternalSessionService({
+      database,
+      engine: another.engine,
+    })
+    try {
+      await reopened.configure(id, "mode", "fast")
+      another.emit(event)
+      expect(reopened.read(id)).toMatchObject({
+        cursor: 4,
+        events: [{ seq: 1 }, { seq: 2 }],
+      })
+      expect(reopened.changes(id, 1).changes.map((c) => c.seq)).toEqual([
+        2, 3, 4,
+      ])
+    } finally {
+      await reopened.close()
+    }
+  })
+
+  it("seeds existing journal tails and preserves them across out-of-order external imports", async () => {
+    const database = await databasePath()
+    const fixture = testEngine()
+    const service = createExternalSessionService({
+      database,
+      engine: fixture.engine,
+    })
+    const { id } = await service.create({ cwd: "/project" })
+    const event: EngineEvent = {
+      type: "message.delta",
+      channel: "assistant",
+      turnId: "turn",
+      text: "import",
+    }
+    fixture.emit(event)
+    await service.close()
+    using writer = new DatabaseSync(database)
+    // Simulate opening a populated pre-head database, then importing additional events via another handle.
+    writer.exec(
+      "DROP TRIGGER external_advance_change_head; DROP TRIGGER external_advance_event_head; DROP TABLE external_session_heads",
+    )
+    const another = testEngine()
+    const reopened = createExternalSessionService({
+      database,
+      engine: another.engine,
+    })
+    try {
+      expect(reopened.cursor(id)).toBe(2)
+      for (const seq of [8, 6])
+        writer
+          .prepare("INSERT INTO external_events VALUES (?,?,?)")
+          .run(id, seq, JSON.stringify({ seq, createdAt: 1, event }))
+      await reopened.configure(id, "mode", "fast")
+      another.emit(event)
+      expect(reopened.read(id)?.events.map((entry) => entry.seq)).toEqual([
+        1, 6, 8, 9,
+      ])
+      expect(reopened.changes(id, 2).changes).toMatchObject([
+        { seq: 3, event: { seq: 9 } },
+      ])
+    } finally {
+      await reopened.close()
+    }
+  })
+
+  it("orders receipt-only transitions and activity changes on the durable session cursor", async () => {
+    const database = await databasePath()
+    const fixture = testEngine()
+    const live: EngineSessionChange[] = []
+    const service = createExternalSessionService({
+      database,
+      engine: fixture.engine,
+      publish: (change) => live.push(change),
+    })
+    try {
+      const { id } = await service.create({ cwd: "/project" })
+      const cursor = service.cursor(id)
+      fixture.emit({ type: "turn.background", turnId: "wake" })
+      expect(service.summary(id).activity?.status).toBe("idle")
+      fixture.emit({
+        type: "session.update",
+        turnId: "wake",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "tool",
+          status: "in_progress",
+        },
+      })
+      expect(service.summary(id).activity?.status).toBe("background")
+      fixture.emit({ type: "turn.status", turnId: "next", status: "running" })
+      fixture.emit({
+        type: "permission.requested",
+        turnId: "wake",
+        requestId: "approval",
+        options: [],
+        description: "Late permission",
+      })
+      expect(service.summary(id).activity).toEqual({
+        status: "waiting_approval",
+        activeTurnId: "next",
+        pendingApprovalCount: 1,
+      })
+      fixture.emit({ type: "turn.status", turnId: "next", status: "completed" })
+      expect(service.summary(id).activity).toEqual({
+        status: "waiting_approval",
+        pendingApprovalCount: 1,
+      })
+      await service.respondPermission(id, {
+        requestId: "approval",
+        optionId: "chosen",
+        turnId: "wake",
+      })
+      expect(service.summary(id).activity?.status).toBe("background")
+      fixture.emit({
+        type: "session.update",
+        turnId: "wake",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "tool",
+          status: "completed",
+        },
+      })
+      expect(service.summary(id).activity?.status).toBe("idle")
+      fixture.failNext()
+      await expect(
+        service.send(id, { requestId: "lost", text: "one" }),
+      ).rejects.toThrow("Connection lost")
+      expect(
+        live.slice(-2).map((change) => change.receipts?.[0]?.status),
+      ).toEqual(["pending", "unknown"])
+      const page = service.changes(id, cursor)
+      expect(page.changes).toEqual(live.filter((change) => change.seq > cursor))
+      expect(
+        page.changes.every(
+          (change, index) => change.seq === cursor + 1 + index,
+        ),
+      ).toBe(true)
+      expect(page.watermark).toBe(service.read(id)?.cursor)
+    } finally {
+      await service.close()
+    }
+  })
+
   it("retains only observed display history and opaque binding across restart without replaying unfinished sends", async () => {
     const path = await databasePath()
     const first = testEngine()
