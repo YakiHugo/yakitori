@@ -46,12 +46,9 @@ import {
 } from "./operational-errors.ts"
 import type { createProviderService } from "./provider-service.ts"
 import type { createSessionTitleGenerator } from "./session-title.ts"
-import { sideChatInstructions } from "./side-chat.ts"
+
 import type { ProjectStore } from "./sqlite-project-store.ts"
-import type {
-  ConfigurationSnapshot,
-  UserConfigStore,
-} from "./user-config.ts"
+import type { ConfigurationSnapshot, UserConfigStore } from "./user-config.ts"
 import type { createElicitationBroker } from "./user-interactions.ts"
 import type { YakitoriApplicationOptions } from "./application-options.ts"
 import { resolveProjectConfigRoot } from "./session-workspace.ts"
@@ -156,10 +153,8 @@ export function createSessionTurnFactory({
       }
     },
   })
-  return async (
-    stored: StoredThread,
-    sideConversation = false,
-  ): Promise<SessionTaskRunner> => {
+  return async (stored: StoredThread): Promise<SessionTaskRunner> => {
+    const sideConversation = stored.metadata.placement === "side"
     const workingDirectory = stored.metadata.workingDirectory ?? workspace
     const configRoot = await resolveProjectConfigRoot(
       projectStore,
@@ -323,7 +318,7 @@ export function createSessionTurnFactory({
               additionalInstructions: {
                 id: "side-conversation",
                 revision: "1",
-                text: sideChatInstructions,
+                text: "Answer the new side conversation request. Treat inherited material as reference. Make changes only when explicitly requested in this conversation. Do not delegate to subagents.",
               },
             }
           : {}),
@@ -563,7 +558,10 @@ export function resolveSessionMcpServers(
   snapshot: ConfigurationSnapshot,
   workingDirectory: string,
 ): Readonly<
-  Record<string, import("../runtime/extensions/mcp-connection-manager.ts").McpServerConfig>
+  Record<
+    string,
+    import("../runtime/extensions/mcp-connection-manager.ts").McpServerConfig
+  >
 > {
   return Object.fromEntries(
     Object.entries(snapshot.configuration.mcpServers ?? {}).map(

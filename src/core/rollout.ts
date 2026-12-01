@@ -30,6 +30,19 @@ export type HistoryPosition = Readonly<{
   endSeqExclusive: number
 }>
 
+export type SideThreadSource = Readonly<{
+  threadId: string
+  rolloutId: string
+  // Public completion sequence; zero captures a source with no completed turn.
+  throughSeq: number
+}>
+
+export type SideChatOrigin = Readonly<{
+  source?: SideThreadSource
+  workingDirectory?: string
+  projectId?: string
+}>
+
 export type ThreadMetadata = Readonly<{
   id: string
   rolloutId: string
@@ -46,6 +59,10 @@ export type ThreadMetadata = Readonly<{
   mateId?: string
   mateRevisionId?: string
   parentThreadId?: string
+  placement?: "side"
+  inheritedThroughSeq?: number
+  // Retained after promotion to recognize retries of the original draft.
+  sideChatOrigin?: SideChatOrigin
   forkedFromTurnId?: string
   historyBase?: HistoryPosition
   // Full prior history for durable receipts, separate from the visible prefix.
@@ -81,11 +98,12 @@ export type ResponseItemEnvelope = Readonly<{
   }>
 }>
 
-export type TurnContextItem = {
-  readonly turnId: string
-  readonly configuration: SessionConfigurationSnapshot
-  readonly selection: ModelSelection
-}
+export type TurnContextItem = Readonly<{
+  turnId: string
+  configuration: SessionConfigurationSnapshot
+  selection: ModelSelection
+  placement?: "side"
+}>
 
 export type ModelContextSettings = Readonly<{
   provider: string

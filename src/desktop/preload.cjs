@@ -17,6 +17,12 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
     return ipcRenderer.invoke("yakitori:focus-window")
   },
   notifications: {
+    onOpen(listener) {
+      const handler = (_event, target) => listener(target)
+      ipcRenderer.on("yakitori:notification-open", handler)
+      return () =>
+        ipcRenderer.removeListener("yakitori:notification-open", handler)
+    },
     permission: () => ipcRenderer.invoke("yakitori:notification-permission"),
     show: (input) => ipcRenderer.invoke("yakitori:notification-show", input),
   },

@@ -1,4 +1,3 @@
-import { translate, useTranslation } from "../i18n/use-translation.ts"
 import {
   Archive,
   ArrowUp,
@@ -36,7 +35,6 @@ import { assetSourceKey } from "../../protocol/asset-types.ts"
 import { COMPACT_DIRECTIVE, GOAL_DIRECTIVE } from "../../protocol/directives.ts"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
 import type { InputDraft } from "../../protocol/user-input.ts"
-import type { Message } from "../i18n/messages.ts"
 import {
   inputContentAttachments,
   inputContentText,
@@ -51,6 +49,8 @@ import {
   pickAttachments as selectAttachments,
   validateAttachmentFiles,
 } from "../composer-attachments.ts"
+import type { Message } from "../i18n/messages.ts"
+import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
 import { textInputDraft, trimInputDraft } from "../input-draft.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
@@ -95,7 +95,7 @@ const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: "/usage", description: "Open usage and billing", icon: ChartPie },
   {
     name: "/side",
-    description: "Start a temporary side chat",
+    description: "Start a side chat",
     icon: MessageSquarePlus,
   },
   {

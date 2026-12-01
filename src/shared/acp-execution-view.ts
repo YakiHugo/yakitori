@@ -22,6 +22,7 @@ import {
   createExecutionViewState,
   projectExecutionView,
 } from "./execution-view.ts"
+import { sidePromptReceipt } from "./acp-side-chat.ts"
 import { scanModelText } from "./model-text.ts"
 
 type ObservedEvent = EngineSessionSnapshot["events"][number]
@@ -108,6 +109,28 @@ export function projectEngineSession(snapshot: EngineSessionSnapshot) {
     }
   }
   const replayed = projectObserved(latestReplay, true)
+  if (snapshot.session.inheritedContext) {
+    const requests = new Map(
+      snapshot.requests.map((request) => [request.requestId, request]),
+    )
+    for (const turn of replayed.turns.values()) {
+      if (!turn.input) continue
+      const id = sidePromptReceipt(turn.input.text)
+      const receipt = id && requests.get(id)
+      if (!receipt) continue
+      turn.input = {
+        kind: "user_input",
+        inputId: receipt.requestId,
+        requestId: receipt.requestId,
+        text: receipt.input.text,
+        content: receipt.input.content ?? createUserInput(receipt.input.text),
+        at: turn.input.at,
+        ...(receipt.input.content?.references
+          ? { contextAttachments: receipt.input.content.references }
+          : {}),
+      }
+    }
+  }
   const turns: Turn[] = []
   const liveTurns = [...observed.turns.values()]
   const liveKeys = liveTurns.map((turn) =>
@@ -120,12 +143,20 @@ export function projectEngineSession(snapshot: EngineSessionSnapshot) {
         : [[turn.inputMessageId, index] as const],
     ),
   )
+  const liveRequestIds = new Map(
+    liveTurns.flatMap((turn, index) =>
+      turn.input?.requestId ? [[turn.input.requestId, index] as const] : [],
+    ),
+  )
   let precedingExact = -1
   const replayMatches = [...replayed.turns.values()].map((turn) => {
     const exact =
-      turn.inputMessageId === undefined
+      (turn.input?.requestId
+        ? liveRequestIds.get(turn.input.requestId)
+        : undefined) ??
+      (turn.inputMessageId === undefined
         ? undefined
-        : liveMessageIds.get(turn.inputMessageId)
+        : liveMessageIds.get(turn.inputMessageId))
     const after = precedingExact
     if (exact !== undefined) precedingExact = exact
     return { turn, exact, after }

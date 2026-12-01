@@ -1503,16 +1503,20 @@ describe("application composition", () => {
         expect(stored?.metadata.parentThreadId).toBeUndefined()
         expect(stored?.metadata.metadata?.agent).toBeUndefined()
 
-        const side = await application.sideChats.create({})
-        await application.sideChats.send({
-          sideChatId: side.id,
-          requestId: "side_probe_input",
-          content: inputFixture([{ type: "text", text: "side probe" }]),
+        const side = await application.handlers.forkSide({
+          draftId: `session_${crypto.randomUUID()}`,
+          sourceSessionId: targetId,
+          anchor: { rolloutId: targetId, throughSeq: 0 },
         })
+        expectOk(side)
+        expectOk(
+          await application.handlers.admitInput({
+            sessionId: side.value.sessionId,
+            requestId: "side_probe_input",
+            content: inputFixture([{ type: "text", text: "side probe" }]),
+          }),
+        )
         await vi.waitFor(() => {
-          expect(
-            application.sideChats.read(side.id).activeTurnId,
-          ).toBeUndefined()
           expect(sideRequest).toBeDefined()
         })
         for (const name of [...currentTools, "spawn_agent", "send_message"])

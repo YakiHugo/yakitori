@@ -1,7 +1,14 @@
-import { Plus, X } from "lucide-react"
-import { useLayoutEffect, useRef } from "react"
+import { Ellipsis, Plus, X } from "lucide-react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import type { ApiSideChatSummary } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
+import {
+  hasUnreadReply,
+  useSessionReadStore,
+} from "../store/session-read-store.ts"
 import type { WorkspaceTab } from "../store/workspace-store.ts"
+import { UnreadDot } from "./session-status.tsx"
 import { workspaceTabPresentation } from "./workspace-views.ts"
 
 export function WorkspaceTabStrip({
@@ -10,14 +17,46 @@ export function WorkspaceTabStrip({
   onActivate,
   onClose,
   onNewTab,
+  sideChats = [],
+  onManageChat,
 }: Readonly<{
   tabs: readonly WorkspaceTab[]
   activeId: string
   onActivate: (id: string) => void
   onClose: (tab: WorkspaceTab) => void
   onNewTab: () => void
+  sideChats?: readonly ApiSideChatSummary[]
+  onManageChat?(id: string, action: "promote" | "delete"): void
 }>) {
   const { t } = useTranslation()
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const reads = useSessionReadStore((state) => state.readSeqs)
+  const [menu, setMenu] = useState<string>()
+  const actions = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    actions.current?.querySelector("button")?.focus()
+    const close = (event: PointerEvent) => {
+      if (
+        event.target instanceof Element &&
+        !event.target.closest("[data-side-chat-actions]")
+      )
+        setMenu(undefined)
+    }
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault()
+        setMenu(undefined)
+        document.getElementById(`workspace-tab-${menu}`)?.focus()
+      }
+    }
+    document.addEventListener("pointerdown", close)
+    document.addEventListener("keydown", dismissOnEscape)
+    return () => {
+      document.removeEventListener("pointerdown", close)
+      document.removeEventListener("keydown", dismissOnEscape)
+    }
+  }, [menu])
   const selectedTab = useRef<HTMLDivElement>(null)
   const launcherActive = tabs.some(
     (tab) => tab.id === activeId && tab.kind === "launcher",
@@ -44,7 +83,27 @@ export function WorkspaceTabStrip({
       >
         {tabs.map((tab, index) => {
           const { id } = tab
-          const { label, icon: Icon, title } = workspaceTabPresentation(tab, t)
+          const {
+            label: fallback,
+            icon: Icon,
+            title,
+          } = workspaceTabPresentation(tab, t)
+          const child =
+            tab.kind === "chat" && tab.sourceSessionId
+              ? tab.sessionId
+              : undefined
+          const activity = child
+            ? sideChats.find((item) => item.id === child)
+            : undefined
+          const label = activity?.title ?? fallback
+          const status =
+            activity?.running || (tab.kind === "chat" && tab.running)
+              ? t("Running")
+              : activity?.lastTurnStatus === "failed"
+                ? t("Failed")
+                : undefined
+          const unread =
+            activity && !status && hasUnreadReply(reads, apiBase, activity)
           const selected = id === activeId
           return (
             <div
@@ -61,7 +120,16 @@ export function WorkspaceTabStrip({
                 aria-controls={`workspace-content-${id}`}
                 tabIndex={selected ? 0 : -1}
                 title={title ?? label}
-                onClick={() => onActivate(id)}
+                onContextMenu={(event) => {
+                  if (child) {
+                    event.preventDefault()
+                    setMenu(id)
+                  }
+                }}
+                onClick={() => {
+                  setMenu(undefined)
+                  onActivate(id)
+                }}
                 onKeyDown={(event) => {
                   const next =
                     event.key === "ArrowRight"
@@ -81,11 +149,63 @@ export function WorkspaceTabStrip({
                 }}
               >
                 <Icon size={14} aria-hidden="true" />
+                {unread && <UnreadDot />}
+                {status && (
+                  <span
+                    className="side-chat-status-dot"
+                    role="img"
+                    aria-label={status}
+                    title={status}
+                  >
+                    ●
+                  </span>
+                )}
                 <span>
                   {label}
                   {tab.kind === "file" && tab.dirty ? " •" : ""}
                 </span>
               </button>
+              {child && selected && (
+                <button
+                  type="button"
+                  data-side-chat-actions
+                  aria-label={t("Side chat actions")}
+                  aria-expanded={menu === id}
+                  onClick={() => setMenu(menu === id ? undefined : id)}
+                >
+                  <Ellipsis size={13} />
+                </button>
+              )}
+              {child && menu === id && (
+                <div
+                  ref={actions}
+                  data-side-chat-actions
+                  className="side-chat-tab-menu"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(undefined)
+                      onManageChat?.(child, "promote")
+                    }}
+                  >
+                    {t("Move to main conversations")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      !!activity?.running ||
+                      (tab.kind === "chat" && !!tab.running)
+                    }
+                    onClick={() => {
+                      setMenu(undefined)
+                      onManageChat?.(child, "delete")
+                    }}
+                  >
+                    {t("Delete")}
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 className="workspace-tab-close"

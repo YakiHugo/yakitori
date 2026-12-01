@@ -47,6 +47,9 @@ export class SqliteSessionProjections {
       metadata_json TEXT NOT NULL, status_json TEXT NOT NULL, title TEXT NOT NULL,
       updated_at TEXT NOT NULL, seq INTEGER NOT NULL
     ) STRICT`)
+    db.exec(`CREATE INDEX IF NOT EXISTS side_threads_by_parent
+      ON projection_threads(json_extract(metadata_json, '$.parentThreadId'), updated_at DESC)
+      WHERE json_extract(metadata_json, '$.placement') = 'side'`)
     this.history = new SqliteThreadHistoryProjection(db)
     this.search = new SqliteThreadSearchProjection(db)
     this.usage = new SqliteThreadUsageProjection(db)
@@ -89,6 +92,17 @@ export class SqliteSessionProjections {
     ).map(projectedThreadSummary)
   }
 
+  sideSummaries(parents: readonly string[]) {
+    if (parents.length === 0) return []
+    const rows = this.#db
+      .prepare(`SELECT * FROM projection_threads
+      WHERE json_extract(metadata_json, '$.placement') = 'side'
+      AND json_extract(metadata_json, '$.parentThreadId') IN (SELECT value FROM json_each(?))
+      ORDER BY updated_at DESC,thread_id DESC`)
+      .all(JSON.stringify(parents)) as ProjectedThreadRow[]
+    return rows.map(projectedThreadSummary)
+  }
+
   replace(stored: StoredThread, versions: readonly StoredThread[]) {
     const { metadata, rollout } = stored
     this.#db
@@ -127,7 +141,14 @@ export class SqliteSessionProjections {
       )
       .run(
         JSON.stringify(metadata),
-        JSON.stringify(advanceThreadStatus(status, entries)),
+        JSON.stringify(
+          advanceThreadStatus(
+            status,
+            metadata.placement === "side"
+              ? entries.filter((entry) => entry.threadId === metadata.id)
+              : entries,
+          ),
+        ),
         metadata.updatedAt,
         entries.at(-1)?.seq ?? Number(previous.seq),
         metadata.id,

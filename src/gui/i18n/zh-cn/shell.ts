@@ -227,8 +227,8 @@ export const zhCNShell = {
     "仅支持文本和图片对话，无法使用工具或访问文件",
   "The selected model does not support images. Attachments will be omitted and the model will receive a notice.":
     "所选模型不支持图片。发送时会省略附件，并告知模型。",
-  "This cannot be undone. Side chats and unsaved file drafts belonging to this conversation will also close.":
-    "此操作无法撤销。此对话的临时对话和未保存的文件草稿也会关闭。",
+  "Running side chats will stop. This conversation and its attached side chats will be permanently deleted, and unsaved file drafts will close.":
+    "运行中的侧聊将停止。此会话及其附属侧聊将被永久删除，未保存的文件草稿也将关闭。",
   "This conversation is archived.": "此对话已归档。",
   "This model has no reasoning effort levels.": "此模型没有可选的推理强度。",
   "This request has an unsupported URL. You can decline or cancel it.":

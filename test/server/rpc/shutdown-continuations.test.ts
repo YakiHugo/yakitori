@@ -55,9 +55,6 @@ describe("existing-work controls during process drain", () => {
       "session/subscribe",
       "session/turn/cancel",
       "session/unsubscribe",
-      "sideChat/cancel",
-      "sideChat/close",
-      "sideChat/resolvePermission",
     ])
   })
 

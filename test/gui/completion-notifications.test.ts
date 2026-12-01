@@ -78,6 +78,37 @@ describe("live completion notifications", () => {
     stop()
   })
 
+  it("opens the completed side chat from a browser or desktop notification", () => {
+    usePreferencesStore.setState({ notificationMode: "always" })
+    const open = vi.fn()
+    const apiBase = "http://api.test"
+    const target = { apiBase, sessionId: completion.sessionId, engineId: "acp" }
+    const side = { ...completion, parentSessionId: "parent", engineId: "acp" }
+    vi.spyOn(window, "focus").mockImplementation(() => {})
+    const stop = startCompletionNotifications(client, apiBase, open)
+    client.emitCompletion(side)
+    BrowserNotification.shown[0]?.onclick?.()
+    expect(open).toHaveBeenCalledExactlyOnceWith(target)
+    stop()
+
+    const show = vi.fn(async () => "sent" as const)
+    const unsubscribe = vi.fn()
+    const onOpen = vi.fn(
+      (_listener: (destination: typeof target) => void) => unsubscribe,
+    )
+    vi.stubGlobal("yakitoriDesktop", { notifications: { show, onOpen } })
+    const stopDesktop = startCompletionNotifications(client, apiBase, open)
+    client.emitCompletion({ ...side, turnId: "next" })
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ target }))
+    const listener = onOpen.mock.calls[0]?.[0]
+    listener?.({ ...target, apiBase: "http://other.test" })
+    expect(open).toHaveBeenCalledTimes(1)
+    listener?.(target)
+    expect(open).toHaveBeenCalledTimes(2)
+    stopDesktop()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  })
+
   it("allows hidden documents and reads current notification settings for each new completion", () => {
     const stop = startCompletionNotifications(client, "http://api.test")
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")

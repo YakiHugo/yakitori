@@ -45,6 +45,8 @@ const outputMedia = (sessionId) => {
   ])
     update(sessionId, { sessionUpdate: "agent_message_chunk", content })
 }
+let nextSession = 0
+const prompts = new Map()
 let prompt
 let pendingPermission
 let effort = "fast"
@@ -83,9 +85,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         ...(mode === "config"
           ? { promptCapabilities: { image: true, embeddedContext: true } }
           : {}),
-        sessionCapabilities: ["resume", "config"].includes(mode)
-          ? { resume: {}, list: {} }
-          : {},
+        sessionCapabilities: mode.startsWith("close-")
+          ? { close: {} }
+          : ["resume", "config"].includes(mode)
+            ? { resume: {}, list: {} }
+            : {},
       },
       authMethods: [],
       ...(mode === "steering"
@@ -93,7 +97,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         : {}),
     })
   } else if (m.method === "session/new") {
-    update("external-session", {
+    const sessionId =
+      ++nextSession === 1
+        ? "external-session"
+        : `external-session-${nextSession}`
+    update(sessionId, {
       sessionUpdate: "available_commands_update",
       availableCommands:
         mode === "config"
@@ -101,7 +109,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           : [],
     })
     reply(m.id, {
-      sessionId: "external-session",
+      sessionId,
       ...(mode === "config" ? { configOptions: configOptions() } : {}),
     })
   } else if (m.method === "session/set_config_option") {
@@ -116,6 +124,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (m.method === "session/resume") {
     if (mode !== "resume" && mode !== "config") process.exit(13)
     reply(m.id, {})
+  } else if (m.method === "session/close") {
+    if (!mode.startsWith("close-") || m.params.sessionId !== "external-session")
+      process.exit(20)
+    if (mode === "close-stall") return
+    if (mode === "close-unknown")
+      send({ id: m.id, error: { code: -32002, message: "Unknown session" } })
+    else if (mode === "close-error")
+      send({
+        id: m.id,
+        error: { code: -32000, message: "Session close denied" },
+      })
+    else reply(m.id, {})
   } else if (m.method === "session/load") {
     if (mode === "load") text(m.params.sessionId, "replayed history")
     else if (mode === "load-media") {
@@ -149,7 +169,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     reply(m.id, {})
   } else if (m.method === "session/prompt") {
     prompt = m
-    const content = m.params.prompt[0].text
+    prompts.set(m.params.sessionId, m)
+    const prefix = m.params.prompt[0].text
+    const isSideChat = prefix?.startsWith("Yakitori side conversation request ")
+    const content = (isSideChat ? m.params.prompt[1]?.text : prefix) ?? ""
+    if (content === "inspect inherited context") {
+      text(m.params.sessionId, prefix)
+      reply(m.id, { stopReason: "end_turn" })
+      return
+    }
     if (content === "Use the quote") {
       const resource = m.params.prompt.find(
         (part) => part.type === "resource",
@@ -317,7 +345,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if ("id" in m) process.exit(17)
     setTimeout(() => {
       text(m.params.sessionId, "cancellation tail")
-      reply(prompt.id, { stopReason: "cancelled" })
+      reply(prompts.get(m.params.sessionId).id, { stopReason: "cancelled" })
     }, 40)
   }
 })

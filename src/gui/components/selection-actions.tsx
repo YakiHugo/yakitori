@@ -1,4 +1,3 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import {
@@ -6,6 +5,7 @@ import {
   isContextSource,
   type RenderedTextAnchor,
 } from "../../protocol/input-context.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { selectionOffsets } from "./excerpt-source.tsx"
 
 type CapturedSelection = {
@@ -20,12 +20,12 @@ import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 
 export function SelectionActions({
   sourceRoot,
-  readOnlySideChatIds,
+  canAddToMain = true,
   onAddToConversation,
   onAskInSideChat,
 }: Readonly<{
   sourceRoot?: { readonly current: HTMLElement | null }
-  readOnlySideChatIds?: readonly string[]
+  canAddToMain?: boolean
   onAddToConversation(excerpt: ContextExcerpt, sideChatId?: string): void
   onAskInSideChat?(excerpt: ContextExcerpt, sideChatId?: string): void
 }>) {
@@ -33,17 +33,6 @@ export function SelectionActions({
   const [captured, setCaptured] = useState<CapturedSelection>()
   const [position, setPosition] = useState({ top: 0, left: 0 })
   const menu = useRef<HTMLDivElement>(null)
-  const readOnlyIds = useRef(readOnlySideChatIds)
-  readOnlyIds.current = readOnlySideChatIds
-
-  useLayoutEffect(() => {
-    if (
-      captured?.sideChatId &&
-      readOnlySideChatIds?.includes(captured.sideChatId)
-    )
-      setCaptured(undefined)
-  }, [captured, readOnlySideChatIds])
-
   useEffect(() => {
     const capture = (event: Event) => {
       if (
@@ -102,10 +91,6 @@ export function SelectionActions({
       }
       const sideChatId = source.closest<HTMLElement>("[data-side-chat-id]")
         ?.dataset.sideChatId
-      if (sideChatId && readOnlyIds.current?.includes(sideChatId)) {
-        setCaptured(undefined)
-        return
-      }
       const contextSource = {
         kind,
         label,
@@ -194,8 +179,6 @@ export function SelectionActions({
   const actOnSelection = (action: "conversation" | "side") => {
     if (
       !captured?.source.isConnected ||
-      (captured.sideChatId !== undefined &&
-        readOnlyIds.current?.includes(captured.sideChatId)) ||
       captured.source.closest("[hidden]") ||
       captured.source.textContent?.slice(
         captured.anchor.startOffset,
@@ -214,6 +197,7 @@ export function SelectionActions({
     setCaptured(undefined)
   }
 
+  const canAdd = !!captured?.sideChatId || canAddToMain
   return (
     <>
       {captured
@@ -226,15 +210,17 @@ export function SelectionActions({
               aria-label={t("Selected text actions")}
               onPointerDown={(event) => event.preventDefault()}
             >
-              <button
-                type="button"
-                onClick={() => actOnSelection("conversation")}
-              >
-                {t("Add to chat")}
-              </button>
+              {canAdd && (
+                <button
+                  type="button"
+                  onClick={() => actOnSelection("conversation")}
+                >
+                  {t("Add to chat")}
+                </button>
+              )}
               {onAskInSideChat === undefined ? null : (
                 <>
-                  <span className="selection-actions-divider" />
+                  {canAdd && <span className="selection-actions-divider" />}
                   <button type="button" onClick={() => actOnSelection("side")}>
                     {t("Ask in side chat")}
                   </button>

@@ -3,6 +3,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react"
@@ -11,7 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   EngineConversation,
   EngineSelector,
+  EngineSessionItems,
 } from "../../src/gui/components/engine-session.tsx"
+import { useSessionRead } from "../../src/gui/hooks/use-session-read.ts"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
 import {
   cancelEngineTurn,
@@ -23,6 +26,8 @@ import {
   useEngineStore,
 } from "../../src/gui/store/engine-store.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { useSessionReadStore } from "../../src/gui/store/session-read-store.ts"
+import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import type {
   EngineDescriptor,
   EngineEvent,
@@ -87,6 +92,73 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe("external engine workspace", () => {
+  it("keeps completed replies unread until their own external transcript is displayed in a focused window", () => {
+    const workspace = useWorkspaceStore.getState()
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false)
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("visible")
+    try {
+      const completed = snapshot([
+        { type: "turn.status", turnId: "first", status: "completed" },
+      ])
+      const current = {
+        ...completed.session,
+        title: "Current conversation",
+        latestCompletionSeq: 1,
+      }
+      const other = {
+        ...current,
+        id: "background",
+        title: "Background conversation",
+      }
+      useEngineStore.setState({
+        engineId: engine.id,
+        sessionId: current.id,
+        sessions: [current, other],
+        snapshot: { ...completed, session: other },
+      })
+      useSessionReadStore.setState({ readSeqs: {} })
+      render(<EngineSessionItems />)
+      renderHook(() => useSessionRead())
+      focus.mockReturnValue(true)
+      act(() => window.dispatchEvent(new Event("focus")))
+      expect(
+        screen.getAllByRole("status", { name: "Unread result" }),
+      ).toHaveLength(2)
+
+      act(() => {
+        workspace.setOpen(true)
+        workspace.setExpanded(true)
+        useEngineStore.setState({
+          snapshot: { ...completed, session: current },
+        })
+      })
+      expect(
+        screen.getAllByRole("status", { name: "Unread result" }),
+      ).toHaveLength(2)
+      focus.mockReturnValue(false)
+      act(() => workspace.setExpanded(false))
+      expect(
+        screen.getAllByRole("status", { name: "Unread result" }),
+      ).toHaveLength(2)
+      focus.mockReturnValue(true)
+      act(() => window.dispatchEvent(new Event("focus")))
+      expect(
+        screen.getAllByRole("status", { name: "Unread result" }),
+      ).toHaveLength(1)
+      expect(
+        screen.getByRole("status", { name: "Unread result" }).closest("button")
+          ?.textContent,
+      ).toContain(other.title)
+    } finally {
+      cleanup()
+      useWorkspaceStore.setState(workspace, true)
+      focus.mockRestore()
+      visibility.mockRestore()
+    }
+  })
+
   it.each([
     { status: "accepted", draft: "Send this once", expected: "" },
     { status: "terminal", draft: " Send this once ", expected: "" },

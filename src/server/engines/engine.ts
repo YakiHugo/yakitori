@@ -24,6 +24,8 @@ export type EngineCapabilities = Readonly<{
 }>
 
 export type EngineInput = Readonly<{
+  // Host-owned context sent to the engine separately from the authored input.
+  sidePromptPrefix?: string
   purpose?: "question_answer"
   requestId: string
   text: string
@@ -84,6 +86,8 @@ export type EnginePermissionResponse = Readonly<{
   reason?: Readonly<{ kind: string; message?: string }>
 }>
 
+export class EngineSessionStateError extends Error {}
+
 export interface EngineAdapter {
   readonly id: string
   readonly capabilities: EngineCapabilities
@@ -115,5 +119,9 @@ export interface EngineAdapter {
     binding: EngineBinding,
     listener: (event: EngineEvent) => void,
   ): () => void
+  // Close by the persisted engine session ID, even after losing the original
+  // prompt connection. A true result confirms that the session has stopped.
+  tryCloseSession?(binding: EngineBinding, timeoutMs: number): Promise<boolean>
+  releaseBinding?(binding: EngineBinding): void
   close(): Promise<void>
 }

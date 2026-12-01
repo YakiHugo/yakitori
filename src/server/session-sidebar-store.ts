@@ -244,6 +244,7 @@ export class SessionSidebarStore {
     const summaries = await this.#threads.listThreadSummaries()
     const sidebar = await this.read()
     const entries = sessionEntries(summaries)
+      .filter((thread) => thread.placement !== "side")
       .map((entry) => presentSession(entry, sidebar))
       .filter((entry) => sessionInView(entry, input))
     const ordered = typeof input.sectionId === "string"
@@ -280,6 +281,7 @@ export class SessionSidebarStore {
     const sidebar = await this.read()
     const { durable } = await this.#threads.listThreadMetadata()
     const entries = sessionEntries(durable)
+      .filter((thread) => thread.placement !== "side")
       .map((entry) => presentSession(entry, sidebar))
       .filter((entry) => sessionInView(entry, input))
     const result = await this.#threads.searchThreads({

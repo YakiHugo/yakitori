@@ -11,6 +11,9 @@ import type {
   ApiCreateSessionRequest,
   ApiCreateSessionResponse,
   ApiDeleteSessionResponse,
+  ApiForkSideRequest,
+  ApiSideChatSummary,
+  SideChatAnchor,
   ApiListAgentsResponse,
   ApiListProjectsResponse,
   ApiListProvidersResponse,
@@ -65,10 +68,6 @@ import type {
 } from "./rpc-interaction.ts"
 import type { McpRpcParams, McpRpcResponses } from "./rpc-mcp.ts"
 import type { ProviderRpcParams, ProviderRpcResponses } from "./rpc-provider.ts"
-import type {
-  SideChatRpcParams,
-  SideChatRpcResponses,
-} from "./rpc-side-chat.ts"
 import type {
   WorkspaceRpcParams,
   WorkspaceRpcResponses,
@@ -184,6 +183,8 @@ export type SessionEventNotification = Readonly<{
 }>
 
 export type SessionCompletedNotification = Readonly<{
+  parentSessionId?: string
+  engineId?: string
   sessionId: string
   turnId: string
   title?: string
@@ -234,8 +235,7 @@ export type RpcMethodParams = Readonly<
     ProviderRpcParams &
     WorkspaceRpcParams &
     InteractionRpcParams &
-    McpRpcParams &
-    SideChatRpcParams & {
+    McpRpcParams & {
       "computer/status": Readonly<Record<string, never>>
       "computer/connect": Readonly<Record<string, never>>
       "computer/disconnect": Readonly<Record<string, never>>
@@ -271,6 +271,10 @@ export type RpcMethodParams = Readonly<
         offset?: number
         limit?: number
       }>
+      "session/sideAnchor": ApiReadSessionRequest
+      "session/forkSide": ApiForkSideRequest
+      "session/listSideChats": ApiReadSessionRequest
+      "session/promote": ApiReadSessionRequest
       "session/delete": ApiReadSessionRequest
       "session/close": ApiReadSessionRequest
       "session/revert": ApiRevertSessionRequest &
@@ -318,8 +322,7 @@ export type RpcMethodResponses = Readonly<
     ProviderRpcResponses &
     WorkspaceRpcResponses &
     InteractionRpcResponses &
-    McpRpcResponses &
-    SideChatRpcResponses & {
+    McpRpcResponses & {
       "computer/status": ComputerUseStatus
       "computer/connect": ComputerUseStatus
       "computer/disconnect": ComputerUseStatus
@@ -346,6 +349,10 @@ export type RpcMethodResponses = Readonly<
       "session/summary": ApiSessionSummary
       "session/skills": ApiListSkillsResponse
       "session/skill/read": WorkspaceReadResponse
+      "session/sideAnchor": SideChatAnchor
+      "session/forkSide": { sessionId: string }
+      "session/listSideChats": { sideChats: readonly ApiSideChatSummary[] }
+      "session/promote": { sessionId: string }
       "session/delete": ApiDeleteSessionResponse
       "session/close": ApiDeleteSessionResponse
       "session/revert": ApiRevertSessionResponse

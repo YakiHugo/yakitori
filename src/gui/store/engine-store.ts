@@ -201,7 +201,21 @@ async function refreshEngineSelection() {
 
 export async function initializeEngineSessions() {
   const rpc = client()
-  rpc.subscribeToEngineSessionChanges((sessionId) => {
+  let catalogRead = 0
+  rpc.subscribeToEngineSessionChanges((sessionId, listChanged) => {
+    if (listChanged) {
+      const read = ++catalogRead
+      void rpc.request("engineSession/list", {}).then(
+        ({ sessions }) => {
+          if (read === catalogRead && client() === rpc)
+            useEngineStore.setState({ sessions })
+        },
+        (error: unknown) => {
+          if (read === catalogRead && client() === rpc)
+            useEngineStore.setState({ error: String(error) })
+        },
+      )
+    }
     if (sessionId === undefined) {
       void Promise.all([
         rpc.request("engine/list", {}),
