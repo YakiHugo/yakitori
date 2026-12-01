@@ -148,7 +148,14 @@ export function createGeminiInteractionOutput(
               "Terminal Interactions steps disagree with the stream.",
             )
         }
-        const { steps: _steps, ...envelope } = interaction
+        const {
+          steps: _steps,
+          input: _input,
+          system_instruction: _system,
+          tools: _tools,
+          response_format: _format,
+          ...envelope
+        } = interaction
         metadata = { ...metadata, ...envelope }
         status = interaction.status
         terminal = payload.event_type === "interaction.completed"
