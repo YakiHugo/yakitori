@@ -184,6 +184,12 @@ it.each(
           vendor_metadata: { trace: "envelope" },
           status: "completed",
           output: values,
+          output_text: "OK",
+          input: [{ role: "user", content: "Inspect" }],
+          instructions: "Use the tools",
+          tools: [{ type: "function", name: "inspect" }],
+          text: { format: { type: "json_schema", schema: { type: "object" } } },
+          prompt: { id: "prompt", variables: { context: "Inspect" } },
           usage: openAIUsage,
           error: null,
           incomplete_details: null,
@@ -406,7 +412,18 @@ it.each(
     if (api === "openai_responses") {
       if (attempt?.type !== "model_attempt")
         throw new Error("Missing saved model attempt")
-      expect(attempt.attempt.responseMetadata?.value.usage).toEqual(openAIUsage)
+      const envelope = attempt.attempt.responseMetadata?.value
+      expect(envelope?.usage).toEqual(openAIUsage)
+      for (const field of [
+        "instructions",
+        "tools",
+        "input",
+        "text",
+        "prompt",
+        "output",
+        "output_text",
+      ])
+        expect(envelope).not.toHaveProperty(field)
     }
     writer = reopened
     const message = saved?.rollout.find(
