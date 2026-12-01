@@ -3241,7 +3241,7 @@ describe("Turn processor", () => {
             content: expect.arrayContaining([
               expect.objectContaining({
                 type: "text",
-                text: expect.stringContaining("[Output truncated.]"),
+                text: expect.stringContaining("Read preview truncated"),
               }),
             ]),
           })
@@ -4692,6 +4692,125 @@ describe("Turn processor", () => {
     ).toMatchObject({ type: "world_state", full: true })
   })
 
+  it("freezes the largest streamed results within the step budget and reopens their recovery paths", async () => {
+    const assetsRoot = await mkdtemp(join(tmpdir(), "yakitori-result-batch-"))
+    cleanups.push(() => rm(assetsRoot, { recursive: true, force: true }))
+    const assets = createRolloutAssets(assetsRoot, {
+      withMutationLease: async (id, mutate) => {
+        await mkdir(join(assetsRoot, "files", id), { recursive: true })
+        return mutate()
+      },
+    })
+    const large = `HEAD\n${"中".repeat(330)}\nTAIL`
+    const small = "small".repeat(60)
+    const outputs = [large, small, ""]
+    const calls = outputs.map((_, index) => ({
+      type: "tool_call" as const,
+      name: "sample_result",
+      id: `batch_${index}`,
+      input: index,
+    }))
+    let sampled: ModelRequest | undefined
+    let requests = 0
+    const release = deferred<void>()
+    const runtime = await createRuntime(
+      async function* (request) {
+        if (++requests === 1) {
+          yield {
+            type: "output_item",
+            itemId: "first_output",
+            content: calls.slice(0, 1),
+          }
+          await release.promise
+          yield {
+            type: "response",
+            response: { stopReason: ModelStopReason.ToolUse, content: calls },
+          }
+        } else {
+          sampled = request
+          yield responseEvent("done")
+        }
+      },
+      createToolRegistry([
+        {
+          toolName: plainToolName("sample_result"),
+          effect: "observe",
+          description: "Return sample output",
+          approvalRequirement: { kind: "none" },
+          inputSchema: { type: "integer" },
+          async execute(value) {
+            const content = outputs[Number(value)]
+            if (content === undefined) throw new Error("Unexpected sample")
+            return { ok: true, output: null, content }
+          },
+        },
+      ]),
+      {
+        rolloutAssets: assets,
+        executionPolicy: createSessionExecutionPolicy({
+          modelVisibleToolResultBytes: 1050,
+        }),
+      },
+    )
+    const thread = await runtime.createThread()
+    await thread.startIfIdle({ content: createUserInput("sample") })
+    try {
+      await expect
+        .poll(async () => {
+          const stored = await runtime.store.readThread(thread.id)
+          return (
+            stored &&
+            ContextManager.fromStoredThread(stored)
+              .snapshot()
+              .history.flatMap(({ item }) =>
+                item.role === "tool" ? [toolContentText(item.content)] : [],
+              )
+          )
+        })
+        .toEqual([large])
+    } finally {
+      release.resolve()
+    }
+    await expect.poll(() => thread.agentStatus).toEqual({ completed: "done" })
+    const results = sampled?.messages.flatMap((m) =>
+      m.role === "tool" ? [toolContentText(m.content)] : [],
+    )
+    expect(results).toHaveLength(3)
+    if (!results) throw new Error("Missing sampled results")
+    const [preview, retained, empty] = results
+    expect(retained).toBe(small)
+    expect(empty).toBe("(sample_result completed with no output)")
+    expect(
+      results.reduce((sum, text) => sum + Buffer.byteLength(text), 0),
+    ).toBeLessThanOrEqual(1050)
+    expect(preview).toContain("HEAD")
+    expect(preview).toContain("TAIL")
+    const path = preview?.match(/saved to (.+?)\. Use/)?.[1]
+    if (!path) throw new Error("Missing result recovery path")
+    expect(await readFile(path, "utf8")).toBe(large)
+    const stored = await runtime.store.readThread(thread.id)
+    if (!stored) throw new Error("Missing rollout")
+    expect(ContextManager.fromStoredThread(stored).snapshot().history).toEqual(
+      thread.snapshot().context.history,
+    )
+    const frozen = ContextManager.fromStoredThread({
+      ...stored,
+      metadata: { ...stored.metadata, inheritedThroughSeq: Infinity },
+    }).snapshot().history
+    expect(frozen.some(({ item }) => JSON.stringify(item).includes(path))).toBe(
+      true,
+    )
+    expect(
+      frozen.some(
+        ({ item }) =>
+          item.role === "user" &&
+          item.content.some(
+            (part) => part.type === "text" && part.text.includes(large),
+          ),
+      ),
+    ).toBe(false)
+  })
+
   it("applies tool-result visibility limits to compaction sources", async () => {
     const hiddenTail = "hidden tool output ".repeat(2_000)
     const oldText = "old context ".repeat(3_000)
@@ -5294,7 +5413,7 @@ it.each([
     Buffer.byteLength(toolContentText(visible.content)),
   ).toBeLessThanOrEqual(12_000)
   if (hookText !== undefined)
-    expect(toolContentText(visible.content)).toContain("[Output truncated.]")
+    expect(toolContentText(visible.content)).toContain("hook-context.txt")
   const stored = await runtime.store.readThread(thread.id)
   const record = stored?.rollout.find(
     (record) =>
@@ -5324,9 +5443,14 @@ it.each([
     "Read image: screen.png",
   )
   if (hookText !== undefined) {
-    expect(toolContentText(toolResult.content)).toContain(
+    const saved = toolContentText(toolResult.content).match(
+      /saved to (.+?hook-context\.txt)\. Use/,
+    )?.[1]
+    if (!saved) throw new Error("Missing hook recovery path")
+    expect(await readFile(saved, "utf8")).toBe(
       `<hook_context>\n${hookText}\n</hook_context>`,
     )
+    expect(toolContentText(toolResult.content)).not.toContain(hookText)
   }
   if (stored === undefined) throw new Error("Missing rollout")
   const restored = ContextManager.fromStoredThread(stored).snapshot()

@@ -254,17 +254,12 @@ export function createReadFileTool(
         content: visibleContent,
         presentation: {
           toModelContent(budget) {
+            const notice = `[Read preview truncated. Read ${resolved.displayPath} with a smaller limit or use a bounded command for long lines.]`
+            const preview = textPreview(visibleContent, budget, notice)
             return {
-              content: [
-                {
-                  type: "text",
-                  text: textPreview(
-                    visibleContent,
-                    budget,
-                    `[Read preview truncated. Read ${resolved.displayPath} with a smaller limit or use a bounded command for long lines.]`,
-                  ),
-                },
-              ],
+              content: [{ type: "text", text: preview }],
+              retainedReadText:
+                preview === visibleContent || preview.startsWith(`${notice}\n`),
             }
           },
         },

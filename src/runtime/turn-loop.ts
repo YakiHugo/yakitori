@@ -1,3 +1,9 @@
+import { clippedFileObservations } from "../core/context-manager.ts"
+import {
+  compactToolResultBatch,
+  toolTextSize,
+  type ToolResultProjection,
+} from "./tool-result-batch.ts"
 import { isDeepStrictEqual } from "node:util"
 import type { ResponseItemEnvelope, TurnContextItem } from "../core/rollout.ts"
 import type {
@@ -582,6 +588,17 @@ async function executeTurnModelLoop(
   for (;;) {
     let step: StepContext | undefined
     const pendingTools: Promise<PromiseSettledResult<void>>[] = []
+    const resultBatch: ToolResultProjection[] = []
+    const freezeToolResults = async () => {
+      if (resultBatch.length && step)
+        await input.session.recordToolProjections(
+          input.execution,
+          await compactToolResultBatch(
+            resultBatch,
+            toolHistoryOutputBudget(step.configuration),
+          ),
+        )
+    }
     let pendingToolBatches = 0
     let backgroundWork: Promise<void> | undefined
     let backgroundFailure: { cause: unknown } | undefined
@@ -1062,6 +1079,7 @@ async function executeTurnModelLoop(
           for (const outcome of outcomes) {
             if (outcome.status === "rejected") throw outcome.reason
           }
+          await freezeToolResults()
           throwIfAborted(input.signal)
           const currentHistory = input.session.executionSnapshot(
             input.execution,
@@ -1194,7 +1212,11 @@ async function executeTurnModelLoop(
           .then(async () => {
             const onScheduled = () => ready.resolve()
             const toolsStartedAt = Date.now()
+            const historyOutputBudget = toolHistoryOutputBudget(
+              executionStep.configuration,
+            )
             const results = executeToolCalls({
+              historyOutputBudget,
               calls,
               startSignal: samplingAbort.signal,
               onScheduled,
@@ -1276,61 +1298,65 @@ async function executeTurnModelLoop(
             toolCalls += calls.length
             for await (const { call, item, result } of results) {
               await previousResults
-              const {
-                toolContentTruncated,
-                toolContentBlockCount,
-                ...modelContent
-              } = await finalizeToolOutput(
-                result,
-                {
-                  maxBytes: Number.MAX_SAFE_INTEGER,
-                  maxLines: Number.MAX_SAFE_INTEGER,
-                },
-                {
-                  workspaceRoot,
-                  rolloutId: metadata.rolloutId,
-                  toolCallId: call.id,
-                  ...(input.options.rolloutAssets === undefined
-                    ? {}
-                    : { rolloutAssets: input.options.rolloutAssets }),
-                },
-              )
-              const fileObservations =
-                toolContentTruncated !== true
-                  ? toolFileObservations(result)
-                  : []
-              const resultItem = {
-                ...envelope(input.input.submissionId, {
-                  role: "tool",
-                  toolCallId: call.id,
-                  ...modelContent,
-                  ...(!result.ok ? { isError: true } : {}),
-                  ...(call.toolKind === "tool_search"
-                    ? {
-                        toolSearch: {
-                          // Search is host-owned; its output is the executed selection,
-                          // including any PreToolUse rewrite.
-                          tools: result.ok
-                            ? (
-                                result.output as {
-                                  tools: readonly ModelToolDefinition[]
-                                }
-                              ).tools
-                            : [],
-                        },
-                      }
-                    : {}),
-                  ...(fileObservations.length === 0
-                    ? {}
-                    : { fileObservations }),
-                }),
-                historyOutputBudget: toolHistoryOutputBudget(
-                  executionStep.configuration,
-                ),
-                ...(toolContentBlockCount === undefined
-                  ? {}
-                  : { toolContentBlockCount }),
+              const projectionContext = {
+                workspaceRoot,
+                rolloutId: metadata.rolloutId,
+                toolCallId: call.id,
+                ...(input.options.rolloutAssets
+                  ? { rolloutAssets: input.options.rolloutAssets }
+                  : {}),
               }
+              const original = envelope(input.input.submissionId, {
+                role: "tool",
+                toolCallId: call.id,
+                content: [],
+                ...(!result.ok ? { isError: true } : {}),
+                ...(call.toolKind === "tool_search"
+                  ? {
+                      toolSearch: {
+                        tools: result.ok
+                          ? (
+                              result.output as {
+                                tools: readonly ModelToolDefinition[]
+                              }
+                            ).tools
+                          : [],
+                      },
+                    }
+                  : {}),
+              })
+              const project = async (budget: typeof historyOutputBudget) => {
+                const {
+                  toolContentTruncated,
+                  retainedReadText,
+                  toolContentBlockCount,
+                  content,
+                } = await finalizeToolOutput(
+                  result,
+                  budget,
+                  projectionContext,
+                  "result.txt",
+                  item.name,
+                )
+                const grants = toolFileObservations(result)
+                const fileObservations = toolContentTruncated
+                  ? clippedFileObservations(grants, retainedReadText === true)
+                  : grants
+                return {
+                  ...original,
+                  item: {
+                    ...original.item,
+                    role: "tool" as const,
+                    toolCallId: call.id,
+                    content,
+                    ...(fileObservations.length ? { fileObservations } : {}),
+                  },
+                  ...(toolContentBlockCount === undefined
+                    ? {}
+                    : { toolContentBlockCount }),
+                }
+              }
+              const resultItem = await project(historyOutputBudget)
               await input.session.recordToolResult(
                 input.execution,
                 resultItem,
@@ -1339,9 +1365,10 @@ async function executeTurnModelLoop(
                   { ...item, modelCallId },
                   resultItem.id,
                   result,
-                  modelContent,
+                  { content: resultItem.item.content },
                 ),
               )
+              resultBatch.push({ ...toolTextSize(resultItem), project })
             }
             toolDurationMs += Date.now() - toolsStartedAt
           })
@@ -1871,6 +1898,7 @@ async function executeTurnModelLoop(
       for (const outcome of outcomes) {
         if (outcome.status === "rejected") throw outcome.reason
       }
+      await freezeToolResults()
       const toolsDrainedAt = Date.now()
       await backgroundWork
       if (backgroundFailure !== undefined) throw backgroundFailure.cause
@@ -2043,6 +2071,7 @@ async function executeTurnModelLoop(
       await backgroundWork
       await warmupWork
       const stoppedTools = await Promise.all(pendingTools)
+      await freezeToolResults()
       await settleTaskResources(async () => {
         await step?.toolRouter.release()
         if (backgroundFailure?.cause instanceof TaskCleanupError)

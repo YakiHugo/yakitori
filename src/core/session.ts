@@ -1582,6 +1582,24 @@ export class Session {
     })
   }
 
+  async recordToolProjections(
+    execution: ExecutionContext,
+    items: readonly ResponseItemEnvelope[],
+  ): Promise<void> {
+    if (items.length === 0) return
+    const active = this.#requireExecution(execution, true)
+    await this.#withContextMutation(async () => {
+      await this.#appendRollout([
+        {
+          type: "tool_result_projections",
+          turnId: active.input.submissionId,
+          items,
+        },
+      ])
+      this.#contextManager.replaceToolProjections(items)
+    })
+  }
+
   async recordNestedToolResult(
     execution: ExecutionContext,
     completion: Extract<CompletedExecutionItem, { toolCallId: string }>,

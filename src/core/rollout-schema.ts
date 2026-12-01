@@ -410,6 +410,20 @@ function isRolloutItem(value: unknown): value is RolloutItem {
       isJsonObject(value.state)
     )
   }
+  if (value.type === "tool_result_projections") {
+    return (
+      hasOnlyKeys(value, ["type", "turnId", "items"]) &&
+      typeof value.turnId === "string" &&
+      Array.isArray(value.items) &&
+      value.items.length > 0 &&
+      value.items.every(
+        (entry: unknown) =>
+          isResponseItem(entry) &&
+          entry.turnId === value.turnId &&
+          entry.item.role === "tool",
+      )
+    )
+  }
   if (value.type === "compacted") {
     return (
       hasOnlyKeys(value, ["type", "turnId", "replacement", "summary"]) &&

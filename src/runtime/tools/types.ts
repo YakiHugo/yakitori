@@ -85,6 +85,7 @@ export type ToolOutputBudget = Readonly<{ maxBytes: number; maxLines: number }>
 export type ToolModelContent = Pick<ModelToolResultMessage, "content"> &
   Readonly<{
     // Projection-only metadata; hook additions do not change body completeness.
+    retainedReadText?: boolean
     toolContentTruncated?: boolean
     toolContentBlockCount?: number
   }>

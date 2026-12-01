@@ -390,9 +390,18 @@ function tool(
                   : { retry }),
               })
               if (fitText(recovery, budget) !== recovery)
-                throw new Error(
-                  "Thread collaboration output budget cannot fit its recovery metadata.",
-                )
+                return {
+                  content: [
+                    {
+                      type: "text",
+                      text: fitText(
+                        "Result truncated. Retry the same request with a smaller page.",
+                        budget,
+                      ),
+                    },
+                  ],
+                  toolContentTruncated: true,
+                }
               return {
                 content: [{ type: "text", text: recovery }],
                 toolContentTruncated: true,

@@ -59,6 +59,7 @@ describe("tool execution dispatch and concurrency contracts", () => {
     const results = []
     try {
       for await (const entry of executeToolCalls({
+        historyOutputBudget: { maxBytes: 12000, maxLines: 2000 },
         documentReading: { nativePdf: false, images: false },
         threadId: "thread_1",
         rolloutId: "rollout_1",

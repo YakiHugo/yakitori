@@ -978,7 +978,15 @@ function success(output: UnifiedExecOutput): ToolExecutionResult {
           ...(output.output_error === undefined ? [] : [output.output_error]),
         ].join("\n")
         if (fitText(header, budget) !== header)
-          throw new Error("Command output budget cannot fit process metadata.")
+          return {
+            content: [
+              {
+                type: "text",
+                text: fitText(header.replaceAll("\n", " "), budget),
+              },
+            ],
+            toolContentTruncated: true,
+          }
         const body = headTailPreview(output.output, {
           maxBytes: budget.maxBytes - Buffer.byteLength(header) - 1,
           maxLines: budget.maxLines - header.split("\n").length,
