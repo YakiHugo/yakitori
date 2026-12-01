@@ -39,8 +39,9 @@ export class AcpStdioConnection {
   private stderrTail = ""
   private failure: Error | undefined
   private exitReason: Error | undefined
-  private completion: Promise<void>
+  private completion = Promise.withResolvers<void>()
   private termination: Promise<void> | undefined
+  private groupReleased = false
   private closed = false
   private handlers: {
     notification: (method: string, params: unknown) => void
@@ -58,12 +59,10 @@ export class AcpStdioConnection {
       shell: false,
       detached: process.platform !== "win32",
     })
-    this.completion = new Promise((resolve) =>
-      this.process.once("close", () => {
-        this.closed = true
-        resolve()
-      }),
-    )
+    this.process.once("close", () => {
+      this.closed = true
+      this.completion.resolve()
+    })
     this.process.stdout.setEncoding("utf8")
     this.process.stderr.setEncoding("utf8")
     this.process.stderr.on("data", (text: string) => {
@@ -82,7 +81,7 @@ export class AcpStdioConnection {
       this.exitReason = new Error(`ACP process exited (${signal ?? code})`)
       // A surviving process group may hold pipes indefinitely. Signal the
       // disconnect immediately in that case; otherwise drain final diagnostics.
-      if (this.groupExists()) this.fail(this.exitReason)
+      if (this.signal(0)) this.fail(this.exitReason)
     })
     this.process.on("close", (code, signal) => {
       this.exitReason ??= new Error(`ACP process closed (${signal ?? code})`)
@@ -150,7 +149,7 @@ export class AcpStdioConnection {
 
   async close(reason = new Error("ACP connection closed")): Promise<void> {
     this.fail(reason)
-    await Promise.all([this.completion, this.termination])
+    await Promise.all([this.completion.promise, this.termination])
   }
 
   private write(message: unknown): void {
@@ -210,53 +209,69 @@ export class AcpStdioConnection {
     }
   }
 
-  private signal(signal: NodeJS.Signals): void {
-    if (!this.process.pid) return
+  private signal(signal: NodeJS.Signals | 0): boolean {
+    const pid = this.process.pid
+    if (!pid || pid <= 1 || this.groupReleased) return false
     if (process.platform === "win32") {
-      this.process.kill(signal)
-      return
+      if (signal === 0)
+        return (
+          this.process.exitCode === null && this.process.signalCode === null
+        )
+      return this.process.kill(signal)
+    }
+    if (this.exitReason) {
+      // libuv reaped the original leader. An orphaned group retains its ID
+      // while descendants exist, but a live leader with that PID is new.
+      try {
+        process.kill(pid, 0)
+        this.groupReleased = true
+        return false
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error)) throw error
+        if (error.code === "EPERM") {
+          this.groupReleased = true
+          return false
+        }
+        if (error.code !== "ESRCH") throw error
+      }
     }
     try {
-      process.kill(-this.process.pid, signal)
+      process.kill(-pid, signal)
+      return true
     } catch (error) {
-      if (
-        !(error instanceof Error && "code" in error && error.code === "ESRCH")
-      )
-        throw error
+      if (!(error instanceof Error && "code" in error)) throw error
+      // A denied probe can still denote an owned group. A denied delivery
+      // means no member is signalable (e.g. a zombie-only group on Darwin).
+      if (error.code === "EPERM" && signal === 0) return true
+      if (error.code !== "ESRCH" && error.code !== "EPERM") throw error
+      this.groupReleased = true
+      return false
     }
   }
 
-  private groupExists(): boolean {
-    if (!this.process.pid) return false
-    if (process.platform === "win32")
-      return this.process.exitCode === null && this.process.signalCode === null
-    try {
-      process.kill(-this.process.pid, 0)
-      return true
-    } catch (error) {
-      if (error instanceof Error && "code" in error) {
-        if (error.code === "ESRCH") return false
-        // macOS can report EPERM while a group contains only zombie members;
-        // this is not evidence that the owned process group has disappeared.
-        if (error.code === "EPERM") return true
-      }
-      throw error
-    }
+  private releasePipes(): void {
+    // A process we can no longer signal may still hold inherited pipes open.
+    this.process.stdout.destroy()
+    this.process.stderr.destroy()
+    this.process.unref()
+    this.completion.resolve()
   }
 
   private terminateGroup(): Promise<void> {
     // The leader can exit while descendants retain pipes, or descendants can
     // close their pipes and keep running. Neither exitCode nor pipe closure is
     // proof that the owned process group has finished.
-    this.signal("SIGTERM")
-    if (!this.groupExists()) return Promise.resolve()
+    if (!this.signal("SIGTERM") || !this.signal(0)) {
+      this.releasePipes()
+      return Promise.resolve()
+    }
     return new Promise((resolve) => {
       const kill = setTimeout(() => {
-        this.signal("SIGKILL")
+        if (!this.signal("SIGKILL")) this.releasePipes()
         resolve()
       }, 1000)
       const finishIfEmpty = () => {
-        if (this.groupExists()) return
+        if (this.signal(0)) return
         clearTimeout(kill)
         resolve()
       }

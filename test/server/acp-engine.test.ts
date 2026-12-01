@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
+import { AcpStdioConnection } from "../../src/server/engines/acp/stdio.ts"
 import type {
   EngineAdapter,
   EngineEvent,
@@ -809,6 +810,47 @@ describe("external ACP v1 process boundary", () => {
           expect(error).toMatchObject({ code: "ESRCH" })
         }
         await adapter.close()
+      }
+    },
+  )
+
+  it.skipIf(process.platform === "win32").each(["SIGTERM", "SIGKILL"])(
+    "releases inherited pipes and stops signaling when delivery of %s is denied",
+    async (denied) => {
+      const ready = Promise.withResolvers<number>()
+      const connection = new AcpStdioConnection(
+        {
+          command: process.execPath,
+          args: [
+            "-e",
+            'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); process.stderr.write(String(process.pid));',
+          ],
+        },
+        {
+          notification() {},
+          request: async () => ({}),
+          disconnected() {},
+          stderr: (text) => ready.resolve(Number(text)),
+        },
+      )
+      const pid = await ready.promise
+      const kill = process.kill
+      let deniedSignals = 0
+      const mock = vi
+        .spyOn(process, "kill")
+        .mockImplementation((target, signal) => {
+          if (target === -pid && signal === denied) {
+            deniedSignals++
+            throw Object.assign(new Error("kill EPERM"), { code: "EPERM" })
+          }
+          return kill(target, signal)
+        })
+      try {
+        await Promise.all([connection.close(), connection.close()])
+        expect(deniedSignals).toBe(1)
+      } finally {
+        mock.mockRestore()
+        kill(pid, "SIGKILL")
       }
     },
   )
