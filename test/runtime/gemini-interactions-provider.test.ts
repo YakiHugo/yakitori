@@ -531,7 +531,14 @@ describe("Gemini Interactions wire boundary", () => {
     }
     const events = await collect(
       provider([
-        created,
+        {
+          ...created,
+          interaction: {
+            ...created.interaction,
+            system_instruction: "System",
+            tools: [{ type: "function", name: "inspect" }],
+          },
+        },
         ...closedStep({
           type: "thought",
           summary: [{ type: "text", text: "Plan" }],
@@ -548,11 +555,26 @@ describe("Gemini Interactions wire boundary", () => {
           delta: { type: "text_annotation_delta", annotations: [annotation] },
         },
         { event_type: "step.stop", index: 1 },
-        complete("completed", { usage }),
+        complete("completed", {
+          usage,
+          input: "Inspect",
+          response_format: { type: "text", mime_type: "text/plain" },
+        }),
         "[DONE]",
       ])(request()),
     )
     const result = terminal(events)
+    expect(result.nativeMetadata?.value).toMatchObject({
+      id: "interaction-1",
+      usage,
+    })
+    for (const field of [
+      "input",
+      "system_instruction",
+      "tools",
+      "response_format",
+    ])
+      expect(result.nativeMetadata?.value).not.toHaveProperty(field)
     expect(events.filter((event) => event.type === "delta")).toMatchObject([
       { text: "Hello", partIndex: 0 },
     ])

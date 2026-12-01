@@ -1,5 +1,6 @@
 import OpenAI, { type ClientOptions, toFile } from "openai"
 import type {
+  CompactedResponse,
   Tool as OpenAITool,
   Response,
   ResponseCreateParamsStreaming,
@@ -364,7 +365,6 @@ async function* streamOpenAIWire(
         throw new OpenAIProtocolError(
           "Responses compaction returned no unique checkpoint.",
         )
-      const { output: _compactedOutput, ...compactMetadata } = compacted
       yield {
         type: "response",
         response: {
@@ -378,7 +378,7 @@ async function* streamOpenAIWire(
           nativeMetadata: modelNativeResponseMetadata(
             request,
             "openai_responses",
-            compactMetadata,
+            responseEnvelope(compacted),
           ),
           ...(providerRequestId === undefined ? {} : { providerRequestId }),
         },
@@ -1361,7 +1361,6 @@ export function fromOpenAIResponse(
     : result.content.some((block) => block.type === "tool_call")
       ? ModelStopReason.ToolUse
       : ModelStopReason.EndTurn
-  const { output: _output, ...metadata } = response
   const checkpoint = responsesCheckpoint(
     {
       target: { provider, model, instructionProfileId: "native" },
@@ -1378,7 +1377,7 @@ export function fromOpenAIResponse(
         ...(continuationScope === undefined ? {} : { continuationScope }),
       },
       "openai_responses",
-      metadata,
+      responseEnvelope(response),
     ),
     native: modelNativeItems(
       {
@@ -1400,6 +1399,31 @@ export function fromOpenAIResponse(
     ...(lengthReason === undefined ? {} : { lengthReason }),
     ...(result.incompleteToolCalls ? { incompleteToolCalls: true } : {}),
   }
+}
+
+// Output is retained for replay separately. Compatible endpoints can also
+// echo request bodies on both the streaming and compact response paths.
+const responseBodyFields = new Set([
+  "output",
+  "output_text",
+  "input",
+  "instructions",
+  "tools",
+  "text",
+  "prompt",
+])
+
+function responseEnvelope(response: Response | CompactedResponse) {
+  const envelope = Object.fromEntries(
+    Object.entries(response).filter(([key]) => !responseBodyFields.has(key)),
+  )
+  // Per-item attribution can repeat the entire conversation on every turn.
+  const usage: unknown = envelope.usage
+  if (usage && typeof usage === "object" && "attribution" in usage) {
+    const { attribution: _attribution, ...totals } = usage
+    envelope.usage = totals
+  }
+  return envelope
 }
 
 function responsesCheckpoint(

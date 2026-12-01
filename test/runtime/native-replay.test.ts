@@ -31,10 +31,15 @@ import {
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 
 const encryptedReasoning = "opaque".repeat(50_000)
-const openAIUsage = {
+const usageCounters = {
   input_tokens: 7,
   output_tokens: 3,
   total_tokens: 10,
+  input_tokens_details: { cached_tokens: 2 },
+  output_tokens_details: { reasoning_tokens: 1 },
+}
+const openAIUsage = {
+  ...usageCounters,
   attribution: { trace: "source".repeat(50_000) },
 }
 
@@ -184,6 +189,12 @@ it.each(
           vendor_metadata: { trace: "envelope" },
           status: "completed",
           output: values,
+          output_text: "OK",
+          input: [{ role: "user", content: "Inspect" }],
+          instructions: "Use the tools",
+          tools: [{ type: "function", name: "inspect" }],
+          text: { format: { type: "json_schema", schema: { type: "object" } } },
+          prompt: { id: "prompt", variables: { context: "Inspect" } },
           usage: openAIUsage,
           error: null,
           incomplete_details: null,
@@ -325,7 +336,7 @@ it.each(
       expect(
         Buffer.byteLength(JSON.stringify(openAIUsage.attribution)),
       ).toBeGreaterThan(262_144)
-      expect(terminal.nativeMetadata?.value.usage).toEqual(openAIUsage)
+      expect(terminal.nativeMetadata?.value.usage).toEqual(usageCounters)
       expect(terminal.content.filter((block) => block.type === "text")).toEqual(
         [{ type: "text", text: "OK" }],
       )
@@ -406,7 +417,18 @@ it.each(
     if (api === "openai_responses") {
       if (attempt?.type !== "model_attempt")
         throw new Error("Missing saved model attempt")
-      expect(attempt.attempt.responseMetadata?.value.usage).toEqual(openAIUsage)
+      const envelope = attempt.attempt.responseMetadata?.value
+      expect(envelope?.usage).toEqual(usageCounters)
+      for (const field of [
+        "instructions",
+        "tools",
+        "input",
+        "text",
+        "prompt",
+        "output",
+        "output_text",
+      ])
+        expect(envelope).not.toHaveProperty(field)
     }
     writer = reopened
     const message = saved?.rollout.find(

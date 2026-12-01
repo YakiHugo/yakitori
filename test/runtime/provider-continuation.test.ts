@@ -54,6 +54,7 @@ it("replays the entire public compact window after persistence without a Codex t
         id: "response_compact",
         object: "response.compaction",
         output: canonical,
+        instructions: "echoed compact instructions",
         usage: {
           input_tokens: 100,
           output_tokens: 10,
@@ -109,9 +110,11 @@ it("replays the entire public compact window after persistence without a Codex t
     expect(terminal).toMatchObject({
       providerRequestId: "http_compact",
       providerResponseId: "response_compact",
+      nativeMetadata: { value: { usage: { input_tokens: 100 } } },
       content: [],
       checkpoint: { role: "compaction", mode: "opaque" },
     })
+    expect(terminal?.nativeMetadata?.value).not.toHaveProperty("instructions")
     if (terminal?.checkpoint === undefined)
       throw new Error("Missing native response")
     const now = new Date().toISOString()
