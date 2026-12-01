@@ -124,7 +124,7 @@ export function createReadFileTool(
               ? "This file is an image."
               : "read_file only supports UTF-8 text; the first 4 KB appears binary.",
           page.media === "pdf"
-            ? { suggestion: "Use read_document to read this PDF." }
+            ? { suggestion: "Use read_document to read this PDF. If deferred, find it with tool_search." }
             : page.media === "image" && context.documentReading?.images === true
               ? { suggestion: "Use view_image to view this image." }
               : {},

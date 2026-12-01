@@ -126,6 +126,7 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
     },
     effect: "mutate",
     exposure: "deferred",
+    search: { source: "browser", searchText: "浏览器 操作网页 点击 输入 表单 下载 上传 navigate click type" },
     supportsParallelToolCalls: false,
     approvalRequirement(input) {
       if (!isJsonObject(input) || input.action !== "upload") {

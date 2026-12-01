@@ -7,7 +7,7 @@ import { createApplyPatchTool } from "./apply-patch.ts"
 import { createEditFileTool } from "./edit-file.ts"
 import { dynamicToolExecution } from "./execution-descriptors.ts"
 import { createGlobTool } from "./glob.ts"
-import { createGoalTools, type GoalToolService } from "./goal.ts"
+import { createGoalTools, GOAL_TOOL_NAMES, type GoalToolService } from "./goal.ts"
 import { createGrepTool } from "./grep.ts"
 import { createMultiAgentTools, createSpawnAgentTool } from "./multi-agent.ts"
 import { createReadFileTool } from "./read-file.ts"
@@ -69,6 +69,7 @@ export type ToolFinalizeOptions = Readonly<{
   toolPolicy?: "chat_only"
   threadModelOverrides?: AgentModelOverrides
   agentModelOverrides?: AgentModelOverrides
+  hasActiveGoal?: boolean
   enabledTrustedTools: ReadonlySet<string>
   customToolMode: "function" | "native"
   wireProtocol: ToolWireProtocol
@@ -239,6 +240,8 @@ export function createToolRegistry(
       for (let index = 0; index < eligible.length; index++) {
         const entry = eligible[index]
         if (entry === undefined || entry[1].source.kind !== "trusted") continue
+        if (options.hasActiveGoal && GOAL_TOOL_NAMES.has(entry[0]))
+          eligible[index] = [entry[0], { ...entry[1], exposure: "direct" }]
         const runtime =
           entry[0] === "spawn_agent"
             ? createSpawnAgentTool(options.agentModelOverrides)
@@ -610,6 +613,8 @@ function createToolSearchTool(
       if (typeof input !== "object" || input === null || Array.isArray(input)) {
         return invalidToolSearchInput("input must be an object")
       }
+      if (Object.keys(input).some((key) => key !== "query" && key !== "limit"))
+        return invalidToolSearchInput("unknown argument")
       const query = Reflect.get(input, "query")
       const rawLimit = Reflect.get(input, "limit")
       if (typeof query !== "string" || query.trim().length === 0) {

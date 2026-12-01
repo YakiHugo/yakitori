@@ -40,6 +40,7 @@ export type StepContext = Readonly<{
 
 export function captureStepContext(
   input: Readonly<{
+    hasActiveGoal?: boolean
     threadModelOverrides?: AgentModelOverrides
     agentModelOverrides?: AgentModelOverrides
     registry: ToolRegistry
@@ -186,6 +187,7 @@ export function captureStepContext(
         ? {}
         : { toolPolicy: model.toolPolicy }),
       enabledTrustedTools,
+      hasActiveGoal: input.hasActiveGoal === true,
       ...(input.threadModelOverrides === undefined
         ? {}
         : { threadModelOverrides: input.threadModelOverrides }),

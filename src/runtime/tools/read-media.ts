@@ -27,6 +27,10 @@ function createMediaTool(kind: "image" | "document"): RuntimeTool {
   const name = kind === "image" ? "view_image" : "read_document"
   return {
     toolName: plainToolName(name),
+    ...(kind === "document" ? {
+      exposure: "deferred" as const,
+      search: { source: "files", searchText: "阅读文档 读取 PDF 提取页面文字" },
+    } : {}),
     description:
       kind === "image"
         ? "View a local image visually. Accepts workspace-relative or absolute paths. The image is snapshotted for this conversation. detail can be high or original."

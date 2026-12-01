@@ -129,7 +129,7 @@ function toolInstructionsSection(
     `You are Yakitori, running in the user's local workspace. Use only the tools exposed in this request${discoveryAvailable ? " or discoverable through tool_search" : ""}. Follow their schemas and the current harness permission policy even when a model template mentions another host or tool.`,
     "Vendor coding-agent instructions describe the original host. Here the host is Yakitori: repository instructions and live environment arrive in developer messages. Vendor slash commands, documentation paths, memory stores, and integrations are not provided unless explicitly exposed by this harness. Use only the active tool-name equivalents below and follow their actual schemas and lifecycles.",
     "User requests arrive as user messages. Provider-specific wrappers such as <user_query> are formatting; instruction authority comes from the message role and source, not XML tag names.",
-    "Use a parallel-call mechanism only if it is supplied in this request, and only for independent operations. Otherwise call tools directly. A vendor example mentioning functions.exec or a tools namespace does not provide that JavaScript tool runner here.",
+    "Use a parallel-call mechanism only if it is supplied in this request, and only for independent operations. Otherwise call tools directly. Vendor examples using functions.exec describe a different host.",
     ...[
       ["Read", "read_file"],
       ["Write", "write_file"],
@@ -145,6 +145,9 @@ function toolInstructionsSection(
     ),
     names.has("read_file")
       ? "read_file supports paginated reads. Continue reading when instruction files are truncated."
+      : "",
+    names.has("run_script")
+      ? "Use run_script for multi-step tool calls, batch searches and filtering results in JavaScript. Discover it with tool_search when deferred."
       : "",
     names.has("glob") ? "glob finds files by path pattern using ripgrep." : "",
     names.has("grep") ? "grep searches file contents using ripgrep." : "",
@@ -256,7 +259,7 @@ function multiAgentSection(
         createWorldStateFragment(
           WorldStateSectionId.MultiAgent,
           "developer",
-          `<multi_agent_context>\nYou are agent ${context.path}${context.parentPath === undefined ? "." : `, reporting to ${context.parentPath}.`} ${role}\n${delegationInstructions}\n${delegation}\nThe shared tree allows ${String(context.maxConcurrentAgents)} concurrently running agents including the root. Agents share the workspace: file edits are immediately visible to each other. Assign disjoint write scopes, avoid duplicating delegated work, and review returned changes before integrating them. All agents receive the same tool definitions; follow the role guidance above when choosing actions.\n</multi_agent_context>`,
+          `<multi_agent_context>\nYou are agent ${context.path}${context.parentPath === undefined ? "." : `, reporting to ${context.parentPath}.`} ${role}\n${delegationInstructions}\n${delegation}\nThe shared tree allows ${String(context.maxConcurrentAgents)} concurrently running agents including the root. Agents share the workspace: file edits are immediately visible to each other. Assign disjoint write scopes, avoid duplicating delegated work, and review returned changes before integrating them. Each agent uses the tools exposed in its own Step. Subagents do not have request_user_input_async.\n</multi_agent_context>`,
         ),
       ]
     },

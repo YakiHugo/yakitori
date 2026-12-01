@@ -304,8 +304,16 @@ export function createThreadTool(models?: AgentModelOverrides): RuntimeTool {
   )
 }
 
+const collaborationSearch = {
+  create_thread: "新建聊天 创建会话 独立任务 create session",
+  list_threads: "跨会话 搜索历史对话 查找聊天 列出会话 线程检索 search session history",
+  read_thread: "读取历史对话 查看聊天记录 阅读会话 read session transcript",
+  send_message_to_thread: "跨会话发送消息 给会话分派任务 message another session",
+  wait_threads: "等待会话 等待任务进度 wait for sessions",
+}
+
 function tool(
-  name: string,
+  name: keyof typeof collaborationSearch,
   description: string,
   properties: JsonObject,
   required: readonly string[],
@@ -318,6 +326,8 @@ function tool(
   const isObserve = name === "list_threads" || name === "read_thread"
   return {
     toolName: plainToolName(name),
+    exposure: "deferred",
+    search: { source: "threads", searchText: collaborationSearch[name] },
     description,
     approvalRequirement: noToolApprovalRequired,
     effect: isObserve ? "observe" : "opaque",

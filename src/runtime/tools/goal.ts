@@ -27,10 +27,14 @@ export class GoalToolError extends Error {
   }
 }
 
+export const GOAL_TOOL_NAMES: ReadonlySet<string> = new Set(["get_goal", "create_goal", "update_goal"])
+
 export function createGoalTools(service: GoalToolService): RuntimeTool[] {
   return [
     {
       toolName: plainToolName("get_goal"),
+      exposure: "deferred",
+      search: { source: "goals", searchText: "当前目标 读取目标 进度 预算" },
       description:
         "Read this thread's goal, status, token budget, consumed tokens, elapsed work time, and remaining tokens.",
       inputSchema: {
@@ -59,6 +63,8 @@ export function createGoalTools(service: GoalToolService): RuntimeTool[] {
     },
     {
       toolName: plainToolName("create_goal"),
+      exposure: "deferred",
+      search: { source: "goals", searchText: "创建目标 设定任务目标" },
       description:
         "Start an active goal only when the user or system/developer instructions explicitly request one; an ordinary task is not a request to create a goal. Include token_budget only if explicitly requested. An unfinished goal cannot be replaced; a completed goal can be replaced.",
       inputSchema: {
@@ -126,6 +132,8 @@ export function createGoalTools(service: GoalToolService): RuntimeTool[] {
     },
     {
       toolName: plainToolName("update_goal"),
+      exposure: "deferred",
+      search: { source: "goals", searchText: "更新目标状态 完成 暂停 阻塞" },
       description:
         "Change the existing goal's status. Use complete only after current evidence establishes that every requirement is finished, never merely because work is stopping or the budget is low. Use paused only after an explicit user request; a later resume cancels that request. Report the returned status and stop goal work; budget limits take precedence. Use blocked only when the same blocker has persisted for at least three consecutive goal turns, including user and automatic turns, and further progress requires user input or an external change. A resumed blocked goal starts a fresh three-turn audit. Once that threshold is met, record blocked instead of repeatedly reporting it while active. Difficulty, uncertainty, slow progress, or optional clarification alone are not blockers. This tool cannot resume a goal or change its objective, budget, or system limits. After completing a budgeted goal, report the final token usage returned here.",
       inputSchema: {

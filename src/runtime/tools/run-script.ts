@@ -7,6 +7,7 @@ export function createRunScriptTool(): RuntimeTool {
   return {
     toolName: plainToolName("run_script"),
     exposure: "deferred",
+    search: { source: "runtime", searchText: "运行脚本 批量工具调用 汇总搜索结果 JavaScript code mode batch" },
     effect: "opaque",
     supportsParallelToolCalls: false,
     composesTools: true,

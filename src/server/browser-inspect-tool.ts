@@ -51,6 +51,7 @@ export function createBrowserInspectTool(browser: DesktopBrowser): RuntimeTool {
     },
     effect: "observe",
     exposure: "deferred",
+    search: { source: "browser", searchText: "浏览器 查看网页 页面快照 截图 inspect snapshot screenshot" },
     supportsParallelToolCalls: false,
     approvalRequirement: { kind: "none" },
     async execute(input, context) {

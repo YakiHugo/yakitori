@@ -678,6 +678,7 @@ async function executeTurnModelLoop(
           ? await readModelCatalog(turn.requestSettings.target)
           : undefined
       step = captureStepContext({
+        hasActiveGoal: preparedContext.hasActiveGoal === true,
         ...(!needsThreadModels || modelCatalog === undefined
           ? {}
           : { threadModelOverrides: modelCatalog }),
