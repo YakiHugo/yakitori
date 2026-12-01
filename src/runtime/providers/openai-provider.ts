@@ -1414,9 +1414,16 @@ const responseBodyFields = new Set([
 ])
 
 function responseEnvelope(response: Response | CompactedResponse) {
-  return Object.fromEntries(
+  const envelope = Object.fromEntries(
     Object.entries(response).filter(([key]) => !responseBodyFields.has(key)),
   )
+  // Per-item attribution can repeat the entire conversation on every turn.
+  const usage: unknown = envelope.usage
+  if (usage && typeof usage === "object" && "attribution" in usage) {
+    const { attribution: _attribution, ...totals } = usage
+    envelope.usage = totals
+  }
+  return envelope
 }
 
 function responsesCheckpoint(
