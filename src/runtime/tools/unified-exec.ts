@@ -432,11 +432,12 @@ export function createUnifiedExecProcessManager(
         // A cancelled foreground interaction retains ownership until actual
         // process exit. Yielding a session id transfers it to this manager.
         if (input.signal?.aborted) await entry.exit
-        return observe(
+        return await observe(
           entry,
-          Date.now() - startedAt,
+          startedAt,
           input.maxOutputTokens,
           entries,
+          input.signal,
         )
       } finally {
         stopWatching?.()
@@ -473,12 +474,7 @@ export function createUnifiedExecProcessManager(
           }
           const startedAt = Date.now()
           await waitForExitOrYield(entry, input.yieldTimeMs, signal)
-          return observe(
-            entry,
-            Date.now() - startedAt,
-            input.maxOutputTokens,
-            entries,
-          )
+          return await observe(entry, startedAt, input.maxOutputTokens, entries)
         } finally {
           stopWatching?.()
           entry.interactionCount -= 1
@@ -642,22 +638,35 @@ async function waitForExitOrYield(
 
 async function observe(
   entry: ProcessEntry,
-  wallTimeMs: number,
+  startedAt: number,
   maxOutputTokens: number,
   entries: Map<number, ProcessEntry>,
+  foregroundSignal?: AbortSignal,
 ): Promise<UnifiedExecOutput> {
-  const captured = entry.output.drain(
-    Math.min(MAX_OUTPUT_BYTES, maxOutputTokens * 4),
-  )
-  const exit = entry.exited
+  const maxBytes = Math.min(MAX_OUTPUT_BYTES, maxOutputTokens * 4)
+  let exit = entry.exited
+  let captured = entry.output.drain(maxBytes, exit !== undefined)
+  await entry.output.flush()
+  // An interactive poll observes an already-owned session. Only the initial
+  // foreground call must join a cancellation that arrived during the log write.
+  if (!exit && foregroundSignal?.aborted) {
+    exit = await entry.exit
+    const final = entry.output.drain(maxBytes, true)
+    captured = {
+      text: headTailPreview(captured.text + final.text, {
+        maxBytes,
+        maxLines: Number.MAX_SAFE_INTEGER,
+      }),
+      originalBytes: captured.originalBytes + final.originalBytes,
+    }
+  }
   if (exit !== undefined) {
     entries.delete(entry.id)
     clearTimeout(entry.timeout)
   }
-  await entry.output.flush()
   return {
     chunk_id: globalThis.crypto.randomUUID().slice(0, 6),
-    wall_time_seconds: wallTimeMs / 1_000,
+    wall_time_seconds: (Date.now() - startedAt) / 1_000,
     output: captured.text,
     ...(entry.output.path === undefined
       ? {}
@@ -678,7 +687,8 @@ class IntervalOutputBuffer {
   #head = Buffer.alloc(0)
   #tail = Buffer.alloc(0)
   #totalBytes = 0
-  readonly #observers = new Set<(bytes: Buffer) => void>()
+  readonly #decoder = new StringDecoder("utf8")
+  readonly #observers = new Set<(text: string) => void>()
 
   readonly path: string | undefined
   error: string | undefined
@@ -703,7 +713,8 @@ class IntervalOutputBuffer {
 
   append(value: Buffer | string): void {
     const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value)
-    for (const observer of this.#observers) observer(bytes)
+    const delta = this.#decoder.write(bytes)
+    if (delta) for (const observer of this.#observers) observer(delta)
     if (this.#log && this.error === undefined) {
       if (this.#loggedBytes + bytes.length > COMMAND_LOG_SAFETY_BYTES) {
         this.error =
@@ -735,16 +746,15 @@ class IntervalOutputBuffer {
   }
 
   watch(onOutput: (delta: string) => void): () => void {
-    const decoder = new StringDecoder("utf8")
-    const observe = (bytes: Buffer) => onOutput(decoder.write(bytes))
-    this.#observers.add(observe)
+    this.#observers.add(onOutput)
     return () => {
-      this.#observers.delete(observe)
-      onOutput(decoder.end())
+      this.#observers.delete(onOutput)
     }
   }
 
   async finish(): Promise<void> {
+    const final = this.#decoder.end()
+    if (final) for (const observer of this.#observers) observer(final)
     this.#log?.end()
     await this.#logClosed
   }
@@ -760,34 +770,29 @@ class IntervalOutputBuffer {
     if (!this.#log.writable) await this.#logClosed
   }
 
-  drain(maxBytes: number): {
+  drain(
+    maxBytes: number,
+    final: boolean,
+  ): {
     readonly text: string
     readonly originalBytes: number
   } {
-    const originalBytes = this.#totalBytes
+    const buffered = Buffer.concat([this.#head, this.#tail])
+    const endOfText = final
+      ? buffered.length
+      : completeUtf8Prefix(buffered, buffered.length)
+    const retained = buffered.subarray(0, endOfText)
+    const pending = buffered.subarray(endOfText)
+    const originalBytes = this.#totalBytes - pending.length
     let text: string
-    if (
-      originalBytes <= maxBytes &&
-      originalBytes === this.#head.length + this.#tail.length
-    ) {
-      text = Buffer.concat([this.#head, this.#tail]).toString("utf8")
+    if (originalBytes <= maxBytes && originalBytes === retained.length) {
+      text = retained.toString("utf8")
     } else {
-      // Both the storage and response bounds keep the same head/tail ratio.
-      // Clip each side independently; decoding across the omitted gap would
-      // manufacture replacement characters from otherwise valid output.
-      const retained = Buffer.concat([this.#head, this.#tail])
       const headBytes = Math.floor(maxBytes * OUTPUT_HEAD_RATIO)
-      let end = Math.min(headBytes, this.#head.length)
-      let last = end - 1
-      while (
-        last > 0 &&
-        end - last < 4 &&
-        ((retained[last] ?? 0) & 0xc0) === 0x80
+      const end = completeUtf8Prefix(
+        retained,
+        Math.min(headBytes, this.#head.length, retained.length),
       )
-        last--
-      const lead = retained[last] ?? 0
-      const width = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1
-      if (last >= 0 && last + width > end) end = last
       const head = retained.subarray(0, end).toString("utf8")
       let start = Math.max(end, retained.length - (maxBytes - headBytes))
       while (
@@ -798,11 +803,29 @@ class IntervalOutputBuffer {
       const omitted = originalBytes - end - (retained.length - start)
       text = `${head}\n... ${omitted} bytes omitted ...\n${retained.subarray(start).toString("utf8")}`
     }
-    this.#head = Buffer.alloc(0)
+    // A pipe can split a valid UTF-8 character across separate observations.
+    this.#head = Buffer.from(pending)
     this.#tail = Buffer.alloc(0)
-    this.#totalBytes = 0
+    this.#totalBytes = pending.length
     return { text, originalBytes }
   }
+}
+
+function completeUtf8Prefix(bytes: Buffer, end: number): number {
+  if (end === 0) return end
+  let last = end - 1
+  while (last > 0 && end - last < 4 && ((bytes[last] ?? 0) & 0xc0) === 0x80)
+    last--
+  const lead = bytes[last] ?? 0
+  const width =
+    lead >= 0xf0 && lead <= 0xf4
+      ? 4
+      : lead >= 0xe0 && lead <= 0xef
+        ? 3
+        : lead >= 0xc2 && lead <= 0xdf
+          ? 2
+          : 1
+  return last + width > end ? last : end
 }
 
 function parseExecInput(
