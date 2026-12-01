@@ -5,7 +5,7 @@ import type { RolloutRecordLocation } from "./display-window.ts"
 import type { HistoryPosition, StoredRolloutItem } from "./rollout.ts"
 import {
   normalizeStoredModelContent,
-  isStoredRolloutItem,
+  isJsonlStoredRolloutItem,
 } from "./rollout-schema.ts"
 export type PendingWrite = {
   readonly entry: StoredRolloutItem
@@ -98,7 +98,7 @@ export async function readRolloutRecords(
     const value = normalizeStoredModelContent(
       JSON.parse(bytes.subarray(start, index).toString("utf8")),
     )
-    if (!isStoredRolloutItem(value)) {
+    if (!isJsonlStoredRolloutItem(value)) {
       throw new Error(`Rollout ${path} contains an invalid item.`)
     }
     records.push({
@@ -156,7 +156,7 @@ export async function repairTrailingJsonLine(path: string): Promise<void> {
     const value = normalizeStoredModelContent(
       JSON.parse(trailing.toString("utf8")),
     )
-    if (!isStoredRolloutItem(value)) throw new Error("invalid rollout item")
+    if (!isJsonlStoredRolloutItem(value)) throw new Error("invalid rollout item")
   } catch {
     await truncate(path, completeLength)
     return
@@ -195,7 +195,7 @@ export async function reconcilePendingTail(
     await truncate(path, completeLength)
     return false
   }
-  if (isStoredRolloutItem(value)) {
+  if (isJsonlStoredRolloutItem(value)) {
     throw new Error("Rollout contains an unexpected complete trailing item.")
   }
   await truncate(path, completeLength)

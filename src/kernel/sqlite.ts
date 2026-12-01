@@ -6,11 +6,11 @@ type SqliteProfile = "durable" | "projection"
 
 export function openSqliteDatabase(
   databasePath: string,
-  options: { profile: SqliteProfile },
+  options: { profile: SqliteProfile; incrementalVacuum?: boolean },
 ): DatabaseSync {
   if (databasePath !== ":memory:")
     mkdirSync(dirname(databasePath), { recursive: true, mode: 0o700 })
-  return openDatabase(databasePath, options.profile)
+  return openDatabase(databasePath, options.profile, options.incrementalVacuum)
 }
 
 export function openReadOnlySqliteDatabase(databasePath: string): DatabaseSync {
@@ -20,6 +20,7 @@ export function openReadOnlySqliteDatabase(databasePath: string): DatabaseSync {
 function openDatabase(
   databasePath: string,
   profile: SqliteProfile | "readonly",
+  incrementalVacuum = false,
 ): DatabaseSync {
   const database = new DatabaseSync(databasePath, {
     readOnly: profile === "readonly",
@@ -29,6 +30,11 @@ function openDatabase(
   try {
     database.enableDefensive?.(true)
     if (profile !== "readonly") {
+      if (
+        incrementalVacuum &&
+        database.prepare("PRAGMA page_count").get()?.page_count === 0
+      )
+        database.exec("PRAGMA auto_vacuum = INCREMENTAL")
       // Bound the retained journal after checkpoint/reset to 128 MiB.
       database.exec(`
         PRAGMA journal_mode = WAL;
@@ -47,6 +53,40 @@ function openDatabase(
     closeSqliteDatabase(database)
     throw error
   }
+}
+
+// One database owns the version counter. DDL and its version advance together.
+export function migrateSqliteDatabase(
+  db: DatabaseSync,
+  migrations: readonly string[],
+): void {
+  db.exec("BEGIN IMMEDIATE")
+  try {
+    const version = Number(
+      db.prepare("PRAGMA user_version").get()?.user_version,
+    )
+    if (
+      !Number.isSafeInteger(version) ||
+      version < 0 ||
+      version > migrations.length
+    )
+      throw new Error(`Unsupported SQLite schema version: ${version}`)
+    for (const migration of migrations.slice(version)) db.exec(migration)
+    if (version !== migrations.length)
+      db.exec(`PRAGMA user_version = ${migrations.length}`)
+    db.exec("COMMIT")
+  } finally {
+    if (db.isTransaction) db.exec("ROLLBACK")
+  }
+}
+
+export function reclaimSqlitePages(db: DatabaseSync, maxPages: number) {
+  if (!Number.isSafeInteger(maxPages) || maxPages <= 0)
+    throw new Error("Incremental vacuum requires a positive page count.")
+  const freePages = db.prepare("PRAGMA freelist_count")
+  const before = Number(freePages.get()?.freelist_count)
+  if (before > 0) db.exec(`PRAGMA incremental_vacuum(${maxPages})`)
+  return { before, after: Number(freePages.get()?.freelist_count) }
 }
 
 export function closeSqliteDatabase(database: DatabaseSync): void {

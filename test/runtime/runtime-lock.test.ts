@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { acquireRuntimeLock } from "../../src/runtime/runtime-lock.ts"
+import { acquireRuntimeLock } from "../../src/kernel/runtime-lock.ts"
 
 describe("runtime lock", () => {
   it("uses the held OS lock as the ownership authority", async () => {

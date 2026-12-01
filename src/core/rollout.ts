@@ -25,11 +25,12 @@ import type {
 } from "../kernel/events.ts"
 import type { InputContent } from "./user-input.ts"
 
-export type HistoryPosition = {
-  readonly rolloutId: string
-  readonly endSeqExclusive: number
-  readonly endByteOffset: number
-}
+export type HistoryPosition = Readonly<{
+  rolloutId: string
+  endSeqExclusive: number
+  // JSONL additionally pins the physical byte boundary of its prefix.
+  endByteOffset?: number
+}>
 
 export type ThreadMetadata = Readonly<{
   id: string
