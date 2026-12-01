@@ -9,7 +9,10 @@ export type {
 import type { DatabaseSync } from "node:sqlite"
 import { closeSqliteDatabase, openSqliteDatabase } from "../kernel/sqlite.ts"
 import type { StoredThread } from "./rollout.ts"
-import type { RolloutProjectionStamp } from "./sqlite-rollout-projection.ts"
+import {
+  type RolloutProjectionStamp,
+  unstampedProjection,
+} from "./sqlite-rollout-projection.ts"
 import type { UsageHistory } from "./usage-history.ts"
 
 export type ThreadUsageProjectionStamp = RolloutProjectionStamp
@@ -67,7 +70,7 @@ export class SqliteThreadUsageProjection {
 
   rebuild(
     stored: StoredThread | UsageHistory,
-    stamp: ThreadUsageProjectionStamp,
+    stamp: ThreadUsageProjectionStamp = unstampedProjection,
   ): void {
     this.#database.exec("BEGIN")
     try {

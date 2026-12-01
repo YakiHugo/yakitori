@@ -17,6 +17,14 @@ export type RolloutProjectionStamp = Readonly<{
   rolloutMtimeMs: number
 }>
 
+// A replayed snapshot has no source file or byte checkpoint.
+export const unstampedProjection: RolloutProjectionStamp = {
+  metadataSize: -1,
+  metadataMtimeMs: -1,
+  rolloutSize: -1,
+  rolloutMtimeMs: -1,
+}
+
 type StampRow = Readonly<{
   metadata_size: number
   metadata_mtime_ms: number
@@ -226,18 +234,13 @@ export abstract class SqliteRolloutProjection {
       this.database
         .prepare("DELETE FROM projection_threads WHERE thread_id = ?")
         .run(metadata.id)
-      insertThread(this.database, metadata, 0, {
-        metadataSize: -1,
-        metadataMtimeMs: -1,
-        rolloutSize: -1,
-        rolloutMtimeMs: -1,
-      })
+      insertThread(this.database, metadata, 0, unstampedProjection)
     })
   }
 
   rebuild(
     stored: StoredThread,
-    stamp: RolloutProjectionStamp,
+    stamp?: RolloutProjectionStamp,
     locations?: ReadonlyMap<number, RolloutRecordLocation>,
   ): void {
     this.#transaction(() => {
@@ -249,14 +252,15 @@ export abstract class SqliteRolloutProjection {
         stored.metadata,
         stored.rollout.filter(({ item }) => item.type !== "session_meta")
           .length,
-        stamp,
+        stamp ?? unstampedProjection,
       )
       this.#apply(stored.metadata.id, stored.rollout, locations)
-      writeCheckpoint(this.database, stored.metadata.id, {
-        rolloutId: stored.metadata.rolloutId,
-        endByteOffset: stamp.rolloutSize,
-        nextSeq: (stored.rollout.at(-1)?.seq ?? 0) + 1,
-      })
+      if (stamp)
+        writeCheckpoint(this.database, stored.metadata.id, {
+          rolloutId: stored.metadata.rolloutId,
+          endByteOffset: stamp.rolloutSize,
+          nextSeq: (stored.rollout.at(-1)?.seq ?? 0) + 1,
+        })
     })
   }
 

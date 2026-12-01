@@ -1,0 +1,335 @@
+import { execFile } from "node:child_process"
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { promisify } from "node:util"
+import { expect, it } from "vitest"
+import { ThreadManager } from "../../src/core/thread-manager.ts"
+import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
+import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
+import { inputFixture } from "../fixtures/user-input.ts"
+import { createFauxProvider } from "../support/faux-provider.ts"
+import { SqliteThreadStore } from "../../src/core/sqlite-thread-store.ts"
+import { acquireRuntimeLock } from "../../src/kernel/runtime-lock.ts"
+
+const metadata = (id: string) => ({
+  id,
+  conversationId: id,
+  createdAt: "2026-12-01T00:00:00Z",
+  updatedAt: "2026-12-01T00:00:00Z",
+})
+const start = (turnId: string) => ({
+  type: "turn_started" as const,
+  turnId,
+  inputItemId: `input_${turnId}`,
+})
+const done = (turnId: string) => ({
+  type: "turn_completed" as const,
+  turnId,
+  outcome: "completed" as const,
+})
+
+it("rolls back an entire failed publication, append or version switch and retries from the committed head", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-sqlite-retry-"))
+  const store = await SqliteThreadStore.open(root)
+  const db = new DatabaseSync(join(root, "sessions.sqlite"))
+  try {
+    const id = "session_retry"
+    await store.createThread(metadata(id))
+    await store.appendItems(id, [start("one"), done("one")])
+    await store.flushThread(id)
+    expect(await store.listThreadIds()).toEqual([])
+    expect(
+      await store.readCompletedTurns(id, { view: "outline", limit: 2 }),
+    ).toEqual({ rolloutId: id, seq: 1, turns: [] })
+    db.exec(`CREATE TRIGGER fail_insert BEFORE INSERT ON session_events WHEN NEW.seq IN (2,4)
+      BEGIN SELECT RAISE(ABORT,'injected failure'); END`)
+    await expect(store.persistThread(id, "turn_start")).rejects.toThrow(
+      "injected failure",
+    )
+    expect(await store.listThreadIds()).toEqual([])
+    db.exec("DROP TRIGGER fail_insert")
+    await store.persistThread(id, "turn_start")
+    db.exec(`CREATE TRIGGER fail_insert BEFORE INSERT ON session_events WHEN NEW.seq=4
+      BEGIN SELECT RAISE(ABORT,'injected failure'); END`)
+    await expect(
+      store.appendItems(id, [start("two"), done("two")]),
+    ).rejects.toThrow("injected failure")
+    expect((await store.readThread(id))?.rollout.map((r) => r.seq)).toEqual([
+      0, 1, 2,
+    ])
+    db.exec("DROP TRIGGER fail_insert")
+    expect(
+      (await store.appendItems(id, [start("two"), done("two")])).records.map(
+        (r) => r.seq,
+      ),
+    ).toEqual([3, 4])
+    await store.shutdownThread(id)
+    db.exec(`CREATE TRIGGER fail_switch AFTER UPDATE OF segment_id ON sessions
+      BEGIN SELECT RAISE(ABORT,'failed switch'); END`)
+    const revert = { threadId: id, beforeTurnId: "two", expectedRolloutId: id }
+    await expect(store.revertThread(revert)).rejects.toThrow("failed switch")
+    expect(
+      (await store.readThreadVersions(id)).map((t) => t.metadata.rolloutId),
+    ).toEqual([id])
+    db.exec("DROP TRIGGER fail_switch")
+    expect(
+      (await store.revertThread(revert)).thread.rollout.map((r) => r.seq),
+    ).toEqual([0, 1, 2])
+  } finally {
+    db.close()
+    await store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it("pins a nested fork to its prepared prefix through source growth, revert and ancestor deletion", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-sqlite-fork-"))
+  const store = await SqliteThreadStore.open(root)
+  try {
+    await store.createThread(metadata("parent"))
+    await store.persistThread("parent", "goal_set")
+    await store.appendItems("parent", [start("first"), done("first")])
+    const first = await store.prepareFork({
+      sourceThreadId: "parent",
+      boundary: { type: "latest" },
+    })
+    await store.appendItems("parent", [start("later"), done("later")])
+    await store.shutdownThread("parent")
+    await expect(store.deleteThread("parent")).rejects.toThrow("reservation")
+    await store.revertThread({
+      threadId: "parent",
+      expectedRolloutId: "parent",
+      beforeTurnId: "first",
+    })
+    await store.createFork({ prepared: first, target: metadata("child") })
+    await store.appendItems("child", [start("child_only"), done("child_only")])
+    const second = await store.prepareFork({
+      sourceThreadId: "child",
+      boundary: { type: "through_turn", turnId: "first" },
+    })
+    await store.createFork({ prepared: second, target: metadata("grandchild") })
+    await expect(
+      store.createFork({ prepared: second, target: metadata("extra") }),
+    ).rejects.toThrow("reservation")
+    for (const id of ["parent", "child"]) {
+      await store.shutdownThread(id)
+      await store.deleteThread(id)
+    }
+    expect(
+      (await store.readThread("grandchild"))?.rollout.slice(1),
+    ).toMatchObject([
+      { rolloutId: "parent", seq: 1, item: start("first") },
+      { rolloutId: "parent", seq: 2, item: done("first") },
+    ])
+    expect(
+      (await store.appendItems("grandchild", [start("next")])).records[0]?.seq,
+    ).toBe(3)
+  } finally {
+    await store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it("excludes another process at runtime.lock and resumes committed WAL history after the writer dies", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-sqlite-crash-"))
+  const checkpoint = [
+    {
+      type: "item_started",
+      turnId: "active",
+      item: {
+        type: "command_execution",
+        itemId: "command_1",
+        toolCallId: "call_1",
+        name: "exec_command",
+        input: { cmd: "pwd" },
+        command: "pwd",
+        requiresPermission: false,
+      },
+    },
+    {
+      type: "turn_usage",
+      turnId: "active",
+      usage: { inputTokens: 24, outputTokens: 7 },
+    },
+  ]
+  const run = (source: string) =>
+    promisify(execFile)(process.execPath, [
+      "--input-type=module",
+      "-e",
+      `
+    import { SqliteThreadStore } from ${JSON.stringify(new URL("../../src/core/sqlite-thread-store.ts", import.meta.url).href)}
+    const store = await SqliteThreadStore.open(process.argv[1])
+    ${source}
+  `,
+      root,
+    ])
+  try {
+    const lock = await acquireRuntimeLock(root)
+    try {
+      await expect(run("await store.close()")).rejects.toThrow(
+        "Runtime lock is held",
+      )
+    } finally {
+      await lock.release()
+    }
+    await expect(
+      run(`
+      await store.createThread(${JSON.stringify(metadata("draft"))})
+      await store.createThread(${JSON.stringify(metadata("session"))})
+      await store.appendItems("session",[${JSON.stringify(start("active"))}])
+      await store.persistThread("session","turn_start")
+      await store.appendItems("session",${JSON.stringify(checkpoint)})
+      await store.flushThread("session")
+      await store.prepareFork({sourceThreadId:"session",boundary:{type:"latest"}})
+      process.kill(process.pid,"SIGKILL")
+    `),
+    ).rejects.toMatchObject({ signal: "SIGKILL" })
+    const store = await SqliteThreadStore.open(root)
+    try {
+      expect(await store.listThreadIds()).toEqual(["session"])
+      expect(
+        (await store.resumeThread("session"))?.rollout
+          .slice(1)
+          .map((r) => r.item),
+      ).toEqual([start("active"), ...checkpoint])
+      expect(
+        (await store.appendItems("session", [done("active")])).records[0]?.seq,
+      ).toBe(4)
+      await store.shutdownThread("session")
+      await store.deleteThread("session")
+      expect(await store.listThreadIds()).toEqual([])
+    } finally {
+      await store.close()
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it("restores the model history and exact instruction text for a second turn after reopening", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-sqlite-session-"))
+  const instructions = "Preserve this prompt exactly.\n一緒に確認する。"
+  const provider = createFauxProvider([
+    { content: [{ type: "text", text: "first answer" }] },
+    {
+      content: [{ type: "text", text: "second answer" }],
+      assertRequest(request) {
+        expect(request.messages).toContainEqual(
+          expect.objectContaining({
+            role: "assistant",
+            content: expect.arrayContaining([
+              { type: "text", text: "first answer" },
+            ]),
+          }),
+        )
+        expect(request.system).toContainEqual(
+          expect.objectContaining({ text: instructions }),
+        )
+      },
+    },
+  ])
+  const openManager = (store: SqliteThreadStore) =>
+    new ThreadManager({
+      store,
+      createTurnProcessor: () =>
+        createTurnProcessor({
+          stream: provider.stream,
+          baseInstructions: instructions,
+          toolRegistry: createToolRegistry([]),
+          loadProjectInstructions: async () => undefined,
+        }),
+    })
+  let store = await SqliteThreadStore.open(root)
+  let manager = openManager(store)
+  try {
+    const thread = await manager.createThread({
+      workingDirectory: root,
+      mateId: "mate_test",
+      mateRevisionId: "revision_test",
+    })
+    await thread.startIfIdle({
+      content: inputFixture([{ type: "text", text: "first" }]),
+    })
+    await expect
+      .poll(() => thread.agentStatus)
+      .toEqual({ completed: "first answer" })
+    await manager.shutdown()
+    await store.close()
+    store = await SqliteThreadStore.open(root)
+    manager = openManager(store)
+    const resumed = await manager.resumeThread(thread.id)
+    if (!resumed) throw new Error("Missing resumed thread.")
+    await resumed.startIfIdle({
+      content: inputFixture([{ type: "text", text: "second" }]),
+    })
+    await expect
+      .poll(() => resumed.agentStatus)
+      .toEqual({ completed: "second answer" })
+    const records = (await store.readThread(thread.id))?.rollout ?? []
+    const prompts = records.flatMap(({ item }) =>
+      item.type === "turn_context"
+        ? [item.context.configuration.baseInstructions.text]
+        : [],
+    )
+    expect(prompts).toEqual([instructions, instructions])
+    const db = new DatabaseSync(join(root, "sessions.sqlite"), {
+      readOnly: true,
+    })
+    try {
+      expect(db.prepare("SELECT text FROM instruction_blobs").all()).toEqual([
+        { text: instructions },
+      ])
+      expect(
+        db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM session_events WHERE instr(payload, ?) > 0",
+          )
+          .get(instructions.split("\n")[0] ?? ""),
+      ).toEqual({ count: 0 })
+    } finally {
+      db.close()
+    }
+  } finally {
+    await manager.shutdown()
+    await store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it("holds runtime.lock until an admitted asset write finishes and discards the unpublished session", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-sqlite-drain-"))
+  const store = await SqliteThreadStore.open(root)
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  try {
+    await store.createThread(metadata("draft"))
+    const write = store.withRolloutAssetMutation("draft", async () => {
+      entered.resolve()
+      await release.promise
+      await writeFile(join(root, "files", "draft", "unfinished.txt"), "draft")
+    })
+    await entered.promise
+    const closing = store.close()
+    await expect(SqliteThreadStore.open(root)).rejects.toThrow(
+      "Runtime lock is held",
+    )
+    await expect(store.appendItems("draft", [])).rejects.toThrow("closed")
+    release.resolve()
+    await Promise.all([write, closing])
+    await expect(stat(join(root, "files", "draft"))).rejects.toMatchObject({
+      code: "ENOENT",
+    })
+    const reopened = await SqliteThreadStore.open(root)
+    try {
+      expect(await reopened.listThreadIds()).toEqual([])
+    } finally {
+      await reopened.close()
+    }
+  } finally {
+    release.resolve()
+    await store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})

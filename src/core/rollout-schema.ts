@@ -88,6 +88,17 @@ export function isThreadMetadata(value: unknown): value is ThreadMetadata {
   )
 }
 
+export function isJsonlThreadMetadata(value: unknown): value is ThreadMetadata {
+  return isThreadMetadata(value) && hasJsonlPosition(value)
+}
+
+function hasJsonlPosition(metadata: ThreadMetadata): boolean {
+  return (
+    metadata.historyBase === undefined ||
+    metadata.historyBase.endByteOffset !== undefined
+  )
+}
+
 function isGitInfo(value: unknown): boolean {
   return (
     isRecord(value) &&
@@ -103,7 +114,7 @@ function isGitInfo(value: unknown): boolean {
 
 export function parseRolloutLine(line: string): StoredRolloutItem {
   const value = normalizeStoredModelContent(JSON.parse(line))
-  if (!isStoredRolloutItem(value)) {
+  if (!isJsonlStoredRolloutItem(value)) {
     throw new Error("Rollout contains an invalid item.")
   }
   return value
@@ -250,6 +261,16 @@ export function isStoredRolloutItem(
     value.seq >= 0 &&
     typeof value.createdAt === "string" &&
     isRolloutItem(value.item)
+  )
+}
+
+export function isJsonlStoredRolloutItem(
+  value: unknown,
+): value is StoredRolloutItem {
+  return (
+    isStoredRolloutItem(value) &&
+    (value.item.type !== "session_meta" ||
+      hasJsonlPosition(value.item.metadata))
   )
 }
 
@@ -667,8 +688,9 @@ function isHistoryPosition(value: unknown): value is HistoryPosition {
     isStorageKey(value.rolloutId) &&
     Number.isInteger(value.endSeqExclusive) &&
     Number(value.endSeqExclusive) >= 1 &&
-    Number.isInteger(value.endByteOffset) &&
-    Number(value.endByteOffset) > 0
+    (value.endByteOffset === undefined ||
+      (Number.isSafeInteger(value.endByteOffset) &&
+        Number(value.endByteOffset) > 0))
   )
 }
 

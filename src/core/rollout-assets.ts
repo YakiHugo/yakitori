@@ -46,6 +46,13 @@ export type RolloutAssetMutationLease = <T>(
   mutate: () => Promise<T>,
 ) => Promise<T>
 
+export type RolloutAssetStore = {
+  readonly assetLayout?: "standalone"
+  initialize(): Promise<void>
+  withRolloutAssetMutation: RolloutAssetMutationLease
+  retainEphemeralRolloutAssets(rolloutId: string): () => void
+}
+
 export type RolloutAssets = {
   saveToolFile(
     rolloutId: string,
@@ -87,20 +94,24 @@ export type RolloutAssets = {
 export function createRolloutAssets(
   storageRoot: string,
   options: Readonly<{
+    layout?: "standalone"
     withMutationLease: RolloutAssetMutationLease
     validatePdf?: (bytes: Uint8Array) => Promise<void>
     validateImage?: (bytes: Uint8Array) => Promise<void>
   }>,
 ): RolloutAssets {
   const storageRootPath = resolve(storageRoot)
-  const root = join(storageRootPath, "rollouts")
+  const standalone = options.layout === "standalone"
+  const root = join(storageRootPath, standalone ? "files" : "rollouts")
+  const filesDirectory = (id: string) =>
+    join(root, id, standalone ? "" : "files")
 
   function resolveReference(reference: AssetSource): string {
     if ("url" in reference)
       throw new Error("External URLs are not owned rollout files.")
     requireRolloutId(reference.rolloutId)
     requireRelativeFilePath(reference.path)
-    const filesDir = join(root, reference.rolloutId, "files")
+    const filesDir = filesDirectory(reference.rolloutId)
     const path = resolve(filesDir, reference.path)
     if (path !== filesDir && !path.startsWith(`${filesDir}${sep}`)) {
       throw new Error("Rollout asset path escapes its rollout directory.")
@@ -131,9 +142,10 @@ export function createRolloutAssets(
               validateImage: options.validateImage,
               root: join(root, rolloutId),
               sourcePath,
-              stagingDirectory: stagingOwnerDirectory(
-                root,
-                rolloutId,
+              stagingDirectory: join(
+                filesDirectory(rolloutId),
+                "attachments",
+                "staging",
                 ownerDirectory,
               ),
             })
@@ -380,9 +392,7 @@ export function createRolloutAssets(
       requirePathSegment(ownerId, "attachment owner")
       await rm(
         join(
-          root,
-          rolloutId,
-          "files",
+          filesDirectory(rolloutId),
           "attachments",
           "requests",
           fileNameForId(ownerId),
@@ -471,21 +481,6 @@ function attachmentReference(
       `${String(index + 1)}${attachmentExtension(mediaType)}`,
     ),
   }
-}
-
-function stagingOwnerDirectory(
-  root: string,
-  rolloutId: string,
-  ownerDirectory: string,
-): string {
-  return join(
-    root,
-    rolloutId,
-    "files",
-    "attachments",
-    "staging",
-    ownerDirectory,
-  )
 }
 
 type AttachmentValidators = Readonly<{

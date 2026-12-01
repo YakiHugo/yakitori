@@ -5,6 +5,8 @@ import { DatabaseSync } from "node:sqlite"
 import { expect, it } from "vitest"
 import {
   closeSqliteDatabase,
+  migrateSqliteDatabase,
+  reclaimSqlitePages,
   openReadOnlySqliteDatabase,
   openSqliteDatabase,
 } from "../../src/kernel/sqlite.ts"
@@ -63,5 +65,51 @@ it("reads an existing rollback journal database without changing its mode or gra
     }
   } finally {
     await rm(root, { recursive: true })
+  }
+})
+
+it("keeps the previous schema and version when an upgrade fails", () => {
+  const db = openSqliteDatabase(":memory:", { profile: "durable" })
+  try {
+    const first = "CREATE TABLE stable(id INTEGER)"
+    migrateSqliteDatabase(db, [first])
+    expect(() =>
+      migrateSqliteDatabase(db, [
+        first,
+        "CREATE TABLE pending(id INTEGER); SELECT * FROM missing",
+      ]),
+    ).toThrow()
+    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(1)
+    expect(
+      db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all(),
+    ).toEqual([{ name: "stable" }])
+    migrateSqliteDatabase(db, [first, "CREATE TABLE pending(id INTEGER)"])
+    expect(() => migrateSqliteDatabase(db, [first])).toThrow(
+      "Unsupported SQLite schema",
+    )
+  } finally {
+    db.close()
+  }
+})
+
+it("reclaims a bounded number of free pages from a new incremental-vacuum database", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-sqlite-vacuum-"))
+  try {
+    const db = openSqliteDatabase(join(root, "sessions.sqlite"), {
+      profile: "durable",
+      incrementalVacuum: true,
+    })
+    try {
+      db.exec(
+        "CREATE TABLE blocks(data BLOB); INSERT INTO blocks VALUES(zeroblob(1048576)); DELETE FROM blocks",
+      )
+      const { before, after } = reclaimSqlitePages(db, 3)
+      expect(before).toBeGreaterThan(3)
+      expect(before - after).toBe(3)
+    } finally {
+      db.close()
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })

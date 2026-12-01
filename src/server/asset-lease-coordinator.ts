@@ -1,7 +1,8 @@
-import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
-import type { JsonlThreadStore } from "../core/index.ts"
-import { createRolloutAssets } from "../core/rollout-assets.ts"
+import {
+  createRolloutAssets,
+  type RolloutAssetStore,
+} from "../core/rollout-assets.ts"
 import { readPdf } from "../runtime/tools/read-pdf.ts"
 import {
   type AttachmentUploads,
@@ -10,7 +11,7 @@ import {
 import type { EngineRegistry } from "./engine-registry.ts"
 
 export async function createAssetLeaseCoordinator(
-  threadStore: JsonlThreadStore,
+  threadStore: RolloutAssetStore,
   engineRegistry: EngineRegistry,
   sessionStoreRoot: string,
   allowedOrigins: readonly string[] | undefined,
@@ -35,6 +36,7 @@ export async function createAssetLeaseCoordinator(
     }
   }
   const rolloutAssets = createRolloutAssets(sessionStoreRoot, {
+    ...(threadStore.assetLayout ? { layout: threadStore.assetLayout } : {}),
     validateImage: async (bytes) => {
       const { validateModelImage } = await import(
         "../runtime/models/prepare-model-image.ts"
@@ -61,17 +63,7 @@ export async function createAssetLeaseCoordinator(
           threadStore.retainEphemeralRolloutAssets(rolloutId),
         )
       }
-      return threadStore.withRolloutAssetMutation(rolloutId, async () => {
-        if (
-          ephemeralAssetOwners.has(rolloutId) ||
-          draftAssetOwners.has(rolloutId) ||
-          engineAssetOwners.has(rolloutId)
-        )
-          await mkdir(join(sessionStoreRoot, "rollouts", rolloutId), {
-            recursive: true,
-          })
-        return mutate()
-      })
+      return threadStore.withRolloutAssetMutation(rolloutId, mutate)
     },
   })
   attachmentUploads = await createAttachmentUploads({

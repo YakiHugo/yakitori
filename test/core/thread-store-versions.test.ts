@@ -2,6 +2,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { RolloutItem } from "../../src/core/rollout.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
@@ -20,13 +21,19 @@ afterEach(async () => {
   )
 })
 
-describe.each(["jsonl", "memory"] as const)("%s retained versions", (kind) => {
+describe.each([
+  "jsonl",
+  "memory",
+  "sqlite",
+] as const)("%s retained versions", (kind) => {
   it("retains truncated results and durable receipts without adding them to current history or explicit forks", async () => {
     const root = await temporaryRoot()
     const store: ThreadStore =
       kind === "jsonl"
         ? new JsonlThreadStore({ root })
-        : new MemoryThreadStore()
+        : kind === "sqlite"
+          ? await openTestSqliteThreadStore(root)
+          : new MemoryThreadStore()
     const id = "session_receipts"
     await createThread(store, id)
     await store.appendItems(id, receiptTurn("old"))
@@ -49,7 +56,13 @@ describe.each(["jsonl", "memory"] as const)("%s retained versions", (kind) => {
     })
     await store.shutdownThread(id)
 
-    const reader = kind === "jsonl" ? new JsonlThreadStore({ root }) : store
+    if (kind === "sqlite") await store.close()
+    const reader =
+      kind === "jsonl"
+        ? new JsonlThreadStore({ root })
+        : kind === "sqlite"
+          ? await openTestSqliteThreadStore(root)
+          : store
     const versions = await reader.readThreadVersions(id)
     expect(versions.map(({ metadata }) => metadata.rolloutId)).toEqual([
       second.thread.metadata.rolloutId,
@@ -112,14 +125,23 @@ describe.each(["jsonl", "memory"] as const)("%s retained versions", (kind) => {
         submissionId: "submission_current",
       }),
     )
+    await reader.close()
   })
 })
 
-it("keeps assets in fully truncated versions across restart and collection", async () => {
+it.each([
+  "jsonl",
+  "sqlite",
+])("keeps assets in fully truncated versions across restart and collection in %s", async (kind) => {
   const root = await temporaryRoot()
-  const store = new JsonlThreadStore({ root })
+  const open = () =>
+    kind === "jsonl"
+      ? new JsonlThreadStore({ root })
+      : openTestSqliteThreadStore(root)
+  const store = await open()
   await createThread(store, "session_assets")
   const assets = createRolloutAssets(root, {
+    ...(kind === "sqlite" ? { layout: "standalone" as const } : {}),
     withMutationLease: (rolloutId, mutate) =>
       store.withRolloutAssetMutation(rolloutId, mutate),
   })
@@ -138,13 +160,16 @@ it("keeps assets in fully truncated versions across restart and collection", asy
     expectedRolloutId: "session_assets",
   })
   await store.shutdownThread("session_assets")
-  const reopened = new JsonlThreadStore({ root })
+  await store.close()
+  const reopened = await open()
+  await reopened.initialize()
   expect(await reopened.readThreadVersions("session_assets")).toHaveLength(2)
   expect(await assets.read(saved.reference)).toEqual(bytes)
   await reopened.deleteThread("session_assets")
   await expect(assets.read(saved.reference)).rejects.toMatchObject({
     code: "ENOENT",
   })
+  await reopened.close()
 })
 
 it("rejects version cycles and links to a different session identity", async () => {
