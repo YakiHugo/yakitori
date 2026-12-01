@@ -14,10 +14,12 @@ import { createAcpEngine } from "./engines/acp/adapter.ts"
 import type { EngineAdapter } from "./engines/engine.ts"
 import {
   createExternalSessionService,
-  type ExternalAppSession,
   type ExternalSessionService,
-  listStoredExternalEngineIds,
 } from "./external-session-service.ts"
+import {
+  externalSessionSummary,
+  listStoredExternalEngineIds,
+} from "./external-session-journal.ts"
 
 export class EngineRegistryError extends Error {}
 
@@ -47,8 +49,16 @@ export class EngineRegistry {
     configurations: readonly AcpEngineConfiguration[]
     database: DatabaseSync
     workspace: string
-    changed: (sessionId: string) => void
+    changed: (sessionId: string, listChanged?: true) => void
     rolloutAssets?: () => RolloutAssets
+    discardAssets?: (id: string) => Promise<void>
+    completed?: (event: {
+      sessionId: string
+      turnId: string
+      engineId: string
+      parentSessionId: string
+      title?: string
+    }) => void
   }) {
     this.#workspace = options.workspace
     try {
@@ -70,6 +80,10 @@ export class EngineRegistry {
             engine: adapter,
             database: options.database,
             changed: options.changed,
+            ...(options.discardAssets
+              ? { discardAssets: options.discardAssets }
+              : {}),
+            ...(options.completed ? { completed: options.completed } : {}),
             ...(assets === undefined
               ? {}
               : {
@@ -108,6 +122,9 @@ export class EngineRegistry {
             engine: adapter,
             database: options.database,
             changed: options.changed,
+            ...(options.discardAssets
+              ? { discardAssets: options.discardAssets }
+              : {}),
           }),
         })
       }
@@ -155,6 +172,7 @@ export class EngineRegistry {
       )
     const session = await entry.service.create({
       cwd: input.cwd ?? this.#workspace,
+      ...(input.requestId ? { requestId: input.requestId } : {}),
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     })
@@ -177,9 +195,63 @@ export class EngineRegistry {
     }
   }
 
+  assetOwners(): readonly string[] {
+    return [...this.#entries.values()].flatMap(({ service }) =>
+      service.list().map(({ id }) => id),
+    )
+  }
+
+  async createSideChat({
+    parentSessionId,
+    requestId,
+    throughSeq,
+  }: EngineRpcParams["engineSession/createSideChat"]): Promise<EngineSessionSnapshot> {
+    const created = await this.#service(parentSessionId, true).createSideChat(
+      parentSessionId,
+      requestId,
+      throughSeq,
+    )
+    return this.read(created.id)
+  }
+
+  listSideChats(parentSessionId: string): readonly EngineSessionSummary[] {
+    return this.#service(parentSessionId)
+      .list(parentSessionId)
+      .map(externalSessionSummary)
+  }
+
+  promote(id: string): EngineSessionSnapshot {
+    this.#service(id).promote(id)
+    return this.read(id)
+  }
+
+  async delete(id: string): Promise<{ deleted: boolean }> {
+    const deleted = this.hasSession(id) && (await this.#service(id).delete(id))
+    return { deleted }
+  }
+
   list(): readonly EngineSessionSummary[] {
     return [...this.#entries.values()]
-      .flatMap(({ service }) => service.list().map(summary))
+      .flatMap(({ service }) => {
+        const rows = service.list()
+        const byParent = new Map<
+          string,
+          NonNullable<EngineSessionSummary["sideActivity"]>[]
+        >()
+        for (const row of rows) {
+          if (!row.parentSessionId || !row.sideActivity) continue
+          const sides = byParent.get(row.parentSessionId) ?? []
+          sides.push(row.sideActivity)
+          byParent.set(row.parentSessionId, sides)
+        }
+        return rows
+          .filter((row) => !row.placement)
+          .map((row) => {
+            const sideChats = byParent.get(row.id)
+            const metadata = externalSessionSummary(row)
+            return sideChats ? { ...metadata, sideChats } : metadata
+          })
+      })
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
@@ -226,7 +298,16 @@ export class EngineRegistry {
     const snapshot = this.#service(id).read(id)
     if (!snapshot)
       throw new EngineRegistryError(`External session was not found: ${id}`)
-    return { ...snapshot, session: summary(snapshot.session) }
+    const session = externalSessionSummary(snapshot.session)
+    const sideChats = session.placement
+      ? []
+      : this.listSideChats(id).flatMap((row) =>
+          row.sideActivity ? [row.sideActivity] : [],
+        )
+    return {
+      ...snapshot,
+      session: sideChats.length ? { ...session, sideChats } : session,
+    }
   }
 
   send(input: EngineRpcParams["engineSession/send"]) {
@@ -288,9 +369,4 @@ export class EngineRegistry {
     }
     throw new EngineRegistryError(`External session was not found: ${id}`)
   }
-}
-
-function summary(session: ExternalAppSession): EngineSessionSummary {
-  const { binding, ...metadata } = session
-  return { ...metadata, engineId: binding.engineId, cwd: binding.cwd }
 }

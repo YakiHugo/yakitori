@@ -197,7 +197,8 @@ export class QueuedItemService {
     // accepted ID before dispatch after a crash; never re-execute its task.
     const stored = await this.#manager.readStoredThread(thread.id)
     const accepted = stored?.rollout.find(
-      ({ item: record }) =>
+      ({ threadId, item: record }) =>
+        threadId === thread.id &&
         record.type === "turn_started" &&
         record.turnId === item.input.submissionId,
     )?.item

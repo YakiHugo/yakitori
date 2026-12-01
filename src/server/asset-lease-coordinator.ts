@@ -18,13 +18,10 @@ export async function createAssetLeaseCoordinator(
 ) {
   // Observed sessions own attachment files through their SQLite identities,
   // so restore their leases before the native store collects orphan files.
-  const engineAssetOwners = new Set<string>()
-  for (const { id } of engineRegistry.list()) {
-    threadStore.retainEphemeralRolloutAssets(id)
-    engineAssetOwners.add(id)
-  }
+  const engineAssetOwners = new Map<string, () => void>()
+  for (const id of engineRegistry.assetOwners())
+    engineAssetOwners.set(id, threadStore.retainEphemeralRolloutAssets(id))
   await threadStore.initialize()
-  const ephemeralAssetOwners = new Map<string, () => void>()
   const draftAssetOwners = new Map<string, () => void>()
   let attachmentUploads: AttachmentUploads | undefined
   const releaseDraftRolloutAssets = (rolloutIds: readonly string[]) => {
@@ -53,8 +50,10 @@ export async function createAssetLeaseCoordinator(
         !engineAssetOwners.has(rolloutId) &&
         engineRegistry.hasSession(rolloutId)
       ) {
-        threadStore.retainEphemeralRolloutAssets(rolloutId)
-        engineAssetOwners.add(rolloutId)
+        engineAssetOwners.set(
+          rolloutId,
+          threadStore.retainEphemeralRolloutAssets(rolloutId),
+        )
       }
       if (rolloutId.startsWith("draft_") && !draftAssetOwners.has(rolloutId)) {
         draftAssetOwners.set(
@@ -75,12 +74,15 @@ export async function createAssetLeaseCoordinator(
     rolloutAssets,
     releaseDraftRolloutAssets,
     attachmentUploads,
-    retainEphemeral(id: string) {
-      ephemeralAssetOwners.set(id, threadStore.retainEphemeralRolloutAssets(id))
-    },
-    releaseEphemeral(id: string) {
-      ephemeralAssetOwners.get(id)?.()
-      ephemeralAssetOwners.delete(id)
+    async discardEngineAssets(id: string) {
+      const release = engineAssetOwners.get(id)
+      if (!release) return
+      try {
+        await rolloutAssets.discardEphemeralRolloutFiles(id)
+      } finally {
+        release()
+        engineAssetOwners.delete(id)
+      }
     },
   }
 }

@@ -45,6 +45,17 @@ describe("external ACP v1 process boundary", () => {
     })
   })
 
+  it("keeps the binding available when a session close is not acknowledged", async () => {
+    const { adapter, binding } = await setup("close-stall")
+    await expect(adapter.tryCloseSession(binding, 20)).rejects.toThrow(
+      "timed out",
+    )
+    expect(
+      (await adapter.send(binding, { requestId: "continue", text: "hello" }))
+        .status,
+    ).toBe("accepted")
+  })
+
   it("negotiates capabilities, streams rich updates, and completes only on terminal response", async () => {
     const { adapter, binding, events } = await setup()
     expect(binding.engineSessionId).toBe("external-session")

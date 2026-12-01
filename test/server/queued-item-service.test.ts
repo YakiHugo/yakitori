@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { draftToEditorParts } from "../../src/gui/input-draft.ts"
+import { createSessionId } from "../../src/kernel/ids.ts"
 import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
@@ -158,6 +159,76 @@ describe("queued item service", () => {
       )
       expect(queue.list(thread.id)).toEqual([])
       expect(seen).toEqual(["first", "next"])
+    } finally {
+      await service.close()
+      await manager.shutdown()
+      queue.close()
+    }
+  })
+
+  it("dispatches a side input whose request ID also occurs in the frozen source", async () => {
+    const queue = new InputQueue()
+    const store = new MemoryThreadStore()
+    const manager = new ThreadManager({
+      store,
+      createTurnProcessor: () =>
+        createTurnProcessor({
+          stream: async function* () {
+            yield {
+              type: "response",
+              response: {
+                stopReason: ModelStopReason.EndTurn,
+                content: [{ type: "text", text: "done" }],
+              },
+            }
+          },
+          toolRegistry: createToolRegistry([]),
+          loadProjectInstructions: async () => undefined,
+        }),
+    })
+    const service = new QueuedItemService({
+      queue,
+      manager,
+      reporter: () => undefined,
+    })
+    try {
+      const parent = await manager.createThread({
+        workingDirectory: process.cwd(),
+        mateId: "mate_test",
+        mateRevisionId: "mate_revision_test",
+      })
+      const submissionId = "overlapping_request"
+      await parent.startIfIdle({
+        submissionId,
+        content: inputFixture([{ type: "text", text: "parent input" }]),
+      })
+      await waitForValue(() => (parent.status === "idle" ? true : undefined))
+      const summary = await store.readThreadSummary(parent.id)
+      if (!summary?.latestCompletionSeq)
+        throw new Error("Missing parent completion")
+      const side = await manager.createSideThread({
+        threadId: createSessionId(),
+        source: {
+          threadId: parent.id,
+          rolloutId: parent.id,
+          throughSeq: summary.latestCompletionSeq,
+        },
+      })
+      const item = service.enqueue(side.id, {
+        submissionId,
+        content: inputFixture([{ type: "text", text: "side input" }]),
+      })
+      expect((await service.start(side, item)).type).toBe("started")
+      await waitForValue(() => (side.status === "idle" ? true : undefined))
+      expect(
+        (await store.readThread(side.id))?.rollout.filter(
+          (record) =>
+            record.threadId === side.id &&
+            record.item.type === "turn_started" &&
+            record.item.turnId === submissionId,
+        ),
+      ).toHaveLength(1)
+      expect(queue.list(side.id)).toEqual([])
     } finally {
       await service.close()
       await manager.shutdown()

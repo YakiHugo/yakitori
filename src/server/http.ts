@@ -34,7 +34,6 @@ import { MessageProcessor } from "./rpc/message-processor.ts"
 import { attachWebsocketRpcTransport } from "./rpc/websocket-transport.ts"
 import type { SessionGoalService } from "./session-goal-handlers.ts"
 import type { ServerHandlers } from "./session-handler-contract.ts"
-import type { SideChatService } from "./side-chat.ts"
 import type { ProjectStore } from "./sqlite-project-store.ts"
 import type { UserConfigStore } from "./user-config.ts"
 import type { SessionInteractions } from "./user-interactions.ts"
@@ -50,7 +49,6 @@ type YakitoriHttpServerCommonOptions = {
   readonly interactions?: SessionInteractions
   readonly engines?: EngineRegistry
   readonly goals?: SessionGoalService
-  readonly sideChats?: SideChatService
   readonly eventHub?: SessionEventHub
   readonly staticAssets?: YakitoriStaticAssets
   readonly projectStore?: ProjectStore
@@ -150,9 +148,6 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
         ? {}
         : { interactions: options.interactions }),
       ...(options.engines === undefined ? {} : { engines: options.engines }),
-      ...(options.sideChats === undefined
-        ? {}
-        : { sideChats: options.sideChats }),
       ...(options.goals && { goals: options.goals }),
       handlers,
       eventHub,

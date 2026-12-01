@@ -2,6 +2,7 @@ import { realpath, stat } from "node:fs/promises"
 import type { EngineRpcParams } from "../../protocol/engine.ts"
 import { inputContentText, isInputContent } from "../../protocol/user-input.ts"
 import { type EngineRegistry, EngineRegistryError } from "../engine-registry.ts"
+import { EngineSessionStateError } from "../engines/engine.ts"
 import { INVALID_PARAMS, METHOD_NOT_FOUND } from "./messages.ts"
 import { type RpcMethodDefinition, RpcMethodError } from "./method-types.ts"
 
@@ -54,7 +55,10 @@ function entry(
           ),
         }
       } catch (error) {
-        if (error instanceof EngineRegistryError)
+        if (
+          error instanceof EngineRegistryError ||
+          error instanceof EngineSessionStateError
+        )
           throw new RpcMethodError(INVALID_PARAMS, error.message)
         throw error
       }
@@ -68,6 +72,30 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
     registry.inspect(string(params, "engineId")),
   ),
   entry("engineSession/list", (registry) => ({ sessions: registry.list() })),
+  entry("engineSession/createSideChat", (registry, params) => {
+    const throughSeq = params.throughSeq
+    if (
+      throughSeq !== undefined &&
+      (typeof throughSeq !== "number" ||
+        !Number.isSafeInteger(throughSeq) ||
+        throughSeq < 0)
+    )
+      throw new EngineRegistryError("Invalid side chat history boundary.")
+    return registry.createSideChat({
+      parentSessionId: string(params, "parentSessionId"),
+      requestId: string(params, "requestId"),
+      ...(throughSeq === undefined ? {} : { throughSeq }),
+    })
+  }),
+  entry("engineSession/listSideChats", (registry, params) => ({
+    sessions: registry.listSideChats(string(params, "parentSessionId")),
+  })),
+  entry("engineSession/promote", (registry, params) =>
+    registry.promote(string(params, "sessionId")),
+  ),
+  entry("engineSession/delete", (registry, params) =>
+    registry.delete(string(params, "sessionId")),
+  ),
   entry("engineSession/search", (registry, params) => {
     const term = string(params, "term").trim()
     const offset = params.offset ?? 0
@@ -98,10 +126,12 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
         throw error
       }
     }
+    const requestId = optional(params, "requestId")
     const title = optional(params, "title")
     const projectId = optional(params, "projectId")
     return registry.create({
       engineId: string(params, "engineId"),
+      ...(requestId ? { requestId } : {}),
       ...(resolved === undefined ? {} : { cwd: resolved }),
       ...(title === undefined ? {} : { title }),
       ...(projectId === undefined ? {} : { projectId }),

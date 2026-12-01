@@ -23,7 +23,7 @@ import {
 import { initializeAgentGraphTables } from "../core/sqlite-agent-graph-store.ts"
 import { initializeGoalTables } from "../core/sqlite-goal-store.ts"
 import { initializeMateTables } from "../mates/sqlite-mate-store.ts"
-import { initializeExternalSessionTables } from "./external-session-service.ts"
+import { initializeExternalSessionTables } from "./external-session-journal.ts"
 import {
   initializeInputQueueTables,
   initializeInputQueueRevisions,
@@ -48,13 +48,13 @@ export function initializeAppStateDatabase(
     database.exec(
       "CREATE TABLE IF NOT EXISTS app_state_import (version INTEGER PRIMARY KEY CHECK(version=1)) STRICT",
     )
+    initializeExternalSessionTables(database)
     if (!database.prepare("SELECT 1 FROM app_state_import").get()) {
       initializeMateTables(database)
       initializeProjectTables(database)
       initializeAgentGraphTables(database)
       initializeGoalTables(database)
       initializeInputQueueTables(database)
-      initializeExternalSessionTables(database)
 
       const previous = join(paths.sessionStoreRoot, "app-state.sqlite")
       if (statSync(previous, { throwIfNoEntry: false })) {

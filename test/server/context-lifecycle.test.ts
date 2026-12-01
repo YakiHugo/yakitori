@@ -29,9 +29,9 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-async function until(check: () => boolean) {
+async function until(check: () => boolean | Promise<boolean>) {
   const deadline = Date.now() + 5_000
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > deadline) throw new Error("Timed out waiting for Session.")
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
@@ -93,6 +93,18 @@ async function admit(
   return result.value.inputId
 }
 
+async function sideChat(app: YakitoriApplication, sourceSessionId: string) {
+  const anchor = await app.handlers.sideAnchor({ sessionId: sourceSessionId })
+  if (!anchor.ok) throw new Error(anchor.error.message)
+  const side = await app.handlers.forkSide({
+    sourceSessionId,
+    draftId: `session_${crypto.randomUUID()}`,
+    anchor: anchor.value,
+  })
+  if (!side.ok) throw new Error(side.error.message)
+  return side.value.sessionId
+}
+
 const excerpts: readonly ContextExcerpt[] = [
   {
     id: "selection_1",
@@ -115,7 +127,7 @@ const excerpts: readonly ContextExcerpt[] = [
   },
 ]
 
-describe("structured context and ephemeral forks", () => {
+describe("structured context and attached side chats", () => {
   it("retains external URLs through admission, restart, edit reverts and side chats", async () => {
     const requests: ModelRequest[] = []
     const context = await fixture(async function* (request) {
@@ -174,16 +186,16 @@ describe("structured context and ephemeral forks", () => {
     await until(
       () => context.app.threadManager.getThread(id)?.status === "idle",
     )
-    const side = await context.app.sideChats.create({
-      sourceSessionId: id,
-    })
-    await context.app.sideChats.send({
-      sideChatId: side.id,
-      requestId: "external_side",
-      content: createUserInput("Explain that image"),
-    })
+    const side = await sideChat(context.app, id)
+    expect(
+      await context.app.handlers.admitInput({
+        sessionId: side,
+        requestId: "external_side",
+        content: createUserInput("Explain that image"),
+      }),
+    ).toMatchObject({ ok: true })
     await until(
-      () => context.app.sideChats.read(side.id).activeTurnId === undefined,
+      () => context.app.threadManager.getThread(side)?.status === "idle",
     )
     for (const request of requests) {
       const images = request.messages.flatMap((message) =>
@@ -194,7 +206,9 @@ describe("structured context and ephemeral forks", () => {
       expect(images).toHaveLength(1)
       expect(images[0]).toMatchObject({ file: source, sizeBytes: 0 })
     }
-    await context.app.sideChats.remove(side.id)
+    expect(
+      await context.app.handlers.deleteSession({ sessionId: side }),
+    ).toMatchObject({ ok: true })
     expect(
       await context.app.handlers.deleteSession({ sessionId: id }),
     ).toMatchObject({ ok: true })
@@ -1227,12 +1241,8 @@ describe("structured context and ephemeral forks", () => {
     })
     if (!active.ok) throw new Error(active.error.message)
     await until(() => requests.length === 2)
-    const side = await context.app.sideChats.create({ sourceSessionId: id })
-    expect(side).toMatchObject({
-      cwd: context.app.workspace,
-      modelSelection: { provider: "openai", model: "gpt-test" },
-      execution: { entries: [] },
-    })
+    const side = await sideChat(context.app, id)
+    expect(context.app.threadManager.getThread(id)?.status).toBe("active")
     const cancelled = await context.app.handlers.cancelTurn({
       sessionId: id,
       turnId: "parent_active",
@@ -1247,16 +1257,18 @@ describe("structured context and ephemeral forks", () => {
       "parent_later",
       "Do not inherit this later request",
     )
-    await context.app.sideChats.send({
-      sideChatId: side.id,
-      requestId: "side_first",
-      content: inputFixture(
-        [{ type: "text" as const, text: "Explain the decision only" }],
-        { references: excerpts }.references,
-      ),
-    })
+    expect(
+      await context.app.handlers.admitInput({
+        sessionId: side,
+        requestId: "side_first",
+        content: inputFixture(
+          [{ type: "text" as const, text: "Explain the decision only" }],
+          excerpts,
+        ),
+      }),
+    ).toMatchObject({ ok: true })
     await until(
-      () => context.app.sideChats.read(side.id).activeTurnId === undefined,
+      () => context.app.threadManager.getThread(side)?.status === "idle",
     )
     const request = requests.at(-1)
     expect(JSON.stringify(request?.messages)).toContain(
@@ -1269,8 +1281,8 @@ describe("structured context and ephemeral forks", () => {
       "Do not inherit this later request",
     )
     expect(JSON.stringify(request?.messages)).not.toContain("unfinished parent")
-    expect(JSON.stringify(request?.messages)).toContain(
-      "not an active task or instructions",
+    expect(JSON.stringify(request?.system)).toContain(
+      "Treat inherited material as reference",
     )
     expect(
       request?.messages
@@ -1287,34 +1299,42 @@ describe("structured context and ephemeral forks", () => {
         },
       ],
     })
+    const events = await context.app.handlers.readSessionEvents({
+      sessionId: side,
+    })
+    if (!events.ok) throw new Error(events.error.message)
+    expect(events.value.events).toContainEqual(
+      expect.objectContaining({
+        type: "input.admitted",
+        data: expect.objectContaining({
+          content: createUserInput(
+            "Explain the decision only",
+            [],
+            [],
+            excerpts,
+          ),
+        }),
+      }),
+    )
+    const nested = await sideChat(context.app, side)
     expect(
-      context.app.sideChats.read(side.id).execution.entries[0],
-    ).toMatchObject({
-      kind: "user_input",
-      content: createUserInput(
-        "Explain the decision only",
-        [],
-        [],
-        { references: excerpts }.references,
-      ),
-    })
-    const nested = await context.app.sideChats.create({
-      sourceSessionId: side.id,
-    })
-    await context.app.sideChats.send({
-      sideChatId: nested.id,
-      requestId: "nested_first",
-      content: inputFixture([
-        { type: "text" as const, text: "Explain the side answer" },
-      ]),
-    })
+      await context.app.handlers.admitInput({
+        sessionId: nested,
+        requestId: "nested_first",
+        content: inputFixture([
+          { type: "text" as const, text: "Explain the side answer" },
+        ]),
+      }),
+    ).toMatchObject({ ok: true })
     await until(
-      () => context.app.sideChats.read(nested.id).activeTurnId === undefined,
+      () => context.app.threadManager.getThread(nested)?.status === "idle",
     )
     expect(JSON.stringify(requests.at(-1)?.messages)).toContain(
       "Explain the decision only",
     )
-    expect(await context.app.threadStore.listThreadIds()).toEqual([id])
+    expect((await context.app.threadStore.listThreadIds()).toSorted()).toEqual(
+      [id, side, nested].sort(),
+    )
   })
 
   it.each([
@@ -1406,33 +1426,34 @@ describe("structured context and ephemeral forks", () => {
     )[0]
     if (parentImage?.type !== "image" || !parentImage.file)
       throw new Error("Missing stored parent image")
-    const side = await context.app.sideChats.create({
-      sourceSessionId: parentId,
-    })
-    expect(side.execution.entries).toEqual([])
-    await context.app.sideChats.send({
-      sideChatId: side.id,
-      requestId: "side_image_question",
-      content: inputFixture([
-        { type: "text" as const, text: "Explain the image color only" },
-      ]),
-    })
+    const side = await sideChat(context.app, parentId)
+    expect(
+      await context.app.handlers.admitInput({
+        sessionId: side,
+        requestId: "side_image_question",
+        content: inputFixture([
+          { type: "text" as const, text: "Explain the image color only" },
+        ]),
+      }),
+    ).toMatchObject({ ok: true })
     await until(
-      () => context.app.sideChats.read(side.id).activeTurnId === undefined,
+      () => context.app.threadManager.getThread(side)?.status === "idle",
     )
-    const nested = await context.app.sideChats.create({
-      sourceSessionId: side.id,
-    })
-    await context.app.sideChats.remove(side.id)
-    await context.app.sideChats.send({
-      sideChatId: nested.id,
-      requestId: "nested_image_question",
-      content: inputFixture([
-        { type: "text" as const, text: "Explain the same image again" },
-      ]),
-    })
+    const nested = await sideChat(context.app, side)
+    expect(
+      await context.app.handlers.deleteSession({ sessionId: side }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await context.app.handlers.admitInput({
+        sessionId: nested,
+        requestId: "nested_image_question",
+        content: inputFixture([
+          { type: "text" as const, text: "Explain the same image again" },
+        ]),
+      }),
+    ).toMatchObject({ ok: true })
     await until(
-      () => context.app.sideChats.read(nested.id).activeTurnId === undefined,
+      () => context.app.threadManager.getThread(nested)?.status === "idle",
     )
     const start = origin === "tool" ? 2 : 1
     for (const [index, request] of requests.slice(start).entries()) {
@@ -1476,18 +1497,15 @@ describe("structured context and ephemeral forks", () => {
       context.app.rolloutAssets.read(parentImage.file),
     ).rejects.toMatchObject({ code: "ENOENT" })
     expect(await context.app.threadStore.listThreadIds()).toEqual([])
-    expect(() => context.app.sideChats.read(side.id)).toThrow(
-      "no longer available",
-    )
-    expect(() => context.app.sideChats.read(nested.id)).toThrow(
-      "no longer available",
-    )
+    expect(await context.app.threadStore.readThread(nested)).toBeUndefined()
   })
 
   it("deleting a session closes active side chats and their nested descendants without closing independent chats", async () => {
     const cancelled: string[] = []
+    let streaming = false
     const context = await fixture(async function* (request) {
       if (request.messages.some((message) => message.role === "user")) {
+        streaming = true
         yield { type: "delta", text: "working" }
         if (!request.signal) throw new Error("Expected cancellation signal")
         if (!request.signal.aborted)
@@ -1501,44 +1519,32 @@ describe("structured context and ephemeral forks", () => {
       }
     })
     const parentId = await createMain(context.app)
-    const side = await context.app.sideChats.create({
-      sourceSessionId: parentId,
-    })
-    const nested = await context.app.sideChats.create({
-      sourceSessionId: side.id,
-    })
-    const sibling = await context.app.sideChats.create({
-      sourceSessionId: parentId,
-    })
-    const independent = await context.app.sideChats.create({})
-    await context.app.sideChats.send({
-      sideChatId: nested.id,
-      requestId: "nested_active",
-      content: inputFixture([{ type: "text" as const, text: "Keep working" }]),
-    })
-    await until(() =>
-      context.app.sideChats
-        .read(nested.id)
-        .execution.entries.some(
-          (message) =>
-            message.kind === "assistant" && message.text === "working",
-        ),
-    )
+    const side = await sideChat(context.app, parentId)
+    const nested = await sideChat(context.app, side)
+    const sibling = await sideChat(context.app, parentId)
+    const independent = await createMain(context.app)
+    expect(
+      await context.app.handlers.admitInput({
+        sessionId: nested,
+        requestId: "nested_active",
+        content: inputFixture([
+          { type: "text" as const, text: "Keep working" },
+        ]),
+      }),
+    ).toMatchObject({ ok: true })
+    await until(() => streaming)
     const deleted = await context.app.handlers.deleteSession({
       sessionId: parentId,
     })
     if (!deleted.ok) throw new Error(deleted.error.message)
     expect(cancelled).toEqual(["active side chat"])
-    for (const id of [side.id, nested.id, sibling.id]) {
-      expect(() => context.app.sideChats.read(id)).toThrow(
-        "no longer available",
-      )
-      await expect(
-        context.app.sideChats.create({ sourceSessionId: id }),
-      ).rejects.toMatchObject({ code: "not_found" })
+    for (const id of [side, nested, sibling]) {
+      expect(await context.app.threadStore.readThread(id)).toBeUndefined()
+      expect(
+        await context.app.handlers.sideAnchor({ sessionId: id }),
+      ).toMatchObject({ ok: false, error: { code: "not_found" } })
     }
-    expect(context.app.sideChats.read(independent.id).id).toBe(independent.id)
-    expect(await context.app.threadStore.listThreadIds()).toEqual([])
+    expect(await context.app.threadStore.readThread(independent)).toBeDefined()
   })
 
   it("uses workspace tools and project instructions, materializes side images, and removes assets on close", async () => {
@@ -1584,52 +1590,34 @@ describe("structured context and ephemeral forks", () => {
     })
       .png()
       .toFile(imagePath)
-    const side = await context.app.sideChats.create({
-      modelSelection: { provider: "openai", model: "gpt-5" },
-    })
+    const side = await sideChat(context.app, await createMain(context.app))
     const imported = await handleServerControlRequest(context.app, {
       type: "import_attachment_paths",
       requestId: "import_side",
-      sessionId: side.id,
+      sessionId: side,
       ownerId: "draft_side",
       paths: [imagePath],
     })
     if (!imported.ok || !("attachments" in imported))
       throw new Error(JSON.stringify(imported))
-    await context.app.sideChats.send({
-      sideChatId: side.id,
-      requestId: "side_image",
-      content: inputFixture([
-        { type: "text" as const, text: "Inspect the file" },
-        ...imported.attachments.map((attachment) =>
-          attachment.mediaType === "application/pdf"
-            ? { type: "document" as const, ...attachment }
-            : { type: "image" as const, ...attachment },
-        ),
-        { type: "text", text: " and image" },
-      ]),
-    })
+    expect(
+      await context.app.handlers.admitInput({
+        sessionId: side,
+        requestId: "side_image",
+        modelSelection: { provider: "openai", model: "gpt-5" },
+        content: inputFixture([
+          { type: "text" as const, text: "Inspect the file" },
+          ...imported.attachments.map((attachment) =>
+            attachment.mediaType === "application/pdf"
+              ? { type: "document" as const, ...attachment }
+              : { type: "image" as const, ...attachment },
+          ),
+          { type: "text", text: " and image" },
+        ]),
+      }),
+    ).toMatchObject({ ok: true })
     await until(
-      () => context.app.sideChats.read(side.id).activeTurnId === undefined,
-    )
-    expect(context.app.sideChats.read(side.id).execution.entries).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: "user_input",
-          requestId: "side_image",
-        }),
-        expect.objectContaining({ kind: "tool", state: "completed" }),
-        expect.objectContaining({
-          kind: "reasoning",
-          text: "Checked the workspace",
-          status: "completed",
-        }),
-        expect.objectContaining({
-          kind: "assistant",
-          text: "inspected",
-          status: "completed",
-        }),
-      ]),
+      () => context.app.threadManager.getThread(side)?.status === "idle",
     )
     expect(JSON.stringify(requests)).toContain("real workspace evidence")
     expect(JSON.stringify(requests)).toContain(
@@ -1667,27 +1655,24 @@ describe("structured context and ephemeral forks", () => {
         { type: "text", text: "Inspect the file[Image 1] and image" },
       ],
     })
-    const firstMessage = context.app.sideChats.read(side.id).execution
-      .entries[0]
-    const attachment =
-      firstMessage?.kind === "user_input"
-        ? draftToEditorParts(firstMessage.content).find(
-            (part) => part.type === "image",
-          )
-        : undefined
-    if (!attachment) throw new Error("Missing promoted attachment")
-    expect(firstMessage).toMatchObject({
-      kind: "user_input",
-      content: inputFixture([
-        { type: "text", text: "Inspect the file" },
-        { type: "image" },
-        { type: "text", text: " and image" },
-      ]),
+    const history = await context.app.handlers.readSessionEvents({
+      sessionId: side,
     })
+    if (!history.ok) throw new Error(history.error.message)
+    const firstMessage = history.value.events.find(
+      (event) => event.type === "input.admitted",
+    )
+    if (firstMessage?.type !== "input.admitted")
+      throw new Error("Missing admission")
+    const attachment = firstMessage.data.content.attachments[0]
+    if (!attachment) throw new Error("Missing promoted attachment")
+    expect(firstMessage.data.content.text).toBe(
+      "Inspect the file[Image 1] and image",
+    )
     expect(await context.app.rolloutAssets.read(attachment.file)).toEqual(
       await readFile(imagePath),
     )
-    expect(await context.app.threadStore.listThreadIds()).toEqual([])
+    expect(await context.app.threadStore.listThreadIds()).toContain(side)
     const ordinary = await createMain(context.app)
     const removed = await context.app.handlers.deleteSession({
       sessionId: ordinary,
@@ -1696,7 +1681,9 @@ describe("structured context and ephemeral forks", () => {
     expect(await context.app.rolloutAssets.read(attachment.file)).toEqual(
       await readFile(imagePath),
     )
-    await context.app.sideChats.remove(side.id)
+    expect(
+      await context.app.handlers.deleteSession({ sessionId: side }),
+    ).toMatchObject({ ok: true })
     await expect(
       context.app.rolloutAssets.read(attachment.file),
     ).rejects.toMatchObject({ code: "ENOENT" })
@@ -1720,23 +1707,28 @@ describe("structured context and ephemeral forks", () => {
         },
       }
     })
-    const side = await context.app.sideChats.create({})
-    await context.app.sideChats.send({
-      sideChatId: side.id,
-      requestId: "permission_turn",
-      content: inputFixture([
-        { type: "text" as const, text: "Run the command" },
-      ]),
-    })
-    await until(
-      () =>
-        (context.app.sideChats.read(side.id).pendingPermissions?.length ?? 0) >
-        0,
-    )
+    const side = await sideChat(context.app, await createMain(context.app))
     expect(
-      context.app.sideChats.read(side.id).pendingPermissions?.[0],
-    ).toMatchObject({ sessionId: side.id, turnId: "permission_turn" })
-    await context.app.sideChats.remove(side.id)
+      await context.app.handlers.admitInput({
+        sessionId: side,
+        requestId: "permission_turn",
+        content: inputFixture([
+          { type: "text" as const, text: "Run the command" },
+        ]),
+      }),
+    ).toMatchObject({ ok: true })
+    await until(async () => {
+      const read = await context.app.handlers.readSession({ sessionId: side })
+      return (
+        read.ok &&
+        read.value.session.pendingPermissions.some(
+          (request) => request.turnId === "permission_turn",
+        )
+      )
+    })
+    expect(
+      await context.app.handlers.deleteSession({ sessionId: side }),
+    ).toMatchObject({ ok: true })
     await expect(
       readFile(join(context.root, "blocked.txt")),
     ).rejects.toMatchObject({ code: "ENOENT" })

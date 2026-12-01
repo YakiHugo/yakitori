@@ -22,7 +22,6 @@ import {
   type HttpServerShutdown,
   shutdownHttpApplication,
 } from "./shutdown.ts"
-import { SideChatError } from "./side-chat.ts"
 
 export type YakitoriServerProcessInput = Readonly<{
   host: string
@@ -201,9 +200,7 @@ export async function runYakitoriServerProcess(
 
 export async function handleServerControlRequest(
   application: Pick<YakitoriApplication, "rolloutAssets" | "threadStore"> &
-    Partial<
-      Pick<YakitoriApplication, "releaseDraftRolloutAssets" | "sideChats">
-    >,
+    Partial<Pick<YakitoriApplication, "releaseDraftRolloutAssets">>,
   request: ServerControlRequest,
 ): Promise<ServerControlResponse> {
   try {
@@ -231,26 +228,6 @@ export async function handleServerControlRequest(
         throw new Error("Attachment import requires a target.")
       const thread = await application.threadStore.readThread(request.sessionId)
       if (thread === undefined) {
-        if (application.sideChats !== undefined) {
-          try {
-            const attachments =
-              request.type === "import_attachment_paths"
-                ? await application.sideChats.importAttachmentPaths(
-                    request.sessionId,
-                    request.ownerId,
-                    request.paths,
-                  )
-                : await application.sideChats.importAttachmentBytes(
-                    request.sessionId,
-                    request.ownerId,
-                    request.items,
-                  )
-            return { requestId: request.requestId, ok: true, attachments }
-          } catch (error) {
-            if (!(error instanceof SideChatError && error.code === "not_found"))
-              throw error
-          }
-        }
         throw new Error(`Session ${request.sessionId} was not found.`)
       }
       const attachments = await importToRollout(thread.metadata.rolloutId)

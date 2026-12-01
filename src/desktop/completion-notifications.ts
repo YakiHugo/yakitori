@@ -1,6 +1,7 @@
 import { type BrowserWindow, ipcMain, Notification } from "electron"
 import type {
   CompletionNotificationRequest,
+  CompletionNotificationTarget,
   NotificationDeliveryResult,
 } from "../protocol/completion-notifications.ts"
 import { requireTrustedSender } from "./resource-opener.ts"
@@ -19,7 +20,8 @@ export function registerCompletionNotifications(window: BrowserWindow): void {
       if (!Notification.isSupported()) return "unsupported"
       // Main owns native focus; a renderer document's focus can be stale while
       // minimized or while a native dialog / embedded browser has focus.
-      if (request.mode === "unfocused" && window.isFocused()) return "suppressed"
+      if (request.mode === "unfocused" && window.isFocused())
+        return "suppressed"
       const notification = new Notification({
         title: request.title,
         body: request.body,
@@ -30,6 +32,8 @@ export function registerCompletionNotifications(window: BrowserWindow): void {
         if (window.isMinimized()) window.restore()
         window.show()
         window.focus()
+        if (request.target)
+          window.webContents.send("yakitori:notification-open", request.target)
       })
       notification.on("failed", (_event, error) => {
         console.error("yakitori: native completion notification failed", error)
@@ -40,7 +44,9 @@ export function registerCompletionNotifications(window: BrowserWindow): void {
   )
 }
 
-function requireNotificationRequest(input: unknown): CompletionNotificationRequest {
+function requireNotificationRequest(
+  input: unknown,
+): CompletionNotificationRequest {
   if (
     typeof input !== "object" ||
     input === null ||
@@ -55,7 +61,29 @@ function requireNotificationRequest(input: unknown): CompletionNotificationReque
   ) {
     throw new TypeError("Invalid completion notification.")
   }
+  let target: CompletionNotificationTarget | undefined
+  if ("target" in input && input.target !== undefined) {
+    const raw = input.target
+    if (
+      typeof raw !== "object" ||
+      raw === null ||
+      !("sessionId" in raw) ||
+      typeof raw.sessionId !== "string" ||
+      !("apiBase" in raw) ||
+      typeof raw.apiBase !== "string"
+    )
+      throw new TypeError("Invalid notification destination.")
+    const engineId = "engineId" in raw ? raw.engineId : undefined
+    if (engineId !== undefined && typeof engineId !== "string")
+      throw new TypeError("Invalid notification engine.")
+    target = {
+      sessionId: raw.sessionId,
+      apiBase: raw.apiBase,
+      ...(engineId === undefined ? {} : { engineId }),
+    }
+  }
   return {
+    ...(target ? { target } : {}),
     title: input.title,
     body: input.body,
     mode: input.mode,

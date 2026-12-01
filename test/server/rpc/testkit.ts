@@ -144,6 +144,10 @@ export function createFakeHandlers(
   overrides: Partial<ServerHandlers> = {},
 ): ServerHandlers {
   const base: ServerHandlers = {
+    sideAnchor: async () => okResult({ rolloutId: "session_1", throughSeq: 0 }),
+    forkSide: async () => okResult({ sessionId: "session_1" }),
+    listSideChats: async () => okResult({ sideChats: [] }),
+    promoteSession: async () => okResult({ sessionId: "session_1" }),
     resumeTurn: async () =>
       okResult({ requestId: "request_resume", turnId: "turn_resume" }),
     readSidebar: async () => okResult({ sections: [], entries: {} }),

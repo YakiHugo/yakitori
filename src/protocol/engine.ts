@@ -20,12 +20,24 @@ export type EngineDescriptor = Readonly<{
   capabilities: EngineCapabilities
 }>
 
+export type EngineInheritedContext = Readonly<{
+  sourceSessionId: string
+  throughSeq: number
+  summary: string
+}>
+
 export type EngineSessionSummary = Readonly<{
   id: string
   engineId: string
   cwd: string
   title?: string
   projectId?: string
+  placement?: "side"
+  parentSessionId?: string
+  inheritedContext?: EngineInheritedContext
+  latestCompletionSeq?: number
+  sideActivity?: ApiSideChatSummary
+  sideChats?: readonly ApiSideChatSummary[]
   createdAt: number
   updatedAt: number
 }>
@@ -117,10 +129,19 @@ export type EngineRpcParams = {
   "engine/inspect": { engineId: string }
   "engineSession/create": {
     engineId: string
+    requestId?: string
     cwd?: string
     title?: string
     projectId?: string
   }
+  "engineSession/createSideChat": {
+    parentSessionId: string
+    requestId: string
+    throughSeq?: number
+  }
+  "engineSession/listSideChats": { parentSessionId: string }
+  "engineSession/promote": { sessionId: string }
+  "engineSession/delete": { sessionId: string }
   "engineSession/list": Record<string, never>
   "engineSession/search": { term: string; offset?: number }
   "engineSession/read": { sessionId: string }
@@ -148,6 +169,10 @@ export type EngineRpcResponses = {
   "engine/list": { engines: readonly EngineDescriptor[] }
   "engine/inspect": EngineDescriptor
   "engineSession/create": EngineSessionSnapshot
+  "engineSession/createSideChat": EngineSessionSnapshot
+  "engineSession/listSideChats": { sessions: readonly EngineSessionSummary[] }
+  "engineSession/promote": EngineSessionSnapshot
+  "engineSession/delete": { deleted: boolean }
   "engineSession/list": { sessions: readonly EngineSessionSummary[] }
   "engineSession/search": EngineSessionSearchResult
   "engineSession/read": EngineSessionSnapshot
@@ -157,6 +182,7 @@ export type EngineRpcResponses = {
   "engineSession/respondPermission": boolean
 }
 
+import type { ApiSideChatSummary } from "./application.ts"
 import type { InputContent } from "./user-input.ts"
 
 export type EnginePromptCapabilities = Readonly<{

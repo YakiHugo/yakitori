@@ -416,6 +416,27 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
       }
     },
   },
+  handlerEntry(
+    "session/sideAnchor",
+    sessionSharedReadScope,
+    (handlers, params) => handlers.sideAnchor(params),
+  ),
+  handlerEntry(
+    "session/forkSide",
+    () => undefined,
+    (handlers, params) => handlers.forkSide(params),
+  ),
+  handlerEntry(
+    "session/listSideChats",
+    sessionSharedReadScope,
+    (handlers, params) => handlers.listSideChats(params),
+  ),
+  handlerEntry(
+    "session/promote",
+    sessionScope,
+    (handlers, params) => handlers.promoteSession(params),
+    true,
+  ),
   handlerEntry<SessionSidebar>(
     "sidebar/read",
     () => undefined,

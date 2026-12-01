@@ -95,11 +95,36 @@ export class AcpStdioConnection {
     })
   }
 
-  request(method: string, params: unknown): Promise<unknown> {
+  request(
+    method: string,
+    params: unknown,
+    timeoutMs?: number,
+  ): Promise<unknown> {
     if (this.failure) return Promise.reject(this.failure)
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
+      const timer =
+        timeoutMs === undefined
+          ? undefined
+          : setTimeout(() => {
+              this.pending.delete(id)
+              reject(
+                new DOMException(
+                  `ACP ${method} timed out. Its outcome is unknown.`,
+                  "TimeoutError",
+                ),
+              )
+            }, timeoutMs)
+      this.pending.set(id, {
+        resolve(value) {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        reject(error) {
+          clearTimeout(timer)
+          reject(error)
+        },
+      })
       this.write({ jsonrpc: "2.0", id, method, params })
     })
   }

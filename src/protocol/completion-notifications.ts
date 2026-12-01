@@ -11,14 +11,24 @@ export type NotificationDeliveryResult =
   | "unsupported"
   | "failed"
 
+export type CompletionNotificationTarget = Readonly<{
+  apiBase: string
+  sessionId: string
+  engineId?: string
+}>
+
 export type CompletionNotificationRequest = Readonly<{
   title: string
   body: string
   mode: "unfocused" | "always"
   sound: boolean
+  target?: CompletionNotificationTarget
 }>
 
 export type CompletionNotificationBridge = Readonly<{
+  onOpen(listener: (target: CompletionNotificationTarget) => void): () => void
   permission(): Promise<NotificationPermissionState>
-  show(input: CompletionNotificationRequest): Promise<NotificationDeliveryResult>
+  show(
+    input: CompletionNotificationRequest,
+  ): Promise<NotificationDeliveryResult>
 }>

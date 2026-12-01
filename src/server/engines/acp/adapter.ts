@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { isAbsolute } from "node:path"
+import { EngineSessionStateError } from "../engine.ts"
 import type {
   EngineAdapter,
   EngineBinding,
@@ -52,6 +53,7 @@ export class AcpEngine implements EngineAdapter {
   private connecting: Promise<void> | undefined
   private closing = new Set<Promise<void>>()
   private closed = false
+  private supportsSessionClose = false
   private sessions = new Map<string, Session>()
   private bindingRequests = new Map<string, Promise<EngineBinding>>()
   private openingSessions = 0
@@ -129,6 +131,10 @@ export class AcpEngine implements EngineAdapter {
           throw new Error("External agent does not support ACP v1")
         const capabilities = object(result.agentCapabilities ?? {})
         const sessions = object(capabilities.sessionCapabilities ?? {})
+        this.supportsSessionClose =
+          !!sessions.close &&
+          typeof sessions.close === "object" &&
+          !Array.isArray(sessions.close)
         const prompt = object(capabilities.promptCapabilities ?? {})
         const promptCapabilities: EnginePromptCapabilities = {
           ...(prompt.image === true ? { image: true } : {}),
@@ -394,7 +400,10 @@ export class AcpEngine implements EngineAdapter {
     let prompt: readonly Record<string, unknown>[]
     session.preparingPrompt = true
     try {
-      prompt = await this.preparePrompt(input)
+      const authored = await this.preparePrompt(input)
+      prompt = input.sidePromptPrefix
+        ? [{ type: "text", text: input.sidePromptPrefix }, ...authored]
+        : authored
     } catch (error) {
       return {
         status: "rejected",
@@ -521,7 +530,8 @@ export class AcpEngine implements EngineAdapter {
         },
       })
     }
-    if (prompt.length === 0) throw new Error("The engine prompt is empty.")
+    if (prompt.length === 0 && !input.sidePromptPrefix)
+      throw new Error("The engine prompt is empty.")
     return prompt
   }
 
@@ -567,6 +577,51 @@ export class AcpEngine implements EngineAdapter {
     for (const event of session.backlog.splice(0)) listener(event)
     return () => {
       session.listeners.delete(listener)
+    }
+  }
+
+  async tryCloseSession(
+    binding: EngineBinding,
+    timeoutMs: number,
+  ): Promise<boolean> {
+    await this.connect()
+    if (!this.supportsSessionClose) return false
+    try {
+      const result = await this.requireConnection().request(
+        "session/close",
+        { sessionId: binding.engineSessionId },
+        timeoutMs,
+      )
+      object(result)
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "TimeoutError")
+        throw new EngineSessionStateError(error.message)
+      // ACP v1 treats unknown-session as an idempotent close acknowledgement.
+      if (!(error instanceof AcpRpcError)) throw error
+      if (error.code !== -32002)
+        throw new EngineSessionStateError(
+          `External engine did not confirm closure: ${error.message}`,
+        )
+    }
+    const session = this.sessions.get(binding.appSessionId)
+    if (session?.active) {
+      const turnId = session.active.turnId
+      delete session.active
+      this.cancelPermissions(session)
+      this.emit(session, { type: "turn.status", turnId, status: "cancelled" })
+    }
+    this.releaseBinding(binding)
+    return true
+  }
+
+  releaseBinding(binding: EngineBinding): void {
+    const session = this.sessions.get(binding.appSessionId)
+    if (
+      session &&
+      session.binding.engineSessionId === binding.engineSessionId
+    ) {
+      this.cancelPermissions(session)
+      this.sessions.delete(binding.appSessionId)
     }
   }
 

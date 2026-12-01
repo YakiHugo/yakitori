@@ -5,8 +5,10 @@ import type { ThreadMetadata } from "../core/rollout.ts"
 export function sessionEntries<T extends ThreadMetadata>(
   threads: readonly T[],
 ): T[] {
-  return threads.filter((thread) => {
-    const agent = thread.metadata?.agent
-    return !isJsonObject(agent) || agent.kind !== "subagent"
-  })
+  return threads.filter(isUserSession)
+}
+
+export function isUserSession(thread: ThreadMetadata): boolean {
+  const agent = thread.metadata?.agent
+  return !isJsonObject(agent) || agent.kind !== "subagent"
 }
