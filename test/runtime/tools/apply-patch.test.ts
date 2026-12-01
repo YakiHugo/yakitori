@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { createVisibleFileObservations } from "../../../src/runtime/tools/visible-file-observations.ts"
 import { createApplyPatchTool } from "../../../src/runtime/tools/apply-patch.ts"
 
 const temporaryDirectories: string[] = []
@@ -300,6 +301,56 @@ EOF`,
     })
     expect(await readdir(root)).toEqual(["File.txt"])
     expect(await readFile(join(root, "File.txt"), "utf8")).toBe("after\n")
+  })
+
+  it("preflights a move destination against its observed revision before committing siblings", async () => {
+    const root = await temporaryDirectory()
+    await writeFile(join(root, "src"), "source")
+    await writeFile(join(root, "dst"), "external change")
+    const visibleFileObservations = createVisibleFileObservations()
+    visibleFileObservations.apply({
+      path: "dst",
+      kind: "whole_file_read",
+      sha256: "a".repeat(64),
+      complete: true,
+    })
+    const result = await createApplyPatchTool().execute(
+      `*** Begin Patch
+*** Add File: sibling
++new
+*** Update File: src
+*** Move to: dst
+*** End Patch`,
+      { workspaceRoot: root, visibleFileObservations },
+    )
+    expect(result).toMatchObject({
+      ok: false,
+      code: "file_changed_since_observation",
+    })
+    expect((await readdir(root)).sort()).toEqual(["dst", "src"])
+    expect(await readFile(join(root, "dst"), "utf8")).toBe("external change")
+  })
+
+  it("leaves repeated hunk matches intact and identifies both candidates", async () => {
+    const root = await temporaryDirectory()
+    await writeFile(join(root, "repeated"), "old\nunchanged\nold\n")
+    const result = await createApplyPatchTool().execute(
+      `*** Begin Patch
+*** Update File: repeated
+@@
+-old
++new
+*** End Patch`,
+      { workspaceRoot: root },
+    )
+    expect(result).toMatchObject({
+      ok: false,
+      code: "patch_context_mismatch",
+      content: expect.stringContaining("lines 1 and 3"),
+    })
+    expect(await readFile(join(root, "repeated"), "utf8")).toBe(
+      "old\nunchanged\nold\n",
+    )
   })
 
   it("appends pure additions and starts named-context chunks after the marker", async () => {

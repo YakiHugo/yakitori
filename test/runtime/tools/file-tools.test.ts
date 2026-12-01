@@ -275,6 +275,80 @@ describe("bounded file tools", () => {
     })
   })
 
+  it("shows distant edits as independent diff hunks", async () => {
+    await withWorkspace(async (workspace) => {
+      const before = Array.from(
+        { length: 2_000 },
+        (_, i) => `line-${i} end\n`,
+      ).join("")
+      const path = "many.txt"
+      await writeFile(join(workspace, path), before)
+      const result = await createWriteFileTool().execute(
+        {
+          path,
+          content: before
+            .replace("line-0 ", "first ")
+            .replace("line-1999 ", "last "),
+        },
+        observedContext(workspace, path, before),
+      )
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          diff: {
+            truncated: false,
+            text: expect.stringContaining("+last end"),
+          },
+        },
+      })
+      if (
+        !result.ok ||
+        !isObject(result.output) ||
+        !isObject(result.output.diff)
+      )
+        throw new Error("Expected file diff")
+      const text = String(result.output.diff.text)
+      expect(text.match(/^@@ /gm)).toHaveLength(2)
+      expect(text).not.toContain("line-100 ")
+    })
+  })
+
+  it("warns after a named test is removed and keeps the edit", async () => {
+    await withWorkspace(async (workspace) => {
+      const path = "coverage.test.ts"
+      const before = 'it("removed", () => {})\nit("retained", () => {})\n'
+      await writeFile(join(workspace, path), before)
+      const result = await createEditFileTool().execute(
+        { path, oldString: 'it("removed", () => {})\n', newString: "" },
+        observedContext(workspace, path, before),
+      )
+      expect(result).toMatchObject({
+        ok: true,
+        output: { contractWarning: expect.stringContaining("1 named test") },
+        content: expect.stringContaining("Verify"),
+      })
+      expect(await readFile(join(workspace, path), "utf8")).toBe(
+        'it("retained", () => {})\n',
+      )
+    })
+  })
+
+  it("matches omitted trailing spaces at EOF only on a complete current observation", async () => {
+    await withWorkspace(async (workspace) => {
+      const path = "ending.txt"
+      await writeFile(join(workspace, path), "tail")
+      const args = { path, oldString: "tail  ", newString: "new" }
+      const tool = createEditFileTool()
+      expect(
+        await tool.execute(args, { workspaceRoot: workspace }),
+      ).toMatchObject({ ok: false })
+      expect(
+        await tool.execute(args, observedContext(workspace, path, "tail")),
+      ).toMatchObject({ ok: true })
+      expect(await readFile(join(workspace, path), "utf8")).toBe("new")
+    })
+  })
+
   it("bounds inline unified diffs independently of file size", async () => {
     await withWorkspace(async (workspace) => {
       const before = `${"before\n".repeat(20_000)}`
@@ -1136,6 +1210,10 @@ describe("bounded file tools", () => {
           code: "old_string_not_found",
           output: { diagnostic },
         })
+        if (diagnostic === "indentation_mismatch")
+          expect(result.content).toContain(
+            'Line 1 starts with "  "; oldString uses "    "',
+          )
         if (diagnostic === "unicode_punctuation_mismatch") {
           expect(result).toMatchObject({
             output: { locations: [{ startLine: 1, endLine: 1 }] },

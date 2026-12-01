@@ -1,3 +1,4 @@
+import { removedTestWarning, testDeclarations } from "./test-guard.ts"
 import type { JsonObject } from "../../kernel/index.ts"
 import { ToolLimitDefaults } from "../limits.ts"
 import { fileChangeApprovalRequirement } from "./approval-requirements.ts"
@@ -205,6 +206,10 @@ export function createEditFileTool(
               target,
               requestedPath: edit.path,
               content: snapshot.content,
+              originalTests: testDeclarations(
+                target.displayPath,
+                snapshot.content,
+              ),
               expectedSha256: snapshot.sha256,
               edits: [],
               aliases: new Set([target.requestedDisplayPath]),
@@ -230,16 +235,18 @@ export function createEditFileTool(
         const results: {
           output: TextFileWriteOutput
           grant: JsonObject
+          contractWarning?: string
           edits: JsonObject[]
           content: string
         }[] = []
         const batchOutput = () => ({
           changes: results
             .filter(({ output }) => output.sha256 !== output.previousSha256)
-            .map(({ output, edits }) => ({
+            .map(({ output, edits, contractWarning }) => ({
               path: output.path,
               kind: output.created ? "add" : "update",
               diff: output.diff,
+              ...(contractWarning ? { contractWarning } : {}),
               edits,
             })),
           fileObservations: results.map(({ grant }) => grant),
@@ -310,14 +317,22 @@ export function createEditFileTool(
             (entry) => entry.optimisticRebase === true,
           )
           const { output } = written
+          const contractWarning = removedTestWarning(
+            output.path,
+            plan.originalTests ?? [],
+            plan.content,
+          )
           results.push({
+            ...(contractWarning ? { contractWarning } : {}),
             output,
             grant: editGrant(output, plan.aliases, {
               created: output.created,
               optimisticRebase,
             }),
             edits: plan.edits,
-            content: written.content,
+            content: contractWarning
+              ? `${written.content}\n${contractWarning}`
+              : written.content,
           })
         }
 
@@ -328,6 +343,9 @@ export function createEditFileTool(
             ok: true,
             output: {
               ...single.output,
+              ...(single.contractWarning
+                ? { contractWarning: single.contractWarning }
+                : {}),
               ...details,
               ...(single.output.created ? { action: "create" } : {}),
               fileObservation: single.grant,
@@ -335,7 +353,7 @@ export function createEditFileTool(
             content:
               details === undefined
                 ? single.content
-                : `Updated ${single.output.path} (replaced ${details.replacementCount} ${details.replacementCount === 1 ? "match" : "matches"}, ${details.matchMode}).`,
+                : `Updated ${single.output.path} (replaced ${details.replacementCount} ${details.replacementCount === 1 ? "match" : "matches"}, ${details.matchMode}).${single.contractWarning ? `\n${single.contractWarning}` : ""}`,
           }
         }
         return {
@@ -381,6 +399,7 @@ async function resolveEditTargets(
 type EditPlan = {
   target: EditTarget
   requestedPath: string
+  originalTests?: string[]
   content: string
   expectedSha256: string | null
   edits: JsonObject[]

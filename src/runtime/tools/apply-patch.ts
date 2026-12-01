@@ -32,6 +32,7 @@ import {
   withTextFileWriteLocks,
 } from "./text-file-write.ts"
 import { readTextFileSnapshot } from "./text-file-snapshot.ts"
+import type { VisibleFileObservations } from "./visible-file-observations.ts"
 import { plainToolName } from "./tool-name.ts"
 import type { RuntimeTool, ToolExecutionResult, ToolFailure } from "./types.ts"
 import {
@@ -169,7 +170,11 @@ export function createApplyPatchTool(
           }
           const plans: PatchPlan[] = []
           for (const entry of current.entries) {
-            const plan = await prepareAction(entry, maxBytes)
+            const plan = await prepareAction(
+              entry,
+              maxBytes,
+              context.visibleFileObservations,
+            )
             if (!plan.ok) return plan
             plans.push(plan.plan)
           }
@@ -367,18 +372,46 @@ async function resolvePatchTargets(
 async function prepareAction(
   entry: PatchEntry,
   maxBytes: number,
+  observations?: VisibleFileObservations,
 ): Promise<{ ok: true; plan: PatchPlan } | ToolFailure> {
   const { action, source, destination, caseRename } = entry
-  let before: FileSnapshot | null = null
-  if (source.exists) {
-    const snapshot = await readTextFileSnapshot(
-      source.absolutePath,
-      source.displayPath,
-      maxBytes,
+  const observeTarget = async (
+    target: PatchTarget,
+  ): Promise<{ ok: true; snapshot: FileSnapshot | null } | ToolFailure> => {
+    if (
+      observations?.targetChanged(
+        target.displayPath,
+        target.requestedDisplayPath,
+      )
     )
-    if (!snapshot.ok) return snapshot
-    before = snapshot
+      return patchFailure(
+        "path_changed",
+        `The target of ${target.requestedDisplayPath} changed. Read it again before patching.`,
+      )
+    if (observations?.requiresRefresh(target.displayPath))
+      return patchFailure(
+        "file_revision_unknown",
+        `Read ${target.displayPath} before patching after an incomplete change.`,
+      )
+    const snapshot = target.exists
+      ? await readTextFileSnapshot(
+          target.absolutePath,
+          target.displayPath,
+          maxBytes,
+        )
+      : null
+    if (snapshot && !snapshot.ok) return snapshot
+    const observed = observations?.latest(target.displayPath)?.sha256
+    if (observed !== undefined && observed !== snapshot?.sha256)
+      return patchFailure(
+        "file_changed_since_observation",
+        `The file ${target.displayPath} changed since it was observed. Read it again before patching.`,
+      )
+    return { ok: true, snapshot }
   }
+  const observedSource = await observeTarget(source)
+  if (!observedSource.ok) return observedSource
+  const before = observedSource.snapshot
   let after: string | null = null
   if (action.kind === "add") {
     after = action.content
@@ -407,14 +440,10 @@ async function prepareAction(
     )
   }
   let destinationBefore: FileSnapshot | null = null
-  if (destination?.exists === true && caseRename === undefined) {
-    const snapshot = await readTextFileSnapshot(
-      destination.absolutePath,
-      destination.displayPath,
-      maxBytes,
-    )
-    if (!snapshot.ok) return snapshot
-    destinationBefore = snapshot
+  if (destination && caseRename === undefined) {
+    const observedDestination = await observeTarget(destination)
+    if (!observedDestination.ok) return observedDestination
+    destinationBefore = observedDestination.snapshot
   }
   const move = destination !== undefined
   const writeDiff =
