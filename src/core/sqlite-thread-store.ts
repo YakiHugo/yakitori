@@ -36,6 +36,9 @@ import type {
   ThreadStore,
 } from "./thread-store.ts"
 
+// Bound synchronous maintenance to 1 MiB at the default 4 KiB page size.
+const vacuumPageBudget = 256
+
 export class SqliteThreadStore
   extends SqliteThreadReads
   implements ThreadStore
@@ -80,6 +83,7 @@ export class SqliteThreadStore
       this.indexes = this.#storage.transaction(
         () => new SqliteSessionProjections(this.#db, this.#storage),
       )
+      if (this.indexes.rebuilt) this.reclaimUnusedPages()
     } catch (error) {
       this.#releaseWriter()
       throw error
@@ -347,10 +351,14 @@ export class SqliteThreadStore
       this.#storage.delete(id)
       this.indexes.usage.delete(id)
     })
-    await this.#queueFiles(() => this.#collectFiles())
+    try {
+      this.reclaimUnusedPages()
+    } finally {
+      await this.#queueFiles(() => this.#collectFiles())
+    }
   }
 
-  reclaimUnusedPages(maxPages: number) {
+  reclaimUnusedPages(maxPages = vacuumPageBudget) {
     this.assertOpen()
     return reclaimSqlitePages(this.#db, maxPages)
   }

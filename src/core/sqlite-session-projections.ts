@@ -20,6 +20,7 @@ import {
 
 export class SqliteSessionProjections {
   readonly #db: DatabaseSync
+  readonly rebuilt: boolean
   readonly history: SqliteThreadHistoryProjection
   readonly search: SqliteThreadSearchProjection
   readonly usage: SqliteThreadUsageProjection
@@ -31,7 +32,8 @@ export class SqliteSessionProjections {
       "CREATE TABLE IF NOT EXISTS projection_version(version INTEGER NOT NULL) STRICT",
     )
     const prior = db.prepare("SELECT version FROM projection_version").get()
-    if (prior && prior.version !== 1) {
+    this.rebuilt = prior !== undefined && prior.version !== 1
+    if (this.rebuilt) {
       db.exec(`DROP VIEW IF EXISTS usage_unique_turns;
         DROP TABLE IF EXISTS usage_models; DROP TABLE IF EXISTS usage_turns; DROP TABLE IF EXISTS usage_threads;
         DROP TABLE IF EXISTS transcript_locations; DROP VIEW IF EXISTS thread_items; DROP TABLE IF EXISTS display_items; DROP TABLE IF EXISTS thread_turns;

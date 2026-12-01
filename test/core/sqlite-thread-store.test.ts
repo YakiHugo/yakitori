@@ -400,3 +400,41 @@ it("holds runtime.lock until an admitted asset write finishes and discards the u
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it.each([
+  "delete",
+  "rebuild",
+] as const)("returns unused pages to the database file after a projection %s", async (action) => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-reclaim-"))
+  const owner = await SessionDatabase.open(root)
+  let store = SqliteThreadStore.using(owner)
+  const db = owner.connection
+  try {
+    await store.createThread(metadata("large"))
+    await store.persistThread("large", "goal_set")
+    await store.shutdownThread("large")
+    // Model a large obsolete projection. A rebuild should discard this row
+    // because it has no matching journal event.
+    db.exec(
+      `INSERT INTO search_messages VALUES('large',1,'turn','input','user',hex(zeroblob(1500000)),NULL)`,
+    )
+    const pageCount = () =>
+      Number(db.prepare("PRAGMA page_count").get()?.page_count)
+    const before = pageCount()
+    if (action === "delete") await store.deleteThread("large")
+    else {
+      await store.close()
+      db.exec("UPDATE projection_version SET version=0")
+      store = SqliteThreadStore.using(owner)
+    }
+    expect(pageCount()).toBeLessThan(before)
+    expect(
+      Number(db.prepare("PRAGMA freelist_count").get()?.freelist_count),
+    ).toBeGreaterThan(0)
+    expect(db.prepare("SELECT item_id FROM search_messages").all()).toEqual([])
+  } finally {
+    await store.close()
+    await owner.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
