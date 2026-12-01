@@ -1,3 +1,4 @@
+import { externalSessionCatalog } from "./external-session-catalog.ts"
 import { realpath, stat } from "node:fs/promises"
 import {
   isGeneratedProjectId,
@@ -13,11 +14,9 @@ import type {
   EngineSessionChange,
   EngineDescriptor,
   EngineRpcParams,
-  EngineSessionSearchResult,
   EngineSessionSnapshot,
   EngineSessionSummary,
 } from "../protocol/engine.ts"
-import { projectEngineSession } from "../shared/acp-execution-view.ts"
 import type { UserShellEnv } from "../runtime/user-shell-env.ts"
 import { AcpRpcError, AcpStdioConnection } from "./engines/acp/stdio.ts"
 import { probeAcpConnection } from "./engines/acp/probe.ts"
@@ -53,6 +52,7 @@ type RegistryOptions = Readonly<{
   workspace: string
   projectStore: ProjectStore
   shellEnv: UserShellEnv
+  sessionRemoved?: (id: string) => void
   summaryChanged?: (summary: EngineSessionSummary) => void
   changed: (sessionId?: string) => void
   reportReloadError: (cause: unknown) => void
@@ -217,10 +217,19 @@ export class EngineRegistry {
         for (const listener of this.#streamListeners.get(change.sessionId) ??
           [])
           listener(change)
-        if (change.session) options.summaryChanged?.(change.session)
+        if (change.session && options.summaryChanged) {
+          const [summary] = externalSessionCatalog(
+            options.database,
+            change.sessionId,
+          )
+          if (summary) options.summaryChanged(summary)
+        }
       },
-      changed: (sessionId, listChanged) =>
-        options.changed(listChanged ? undefined : sessionId),
+      changed: (sessionId, listChanged) => {
+        if (listChanged && !this.hasSession(sessionId))
+          options.sessionRemoved?.(sessionId)
+        options.changed(listChanged ? undefined : sessionId)
+      },
       ...(assets
         ? {
             prepareAttachments: (
@@ -360,50 +369,20 @@ export class EngineRegistry {
   }
 
   list(): readonly EngineSessionSummary[] {
-    return [...this.#entries.values()]
-      .flatMap(({ service }) =>
-        service.list().map((session) => service.summary(session.id)),
-      )
-      .sort((a, b) => b.updatedAt - a.updatedAt)
+    return externalSessionCatalog(this.#options.database)
+  }
+
+  storedSessionIds(): string[] {
+    return this.#options.database
+      .prepare("SELECT id FROM external_sessions")
+      .all()
+      .map((row) => String(row.id))
   }
 
   hasSession(id: string): boolean {
     return [...this.#entries.values()].some(({ service }) =>
       service.hasSession(id),
     )
-  }
-
-  search(term: string, offset = 0): EngineSessionSearchResult {
-    const needle = term.toLowerCase()
-    const sessions = this.list()
-    const matches: EngineSessionSearchResult["matches"][number][] = []
-    // Bound the number of full transcript projections per foreground search page.
-    const end = Math.min(sessions.length, offset + 25)
-    for (const engineSession of sessions.slice(offset, end)) {
-      const title = engineSession.title ?? ""
-      let match = title.toLowerCase().includes(needle) ? title : undefined
-      if (match === undefined) {
-        const snapshot = this.read(engineSession.id)
-        const { entries } = projectEngineSession(snapshot).executionView
-        for (const entry of entries) {
-          if (entry.kind !== "assistant" && entry.kind !== "user_input")
-            continue
-          if (!entry.text.toLowerCase().includes(needle)) continue
-          match = entry.text
-          break
-        }
-      }
-      if (match !== undefined) {
-        const location = match.toLowerCase().indexOf(needle)
-        const start = Math.max(0, location - 48)
-        const stop = Math.min(match.length, location + term.length + 72)
-        matches.push({
-          engineSession,
-          snippet: `${start === 0 ? "" : "…"}${match.slice(start, stop)}${stop === match.length ? "" : "…"}`,
-        })
-      }
-    }
-    return { matches, ...(end < sessions.length ? { nextOffset: end } : {}) }
   }
 
   catalogChanged(id: string): void {

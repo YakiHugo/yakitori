@@ -183,6 +183,7 @@ export function createSessionStores(
                 Object.entries(sidebar.sessionsByProject).map(([key, list]) => {
                   let listChanged = false
                   const sessions = list.sessions.map((session) => {
+                    if ("engineId" in session) return session
                     const nextActive = active.has(session.id)
                     if ((session.active ?? false) === nextActive) return session
                     listChanged = true
@@ -297,6 +298,7 @@ export function createSessionStores(
           .getState()
           .sessionsByProject[sessionListKey(currentProject)]?.sessions.at(0)
         if (session) {
+          if ("engineId" in session) return session
           await get().selectSession(session.id)
           return
         }
@@ -586,7 +588,10 @@ export function createSessionStores(
             ...Object.keys(state.sessionDrafts),
             ...Object.keys(state.pendingSteers),
             ...Object.values(sidebarStore.getState().sessionsByProject).flatMap(
-              (list) => list.sessions.map((session) => session.id),
+              (list) =>
+                list.sessions.flatMap((session) =>
+                  "engineId" in session ? [] : [session.id],
+                ),
             ),
             ...summarySnapshots.keys(),
             ...summaryReadRevisions.keys(),
@@ -619,13 +624,7 @@ export function createSessionStores(
               (state.selectedSession?.id === sessionId
                 ? state.selectedSession
                 : (get().streamCache.executionViews.get(key)?.selectedSession ??
-                  findCachedSession(
-                    {
-                      ...sidebarStore.getState(),
-                      selectedSession: state.selectedSession,
-                    },
-                    sessionId,
-                  ))
+                  findSessionSummary(sidebarStore.getState(), sessionId))
               )?.rolloutId,
             )
         }

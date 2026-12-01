@@ -1,3 +1,4 @@
+import type { WorkbenchExternalSession } from "../../protocol/workbench.ts"
 import type {
   ApiSessionDetail,
   ApiSessionSummary,
@@ -86,7 +87,7 @@ export type SessionStoreData = {
 
 export type SessionStoreActions = {
   dismissInputRecoveryNotice(): void
-  boot(): Promise<void>
+  boot(): Promise<WorkbenchExternalSession | undefined>
   clearSessionSelection(input?: {
     projectId: string | undefined
     threadId?: string

@@ -18,7 +18,7 @@ import {
 import { QueuedItemService } from "./queued-item-service.ts"
 import { mapRolloutEvent } from "./session-event-projection.ts"
 import { createSessionLivePresentation } from "./session-live-presentation.ts"
-import { invalidInput } from "./thread-handler-errors.ts"
+import { conflict, invalidInput } from "./thread-handler-errors.ts"
 import type { ThreadServerHandlerOptions } from "./session-handler-contract.ts"
 import {
   mapStoredThread,
@@ -33,7 +33,6 @@ import {
   ok,
   fail,
   notFound,
-  conflict,
   internalError,
 } from "./session-request-validation.ts"
 import { INPUT_HANDOFF_WAIT_MS } from "./session-input-limits.ts"

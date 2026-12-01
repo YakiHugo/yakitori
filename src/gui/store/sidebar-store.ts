@@ -4,6 +4,11 @@ import type {
   ApiSessionDetail,
   ApiSessionSummary,
 } from "../../protocol/application.ts"
+import type { EngineSessionSummary } from "../../protocol/engine.ts"
+import {
+  externalWorkbenchSession,
+  type WorkbenchSession,
+} from "../../protocol/workbench.ts"
 import type { ThreadGoal } from "../../protocol/goal.ts"
 import type { SessionSidebar, SidebarChange } from "../../protocol/sidebar.ts"
 import {
@@ -32,7 +37,7 @@ export function sessionListKey(
 }
 
 export type ProjectSessionList = Readonly<{
-  sessions: ApiSessionSummary[]
+  sessions: WorkbenchSession[]
   nextCursor?: string
   loading?: boolean
   error?: string
@@ -54,6 +59,7 @@ type SidebarData = {
   collapsedProjects: Record<string, boolean>
 }
 export type SidebarStore = SidebarData & {
+  applyEngineSummary(summary: EngineSessionSummary): void
   invalidateSessionListReads(): void
   subscribeToNavigation(client: AppRpcClient): void
 
@@ -64,14 +70,17 @@ export type SidebarStore = SidebarData & {
   setSectionOpen(sectionId: string, open: boolean): void
   loadSidebar(): Promise<void>
   refreshSidebar(): Promise<void>
-  changeSidebar(change: SidebarChange): Promise<boolean>
+  changeSidebar(
+    change: SidebarChange,
+    source?: WorkbenchSession,
+  ): Promise<boolean>
   moveSidebarSection(
     sectionId: string,
     direction: "up" | "down",
   ): Promise<boolean>
   loadProjects(): Promise<void>
   toggleProject(projectId: string): Promise<void>
-  addProject(path: string, name?: string): Promise<boolean>
+  addProject(path: string, name?: string): Promise<string | undefined>
   updateProject(
     projectId: string,
     input: Readonly<{ name?: string; roots?: readonly string[] }>,
@@ -161,7 +170,7 @@ function projectSidebarSession(
   state: NavigationSnapshot,
   sidebar: SessionSidebar,
   sessionId: string,
-  cachedSession?: ApiSessionSummary,
+  cachedSession?: WorkbenchSession,
 ): Pick<SidebarData, "sidebar"> &
   Partial<Pick<SidebarData, "sessionsByProject">> {
   const session = findCachedSession(state, sessionId) ?? cachedSession
@@ -169,32 +178,39 @@ function projectSidebarSession(
   const projected = withSidebarPresentation(session, sidebar)
   const sessionsByProject = Object.fromEntries(
     Object.entries(state.sessionsByProject).map(([key, list]) => {
-      const sessions = list.sessions
-        .filter((candidate) => candidate.id !== session.id)
-        .map((candidate) => withSidebarPresentation(candidate, sidebar))
-      // The opaque cursor describes the pre-mutation row, so keep that
-      // presentation as the page boundary instead of reprojecting it.
-      const anchor = list.sessions.at(-1)
-      if (
-        sessionMatchesList(projected, key) &&
-        (list.nextCursor === undefined ||
-          anchor === undefined ||
-          compareSidebarSessions(key, projected, anchor) <= 0)
-      ) {
-        sessions.push(projected)
-      }
-      sessions.sort((left, right) => compareSidebarSessions(key, left, right))
       const { loading: _loading, ...settled } = list
-      return [key, { ...settled, sessions }]
+      return [key, insertWorkbenchRow(settled, key, projected, sidebar)]
     }),
   )
   return { sidebar, sessionsByProject }
 }
 
+function insertWorkbenchRow(
+  list: ProjectSessionList,
+  key: string,
+  row: WorkbenchSession,
+  sidebar?: SessionSidebar,
+): ProjectSessionList {
+  const sessions = list.sessions
+    .filter((other) => other.id !== row.id)
+    .map((other) => (sidebar ? withSidebarPresentation(other, sidebar) : other))
+  // The opaque cursor belongs to the last row as originally displayed.
+  const anchor = list.sessions.at(-1)
+  if (
+    sessionMatchesList(row, key) &&
+    (!list.nextCursor ||
+      !anchor ||
+      compareSidebarSessions(key, row, anchor) <= 0)
+  )
+    sessions.push(row)
+  sessions.sort((left, right) => compareSidebarSessions(key, left, right))
+  return { ...list, sessions }
+}
+
 export function findCachedSession(
   state: NavigationSnapshot,
   sessionId: string,
-): ApiSessionSummary | undefined {
+): WorkbenchSession | undefined {
   for (const list of Object.values(state.sessionsByProject)) {
     const session = list.sessions.find(
       (candidate) => candidate.id === sessionId,
@@ -206,7 +222,7 @@ export function findCachedSession(
     : undefined
 }
 
-export function withSidebarPresentation<T extends ApiSessionSummary>(
+export function withSidebarPresentation<T extends WorkbenchSession>(
   session: T,
   sidebar: SessionSidebar,
 ): T {
@@ -239,7 +255,12 @@ export function projectGoal(
     sessionsByProject: Object.fromEntries(
       Object.entries(state.sessionsByProject).map(([key, list]) => [
         key,
-        { ...list, sessions: list.sessions.map(update) },
+        {
+          ...list,
+          sessions: list.sessions.map((session) =>
+            "engineId" in session ? session : update(session),
+          ),
+        },
       ]),
     ),
   }
@@ -280,7 +301,7 @@ function projectSessionSummary(
     return {
       ...list,
       sessions: list.sessions.map((session) =>
-        session.id === summary.id
+        session.id === summary.id && !("engineId" in session)
           ? withSidebarStatus(session, summary)
           : session,
       ),
@@ -310,7 +331,7 @@ function projectSessionSummary(
   return { ...list, sessions }
 }
 
-function sessionMatchesList(session: ApiSessionSummary, key: string): boolean {
+function sessionMatchesList(session: WorkbenchSession, key: string): boolean {
   if (key === "sidebar:archived") return session.archived === true
   if (session.archived === true) return false
   if (key.startsWith("sidebar:section:")) {
@@ -330,6 +351,11 @@ function compareSidebarSessions(
       (left.sectionPosition ?? Number.MAX_SAFE_INTEGER) -
       (right.sectionPosition ?? Number.MAX_SAFE_INTEGER)
     if (position !== 0) return position
+    if (
+      left.sectionPosition !== undefined &&
+      right.sectionPosition !== undefined
+    )
+      return left.id.localeCompare(right.id)
     return (
       right.updatedAt.localeCompare(left.updatedAt) ||
       right.id.localeCompare(left.id)
@@ -347,7 +373,7 @@ export function findSessionSummary(
 ): ApiSessionSummary | undefined {
   for (const list of Object.values(state.sessionsByProject)) {
     const found = list.sessions.find((session) => session.id === sessionId)
-    if (found !== undefined) return found
+    if (found !== undefined && !("engineId" in found)) return found
   }
   return undefined
 }
@@ -409,7 +435,6 @@ type SidebarHost = {
   }
   setMessage(message: string | undefined): void
   markAction(key: string, active: boolean): void
-  projectOpened(projectId: string): void
   runTask(
     task: () => Promise<void>,
     isCurrent?: () => boolean,
@@ -432,6 +457,7 @@ export function createSidebarStore(
     summaryReadRevisions,
   } = revisions
   const { runTask } = host
+  const engineSummaries = new Map<string, EngineSessionSummary>()
   return create<SidebarStore>()((set, get) => {
     const snapshot = () => ({
       ...get(),
@@ -441,7 +467,7 @@ export function createSidebarStore(
       state: SidebarData,
       sidebar: SessionSidebar,
       id: string,
-      cached?: ApiSessionSummary,
+      cached?: WorkbenchSession,
     ) {
       return projectSidebarSession(
         { ...state, selectedSession: host.read().selectedSession },
@@ -476,6 +502,7 @@ export function createSidebarStore(
 
     const enqueueSidebarChange = (
       resolveChange: () => SidebarChange | undefined,
+      source?: WorkbenchSession,
     ): Promise<boolean> => {
       if (sidebarQueueDepth === 0) {
         sidebarQueueError = undefined
@@ -500,7 +527,8 @@ export function createSidebarStore(
         const changedSession =
           sessionChange === undefined
             ? undefined
-            : findCachedSession(snapshot(), sessionChange.sessionId)
+            : (findCachedSession(snapshot(), sessionChange.sessionId) ??
+              (source?.id === sessionChange.sessionId ? source : undefined))
         if (sessionChange !== undefined)
           pendingSidebarSessionIds.add(sessionChange.sessionId)
         if (pinChange !== undefined && changedSession !== undefined) {
@@ -607,7 +635,36 @@ export function createSidebarStore(
     return {
       ...createInitialSidebarState(),
       invalidateSessionListReads,
+      applyEngineSummary(summary) {
+        const previous = engineSummaries.get(summary.id)
+        if (
+          previous?.revision !== undefined &&
+          summary.revision !== undefined &&
+          previous.revision > summary.revision
+        )
+          return
+        engineSummaries.set(summary.id, summary)
+        set((state) => {
+          const row = withSidebarPresentation(
+            externalWorkbenchSession(summary),
+            state.sidebar,
+          )
+          return {
+            sessionsByProject: Object.fromEntries(
+              Object.entries(state.sessionsByProject).map(([key, list]) => [
+                key,
+                insertWorkbenchRow(list, key, row),
+              ]),
+            ),
+          }
+        })
+      },
       subscribeToNavigation(client) {
+        engineSummaries.clear()
+        client.subscribeToEngineSummaries((summary) => {
+          if (getAppRpcClient(host.read().apiBase) === client)
+            get().applyEngineSummary(summary)
+        })
         client.subscribeToSidebarChanges((notification) => {
           if (getAppRpcClient(host.read().apiBase) !== client) return
           const sidebar = notification.sidebar
@@ -689,6 +746,7 @@ export function createSidebarStore(
       loadSessions: async (projectId, input = {}) => {
         const goalsAtRequest = new Map(goalSnapshots)
         const summariesAtRequest = new Map(summarySnapshots)
+        const engineSummariesAtRequest = new Map(engineSummaries)
         const key = sessionListKey(projectId, input)
         const requestRevision = (sessionListRevisions[key] ?? 0) + 1
         sessionListRevisions[key] = requestRevision
@@ -709,7 +767,7 @@ export function createSidebarStore(
         const completed = await runTask(
           async () => {
             const response = await getAppRpcClient(host.read().apiBase).request(
-              "session/list",
+              "workbench/list",
               {
                 limit: 30,
                 ...(input.archived ? { archived: true } : {}),
@@ -725,7 +783,8 @@ export function createSidebarStore(
             if (sessionListRevisions[key] !== requestRevision) return
             const sessions = response.sessions.map((session) => {
               const latestGoal = goalSnapshots.get(session.id)
-              return latestGoal !== undefined &&
+              return !("engineId" in session) &&
+                latestGoal !== undefined &&
                 latestGoal !== goalsAtRequest.get(session.id)
                 ? withGoal(session, latestGoal.goal)
                 : session
@@ -761,6 +820,17 @@ export function createSidebarStore(
                 if (summary !== summariesAtRequest.get(sessionId))
                   list = projectSessionSummary(list, key, summary)
               }
+              for (const [id, summary] of engineSummaries) {
+                if (summary !== engineSummariesAtRequest.get(id))
+                  list = insertWorkbenchRow(
+                    list,
+                    key,
+                    withSidebarPresentation(
+                      externalWorkbenchSession(summary),
+                      state.sidebar,
+                    ),
+                  )
+              }
               return {
                 sessionsByProject: {
                   ...state.sessionsByProject,
@@ -772,6 +842,7 @@ export function createSidebarStore(
             const loaded = get().sessionsByProject[key]?.sessions ?? []
             for (const session of loaded) {
               if (
+                !("engineId" in session) &&
                 session.active &&
                 (selectedId !== undefined || session !== loaded[0])
               )
@@ -850,7 +921,8 @@ export function createSidebarStore(
           ),
         )
       },
-      changeSidebar: (change) => enqueueSidebarChange(() => change),
+      changeSidebar: (change, source) =>
+        enqueueSidebarChange(() => change, source),
 
       moveSidebarSection: (sectionId, direction) =>
         enqueueSidebarChange(() => {
@@ -948,9 +1020,10 @@ export function createSidebarStore(
       addProject: async (path, name) => {
         const trimmed = path.trim()
         if (trimmed === "" || host.read().inFlightActions.has("project-open"))
-          return false
+          return undefined
         host.markAction("project-open", true)
-        const completed = await runTask(async () => {
+        let openedId: string | undefined
+        await runTask(async () => {
           const { project } = await getAppRpcClient(
             host.read().apiBase,
           ).request("project/open", {
@@ -973,10 +1046,10 @@ export function createSidebarStore(
           }))
           persistCollapsedProjects(get().collapsedProjects)
           globalThis.localStorage.setItem("yakitori.project", project.id)
-          host.projectOpened(project.id)
+          openedId = project.id
         })
         host.markAction("project-open", false)
-        return completed
+        return openedId
       },
 
       updateProject: async (projectId, input) => {

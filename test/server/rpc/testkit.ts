@@ -144,6 +144,8 @@ export function createFakeHandlers(
   overrides: Partial<ServerHandlers> = {},
 ): ServerHandlers {
   const base: ServerHandlers = {
+    listWorkbench: async () => okResult({ sessions: [] }),
+    searchWorkbench: async () => okResult({ data: [] }),
     resumeTurn: async () =>
       okResult({ requestId: "request_resume", turnId: "turn_resume" }),
     readSidebar: async () => okResult({ sections: [], entries: {} }),

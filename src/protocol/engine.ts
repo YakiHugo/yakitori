@@ -62,14 +62,6 @@ export type EngineSessionSummary = Readonly<{
   activity?: EngineSessionActivity
 }>
 
-export type EngineSessionSearchResult = Readonly<{
-  matches: readonly Readonly<{
-    engineSession: EngineSessionSummary
-    snippet: string
-  }>[]
-  nextOffset?: number
-}>
-
 export type EngineEvent =
   | Readonly<{ type: "observation.ended" }>
   | Readonly<{ type: "turn.background"; turnId: string }>
@@ -174,7 +166,6 @@ export type EngineRpcParams = {
     projectId?: string
   }
   "engineSession/list": Record<string, never>
-  "engineSession/search": { term: string; offset?: number }
   "engineSession/read": { sessionId: string }
   "engineSession/changes": { sessionId: string; afterSeq: number }
   "engineSession/subscribe": { sessionId: string }
@@ -206,7 +197,6 @@ export type EngineRpcResponses = {
   "engineSession/delete": { deleted: boolean }
   "engineSession/create": EngineSessionSnapshot
   "engineSession/list": { sessions: readonly EngineSessionSummary[] }
-  "engineSession/search": EngineSessionSearchResult
   "engineSession/read": EngineSessionSnapshot
   "engineSession/changes": EngineChangePage
   "engineSession/subscribe": { cursor: number }

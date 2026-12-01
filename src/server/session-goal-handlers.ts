@@ -11,13 +11,12 @@ import { requireStoredThread } from "./session-dto.ts"
 import type { SessionEventCoordinator } from "./session-event-coordinator.ts"
 import type { ThreadServerHandlerOptions } from "./session-handler-contract.ts"
 import {
-  conflict,
   fail,
   notFound,
   ok,
   requireDeleteSessionRequest,
 } from "./session-request-validation.ts"
-import { invalidInput } from "./thread-handler-errors.ts"
+import { conflict, invalidInput } from "./thread-handler-errors.ts"
 export type SessionGoalService = {
   read(input: unknown): Promise<ApplicationResult<ApiReadGoalResponse>>
   set(input: unknown): Promise<ApplicationResult<ApiSetGoalResponse>>

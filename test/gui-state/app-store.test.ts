@@ -1,4 +1,5 @@
 import "./setup-store-environment.ts"
+import { startNewEngineSession } from "../../src/gui/store/engine-store.ts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadGoal } from "../../src/core/goal.ts"
 import {
@@ -1391,8 +1392,8 @@ describe("app store event stream", () => {
       }),
     ])
     expect(
-      useSidebarStore.getState().sessionsByProject[""]?.sessions[0]?.seq,
-    ).toBe(5)
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0],
+    ).toHaveProperty("seq", 5)
   })
 
   it("does not revive a permission resolved before its answer failure returns", async () => {
@@ -1595,7 +1596,7 @@ describe("delete session", () => {
       if (method === "session/delete") {
         return { sessionId: (params as { sessionId: string }).sessionId }
       }
-      if (method === "session/list") {
+      if (method === "workbench/list") {
         return { sessions: sessionsAfterDelete }
       }
       return notFound()
@@ -1760,7 +1761,7 @@ describe("session drafts", () => {
       if (method === "session/delete") {
         return { sessionId: (params as { sessionId: string }).sessionId }
       }
-      if (method === "session/list") return { sessions: [] }
+      if (method === "workbench/list") return { sessions: [] }
       return notFound()
     }
     await useSessionStore.getState().selectSession("session_1")
@@ -1827,7 +1828,7 @@ describe("revert session", () => {
           historyEndSeqExclusive: 3,
         }
       }
-      if (method === "session/list") {
+      if (method === "workbench/list") {
         return { sessions: [revertedSession] }
       }
       return notFound()
@@ -2132,7 +2133,7 @@ describe("revert session", () => {
     }
     let listReads = 0
     fakeRef.current.respond = (method) => {
-      if (method === "session/list") {
+      if (method === "workbench/list") {
         listReads += 1
         return listReads === 1 ? { sessions: [previous] } : oldList.promise
       }
@@ -2174,7 +2175,7 @@ describe("revert session", () => {
       latestCompletionSeq: 38,
     }
     fakeRef.current.respond = (method) => {
-      if (method === "session/list") return { sessions: [previous] }
+      if (method === "workbench/list") return { sessions: [previous] }
       if (method === "session/summary") return freshSummary.promise
       return notFound()
     }
@@ -2183,7 +2184,7 @@ describe("revert session", () => {
     const stream = useSessionStore.getState().stream
     fakeRef.current.emitHistoryReset("session_1")
     const row = useSidebarStore.getState().sessionsByProject[""]?.sessions[0]
-    expect(row?.seq).toBe(0)
+    expect(row).toHaveProperty("seq", 0)
     expect(row?.title).toBe("Retained title")
     expect(row).not.toHaveProperty("active")
     expect(row).not.toHaveProperty("status")
@@ -2636,7 +2637,7 @@ describe("project state", () => {
     let listed: ApiProviderSummary[] = []
     fakeRef.current.respond = (method) => {
       if (method === "project/list") return { projects: [] }
-      if (method === "session/list") return { sessions: [] }
+      if (method === "workbench/list") return { sessions: [] }
       if (method === "provider/list")
         return {
           accounts: [],
@@ -2674,7 +2675,7 @@ describe("project state", () => {
           defaultModel: "m",
         }
       }
-      if (method === "session/list") return { sessions: [] }
+      if (method === "workbench/list") return { sessions: [] }
       return notFound()
     }
 
@@ -2696,7 +2697,7 @@ describe("project state", () => {
   it("expanding a project loads its sessions without changing the new-session target", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = (method) => {
-      if (method === "session/list") {
+      if (method === "workbench/list") {
         return { sessions: [] }
       }
       return notFound()
@@ -2715,9 +2716,9 @@ describe("project state", () => {
     expect(globalThis.localStorage.getItem("yakitori.collapsedProjects")).toBe(
       "{}",
     )
-    expect(fakeRef.current.requestsFor("session/list")).toEqual([
+    expect(fakeRef.current.requestsFor("workbench/list")).toEqual([
       {
-        method: "session/list",
+        method: "workbench/list",
         params: { limit: 30, projectId: "project_b", sectionId: null },
       },
     ])
@@ -2732,7 +2733,7 @@ describe("project state", () => {
       globalThis.localStorage.getItem("yakitori.collapsedProjects"),
     ).toContain("project_b")
     // Collapsing needs no further session load.
-    expect(fakeRef.current.requestsFor("session/list")).toHaveLength(1)
+    expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(1)
   })
 
   it("keeps the latest same-project session list response", async () => {
@@ -2746,7 +2747,7 @@ describe("project state", () => {
     })
     let requestCount = 0
     fakeRef.current.respond = (method) => {
-      if (method !== "session/list") return notFound()
+      if (method !== "workbench/list") return notFound()
       requestCount += 1
       return requestCount === 1 ? first : second
     }
@@ -2779,7 +2780,7 @@ describe("project state", () => {
       if (method === "project/list") {
         return { projects: [projectA, projectB] }
       }
-      if (method === "session/list") {
+      if (method === "workbench/list") {
         return { sessions: [] }
       }
       return notFound()
@@ -2792,7 +2793,11 @@ describe("project state", () => {
       collapsedProjects: { project_b: true },
     })
 
-    await useSidebarStore.getState().addProject(" /p/b ", "My project")
+    const projectId = await useSidebarStore
+      .getState()
+      .addProject(" /p/b ", "My project")
+    expect(projectId).toBe("project_b")
+    startNewEngineSession({ projectId })
 
     expect(fakeRef.current.requestsFor("project/open")).toEqual([
       { method: "project/open", params: { path: "/p/b", name: "My project" } },
@@ -2952,7 +2957,7 @@ describe("project state", () => {
       if (method === "session/create") {
         return { session: sessionDetail, event: created }
       }
-      if (method === "session/list") {
+      if (method === "workbench/list") {
         return { sessions: [sessionDetail] }
       }
       return notFound()
@@ -3281,7 +3286,7 @@ describe("model selection", () => {
     const admission = deferredResponse()
     fakeRef.current.respond = (method) => {
       if (method === "session/input") return admission.promise
-      if (method === "session/list") return { sessions: [] }
+      if (method === "workbench/list") return { sessions: [] }
       if (method === "session/skills") return { skills: [] }
       return notFound()
     }
@@ -3426,7 +3431,7 @@ describe("model selection", () => {
     let release: (() => void) | undefined
     fakeRef.current.respond = (method, params) => {
       if (method === "userPreference/write") return { userPreference: params }
-      if (method === "session/list") return { sessions: [] }
+      if (method === "workbench/list") return { sessions: [] }
       if (method === "session/input") {
         const body = params as { requestId: string }
         return new Promise((resolve) => {
@@ -3520,7 +3525,7 @@ describe("model selection", () => {
           turnId: "turn_1",
         }
       }
-      if (method === "session/list") return { sessions: [] }
+      if (method === "workbench/list") return { sessions: [] }
       return notFound()
     }
     await useSessionStore.getState().selectSession("session_1")
@@ -4132,7 +4137,7 @@ describe("model selection", () => {
           }),
         }
       }
-      if (method === "session/list") return { sessions: [] }
+      if (method === "workbench/list") return { sessions: [] }
       return notFound()
     }
     useSessionStore.setState({
@@ -4812,7 +4817,7 @@ function admissionResponder(acceptedContent?: () => InputContent) {
         }),
       }
     }
-    if (method === "session/list") {
+    if (method === "workbench/list") {
       return { sessions: [] }
     }
     return notFound()
@@ -4947,7 +4952,7 @@ describe("new session drafts", () => {
           defaultModel: "m",
         }
       if (method === "project/list") return { projects: [] }
-      if (method === "session/list") return { sessions: [] }
+      if (method === "workbench/list") return { sessions: [] }
       if (method === "session/create")
         return {
           session: sessionDetail,
@@ -5639,7 +5644,7 @@ describe("new session drafts", () => {
             event: { type: EventType.SessionCreated, data: {} },
           }),
         }
-      if (method === "session/list")
+      if (method === "workbench/list")
         return fakeRef.current.requestsFor(method).length <= 2
           ? list.promise
           : { sessions: [created] }
@@ -5655,7 +5660,7 @@ describe("new session drafts", () => {
     try {
       await useSessionStore.getState().admitInput(inputParts("hello"))
       expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1)
-      expect(fakeRef.current.requestsFor("session/list")).toHaveLength(2)
+      expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(2)
       expect(useSessionStore.getState().selection.sessionId).toBe("session_1")
       expect(useSessionStore.getState().unsentSessionByProject).toEqual({})
       for (const key of ["", "project_a"]) {
@@ -5703,7 +5708,7 @@ describe("new session drafts", () => {
             event: { type: EventType.SessionCreated, data: {} },
           }),
         }
-      if (method === "session/list") return { sessions: listedSessions }
+      if (method === "workbench/list") return { sessions: listedSessions }
       return respond(method, params)
     }
     useSessionStore.getState().startNewSession()
@@ -5744,7 +5749,7 @@ describe("new session drafts", () => {
         }
       if (method === "project/list") return { projects: [] }
       if (method === "sidebar/read") return { sections: [], entries: {} }
-      if (method === "session/list")
+      if (method === "workbench/list")
         return fakeRef.current.requestsFor(method).length === 1
           ? list.promise
           : { sessions: [sessionDetail] }
@@ -5753,7 +5758,7 @@ describe("new session drafts", () => {
     }
     const booting = useSessionStore.getState().boot()
     await vi.waitFor(() =>
-      expect(fakeRef.current.requestsFor("session/list")).toHaveLength(1),
+      expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(1),
     )
     useSessionStore.getState().startNewSession()
     useSessionStore.getState().setPromptDraft(inputParts("first"))
@@ -5789,7 +5794,7 @@ describe("new session drafts", () => {
       projectId: "project_a",
     }
     fakeRef.current.respond = (method) =>
-      method === "session/list" ? { sessions: [found] } : notFound()
+      method === "workbench/list" ? { sessions: [found] } : notFound()
     useSidebarStore.setState({ collapsedProjects: { project_a: true } })
     await useSessionStore.getState().selectSession(found.id, found)
     expect(useSidebarStore.getState().currentProject).toBe("project_a")
@@ -5882,7 +5887,7 @@ it("keeps an explicit fork independent from its source when merging session page
     parentSessionId: sessionDetail.id,
   }
   fakeRef.current.respond = (method) =>
-    method === "session/list" ? { sessions: [fork] } : notFound()
+    method === "workbench/list" ? { sessions: [fork] } : notFound()
   useSidebarStore.setState({
     sessionsByProject: { "": { sessions: [sessionDetail] } },
   })
@@ -5942,7 +5947,7 @@ it("moves a session into pinned before persistence completes", async () => {
 
   gate.resolve(pinnedSidebar)
   expect(await pinning).toBe(true)
-  expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
+  expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(0)
   expect(
     useSidebarStore.getState().sidebar.entries.session_1?.sectionPosition,
   ).toBe(7_000_000)
@@ -5963,7 +5968,7 @@ it("projects rich sidebar notifications without refetching session lists", async
       }
     }
     if (method === "project/list") return { projects: [] }
-    if (method === "session/list") return { sessions: [] }
+    if (method === "workbench/list") return { sessions: [] }
     return notFound()
   }
   await useSessionStore.getState().boot()
@@ -5994,7 +5999,7 @@ it("projects rich sidebar notifications without refetching session lists", async
     useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions[0]?.id,
   ).toBe(session.id)
-  expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
+  expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(0)
 })
 
 it("keeps a pin confirmed by notification when its response is lost", async () => {
@@ -6009,7 +6014,7 @@ it("keeps a pin confirmed by notification when its response is lost", async () =
       }
     }
     if (method === "project/list") return { projects: [] }
-    if (method === "session/list") return { sessions: [] }
+    if (method === "workbench/list") return { sessions: [] }
     if (method === "sidebar/update") return gate.promise
     return notFound()
   }
@@ -6046,7 +6051,7 @@ it("keeps a pin confirmed by notification when its response is lost", async () =
     useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions[0]?.id,
   ).toBe(session.id)
-  expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
+  expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(0)
 })
 
 it("keeps a newer external section when local pin persistence fails", async () => {
@@ -6061,7 +6066,7 @@ it("keeps a newer external section when local pin persistence fails", async () =
       }
     }
     if (method === "project/list") return { projects: [] }
-    if (method === "session/list") return { sessions: [] }
+    if (method === "workbench/list") return { sessions: [] }
     if (method === "sidebar/update") return gate.promise
     return notFound()
   }
@@ -6116,7 +6121,7 @@ it("does not let an older session-list response overwrite a pin", async () => {
     },
   }
   fakeRef.current.respond = (method) => {
-    if (method === "session/list") return stalePinnedList.promise
+    if (method === "workbench/list") return stalePinnedList.promise
     if (method === "sidebar/update") return sidebar
     return notFound()
   }
@@ -6300,7 +6305,7 @@ it("moves a session out of pinned before persistence completes", async () => {
 
   gate.resolve({ sections: [], entries: { session_1: {} } })
   expect(await unpinning).toBe(true)
-  expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
+  expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(0)
 })
 
 it("restores an unpinned session when pin persistence fails", async () => {
@@ -6404,7 +6409,7 @@ it("clears removed section membership from every loaded list without refetching"
     useSidebarStore.getState().sessionsByProject["sidebar:archived"]?.sessions,
   ).toEqual([])
   expect(useSidebarStore.getState().sessionsByProject[""]).toBeUndefined()
-  expect(fakeRef.current.requestsFor("session/list")).toHaveLength(0)
+  expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(0)
 })
 
 it("serializes rapid sidebar changes so every request reaches the server in click order", async () => {
@@ -6415,7 +6420,7 @@ it("serializes rapid sidebar changes so every request reaches the server in clic
       updateCalls += 1
       return updateCalls === 1 ? gate.promise : fakeRef.current.sidebarResponse
     }
-    if (method === "session/list") return { sessions: [] }
+    if (method === "workbench/list") return { sessions: [] }
     return notFound()
   }
   const pinFirst = useSidebarStore.getState().changeSidebar({
@@ -6480,7 +6485,7 @@ it("resolves queued relative section moves against the latest sidebar", async ()
       fakeRef.current.sidebarResponse = afterSecond
       return afterSecond
     }
-    if (method === "session/list") return { sessions: [] }
+    if (method === "workbench/list") return { sessions: [] }
     return notFound()
   }
 
@@ -6510,7 +6515,7 @@ it("keeps the sidebar queue moving after a failed change", async () => {
       if (updateCalls === 1) throw new ApiRequestError("boom", "internal_error")
       return fakeRef.current.sidebarResponse
     }
-    if (method === "session/list") return { sessions: [] }
+    if (method === "workbench/list") return { sessions: [] }
     return notFound()
   }
   const failed = useSidebarStore.getState().changeSidebar({
@@ -6559,7 +6564,7 @@ it("rebuilds only the lists containing the selected session on durable stream ev
   )
   const after = useSidebarStore.getState().sessionsByProject
   expect(after[""]).not.toBe(before[""])
-  expect(after[""]?.sessions[0]?.seq).toBe(2)
+  expect(after[""]?.sessions[0]).toHaveProperty("seq", 2)
   expect(after.project_b).toBe(before.project_b)
 
   // An event that does not advance the session leaves every list untouched.
@@ -6696,7 +6701,7 @@ it.each(
     if (method === "session/input") return admission.promise
     if (method === "session/queue/list") return queue.promise
     if (method === "session/skills") return { skills: [] }
-    if (method === "session/list") return { sessions: [] }
+    if (method === "workbench/list") return { sessions: [] }
     return notFound()
   }
   if (start === "during-replay") {
@@ -6784,7 +6789,7 @@ it.each([
     if (method === "session/input") return admission.promise
     if (method === "session/queue/list") return queue.promise
     if (method === "session/skills") return { skills: [] }
-    if (method === "session/list") return { sessions: [] }
+    if (method === "workbench/list") return { sessions: [] }
     return notFound()
   }
   useSessionStore.getState().setPromptDraft(inputParts("hi"))
@@ -6852,7 +6857,7 @@ it("keeps an unconfirmed delivery notice when older background requests fail", a
   fakeRef.current.respond = (method) => {
     if (method === "goal/clear")
       throw new ApiRequestError("Could not clear goal.", "internal_error")
-    if (method === "session/list") return list.promise
+    if (method === "workbench/list") return list.promise
     if (method === "session/input") return admission.promise
     if (method === "session/queue/list") return { items: [] }
     if (method === "session/skills") return { skills: [] }
@@ -7011,7 +7016,7 @@ describe("goal projections", () => {
     fakeRef.current.respond = (method) => {
       if (method === "provider/list") return { accounts: [], providers: [] }
       if (method === "project/list") return { projects: [] }
-      if (method === "session/list") return { sessions: [] }
+      if (method === "workbench/list") return { sessions: [] }
       throw new Error(`Unexpected request: ${method}`)
     }
     await useSessionStore.getState().boot()
@@ -7028,8 +7033,8 @@ describe("goal projections", () => {
     fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal: paused })
     expect(useSessionStore.getState().selectedSession?.goal).toEqual(paused)
     expect(
-      useSidebarStore.getState().sessionsByProject[""]?.sessions[0]?.goal,
-    ).toEqual(paused)
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0],
+    ).toHaveProperty("goal", paused)
     fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal: null })
     expect(useSessionStore.getState().selectedSession).not.toHaveProperty(
       "goal",
@@ -7074,8 +7079,8 @@ describe("goal projections", () => {
     await Promise.resolve()
     expect(useSessionStore.getState().selectedSession?.goal).toEqual(goal)
     expect(
-      useSidebarStore.getState().sessionsByProject[""]?.sessions[0]?.goal,
-    ).toEqual(goal)
+      useSidebarStore.getState().sessionsByProject[""]?.sessions[0],
+    ).toHaveProperty("goal", goal)
   })
 
   it.each([
@@ -7298,7 +7303,7 @@ it("releases input submission before an unrelated sidebar refresh completes", as
       return { requestId, content, inputId: "input_accepted" }
     }
     if (method === "sidebar/read") return sidebar.promise
-    if (method === "session/list") return { sessions: [] }
+    if (method === "workbench/list") return { sessions: [] }
     return notFound()
   }
   useSessionStore.setState({ selection: { sessionId: "session_1" } })

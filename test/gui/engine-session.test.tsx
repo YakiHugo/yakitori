@@ -8,10 +8,8 @@ import {
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  EngineConversation,
-  EngineSelector,
-} from "../../src/gui/components/engine-session.tsx"
+import { EngineConversation } from "../../src/gui/components/engine-session.tsx"
+import { EngineSelector } from "../../src/gui/components/new-session-welcome.tsx"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
 import {
   cancelEngineTurn,
@@ -100,6 +98,7 @@ beforeEach(() => {
   clearEngineSelection()
   request.mockReset()
   localStorage.clear()
+  sessionStorage.clear()
   useEngineStore.setState({ ...initialEngineState, engines: [engine] }, true)
 })
 afterEach(cleanup)
@@ -911,6 +910,42 @@ describe("external engine workspace", () => {
     ).toBeNull()
   })
 
+  it("reuses an uncertain project draft creation across reload and retires it after binding or explicitly starting over", async () => {
+    const creations: string[] = []
+    let loseResponse = true
+    request.mockImplementation(async (method, params) => {
+      if (method === "engine/inspect") return engine
+      if (method === "engineSession/create") {
+        creations.push(params.requestId)
+        if (loseResponse) throw new Error("Connection closed after create")
+        return snapshot()
+      }
+      if (method === "engineSession/send")
+        return { status: "accepted", turnId: "turn" }
+      if (method === "engine/list") return { engines: [engine] }
+      return snapshot()
+    })
+    const project = { projectId: "project_a" }
+    chooseNewEngine(engine.id, project)
+    await sendEngineInput("once")
+    expect(useEngineStore.getState().error).toMatch(/closed after create/)
+    // A reload loses renderer memory but keeps this window's session storage.
+    useEngineStore.setState({ ...initialEngineState, engines: [engine] }, true)
+    chooseNewEngine(engine.id, project)
+    loseResponse = false
+    await sendEngineInput("once")
+    expect(useEngineStore.getState().sessionId).toBe(snapshot().session.id)
+    expect(creations[0]).toMatch(/^request_/)
+    expect(creations[1]).toBe(creations[0])
+    loseResponse = true
+    startNewEngineSession(project)
+    await sendEngineInput("next")
+    expect(creations[2]).not.toBe(creations[0])
+    startNewEngineSession(project)
+    await sendEngineInput("fresh")
+    expect(creations[3]).not.toBe(creations[2])
+  })
+
   it("does not send after an asynchronous create returns to an abandoned draft", async () => {
     let complete: ((value: EngineSessionSnapshot) => void) | undefined
     request.mockImplementation((method) =>
@@ -1038,6 +1073,23 @@ describe("external engine workspace", () => {
       localStorage.getItem("yakitori.enginePending:external_session"),
     ).toMatch(/^request_/)
   })
+  it("restores the saved external session ahead of a different first workbench row", async () => {
+    const saved = snapshot()
+    const first = { ...saved.session, id: "most_recent" }
+    localStorage.setItem("yakitori.engineSession", saved.session.id)
+    request.mockImplementation(async (method) => {
+      if (method === "engineSession/list")
+        return { sessions: [first, saved.session] }
+      if (method === "engine/list") return { engines: [engine] }
+      return saved
+    })
+    await initializeEngineSessions(first)
+    expect(useEngineStore.getState().sessionId).toBe(saved.session.id)
+    expect(
+      request.mock.calls.filter(([method]) => method === "engineSession/read"),
+    ).toEqual([["engineSession/read", { sessionId: saved.session.id }]])
+  })
+
   it("preserves the refreshed catalog when older startup and post-send reads finish", async () => {
     const initial = Promise.withResolvers<{ engines: EngineDescriptor[] }>()
     const afterSend = Promise.withResolvers<{ engines: EngineDescriptor[] }>()

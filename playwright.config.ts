@@ -31,6 +31,7 @@ export default defineConfig({
         "hosted-tools.spec.ts",
         "acp-output.spec.ts",
         "engine-settings.spec.ts",
+        "session-workbench.spec.ts",
         "account-financials.spec.ts",
         "sidebar-account-usage.spec.ts",
         "title-model.spec.ts",

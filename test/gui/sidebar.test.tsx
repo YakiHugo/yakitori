@@ -574,7 +574,7 @@ it("moves a conversation through a keyboard-accessible section submenu", async (
 it("keeps the folder path visible when adding a project fails and allows retry", async () => {
   const addProject = vi.fn().mockImplementation(async () => {
     useSessionStore.setState({ message: "This folder does not exist." })
-    return false
+    return undefined
   })
   useSidebarStore.setState({ addProject })
   const user = userEvent.setup()
@@ -593,7 +593,7 @@ it("keeps the folder path visible when adding a project fails and allows retry",
   expect(dialog.getByRole("alert").textContent).toBe(
     "This folder does not exist.",
   )
-  addProject.mockResolvedValueOnce(true)
+  addProject.mockResolvedValueOnce("project_open")
   await user.clear(path)
   await user.type(path, "/valid-project")
   await user.click(dialog.getByRole("button", { name: "Create project" }))
@@ -644,7 +644,7 @@ it("cancelling the native folder picker leaves the current conversation untouche
 })
 
 it("selecting a source folder waits for explicit creation and preserves the chosen name", async () => {
-  const addProject = vi.fn().mockResolvedValue(true)
+  const addProject = vi.fn().mockResolvedValue("project_open")
   const pickProjectFolder = vi.fn().mockResolvedValue("/workspaces/example")
   Object.defineProperty(window, "yakitoriDesktop", {
     configurable: true,

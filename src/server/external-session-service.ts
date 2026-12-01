@@ -165,14 +165,7 @@ export class ExternalSessionService {
   }
   summary(id: string): EngineSessionSummary {
     const { binding, ...metadata } = this.#require(id)
-    const sidebar = this.#database
-      .prepare("SELECT 1 FROM sqlite_schema WHERE name='sidebar_entries'")
-      .get()
-    const title =
-      sidebar &&
-      this.#database
-        .prepare("SELECT title FROM sidebar_entries WHERE thread_id=?")
-        .get(id)?.title
+    const title = this.#presentation(id)?.title
     return {
       ...metadata,
       ...(typeof title === "string" ? { title } : {}),
@@ -313,11 +306,17 @@ export class ExternalSessionService {
     }
     // Persist the intent before crossing the process boundary. Any exception
     // after this fence leaves an unknown outcome which cannot be blindly sent.
-    this.#saveRequest(id, {
-      requestId: input.requestId,
-      input,
-      status: "pending",
-    })
+    if (
+      !this.#saveRequest(id, {
+        requestId: input.requestId,
+        input,
+        status: "pending",
+      })
+    )
+      return {
+        status: "rejected",
+        reason: "Restore this conversation before sending a message.",
+      }
     const sending = this.#send(id, input)
     this.#sending.set(`${id}\0${input.requestId}`, sending)
     try {
@@ -329,9 +328,10 @@ export class ExternalSessionService {
 
   async #send(id: string, input: EngineInput): Promise<EngineSendResult> {
     let prepared: PreparedAttachments | undefined
+    let dispatched = false
     try {
       const binding = await this.#bind(id)
-      this.#checkAccepting()
+      this.#checkAccepting(id)
       let content = input.content
       if (content !== undefined && content.attachments.length > 0) {
         try {
@@ -357,6 +357,8 @@ export class ExternalSessionService {
         }
         content = { ...content, attachments: prepared.attachments }
       }
+      this.#checkAccepting(id)
+      dispatched = true
       const result = await this.#engine.send(binding, {
         ...input,
         ...(content === undefined ? {} : { content }),
@@ -401,6 +403,7 @@ export class ExternalSessionService {
       })
       return result
     } catch (error) {
+      if (!dispatched) await prepared?.rollback()
       this.#saveRequest(id, {
         requestId: input.requestId,
         input,
@@ -414,7 +417,7 @@ export class ExternalSessionService {
   cancel(id: string, turnId: string, reason?: string) {
     return this.#run(async () => {
       const binding = await this.#bind(id)
-      this.#checkAccepting()
+      this.#checkAccepting(id)
       return this.#engine.cancel(binding, turnId, reason)
     }, id)
   }
@@ -422,7 +425,7 @@ export class ExternalSessionService {
   configure(id: string, configId: string, value: string): Promise<boolean> {
     return this.#run(async () => {
       const binding = await this.#bind(id)
-      this.#checkAccepting()
+      this.#checkAccepting(id)
       return (await this.#engine.configure?.(binding, configId, value)) ?? false
     }, id)
   }
@@ -439,7 +442,7 @@ export class ExternalSessionService {
     response: EnginePermissionResponse,
   ): Promise<boolean> {
     const binding = await this.#bind(id)
-    this.#checkAccepting()
+    this.#checkAccepting(id)
     const resolved = await this.#engine.respondPermission(binding, response)
     if (resolved)
       this.#append(id, {
@@ -548,7 +551,14 @@ export class ExternalSessionService {
         throw new Error(
           "Engine reconnect changed the immutable session binding.",
         )
-      this.#checkAccepting()
+      try {
+        this.#checkAccepting(id)
+      } catch (error) {
+        // An in-flight reconnect may have completed after delete released the
+        // earlier process. Release the newly established connection as well.
+        await this.#engine.releaseBinding?.(binding)
+        throw error
+      }
       this.#listen(binding)
       return binding
     })()
@@ -673,10 +683,29 @@ export class ExternalSessionService {
       .map((row) => JSON.parse(String(row.data)) as ExternalRequest)
   }
 
-  #saveRequest(id: string, request: ExternalRequest): void {
+  #presentation(id: string) {
+    if (
+      !this.#database
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='sidebar_entries'")
+        .get()
+    )
+      return undefined
+    return this.#database
+      .prepare("SELECT title,archived FROM sidebar_entries WHERE thread_id=?")
+      .get(id)
+  }
+
+  #saveRequest(id: string, request: ExternalRequest): boolean {
     this.#database.exec("BEGIN IMMEDIATE")
     let change: EngineSessionChange
     try {
+      // The pending intent and the sidebar's archive guard serialize on this
+      // database. Receipt replays never pass through new admission.
+      if (
+        request.status === "pending" &&
+        this.#presentation(id)?.archived === 1
+      )
+        return false
       this.#writeRequest(id, request)
       change = recordExternalChange(this.#database, id, undefined, [request])
       this.#database.exec("COMMIT")
@@ -684,6 +713,7 @@ export class ExternalSessionService {
       if (this.#database.isTransaction) this.#database.exec("ROLLBACK")
     }
     this.#publish?.(change)
+    return true
   }
 
   #writeRequest(id: string, request: ExternalRequest): void {
@@ -712,9 +742,7 @@ export class ExternalSessionService {
   }
 
   async #run<T>(operation: () => Promise<T>, id?: string): Promise<T> {
-    this.#checkAccepting()
-    if (id && this.#deleting.has(id))
-      throw new EngineSessionStateError("External session is being deleted.")
+    this.#checkAccepting(id)
     const task = operation()
     const pending = id
       ? (this.#operationsBySession.get(id) ?? new Set<Promise<unknown>>())
@@ -733,7 +761,9 @@ export class ExternalSessionService {
     }
   }
 
-  #checkAccepting(): void {
+  #checkAccepting(id?: string): void {
+    if (id && this.#deleting.has(id))
+      throw new EngineSessionStateError("External session is being deleted.")
     if (this.#closing || this.#closed)
       throw new Error("External session service is closed.")
   }

@@ -1,5 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { flushSync } from "react-dom"
+import { externalWorkbenchSession } from "../../protocol/workbench.ts"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
@@ -8,15 +9,14 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import {
   answerEnginePermission,
   cancelEngineTurn,
-  chooseNewEngine,
   configureEngineSession,
-  selectEngineSession,
   sendEngineInput,
   useEngineStore,
 } from "../store/engine-store.ts"
-import { useSessionStore } from "../store/renderer-stores.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { presentTool } from "../tool-presentation.ts"
 import { ToolDetailView, ToolFileLocations } from "./cells/tool-detail.tsx"
+import { NewSessionWelcome } from "./new-session-welcome.tsx"
 import { ComposerSurface } from "./composer-surface.tsx"
 import { ConversationMessages } from "./conversation-messages.tsx"
 import {
@@ -25,65 +25,8 @@ import {
 } from "./conversation-scope.tsx"
 import { ExcerptSourceLayer, requestExcerptEdit } from "./excerpt-source.tsx"
 import { SelectionActions } from "./selection-actions.tsx"
+import { SessionStatus } from "./session-status.tsx"
 import { Select } from "./ui/select.tsx"
-
-export function EngineSelector() {
-  const { t } = useTranslation()
-  const id = useId()
-  const engines = useEngineStore((state) => state.engines)
-  const engineId = useEngineStore((state) => state.engineId)
-  if (!engines.some((engine) => engine.kind === "acp")) return null
-  return (
-    <label htmlFor={id} className="text-xs text-muted-foreground">
-      {t("Engine")}{" "}
-      <Select
-        size="sm"
-        variant="ghost"
-        id={id}
-        aria-label={t("New session engine")}
-        value={engineId ?? "yakitori"}
-        onValueChange={(value) =>
-          chooseNewEngine(value === "yakitori" ? "" : value)
-        }
-        options={engines.map((engine) => ({
-          value: engine.id,
-          label: `${engine.label}${engine.available ? "" : " (unavailable)"}`,
-          disabled: !engine.available,
-        }))}
-      />
-    </label>
-  )
-}
-
-export function EngineSessionItems() {
-  const { t } = useTranslation()
-  const sessions = useEngineStore((state) => state.sessions)
-  const selected = useEngineStore((state) => state.sessionId)
-  if (sessions.length === 0) return null
-  return (
-    <section aria-label={t("External engine sessions")} className="mt-4">
-      <h2 className="px-2 py-1 text-xs text-muted-foreground">
-        {t("External engines")}
-      </h2>
-      {sessions.map((session) => (
-        <button
-          key={session.id}
-          type="button"
-          className="sidebar-row w-full text-left"
-          aria-current={selected === session.id ? "page" : undefined}
-          onClick={() => void selectEngineSession(session)}
-        >
-          <span className="truncate">
-            {session.title ?? t("Untitled session")}
-          </span>
-          <span className="ml-auto text-xs text-muted-foreground">
-            {session.engineId}
-          </span>
-        </button>
-      ))}
-    </section>
-  )
-}
 
 export function EngineSessionHeading() {
   const { t } = useTranslation()
@@ -92,15 +35,23 @@ export function EngineSessionHeading() {
     (engine) => engine.id === state.engineId,
   )
   const session = state.sessions.find((entry) => entry.id === state.sessionId)
+  const snapshot = state.snapshot?.session
+  const summary =
+    session && (session.revision ?? 0) >= (snapshot?.revision ?? 0)
+      ? session
+      : snapshot
+  const title = useSidebarStore(
+    (sidebar) =>
+      state.sessionId && sidebar.sidebar.entries[state.sessionId]?.title,
+  )
   return (
     <div className="window-session-heading">
       <h2 className="truncate text-sm font-semibold">
         {state.sessionId === undefined
           ? t("New session")
-          : (state.snapshot?.session.title ??
-            session?.title ??
-            t("Untitled session"))}
+          : (title ?? summary?.title ?? t("Untitled session"))}
       </h2>
+      {summary && <SessionStatus session={externalWorkbenchSession(summary)} />}
       <span className="window-engine-label">
         {descriptor?.label ?? state.engineId}
       </span>
@@ -112,6 +63,11 @@ export function EngineConversation() {
   const { t } = useTranslation()
   const state = useEngineStore()
   const apiBase = useSessionStore((app) => app.apiBase)
+  const archived = useSidebarStore(
+    (sidebar) =>
+      state.sessionId !== undefined &&
+      sidebar.sidebar.entries[state.sessionId]?.archived === true,
+  )
   const descriptor = state.engines.find(
     (engine) => engine.id === state.engineId,
   )
@@ -170,6 +126,7 @@ export function EngineConversation() {
         className="engine-transcript min-h-0 flex-1 overflow-y-auto px-5"
         aria-label={t("Engine conversation")}
       >
+        {state.sessionId === undefined && <NewSessionWelcome />}
         <div className="mx-auto max-w-3xl space-y-5 py-5">
           <p className="text-xs text-muted-foreground">
             {t("Observed transcript. The engine owns its context.")}{" "}
@@ -323,103 +280,139 @@ export function EngineConversation() {
           />
         </>
       ) : null}
-      <ComposerSurface
-        sessionId={state.sessionId}
-        editorKey={state.sessionId ?? state.engineId}
-        draft={state.draft}
-        excerptOwnerId={excerptOwnerId}
-        excerpts={excerpts}
-        sessionSkills={[]}
-        apiBase={apiBase}
-        historyParts={[]}
-        setPromptDraft={(draft) =>
-          useEngineStore.setState((current) => ({
-            draft: inputContent(draft, current.draft.references),
-          }))
-        }
-        removePromptExcerpt={(id) =>
-          useEngineStore.setState(({ draft }) => ({
-            draft: inputContent(
-              draft,
-              draft.references?.filter((excerpt) => excerpt.id !== id),
-            ),
-          }))
-        }
-        updatePromptExcerpt={(excerpt) =>
-          useEngineStore.setState(({ draft }) => ({
-            draft: inputContent(
-              draft,
-              draft.references?.map((current) =>
-                current.id === excerpt.id ? excerpt : current,
-              ),
-            ),
-          }))
-        }
-        onSubmit={(draft) => {
-          if (!view?.activeTurnId && !awaitingAcknowledgement) {
-            const content = inputContent(
-              draft,
-              excerpts.length > 0 ? excerpts : undefined,
-            )
-            void sendEngineInput(
-              inputContentText(content),
-              content.attachments.length > 0 || excerpts.length > 0
-                ? content
-                : undefined,
-            )
-          }
-        }}
-        onCancel={() => {
-          if (view?.activeTurnId) void cancelEngineTurn(view.activeTurnId)
-        }}
-        modelControls={null}
-        importAttachments={async (prepare, validate) => {
-          if (
-            !promptCapabilities?.image &&
-            !promptCapabilities?.embeddedContext
-          )
-            return
-          validate?.()
-          const prepared = await prepare()
-          if (prepared === undefined) return
-          try {
-            const attachments = await prepared.collect(state.sessionId)
-            const unsupported = attachments.filter((attachment) =>
-              attachment.mediaType === "application/pdf"
-                ? !promptCapabilities.embeddedContext
-                : !promptCapabilities.image,
-            )
-            if (unsupported.length > 0) {
-              await discardDraftAttachments(attachments, apiBase)
-              throw new Error(
-                t("An attachment type is unavailable in this engine."),
+      {archived && state.sessionId ? (
+        <div className="mx-auto flex items-center gap-3 rounded-xl border p-3 text-sm">
+          <span>{t("This conversation is archived.")}</span>
+          <button
+            type="button"
+            className="rounded-md border px-3 py-1.5"
+            disabled={state.snapshot === undefined}
+            onClick={() =>
+              state.snapshot &&
+              void useSidebarStore.getState().changeSidebar(
+                {
+                  type: "session",
+                  sessionId: state.snapshot.session.id,
+                  archived: false,
+                },
+                externalWorkbenchSession(state.snapshot.session),
               )
             }
-            return attachments
-          } finally {
-            await prepared.cleanup?.()
+          >
+            {t("Restore conversation")}
+          </button>
+          {view?.activeTurnId && (
+            <button
+              type="button"
+              className="rounded-md border px-3 py-1.5"
+              disabled={state.stopping}
+              onClick={() =>
+                view.activeTurnId && void cancelEngineTurn(view.activeTurnId)
+              }
+            >
+              {t("Interrupt")}
+            </button>
+          )}
+        </div>
+      ) : (
+        <ComposerSurface
+          sessionId={state.sessionId}
+          editorKey={state.sessionId ?? state.engineId}
+          draft={state.draft}
+          excerptOwnerId={excerptOwnerId}
+          excerpts={excerpts}
+          sessionSkills={[]}
+          apiBase={apiBase}
+          historyParts={[]}
+          setPromptDraft={(draft) =>
+            useEngineStore.setState((current) => ({
+              draft: inputContent(draft, current.draft.references),
+            }))
           }
-        }}
-        readingAttachments={false}
-        onAttachmentError={(error) => useEngineStore.setState({ error })}
-        allowCommands={false}
-        engineCommands={view?.chrome.commands}
-        allowAttachments={
-          promptCapabilities?.image === true ||
-          promptCapabilities?.embeddedContext === true
-        }
-        supportsImages={promptCapabilities?.image === true}
-        busy={
-          state.loading ||
-          configuring ||
-          awaitingAcknowledgement ||
-          descriptor?.available === false ||
-          view?.activeTurnId !== undefined
-        }
-        sending={state.sending}
-        stopping={state.stopping}
-        activeTurnId={view?.activeTurnId}
-      />
+          removePromptExcerpt={(id) =>
+            useEngineStore.setState(({ draft }) => ({
+              draft: inputContent(
+                draft,
+                draft.references?.filter((excerpt) => excerpt.id !== id),
+              ),
+            }))
+          }
+          updatePromptExcerpt={(excerpt) =>
+            useEngineStore.setState(({ draft }) => ({
+              draft: inputContent(
+                draft,
+                draft.references?.map((current) =>
+                  current.id === excerpt.id ? excerpt : current,
+                ),
+              ),
+            }))
+          }
+          onSubmit={(draft) => {
+            if (!view?.activeTurnId && !awaitingAcknowledgement) {
+              const content = inputContent(
+                draft,
+                excerpts.length > 0 ? excerpts : undefined,
+              )
+              void sendEngineInput(
+                inputContentText(content),
+                content.attachments.length > 0 || excerpts.length > 0
+                  ? content
+                  : undefined,
+              )
+            }
+          }}
+          onCancel={() => {
+            if (view?.activeTurnId) void cancelEngineTurn(view.activeTurnId)
+          }}
+          modelControls={null}
+          importAttachments={async (prepare, validate) => {
+            if (
+              !promptCapabilities?.image &&
+              !promptCapabilities?.embeddedContext
+            )
+              return
+            validate?.()
+            const prepared = await prepare()
+            if (prepared === undefined) return
+            try {
+              const attachments = await prepared.collect(state.sessionId)
+              const unsupported = attachments.filter((attachment) =>
+                attachment.mediaType === "application/pdf"
+                  ? !promptCapabilities.embeddedContext
+                  : !promptCapabilities.image,
+              )
+              if (unsupported.length > 0) {
+                await discardDraftAttachments(attachments, apiBase)
+                throw new Error(
+                  t("An attachment type is unavailable in this engine."),
+                )
+              }
+              return attachments
+            } finally {
+              await prepared.cleanup?.()
+            }
+          }}
+          readingAttachments={false}
+          onAttachmentError={(error) => useEngineStore.setState({ error })}
+          allowCommands={false}
+          engineCommands={view?.chrome.commands}
+          allowAttachments={
+            promptCapabilities?.image === true ||
+            promptCapabilities?.embeddedContext === true
+          }
+          supportsImages={promptCapabilities?.image === true}
+          busy={
+            state.loading ||
+            configuring ||
+            awaitingAcknowledgement ||
+            descriptor?.available === false ||
+            view?.activeTurnId !== undefined
+          }
+          sending={state.sending}
+          stopping={state.stopping}
+          activeTurnId={view?.activeTurnId}
+        />
+      )}
     </div>
   )
 }

@@ -69,7 +69,7 @@ test("account usage follows the session route and browsing other accounts expire
         }
         if (input.method === "usage/read")
           result = { usage: { recentAccountIds: ["sandbox", "personal"] } }
-        if (input.method === "session/list") result = { sessions: [] }
+        if (input.method === "workbench/list") result = { sessions: [] }
         socket.send(JSON.stringify({ id: input.id, result }))
       }),
     )

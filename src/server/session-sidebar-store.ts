@@ -1,3 +1,4 @@
+import { conflict } from "./thread-handler-errors.ts"
 import type { DatabaseSync, StatementSync } from "node:sqlite"
 import type { SessionDatabase } from "../core/session-database.ts"
 import { SqliteThreadStore } from "../core/sqlite-thread-store.ts"
@@ -214,6 +215,22 @@ export class SessionSidebarStore {
       if (this.#db) {
         this.#db.exec("BEGIN IMMEDIATE")
         try {
+          if (
+            this.#externalMetadata &&
+            change.type === "session" &&
+            change.archived &&
+            this.#db
+              .prepare(`SELECT 1 WHERE EXISTS (
+                SELECT 1 FROM external_activity_turns WHERE session_id=? AND background=0
+              ) OR EXISTS (
+                SELECT 1 FROM external_requests WHERE session_id=? AND json_extract(data,'$.status') IN ('pending','accepted')
+              )`)
+              .get(change.sessionId, change.sessionId)
+          ) {
+            throw conflict(
+              "Wait for the active turn to finish before archiving.",
+            )
+          }
           this.#write(state)
           this.#db.exec("COMMIT")
         } finally {

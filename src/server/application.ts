@@ -294,6 +294,7 @@ export async function createYakitoriApplication(
       projectStore,
       rolloutAssets: () => rolloutAssets,
       discardAssets: (id) => discardEngineAssets(id),
+      sessionRemoved: () => broadcastNotification(sidebarChangedMethod, {}),
       summaryChanged: (session) =>
         broadcastNotification("engineSession/summaryChanged", { session }),
       changed: (sessionId) =>
@@ -481,6 +482,7 @@ export async function createYakitoriApplication(
     })
 
     const handlerOptions: ThreadServerHandlerOptions = {
+      workbenchDatabase: database,
       sidebar,
       manager: threadManager,
       goals: goalRuntime,

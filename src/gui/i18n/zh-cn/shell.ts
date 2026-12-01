@@ -1,4 +1,8 @@
 export const zhCNShell = {
+  "Waiting for approval": "等待审批",
+  "Waiting for you": "等待你处理",
+  "Unread result": "未读结果",
+  "Running in background": "正在后台运行",
   "· {0} attachment(s)": "· {0} 个附件",
   "· Chat only (no tools)": "· 仅对话",
   "(required)": "（必填）",

@@ -19,7 +19,7 @@ export async function createAssetLeaseCoordinator(
   // Observed sessions own attachment files through their SQLite identities,
   // so restore their leases before the native store collects orphan files.
   const engineAssetOwners = new Map<string, () => void>()
-  for (const { id } of engineRegistry.list())
+  for (const id of engineRegistry.storedSessionIds())
     engineAssetOwners.set(id, threadStore.retainEphemeralRolloutAssets(id))
   await threadStore.initialize()
   const ephemeralAssetOwners = new Map<string, () => void>()

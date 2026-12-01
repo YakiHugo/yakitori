@@ -88,17 +88,6 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
     registry.delete(string(params, "sessionId")),
   ),
   entry("engineSession/list", (registry) => ({ sessions: registry.list() })),
-  entry("engineSession/search", (registry, params) => {
-    const term = string(params, "term").trim()
-    const offset = params.offset ?? 0
-    if (
-      typeof offset !== "number" ||
-      !Number.isSafeInteger(offset) ||
-      offset < 0
-    )
-      throw new EngineRegistryError("Invalid search offset.")
-    return registry.search(term, offset)
-  }),
   entry("engineSession/create", async (registry, params) => {
     const cwd = optional(params, "cwd")
     const requestId = optional(params, "requestId")

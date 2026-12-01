@@ -810,12 +810,29 @@ it("anchors project engine sessions and preserves creation receipts after deleti
     archived: true,
     sectionId: "pinned",
   })
+  const prompt = { sessionId, requestId: "r", text: "permission" }
+  expect(await rpc.call("engineSession/send", prompt)).toMatchObject({
+    status: "rejected",
+    reason: expect.stringContaining("Restore"),
+  })
+  await rpc.callRaw("sidebar/update", {
+    type: "session",
+    sessionId,
+    archived: false,
+  })
   const active = await rpc.call("engineSession/send", {
     sessionId,
     requestId: "r",
     text: "permission",
   })
   expect(active.status).toBe("accepted")
+  await expect(
+    rpc.callRaw("sidebar/update", {
+      type: "session",
+      sessionId,
+      archived: true,
+    }),
+  ).rejects.toThrow("active turn")
   expect(await rpc.call("engineSession/delete", { sessionId })).toEqual({
     deleted: true,
   })
@@ -825,4 +842,37 @@ it("anchors project engine sessions and preserves creation receipts after deleti
   expect(await rpc.call("engineSession/list", {})).toEqual({ sessions: [] })
   expect((await app.sidebar.read()).entries[sessionId]).toBeUndefined()
   await expect(app.rolloutAssets.read(uploaded)).rejects.toThrow()
+})
+
+it("archives a background-only session and replays its terminal send receipt while archived", async () => {
+  const rpc = await start()
+  const {
+    session: { id: sessionId },
+  } = await rpc.call("engineSession/create", { engineId: "fixture" })
+  const input = { sessionId, requestId: "once", text: "background" }
+  const accepted = await rpc.call("engineSession/send", input)
+  expect(accepted.status).toBe("accepted")
+  await vi.waitFor(async () => {
+    const view = await rpc.call("engineSession/read", { sessionId })
+    expect(view.requests[0]?.status).toBe("terminal")
+    expect(view.session.activity?.pendingApprovalCount).toBe(1)
+    expect(view.session.activity?.activeTurnId).toBeUndefined()
+  })
+  await rpc.callRaw("sidebar/update", {
+    type: "session",
+    sessionId,
+    archived: true,
+  })
+  expect(await rpc.call("engineSession/send", input)).toEqual({
+    ...accepted,
+    replayed: true,
+  })
+  expect(
+    await rpc.call("engineSession/send", { ...input, requestId: "new" }),
+  ).toMatchObject({
+    status: "rejected",
+    reason: expect.stringContaining("Restore"),
+  })
+  const view = await rpc.call("engineSession/read", { sessionId })
+  expect(view.requests.map((r) => r.requestId)).toEqual(["once"])
 })

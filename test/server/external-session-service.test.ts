@@ -1,4 +1,8 @@
 import { DatabaseSync } from "node:sqlite"
+import { SessionDatabase } from "../../src/core/session-database.ts"
+import { createUserInput } from "../../src/protocol/user-input.ts"
+import { createSessionStorage } from "../../src/server/session-sidebar-store.ts"
+import { initializeAppStateDatabase } from "../../src/server/session-state-import.ts"
 import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
 import { openReadOnlySqliteDatabase } from "../../src/kernel/sqlite.ts"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -652,4 +656,104 @@ describe("external app session persistence", () => {
     await rejected
     expect(() => service.list()).toThrow("closed")
   })
+})
+
+it("holds archive admission while preparing attachments and never dispatches after deletion starts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-pending-archive-"))
+  directories.push(root)
+  const owner = await SessionDatabase.open(root)
+  initializeAppStateDatabase(owner.connection, {
+    rootDir: root,
+    sessionStoreRoot: root,
+  })
+  const { store, sidebar } = await createSessionStorage(owner)
+  const fixture = testEngine()
+  const started = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  let prepared = false
+  const service = createExternalSessionService({
+    engine: fixture.engine,
+    database: owner.connection,
+    async prepareAttachments(_id, _request, attachments) {
+      prepared = true
+      started.resolve()
+      await finish.promise
+      return {
+        attachments,
+        rollback: async () => {
+          prepared = false
+        },
+      }
+    },
+  })
+  try {
+    const { id } = await service.create({ cwd: "/project" })
+    const content = createUserInput("one", [
+      {
+        name: "image.png",
+        mediaType: "image/png",
+        sizeBytes: 1,
+        file: { rolloutId: id, path: "image.png" },
+      },
+    ])
+    const sending = service.send(id, { requestId: "one", text: "one", content })
+    await started.promise
+    await expect(
+      sidebar.update({ type: "session", sessionId: id, archived: true }),
+    ).rejects.toThrow("active turn")
+    const deleting = service.delete(id)
+    finish.resolve()
+    await expect(sending).rejects.toThrow("deleted")
+    expect(await deleting).toBe(true)
+    expect(fixture.sends).toEqual([])
+    expect(prepared).toBe(false)
+  } finally {
+    finish.resolve()
+    await service.close()
+    await store.close()
+    await owner.close()
+  }
+})
+
+it("releases a reconnect completed during deletion without sending its waiting configuration", async () => {
+  const fixture = testEngine()
+  const reconnect = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  let connected = false
+  let configured = false
+  const service = createExternalSessionService({
+    database: await databasePath(),
+    engine: {
+      ...fixture.engine,
+      async bind(input) {
+        if (input.engineSessionId) {
+          reconnect.resolve()
+          await resume.promise
+        }
+        connected = true
+        return fixture.engine.bind(input)
+      },
+      async configure() {
+        configured = true
+        return true
+      },
+      async releaseBinding() {
+        connected = false
+      },
+    },
+  })
+  try {
+    const { id } = await service.create({ cwd: "/project" })
+    const configuring = service.configure(id, "mode", "auto")
+    await reconnect.promise
+    const deleting = service.delete(id)
+    resume.resolve()
+    await expect(configuring).rejects.toThrow("deleted")
+    expect(await deleting).toBe(true)
+    expect(connected).toBe(false)
+    expect(configured).toBe(false)
+  } finally {
+    resume.resolve()
+    await service.close()
+  }
 })

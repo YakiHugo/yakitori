@@ -1,3 +1,4 @@
+import type { EngineSessionSummary } from "../../src/protocol/engine.ts"
 import type { SessionSidebar } from "../../src/protocol/sidebar.ts"
 import type {
   SessionStream,
@@ -129,6 +130,18 @@ export class FakeRpcClient {
   }
   emitCompletion(notification: SessionCompletedNotification): void {
     for (const listener of this.completionListeners) listener(notification)
+  }
+  readonly engineSummaryListeners = new Set<
+    (session: EngineSessionSummary) => void
+  >()
+  subscribeToEngineSummaries(
+    listener: (session: EngineSessionSummary) => void,
+  ) {
+    this.engineSummaryListeners.add(listener)
+    return () => this.engineSummaryListeners.delete(listener)
+  }
+  emitEngineSummary(summary: EngineSessionSummary) {
+    for (const listener of this.engineSummaryListeners) listener(summary)
   }
   sidebarResponse: SessionSidebar = { sections: [], entries: {} }
   readonly sidebarChangeListeners = new Set<

@@ -1,3 +1,4 @@
+import { listWorkbench, searchWorkbench } from "./session-workbench.ts"
 import {
   inputContentAttachments,
   replaceInputAttachments,
@@ -32,7 +33,6 @@ import { DEFAULT_MAX_INPUT_BYTES } from "./session-input-limits.ts"
 import { createQueueHandlers } from "./session-queue-handlers.ts"
 import {
   applySessionCreateDefaults,
-  conflict,
   decodeSearchCursor,
   decodeSessionListCursor,
   encodeSearchCursor,
@@ -64,7 +64,7 @@ import {
   requireString,
 } from "./session-request-validation.ts"
 import { parseSidebarChange } from "./session-sidebar.ts"
-import { invalidInput } from "./thread-handler-errors.ts"
+import { conflict, invalidInput } from "./thread-handler-errors.ts"
 import { readWorkspaceGitInfo } from "./workspace.ts"
 // App-server projection over the live Session actor and canonical rollout.
 // It translates host DTOs only; execution never reads this projection.
@@ -90,7 +90,7 @@ export function createThreadServerHandlers(
     forgetWatermark,
     hasPendingSteer,
   } = coordinator
-  return {
+  const handlers: ThreadServerHandlers = {
     close: coordinator.close,
     async createSession(input = {}) {
       try {
@@ -185,6 +185,33 @@ export function createThreadServerHandlers(
       }
     },
 
+    async listWorkbench(input = {}) {
+      try {
+        const native = await handlers.listSessions(input)
+        if (!native.ok || !options.workbenchDatabase) return native
+        const request = requireListSessionsRequest(input)
+        return ok(
+          listWorkbench(options.workbenchDatabase, native.value, request),
+        )
+      } catch (error) {
+        return fail(error, reporter, "list-workbench")
+      }
+    },
+    async searchWorkbench(input = {}) {
+      try {
+        const native = await handlers.searchSessions(input)
+        if (!native.ok || !options.workbenchDatabase) return native
+        return ok(
+          searchWorkbench(
+            options.workbenchDatabase,
+            native.value,
+            requireSearchSessionsRequest(input),
+          ),
+        )
+      } catch (error) {
+        return fail(error, reporter, "search-workbench")
+      }
+    },
     async listSessions(input = {}) {
       try {
         const request = requireListSessionsRequest(input)
@@ -1132,4 +1159,5 @@ export function createThreadServerHandlers(
       }
     },
   }
+  return handlers
 }

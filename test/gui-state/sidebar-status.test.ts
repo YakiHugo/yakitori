@@ -13,6 +13,7 @@ import type {
   ApiSessionDetail,
   ApiSessionSummary,
 } from "../../src/protocol/application.ts"
+import type { EngineSessionSummary } from "../../src/protocol/engine.ts"
 import type { SessionSidebar } from "../../src/protocol/sidebar.ts"
 import { FakeRpcClient } from "../gui/fake-rpc-client.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
@@ -94,7 +95,7 @@ async function boot(sessions: ApiSessionSummary[] = [session]) {
   fakeRef.current.respond = (method) => {
     if (method === "provider/list") return { accounts: [], providers: [] }
     if (method === "project/list") return { projects: [] }
-    if (method === "session/list") return { sessions, nextCursor: "page_2" }
+    if (method === "workbench/list") return { sessions, nextCursor: "page_2" }
     if (method === "session/skills") return { skills: [] }
     throw new ApiRequestError("not found", "not_found")
   }
@@ -114,6 +115,62 @@ beforeEach(() => {
 })
 
 describe("sidebar status authority", () => {
+  it("keeps external approval activity and its placement when an older mixed page arrives", async () => {
+    await boot()
+    const summary: EngineSessionSummary = {
+      id: "external",
+      engineId: "antigravity",
+      cwd: "/work",
+      title: "From engine",
+      projectId: "project_1",
+      createdAt: 1,
+      updatedAt: Date.parse("2026-11-02T00:00:00Z"),
+      revision: 4,
+      activity: { status: "waiting_approval", pendingApprovalCount: 1 },
+    }
+    useSidebarStore.setState({
+      sidebar: {
+        sections: [],
+        entries: { external: { sectionId: "pinned", title: "My title" } },
+      },
+      sessionsByProject: {
+        ...useSidebarStore.getState().sessionsByProject,
+        project_1: { sessions: [] },
+        "sidebar:section:pinned": { sessions: [], nextCursor: "pinned-next" },
+      },
+    })
+    const stale = deferred<{
+      sessions: ApiSessionSummary[]
+      nextCursor: string
+    }>()
+    fakeRef.current.respond = () => stale.promise
+    const loading = useSidebarStore.getState().loadSessions(undefined)
+    fakeRef.current.emitEngineSummary(summary)
+    fakeRef.current.emitEngineSummary({
+      ...summary,
+      revision: 3,
+      activity: { status: "idle", pendingApprovalCount: 0 },
+    })
+    stale.resolve({ sessions: [session], nextCursor: "all-next" })
+    await loading
+
+    const lists = useSidebarStore.getState().sessionsByProject
+    for (const key of ["", "sidebar:section:pinned"])
+      expect(
+        lists[key]?.sessions.find((row) => row.id === summary.id),
+      ).toMatchObject({
+        engineId: "antigravity",
+        title: "My title",
+        sectionId: "pinned",
+        activity: summary.activity,
+      })
+    expect(lists.project_1?.sessions).toEqual([])
+    expect(lists[""]?.nextCursor).toBe("all-next")
+    expect(lists["sidebar:section:pinned"]?.nextCursor).toBe("pinned-next")
+    expect(fakeRef.current.requestsFor("session/summary")).toHaveLength(0)
+    expect(fakeRef.current.requestsFor("engineSession/list")).toHaveLength(0)
+  })
+
   it.each([
     ["waiting", "working"],
     ["working", "waiting"],
@@ -179,7 +236,7 @@ describe("sidebar status authority", () => {
     await boot()
     const staleList = deferred<{ sessions: ApiSessionSummary[] }>()
     fakeRef.current.respond = (method) =>
-      method === "session/list"
+      method === "workbench/list"
         ? staleList.promise
         : sessionSummary({ active: true, status: "waiting" })
     const loading = useSidebarStore.getState().loadSessions(undefined)
@@ -218,7 +275,7 @@ describe("sidebar status authority", () => {
     fakeRef.current.respond = () => sessionSummary({ status: "idle" })
     fakeRef.current.emitSidebarChanged({ sessionId: session.id })
     await vi.waitFor(() => expect(firstRow()?.status).toBe("idle"))
-    expect(firstRow()?.latestCompletionSeq).toBe(2)
+    expect(firstRow()).toHaveProperty("latestCompletionSeq", 2)
   })
 })
 
@@ -243,7 +300,7 @@ it("updates unopened rows without dropping loaded pages or the next cursor", asy
   }
   await useSidebarStore.getState().loadSessions(undefined, { append: true })
   const before = useSidebarStore.getState().sessionsByProject[""]
-  const listReads = fakeRef.current.requestsFor("session/list").length
+  const listReads = fakeRef.current.requestsFor("workbench/list").length
   useSidebarStore.setState({
     sessionsByProject: {
       ...useSidebarStore.getState().sessionsByProject,
@@ -270,7 +327,7 @@ it("updates unopened rows without dropping loaded pages or the next cursor", asy
     nextCursor: "pinned_page_2",
     sessions: [{ id: "session_45", status: "waiting", sectionId: "pinned" }],
   })
-  expect(fakeRef.current.requestsFor("session/list")).toHaveLength(listReads)
+  expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(listReads)
   expect(fakeRef.current.requestsFor("session/read")).toEqual([])
 
   await useSidebarStore.getState().loadSessions(undefined, { append: true })
@@ -278,7 +335,7 @@ it("updates unopened rows without dropping loaded pages or the next cursor", asy
     useSidebarStore.getState().sessionsByProject[""]?.sessions,
   ).toHaveLength(61)
   expect(
-    fakeRef.current.requestsFor("session/list").at(-1)?.params,
+    fakeRef.current.requestsFor("workbench/list").at(-1)?.params,
   ).toMatchObject({
     cursor: "page_3",
   })
@@ -312,7 +369,7 @@ describe("sidebar session discovery", () => {
         "sidebar:section:pinned": { sessions: [] },
       },
     })
-    const listReads = fakeRef.current.requestsFor("session/list").length
+    const listReads = fakeRef.current.requestsFor("workbench/list").length
     fakeRef.current.respond = () => independent
     fakeRef.current.emitSidebarChanged({ sessionId: independent.id })
     await vi.waitFor(() => expect(firstRow()?.title).toBe("Independent worker"))
@@ -330,7 +387,9 @@ describe("sidebar session discovery", () => {
     expect(lists.project_2?.sessions).toEqual([])
     expect(lists["sidebar:archived"]?.sessions).toEqual([])
     expect(lists["sidebar:section:pinned"]?.sessions).toEqual([])
-    expect(fakeRef.current.requestsFor("session/list")).toHaveLength(listReads)
+    expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(
+      listReads,
+    )
     expect(fakeRef.current.requestsFor("session/read")).toEqual([])
   })
 
@@ -341,7 +400,7 @@ describe("sidebar session discovery", () => {
       nextCursor: string
     }>()
     fakeRef.current.respond = (method) =>
-      method === "session/list" ? staleList.promise : independent
+      method === "workbench/list" ? staleList.promise : independent
     const loading = useSidebarStore.getState().loadSessions(undefined)
     fakeRef.current.emitSidebarChanged({ sessionId: independent.id })
     await vi.waitFor(() => expect(firstRow()?.id).toBe(independent.id))
@@ -420,7 +479,7 @@ describe("sidebar session discovery", () => {
     fakeRef.current.respond = () => replacement
     fakeRef.current.emitSidebarChanged({ sessionId: replacement.id })
     await vi.waitFor(() =>
-      expect(firstRow()?.rolloutId).toBe("rollout_replacement"),
+      expect(firstRow()).toHaveProperty("rolloutId", "rollout_replacement"),
     )
 
     expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual([

@@ -99,6 +99,8 @@ export function WorkspaceFrame({
       state.sessions.find((session) => session.id === state.sessionId)
         ?.projectId,
   )
+  const draftProjectId = useEngineStore((state) => state.draftProjectId)
+  const draftCwd = useEngineStore((state) => state.draftCwd)
   const external = externalEngine !== undefined
   const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
@@ -112,13 +114,15 @@ export function WorkspaceFrame({
       : selectedSession?.id === nativeSessionId
         ? selectedSession.projectId
         : undefined
-  const projectId =
-    external && externalSessionId !== undefined
-      ? externalProjectId
-      : nativeProject
+  const projectId = external
+    ? externalSessionId === undefined
+      ? draftProjectId
+      : externalProjectId
+    : nativeProject
   const projectName = projects.find((project) => project.id === projectId)?.name
   const sessionId = external
-    ? (externalSessionId ?? `engine-draft:${externalEngine}`)
+    ? (externalSessionId ??
+      `engine-draft:${externalEngine}:${draftProjectId ?? ""}`)
     : nativeSessionId
   const workspaceSessionId = external ? sessionId : nativeThreadId
   const visibleTabs = tabs.filter(
@@ -196,7 +200,7 @@ export function WorkspaceFrame({
         : undefined
   const cwd = external
     ? externalSessionId === undefined
-      ? nativeCwd
+      ? draftCwd
       : externalCwd
     : nativeCwd
   const mainVisible = !open || !expanded

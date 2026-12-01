@@ -452,6 +452,12 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
       const result = adaptHandlerResult(
         await context.handlers.updateSidebar(params),
       )
+      if (
+        isRecord(params) &&
+        typeof params.sessionId === "string" &&
+        context.engines?.hasSession(params.sessionId)
+      )
+        context.engines.catalogChanged(params.sessionId)
       context.broadcastNotification(sidebarChangedMethod, {
         sidebar: result,
         ...(isRecord(params) &&
@@ -463,6 +469,16 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
       return { result }
     },
   },
+  handlerEntry(
+    "workbench/list",
+    () => undefined,
+    (handlers, params) => handlers.listWorkbench(params),
+  ),
+  handlerEntry(
+    "workbench/search",
+    () => undefined,
+    (handlers, params) => handlers.searchWorkbench(params),
+  ),
   handlerEntry<ApiListSessionsResponse>(
     "session/list",
     // Unserialized, mirroring Codex's thread/list.
