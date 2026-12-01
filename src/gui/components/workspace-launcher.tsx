@@ -1,11 +1,23 @@
-import { ArrowUpRight, Globe, Search } from "lucide-react"
+import {
+  ArrowUpRight,
+  Globe,
+  Search,
+  SquareArrowOutUpLeft,
+  Trash2,
+} from "lucide-react"
 import { type Ref, useEffect, useState } from "react"
+import type { ApiSideChatSummary } from "../../protocol/application.ts"
 import { normalizeBrowserUrl } from "../../protocol/workspace-browser-url.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
+import {
+  hasUnreadReply,
+  useSessionReadStore,
+} from "../store/session-read-store.ts"
 import type { WorkspaceView } from "../store/workspace-store.ts"
 import { FileGlyph } from "./file-glyph.tsx"
+import { UnreadDot } from "./session-status.tsx"
 import { workspaceViews } from "./workspace-views.ts"
 import "./workspace-launcher.css"
 
@@ -28,6 +40,9 @@ export function WorkspaceLauncher({
   apiBase,
   cwd,
   external,
+  sideChats = [],
+  onOpenChat,
+  onManageChat,
   inputRef,
   onOpenView,
   onOpenFile,
@@ -37,12 +52,16 @@ export function WorkspaceLauncher({
   apiBase: string
   cwd: string | undefined
   external: boolean
+  sideChats?: readonly ApiSideChatSummary[]
+  onOpenChat?(chat: ApiSideChatSummary): void
+  onManageChat?(id: string, action: "promote" | "delete"): void
   inputRef: Ref<HTMLInputElement> | undefined
   onOpenView: (view: WorkspaceView) => void
   onOpenFile: (path: string, cwd: string) => void
   onOpenUrl: (url: string) => void
 }>) {
   const { t } = useTranslation()
+  const readSeqs = useSessionReadStore((state) => state.readSeqs)
   const [query, setQuery] = useState("")
   const [search, setSearch] = useState<{
     term: string
@@ -185,6 +204,59 @@ export function WorkspaceLauncher({
                 <Icon size={18} aria-hidden="true" />
                 <span>{t(option.label)}</span>
               </button>
+            )
+          })}
+        </section>
+      )}
+      {!term && sideChats.length > 0 && (
+        <section
+          className="side-chat-history"
+          aria-label={t("Side chat history")}
+        >
+          <h3>{t("Side chat history")}</h3>
+          {sideChats.map((chat) => {
+            const title = chat.title ?? t("Side chat")
+            const unread =
+              !chat.running &&
+              chat.lastTurnStatus !== "failed" &&
+              hasUnreadReply(readSeqs, apiBase, chat)
+            return (
+              <fieldset key={chat.id} aria-label={title}>
+                <button
+                  className="side-chat-history-title"
+                  type="button"
+                  title={title}
+                  aria-label={title}
+                  onClick={() => onOpenChat?.(chat)}
+                >
+                  {unread && <UnreadDot />}
+                  {title}
+                </button>
+                {chat.running ? (
+                  <small>{t("Running")}</small>
+                ) : chat.lastTurnStatus === "failed" ? (
+                  <small>{t("Failed")}</small>
+                ) : null}
+                <button
+                  type="button"
+                  className="sidebar-icon"
+                  title={t("Move to main conversations")}
+                  aria-label={t("Move to main conversations")}
+                  onClick={() => onManageChat?.(chat.id, "promote")}
+                >
+                  <SquareArrowOutUpLeft size={15} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="sidebar-icon side-chat-history-delete"
+                  title={t("Delete")}
+                  aria-label={t("Delete")}
+                  disabled={chat.running}
+                  onClick={() => onManageChat?.(chat.id, "delete")}
+                >
+                  <Trash2 size={15} aria-hidden="true" />
+                </button>
+              </fieldset>
             )
           })}
         </section>

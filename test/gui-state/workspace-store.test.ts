@@ -269,47 +269,6 @@ it("removes a deleted session's workspace tabs and leaves other sessions intact"
   ).toEqual([])
 })
 
-it("opens a fresh side chat when the previous one has expired", async () => {
-  const { useWorkspaceStore } = await import(
-    "../../src/gui/store/workspace-store.ts"
-  )
-  const store = useWorkspaceStore.getState()
-  store.setSession("parent")
-  const previous = store.addTab("chat", "parent")
-  store.updateChatStatus(previous, {
-    hasMessages: true,
-    expiresAt: "2020-01-01T00:00:00.000Z",
-  })
-  store.askInSideChat(
-    {
-      id: "quote",
-
-      text: "Explain this",
-      source: {
-        sessionId: "session_1",
-        messageId: "response_1",
-        kind: "message",
-        label: "Main response",
-      },
-    },
-    "parent",
-  )
-  const current = useWorkspaceStore.getState()
-  expect(selectWorkspacePresentation(current).activeId).not.toBe(previous)
-  expect(current.tabs.find((tab) => tab.id === previous)).toMatchObject({
-    expiresAt: "2020-01-01T00:00:00.000Z",
-  })
-  expect(
-    current.tabs.find(
-      (tab) => tab.id === selectWorkspacePresentation(current).activeId,
-    ),
-  ).toMatchObject({
-    kind: "chat",
-    workspaceSessionId: "parent",
-    excerpts: [{ id: "quote" }],
-  })
-})
-
 it("keeps selected context in its explicit side draft and advances focus only when adding", async () => {
   const { useWorkspaceStore } = await import(
     "../../src/gui/store/workspace-store.ts"
@@ -334,7 +293,7 @@ it("keeps selected context in its explicit side draft and advances focus only wh
   ).toBe(first)
   expect(
     useWorkspaceStore.getState().tabs.find((tab) => tab.id === first),
-  ).toMatchObject({ excerpts: [excerpt], composerFocusRevision: 1 })
+  ).toMatchObject({ excerpts: [excerpt], composerFocusRevision: 2 })
   expect(
     useWorkspaceStore.getState().tabs.find((tab) => tab.id === second),
   ).toMatchObject({ excerpts: [] })
@@ -342,73 +301,15 @@ it("keeps selected context in its explicit side draft and advances focus only wh
   store.addChatExcerpt(first, { ...excerpt, id: "again" })
   expect(
     useWorkspaceStore.getState().tabs.find((tab) => tab.id === first),
-  ).toMatchObject({ composerFocusRevision: 2 })
+  ).toMatchObject({ composerFocusRevision: 3 })
   store.setSession("another")
   store.addChatExcerpt(first, { ...excerpt, id: "stale" })
   expect(
     useWorkspaceStore.getState().tabs.find((tab) => tab.id === first),
-  ).toMatchObject({ composerFocusRevision: 2 })
+  ).toMatchObject({ composerFocusRevision: 3 })
 })
 
-it.each([
-  { expired: true, expiresAt: "2099-01-01T00:00:00.000Z" },
-  { expired: false, expiresAt: "2020-01-01T00:00:00.000Z" },
-])("keeps an expired side draft frozen even before its UI updates: %j", async (expiry) => {
-  const { useWorkspaceStore } = await import(
-    "../../src/gui/store/workspace-store.ts"
-  )
-  const store = useWorkspaceStore.getState()
-  store.setSession("main")
-  const id = store.addTab("chat", "main")
-  const excerpt = {
-    id: "quote",
-    text: "Answer",
-    source: {
-      kind: "message" as const,
-      label: "Response",
-      sessionId: "side",
-      messageId: "answer",
-    },
-    anchor: { startOffset: 0, endOffset: 6 },
-  }
-  store.addChatExcerpt(id, excerpt)
-  store.updateChatDraft(id, inputParts("Unsent question"), [excerpt])
-  const other = store.addTab("chat", "main")
-  store.updateChatStatus(id, { hasMessages: true, ...expiry })
-
-  store.addChatExcerpt(id, { ...excerpt, id: "late" })
-  store.updateChatExcerpt(id, { ...excerpt, comment: "Late edit" })
-  store.removeChatExcerpt(id, excerpt.id)
-
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
-  ).toBe(other)
-  expect(
-    useWorkspaceStore.getState().tabs.find((tab) => tab.id === id),
-  ).toMatchObject({
-    draft: inputParts("Unsent question"),
-    excerpts: [excerpt],
-    composerFocusRevision: 1,
-  })
-
-  store.updateChatStatus(id, {
-    hasMessages: true,
-    expiresAt: "2099-01-01T00:00:00.000Z",
-    expired: false,
-  })
-  store.addChatExcerpt(id, { ...excerpt, id: "renewed" })
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
-  ).toBe(id)
-  expect(
-    useWorkspaceStore.getState().tabs.find((tab) => tab.id === id),
-  ).toMatchObject({
-    excerpts: [excerpt, { ...excerpt, id: "renewed" }],
-    composerFocusRevision: 2,
-  })
-})
-
-it("asks in a distinct side chat and does not choose between unrelated idle drafts", async () => {
+it("asks in a distinct side chat and reuses the most recently activated idle sibling", async () => {
   const { useWorkspaceStore } = await import(
     "../../src/gui/store/workspace-store.ts"
   )
@@ -440,10 +341,10 @@ it("asks in a distinct side chat and does not choose between unrelated idle draf
   ).not.toBe(first)
   expect(
     selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
-  ).not.toBe(second)
+  ).toBe(second)
   expect(
     useWorkspaceStore.getState().tabs.filter((tab) => tab.kind === "chat"),
-  ).toHaveLength(3)
+  ).toHaveLength(2)
 })
 
 it("repairs an inactive session's selection without changing the active session", async () => {
@@ -498,31 +399,42 @@ it("cannot activate or add excerpts to a tab owned by another session", async ()
   ).toMatchObject({ excerpts: [] })
 })
 
-it("replaces background chat status without retaining ended turns or old errors", async () => {
+it("reuses a previously running side chat once its background turn ends", async () => {
   const { useWorkspaceStore } = await import(
     "../../src/gui/store/workspace-store.ts"
   )
   const store = useWorkspaceStore.getState()
   store.setSession("first")
-  const first = store.addTab("chat", "first")
-  store.updateChatStatus(first, {
-    hasMessages: true,
-    activeTurnId: "turn",
-    error: "Old failure",
-    expired: true,
+  const first = store.reopenSideChat("first", {
+    id: "child",
+    rolloutId: "rollout",
+    running: true,
+    updatedAt: "2026-11-01",
   })
-  store.setSession("second")
+  const excerpt = {
+    id: "quote",
+    text: "Context",
+    source: { kind: "file" as const, label: "File", path: "/repo/file.ts" },
+  }
+  store.askInSideChat(excerpt, "first")
   const second = selectWorkspacePresentation(
     useWorkspaceStore.getState(),
   ).activeId
-  store.updateChatStatus(first, { hasMessages: true, expired: false })
-  const tab = useWorkspaceStore.getState().tabs.find((tab) => tab.id === first)
-  expect(tab).not.toHaveProperty("activeTurnId")
-  expect(tab).not.toHaveProperty("error")
-  expect(tab).toMatchObject({ hasMessages: true, expired: false })
+  expect(second).not.toBe(first)
+  if (second) store.closeTab(second)
+  store.setSession("second")
+  store.setChatRunning(first, false)
   expect(
     selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
-  ).toBe(second)
+  ).toBeUndefined()
+  store.setSession("first")
+  store.askInSideChat(excerpt, "first")
+  expect(
+    selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
+  ).toBe(first)
+  expect(
+    useWorkspaceStore.getState().tabs.find((tab) => tab.id === first),
+  ).toMatchObject({ excerpts: [excerpt] })
 })
 
 it("edits and removes an excerpt only in the named side draft", async () => {

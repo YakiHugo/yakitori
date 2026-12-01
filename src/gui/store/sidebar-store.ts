@@ -258,12 +258,14 @@ function withSidebarStatus(
   status: ApiSessionSummary,
 ): ApiSessionSummary {
   if (session.rolloutId !== status.rolloutId) return status
+  const { sideChats: _sideChats, ...base } = session
   const latestCompletionSeq = Math.max(
     session.latestCompletionSeq ?? 0,
     status.latestCompletionSeq ?? 0,
   )
   return {
-    ...session,
+    ...base,
+    ...(status.sideChats ? { sideChats: status.sideChats } : {}),
     seq: Math.max(session.seq, status.seq),
     active: status.active === true,
     ...(status.status === undefined ? {} : { status: status.status }),
@@ -276,6 +278,7 @@ function projectSessionSummary(
   key: string,
   summary: ApiSessionSummary,
 ): ProjectSessionList {
+  if (summary.placement === "side") return list
   if (list.sessions.some((session) => session.id === summary.id))
     return {
       ...list,
@@ -311,6 +314,7 @@ function projectSessionSummary(
 }
 
 function sessionMatchesList(session: ApiSessionSummary, key: string): boolean {
+  if (session.placement === "side") return false
   if (key === "sidebar:archived") return session.archived === true
   if (session.archived === true) return false
   if (key.startsWith("sidebar:section:")) {
@@ -648,7 +652,8 @@ export function createSidebarStore(
                     ),
                   ),
                 }))
-                if (summary.active) host.activeSessionDiscovered(sessionId)
+                if (summary.active && summary.placement !== "side")
+                  host.activeSessionDiscovered(sessionId)
               },
               isCurrent,
               false,

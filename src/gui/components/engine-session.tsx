@@ -1,20 +1,24 @@
+import { Trash2 } from "lucide-react"
 import { useEffect, useId, useMemo, useRef, useState } from "react"
-import { flushSync } from "react-dom"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
 import { useChatInterrupt } from "../hooks/use-chat-interrupt.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { textInputDraft } from "../input-draft.ts"
+import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
   answerEnginePermission,
   cancelEngineTurn,
   chooseNewEngine,
+  clearEngineSelection,
   configureEngineSession,
   selectEngineSession,
   sendEngineInput,
   useEngineStore,
 } from "../store/engine-store.ts"
-import { useSessionStore } from "../store/renderer-stores.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { presentTool } from "../tool-presentation.ts"
 import { ToolDetailView, ToolFileLocations } from "./cells/tool-detail.tsx"
 import { ComposerSurface } from "./composer-surface.tsx"
@@ -23,8 +27,10 @@ import {
   type ConversationCapabilities,
   ConversationScopeContext,
 } from "./conversation-scope.tsx"
-import { ExcerptSourceLayer, requestExcerptEdit } from "./excerpt-source.tsx"
-import { SelectionActions } from "./selection-actions.tsx"
+import { ExcerptSourceLayer } from "./excerpt-source.tsx"
+import { SessionStatus } from "./session-status.tsx"
+import { SidebarDialog, SidebarMenu } from "./sidebar-surfaces.tsx"
+import { Button } from "./ui/button.tsx"
 import { Select } from "./ui/select.tsx"
 
 export function EngineSelector() {
@@ -59,6 +65,9 @@ export function EngineSessionItems() {
   const { t } = useTranslation()
   const sessions = useEngineStore((state) => state.sessions)
   const selected = useEngineStore((state) => state.sessionId)
+  const [deleting, setDeleting] = useState<string>()
+  const [pending, setPending] = useState(false)
+  const [deleteError, setDeleteError] = useState<string>()
   if (sessions.length === 0) return null
   return (
     <section aria-label={t("External engine sessions")} className="mt-4">
@@ -66,21 +75,102 @@ export function EngineSessionItems() {
         {t("External engines")}
       </h2>
       {sessions.map((session) => (
-        <button
+        <div
           key={session.id}
-          type="button"
-          className="sidebar-row w-full text-left"
-          aria-current={selected === session.id ? "page" : undefined}
-          onClick={() => void selectEngineSession(session)}
+          className="sidebar-session group"
+          data-selected={selected === session.id}
         >
-          <span className="truncate">
-            {session.title ?? t("Untitled session")}
-          </span>
-          <span className="ml-auto text-xs text-muted-foreground">
-            {session.engineId}
-          </span>
-        </button>
+          <SidebarMenu
+            label={t(
+              "Session actions for {0}",
+              session.title ?? t("Untitled session"),
+            )}
+            items={[
+              {
+                label: t("Delete conversation"),
+                destructive: true,
+                icon: <Trash2 size={15} />,
+                action: () => {
+                  setDeleteError(undefined)
+                  setDeleting(session.id)
+                },
+              },
+            ]}
+          >
+            <button
+              type="button"
+              className="sidebar-row min-w-0 flex-1 text-left"
+              aria-current={selected === session.id ? "page" : undefined}
+              onClick={() => void selectEngineSession(session)}
+            >
+              <SessionStatus
+                session={{
+                  ...session,
+                  rolloutId: session.id,
+                }}
+              />
+              <span className="truncate">
+                {session.title ?? t("Untitled session")}
+              </span>
+              <span className="ml-auto text-xs text-muted-foreground">
+                {session.engineId}
+              </span>
+            </button>
+          </SidebarMenu>
+        </div>
       ))}
+      {deleting && (
+        <SidebarDialog
+          title={t("Delete conversation?")}
+          onClose={() => setDeleting(undefined)}
+          dismissible={!pending}
+        >
+          <p>
+            {t(
+              "Running side chats will stop. This conversation and its attached side chats will be permanently deleted, and unsaved file drafts will close.",
+            )}
+          </p>
+          {deleteError && <p role="alert">{deleteError}</p>}
+          <div className="mt-5 flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              disabled={pending}
+              onClick={() => setDeleting(undefined)}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={pending}
+              onClick={async () => {
+                setPending(true)
+                try {
+                  await getAppRpcClient(
+                    useSessionStore.getState().apiBase,
+                  ).request("engineSession/delete", { sessionId: deleting })
+                  useWorkspaceStore.getState().removeSession(deleting)
+                  if (useEngineStore.getState().sessionId === deleting)
+                    clearEngineSelection()
+                  useEngineStore.setState((state) => ({
+                    sessions: state.sessions.filter(
+                      (session) => session.id !== deleting,
+                    ),
+                  }))
+                  setDeleting(undefined)
+                } catch (error) {
+                  setDeleteError(
+                    error instanceof Error ? error.message : String(error),
+                  )
+                } finally {
+                  setPending(false)
+                }
+              }}
+            >
+              {t("Confirm")}
+            </Button>
+          </div>
+        </SidebarDialog>
+      )}
     </section>
   )
 }
@@ -128,7 +218,7 @@ export function EngineConversation() {
     view?.chrome.prompt ?? descriptor?.capabilities.prompt
   const capabilities: ConversationCapabilities = {
     editable: false,
-    supportsContextExcerpts: promptCapabilities?.embeddedContext === true,
+    supportsContextExcerpts: true,
     historyOwnership: "observed",
   }
   const excerpts = state.draft.references ?? []
@@ -193,6 +283,14 @@ export function EngineConversation() {
             }}
           />
           {state.loading && <p role="status">{t("Loading conversation…")}</p>}
+          {state.snapshot?.session.inheritedContext?.summary && (
+            <details>
+              <summary>{t("Show inherited conversation")}</summary>
+              <p className="whitespace-pre-wrap">
+                {state.snapshot.session.inheritedContext.summary}
+              </p>
+            </details>
+          )}
           {view === undefined ? null : (
             <ConversationScopeContext.Provider
               value={{
@@ -286,36 +384,14 @@ export function EngineConversation() {
         </fieldset>
       ))}
       {capabilities.supportsContextExcerpts && state.sessionId !== undefined ? (
-        <>
-          <ExcerptSourceLayer
-            items={excerpts.map((excerpt, index) => ({
-              excerpt,
-              number: index + 1,
-              ownerId: excerptOwnerId,
-              conversation: t("engine conversation"),
-            }))}
-          />
-          <SelectionActions
-            sourceRoot={scroll}
-            onAddToConversation={(excerpt) => {
-              if (useEngineStore.getState().sessionId !== state.sessionId)
-                return
-              flushSync(() =>
-                useEngineStore.setState(({ draft }) => ({
-                  draft: inputContent(draft, [
-                    ...(draft.references ?? []),
-                    excerpt,
-                  ]),
-                })),
-              )
-              requestExcerptEdit({
-                ownerId: excerptOwnerId,
-                excerptId: excerpt.id,
-                creating: true,
-              })
-            }}
-          />
-        </>
+        <ExcerptSourceLayer
+          items={excerpts.map((excerpt, index) => ({
+            excerpt,
+            number: index + 1,
+            ownerId: excerptOwnerId,
+            conversation: t("engine conversation"),
+          }))}
+        />
       ) : null}
       <ComposerSurface
         sessionId={state.sessionId}
@@ -350,6 +426,35 @@ export function EngineConversation() {
           }))
         }
         onSubmit={(draft) => {
+          const text = inputContentText(draft)
+          if (
+            state.engineId &&
+            !draft.attachments.length &&
+            !excerpts.length &&
+            /^\/side(?:\s|$)/.test(text)
+          ) {
+            const question = text.slice(5).trim()
+            const parent =
+              state.snapshot?.session.id === state.sessionId
+                ? state.snapshot
+                : undefined
+            const { currentProject, projects } = useSidebarStore.getState()
+            const projectId =
+              parent?.session.projectId ??
+              (!state.sessionId ? currentProject : undefined)
+            const cwd =
+              parent?.session.cwd ??
+              projects.find((project) => project.id === projectId)?.roots[0]
+            useWorkspaceStore.getState().addTab("chat", state.sessionId, {
+              engineId: state.engineId,
+              ...(parent ? { throughSeq: parent.events.at(-1)?.seq ?? 0 } : {}),
+              ...(cwd ? { cwd } : {}),
+              ...(projectId ? { projectId } : {}),
+              ...(question ? { question } : {}),
+            })
+            useEngineStore.setState({ draft: textInputDraft("") })
+            return
+          }
           if (!view?.activeTurnId && !uncertain) {
             const content = inputContent(
               draft,
@@ -397,7 +502,12 @@ export function EngineConversation() {
         readingAttachments={false}
         onAttachmentError={(error) => useEngineStore.setState({ error })}
         allowCommands={false}
-        engineCommands={view?.chrome.commands}
+        engineCommands={[
+          { name: "/side", description: t("Start a side chat") },
+          ...(view?.chrome.commands.filter(
+            (command) => command.name !== "/side",
+          ) ?? []),
+        ]}
         allowAttachments={
           promptCapabilities?.image === true ||
           promptCapabilities?.embeddedContext === true

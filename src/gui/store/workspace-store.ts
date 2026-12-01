@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import type { ApiSideChatSummary } from "../../protocol/application.ts"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
 import type { InputDraft } from "../../protocol/user-input.ts"
 import { textInputDraft } from "../input-draft.ts"
@@ -10,6 +11,14 @@ export type WorkspaceView =
   | "chat"
   | "computer"
   | "agents"
+export type SideChatOrigin = {
+  engineId?: string
+  throughSeq?: number
+  cwd?: string
+  projectId?: string
+  question?: string
+}
+
 export type WorkspaceTab = (
   | { id: string; kind: "launcher" | "files" | "computer" }
   | {
@@ -35,32 +44,23 @@ export type WorkspaceTab = (
   | {
       id: string
       kind: "chat"
+      sessionId?: string
+      origin?: SideChatOrigin
       draft: InputDraft
       composerFocusRevision?: number
       excerpts: readonly ContextExcerpt[]
       sourceSessionId?: string
+      ordinal?: number
       title?: string
-      hasMessages?: boolean
-      activeTurnId?: string
-      expiresAt?: string
-      expired?: boolean
-      error?: string
+      running?: boolean
     }
 ) & { workspaceSessionId?: string | undefined }
-
-export function isSideChatExpired(
-  tab: Extract<WorkspaceTab, { kind: "chat" }>,
-): boolean {
-  return (
-    tab.expired === true ||
-    (tab.expiresAt !== undefined && Date.now() >= Date.parse(tab.expiresAt))
-  )
-}
 
 export type WorkspacePresentation = Readonly<{
   open: boolean
   expanded: boolean
   activeId: string | undefined
+  recentChatIds?: readonly string[]
 }>
 
 type WorkspaceStore = {
@@ -72,7 +72,18 @@ type WorkspaceStore = {
   setSession(sessionId: string | undefined): void
   removeSession(sessionId: string): void
   activate(id: string): void
-  addTab(kind: WorkspaceView | "launcher", sourceSessionId?: string): string
+  addTab(
+    kind: WorkspaceView | "launcher",
+    sourceSessionId?: string,
+    origin?: SideChatOrigin,
+  ): string
+  reopenSideChat(
+    sourceSessionId: string,
+    activity: ApiSideChatSummary,
+    origin?: SideChatOrigin,
+  ): string
+  bindSideChat(id: string, sessionId: string): void
+  consumeChatFocus(id: string, revision: number): void
   closeTab(id: string): void
   openFile(path: string, cwd: string): void
   openChanges(path?: string, staged?: boolean): void
@@ -87,20 +98,12 @@ type WorkspaceStore = {
     excerpt: ContextExcerpt,
     sourceSessionId?: string,
     sourceTabId?: string,
+    origin?: SideChatOrigin,
   ): void
   addChatExcerpt(id: string, excerpt: ContextExcerpt): void
   updateChatExcerpt(tabId: string, excerpt: ContextExcerpt): void
   removeChatExcerpt(tabId: string, id: string): void
-  updateChatStatus(
-    id: string,
-    status: {
-      hasMessages: boolean
-      activeTurnId?: string
-      expiresAt?: string
-      expired?: boolean
-      error?: string
-    },
-  ): void
+  setChatRunning(id: string, running: boolean): void
   setBrowserTitle(id: string, title: string): void
   updateChatDraft(
     id: string,
@@ -203,9 +206,18 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const current = get()
     const tab = current.tabs.find((candidate) => candidate.id === id)
     if (!tab || tab.workspaceSessionId !== current.sessionId) return
-    set(updatePresentation(current, { open: true, activeId: id }))
+    const recent = selectWorkspacePresentation(current).recentChatIds ?? []
+    set(
+      updatePresentation(current, {
+        open: true,
+        activeId: id,
+        ...(tab.kind === "chat"
+          ? { recentChatIds: [id, ...recent.filter((other) => other !== id)] }
+          : {}),
+      }),
+    )
   },
-  addTab(kind, sourceSessionId) {
+  addTab(kind, sourceSessionId, origin) {
     const reusable =
       kind === "launcher" ||
       kind === "changes" ||
@@ -225,10 +237,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return reusable.id
     }
     const id = `workspace_${crypto.randomUUID()}`
-    const count = get().tabs.filter(
-      (tab) =>
-        tab.kind === "chat" && tab.workspaceSessionId === get().sessionId,
-    ).length
+    const ordinal =
+      get().tabs.reduce(
+        (highest, tab) =>
+          tab.kind === "chat" && tab.workspaceSessionId === get().sessionId
+            ? Math.max(highest, tab.ordinal ?? 1)
+            : highest,
+        0,
+      ) + 1
     const tab: WorkspaceTab =
       kind === "chat"
         ? {
@@ -237,9 +253,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             ...(get().sessionId === undefined
               ? {}
               : { workspaceSessionId: get().sessionId }),
-            draft: textInputDraft(""),
+            draft: textInputDraft(origin?.question ?? ""),
+            composerFocusRevision: 1,
+            ...(origin === undefined ? {} : { origin }),
             excerpts: [],
-            title: count === 0 ? "Side chat" : `Side chat ${count + 1}`,
+            ordinal,
             ...(sourceSessionId === undefined ? {} : { sourceSessionId }),
           }
         : kind === "agents"
@@ -262,6 +280,54 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     get().activate(id)
     return id
   },
+  reopenSideChat(sourceSessionId, activity, origin) {
+    const current = get()
+    const open = current.tabs.find(
+      (tab) =>
+        tab.kind === "chat" &&
+        tab.sessionId === activity.id &&
+        tab.workspaceSessionId === current.sessionId,
+    )
+    if (open) {
+      current.activate(open.id)
+      return open.id
+    }
+    const id = current.addTab("chat", sourceSessionId, origin)
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.kind === "chat" && tab.id === id
+          ? {
+              ...tab,
+              sessionId: activity.id,
+              running: activity.running,
+              ...(activity.title ? { title: activity.title } : {}),
+            }
+          : tab,
+      ),
+    }))
+    return id
+  },
+  bindSideChat(id, sessionId) {
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.kind === "chat" && tab.id === id ? { ...tab, sessionId } : tab,
+      ),
+    }))
+  },
+  consumeChatFocus(id, revision) {
+    set((state) => ({
+      tabs: state.tabs.map((tab) => {
+        if (
+          tab.kind !== "chat" ||
+          tab.id !== id ||
+          tab.composerFocusRevision !== revision
+        )
+          return tab
+        const { composerFocusRevision: _focus, ...rest } = tab
+        return rest
+      }),
+    }))
+  },
   closeTab(id) {
     const current = get()
     const index = current.tabs.findIndex((tab) => tab.id === id)
@@ -271,21 +337,25 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       tabs: remaining,
       presentationBySession: Object.fromEntries(
         Object.entries(current.presentationBySession).map(
-          ([session, presentation]) => [
-            session,
-            presentation.activeId === id
-              ? {
-                  ...presentation,
-                  activeId: remaining
-                    .filter(
-                      (tab) =>
-                        tab.workspaceSessionId ===
-                        (session === "" ? undefined : session),
-                    )
-                    .at(-1)?.id,
-                }
-              : presentation,
-          ],
+          ([session, presentation]) => {
+            const recentChatIds = presentation.recentChatIds?.filter(
+              (other) => other !== id,
+            )
+            const activeId =
+              presentation.activeId === id
+                ? remaining.findLast(
+                    (tab) => tab.workspaceSessionId === (session || undefined),
+                  )?.id
+                : presentation.activeId
+            return [
+              session,
+              {
+                ...presentation,
+                activeId,
+                ...(recentChatIds ? { recentChatIds } : {}),
+              },
+            ]
+          },
         ),
       ),
     })
@@ -431,22 +501,32 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       }),
     })
   },
-  askInSideChat(excerpt, sourceSessionId, sourceTabId) {
+  askInSideChat(excerpt, sourceSessionId, sourceTabId, origin) {
     const state = get()
     const available = state.tabs.filter(
       (tab) =>
         tab.kind === "chat" &&
         tab.id !== sourceTabId &&
         tab.workspaceSessionId === state.sessionId &&
-        !tab.activeTurnId &&
-        !isSideChatExpired(tab) &&
-        tab.sourceSessionId === sourceSessionId,
+        !tab.running &&
+        tab.origin?.engineId === origin?.engineId,
     )
     const current =
       available.find(
         (tab) => tab.id === selectWorkspacePresentation(state).activeId,
-      ) ?? (available.length === 1 ? available[0] : undefined)
-    const id = current?.id ?? get().addTab("chat", sourceSessionId)
+      ) ??
+      selectWorkspacePresentation(state)
+        .recentChatIds?.map((id) => available.find((tab) => tab.id === id))
+        .find(Boolean) ??
+      available.at(-1)
+    const source = state.tabs.find(
+      (tab) => tab.kind === "chat" && tab.id === sourceTabId,
+    )
+    const forkSource =
+      !origin?.engineId && source?.kind === "chat"
+        ? (source.sessionId ?? sourceSessionId)
+        : sourceSessionId
+    const id = current?.id ?? get().addTab("chat", forkSource, origin)
     get().addChatExcerpt(id, excerpt)
   },
   addChatExcerpt(id, excerpt) {
@@ -456,7 +536,6 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         (tab) =>
           tab.id === id &&
           tab.kind === "chat" &&
-          !isSideChatExpired(tab) &&
           tab.workspaceSessionId === state.sessionId,
       )
     )
@@ -479,7 +558,6 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       tabs: state.tabs.map((tab) =>
         tab.kind === "chat" &&
         tab.id === tabId &&
-        !isSideChatExpired(tab) &&
         tab.workspaceSessionId === state.sessionId
           ? {
               ...tab,
@@ -496,37 +574,19 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       tabs: state.tabs.map((tab) =>
         tab.kind === "chat" &&
         tab.id === tabId &&
-        !isSideChatExpired(tab) &&
         tab.workspaceSessionId === state.sessionId
           ? { ...tab, excerpts: tab.excerpts.filter((item) => item.id !== id) }
           : tab,
       ),
     }))
   },
-  updateChatStatus(id, status) {
-    const update = (tab: WorkspaceTab): WorkspaceTab => {
-      if (tab.id !== id || tab.kind !== "chat") return tab
-      const {
-        activeTurnId: _active,
-        expiresAt: _expires,
-        expired: _expired,
-        error: _error,
-        ...rest
-      } = tab
-      return { ...rest, ...status }
-    }
-    const current = get()
-    const tab = current.tabs.find((entry) => entry.id === id)
-    if (
-      tab?.kind !== "chat" ||
-      (tab.hasMessages === status.hasMessages &&
-        tab.activeTurnId === status.activeTurnId &&
-        tab.expiresAt === status.expiresAt &&
-        tab.expired === status.expired &&
-        tab.error === status.error)
-    )
-      return
-    set({ tabs: current.tabs.map(update) })
+  setChatRunning(id, running) {
+    const { tabs } = get()
+    const chat = tabs.find((tab) => tab.id === id)
+    if (chat?.kind !== "chat" || !!chat.running === running) return
+    set({
+      tabs: tabs.map((tab) => (tab.id === id ? { ...chat, running } : tab)),
+    })
   },
   setBrowserTitle(id, title) {
     const tab = get().tabs.find((entry) => entry.id === id)

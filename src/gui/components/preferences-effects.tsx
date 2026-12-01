@@ -1,3 +1,4 @@
+import { openCompletion } from "../completion-navigation.ts"
 import { useEffect } from "react"
 import { startCompletionNotifications } from "../completion-notifications.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
@@ -10,7 +11,17 @@ export function PreferencesEffects() {
   const appearance = usePreferencesStore((state) => state.appearance)
   const apiBase = useSessionStore((state) => state.apiBase)
   useEffect(
-    () => startCompletionNotifications(getAppRpcClient(apiBase), apiBase),
+    () =>
+      startCompletionNotifications(
+        getAppRpcClient(apiBase),
+        apiBase,
+        (target) => {
+          void openCompletion(target).catch((error: unknown) => {
+            if (useSessionStore.getState().apiBase === apiBase)
+              useSessionStore.setState({ message: String(error) })
+          })
+        },
+      ),
     [apiBase],
   )
   useEffect(() => {

@@ -68,7 +68,6 @@ export const zhCNCommon = {
   "Show sidebar (⌘B)": "显示侧边栏 (⌘B)",
   "Show workspace (⌘⇧B)": "显示工作区 (⌘⇧B)",
   "Slash commands": "斜杠命令",
-  "Start a temporary side chat": "开启临时对话",
   "Subscription account": "订阅账号",
   "Turn cancelled": "本轮已取消",
   "Turn failed": "本轮失败",

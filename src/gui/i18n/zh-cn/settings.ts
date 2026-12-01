@@ -44,7 +44,7 @@ export const zhCNSettings = {
   "API key budget resets": "API 密钥预算重置时间",
   "API protocol": "API 协议",
   Appearance: "外观",
-  "Applies to conversations and side chats.": "适用于主对话和临时对话。",
+  "Applies to conversations and side chats.": "适用于主对话和侧边聊天。",
   "Applying changes…": "正在应用更改…",
   Authentication: "身份验证",
   "Authentication is bound to this CLI account. Reconnect it if the CLI changes accounts.":

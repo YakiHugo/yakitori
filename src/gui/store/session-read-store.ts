@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import type { ApiSessionSummary } from "../../protocol/application.ts"
 
 const STORAGE_PREFIX = "yakitori.sessionReadSeq:"
 
@@ -8,6 +9,17 @@ export function sessionReadKey(
   rolloutId: string,
 ): string {
   return JSON.stringify([apiBase, sessionId, rolloutId])
+}
+
+export function hasUnreadReply(
+  readSeqs: Readonly<Record<string, number>>,
+  apiBase: string,
+  session: Pick<ApiSessionSummary, "id" | "rolloutId" | "latestCompletionSeq">,
+): boolean {
+  return (
+    (session.latestCompletionSeq ?? 0) >
+    (readSeqs[sessionReadKey(apiBase, session.id, session.rolloutId)] ?? 0)
+  )
 }
 
 function initialReadSeqs(): Record<string, number> {

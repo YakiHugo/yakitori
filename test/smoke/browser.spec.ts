@@ -1,21 +1,21 @@
-import { SessionDatabase } from "../../src/core/session-database.ts"
 import { once } from "node:events"
 import { readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { join, resolve } from "node:path"
 import { expect, type Page, test, type WebSocketRoute } from "@playwright/test"
 import { parse, stringify } from "smol-toml"
+import { SessionDatabase } from "../../src/core/session-database.ts"
 import {
   type ServerProcess,
   spawnServerProcess,
 } from "../../src/desktop/server-process.ts"
+import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import type {
   WorkspaceBrowserBridge,
   WorkspaceBrowserShowRequest,
   WorkspaceBrowserShowResult,
   WorkspaceBrowserState,
 } from "../../src/protocol/workspace-browser.ts"
-import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import {
   computerPreviewCatalog,
   computerPreviewFrame,
@@ -1832,7 +1832,58 @@ test("ACP negotiates image and quote input, configuration and available commands
   }
 })
 
-test("expired side chats dismiss excerpt actions and leave main chat quoting available", async ({
+test("an ACP side command sends to its own conversation and reopens from its parent", async ({
+  page,
+}) => {
+  const environment = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: environment.root,
+      env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    await page.goto(server.url)
+    await page.getByRole("combobox", { name: "New session engine" }).click()
+    await page.getByRole("option", { name: "Smoke ACP", exact: true }).click()
+    const main = page.getByRole("textbox", { name: "Message the Mate" })
+    await main.fill("Parent question")
+    await page.getByRole("button", { name: "Send", exact: true }).click()
+    await expect(
+      page.getByRole("region", { name: "Response", exact: true }),
+    ).toBeVisible()
+    await expect(
+      page.getByRole("button", { name: "Interrupt", exact: true }),
+    ).toHaveCount(0)
+    await main.fill("/side permission")
+    await page.getByRole("button", { name: "Send", exact: true }).click()
+    const side = page.locator("[data-side-chat-id]")
+    await side.getByRole("button", { name: "Allow this", exact: true }).click()
+    await expect(
+      side.getByRole("region", { name: "Response", exact: true }),
+    ).toContainText("opaque:allow/once")
+    await side
+      .getByRole("button", { name: "Show inherited conversation" })
+      .click()
+    await expect(side.getByText(/Parent question/)).toBeVisible()
+    await page
+      .getByRole("button", { name: /^Close (Side chat|permission)$/i })
+      .click()
+    const history = page.getByRole("region", { name: "Side chat history" })
+    await history
+      .getByRole("button", { name: "permission", exact: true })
+      .click()
+    await expect(
+      side.getByRole("region", { name: "Response", exact: true }),
+    ).toContainText("opaque:allow/once")
+  } finally {
+    await server?.stop()
+    await environment.cleanup()
+  }
+})
+
+test("side chat history survives closing, reopening and promotion", async ({
   page,
 }, testInfo) => {
   const environment = await createSmokeEnvironment()
@@ -1849,7 +1900,6 @@ test("expired side chats dismiss excerpt actions and leave main chat quoting ava
       onStdout: (line) => logs.push(line),
       onStderr: (line) => logs.push(line),
     })
-    await page.clock.install()
     await page.goto(server.url)
     await runFauxTurn(page)
     await page
@@ -1888,53 +1938,40 @@ test("expired side chats dismiss excerpt actions and leave main chat quoting ava
     expect(sideSession).not.toBe(
       await mainSource.getAttribute("data-context-session-id"),
     )
-    const selectResponse = async (
-      response: ReturnType<typeof page.getByText>,
-    ) => {
-      await response.evaluate((element) => {
-        const range = document.createRange()
-        range.selectNodeContents(element)
-        window.getSelection()?.removeAllRanges()
-        window.getSelection()?.addRange(range)
-        element.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))
-      })
-    }
-    await selectResponse(sideResponse)
+    await side
+      .getByRole("button", { name: "Show inherited conversation" })
+      .click()
     await expect(
-      page.getByRole("toolbar", { name: "Selected text actions" }),
+      side.getByText("Hello from faux.", { exact: true }),
+    ).toHaveCount(2)
+    await page
+      .getByRole("button", { name: "Close Side chat", exact: true })
+      .click()
+    await expect(side).toHaveCount(0)
+    const history = page.getByRole("region", { name: "Side chat history" })
+    await history
+      .getByRole("button", { name: "Side chat", exact: true })
+      .click()
+    await expect(
+      side.getByText("Hello from faux.", { exact: true }),
+    ).toHaveCount(2)
+    await side
+      .getByRole("button", { name: "Hide inherited conversation" })
+      .click()
+    await expect(
+      side.getByText("Hello from faux.", { exact: true }),
+    ).toHaveCount(1)
+    await page.getByRole("button", { name: "Side chat actions" }).click()
+    await page
+      .getByRole("button", { name: "Move to main conversations" })
+      .click()
+    await expect(
+      page.getByRole("main").getByText("Explain the response", { exact: true }),
     ).toBeVisible()
-    // Advance the renderer past its received lease; the server and persistence
-    // remain real, and no process clock or product timeout is changed.
-    await page.clock.fastForward(25 * 60 * 60 * 1_000)
-    await expect(
-      side.getByText("Side chat expired. Start a new side chat to continue."),
-    ).toBeVisible()
-    await expect(
-      page.getByRole("toolbar", { name: "Selected text actions" }),
-    ).toHaveCount(0)
-    await expect(
-      side.getByRole("textbox", { name: "Message side chat" }),
-    ).toHaveCount(0)
-    await selectResponse(sideResponse)
-    await expect(
-      page.getByRole("toolbar", { name: "Selected text actions" }),
-    ).toHaveCount(0)
-    const mainResponse = page
-      .getByRole("main")
-      .getByRole("region", { name: "Response", exact: true })
-      .getByText("Hello from faux.", { exact: true })
-    await selectResponse(mainResponse)
-    await page.getByRole("button", { name: "Add to chat", exact: true }).click()
-    await expect(
-      page.getByRole("main").getByRole("button", { name: "1 annotation" }),
-    ).toBeVisible()
-    await expect(
-      side.getByRole("button", { name: /^\d+ annotations?$/ }),
-    ).toHaveCount(0)
     expect(errors).toEqual([])
   } finally {
     try {
-      await testInfo.attach("expired-side-chat-server.log", {
+      await testInfo.attach("side-chat-server.log", {
         body: logs.join("\n"),
         contentType: "text/plain",
       })

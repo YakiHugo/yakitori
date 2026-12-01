@@ -253,7 +253,7 @@ export function SessionItems({
         >
           <p className="text-sm text-muted-foreground">
             {t(
-              "This cannot be undone. Side chats and unsaved file drafts belonging to this conversation will also close.",
+              "Running side chats will stop. This conversation and its attached side chats will be permanently deleted, and unsaved file drafts will close.",
             )}
           </p>
           <div className="mt-5 flex justify-end gap-2">

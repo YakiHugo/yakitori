@@ -1,7 +1,7 @@
-import { useTranslation } from "../i18n/use-translation.ts"
 import { FileCode2, Save, WrapText } from "lucide-react"
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import type { WorkspaceReadForEditResponse } from "../../protocol/workspace.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
 import { CopyIconButton } from "./response-actions.tsx"
 import "./workspace-files.css"
@@ -240,7 +240,7 @@ export function DiscardFileDialog({
   return (
     <dialog
       ref={dialog}
-      className="side-chat-close-dialog"
+      className="file-discard-dialog"
       aria-labelledby="discard-file-title"
       onCancel={(event) => {
         event.preventDefault()
