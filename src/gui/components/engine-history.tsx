@@ -1,0 +1,294 @@
+import { History } from "lucide-react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import type { EngineRpcResponses } from "../../protocol/engine.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
+import { getAppRpcClient } from "../lib/rpc-client.ts"
+import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
+import { SidebarDialog } from "./sidebar-surfaces.tsx"
+import { Button } from "./ui/button.tsx"
+import { Select } from "./ui/select.tsx"
+
+export function EngineHistory() {
+  const { t } = useTranslation()
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const engines = useEngineStore((state) => state.engines).filter(
+    (engine) => engine.kind === "acp" && engine.available,
+  )
+  const [open, setOpen] = useState(false)
+  const [selected, setSelected] = useState<string>()
+  const engine = engines.find((entry) => entry.id === selected) ?? engines[0]
+  return (
+    <>
+      {engine && (
+        <button
+          type="button"
+          className="sidebar-row w-full"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setSelected(useEngineStore.getState().engineId)
+            setOpen(true)
+          }}
+        >
+          <History size={16} />
+          <span>{t("Engine history")}</span>
+        </button>
+      )}
+      {open && (
+        <SidebarDialog
+          title={t("Engine history")}
+          onClose={() => setOpen(false)}
+          dismissImmediately
+        >
+          {engine ? (
+            <>
+              <div className="mb-3 flex items-center gap-2 text-sm">
+                <span>{t("Engine")}</span>
+                <Select
+                  size="sm"
+                  aria-label={t("History engine")}
+                  value={engine.id}
+                  onValueChange={(id) => setSelected(id)}
+                  options={engines.map((entry) => ({
+                    value: entry.id,
+                    label: entry.label,
+                  }))}
+                />
+              </div>
+              <HistorySessions
+                key={JSON.stringify([apiBase, engine.id])}
+                apiBase={apiBase}
+                engineId={engine.id}
+                onOpen={() => setOpen(false)}
+              />
+            </>
+          ) : (
+            <p role="status">{t("No enabled engines")}</p>
+          )}
+        </SidebarDialog>
+      )}
+    </>
+  )
+}
+
+function HistorySessions({
+  apiBase,
+  engineId,
+  onOpen,
+}: Readonly<{
+  apiBase: string
+  engineId: string
+  onOpen(): void
+}>) {
+  const { t, locale } = useTranslation()
+  const [result, setResult] = useState<
+    EngineRpcResponses["engineHistory/list"] & { repeatedCursor: boolean }
+  >()
+  const [page, setPage] = useState<{ cursor?: string }>({})
+  const visitedCursors = useRef(new Set<string>())
+  const [loading, setLoading] = useState(true)
+  const [listError, setListError] = useState<string>()
+  const [openError, setOpenError] = useState<string>()
+  const [opening, setOpening] = useState<string>()
+  const openRequest = useRef<string | undefined>(undefined)
+  useLayoutEffect(
+    () => () => {
+      openRequest.current = undefined
+    },
+    [],
+  )
+  useEffect(() => {
+    let current = true
+    void getAppRpcClient(apiBase)
+      .request("engineHistory/list", { engineId, ...page })
+      .then(
+        (response) => {
+          if (!current) return
+          if (page.cursor !== undefined) visitedCursors.current.add(page.cursor)
+          const repeatedCursor =
+            response.nextCursor !== undefined &&
+            visitedCursors.current.has(response.nextCursor)
+          setResult((previous) => {
+            const prior =
+              page.cursor === undefined ? [] : (previous?.sessions ?? [])
+            const sessions = new Map(
+              [...prior, ...response.sessions].map((row) => [
+                row.historyId,
+                row,
+              ]),
+            )
+            return {
+              ...response,
+              sessions: [...sessions.values()],
+              repeatedCursor,
+            }
+          })
+          setLoading(false)
+        },
+        (cause: unknown) => {
+          if (!current) return
+          setListError(cause instanceof Error ? cause.message : String(cause))
+          setLoading(false)
+        },
+      )
+    return () => {
+      current = false
+    }
+  }, [engineId, apiBase, page])
+  function load(cursor?: string) {
+    if (cursor === undefined) {
+      setResult(undefined)
+      visitedCursors.current.clear()
+    }
+    setListError(undefined)
+    setOpenError(undefined)
+    setLoading(true)
+    setPage(cursor === undefined ? {} : { cursor })
+  }
+  async function open(historyId: string) {
+    if (openRequest.current !== undefined) return
+    openRequest.current = historyId
+    setOpening(historyId)
+    setOpenError(undefined)
+    try {
+      const session = await getAppRpcClient(apiBase).request(
+        "engineHistory/open",
+        { engineId, historyId },
+      )
+      if (openRequest.current !== historyId) return
+      onOpen()
+      void selectEngineSession(session)
+    } catch (cause) {
+      if (openRequest.current === historyId)
+        setOpenError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (openRequest.current === historyId) {
+        openRequest.current = undefined
+        setOpening(undefined)
+      }
+    }
+  }
+  const error =
+    listError ??
+    openError ??
+    (result?.repeatedCursor
+      ? t("The engine repeated a history page.")
+      : undefined)
+  return (
+    <>
+      {result?.historyAccess === "list" && (
+        <p className="mb-2 text-sm text-muted-foreground">
+          {t("This engine supports browsing history only.")}
+        </p>
+      )}
+      {result?.historyAccess === "resume" && (
+        <p className="mb-2 text-sm text-muted-foreground">
+          {t(
+            "The engine resumes its context. Earlier messages appear if the engine sends them.",
+          )}
+        </p>
+      )}
+      {result && (
+        <ul
+          aria-label={t("Available conversations")}
+          className="max-h-[50vh] overflow-y-auto"
+        >
+          {result.sessions.map((row) => {
+            const title = row.title?.trim() || t("Untitled session")
+            const updated =
+              row.updatedAt &&
+              new Date(row.updatedAt).toLocaleString(locale, {
+                dateStyle: "medium",
+                timeStyle: "short",
+              })
+            return (
+              <li key={row.historyId}>
+                <button
+                  type="button"
+                  aria-label={title}
+                  aria-description={[
+                    row.cwd,
+                    updated,
+                    row.localSessionId && t("In workbench"),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  className="search-result disabled:opacity-60"
+                  disabled={
+                    opening !== undefined ||
+                    (result.historyAccess === "list" && !row.localSessionId)
+                  }
+                  onClick={() => void open(row.historyId)}
+                >
+                  <span className="flex items-baseline justify-between gap-3">
+                    <span className="truncate font-medium" title={title}>
+                      {title}
+                    </span>
+                    {row.localSessionId && (
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {t("In workbench")}
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className="mt-1 block truncate text-xs text-muted-foreground"
+                    title={row.cwd}
+                  >
+                    {row.cwd}
+                  </span>
+                  {row.updatedAt && (
+                    <time
+                      dateTime={row.updatedAt}
+                      className="block text-xs text-muted-foreground"
+                    >
+                      {updated}
+                    </time>
+                  )}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {!loading &&
+        !listError &&
+        result?.sessions.length === 0 &&
+        result.nextCursor === undefined && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("No conversations in this engine.")}
+          </p>
+        )}
+      {(loading || opening) && (
+        <p role="status" className="py-2 text-sm text-muted-foreground">
+          {opening ? t("Opening conversation…") : t("Loading sessions…")}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="py-2 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {listError ? (
+        <Button variant="outline" size="sm" onClick={() => load(page.cursor)}>
+          {t("Retry")}
+        </Button>
+      ) : openError || result?.repeatedCursor ? (
+        <Button variant="outline" size="sm" onClick={() => load()}>
+          {t("Refresh history")}
+        </Button>
+      ) : (
+        result?.nextCursor !== undefined &&
+        !loading && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={opening !== undefined}
+            onClick={() => load(result.nextCursor)}
+          >
+            {t("Load more conversations")}
+          </Button>
+        )
+      )}
+    </>
+  )
+}

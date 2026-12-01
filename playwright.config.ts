@@ -30,6 +30,7 @@ export default defineConfig({
         "gemini-citations.spec.ts",
         "hosted-tools.spec.ts",
         "acp-output.spec.ts",
+        "acp-history.spec.ts",
         "agy-workbench.spec.ts",
         "engine-settings.spec.ts",
         "session-workbench.spec.ts",
