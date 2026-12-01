@@ -1,9 +1,9 @@
-import { realpath, stat } from "node:fs/promises"
 import type { EngineRpcParams } from "../../protocol/engine.ts"
 import { inputContentText, isInputContent } from "../../protocol/user-input.ts"
 import { type EngineRegistry, EngineRegistryError } from "../engine-registry.ts"
 import { parseAcpEngineSettings } from "../engine-configuration.ts"
 import { ConfigurationError } from "../config-errors.ts"
+import { EngineSessionStateError } from "../engines/engine.ts"
 import { INVALID_PARAMS, METHOD_NOT_FOUND } from "./messages.ts"
 import { type RpcMethodDefinition, RpcMethodError } from "./method-types.ts"
 
@@ -58,6 +58,7 @@ function entry(
       } catch (error) {
         if (
           error instanceof EngineRegistryError ||
+          error instanceof EngineSessionStateError ||
           error instanceof ConfigurationError
         )
           throw new RpcMethodError(INVALID_PARAMS, error.message)
@@ -77,6 +78,9 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
   entry("engine/inspect", (registry, params) =>
     registry.inspect(string(params, "engineId")),
   ),
+  entry("engineSession/delete", (registry, params) =>
+    registry.delete(string(params, "sessionId")),
+  ),
   entry("engineSession/list", (registry) => ({ sessions: registry.list() })),
   entry("engineSession/search", (registry, params) => {
     const term = string(params, "term").trim()
@@ -91,28 +95,13 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
   }),
   entry("engineSession/create", async (registry, params) => {
     const cwd = optional(params, "cwd")
-    let resolved: string | undefined
-    if (cwd !== undefined) {
-      try {
-        resolved = await realpath(cwd)
-        if (!(await stat(resolved)).isDirectory())
-          throw new EngineRegistryError(
-            "Working directory must be a directory.",
-          )
-      } catch (error) {
-        if (
-          (error as NodeJS.ErrnoException).code === "ENOENT" ||
-          (error as NodeJS.ErrnoException).code === "ENOTDIR"
-        )
-          throw new EngineRegistryError("Working directory does not exist.")
-        throw error
-      }
-    }
+    const requestId = optional(params, "requestId")
     const title = optional(params, "title")
     const projectId = optional(params, "projectId")
     return registry.create({
       engineId: string(params, "engineId"),
-      ...(resolved === undefined ? {} : { cwd: resolved }),
+      ...(requestId === undefined ? {} : { requestId }),
+      ...(cwd === undefined ? {} : { cwd }),
       ...(title === undefined ? {} : { title }),
       ...(projectId === undefined ? {} : { projectId }),
     })

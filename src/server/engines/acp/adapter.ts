@@ -111,6 +111,8 @@ export class AcpEngine implements EngineAdapter {
       ? await this.options.resolveEnvironment(cwd)
       : process.env
     if (this.closed) throw new Error("ACP engine is closed")
+    if (session && this.sessions.get(session.binding.appSessionId) !== session)
+      throw new Error("ACP session was released")
     const connection = new AcpStdioConnection(
       {
         ...this.options,
@@ -571,6 +573,13 @@ export class AcpEngine implements EngineAdapter {
     return () => {
       session.listeners.delete(listener)
     }
+  }
+
+  async releaseBinding(binding: EngineBinding): Promise<void> {
+    if (!this.sessions.has(binding.appSessionId)) return
+    const session = this.requireSession(binding)
+    this.sessions.delete(binding.appSessionId)
+    await session.connection?.close()
   }
 
   async close(): Promise<void> {

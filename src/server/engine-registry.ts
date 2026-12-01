@@ -1,3 +1,8 @@
+import { realpath, stat } from "node:fs/promises"
+import {
+  isGeneratedProjectId,
+  type ProjectStore,
+} from "./sqlite-project-store.ts"
 import { unwatchFile, watchFile } from "node:fs"
 import { isDeepStrictEqual } from "node:util"
 import type { DatabaseSync } from "node:sqlite"
@@ -46,9 +51,11 @@ type RegistryOptions = Readonly<{
   >
   database: DatabaseSync
   workspace: string
+  projectStore: ProjectStore
   shellEnv: UserShellEnv
   changed: (sessionId?: string) => void
   reportReloadError: (cause: unknown) => void
+  discardAssets?: (id: string) => Promise<void>
   rolloutAssets?: () => RolloutAssets
 }>
 
@@ -198,6 +205,9 @@ export class EngineRegistry {
     const service = createExternalSessionService({
       database: options.database,
       engine: adapter,
+      ...(options.discardAssets
+        ? { discardAssets: options.discardAssets }
+        : {}),
       changed: (sessionId, listChanged) =>
         options.changed(listChanged ? undefined : sessionId),
       ...(assets
@@ -275,13 +285,38 @@ export class EngineRegistry {
   async create(
     input: EngineRpcParams["engineSession/create"],
   ): Promise<EngineSessionSnapshot> {
+    if (input.projectId !== undefined && !isGeneratedProjectId(input.projectId))
+      throw new EngineRegistryError("projectId must name an existing project.")
+    const project =
+      input.projectId === undefined
+        ? undefined
+        : await this.#options.projectStore.readProject(input.projectId)
+    if (input.projectId !== undefined && !project)
+      throw new EngineRegistryError("projectId must name an existing project.")
+    let cwd: string
+    try {
+      cwd = await realpath(
+        input.cwd ?? project?.roots[0] ?? this.#options.workspace,
+      )
+      if (!(await stat(cwd)).isDirectory())
+        throw new EngineRegistryError("Working directory must be a directory.")
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        (error.code === "ENOENT" || error.code === "ENOTDIR")
+      )
+        throw new EngineRegistryError("Working directory does not exist.")
+      throw error
+    }
     const entry = this.#entries.get(input.engineId)
     if (!entry?.available)
       throw new EngineRegistryError(
         `External engine is not configured: ${input.engineId}`,
       )
     const session = await entry.service.create({
-      cwd: input.cwd ?? this.#options.workspace,
+      cwd,
+      ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     })
@@ -304,6 +339,12 @@ export class EngineRegistry {
       kind: "acp",
       available: true,
       capabilities: entry.adapter.capabilities,
+    }
+  }
+
+  async delete(id: string): Promise<{ deleted: boolean }> {
+    return {
+      deleted: this.hasSession(id) && (await this.#service(id).delete(id)),
     }
   }
 

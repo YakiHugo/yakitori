@@ -85,6 +85,8 @@ export type EnginePermissionResponse = Readonly<{
   reason?: Readonly<{ kind: string; message?: string }>
 }>
 
+export class EngineSessionStateError extends Error {}
+
 export interface EngineAdapter {
   readonly id: string
   readonly capabilities: EngineCapabilities
@@ -116,5 +118,6 @@ export interface EngineAdapter {
     binding: EngineBinding,
     listener: (event: EngineEvent) => void,
   ): () => void
+  releaseBinding?(binding: EngineBinding): Promise<void>
   close(): Promise<void>
 }

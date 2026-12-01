@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite"
+import type { DatabaseSync, StatementSync } from "node:sqlite"
 import type { SessionDatabase } from "../core/session-database.ts"
 import { SqliteThreadStore } from "../core/sqlite-thread-store.ts"
 import {
@@ -27,10 +27,7 @@ import {
   startAfterSectionCursor,
 } from "./session-sidebar.ts"
 
-export function initializeSidebarTables(db: DatabaseSync) {
-  db.exec(`CREATE TABLE IF NOT EXISTS sidebar_sections(id TEXT PRIMARY KEY,name TEXT NOT NULL,position INTEGER NOT NULL) STRICT;
-    CREATE TABLE IF NOT EXISTS sidebar_entries(thread_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,title TEXT,archived INTEGER CHECK(archived IN (0,1)),section_id TEXT,section_position INTEGER) STRICT;`)
-}
+import { initializeSidebarTables } from "./session-directory.ts"
 
 export async function createSessionStorage(owner: SessionDatabase) {
   const store = SqliteThreadStore.using(owner)
@@ -47,6 +44,7 @@ export class SessionSidebarStore {
   readonly #threads: ThreadStore
   readonly #db?: DatabaseSync
   readonly #store?: SqliteThreadStore
+  readonly #externalMetadata?: StatementSync
   readonly #staged = new Map<string, SessionPresentation>()
   #memory = emptySessionSidebar()
   #tail = Promise.resolve()
@@ -63,12 +61,24 @@ export class SessionSidebarStore {
       initializeSidebarTables(db)
       db.exec(`CREATE TEMP TABLE IF NOT EXISTS staged_sidebar(thread_id TEXT PRIMARY KEY,title TEXT,archived INTEGER CHECK(archived IN (0,1)),section_id TEXT,section_position INTEGER) STRICT;
         CREATE TEMP TRIGGER IF NOT EXISTS publish_sidebar AFTER INSERT ON main.sessions BEGIN
-          INSERT INTO sidebar_entries SELECT * FROM staged_sidebar WHERE thread_id=NEW.id;
+          INSERT INTO sidebar_entries(thread_id,title,archived,section_id,section_position)
+          SELECT thread_id,title,archived,section_id,section_position FROM staged_sidebar WHERE thread_id=NEW.id;
           DELETE FROM staged_sidebar WHERE thread_id=NEW.id;
         END;`)
       db.exec("COMMIT")
     } finally {
       if (db.isTransaction) db.exec("ROLLBACK")
+    }
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='external_sessions'",
+        )
+        .get()
+    ) {
+      this.#externalMetadata = db.prepare(
+        "SELECT id,updated_at,title FROM external_sessions WHERE placement IS NULL",
+      )
     }
     threads.onDiscardStaged = (id) => {
       db.prepare("DELETE FROM staged_sidebar WHERE thread_id=?").run(id)
@@ -98,7 +108,7 @@ export class SessionSidebarStore {
       })
     }
     const durable = db.prepare(`INSERT OR REPLACE INTO sidebar_entries
-      SELECT id,?,?,?,? FROM sessions WHERE id=?`)
+      SELECT id,?,?,?,? FROM session_directory WHERE id=?`)
     const staged = db.prepare(
       "INSERT OR REPLACE INTO staged_sidebar VALUES(?,?,?,?,?)",
     )
@@ -158,6 +168,14 @@ export class SessionSidebarStore {
     return this.#read()
   }
   async presentation(id: string) {
+    if (
+      this.#db
+        ?.prepare(
+          "SELECT 1 FROM session_directory WHERE id=? AND kind='external'",
+        )
+        .get(id)
+    )
+      return this.#read().entries[id] ?? {}
     const metadata = await this.#threads.readThreadMetadata(id)
     if (!metadata || !sessionEntries([metadata]).length) return {}
     return (await this.read()).entries[id] ?? {}
@@ -171,10 +189,17 @@ export class SessionSidebarStore {
         this.#store?.metadataSnapshot() ??
         (await this.#threads.listThreadMetadata())
       const durableIds = new Set(metadata.map((e) => e.id))
-      const sessions = sessionEntries([
-        ...metadata,
-        ...staged.filter((e) => !durableIds.has(e.id)),
-      ])
+      const sessions: { id: string; updatedAt: string; title?: string }[] =
+        sessionEntries([
+          ...metadata,
+          ...staged.filter((e) => !durableIds.has(e.id)),
+        ])
+      for (const row of this.#externalMetadata?.iterate() ?? [])
+        sessions.push({
+          id: String(row.id),
+          updatedAt: new Date(Number(row.updated_at)).toISOString(),
+          ...(typeof row.title === "string" ? { title: row.title } : {}),
+        })
       const current = this.#read()
       if (options.onlyIfUntitled && change.type === "session") {
         const session = sessions.find((entry) => entry.id === change.sessionId)

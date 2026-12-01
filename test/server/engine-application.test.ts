@@ -216,6 +216,10 @@ it("runs configured ACP through production RPC, persists observed history, and r
       (request) => request.requestId,
     ),
   ).toEqual(["request-1"])
+  expect(await rpc.call("engineSession/delete", { sessionId })).toEqual({
+    deleted: true,
+  })
+  expect((await rpc.call("engineSession/list", {})).sessions).toEqual([])
 }, 20_000)
 
 it("routes permission replies and cancellation without claiming an immediate stop", async () => {
@@ -690,4 +694,66 @@ it("probes an unsaved command on the shell PATH and returns negotiated metadata 
   })
   expect(failure.stderr).not.toContain("first diagnostic")
   expect((await rpc.call("engineSession/list", {})).sessions).toEqual([])
+})
+
+it("anchors project engine sessions and preserves creation receipts after deleting their local history", async () => {
+  const rpc = await start()
+  if (!app || !root) throw new Error("Expected an in-process application")
+  const directory = await mkdtemp(join(root, "project-"))
+  const { project } = await app.projectStore.createProject({
+    name: "External workspace",
+    roots: [directory],
+  })
+  const input = {
+    engineId: "fixture",
+    projectId: project.id,
+    requestId: "create-once",
+  }
+  const [first, replay] = await Promise.all([
+    rpc.call("engineSession/create", input),
+    rpc.call("engineSession/create", input),
+  ])
+  const sessionId = first.session.id
+  expect(first.session.cwd).toBe(await realpath(directory))
+  expect(replay.session.id).toBe(sessionId)
+  await expect(
+    rpc.call("engineSession/create", { ...input, title: "Different" }),
+  ).rejects.toThrow("conflict")
+  await expect(
+    rpc.call("engineSession/create", { ...input, projectId: "missing" }),
+  ).rejects.toThrow(/project/i)
+  const { reference: uploaded } = await app.rolloutAssets.saveToolFile(
+    sessionId,
+    "note",
+    "local.txt",
+    Buffer.from("local asset"),
+  )
+  expect(await app.rolloutAssets.read(uploaded)).toBeInstanceOf(Buffer)
+  await app.sidebar.update({
+    type: "session",
+    sessionId,
+    title: "Manual",
+    archived: true,
+    sectionId: "pinned",
+  })
+  expect(await app.sidebar.presentation(sessionId)).toMatchObject({
+    title: "Manual",
+    archived: true,
+    sectionId: "pinned",
+  })
+  const active = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "r",
+    text: "permission",
+  })
+  expect(active.status).toBe("accepted")
+  expect(await rpc.call("engineSession/delete", { sessionId })).toEqual({
+    deleted: true,
+  })
+  await expect(rpc.call("engineSession/create", input)).rejects.toThrow(
+    "deleted",
+  )
+  expect(await rpc.call("engineSession/list", {})).toEqual({ sessions: [] })
+  expect((await app.sidebar.read()).entries[sessionId]).toBeUndefined()
+  await expect(app.rolloutAssets.read(uploaded)).rejects.toThrow()
 })

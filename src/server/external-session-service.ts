@@ -1,4 +1,9 @@
-import { randomUUID } from "node:crypto"
+import { initializeExternalSessionTables } from "./external-session-schema.ts"
+import {
+  ExternalSessionCreation,
+  type ExternalSessionCreate,
+} from "./external-session-creation.ts"
+import { EngineSessionStateError } from "./engines/engine.ts"
 import type { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import type { PreparedAttachments } from "../core/rollout-assets.ts"
@@ -79,6 +84,10 @@ export class ExternalSessionService {
   >()
   readonly #sending = new Map<string, Promise<EngineSendResult>>()
   readonly #operations = new Set<Promise<unknown>>()
+  readonly #operationsBySession = new Map<string, Set<Promise<unknown>>>()
+  readonly #deleting = new Map<string, Promise<boolean>>()
+  readonly #creations: ExternalSessionCreation<ExternalAppSession>
+  readonly #discardAssets: ((id: string) => Promise<void>) | undefined
   #closing = false
   #closed = false
   #closeTask: Promise<void> | undefined
@@ -88,6 +97,7 @@ export class ExternalSessionService {
     database: DatabaseSync | string
     changed?: (sessionId: string, listChanged?: true) => void
     prepareAttachments?: PrepareEngineAttachments
+    discardAssets?: (id: string) => Promise<void>
   }) {
     this.#changed = options.changed
     this.#engine = options.engine
@@ -97,6 +107,8 @@ export class ExternalSessionService {
       initializeExternalSessionTables,
     )
     this.#database = database
+    this.#creations = new ExternalSessionCreation(database, options.engine.id)
+    this.#discardAssets = options.discardAssets
     this.#closeDatabase = close
     try {
       // A process restart is not evidence that the external engine stopped. Keep
@@ -130,45 +142,53 @@ export class ExternalSessionService {
     }
   }
 
-  create(input: {
-    cwd: string
-    title?: string
-    projectId?: string
-  }): Promise<ExternalAppSession> {
-    return this.#run(() => this.#create(input))
+  create(input: ExternalSessionCreate): Promise<ExternalAppSession> {
+    return this.#run(() =>
+      this.#creations.create(
+        input,
+        (id) => this.#session(id),
+        (id) => this.#create(id, input),
+      ),
+    )
   }
 
-  async #create(input: {
-    cwd: string
-    title?: string
-    projectId?: string
-  }): Promise<ExternalAppSession> {
-    const id = `session_${randomUUID()}`
+  async #create(
+    id: string,
+    input: ExternalSessionCreate,
+  ): Promise<ExternalAppSession> {
     const binding = await this.#engine.bind({
       appSessionId: id,
       cwd: input.cwd,
     })
-    if (
-      binding.engineId !== this.#engine.id ||
-      binding.appSessionId !== id ||
-      binding.cwd !== input.cwd
-    )
-      throw new Error("Engine returned an invalid session binding.")
-    this.#checkAccepting()
-    const now = Date.now()
-    const session: ExternalAppSession = {
-      id,
-      binding,
-      createdAt: now,
-      updatedAt: now,
-      ...(input.title === undefined ? {} : { title: input.title }),
-      ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
-    }
-    this.#database
-      .prepare(
-        "INSERT INTO external_sessions (id, engine_id, data) VALUES (?, ?, ?)",
+    try {
+      if (
+        binding.engineId !== this.#engine.id ||
+        binding.appSessionId !== id ||
+        binding.cwd !== input.cwd
       )
-      .run(id, this.#engine.id, JSON.stringify(session))
+        throw new Error("Engine returned an invalid session binding.")
+      this.#checkAccepting()
+      const now = Date.now()
+      const session: ExternalAppSession = {
+        id,
+        binding,
+        createdAt: now,
+        updatedAt: now,
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.projectId === undefined
+          ? {}
+          : { projectId: input.projectId }),
+      }
+      this.#database
+        .prepare(
+          "INSERT INTO external_sessions (id, engine_id, data) VALUES (?, ?, ?)",
+        )
+        .run(id, this.#engine.id, JSON.stringify(session))
+    } catch (error) {
+      // No durable identity owns this process if admission or insertion failed.
+      await this.#engine.releaseBinding?.(binding)
+      throw error
+    }
     this.#listen(binding)
     this.#changed?.(id, true)
     return this.#require(id)
@@ -207,7 +227,7 @@ export class ExternalSessionService {
   }
 
   send(id: string, input: EngineInput): Promise<EngineSendResult> {
-    return this.#run(() => this.#admit(id, input))
+    return this.#run(() => this.#admit(id, input), id)
   }
 
   async #admit(id: string, input: EngineInput): Promise<EngineSendResult> {
@@ -337,7 +357,7 @@ export class ExternalSessionService {
       const binding = await this.#bind(id)
       this.#checkAccepting()
       return this.#engine.cancel(binding, turnId, reason)
-    })
+    }, id)
   }
 
   configure(id: string, configId: string, value: string): Promise<boolean> {
@@ -345,14 +365,14 @@ export class ExternalSessionService {
       const binding = await this.#bind(id)
       this.#checkAccepting()
       return (await this.#engine.configure?.(binding, configId, value)) ?? false
-    })
+    }, id)
   }
 
   respondPermission(
     id: string,
     response: EnginePermissionResponse,
   ): Promise<boolean> {
-    return this.#run(() => this.#respondPermission(id, response))
+    return this.#run(() => this.#respondPermission(id, response), id)
   }
 
   async #respondPermission(
@@ -385,6 +405,47 @@ export class ExternalSessionService {
       listeners.delete(listener)
       if (listeners.size === 0) this.#listeners.delete(id)
     }
+  }
+
+  delete(id: string): Promise<boolean> {
+    const pending = this.#deleting.get(id)
+    if (pending) return pending
+    const task = this.#run(async () => {
+      const session = this.#session(id)
+      if (!session) return false
+      // Register the fence before disposal can notify listeners synchronously.
+      await Promise.resolve()
+      await this.#engine.releaseBinding?.(session.binding)
+      await Promise.allSettled(this.#operationsBySession.get(id) ?? [])
+      this.#database.exec("BEGIN IMMEDIATE")
+      try {
+        this.#database
+          .prepare(
+            "UPDATE external_creations SET params=NULL WHERE session_id=?",
+          )
+          .run(id)
+        this.#database
+          .prepare("DELETE FROM external_requests WHERE session_id=?")
+          .run(id)
+        this.#database
+          .prepare("DELETE FROM external_events WHERE session_id=?")
+          .run(id)
+        this.#database
+          .prepare("DELETE FROM external_sessions WHERE id=?")
+          .run(id)
+        this.#database.exec("COMMIT")
+      } finally {
+        if (this.#database.isTransaction) this.#database.exec("ROLLBACK")
+      }
+      this.#unsubscribe.get(id)?.()
+      this.#unsubscribe.delete(id)
+      this.#listeners.delete(id)
+      this.#changed?.(id, true)
+      await this.#discardAssets?.(id)
+      return true
+    }).finally(() => this.#deleting.delete(id))
+    this.#deleting.set(id, task)
+    return task
   }
 
   close(): Promise<void> {
@@ -555,14 +616,25 @@ export class ExternalSessionService {
     return session
   }
 
-  async #run<T>(operation: () => Promise<T>): Promise<T> {
+  async #run<T>(operation: () => Promise<T>, id?: string): Promise<T> {
     this.#checkAccepting()
+    if (id && this.#deleting.has(id))
+      throw new EngineSessionStateError("External session is being deleted.")
     const task = operation()
+    const pending = id
+      ? (this.#operationsBySession.get(id) ?? new Set<Promise<unknown>>())
+      : undefined
+    if (pending && id) {
+      pending.add(task)
+      this.#operationsBySession.set(id, pending)
+    }
     this.#operations.add(task)
     try {
       return await task
     } finally {
       this.#operations.delete(task)
+      pending?.delete(task)
+      if (id && !pending?.size) this.#operationsBySession.delete(id)
     }
   }
 
@@ -591,11 +663,9 @@ function storedSession(data: string): ExternalAppSession {
     : session
 }
 
-export function createExternalSessionService(options: {
-  engine: EngineAdapter
-  database: DatabaseSync | string
-  changed?: (sessionId: string, listChanged?: true) => void
-}): ExternalSessionService {
+export function createExternalSessionService(
+  options: ConstructorParameters<typeof ExternalSessionService>[0],
+): ExternalSessionService {
   return new ExternalSessionService(options)
 }
 
@@ -608,12 +678,4 @@ export function listStoredExternalEngineIds(
     )
     .all()
     .map((row) => String(row.engine_id))
-}
-
-export function initializeExternalSessionTables(database: DatabaseSync): void {
-  database.exec(`
-      CREATE TABLE IF NOT EXISTS external_sessions (id TEXT PRIMARY KEY, engine_id TEXT NOT NULL, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS external_events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (session_id, seq));
-      CREATE TABLE IF NOT EXISTS external_requests (session_id TEXT NOT NULL, request_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (session_id, request_id));
-    `)
 }

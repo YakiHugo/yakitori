@@ -12,7 +12,7 @@ import {
   statSync,
 } from "node:fs"
 import { isRecord } from "../core/rollout-schema.ts"
-import { initializeSidebarTables } from "./session-sidebar-store.ts"
+import { initializeSidebarTables } from "./session-directory.ts"
 import { isStorageKey } from "../kernel/ids.ts"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -23,7 +23,7 @@ import {
 import { initializeAgentGraphTables } from "../core/sqlite-agent-graph-store.ts"
 import { initializeGoalTables } from "../core/sqlite-goal-store.ts"
 import { initializeMateTables } from "../mates/sqlite-mate-store.ts"
-import { initializeExternalSessionTables } from "./external-session-service.ts"
+import { initializeExternalSessionTables } from "./external-session-schema.ts"
 import {
   initializeInputQueueTables,
   initializeInputQueueRevisions,
@@ -48,13 +48,13 @@ export function initializeAppStateDatabase(
     database.exec(
       "CREATE TABLE IF NOT EXISTS app_state_import (version INTEGER PRIMARY KEY CHECK(version=1)) STRICT",
     )
+    initializeExternalSessionTables(database)
     if (!database.prepare("SELECT 1 FROM app_state_import").get()) {
       initializeMateTables(database)
       initializeProjectTables(database)
       initializeAgentGraphTables(database)
       initializeGoalTables(database)
       initializeInputQueueTables(database)
-      initializeExternalSessionTables(database)
 
       const previous = join(paths.sessionStoreRoot, "app-state.sqlite")
       if (statSync(previous, { throwIfNoEntry: false })) {
@@ -146,12 +146,11 @@ export function initializeAppStateDatabase(
       initializeInputQueueRevisions(database)
       database.exec("INSERT INTO app_state_import VALUES(1)")
     }
-    if (
-      !database
-        .prepare("SELECT 1 FROM sqlite_schema WHERE name='sidebar_sections'")
-        .get()
-    ) {
-      initializeSidebarTables(database)
+    const importSidebar = !database
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='sidebar_sections'")
+      .get()
+    initializeSidebarTables(database)
+    if (importSidebar) {
       importLegacySidebar(
         database,
         join(paths.sessionStoreRoot, "session-sidebar.json"),
@@ -268,7 +267,12 @@ function importLegacyStore(
     )
       throw new Error("Unsupported app-state schema version.")
     for (const table of tables) {
-      const read = source.prepare(`SELECT * FROM ${table}`)
+      // Generated metadata is reconstructed from the imported external fact.
+      const read = source.prepare(
+        table === "external_sessions"
+          ? "SELECT id,engine_id,data FROM external_sessions"
+          : `SELECT * FROM ${table}`,
+      )
       read.setReadBigInts(true)
       const columns = read
         .columns()

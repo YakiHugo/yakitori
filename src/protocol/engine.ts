@@ -142,8 +142,10 @@ export type EngineRpcParams = {
   "engine/list": Record<string, never>
   "engine/inspect": { engineId: string }
   "engine/probe": { id: string; configuration: AcpEngineSettings }
+  "engineSession/delete": { sessionId: string }
   "engineSession/create": {
     engineId: string
+    requestId?: string
     cwd?: string
     title?: string
     projectId?: string
@@ -175,6 +177,7 @@ export type EngineRpcResponses = {
   "engine/list": { engines: readonly EngineDescriptor[] }
   "engine/inspect": EngineDescriptor
   "engine/probe": AcpProbeResult
+  "engineSession/delete": { deleted: boolean }
   "engineSession/create": EngineSessionSnapshot
   "engineSession/list": { sessions: readonly EngineSessionSummary[] }
   "engineSession/search": EngineSessionSearchResult

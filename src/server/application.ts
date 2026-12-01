@@ -291,7 +291,9 @@ export async function createYakitoriApplication(
       database,
       workspace,
       shellEnv: defaultUserShellEnv,
+      projectStore,
       rolloutAssets: () => rolloutAssets,
+      discardAssets: (id) => discardEngineAssets(id),
       changed: (sessionId) =>
         broadcastNotification(
           "engineSession/changed",
@@ -350,6 +352,7 @@ export async function createYakitoriApplication(
       attachmentUploads,
       retainEphemeral,
       releaseEphemeral,
+      discardEngineAssets,
     } = await createAssetLeaseCoordinator(
       threadStore,
       engineRegistry,
