@@ -153,7 +153,25 @@ export type EngineChangePage = Readonly<{
   watermark: number
 }>
 
+// History handles refer to entries observed in the currently configured engine's
+// catalog. A local session id exists only after Yakitori has a durable binding.
+export type EngineHistorySession = Readonly<{
+  historyId: string
+  cwd: string
+  title?: string
+  updatedAt?: string
+  localSessionId?: string
+}>
+
+export type EngineHistoryPage = Readonly<{
+  sessions: readonly EngineHistorySession[]
+  nextCursor?: string
+  historyAccess: "list" | "resume" | "load"
+}>
+
 export type EngineRpcParams = {
+  "engineHistory/list": { engineId: string; cursor?: string }
+  "engineHistory/open": { engineId: string; historyId: string }
   "engine/list": Record<string, never>
   "engine/inspect": { engineId: string }
   "engine/probe": { id: string; configuration: AcpEngineSettings }
@@ -191,6 +209,8 @@ export type EngineRpcParams = {
 }
 
 export type EngineRpcResponses = {
+  "engineHistory/list": EngineHistoryPage
+  "engineHistory/open": EngineSessionSummary
   "engine/list": { engines: readonly EngineDescriptor[] }
   "engine/inspect": EngineDescriptor
   "engine/probe": AcpProbeResult

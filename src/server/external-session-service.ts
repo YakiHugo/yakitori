@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type {
   EngineSessionChange,
   EngineSessionSummary,
@@ -72,6 +73,12 @@ export type ExternalSessionRead = Readonly<{
   requests: readonly ExternalRequest[]
   history: "observed"
 }>
+type HistoryBinding = Readonly<{
+  id: string
+  cwd: string | null
+  placement: string | null
+}>
+
 type PrepareEngineAttachments = (
   sessionId: string,
   requestId: string,
@@ -84,6 +91,7 @@ export class ExternalSessionService {
   readonly #changed:
     | ((sessionId: string, listChanged?: true) => void)
     | undefined
+  readonly #removed: ((binding: EngineBinding) => void) | undefined
   readonly #publish: ((change: EngineSessionChange) => void) | undefined
   readonly #engine: EngineAdapter
   readonly #closeDatabase: () => void
@@ -94,6 +102,10 @@ export class ExternalSessionService {
   readonly #listeners = new Map<
     string,
     Set<(event: ObservedEngineEvent) => void>
+  >()
+  readonly #openingHistory = new Map<
+    string,
+    { cwd: string; operation: Promise<ExternalAppSession> }
   >()
   readonly #sending = new Map<string, Promise<EngineSendResult>>()
   readonly #operations = new Set<Promise<unknown>>()
@@ -110,9 +122,11 @@ export class ExternalSessionService {
     database: DatabaseSync | string
     publish?: (change: EngineSessionChange) => void
     changed?: (sessionId: string, listChanged?: true) => void
+    removed?: (binding: EngineBinding) => void
     prepareAttachments?: PrepareEngineAttachments
     discardAssets?: (id: string) => Promise<void>
   }) {
+    this.#removed = options.removed
     this.#publish = options.publish
     this.#changed = options.changed
     this.#engine = options.engine
@@ -196,47 +210,154 @@ export class ExternalSessionService {
     )
   }
 
+  historyBindings(engineSessionId: string): readonly HistoryBinding[] {
+    return this.#database
+      .prepare(
+        "SELECT id,cwd,placement FROM external_sessions WHERE engine_id=? AND engine_session_id=? LIMIT 2",
+      )
+      .all(this.#engine.id, engineSessionId) as HistoryBinding[]
+  }
+
+  #existingHistory(
+    engineSessionId: string,
+    cwd: string,
+  ): ExternalAppSession | undefined {
+    const rows = this.historyBindings(engineSessionId)
+    if (rows.length > 1)
+      throw new EngineSessionStateError(
+        "Multiple local conversations already use this engine history.",
+      )
+    const row = rows[0]
+    if (!row) return undefined
+    if (row.placement !== null)
+      throw new EngineSessionStateError(
+        "Open this side conversation from its parent.",
+      )
+    if (row.cwd !== cwd)
+      throw new EngineSessionStateError(
+        "The local binding uses a different working directory from this engine history.",
+      )
+    this.#checkAccepting(row.id)
+    return this.#require(row.id)
+  }
+
+  openHistory(input: {
+    engineSessionId: string
+    cwd: string
+    title?: string
+  }): Promise<ExternalAppSession> {
+    return this.#run(async () => {
+      const local = this.#existingHistory(input.engineSessionId, input.cwd)
+      if (local) return local
+      const pending = this.#openingHistory.get(input.engineSessionId)
+      if (pending) {
+        if (pending.cwd !== input.cwd)
+          throw new EngineSessionStateError(
+            "This history is already opening in a different working directory.",
+          )
+        return pending.operation
+      }
+      const acquiring = this.#create(
+        `session_${randomUUID()}`,
+        input,
+        input.engineSessionId,
+      )
+      this.#openingHistory.set(input.engineSessionId, {
+        cwd: input.cwd,
+        operation: acquiring,
+      })
+      try {
+        return await acquiring
+      } finally {
+        this.#openingHistory.delete(input.engineSessionId)
+      }
+    })
+  }
+
   async #create(
     id: string,
     input: ExternalSessionCreate,
+    engineSessionId?: string,
   ): Promise<ExternalAppSession> {
-    const binding = await this.#engine.bind({
-      appSessionId: id,
-      cwd: input.cwd,
-    })
+    const target = { appSessionId: id, cwd: input.cwd }
+    const binding =
+      engineSessionId === undefined
+        ? await this.#engine.bind(target)
+        : await this.#engine.attachSession?.({ ...target, engineSessionId })
+    if (!binding)
+      throw new EngineSessionStateError(
+        "This engine cannot open historical sessions.",
+      )
+    let unsubscribe: (() => void) | undefined
+    let state: "loading" | "committed" | "released" = "loading"
     try {
       if (
         binding.engineId !== this.#engine.id ||
         binding.appSessionId !== id ||
-        binding.cwd !== input.cwd
+        binding.cwd !== input.cwd ||
+        (engineSessionId !== undefined &&
+          binding.engineSessionId !== engineSessionId)
       )
         throw new Error("Engine returned an invalid session binding.")
       this.#checkAccepting()
-      const now = Date.now()
-      const session: ExternalAppSession = {
-        id,
-        binding,
-        createdAt: now,
-        updatedAt: now,
-        ...(input.title === undefined ? {} : { title: input.title }),
-        ...(input.projectId === undefined
-          ? {}
-          : { projectId: input.projectId }),
-      }
-      this.#database
-        .prepare(
-          "INSERT INTO external_sessions (id, engine_id, data) VALUES (?, ?, ?)",
+      let catalog: EngineSessionChange
+      this.#database.exec("BEGIN IMMEDIATE")
+      try {
+        // Recheck ownership after loading. Another database connection may
+        // have committed this remote id while the engine was answering.
+        if (engineSessionId !== undefined) {
+          const local = this.#existingHistory(engineSessionId, input.cwd)
+          if (local) return local
+        }
+        const now = Date.now()
+        const session: ExternalAppSession & { engineTitle?: string } = {
+          id,
+          binding,
+          createdAt: now,
+          updatedAt: now,
+          ...(input.projectId === undefined
+            ? {}
+            : { projectId: input.projectId }),
+          ...(input.title === undefined
+            ? {}
+            : engineSessionId === undefined
+              ? { title: input.title }
+              : { engineTitle: input.title }),
+        }
+        this.#database
+          .prepare(
+            "INSERT INTO external_sessions (id,engine_id,data) VALUES(?,?,?)",
+          )
+          .run(id, this.#engine.id, JSON.stringify(session))
+        // subscribe drains load's buffered history synchronously. The first
+        // visible directory row and the replay it advertises commit together.
+        unsubscribe = this.#engine.subscribe(binding, (event) => {
+          if (state === "committed") this.#append(id, event)
+          else if (state === "loading") this.#writeEvent(id, event)
+        })
+        catalog = recordExternalChange(
+          this.#database,
+          id,
+          undefined,
+          undefined,
+          this.summary(id),
         )
-        .run(id, this.#engine.id, JSON.stringify(session))
-    } catch (error) {
-      // No durable identity owns this process if admission or insertion failed.
-      await this.#engine.releaseBinding?.(binding)
-      throw error
+        this.#database.exec("COMMIT")
+        state = "committed"
+      } finally {
+        if (this.#database.isTransaction) this.#database.exec("ROLLBACK")
+      }
+      this.#unsubscribe.set(id, unsubscribe)
+      this.#publish?.(catalog)
+      this.#changed?.(id, true)
+      return this.#require(id)
+    } finally {
+      if (state !== "committed") {
+        state = "released"
+        unsubscribe?.()
+        await this.#engine.releaseBinding?.(binding)
+      }
     }
-    this.#listen(binding)
-    this.catalogChanged(id)
-    this.#changed?.(id, true)
-    return this.#require(id)
   }
 
   list(): ExternalAppSession[] {
@@ -502,6 +623,7 @@ export class ExternalSessionService {
       this.#unsubscribe.get(id)?.()
       this.#unsubscribe.delete(id)
       this.#listeners.delete(id)
+      this.#removed?.(session.binding)
       this.#changed?.(id, true)
       await this.#discardAssets?.(id)
       return true
@@ -581,7 +703,25 @@ export class ExternalSessionService {
   }
 
   #append(id: string, event: ObservedEngineEvent["event"]): void {
-    let observed: ObservedEngineEvent
+    this.#database.exec("BEGIN IMMEDIATE")
+    let change: EngineSessionChange
+    try {
+      change = this.#writeEvent(id, event)
+      this.#database.exec("COMMIT")
+    } finally {
+      if (this.#database.isTransaction) this.#database.exec("ROLLBACK")
+    }
+    this.#publish?.(change)
+    if (!this.#publish) this.#changed?.(id, change.session ? true : undefined)
+    if (change.event)
+      for (const listener of this.#listeners.get(id) ?? [])
+        listener(change.event)
+  }
+
+  #writeEvent(
+    id: string,
+    event: ObservedEngineEvent["event"],
+  ): EngineSessionChange {
     const reportedTitle =
       event.type === "session.update" &&
       event.update.sessionUpdate === "session_info_update"
@@ -593,85 +733,73 @@ export class ExternalSessionService {
         : undefined
     const previousTitle =
       titlePatch === undefined ? undefined : this.#require(id).title
-    let change: EngineSessionChange
     const receipts: ExternalRequest[] = []
-    this.#database.exec("BEGIN IMMEDIATE")
-    try {
-      const head = this.#database
-        .prepare(
-          "SELECT event_seq FROM external_session_heads WHERE session_id=?",
-        )
-        .get(id)
-      observed = {
-        seq: Number(head?.event_seq ?? 0) + 1,
-        createdAt: Date.now(),
-        event,
-      }
+    const head = this.#database
+      .prepare(
+        "SELECT event_seq FROM external_session_heads WHERE session_id=?",
+      )
+      .get(id)
+    const observed: ObservedEngineEvent = {
+      seq: Number(head?.event_seq ?? 0) + 1,
+      createdAt: Date.now(),
+      event,
+    }
 
-      this.#database
-        .prepare(
-          "INSERT INTO external_events (session_id, seq, data) VALUES (?, ?, ?)",
-        )
-        .run(id, observed.seq, JSON.stringify(observed))
-      if (event.type === "turn.status") {
-        const status =
-          event.status === "disconnected"
-            ? "unknown"
-            : ["completed", "failed", "cancelled"].includes(event.status)
-              ? "terminal"
-              : undefined
-        if (status !== undefined) {
-          const matching = this.#database
-            .prepare(
-              "SELECT data FROM external_requests WHERE session_id=? AND json_valid(data) AND json_extract(data,'$.turnId')=?",
-            )
-            .all(id, event.turnId)
-          for (const row of matching) {
-            const request = JSON.parse(String(row.data)) as ExternalRequest
-            const updated: ExternalRequest = { ...request, status }
-            this.#writeRequest(id, updated)
-            receipts.push(updated)
-          }
+    this.#database
+      .prepare(
+        "INSERT INTO external_events (session_id, seq, data) VALUES (?, ?, ?)",
+      )
+      .run(id, observed.seq, JSON.stringify(observed))
+    if (event.type === "turn.status") {
+      const status =
+        event.status === "disconnected"
+          ? "unknown"
+          : ["completed", "failed", "cancelled"].includes(event.status)
+            ? "terminal"
+            : undefined
+      if (status !== undefined) {
+        const matching = this.#database
+          .prepare(
+            "SELECT data FROM external_requests WHERE session_id=? AND json_valid(data) AND json_extract(data,'$.turnId')=?",
+          )
+          .all(id, event.turnId)
+        for (const row of matching) {
+          const request = JSON.parse(String(row.data)) as ExternalRequest
+          const updated: ExternalRequest = { ...request, status }
+          this.#writeRequest(id, updated)
+          receipts.push(updated)
         }
       }
-      this.#database
-        .prepare(
-          "UPDATE external_sessions SET data = json_patch(data, ?) WHERE id = ?",
-        )
-        .run(
-          JSON.stringify({
-            updatedAt: observed.createdAt,
-            engineTitle: titlePatch,
-            observingBackground:
-              event.type === "turn.background"
-                ? true
-                : event.type === "observation.ended"
-                  ? null
-                  : undefined,
-          }),
-          id,
-        )
-      const activityChanged = updateExternalActivity(this.#database, id, event)
-      const titleChanged =
-        titlePatch !== undefined && this.#require(id).title !== previousTitle
-      change = recordExternalChange(
-        this.#database,
-        id,
-        observed,
-        receipts,
-        activityChanged || titleChanged || event.type === "input.submitted"
-          ? this.summary(id)
-          : undefined,
-      )
-      this.#database.exec("COMMIT")
-    } catch (error) {
-      this.#database.exec("ROLLBACK")
-      throw error
     }
-    this.#publish?.(change)
-    // Standalone service consumers still receive lifecycle invalidations.
-    if (!this.#publish) this.#changed?.(id, change.session ? true : undefined)
-    for (const listener of this.#listeners.get(id) ?? []) listener(observed)
+    this.#database
+      .prepare(
+        "UPDATE external_sessions SET data = json_patch(data, ?) WHERE id = ?",
+      )
+      .run(
+        JSON.stringify({
+          updatedAt: observed.createdAt,
+          engineTitle: titlePatch,
+          observingBackground:
+            event.type === "turn.background"
+              ? true
+              : event.type === "observation.ended"
+                ? null
+                : undefined,
+        }),
+        id,
+      )
+    const activityChanged = updateExternalActivity(this.#database, id, event)
+    const titleChanged =
+      titlePatch !== undefined && this.#require(id).title !== previousTitle
+    return recordExternalChange(
+      this.#database,
+      id,
+      observed,
+      receipts,
+      activityChanged || titleChanged || event.type === "input.submitted"
+        ? this.summary(id)
+        : undefined,
+    )
   }
 
   #requests(id: string): ExternalRequest[] {

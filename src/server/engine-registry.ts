@@ -1,3 +1,4 @@
+import { EngineHistory } from "./engine-history.ts"
 import { externalSessionCatalog } from "./external-session-catalog.ts"
 import { realpath, stat } from "node:fs/promises"
 import {
@@ -64,6 +65,7 @@ type RegisteredEngine = {
   settings: AcpEngineSettings | undefined
   adapter: EngineAdapter
   service: ExternalSessionService
+  history: EngineHistory
   available: boolean
 }
 
@@ -225,10 +227,11 @@ export class EngineRegistry {
           if (summary) options.summaryChanged(summary)
         }
       },
-      changed: (sessionId, listChanged) => {
-        if (listChanged && !this.hasSession(sessionId))
-          options.sessionRemoved?.(sessionId)
-        options.changed(listChanged ? undefined : sessionId)
+      changed: (sessionId, listChanged) =>
+        options.changed(listChanged ? undefined : sessionId),
+      removed: (binding) => {
+        this.#entries.get(id)?.history.forget(binding.engineSessionId)
+        options.sessionRemoved?.(binding.appSessionId)
       },
       ...(assets
         ? {
@@ -240,7 +243,13 @@ export class EngineRegistry {
           }
         : {}),
     })
-    return { adapter, available, service, settings }
+    return {
+      adapter,
+      available,
+      service,
+      history: new EngineHistory(adapter, service),
+      settings,
+    }
   }
 
   async probe(settings: AcpEngineSettings) {
@@ -329,11 +338,7 @@ export class EngineRegistry {
         throw new EngineRegistryError("Working directory does not exist.")
       throw error
     }
-    const entry = this.#entries.get(input.engineId)
-    if (!entry?.available)
-      throw new EngineRegistryError(
-        `External engine is not configured: ${input.engineId}`,
-      )
+    const entry = this.#availableEngine(input.engineId)
     const session = await entry.service.create({
       cwd,
       ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
@@ -343,12 +348,34 @@ export class EngineRegistry {
     return this.read(session.id)
   }
 
-  async inspect(engineId: string): Promise<EngineDescriptor> {
+  listHistory(engineId: string, cursor?: string) {
+    return this.#availableEngine(engineId).history.list(cursor)
+  }
+
+  async openHistory(
+    engineId: string,
+    historyId: string,
+  ): Promise<EngineSessionSummary> {
+    const id = await this.#availableEngine(engineId).history.open(historyId)
+    const row = externalSessionCatalog(this.#options.database, id)[0]
+    if (!row)
+      throw new EngineRegistryError(
+        "This conversation is no longer available in the workbench.",
+      )
+    return row
+  }
+
+  #availableEngine(engineId: string) {
     const entry = this.#entries.get(engineId)
     if (!entry?.available)
       throw new EngineRegistryError(
         `External engine is not configured: ${engineId}`,
       )
+    return entry
+  }
+
+  async inspect(engineId: string): Promise<EngineDescriptor> {
+    const entry = this.#availableEngine(engineId)
     await entry.adapter.connect()
     return {
       id: engineId,

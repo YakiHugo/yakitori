@@ -75,6 +75,18 @@ function entry(
 }
 
 export const engineMethods: readonly RpcMethodDefinition[] = [
+  entry("engineHistory/list", (registry, params) => {
+    const cursor = params.cursor
+    if (cursor !== undefined && typeof cursor !== "string")
+      throw new EngineRegistryError("cursor must be a string.")
+    return registry.listHistory(string(params, "engineId"), cursor)
+  }),
+  entry("engineHistory/open", (registry, params) =>
+    registry.openHistory(
+      string(params, "engineId"),
+      string(params, "historyId"),
+    ),
+  ),
   entry("engine/list", (registry) => ({ engines: registry.engines() })),
   entry("engine/probe", (registry, params) =>
     registry.probe(

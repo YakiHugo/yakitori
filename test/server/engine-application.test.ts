@@ -39,6 +39,7 @@ async function start(
   configured = true,
   sidecar = false,
   userShellEnv?: UserShellEnv,
+  fixtureMode = "resume",
 ) {
   root ??= await realpath(await mkdtemp(join(tmpdir(), "yakitori-engine-rpc-")))
   vi.stubEnv("CODEX_HOME", join(root, "no-codex"))
@@ -48,7 +49,8 @@ async function start(
           id: "fixture",
           label: "Fixture ACP",
           command: process.execPath,
-          args: [resolve("test/fixtures/acp/agent.mjs")],
+          args: [resolve("test/fixtures/acp/agent.mjs"), fixtureMode],
+          env: { ACP_HISTORY_CWD: root },
         },
       ]
     : []
@@ -289,6 +291,108 @@ it("runs configured ACP through production RPC, persists observed history, and r
     deleted: true,
   })
   expect((await rpc.call("engineSession/list", {})).sessions).toEqual([])
+}, 20_000)
+
+it("browses engine history without creating local rows and reopens the original conversation across restart", async () => {
+  let rpc = await start(true, false, undefined, "history")
+  const engineId = "fixture"
+  const first = await rpc.call("engineHistory/list", { engineId })
+  expect(first).toMatchObject({
+    historyAccess: "load",
+    sessions: [{ title: "History notes", cwd: root }],
+    nextCursor: "page:2/+==",
+  })
+  const historyId = first.sessions[0]?.historyId
+  if (!historyId || first.nextCursor === undefined)
+    throw new Error("Missing history page")
+  expect(JSON.stringify(first)).not.toContain("fixture:history/")
+  const second = await rpc.call("engineHistory/list", {
+    engineId,
+    cursor: first.nextCursor,
+  })
+  expect(second.sessions.map((row) => row.title)).toEqual(["Older history"])
+  expect(second.nextCursor).toBeUndefined()
+  expect((await rpc.call("engineSession/list", {})).sessions).toEqual([])
+  await expect(
+    rpc.call("engineHistory/open", {
+      engineId,
+      historyId: "fixture:history/first",
+    }),
+  ).rejects.toThrow("Refresh")
+  const open = () => rpc.call("engineHistory/open", { engineId, historyId })
+  const [session, concurrent] = await Promise.all([open(), open()])
+  expect(concurrent.id).toBe(session.id)
+  expect(session).toMatchObject({ title: "History notes", cwd: root })
+  const sessionId = session.id
+  const initial = await rpc.call("engineSession/read", { sessionId })
+  expect(
+    initial.events.filter(({ event }) =>
+      observedText(event, "Saved history reply"),
+    ),
+  ).toHaveLength(1)
+  socket?.terminate()
+  await stopServer?.()
+  stopServer = undefined
+  await app?.close()
+  app = undefined
+  rpc = await start(true, false, undefined, "history")
+  await expect(open()).rejects.toThrow("Refresh")
+  const fresh = (await rpc.call("engineHistory/list", { engineId })).sessions[0]
+  if (!fresh) throw new Error("Missing indexed session")
+  expect(fresh.localSessionId).toBe(sessionId)
+  expect(
+    (
+      await rpc.call("engineHistory/open", {
+        engineId,
+        historyId: fresh.historyId,
+      })
+    ).id,
+  ).toBe(sessionId)
+  expect((await rpc.call("engineSession/read", { sessionId })).events).toEqual(
+    initial.events,
+  )
+  expect(
+    (
+      await rpc.call("engineSession/send", {
+        sessionId,
+        requestId: "history-continue",
+        text: "continue history",
+      })
+    ).status,
+  ).toBe("accepted")
+  await vi.waitFor(async () => {
+    const read = await rpc.call("engineSession/read", { sessionId })
+    expect(
+      read.events.some(({ event }) =>
+        observedText(event, "Continued original history"),
+      ),
+    ).toBe(true)
+    expect(
+      read.events.filter(({ event }) =>
+        observedText(event, "Saved history reply"),
+      ),
+    ).toHaveLength(1)
+  })
+  expect(
+    (await rpc.call("engineSession/list", {})).sessions.map((row) => row.id),
+  ).toEqual([sessionId])
+  await rpc.call("engineSession/delete", { sessionId })
+  await expect(
+    rpc.call("engineHistory/open", { engineId, historyId: fresh.historyId }),
+  ).rejects.toThrow("Refresh")
+  const unbound = (await rpc.call("engineHistory/list", { engineId }))
+    .sessions[0]
+  if (!unbound)
+    throw new Error("Expected engine-owned history after local deletion")
+  expect(unbound.localSessionId).toBeUndefined()
+  expect(
+    (
+      await rpc.call("engineHistory/open", {
+        engineId,
+        historyId: unbound.historyId,
+      })
+    ).id,
+  ).not.toBe(sessionId)
 }, 20_000)
 
 it("routes permission replies and cancellation without claiming an immediate stop", async () => {

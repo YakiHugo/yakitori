@@ -18,6 +18,11 @@ export function initializeExternalSessionTables(db: DatabaseSync): void {
       .map((row) => row.name),
   )
   for (const [name, type, expression] of [
+    [
+      "engine_session_id",
+      "TEXT",
+      "json_extract(data,'$.binding.engineSessionId')",
+    ],
     ["cwd", "TEXT", "json_extract(data,'$.binding.cwd')"],
     ["project_id", "TEXT", "json_extract(data,'$.projectId')"],
     ["updated_at", "INTEGER", "json_extract(data,'$.updatedAt')"],
@@ -35,6 +40,7 @@ export function initializeExternalSessionTables(db: DatabaseSync): void {
   }
   db.exec(`CREATE INDEX IF NOT EXISTS external_by_project ON external_sessions(project_id,updated_at DESC,id DESC) WHERE placement IS NULL;
     CREATE INDEX IF NOT EXISTS external_by_updated ON external_sessions(updated_at DESC,id DESC) WHERE placement IS NULL;
+    CREATE INDEX IF NOT EXISTS external_by_remote ON external_sessions(engine_id,engine_session_id);
     CREATE INDEX IF NOT EXISTS external_by_engine ON external_sessions(engine_id,id);`)
   initializeExternalSessionChanges(db)
   initializeExternalSearch(db)

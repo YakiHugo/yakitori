@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { EngineSessionChange } from "../../src/protocol/engine.ts"
+import { EngineHistory } from "../../src/server/engine-history.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
 import { afterEach, describe, expect, it } from "vitest"
 import type {
@@ -144,6 +145,194 @@ describe("external app session persistence", () => {
       ])
     } finally {
       await reopened.close()
+    }
+  })
+
+  it("publishes a historical binding and its entire replay atomically, releasing failed acquisitions", async () => {
+    const database = await databasePath()
+    const { engine, bindings } = testEngine()
+    const released: string[] = []
+    let emit: ((event: EngineEvent) => void) | undefined
+    engine.attachSession = async (input) => ({ ...input, engineId: engine.id })
+    engine.releaseBinding = async (binding) => {
+      released.push(binding.appSessionId)
+      emit?.({ type: "turn.background", turnId: "cleanup" })
+    }
+    engine.subscribe = (_binding, listen) => {
+      emit = listen
+      for (const text of ["one", "two"])
+        listen({
+          type: "session.update",
+          replayed: true,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text },
+          },
+        })
+      return () => {}
+    }
+    using observer = new DatabaseSync(database)
+    const visible: number[] = []
+    const service = createExternalSessionService({
+      database,
+      engine,
+      publish: ({ sessionId }) => {
+        visible.push(
+          observer
+            .prepare("SELECT seq FROM external_events WHERE session_id=?")
+            .all(sessionId).length,
+        )
+      },
+    })
+    const remote = {
+      engineSessionId: "remote",
+      cwd: "/project",
+      title: "From list",
+    }
+    try {
+      observer.exec(
+        "CREATE TRIGGER fail_replay BEFORE INSERT ON external_events WHEN NEW.seq=2 BEGIN SELECT RAISE(ABORT, 'replay failure'); END",
+      )
+      await expect(service.openHistory(remote)).rejects.toThrow(
+        "replay failure",
+      )
+      expect(service.list()).toEqual([])
+      expect(observer.prepare("SELECT seq FROM external_events").all()).toEqual(
+        [],
+      )
+      expect(visible).toEqual([])
+      expect(released).toHaveLength(1)
+      observer.exec("DROP TRIGGER fail_replay")
+      const first = await service.openHistory(remote)
+      expect(visible).toEqual([2])
+      expect(service.read(first.id)).toMatchObject({
+        events: [{ seq: 1 }, { seq: 2 }],
+        session: { title: "From list" },
+      })
+      await expect(
+        service.openHistory({ ...remote, cwd: "/another" }),
+      ).rejects.toThrow("different working directory")
+      expect(bindings).toEqual([])
+    } finally {
+      await service.close()
+    }
+  })
+
+  it("commits one local conversation when independent service handles acquire the same remote history concurrently", async () => {
+    const database = await databasePath()
+    const ready = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const attached: string[] = []
+    const detached: string[] = []
+    function competingService() {
+      const { engine } = testEngine()
+      engine.attachSession = async (input) => {
+        attached.push(input.appSessionId)
+        if (attached.length === 2) ready.resolve()
+        await release.promise
+        return { ...input, engineId: engine.id }
+      }
+      engine.releaseBinding = async (binding) => {
+        detached.push(binding.appSessionId)
+      }
+      return createExternalSessionService({ engine, database })
+    }
+    const first = competingService()
+    const second = competingService()
+    try {
+      const input = { engineSessionId: "remote", cwd: "/project" }
+      const a = first.openHistory(input)
+      const b = second.openHistory(input)
+      await ready.promise
+      await expect(
+        first.openHistory({ ...input, cwd: "/unrelated" }),
+      ).rejects.toThrow("different working directory")
+      release.resolve()
+      const [one, two] = await Promise.all([a, b])
+      expect(one.id).toBe(two.id)
+      expect(first.list().map(({ id }) => id)).toEqual([one.id])
+      expect(detached).toEqual(attached.filter((id) => id !== one.id))
+    } finally {
+      release.resolve()
+      await first.close()
+      await second.close()
+    }
+  })
+
+  it("rejects missing workspaces for first takeover and invalidates catalog handles on local removal", async () => {
+    const database = await databasePath()
+    const { engine } = testEngine()
+    let cwd = join(database, "missing")
+    engine.listSessions = async () => ({
+      sessions: [{ engineSessionId: "opaque-external-session", cwd }],
+    })
+    const service = createExternalSessionService({
+      database,
+      engine,
+      removed: (binding) => catalog.forget(binding.engineSessionId),
+    })
+    const catalog = new EngineHistory(engine, service)
+    try {
+      const entry = (await catalog.list()).sessions[0]
+      if (!entry) throw new Error("Missing catalog entry")
+      await expect(catalog.open(entry.historyId)).rejects.toThrow(
+        "Restore the original working directory",
+      )
+      const local = await service.create({ cwd })
+      expect(await catalog.open(entry.historyId)).toBe(local.id)
+      // A handle can predate a locally created binding and never be opened or
+      // annotated. Deleting the binding invalidates that old handle too.
+      await service.delete(local.id)
+      const unseen = (await catalog.list()).sessions[0]
+      if (!unseen) throw new Error("Missing catalog entry")
+      const second = await service.create({ cwd })
+      await service.delete(second.id)
+      await expect(catalog.open(unseen.historyId)).rejects.toThrow("Refresh")
+      const old = (await catalog.list()).sessions[0]
+      if (!old) throw new Error("Missing catalog entry")
+      cwd = join(database, "moved")
+      await catalog.list()
+      await expect(catalog.open(old.historyId)).rejects.toThrow("Refresh")
+    } finally {
+      await service.close()
+    }
+  })
+
+  it("lets list-only engines reopen observed local history but cannot attach a remote-only row", async () => {
+    const fixture = testEngine()
+    const engine = {
+      ...fixture.engine,
+      capabilities: {
+        ...fixture.engine.capabilities,
+        list: true,
+        resume: false,
+        load: false,
+      },
+      async listSessions() {
+        return {
+          sessions: [
+            { engineSessionId: "opaque-external-session", cwd: "/project" },
+          ],
+        }
+      },
+    }
+    const service = createExternalSessionService({
+      engine,
+      database: ":memory:",
+    })
+    const catalog = new EngineHistory(engine, service)
+    try {
+      const page = await catalog.list()
+      expect(page.historyAccess).toBe("list")
+      const row = page.sessions[0]
+      if (!row) throw new Error("Missing catalog entry")
+      await expect(catalog.open(row.historyId)).rejects.toThrow(
+        "cannot load or resume",
+      )
+      const local = await service.create({ cwd: row.cwd })
+      expect(await catalog.open(row.historyId)).toBe(local.id)
+    } finally {
+      await service.close()
     }
   })
 
