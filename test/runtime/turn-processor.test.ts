@@ -4846,7 +4846,8 @@ describe("Turn processor", () => {
     }))
     let sampled: ModelRequest | undefined
     let requests = 0
-    const release = deferred<void>()
+    const secondCall = deferred<void>()
+    const finishStream = deferred<void>()
     const runtime = await createRuntime(
       async function* (request) {
         if (++requests === 1) {
@@ -4855,7 +4856,13 @@ describe("Turn processor", () => {
             itemId: "first_output",
             content: calls.slice(0, 1),
           }
-          await release.promise
+          await secondCall.promise
+          yield {
+            type: "output_item",
+            itemId: "second_output",
+            content: calls.slice(1, 2),
+          }
+          await finishStream.promise
           yield {
             type: "response",
             response: { stopReason: ModelStopReason.ToolUse, content: calls },
@@ -4888,22 +4895,34 @@ describe("Turn processor", () => {
     )
     const thread = await runtime.createThread()
     await thread.startIfIdle({ content: createUserInput("sample") })
-    try {
-      await expect
-        .poll(async () => {
-          const stored = await runtime.store.readThread(thread.id)
-          return (
-            stored &&
-            ContextManager.fromStoredThread(stored)
-              .snapshot()
-              .history.flatMap(({ item }) =>
-                item.role === "tool" ? [toolContentText(item.content)] : [],
-              )
+    const reopenResults = async () => {
+      const stored = await runtime.store.readThread(thread.id)
+      return (
+        stored &&
+        ContextManager.fromStoredThread(stored)
+          .snapshot()
+          .history.flatMap(({ item }) =>
+            item.role === "tool" ? [toolContentText(item.content)] : [],
           )
-        })
-        .toEqual([large])
+      )
+    }
+    try {
+      await expect.poll(reopenResults).toEqual([large])
+      secondCall.resolve()
+      // Crash window: both effects are durable while the provider is still
+      // streaming. A new session built only from storage must fit the step budget.
+      await expect
+        .poll(reopenResults)
+        .toEqual([expect.stringContaining("result.txt"), small])
+      expect(
+        (await reopenResults())?.reduce(
+          (sum, text) => sum + Buffer.byteLength(text),
+          0,
+        ),
+      ).toBeLessThanOrEqual(1050)
     } finally {
-      release.resolve()
+      secondCall.resolve()
+      finishStream.resolve()
     }
     await expect.poll(() => thread.agentStatus).toEqual({ completed: "done" })
     const results = sampled?.messages.flatMap((m) =>

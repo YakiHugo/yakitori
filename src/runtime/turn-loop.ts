@@ -1,9 +1,5 @@
 import { clippedFileObservations } from "../core/context-manager.ts"
-import {
-  compactToolResultBatch,
-  toolTextSize,
-  type ToolResultProjection,
-} from "./tool-result-batch.ts"
+import { ToolResultBatch } from "./tool-result-batch.ts"
 import { isDeepStrictEqual } from "node:util"
 import type { ResponseItemEnvelope, TurnContextItem } from "../core/rollout.ts"
 import type {
@@ -601,17 +597,7 @@ async function executeTurnModelLoop(
   for (;;) {
     let step: StepContext | undefined
     const pendingTools: Promise<PromiseSettledResult<void>>[] = []
-    const resultBatch: ToolResultProjection[] = []
-    const freezeToolResults = async () => {
-      if (resultBatch.length && step)
-        await input.session.recordToolProjections(
-          input.execution,
-          await compactToolResultBatch(
-            resultBatch,
-            toolHistoryOutputBudget(step.configuration),
-          ),
-        )
-    }
+    let resultBatch = new ToolResultBatch()
     let pendingToolBatches = 0
     let backgroundWork: Promise<void> | undefined
     let backgroundFailure: { cause: unknown } | undefined
@@ -1094,7 +1080,7 @@ async function executeTurnModelLoop(
           for (const outcome of outcomes) {
             if (outcome.status === "rejected") throw outcome.reason
           }
-          await freezeToolResults()
+          resultBatch = new ToolResultBatch()
           await checkRepeatedTools()
           throwIfAborted(input.signal)
           const currentHistory = input.session.executionSnapshot(
@@ -1372,19 +1358,24 @@ async function executeTurnModelLoop(
                     : { toolContentBlockCount }),
                 }
               }
-              const resultItem = await project(historyOutputBudget)
-              await input.session.recordToolResult(
-                input.execution,
-                resultItem,
-                completeToolItem(
-                  toolPlan,
-                  { ...item, modelCallId },
-                  resultItem.id,
-                  result,
-                  { content: resultItem.item.content },
-                ),
+              const resultItem = await resultBatch.record(
+                await project(historyOutputBudget),
+                project,
+                historyOutputBudget,
+                (current, previous) =>
+                  input.session.recordToolResult(
+                    input.execution,
+                    current,
+                    completeToolItem(
+                      toolPlan,
+                      { ...item, modelCallId },
+                      current.id,
+                      result,
+                      { content: current.item.content },
+                    ),
+                    previous,
+                  ),
               )
-              resultBatch.push({ ...toolTextSize(resultItem), project })
               repeatedTools.observe(
                 item.name,
                 item.input,
@@ -1921,7 +1912,6 @@ async function executeTurnModelLoop(
       for (const outcome of outcomes) {
         if (outcome.status === "rejected") throw outcome.reason
       }
-      await freezeToolResults()
       const toolsDrainedAt = Date.now()
       await backgroundWork
       if (backgroundFailure !== undefined) throw backgroundFailure.cause
@@ -2094,7 +2084,6 @@ async function executeTurnModelLoop(
       await backgroundWork
       await warmupWork
       const stoppedTools = await Promise.all(pendingTools)
-      await freezeToolResults()
       await settleTaskResources(async () => {
         await step?.toolRouter.release()
         if (backgroundFailure?.cause instanceof TaskCleanupError)
