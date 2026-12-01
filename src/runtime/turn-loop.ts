@@ -109,8 +109,9 @@ import {
   throwIfAborted,
 } from "./model-stream-consumer.ts"
 import { assessModelRequest } from "./model-request-preflight.ts"
+import { RepeatedToolCalls } from "./repeated-tool-calls.ts"
 // Follow grok-build's bounded Length salvage, enabled by default in Yakitori.
-// Ordinary ToolUse loops remain unbounded. Unlike grok's adapters, Yakitori
+// Ordinary tool progress has no step limit. Unlike grok's adapters, Yakitori
 // retains Length alongside complete calls across providers, so its tool streak
 // guard also covers paths grok normalizes to ToolUse. Stop before another sample
 // can stream more tool effects. These are recovery safety bounds, not quotas.
@@ -541,6 +542,18 @@ async function executeTurnModelLoop(
   let timeToFirstTokenSamples = 0
   let lengthContinuations = 0
   let lengthToolStreak = 0
+  const repeatedTools = new RepeatedToolCalls()
+  const checkRepeatedTools = async () => {
+    const repeatedToolReminder = repeatedTools.beforeSampling()
+    if (repeatedToolReminder) {
+      await input.session.recordConversationItems(input.execution, [
+        envelope(input.input.submissionId, {
+          role: "developer",
+          content: [{ type: "text", text: repeatedToolReminder }],
+        }),
+      ])
+    }
+  }
   let continuingAnswer = false
   let continuationReminderNeeded = true
   let continuationNeedsCompaction = false
@@ -994,11 +1007,13 @@ async function executeTurnModelLoop(
       )
       pendingContextInputs.push(...acceptedSteering)
       if (acceptedSteering.length > 0) {
+        repeatedTools.reset()
         answerItemIds.length = 0
         continuingAnswer = false
         continuationReminderNeeded = true
         continuationNeedsCompaction = false
       }
+      await checkRepeatedTools()
       if (continuingAnswer && continuationReminderNeeded) {
         await input.session.recordConversationItems(input.execution, [
           envelope(input.input.submissionId, {
@@ -1080,6 +1095,7 @@ async function executeTurnModelLoop(
             if (outcome.status === "rejected") throw outcome.reason
           }
           await freezeToolResults()
+          await checkRepeatedTools()
           throwIfAborted(input.signal)
           const currentHistory = input.session.executionSnapshot(
             input.execution,
@@ -1369,6 +1385,13 @@ async function executeTurnModelLoop(
                 ),
               )
               resultBatch.push({ ...toolTextSize(resultItem), project })
+              repeatedTools.observe(
+                item.name,
+                item.input,
+                toolPlan.get(item.name)?.effect,
+                result,
+                resultItem.item,
+              )
             }
             toolDurationMs += Date.now() - toolsStartedAt
           })

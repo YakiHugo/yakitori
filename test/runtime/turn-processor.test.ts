@@ -503,6 +503,140 @@ describe("Turn processor", () => {
     expect(stops).toBe(1)
   })
 
+  it("warns before ending repeated failed calls with equivalent nested arguments", async () => {
+    let attempts = 0
+    const reminders: number[] = []
+    let previousNotices = 0
+    const runtime = await createRuntime(
+      async function* (request) {
+        const notices = request.messages.filter(
+          (message) =>
+            message.role === "developer" &&
+            message.content.some(
+              (part) =>
+                part.type === "text" &&
+                part.text.includes("consecutive times."),
+            ),
+        )
+        if (notices.length > previousNotices) reminders.push(attempts)
+        previousNotices = notices.length
+        if (attempts >= 12) throw new Error("Unexpected additional sampling")
+        attempts++
+        const nested =
+          attempts % 2 ? { left: 1, right: 2 } : { right: 2, left: 1 }
+        yield {
+          type: "response",
+          response: {
+            stopReason: ModelStopReason.ToolUse,
+            content: [
+              {
+                type: "tool_call",
+                id: `repeat_${attempts}`,
+                name: "inspect_state",
+                input: { nested },
+              },
+            ],
+          },
+        }
+      },
+      createToolRegistry([
+        {
+          toolName: plainToolName("inspect_state"),
+          description: "Inspect state",
+          effect: "observe",
+          inputSchema: { type: "object" },
+          approvalRequirement: { kind: "none" },
+          async execute() {
+            return {
+              ok: false,
+              code: "unavailable",
+              message: "Unavailable",
+              content: "Unavailable",
+            }
+          },
+        },
+      ]),
+    )
+    const thread = await runtime.createThread()
+    await thread.startIfIdle({ content: createUserInput("inspect") })
+    await expect
+      .poll(() => thread.agentStatus)
+      .toMatchObject({
+        errored: expect.stringContaining(
+          "12 consecutive calls to inspect_state",
+        ),
+      })
+    expect(reminders).toEqual([3, 5, 8])
+    expect(
+      thread
+        .snapshot()
+        .context.history.filter(({ item }) => item.role === "tool"),
+    ).toHaveLength(12)
+  })
+
+  it("continues polling a silent live command until it exits", async () => {
+    let polling = 0
+    let root = ""
+    const runtime = await createRuntime(async function* (request) {
+      const latest = request.messages
+        .filter((message) => message.role === "tool")
+        .at(-1)
+      if (!latest) {
+        yield {
+          type: "response",
+          response: {
+            stopReason: ModelStopReason.ToolUse,
+            content: [
+              {
+                type: "tool_call",
+                id: "launch",
+                name: "exec_command",
+                input: {
+                  cmd: "while [ ! -f release ]; do sleep 0.05; done; printf finished",
+                  yield_time_ms: 250,
+                },
+              },
+            ],
+          },
+        }
+        return
+      }
+      const last = toolContentText(latest.content)
+      if (last.includes("Process exited with code 0.")) {
+        expect(last).toContain("finished")
+        yield responseEvent("finished")
+        return
+      }
+      const id = last.match(/Process running with session ID (\d+)/)?.[1]
+      if (!id || polling >= 16) throw new Error("Unexpected command state")
+      polling++
+      if (polling === 14) await writeFile(join(root, "release"), "")
+      yield {
+        type: "response",
+        response: {
+          stopReason: ModelStopReason.ToolUse,
+          content: [
+            {
+              type: "tool_call",
+              id: `poll_${polling}`,
+              name: "write_stdin",
+              input: { session_id: Number(id), chars: "", yield_time_ms: 250 },
+            },
+          ],
+        },
+      }
+    }, createToolRegistry())
+    root = runtime.root
+    const thread = await runtime.createThread()
+    await thread.startIfIdle({
+      content: createUserInput("wait for the process"),
+    })
+    await expect
+      .poll(() => thread.agentStatus, { timeout: 15_000 })
+      .toEqual({ completed: "finished" })
+    expect(polling).toBeGreaterThanOrEqual(14)
+  })
+
   it("preserves completed streamed tool effects when the response has an incomplete tail", async () => {
     let effects = 0
     const executed = deferred<void>()
