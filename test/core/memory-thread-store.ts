@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite"
 import { SessionSidebarStore } from "../../src/server/session-sidebar-store.ts"
-import { ContextManager } from "../../src/core/context-manager.ts"
+import { modelContextAt } from "../../src/core/thread-history.ts"
 import {
   displayPageBytes,
   displayPageRecords,
@@ -52,6 +52,14 @@ export class MemoryThreadStore implements ThreadStore {
       durable: [...this.#threads.values()].map((e) => e.metadata),
       staged: [],
     }
+  }
+  async listSideThreadSummaries(parents: readonly string[]) {
+    return (await this.listThreadSummaries()).filter(
+      (t) =>
+        t.placement === "side" &&
+        t.parentThreadId !== undefined &&
+        parents.includes(t.parentThreadId),
+    )
   }
   async listThreadSummaries() {
     return (await this.listThreads({ limit: Number.MAX_SAFE_INTEGER })).threads
@@ -189,7 +197,16 @@ export class MemoryThreadStore implements ThreadStore {
 
   async prepareFork(input: PrepareForkInput): Promise<PreparedFork> {
     this.prepareForkStarted?.()
-    const source = this.#requireThread(input.sourceThreadId)
+    let source = this.#requireThread(input.sourceThreadId)
+    if (
+      input.boundary.type === "completed_snapshot" &&
+      source.metadata.rolloutId !== input.boundary.rolloutId
+    ) {
+      const version = this.#versions.get(input.boundary.rolloutId)
+      if (version?.metadata.id !== input.sourceThreadId)
+        throw new Error("Invalid captured rollout.")
+      source = version
+    }
     const boundary = forkBoundaryIndex(source, input)
     if (boundary === -1) throw new Error("Fork boundary was not found.")
     const reservationId = `fork_${globalThis.crypto.randomUUID()}`
@@ -210,7 +227,12 @@ export class MemoryThreadStore implements ThreadStore {
               endSeqExclusive: last.seq + 1,
             },
           }),
-      modelContext: modelContextAt(prefix),
+      modelContext: modelContextAt(
+        prefix,
+        input.boundary.type === "completed_snapshot"
+          ? input.boundary.throughSeq
+          : source.metadata.inheritedThroughSeq,
+      ),
     }
   }
 
@@ -236,6 +258,14 @@ export class MemoryThreadStore implements ThreadStore {
     }
     const metadata = {
       ...target,
+      ...(target.inheritedThroughSeq === undefined
+        ? {}
+        : {
+            inheritedThroughSeq: Math.min(
+              target.inheritedThroughSeq,
+              input.prepared.historyPosition?.endSeqExclusive ?? 0,
+            ),
+          }),
       rolloutId: input.target.id,
       ...(input.prepared.historyPosition === undefined
         ? {}
@@ -268,6 +298,29 @@ export class MemoryThreadStore implements ThreadStore {
               input.prepared.historyPosition.endSeqExclusive,
           }),
     }
+  }
+
+  async promoteSideThread(threadId: string) {
+    if (this.#writers.has(threadId))
+      throw new Error("Promotion requires a closed writer.")
+    const thread = this.#requireThread(threadId)
+    if (thread.metadata.placement !== "side")
+      throw new Error("Only a side conversation can be promoted.")
+    const {
+      placement: _placement,
+      parentThreadId: _parent,
+      ...metadata
+    } = thread.metadata
+    this.#threads.set(threadId, {
+      metadata,
+      rollout: [
+        record(threadId, metadata.rolloutId, 0, {
+          type: "session_meta",
+          metadata,
+        }),
+        ...thread.rollout.slice(1),
+      ],
+    })
   }
 
   async releasePreparedFork(prepared: PreparedFork): Promise<void> {
@@ -310,6 +363,14 @@ export class MemoryThreadStore implements ThreadStore {
       const { historyBase: _historyBase, ...identity } = current.metadata
       const metadata = {
         ...identity,
+        ...(identity.inheritedThroughSeq === undefined
+          ? {}
+          : {
+              inheritedThroughSeq: Math.min(
+                identity.inheritedThroughSeq,
+                prepared.historyPosition?.endSeqExclusive ?? 0,
+              ),
+            }),
         rolloutId: `rollout_${globalThis.crypto.randomUUID()}`,
         previousRolloutId: current.metadata.rolloutId,
         updatedAt: new Date().toISOString(),
@@ -385,7 +446,12 @@ export class MemoryThreadStore implements ThreadStore {
       ? undefined
       : {
           ...thread.metadata,
-          ...advanceThreadStatus({}, thread.rollout),
+          ...advanceThreadStatus(
+            {},
+            thread.metadata.placement === "side"
+              ? thread.rollout.filter((r) => r.threadId === thread.metadata.id)
+              : thread.rollout,
+          ),
           seq: Math.max(0, thread.rollout.length - 1),
         }
   }
@@ -462,6 +528,7 @@ export class MemoryThreadStore implements ThreadStore {
       metadata: thread.metadata,
       records: thread.rollout.filter(
         (record) =>
+          record.threadId === threadId &&
           record.item.type === "response_item" &&
           ids.has(record.item.item.turnId) &&
           displayRecord(record) !== undefined,
@@ -486,7 +553,12 @@ export class MemoryThreadStore implements ThreadStore {
       )
       .map((thread) => ({
         ...thread.metadata,
-        ...advanceThreadStatus({}, thread.rollout),
+        ...advanceThreadStatus(
+          {},
+          thread.metadata.placement === "side"
+            ? thread.rollout.filter((r) => r.threadId === thread.metadata.id)
+            : thread.rollout,
+        ),
         seq: thread.rollout.length,
       }))
       .sort(compareThreadSummaries)
@@ -627,17 +699,19 @@ export class MemoryThreadStore implements ThreadStore {
   }
 }
 
-function modelContextAt(
-  rollout: readonly StoredRolloutItem[],
-): readonly import("../../src/core/rollout.ts").ResponseItemEnvelope[] {
-  return ContextManager.fromStoredThread({ rollout }).snapshot().history
-}
-
 function forkBoundaryIndex(
   source: StoredThread,
   input: PrepareForkInput,
 ): number {
   if (input.boundary.type === "latest") return source.rollout.length
+  if (input.boundary.type === "completed_snapshot") {
+    const { throughSeq } = input.boundary
+    if (throughSeq === 0) return 1
+    const item = source.rollout[throughSeq - 1]?.item
+    return item?.type === "turn_completed" && item.outcome === "completed"
+      ? throughSeq
+      : -1
+  }
   const turnId = input.boundary.turnId
   if (input.boundary.type === "before_turn") {
     return source.rollout.findIndex(

@@ -89,6 +89,10 @@ export abstract class SqliteThreadReads {
     }
     return this.readThreadSummary(id)
   }
+  async listSideThreadSummaries(parentThreadIds: readonly string[]) {
+    this.assertOpen()
+    return this.indexes.sideSummaries(parentThreadIds)
+  }
   async listThreadSummaries() {
     this.assertOpen()
     return this.indexes.summaries()
@@ -248,6 +252,7 @@ export abstract class SqliteThreadReads {
         metadata: stored.metadata,
         endSeq: stored.rollout.length - 1,
         records: stored.rollout.flatMap((record) =>
+          record.threadId === id &&
           record.item.type === "response_item" &&
           ids.has(record.item.item.turnId)
             ? (displayRecord(record) ?? [])

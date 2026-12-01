@@ -157,7 +157,8 @@ export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
       }
       const modelChoice: ModelSelection = input.modelSelection ??
         snapshot.configuration?.modelChoice ??
-        snapshot.configuration?.defaultTarget ?? { provider, model }
+        snapshot.configuration?.defaultTarget ??
+        snapshot.inheritedModelChoice ?? { provider, model }
       const selection =
         options.resolveModelRoute?.(
           modelChoice,

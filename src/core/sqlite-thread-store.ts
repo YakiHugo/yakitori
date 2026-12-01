@@ -210,18 +210,20 @@ export class SqliteThreadStore
   }
 
   #publish(stored: StoredThread) {
-    this.#storage.transaction(() => {
-      this.#storage.createSegment(stored.metadata)
-      this.#storage.append(stored.rollout.slice(1))
-      this.indexes.replace(
-        {
-          metadata: this.#storage.head(stored.metadata.id) ?? stored.metadata,
-          rollout: stored.rollout,
-        },
-        [],
-      )
-    })
+    this.#storage.transaction(() => this.#writeStaged(stored))
     this.staged.delete(stored.metadata.id)
+  }
+
+  #writeStaged(stored: StoredThread) {
+    this.#storage.createSegment(stored.metadata)
+    this.#storage.append(stored.rollout.slice(1))
+    this.indexes.replace(
+      {
+        metadata: this.#storage.head(stored.metadata.id) ?? stored.metadata,
+        rollout: stored.rollout,
+      },
+      [],
+    )
   }
 
   async persistThread(id: string, context: PersistContext) {
@@ -261,18 +263,47 @@ export class SqliteThreadStore
 
   async prepareFork(input: PrepareForkInput): Promise<PreparedFork> {
     const metadata = this.journal.head(input.sourceThreadId)
-    if (!metadata) throw new Error("Fork source is not durable.")
-    const stored = this.#storage.read(metadata.rolloutId)
+    let stored: StoredThread
+    if (input.boundary.type === "completed_snapshot") {
+      const { rolloutId } = input.boundary
+      const draft = this.staged.get(input.sourceThreadId)
+      if (draft?.metadata.rolloutId === rolloutId) stored = draft
+      else if (
+        this.#db
+          .prepare(
+            "SELECT 1 FROM session_versions WHERE thread_id=? AND segment_id=?",
+          )
+          .get(input.sourceThreadId, rolloutId)
+      )
+        stored = this.#storage.read(rolloutId)
+      else
+        throw createYakitoriError({
+          code: YakitoriErrorCode.InvalidArgument,
+          message:
+            "The captured rollout does not belong to the source conversation.",
+        })
+    } else {
+      if (!metadata) throw new Error("Fork source is not durable.")
+      stored = this.#storage.read(metadata.rolloutId)
+    }
     const prefix = forkPrefix(stored, input)
     const position = prefixPosition(prefix)
+    const inheritedThroughSeq =
+      input.boundary.type === "completed_snapshot"
+        ? input.boundary.throughSeq
+        : stored.metadata.inheritedThroughSeq
     const prepared = {
       reservationId: `fork_${crypto.randomUUID()}`,
-      sourceThreadId: metadata.id,
+      sourceThreadId: input.sourceThreadId,
       ...(position ? { historyPosition: { ...position } } : {}),
-      modelContext: modelContextAt(prefix),
+      // Reference-backed forks only need the segment position. Materialize the
+      // model view if a caller actually requests it.
+      get modelContext() {
+        return modelContextAt(prefix, inheritedThroughSeq)
+      },
     }
     this.#reservations.set(prepared, {
-      source: metadata.id,
+      source: input.sourceThreadId,
       ...(position ? { position } : {}),
     })
     return prepared
@@ -285,11 +316,45 @@ export class SqliteThreadStore
       throw new Error("Fork reservation is not live in this store.")
     const metadata = {
       ...this.#newMetadata(target),
+      ...(target.inheritedThroughSeq === undefined
+        ? {}
+        : {
+            inheritedThroughSeq: Math.min(
+              target.inheritedThroughSeq,
+              reservation.position?.endSeqExclusive ?? 0,
+            ),
+          }),
       ...(reservation.position ? { historyBase: reservation.position } : {}),
     }
-    const result = this.#replaceWriter(metadata)
+    const result = this.#replaceWriter(
+      metadata,
+      metadata.placement === "side"
+        ? this.staged.get(reservation.source)
+        : undefined,
+    )
     this.#reservations.delete(prepared)
     return result
+  }
+
+  async promoteSideThread(id: string) {
+    this.assertOpen()
+    if (this.#writers.has(id))
+      throw new Error("Promotion requires a closed writer.")
+    this.#storage.transaction(() => {
+      const metadata = this.#storage.head(id)
+      if (metadata?.placement !== "side")
+        throw createYakitoriError({
+          code: YakitoriErrorCode.InvalidState,
+          message: "Only a side conversation can be promoted.",
+        })
+      this.#db
+        .prepare(
+          "UPDATE segments SET identity=json_remove(identity, '$.placement', '$.parentThreadId') WHERE id=?",
+        )
+        .run(metadata.rolloutId)
+      const thread = this.#storage.read(metadata.rolloutId)
+      this.indexes.replace(thread, this.#storage.versions(id))
+    })
   }
 
   async releasePreparedFork(prepared: PreparedFork) {
@@ -311,6 +376,14 @@ export class SqliteThreadStore
     const position = prefixPosition(prefix)
     return this.#replaceWriter({
       ...identity,
+      ...(identity.inheritedThroughSeq === undefined
+        ? {}
+        : {
+            inheritedThroughSeq: Math.min(
+              identity.inheritedThroughSeq,
+              position?.endSeqExclusive ?? 0,
+            ),
+          }),
       rolloutId: `rollout_${crypto.randomUUID()}`,
       previousRolloutId: metadata.rolloutId,
       updatedAt: new Date().toISOString(),
@@ -318,8 +391,9 @@ export class SqliteThreadStore
     })
   }
 
-  #replaceWriter(metadata: ThreadMetadata) {
+  #replaceWriter(metadata: ThreadMetadata, publishParent?: StoredThread) {
     const thread = this.#storage.transaction(() => {
+      if (publishParent) this.#writeStaged(publishParent)
       this.#storage.createSegment(metadata)
       const thread = this.#storage.read(metadata.rolloutId)
       this.indexes.replace(
@@ -328,6 +402,7 @@ export class SqliteThreadStore
       )
       return thread
     })
+    if (publishParent) this.staged.delete(publishParent.metadata.id)
     this.#writers.set(metadata.id, {
       rolloutId: metadata.rolloutId,
       next: thread.rollout.length,
@@ -460,7 +535,14 @@ export class SqliteThreadStore
 function forkPrefix(stored: StoredThread, input: PrepareForkInput) {
   const history = stored.rollout.slice(1)
   const boundary = forkBoundaryIndex(history, input)
-  if (boundary < 0) throw new Error("Fork boundary was not found.")
+  if (boundary < 0) {
+    if (input.boundary.type === "completed_snapshot")
+      throw createYakitoriError({
+        code: YakitoriErrorCode.InvalidArgument,
+        message: "The captured boundary is not a completed turn.",
+      })
+    throw new Error("Fork boundary was not found.")
+  }
   return history.slice(0, boundary)
 }
 

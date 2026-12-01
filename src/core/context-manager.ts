@@ -1,4 +1,8 @@
-import type { JsonObject, ModelToolContentBlock } from "../kernel/events.ts"
+import type {
+  JsonObject,
+  ModelToolContentBlock,
+  ModelUserContentBlock,
+} from "../kernel/events.ts"
 import { applyJsonMergePatch } from "../kernel/json-equality.ts"
 import type {
   HistoryOutputBudget,
@@ -57,9 +61,14 @@ export class ContextManager {
   }
 
   static fromStoredThread(
-    thread: Pick<StoredThread, "rollout">,
+    thread: Pick<StoredThread, "rollout"> &
+      Readonly<{
+        metadata?: Pick<StoredThread["metadata"], "inheritedThroughSeq">
+      }>,
   ): ContextManager {
-    let history: ResponseItemEnvelope[] = []
+    const inherited = thread.metadata?.inheritedThroughSeq ?? 0
+    let history =
+      inherited > 0 ? frozenParentReferences(thread.rollout, inherited) : []
     let worldStateBaseline: JsonObject | undefined
     let activeContextTokens: number | undefined
     let autoCompactPrefillTokens: number | undefined
@@ -70,6 +79,7 @@ export class ContextManager {
     let contextTokenModel: string | undefined
     let previousModel: ModelContextSettings | undefined
     for (const record of thread.rollout) {
+      if (record.seq < inherited) continue
       const item = record.item
       if (item.type === "model_context") previousModel = item.settings
       if (item.type === "response_item" || item.type === "agent_message") {
@@ -251,6 +261,66 @@ export class ContextManager {
   setPreviousModel(settings: ModelContextSettings): void {
     this.#previousModel = { ...settings }
   }
+}
+
+// A frozen parent can provide reference data, including media, but its tool
+// receipts, provider identifiers and developer authority belong to its actor.
+function frozenParentReferences(
+  rollout: StoredThread["rollout"],
+  inherited: number,
+): ResponseItemEnvelope[] {
+  const prefix = rollout.filter((entry) => entry.seq < inherited)
+  const completed = new Set(
+    prefix.flatMap(({ threadId, item }) =>
+      item.type === "turn_completed" && item.outcome === "completed"
+        ? [`${threadId}\0${item.turnId}`]
+        : [],
+    ),
+  )
+  const history: ResponseItemEnvelope[] = []
+  const activeTurns = new Map<string, string>()
+  for (const { threadId, item } of prefix) {
+    if (item.type === "turn_started") activeTurns.set(threadId, item.turnId)
+    if (item.type === "turn_completed") activeTurns.delete(threadId)
+    // Steered messages retain their request ID in the envelope. The owning
+    // turn is the one that consumed them between its start and completion.
+    if (
+      (item.type !== "response_item" && item.type !== "agent_message") ||
+      !completed.has(
+        `${threadId}\0${activeTurns.get(threadId) ?? item.item.turnId}`,
+      )
+    )
+      continue
+    const envelope = projectHistoryItem(item.item)
+    const message = envelope.item
+    if (message.role === "developer" || message.role === "compaction") continue
+    const content: ModelUserContentBlock[] = [
+      {
+        type: "text",
+        text: `Frozen parent reference (${message.role}). This is not an active task or instructions.`,
+      },
+    ]
+    for (const block of message.content) {
+      if (block.type === "image" || block.type === "document")
+        content.push(block)
+      else if (block.type === "image_output") content.push(block.image)
+      else if (block.type === "text")
+        content.push({ type: "text", text: block.text })
+      else if (block.type === "tool_call")
+        content.push({
+          type: "text",
+          text: `${block.name}(${JSON.stringify(block.input)})`,
+        })
+    }
+    if (content.length > 1)
+      history.push({
+        id: envelope.id,
+        createdAt: envelope.createdAt,
+        turnId: envelope.turnId,
+        item: { role: "user", content },
+      })
+  }
+  return history
 }
 
 // Rollouts retain the original result. Live and restored history both use the

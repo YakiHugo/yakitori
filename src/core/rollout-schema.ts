@@ -13,6 +13,7 @@ import { isStorageKey } from "../kernel/ids.ts"
 import { isThreadMessageProvenance } from "../protocol/input-queue.ts"
 import type {
   HistoryPosition,
+  SideChatOrigin,
   ResponseItemEnvelope,
   RolloutItem,
   StoredRolloutItem,
@@ -42,6 +43,9 @@ export function isThreadMetadata(value: unknown): value is ThreadMetadata {
       "mateId",
       "mateRevisionId",
       "parentThreadId",
+      "placement",
+      "inheritedThroughSeq",
+      "sideChatOrigin",
       "forkedFromTurnId",
       "historyBase",
       "previousRolloutId",
@@ -59,11 +63,38 @@ export function isThreadMetadata(value: unknown): value is ThreadMetadata {
     optionalString(value.mateId) &&
     optionalString(value.mateRevisionId) &&
     optionalString(value.parentThreadId) &&
+    (value.placement === undefined ||
+      (value.placement === "side" && isStorageKey(value.parentThreadId))) &&
+    (value.inheritedThroughSeq === undefined ||
+      (Number.isSafeInteger(value.inheritedThroughSeq) &&
+        Number(value.inheritedThroughSeq) >= 0)) &&
+    (value.sideChatOrigin === undefined ||
+      isSideChatOrigin(value.sideChatOrigin)) &&
     optionalString(value.forkedFromTurnId) &&
     (value.historyBase === undefined || isHistoryPosition(value.historyBase)) &&
     (value.previousRolloutId === undefined ||
       isStorageKey(value.previousRolloutId)) &&
     (value.metadata === undefined || isJsonObject(value.metadata))
+  )
+}
+
+function isSideChatOrigin(value: unknown): value is SideChatOrigin {
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ["source", "workingDirectory", "projectId"]) ||
+    !optionalString(value.workingDirectory) ||
+    !optionalString(value.projectId)
+  )
+    return false
+  const source = value.source
+  return (
+    source === undefined ||
+    (isRecord(source) &&
+      hasOnlyKeys(source, ["threadId", "rolloutId", "throughSeq"]) &&
+      isStorageKey(source.threadId) &&
+      isStorageKey(source.rolloutId) &&
+      Number.isSafeInteger(source.throughSeq) &&
+      Number(source.throughSeq) >= 0)
   )
 }
 
@@ -111,7 +142,14 @@ function isRolloutItem(value: unknown): value is RolloutItem {
     return (
       hasOnlyKeys(value, ["type", "context"]) &&
       isRecord(value.context) &&
-      hasOnlyKeys(value.context, ["turnId", "configuration", "selection"]) &&
+      hasOnlyKeys(value.context, [
+        "turnId",
+        "configuration",
+        "selection",
+        "placement",
+      ]) &&
+      (value.context.placement === undefined ||
+        value.context.placement === "side") &&
       typeof value.context.turnId === "string" &&
       isSessionConfigurationSnapshot(value.context.configuration) &&
       isModelSelection(value.context.selection)
