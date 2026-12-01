@@ -136,7 +136,7 @@ export async function* executeToolCalls(
         const requirement = await input.toolPlan.approvalRequirement(
           invocation.name,
           invocation.input,
-          { workspaceRoot: input.workspaceRoot },
+          { workspaceRoot: input.workspaceRoot, signal: startSignal },
         )
         const permission = resolveToolPermissionRequest(
           requirement,

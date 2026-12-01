@@ -31,6 +31,7 @@ import type {
   ToolExecutionContext,
   ToolExecutionResult,
   ToolExposure,
+  ToolPermissionContext,
 } from "./types.ts"
 import { createUnifiedExecTools } from "./unified-exec.ts"
 import { createUserQuestionsTool } from "./user-questions.ts"
@@ -98,7 +99,7 @@ export type ToolRouter = Readonly<{
   approvalRequirement(
     name: string,
     input: unknown,
-    context: Readonly<{ workspaceRoot: string }>,
+    context: ToolPermissionContext,
   ): Promise<ToolApprovalRequirement>
   waitUntilReady(
     name: string,

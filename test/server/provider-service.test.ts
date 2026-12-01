@@ -336,7 +336,10 @@ describe("provider configuration", () => {
     expect((await service.read()).providers).toEqual([])
   })
 
-  it("cancels a model source listing while the host is reading its configuration", async () => {
+  it.each([
+    "list",
+    "discover",
+  ])("cancels %s while its execution or approval is reading source configuration", async (action) => {
     const { service, userConfig } = await fixture()
     const configuration = await userConfig.readConfiguration()
     const reading = Promise.withResolvers<void>()
@@ -348,17 +351,55 @@ describe("provider configuration", () => {
         return configuration
       },
     )
+    const registry = createToolRegistry([createModelSourceTool(service)])
+    const toolPlan = registry.finalize({
+      enabledTrustedTools: new Set(["configure_model_sources"]),
+      customToolMode: "function",
+      wireProtocol: "eager",
+    })
     const controller = new AbortController()
-    const listing = createModelSourceTool(service).execute(
-      { action: "list" },
-      { workspaceRoot: tmpdir(), signal: controller.signal },
+    const pending = Array.fromAsync(
+      executeToolCalls({
+        toolPlan,
+        calls: [
+          {
+            type: "tool_call",
+            id: "call",
+            name: "configure_model_sources",
+            input: { action, id: "personal" },
+          },
+        ],
+        signal: controller.signal,
+        documentReading: { nativePdf: false, images: false },
+        historyOutputBudget: { maxBytes: 1024, maxLines: 10 },
+        threadId: "thread",
+        turnId: "turn",
+        rolloutId: "rollout",
+        workspaceRoot: tmpdir(),
+        permissionGate: createPermissionGate(),
+        toolExecutionGate: createToolExecutionGate(),
+        approvalPolicy: "auto_file_tools",
+        permissionTimeoutMs: 2000,
+        visibleFileObservations: createVisibleFileObservations(),
+        rolloutAssets: undefined,
+        recordToolStarted: async () => {},
+        recordNestedToolResult: async () => {},
+        publishPermissionEvent: () => {
+          throw new Error("Cancelled preparation requested permission")
+        },
+        reportOperationalFailure: (cause) => {
+          throw cause
+        },
+      }),
     )
     try {
       await reading.promise
       controller.abort()
-      await expect(listing).rejects.toMatchObject({ name: "AbortError" })
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" })
     } finally {
       release.resolve()
+      await toolPlan.release()
+      await registry.dispose()
     }
   })
 

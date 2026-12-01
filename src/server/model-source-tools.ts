@@ -120,8 +120,12 @@ export function createModelSourceTool(service: ProviderService): RuntimeTool {
     },
     effect: "mutate",
     supportsParallelToolCalls: false,
-    async approvalRequirement(input) {
-      const draft = await resolve(input)
+    async approvalRequirement(input, { signal }) {
+      signal?.throwIfAborted()
+      const prepared = resolve(input)
+      const draft = await (signal
+        ? waitForTurnReadiness(prepared, signal)
+        : prepared)
       return draft.kind === "invalid" ? { kind: "none" } : draft.approval
     },
     async execute(input, { signal }) {

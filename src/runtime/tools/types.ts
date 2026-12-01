@@ -79,7 +79,7 @@ export type ToolPermissionRequest = Readonly<{
   reason?: string
 }>
 
-export type ToolPermissionContext = Readonly<{ workspaceRoot: string }>
+export type ToolPermissionContext = ToolReadinessContext
 
 export type ToolOutputBudget = Readonly<{ maxBytes: number; maxLines: number }>
 export type ToolModelContent = Pick<ModelToolResultMessage, "content"> &
