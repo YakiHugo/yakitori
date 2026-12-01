@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { applyPatch } from "diff"
 import { describe, expect, it } from "vitest"
 import type { JsonValue } from "../../../src/kernel/events.ts"
 import { createEditFileTool } from "../../../src/runtime/tools/edit-file.ts"
@@ -313,13 +314,34 @@ describe("bounded file tools", () => {
     })
   })
 
-  it("warns after a named test is removed and keeps the edit", async () => {
+  it("returns an applicable diff for small files with many rewritten lines", async () => {
+    await withWorkspace(async (workspace) => {
+      const path = "rewrite.txt"
+      const before = Array.from({ length: 600 }, (_, i) => `old ${i}`).join("\n")
+      const after = Array.from({ length: 600 }, (_, i) => `new ${i}`).join("\n")
+      await writeFile(join(workspace, path), before)
+      const result = await createWriteFileTool().execute(
+        { path, content: after },
+        observedContext(workspace, path, before),
+      )
+      if (!result.ok || !isObject(result.output) || !isObject(result.output.diff))
+        throw new Error("Expected file diff")
+      expect(result.output.diff.truncated).toBe(false)
+      expect(applyPatch(before, String(result.output.diff.text))).toBe(after)
+    })
+  })
+
+  it.each([
+    'it("removed", () => {})',
+    'test.each([\n  [1, 2],\n])("adds %i and %i", () => {})',
+  ])("warns and keeps the edit when removing %s", async (declaration) => {
     await withWorkspace(async (workspace) => {
       const path = "coverage.test.ts"
-      const before = 'it("removed", () => {})\nit("retained", () => {})\n'
+      const removed = `${declaration}\n`
+      const before = `${removed}it("retained", () => {})\n`
       await writeFile(join(workspace, path), before)
       const result = await createEditFileTool().execute(
-        { path, oldString: 'it("removed", () => {})\n', newString: "" },
+        { path, oldString: removed, newString: "" },
         observedContext(workspace, path, before),
       )
       expect(result).toMatchObject({

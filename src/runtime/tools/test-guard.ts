@@ -4,10 +4,12 @@ export function testDeclarations(path: string, content: string): string[] {
   if (!/(?:\.(?:test|spec)|_test)\.[^./\\]+$/u.test(path)) return []
   const declarations: string[] = []
   for (const match of content.matchAll(
-    /^[ \t]*(?:(test|it|describe)(?:\.\w+)*\s*\(\s*(["'`])([^\r\n]*?)\2|func[ \t]+(Test\w*)\s*\()/gmu,
+    /^[ \t]*(?:(?<table>test|it|describe)(?:\.\w+)*\.(?:each|for)\s*(?=[(`])|(?<kind>test|it|describe)(?:\.\w+)*\s*\(\s*(?<quote>["'`])(?<title>[^\r\n]*?)\k<quote>|func[ \t]+(?<go>Test\w*)\s*\()/gmu,
   )) {
-    const name = match[4] ?? `${match[1]} ${match[3]}`
-    declarations.push(name)
+    const { table, kind, title, go } = match.groups ?? {}
+    // Each table registers one group. Its cases may be generated or multiline,
+    // so count the registration independently of its arguments and row count.
+    declarations.push(go ?? (table ? `${table} (table)` : `${kind} ${title}`))
   }
   return declarations
 }

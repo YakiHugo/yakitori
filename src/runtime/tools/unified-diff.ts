@@ -26,17 +26,37 @@ export function createBoundedUnifiedDiff(
   const oneSided = before === "" || after === ""
   // A new or removed file has a single linear hunk. Skip an oversized one
   // before tokenization; its line prefixes only increase the output size.
-  const patch =
+  let hunks =
     oneSided && Buffer.byteLength(before || after) > input.maxBytes
       ? undefined
       : structuredPatch(oldName, newName, before, after, undefined, undefined, {
           context: 3,
           maxEditLength: oneSided ? Infinity : DIFF_EDIT_DISTANCE_LIMIT,
-        })
+        })?.hunks
+  if (
+    hunks === undefined &&
+    !oneSided &&
+    Buffer.byteLength(before) + Buffer.byteLength(after) <= input.maxBytes
+  ) {
+    // Once Myers reaches the CPU boundary, a short full rewrite can still be
+    // shown as one valid hunk. The two one-sided patches take linear time and
+    // preserve the no-final-newline markers on each side.
+    const removal = structuredPatch(oldName, newName, before, "").hunks[0]
+    const addition = structuredPatch(oldName, newName, "", after).hunks[0]
+    if (removal && addition)
+      hunks = [
+        {
+          ...removal,
+          newStart: addition.newStart,
+          newLines: addition.newLines,
+          lines: [...removal.lines, ...addition.lines],
+        },
+      ]
+  }
   const lines = [`--- ${oldName}\n+++ ${newName}`]
   let bytes = Buffer.byteLength(lines[0] ?? "")
-  let truncated = patch === undefined || bytes > input.maxBytes
-  for (const hunk of patch?.hunks ?? []) {
+  let truncated = hunks === undefined || bytes > input.maxBytes
+  for (const hunk of hunks ?? []) {
     const oldStart = hunk.oldStart - Number(hunk.oldLines === 0)
     const newStart = hunk.newStart - Number(hunk.newLines === 0)
     const header = `@@ -${oldStart},${hunk.oldLines} +${newStart},${hunk.newLines} @@`
