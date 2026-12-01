@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { pngImageBase64 } from "../images.ts"
@@ -83,7 +84,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         ...(mode === "config"
           ? { promptCapabilities: { image: true, embeddedContext: true } }
           : {}),
-        sessionCapabilities: ["resume", "config"].includes(mode)
+        sessionCapabilities: ["resume", "config", "rejected-new"].includes(mode)
           ? { resume: {}, list: {} }
           : {},
       },
@@ -93,7 +94,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         : {}),
     })
   } else if (m.method === "session/new") {
-    update("external-session", {
+    if (mode === "rejected-new") {
+      process.stderr.write(`child ${process.pid}\n`)
+      reply(m.id, {})
+      return
+    }
+    const sessionId =
+      mode === "isolated" ? `external-${process.pid}` : "external-session"
+    if (mode === "isolated" && realpathSync(m.params.cwd) !== process.cwd())
+      process.exit(20)
+    update(sessionId, {
       sessionUpdate: "available_commands_update",
       availableCommands:
         mode === "config"
@@ -101,7 +111,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           : [],
     })
     reply(m.id, {
-      sessionId: "external-session",
+      sessionId,
       ...(mode === "config" ? { configOptions: configOptions() } : {}),
     })
   } else if (m.method === "session/set_config_option") {
@@ -114,7 +124,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     effort = m.params.value
     reply(m.id, { configOptions: configOptions() })
   } else if (m.method === "session/resume") {
-    if (mode !== "resume" && mode !== "config") process.exit(13)
+    if (!["resume", "config", "rejected-new"].includes(mode)) process.exit(13)
     reply(m.id, {})
   } else if (m.method === "session/load") {
     if (mode === "load") text(m.params.sessionId, "replayed history")
@@ -174,6 +184,83 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       )
         process.exit(18)
       text(m.params.sessionId, "Engine received the image.")
+      reply(m.id, { stopReason: "end_turn" })
+      return
+    }
+    if (content === "background") {
+      const sessionId = m.params.sessionId
+      // One write puts the prompt response and the unsolicited requests in one transport chunk.
+      const late = [
+        { id: m.id, result: { stopReason: "end_turn" } },
+        {
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Scheduled work" },
+            },
+          },
+        },
+        {
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "late",
+              status: "in_progress",
+              title: "Scheduled tool",
+            },
+          },
+        },
+        {
+          method: "session/request_permission",
+          id: "late-request",
+          params: {
+            sessionId,
+            toolCall: { toolCallId: "late", title: "Approve scheduled tool" },
+            options: [
+              {
+                optionId: "allow-late",
+                name: "Allow once",
+                kind: "allow_once",
+              },
+            ],
+          },
+        },
+      ]
+      process.stdout.write(
+        late
+          .map(
+            (message) => `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`,
+          )
+          .join(""),
+      )
+      return
+    }
+    if (content === "wake" || content === "overlap") {
+      const chunk = (sessionUpdate, messageId, value) =>
+        update(m.params.sessionId, {
+          sessionUpdate,
+          messageId,
+          content: { type: "text", text: value },
+        })
+      if (content === "wake") {
+        reply(m.id, { stopReason: "end_turn" })
+        chunk("agent_message_chunk", "scheduled-message", "Morning")
+        chunk("agent_thought_chunk", "scheduled-thought", "Considering")
+      } else {
+        chunk("agent_message_chunk", "foreground-message", "Here")
+        chunk("agent_message_chunk", "scheduled-message", " update")
+        chunk("agent_thought_chunk", "scheduled-thought", " details")
+        text(m.params.sessionId, " you go")
+        reply(m.id, { stopReason: "end_turn" })
+      }
+      return
+    }
+    if (content === "who") {
+      text(m.params.sessionId, process.cwd())
       reply(m.id, { stopReason: "end_turn" })
       return
     }
@@ -303,6 +390,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       })
       reply(m.id, { stopReason: "end_turn" })
     }
+  } else if (m.id === "late-request") {
+    update(prompt.params.sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "late",
+      status:
+        m.result.outcome.optionId === "allow-late" ? "completed" : "failed",
+    })
   } else if (m.id === "permission:opaque") {
     if (pendingPermission.params.prompt[0].text === "cancel-permission") {
       if (m.result.outcome.outcome !== "cancelled") process.exit(15)

@@ -131,8 +131,6 @@ export class ExternalSessionService {
     title?: string
     projectId?: string
   }): Promise<ExternalAppSession> {
-    await this.#engine.connect()
-    this.#checkAccepting()
     const id = `session_${randomUUID()}`
     const binding = await this.#engine.bind({
       appSessionId: id,
@@ -404,8 +402,6 @@ export class ExternalSessionService {
     const existing = this.#bound.get(id)
     if (existing !== undefined) return existing
     const pending = (async () => {
-      await this.#engine.connect()
-      this.#checkAccepting()
       const binding = await this.#engine.bind({
         appSessionId: id,
         engineSessionId: session.binding.engineSessionId,

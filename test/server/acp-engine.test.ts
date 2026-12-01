@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -148,6 +148,260 @@ describe("external ACP v1 process boundary", () => {
         },
       }),
     )
+  })
+
+  it("keeps sessions in their own project processes when a peer disconnects", async () => {
+    const adapter = engine("isolated")
+    const dirs = await Promise.all(
+      ["one", "two"].map((suffix) =>
+        mkdtemp(join(tmpdir(), `yakitori-acp-${suffix}-`)),
+      ),
+    )
+    try {
+      const [a, b] = await Promise.all(
+        dirs.map((cwd, i) => adapter.bind({ appSessionId: String(i), cwd })),
+      )
+      if (!a || !b) throw new Error("Missing isolated session")
+      const first: EngineEvent[] = []
+      const second: EngineEvent[] = []
+      adapter.subscribe(a, (event) => first.push(event))
+      adapter.subscribe(b, (event) => second.push(event))
+      await adapter.send(b, { requestId: "permission", text: "permission" })
+      await expect
+        .poll(() =>
+          second.some((event) => event.type === "permission.requested"),
+        )
+        .toBe(true)
+      await adapter.send(a, { requestId: "a", text: "die" })
+      await expect
+        .poll(() =>
+          first.some(
+            (event) =>
+              event.type === "turn.status" && event.status === "disconnected",
+          ),
+        )
+        .toBe(true)
+      const permission = second.find(
+        (event) => event.type === "permission.requested",
+      )
+      if (!permission) throw new Error("Lost second session permission")
+      expect(
+        await adapter.respondPermission(b, {
+          requestId: permission.requestId,
+          optionId: "opaque:allow/once",
+        }),
+      ).toBe(true)
+      await expect
+        .poll(() =>
+          second.some(
+            (event) =>
+              event.type === "turn.status" && event.status === "completed",
+          ),
+        )
+        .toBe(true)
+      await adapter.send(b, { requestId: "cwd", text: "who" })
+      const cwd = await realpath(b.cwd)
+      await expect
+        .poll(() => second)
+        .toContainEqual(
+          expect.objectContaining({
+            type: "session.update",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: cwd },
+            },
+          }),
+        )
+    } finally {
+      await adapter.close()
+      await Promise.all(
+        dirs.map((dir) => rm(dir, { recursive: true, force: true })),
+      )
+    }
+  })
+
+  it("keeps unsolicited permissions actionable during a later foreground prompt", async () => {
+    const { adapter, binding, events } = await setup()
+    const original = await adapter.send(binding, {
+      requestId: "original",
+      text: "background",
+    })
+    if (original.status !== "accepted") throw new Error("Missing original turn")
+    await expect
+      .poll(() => events.some((event) => event.type === "permission.requested"))
+      .toBe(true)
+    const permission = events.find(
+      (event) => event.type === "permission.requested",
+    )
+    if (!permission) throw new Error("Missing background permission")
+    expect(permission.turnId).not.toBe(original.turnId)
+    const terminal = events.findIndex(
+      (event) => event.type === "turn.status" && event.status === "completed",
+    )
+    expect(terminal).toBeGreaterThan(-1)
+    expect(events.slice(terminal + 1)).toEqual([
+      { type: "turn.background", turnId: permission.turnId },
+      expect.objectContaining({
+        type: "session.update",
+        turnId: permission.turnId,
+        update: expect.objectContaining({
+          sessionUpdate: "agent_message_chunk",
+        }),
+      }),
+      expect.objectContaining({
+        type: "session.update",
+        turnId: permission.turnId,
+        update: expect.objectContaining({ sessionUpdate: "tool_call" }),
+      }),
+      permission,
+    ])
+    const active = await adapter.send(binding, {
+      requestId: "new",
+      text: "cancel",
+    })
+    if (active.status !== "accepted")
+      throw new Error("Background activity blocked the foreground")
+    await adapter.cancel(binding, active.turnId)
+    expect(
+      await adapter.respondPermission(binding, {
+        requestId: permission.requestId,
+        turnId: active.turnId,
+        optionId: "allow-late",
+      }),
+    ).toBe(false)
+    expect(
+      await adapter.respondPermission(binding, {
+        requestId: permission.requestId,
+        turnId: permission.turnId,
+        optionId: "allow-late",
+      }),
+    ).toBe(true)
+    await expect
+      .poll(() => events)
+      .toContainEqual({
+        type: "session.update",
+        turnId: permission.turnId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "late",
+          status: "completed",
+        },
+      })
+    await expect
+      .poll(() =>
+        events.some(
+          (event) =>
+            event.type === "turn.status" &&
+            event.turnId === active.turnId &&
+            event.status === "cancelled",
+        ),
+      )
+      .toBe(true)
+  })
+
+  it("routes identified background chunks across a foreground response", async () => {
+    const { adapter, binding, events } = await setup()
+    await adapter.send(binding, { requestId: "wake", text: "wake" })
+    await expect
+      .poll(() =>
+        events.some(
+          (event) =>
+            event.type === "session.update" &&
+            event.update.messageId === "scheduled-thought",
+        ),
+      )
+      .toBe(true)
+    const background = events.find((event) => event.type === "turn.background")
+    if (!background) throw new Error("Missing background turn")
+    const next = await adapter.send(binding, {
+      requestId: "overlap",
+      text: "overlap",
+    })
+    if (next.status !== "accepted") throw new Error("Missing foreground turn")
+    await expect
+      .poll(() =>
+        events.some(
+          (event) =>
+            event.type === "turn.status" &&
+            event.turnId === next.turnId &&
+            event.status === "completed",
+        ),
+      )
+      .toBe(true)
+    const chunks = events.flatMap((event) =>
+      event.type === "session.update" &&
+      (event.update.sessionUpdate === "agent_message_chunk" ||
+        event.update.sessionUpdate === "agent_thought_chunk")
+        ? [[event.turnId, event.update.content]]
+        : [],
+    )
+    expect(chunks).toEqual([
+      [background.turnId, { type: "text", text: "Morning" }],
+      [background.turnId, { type: "text", text: "Considering" }],
+      [next.turnId, { type: "text", text: "Here" }],
+      [background.turnId, { type: "text", text: " update" }],
+      [background.turnId, { type: "text", text: " details" }],
+      [next.turnId, { type: "text", text: " you go" }],
+    ])
+  })
+
+  it("reaps a failed session/new and releases its app binding for a retry", async () => {
+    let stderr = ""
+    const adapter = createAcpEngine({
+      id: "fixture",
+      command: process.execPath,
+      args: [fixture, "rejected-new"],
+      onStderr: (chunk) => {
+        stderr += chunk
+      },
+    })
+    engines.push(adapter)
+    await expect(
+      adapter.bind({ appSessionId: "retry", cwd: "/tmp" }),
+    ).rejects.toThrow("no session ID")
+    const child = /child (\d+)\n/.exec(stderr)
+    if (!child) throw new Error("Missing failed process ID")
+    expect(() => process.kill(Number(child[1]), 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    )
+    await expect(
+      adapter.bind({
+        appSessionId: "retry",
+        engineSessionId: "existing",
+        cwd: "/tmp",
+      }),
+    ).resolves.toMatchObject({
+      appSessionId: "retry",
+      engineSessionId: "existing",
+    })
+  })
+
+  it("closes pending background permissions when their connection disappears", async () => {
+    const { adapter, binding, events } = await setup()
+    await adapter.send(binding, { requestId: "original", text: "background" })
+    await expect
+      .poll(() => events.some((event) => event.type === "permission.requested"))
+      .toBe(true)
+    const permission = events.find(
+      (event) => event.type === "permission.requested",
+    )
+    if (!permission) throw new Error("Missing background permission")
+    await adapter.send(binding, { requestId: "disconnect", text: "die" })
+    await expect
+      .poll(() => events)
+      .toContainEqual(
+        expect.objectContaining({
+          type: "turn.status",
+          turnId: permission.turnId,
+          status: "disconnected",
+        }),
+      )
+    expect(
+      await adapter.respondPermission(binding, {
+        requestId: permission.requestId,
+        optionId: "allow-late",
+      }),
+    ).toBe(false)
   })
 
   it("spells configuration changes with the advertised ID and waits for the agent state", async () => {
@@ -375,7 +629,7 @@ describe("external ACP v1 process boundary", () => {
         },
       })
       engines.push(adapter)
-      await adapter.connect()
+      await adapter.bind({ appSessionId: "owned-group", cwd: "/tmp" })
       await expect.poll(() => childPid).toBeTypeOf("number")
       if (childPid === undefined) throw new Error("Missing child process ID")
       const pid = childPid

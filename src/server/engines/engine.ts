@@ -43,6 +43,7 @@ export type EngineSendResult =
   | Readonly<{ status: "rejected"; reason: string }>
 
 export type EngineEvent =
+  | Readonly<{ type: "turn.background"; turnId: string }>
   | Readonly<{
       type: "turn.status"
       turnId: string
