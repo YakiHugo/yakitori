@@ -39,6 +39,16 @@ type Turn = {
   openText?: number
 }
 
+export function engineInputAwaitingAcknowledgement(
+  receipt: EngineSessionSnapshot["requests"][number],
+): boolean {
+  // A disconnected turn can have an unknown outcome after admission was recorded.
+  return (
+    receipt.status === "pending" ||
+    (receipt.status === "unknown" && receipt.turnId === undefined)
+  )
+}
+
 export function projectEngineSession(snapshot: EngineSessionSnapshot) {
   let controls: readonly AcpConfigControl[] = []
   let commands: { name: string; description: string }[] = []
@@ -194,6 +204,9 @@ export function projectEngineSession(snapshot: EngineSessionSnapshot) {
       : { activeTurnId: observed.activeTurnId }),
     workingDirectory: snapshot.session.cwd,
   }
+  const uncertain = snapshot.requests.filter(
+    (request) => request.status === "unknown" || request.status === "pending",
+  )
   return {
     executionView,
     chrome: { controls, commands, usage, prompt },
@@ -204,9 +217,8 @@ export function projectEngineSession(snapshot: EngineSessionSnapshot) {
         acpString(permission.toolCall?.toolCallId) ?? permission.requestId,
       )?.entry,
     })),
-    uncertain: snapshot.requests.filter(
-      (request) => request.status === "unknown" || request.status === "pending",
-    ),
+    uncertain,
+    awaitingAcknowledgement: uncertain.some(engineInputAwaitingAcknowledgement),
   }
 }
 

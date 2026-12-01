@@ -30,6 +30,7 @@ export default defineConfig({
         "gemini-citations.spec.ts",
         "hosted-tools.spec.ts",
         "acp-output.spec.ts",
+        "engine-settings.spec.ts",
         "account-financials.spec.ts",
         "sidebar-account-usage.spec.ts",
         "title-model.spec.ts",

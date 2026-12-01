@@ -140,8 +140,8 @@ export function EngineConversation() {
     if (pinned.current && scroll.current)
       scroll.current.scrollTop = scroll.current.scrollHeight
   }, [state.snapshot])
-  const uncertain =
-    (view?.uncertain.length ?? 0) > 0 || state.pendingRequestId !== undefined
+  const awaitingAcknowledgement =
+    view?.awaitingAcknowledgement || state.pendingRequestId !== undefined
   const interrupt = useChatInterrupt({
     sessionId: state.sessionId,
     turnId: view?.activeTurnId,
@@ -183,7 +183,9 @@ export function EngineConversation() {
             chrome={view?.chrome}
             label={descriptor?.label ?? state.engineId}
             disabled={
-              configuring || uncertain || view?.activeTurnId !== undefined
+              configuring ||
+              awaitingAcknowledgement ||
+              view?.activeTurnId !== undefined
             }
             onConfigure={(id, value) => {
               setConfiguring(true)
@@ -219,11 +221,15 @@ export function EngineConversation() {
             >
               <p className="whitespace-pre-wrap">{request.input.text}</p>
               <p>
-                {request.status === "unknown"
-                  ? t(
-                      "The engine's outcome is unknown. This input will not be sent again automatically.",
-                    )
-                  : t("Waiting for the engine to acknowledge this input.")}
+                {request.status === "pending"
+                  ? t("Waiting for the engine to acknowledge this input.")
+                  : request.turnId !== undefined
+                    ? t(
+                        "The engine accepted this input. Its final outcome is unknown.",
+                      )
+                    : t(
+                        "The engine's outcome is unknown. This input will not be sent again automatically.",
+                      )}
               </p>
             </div>
           ))}
@@ -350,7 +356,7 @@ export function EngineConversation() {
           }))
         }
         onSubmit={(draft) => {
-          if (!view?.activeTurnId && !uncertain) {
+          if (!view?.activeTurnId && !awaitingAcknowledgement) {
             const content = inputContent(
               draft,
               excerpts.length > 0 ? excerpts : undefined,
@@ -406,7 +412,7 @@ export function EngineConversation() {
         busy={
           state.loading ||
           configuring ||
-          uncertain ||
+          awaitingAcknowledgement ||
           descriptor?.available === false ||
           view?.activeTurnId !== undefined
         }

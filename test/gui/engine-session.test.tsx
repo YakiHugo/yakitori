@@ -17,6 +17,7 @@ import {
   cancelEngineTurn,
   chooseNewEngine,
   initialEngineState,
+  initializeEngineSessions,
   selectEngineSession,
   sendEngineInput,
   startNewEngineSession,
@@ -31,9 +32,12 @@ import type {
 import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
 
 const request = vi.hoisted(() => vi.fn())
+const subscribeToEngineSessionChanges = vi.hoisted(() =>
+  vi.fn<(listener: (sessionId?: string) => void) => void>(),
+)
 vi.mock("../../src/gui/lib/rpc-client.ts", async (original) => ({
   ...(await original<object>()),
-  getAppRpcClient: () => ({ request }),
+  getAppRpcClient: () => ({ request, subscribeToEngineSessionChanges }),
 }))
 const engine: EngineDescriptor = {
   id: "external",
@@ -914,6 +918,92 @@ describe("external engine workspace", () => {
     expect(useEngineStore.getState().engineId).toBeUndefined()
   })
 
+  it("allows a fresh prompt after restoring an admitted turn whose completion was lost", async () => {
+    const interrupted = {
+      ...snapshot([
+        { type: "turn.status", turnId: "previous", status: "disconnected" },
+      ]),
+      requests: [
+        {
+          requestId: "old",
+          input: { requestId: "old", text: "First task" },
+          status: "unknown",
+          turnId: "previous",
+        },
+      ],
+    } satisfies EngineSessionSnapshot
+    useEngineStore.setState({
+      engineId: engine.id,
+      sessionId: interrupted.session.id,
+      draft: textInputDraft("First task"),
+    })
+    localStorage.setItem("yakitori.enginePending:external_session", "old")
+    request.mockImplementation(async (method) => {
+      if (method === "engineSession/send")
+        return { status: "accepted", turnId: "next" }
+      if (method === "engine/list") return { engines: [engine] }
+      return interrupted
+    })
+    await selectEngineSession(interrupted.session)
+    expect(
+      localStorage.getItem("yakitori.enginePending:external_session"),
+    ).toBeNull()
+    expect(useEngineStore.getState().draft.text).toBe("")
+    render(<EngineConversation />)
+    const user = userEvent.setup()
+    await user.type(screen.getByRole("textbox"), "New task")
+    await user.click(screen.getByRole("button", { name: "Send" }))
+    await waitFor(() => expect(useEngineStore.getState().draft.text).toBe(""))
+    expect(
+      request.mock.calls.filter(([method]) => method === "engineSession/send"),
+    ).toEqual([
+      [
+        "engineSession/send",
+        {
+          sessionId: interrupted.session.id,
+          requestId: expect.stringMatching(/^request_/),
+          text: "New task",
+        },
+      ],
+    ])
+    expect(
+      screen.getByText(
+        "The engine accepted this input. Its final outcome is unknown.",
+      ),
+    ).toBeTruthy()
+  })
+
+  it.each([
+    "pending",
+    "unknown",
+  ] as const)("blocks duplicate input from another client while delivery is %s", async (status) => {
+    const observed = {
+      ...snapshot(),
+      requests: [
+        {
+          requestId: "old",
+          input: { requestId: "old", text: "First task" },
+          status,
+        },
+      ],
+    }
+    useEngineStore.setState({
+      engineId: engine.id,
+      sessionId: observed.session.id,
+      snapshot: observed,
+      draft: textInputDraft("First task"),
+    })
+    render(<EngineConversation />)
+    await sendEngineInput("First task")
+    expect(
+      request.mock.calls.filter(([method]) => method === "engineSession/send"),
+    ).toHaveLength(0)
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+      "disabled",
+      true,
+    )
+  })
+
   it("retains an unknown send receipt and refuses an accidental duplicate", async () => {
     useEngineStore.setState({
       engineId: engine.id,
@@ -933,5 +1023,49 @@ describe("external engine workspace", () => {
     expect(
       localStorage.getItem("yakitori.enginePending:external_session"),
     ).toMatch(/^request_/)
+  })
+  it("preserves the refreshed catalog when older startup and post-send reads finish", async () => {
+    const initial = Promise.withResolvers<{ engines: EngineDescriptor[] }>()
+    const afterSend = Promise.withResolvers<{ engines: EngineDescriptor[] }>()
+    const history = snapshot()
+    let listing = initial.promise
+    request.mockImplementation(async (method) => {
+      if (method === "engine/list") return listing
+      if (method === "engineSession/list")
+        return { sessions: [history.session] }
+      if (method === "engineSession/read") return history
+      if (method === "engineSession/send")
+        return { status: "accepted", turnId: "next" }
+      throw new Error(`Unexpected ${method}`)
+    })
+    localStorage.setItem("yakitori.engineSession", history.session.id)
+    const boot = initializeEngineSessions()
+    const changed = subscribeToEngineSessionChanges.mock.lastCall?.[0]
+    if (!changed) throw new Error("Missing catalog subscription")
+    listing = Promise.resolve({
+      engines: [{ ...engine, label: "Updated engine" }],
+    })
+    changed()
+    await vi.waitFor(() =>
+      expect(useEngineStore.getState().sessionId).toBe(history.session.id),
+    )
+    initial.resolve({ engines: [engine] })
+    await boot
+    expect(useEngineStore.getState().engines[0]?.label).toBe("Updated engine")
+
+    listing = afterSend.promise
+    const send = sendEngineInput("next")
+    await vi.waitFor(() =>
+      expect(request.mock.lastCall?.[0]).toBe("engine/list"),
+    )
+    listing = Promise.resolve({ engines: [{ ...engine, available: false }] })
+    changed()
+    await vi.waitFor(() =>
+      expect(useEngineStore.getState().engines[0]?.available).toBe(false),
+    )
+    afterSend.resolve({ engines: [engine] })
+    await send
+    expect(useEngineStore.getState().engines[0]?.available).toBe(false)
+    expect(useEngineStore.getState().sessionId).toBe(history.session.id)
   })
 })

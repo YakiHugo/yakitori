@@ -106,8 +106,10 @@ export const zhCNTranscript = {
   "Send answers": "发送答案",
   "Sent as goal": "已作为目标发送",
   "Skip questions": "跳过问题",
+  "The engine accepted this input. Its final outcome is unknown.":
+    "引擎已接收这条消息，最终执行结果未知。",
   "The engine's outcome is unknown. This input will not be sent again automatically.":
-    "引擎的执行结果未知，这条消息需要手动重发。",
+    "引擎的执行结果未知，应用不会自动重发这条消息。",
   "This engine does not advertise reconnecting existing sessions.":
     "此引擎未声明支持重新连接已有会话。",
   "Thought for {0}": "思考了 {0}",

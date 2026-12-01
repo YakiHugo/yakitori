@@ -5,7 +5,10 @@ import type {
   EngineSessionSummary,
 } from "../../protocol/engine.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
-import { projectEngineSession } from "../../shared/acp-execution-view.ts"
+import {
+  engineInputAwaitingAcknowledgement,
+  projectEngineSession,
+} from "../../shared/acp-execution-view.ts"
 import {
   hasInputDraft,
   sameInputDraft,
@@ -43,6 +46,7 @@ export const initialEngineState: EngineState = {
 export const useEngineStore = create<EngineState>(() => initialEngineState)
 const client = () => getAppRpcClient(useSessionStore.getState().apiBase)
 let revision = 0
+let catalogRevision = 0
 let refreshing = false
 let refreshAgain = false
 
@@ -95,9 +99,10 @@ export function chooseNewEngine(engineId: string) {
 
 async function inspectEngine(engineId: string): Promise<void> {
   const captured = revision
+  const catalog = catalogRevision
   try {
     const descriptor = await client().request("engine/inspect", { engineId })
-    if (descriptor?.id === engineId)
+    if (catalog === catalogRevision && descriptor?.id === engineId)
       useEngineStore.setState((state) => ({
         engines: state.engines.map((engine) =>
           engine.id === engineId ? descriptor : engine,
@@ -158,8 +163,7 @@ async function refreshEngineSelection() {
             )
             const resolved =
               receipt !== undefined &&
-              receipt.status !== "unknown" &&
-              receipt.status !== "pending"
+              !engineInputAwaitingAcknowledgement(receipt)
             if (
               resolved &&
               localStorage.getItem(pendingKey(id)) === current.pendingRequestId
@@ -171,8 +175,7 @@ async function refreshEngineSelection() {
                 projectEngineSession(snapshot).activeTurnId
             // A read can confirm admission even when the send response was
             // lost while this session's draft was parked by navigation.
-            const accepted =
-              receipt?.status === "accepted" || receipt?.status === "terminal"
+            const accepted = resolved && receipt.status !== "rejected"
             return {
               snapshot,
               loading: false,
@@ -201,17 +204,37 @@ async function refreshEngineSelection() {
 
 export async function initializeEngineSessions() {
   const rpc = client()
-  rpc.subscribeToEngineSessionChanges((sessionId) => {
-    if (sessionId === undefined) {
-      void Promise.all([
+  let restore = localStorage.getItem(selectionKey)
+  const refreshCatalog = async () => {
+    const read = ++catalogRevision
+    try {
+      const [{ engines }, { sessions }] = await Promise.all([
         rpc.request("engine/list", {}),
         rpc.request("engineSession/list", {}),
-      ]).then(
-        ([{ engines }, { sessions }]) =>
-          useEngineStore.setState({ engines, sessions }),
-        (error: unknown) => useEngineStore.setState({ error: String(error) }),
+      ])
+      if (read !== catalogRevision) return
+      const selection = useEngineStore.getState()
+      if (
+        selection.sessionId === undefined &&
+        selection.engineId &&
+        !engines.some(
+          (engine) => engine.id === selection.engineId && engine.available,
+        )
       )
+        clearEngineSelection()
+      useEngineStore.setState({ engines, sessions })
+      if (restore !== null && localStorage.getItem(selectionKey) === restore) {
+        const session = sessions.find((entry) => entry.id === restore)
+        restore = null
+        if (session) await selectEngineSession(session)
+      } else restore = null
+    } catch (cause) {
+      if (read === catalogRevision)
+        useEngineStore.setState({ error: String(cause) })
     }
+  }
+  rpc.subscribeToEngineSessionChanges((sessionId) => {
+    if (sessionId === undefined) void refreshCatalog()
     if (
       sessionId === undefined ||
       sessionId === useEngineStore.getState().sessionId
@@ -225,18 +248,7 @@ export async function initializeEngineSessions() {
     )
       clearEngineSelection()
   })
-  try {
-    const [{ engines }, { sessions }] = await Promise.all([
-      rpc.request("engine/list", {}),
-      rpc.request("engineSession/list", {}),
-    ])
-    useEngineStore.setState({ engines, sessions })
-    const saved = localStorage.getItem(selectionKey)
-    const session = sessions.find((entry) => entry.id === saved)
-    if (session) await selectEngineSession(session)
-  } catch (error) {
-    useEngineStore.setState({ error: String(error) })
-  }
+  await refreshCatalog()
 }
 
 export async function sendEngineInput(text: string, content?: InputContent) {
@@ -250,7 +262,7 @@ export async function sendEngineInput(text: string, content?: InputContent) {
     state.sending ||
     state.pendingRequestId ||
     view?.activeTurnId ||
-    view?.uncertain.length ||
+    view?.awaitingAcknowledgement ||
     (!text.trim() &&
       !content?.attachments.length &&
       !content?.references?.length)
@@ -331,8 +343,9 @@ export async function sendEngineInput(text: string, content?: InputContent) {
       }
     })
     if (revision !== captured) return
+    const catalog = catalogRevision
     const { engines } = await client().request("engine/list", {})
-    useEngineStore.setState({ engines })
+    if (catalog === catalogRevision) useEngineStore.setState({ engines })
     await refreshEngineSelection()
   } catch (error) {
     if (revision === captured) {
