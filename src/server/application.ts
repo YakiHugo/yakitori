@@ -199,15 +199,6 @@ export async function createYakitoriApplication(
       mateDatabasePath: options.mateDatabasePath,
       projectDatabasePath: options.projectDatabasePath,
     })
-    const engineRegistry = new EngineRegistry({
-      configurations: engineConfigurations,
-      database,
-      workspace,
-      rolloutAssets: () => rolloutAssets,
-      changed: (sessionId) =>
-        broadcastNotification("engineSession/changed", { sessionId }),
-    })
-    engines = engineRegistry
     const mateKernel = createMateKernel(createSqliteMateStore(database))
     const eventHub = createSessionEventHub({
       reportOperationalFailure: reporter,
@@ -259,6 +250,7 @@ export async function createYakitoriApplication(
       writeValue: async (input) => {
         if (input.cwd === undefined) {
           const result = await userConfig.writeValue(input)
+          if (input.keyPath[0] === "engines") await engineRegistry.reload()
           if (
             input.keyPath[0] === "mcp_servers" &&
             (input.keyPath[1] === undefined ||
@@ -292,6 +284,28 @@ export async function createYakitoriApplication(
           ? {}
           : { shellEnvironmentPolicy: configuredShellEnvironmentPolicy }),
       })
+    const engineRegistry = new EngineRegistry({
+      overrides: engineConfigurations,
+      configPath: userConfig.configPath,
+      readSettings: async () => (await userConfig.readConfiguration()).engines,
+      database,
+      workspace,
+      shellEnv: defaultUserShellEnv,
+      rolloutAssets: () => rolloutAssets,
+      changed: (sessionId) =>
+        broadcastNotification(
+          "engineSession/changed",
+          sessionId === undefined ? {} : { sessionId },
+        ),
+      reportReloadError: (cause) =>
+        reportOperationalFailure(reporter, {
+          component: "acp-engines",
+          operation: "reload",
+          cause,
+        }),
+    })
+    engines = engineRegistry
+    await engineRegistry.reload()
     const mcpManagers = new Map<string, McpConnectionManager>()
     // One physical desktop is shared by every session in this server. Hold
     // ownership across model steps so focus/input from two turns cannot mix.

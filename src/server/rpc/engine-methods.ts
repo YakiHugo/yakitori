@@ -2,6 +2,8 @@ import { realpath, stat } from "node:fs/promises"
 import type { EngineRpcParams } from "../../protocol/engine.ts"
 import { inputContentText, isInputContent } from "../../protocol/user-input.ts"
 import { type EngineRegistry, EngineRegistryError } from "../engine-registry.ts"
+import { parseAcpEngineSettings } from "../engine-configuration.ts"
+import { ConfigurationError } from "../config-errors.ts"
 import { INVALID_PARAMS, METHOD_NOT_FOUND } from "./messages.ts"
 import { type RpcMethodDefinition, RpcMethodError } from "./method-types.ts"
 
@@ -54,7 +56,10 @@ function entry(
           ),
         }
       } catch (error) {
-        if (error instanceof EngineRegistryError)
+        if (
+          error instanceof EngineRegistryError ||
+          error instanceof ConfigurationError
+        )
           throw new RpcMethodError(INVALID_PARAMS, error.message)
         throw error
       }
@@ -64,6 +69,11 @@ function entry(
 
 export const engineMethods: readonly RpcMethodDefinition[] = [
   entry("engine/list", (registry) => ({ engines: registry.engines() })),
+  entry("engine/probe", (registry, params) =>
+    registry.probe(
+      parseAcpEngineSettings(string(params, "id"), params.configuration),
+    ),
+  ),
   entry("engine/inspect", (registry, params) =>
     registry.inspect(string(params, "engineId")),
   ),

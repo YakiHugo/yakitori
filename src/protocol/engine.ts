@@ -12,10 +12,34 @@ export type EngineCapabilities = Readonly<{
   prompt?: EnginePromptCapabilities
 }>
 
+export type AcpEngineSettings = Readonly<{
+  label: string
+  command: string
+  args?: readonly string[]
+  env?: Readonly<Record<string, string>>
+  enabled?: boolean
+}>
+
+export type AcpProbeResult =
+  | Readonly<{
+      ok: true
+      protocolVersion: number
+      agentInfo?: Readonly<{ name: string; version: string; title?: string }>
+      agentCapabilities: Record<string, unknown>
+      authMethods: readonly Readonly<{
+        id: string
+        name: string
+        description?: string
+      }>[]
+      stderr: string
+    }>
+  | Readonly<{ ok: false; error: string; stderr: string }>
+
 export type EngineDescriptor = Readonly<{
   id: string
   label: string
   kind: "native" | "acp"
+  source?: "environment"
   available: boolean
   capabilities: EngineCapabilities
 }>
@@ -117,6 +141,7 @@ export type EngineSessionSnapshot = Readonly<{
 export type EngineRpcParams = {
   "engine/list": Record<string, never>
   "engine/inspect": { engineId: string }
+  "engine/probe": { id: string; configuration: AcpEngineSettings }
   "engineSession/create": {
     engineId: string
     cwd?: string
@@ -149,6 +174,7 @@ export type EngineRpcParams = {
 export type EngineRpcResponses = {
   "engine/list": { engines: readonly EngineDescriptor[] }
   "engine/inspect": EngineDescriptor
+  "engine/probe": AcpProbeResult
   "engineSession/create": EngineSessionSnapshot
   "engineSession/list": { sessions: readonly EngineSessionSummary[] }
   "engineSession/search": EngineSessionSearchResult

@@ -479,7 +479,7 @@ export function createAppRpcClient(options: {
       return
     }
     if (message.method === "engineSession/changed") {
-      const params = message.params as { sessionId: string }
+      const params = message.params as { sessionId?: string }
       for (const listener of engineSessionListeners) listener(params.sessionId)
       return
     }

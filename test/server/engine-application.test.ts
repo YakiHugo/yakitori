@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite"
 import { createRequestGate } from "../../src/server/request-gate.ts"
 import { spawnServerProcess } from "../../src/desktop/server-process.ts"
-import { mkdtemp, realpath, rm } from "node:fs/promises"
+import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
@@ -15,6 +15,7 @@ import type {
   EngineRpcResponses,
   EngineSessionSnapshot,
 } from "../../src/protocol/engine.ts"
+import type { UserShellEnv } from "../../src/runtime/user-shell-env.ts"
 import { readAcpEngineConfiguration } from "../../src/server/engine-configuration.ts"
 
 let app: YakitoriApplication | undefined
@@ -34,7 +35,11 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-async function start(configured = true, sidecar = false) {
+async function start(
+  configured = true,
+  sidecar = false,
+  userShellEnv?: UserShellEnv,
+) {
   root ??= await realpath(await mkdtemp(join(tmpdir(), "yakitori-engine-rpc-")))
   vi.stubEnv("CODEX_HOME", join(root, "no-codex"))
   const acpEngines = configured
@@ -75,6 +80,7 @@ async function start(configured = true, sidecar = false) {
       workspace: root,
       provider: "faux",
       userConfigPath: join(root, "config.toml"),
+      ...(userShellEnv ? { userShellEnv } : {}),
       acpEngines,
     })
     const server = app.createHttpServer({ requestGate })
@@ -124,6 +130,8 @@ async function start(configured = true, sidecar = false) {
   })
   return {
     requestGate,
+    configPath: join(root, "config.toml"),
+    callRaw,
     notifications,
     call: <M extends keyof EngineRpcParams>(
       method: M,
@@ -530,3 +538,156 @@ function observedText(event: ObservedEvent, text: string): boolean {
     content.text === text
   )
 }
+
+it("applies user engine changes at runtime and retains history across disable and removal", async () => {
+  const rpc = await start()
+  const settings = {
+    label: "Local engine",
+    command: process.execPath,
+    args: [resolve("test/fixtures/acp/agent.mjs"), "resume"],
+  }
+  const write = (value: Record<string, unknown>) =>
+    rpc.callRaw("config/write", { keyPath: ["engines"], value })
+  await write({ local: settings, fixture: { ...settings, enabled: false } })
+  expect((await rpc.call("engine/list", {})).engines).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: "fixture",
+        source: "environment",
+        label: "Fixture ACP",
+        available: true,
+      }),
+      expect.objectContaining({ id: "local", available: true }),
+    ]),
+  )
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "local",
+  })
+  const sessionId = session.id
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "pending-approval",
+    text: "permission",
+  })
+  const read = () => rpc.call("engineSession/read", { sessionId })
+  await expect
+    .poll(async () =>
+      (await read()).events.some(
+        ({ event }) => event.type === "permission.requested",
+      ),
+    )
+    .toBe(true)
+
+  await write({
+    local: { ...settings, env: {}, enabled: true, label: "Renamed engine" },
+  })
+  expect((await read()).requests[0]?.status).toBe("accepted")
+  await write({ local: { ...settings, enabled: false } })
+  expect((await read()).requests[0]?.status).toBe("unknown")
+  await expect(
+    rpc.call("engineSession/send", {
+      sessionId,
+      requestId: "blocked",
+      text: "hello",
+    }),
+  ).rejects.toThrow("not configured")
+
+  await write({ local: settings })
+  const accepted = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "resumed",
+    text: "hello",
+  })
+  expect(accepted.status).toBe("accepted")
+  await expect
+    .poll(
+      async () =>
+        (await read()).requests.find(({ requestId }) => requestId === "resumed")
+          ?.status,
+    )
+    .toBe("terminal")
+  await write({})
+  expect((await rpc.call("engine/list", {})).engines).toContainEqual(
+    expect.objectContaining({ id: "local", available: false }),
+  )
+  expect((await read()).requests).toHaveLength(2)
+}, 15_000)
+
+it("reloads file edits and retains the last valid engines while configuration is invalid", async () => {
+  const rpc = await start(false)
+  const { configPath } = rpc
+  await writeFile(
+    configPath,
+    '[engines.file]\nlabel = "From file"\ncommand = "node"\n',
+  )
+  const catalog = async () =>
+    (await rpc.call("engine/list", {})).engines.map(({ id }) => id)
+  await expect.poll(catalog).toContain("file")
+  const notifications = rpc.notifications.length
+  await writeFile(configPath, "[engines.file]\ncommand = false\n")
+  await expect
+    .poll(() => rpc.notifications.length)
+    .toBeGreaterThan(notifications)
+  await expect(rpc.callRaw("config/read", {})).rejects.toThrow("label")
+  expect(await catalog()).toContain("file")
+  await writeFile(configPath, "")
+  await expect.poll(catalog).not.toContain("file")
+})
+
+it("probes an unsaved command on the shell PATH and returns negotiated metadata or bounded stderr", async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "yakitori-probe-")))
+  const path = root
+  const command = "fixture-acp-node"
+  await symlink(process.execPath, join(path, command))
+  const rpc = await start(false, false, {
+    probe: async () => "ready",
+    commandEnvironment: async () => ({
+      shell: "/bin/sh",
+      env: { PATH: path, PROBE_LOG: "from shell" },
+      warnings: [],
+    }),
+    shellName: async () => "sh",
+    shellSnapshot: async () => undefined,
+  })
+  const probe = (script: string) =>
+    rpc.call("engine/probe", {
+      id: "draft",
+      configuration: {
+        command,
+        label: "Draft",
+        enabled: false,
+        env: { PROBE_LOG: "from engine" },
+        args: ["-e", script],
+      },
+    })
+  expect(
+    await probe(`
+    process.stdin.once("data", data => {
+      const message = JSON.parse(data);
+      if (message.method !== "initialize") process.exit(2);
+      process.stderr.write(process.env.PROBE_LOG);
+      console.log(JSON.stringify({jsonrpc:"2.0", id: message.id, result: {
+        protocolVersion:1, agentInfo:{name:"fixture", version:"2.3.4"},
+        agentCapabilities:{sessionCapabilities:{list:{}}}, authMethods:[{id:"one",name:"Sign in"}]
+      }}));
+    });
+  `),
+  ).toEqual({
+    ok: true,
+    protocolVersion: 1,
+    agentInfo: { name: "fixture", version: "2.3.4" },
+    agentCapabilities: { sessionCapabilities: { list: {} } },
+    authMethods: [{ id: "one", name: "Sign in" }],
+    stderr: "from engine",
+  })
+  const failure = await probe(
+    'process.stderr.write("first diagnostic" + ".".repeat(9000) + "last diagnostic", () => process.exit(9))',
+  )
+  expect(failure).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("9"),
+    stderr: expect.stringMatching(/last diagnostic$/),
+  })
+  expect(failure.stderr).not.toContain("first diagnostic")
+  expect((await rpc.call("engineSession/list", {})).sessions).toEqual([])
+})

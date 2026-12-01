@@ -1,4 +1,5 @@
 import type { ApiUserModelPreference } from "./application.ts"
+import type { AcpEngineSettings } from "./engine.ts"
 import type { ProviderConfiguration } from "./providers.ts"
 
 // Native engine settings remain opaque to clients; application settings have
@@ -7,6 +8,7 @@ export type AgentConfiguration = Readonly<{ exposeModelOverrides?: boolean }>
 
 export type ApplicationConfiguration = Readonly<{
   agents?: AgentConfiguration
+  engines?: Readonly<Record<string, AcpEngineSettings>>
   modelProviders?: Readonly<
     Record<string, ProviderConfiguration & { credentialRef?: string }>
   >
