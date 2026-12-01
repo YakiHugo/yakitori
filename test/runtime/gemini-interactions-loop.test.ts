@@ -1,10 +1,10 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { once } from "node:events"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { isJsonObject, type JsonObject } from "../../src/kernel/index.ts"
 import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
@@ -167,7 +167,7 @@ it("executes successive Interactions tool rounds and replays complete native ste
   const parallelStarted = new Promise<void>((resolve) => {
     releaseParallel = resolve
   })
-  const createManager = () => {
+  const createManager = async () => {
     const registry = createProviderRegistry({
       work: createModelProvider({
         info: {
@@ -196,7 +196,7 @@ it("executes successive Interactions tool rounds and replays complete native ste
       }),
     })
     const manager = new ThreadManager({
-      store: new JsonlThreadStore({ root }),
+      store: await openTestSqliteThreadStore(root),
       createTurnProcessor: () =>
         createTurnProcessor({
           modelClient: registry.createClient(),
@@ -266,7 +266,7 @@ it("executes successive Interactions tool rounds and replays complete native ste
     return manager
   }
   try {
-    const manager = createManager()
+    const manager = await createManager()
     const thread = await manager.createThread({
       workingDirectory: root,
       mateId: "mate",
@@ -287,7 +287,7 @@ it("executes successive Interactions tool rounds and replays complete native ste
     expect(requests).toHaveLength(3)
     await manager.shutdown()
 
-    const resumed = await createManager().resumeThread(thread.id)
+    const resumed = await (await createManager()).resumeThread(thread.id)
     if (resumed === undefined)
       throw new Error("Missing restored Interactions thread")
     const native = resumed

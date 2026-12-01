@@ -1,3 +1,4 @@
+import { SessionDatabase } from "../../src/core/session-database.ts"
 import { once } from "node:events"
 import { readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
@@ -58,7 +59,7 @@ test("conversation history opens at the latest prompt and loads older search tar
   }
 })
 
-test("healthy conversations remain usable alongside an invalid session index", async ({
+test("healthy conversations remain usable alongside a session with invalid metadata", async ({
   page,
 }) => {
   const environment = await createSmokeEnvironment()
@@ -66,6 +67,19 @@ test("healthy conversations remain usable alongside an invalid session index", a
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))
   try {
+    const owner = await SessionDatabase.open(
+      join(environment.root, "store", "sessions"),
+    )
+    try {
+      // Seed a head whose metadata cannot be decoded before the application
+      // rebuilds its projections and opens the healthy conversation.
+      owner.connection.exec(`BEGIN;
+        INSERT INTO segments(id, identity) VALUES ('session_invalid','{}');
+        INSERT INTO sessions VALUES ('session_invalid','session_invalid','2026-01-01');
+        COMMIT;`)
+    } finally {
+      await owner.close()
+    }
     server = await spawnServerProcess({
       command: process.execPath,
       args: [resolve("src/server/start.ts")],
@@ -74,17 +88,6 @@ test("healthy conversations remain usable alongside an invalid session index", a
     })
     await page.goto(server.url)
     await runFauxTurn(page)
-    await writeFile(
-      join(
-        environment.root,
-        "store",
-        "sessions",
-        "threads",
-        "session_invalid.json",
-      ),
-      '{"id":',
-    )
-
     await page.reload()
     const session = page.locator(
       '.sidebar-session [data-sidebar-drag="session"]',

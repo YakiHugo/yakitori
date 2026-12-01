@@ -1,4 +1,4 @@
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
+import { SqliteThreadStore } from "../../src/core/sqlite-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import {
   createToolRegistry,
@@ -9,7 +9,7 @@ import { inputFixture } from "../fixtures/user-input.ts"
 
 const root = process.argv[2]
 if (root === undefined) throw new Error("Missing checkpoint fixture directory.")
-const store = new JsonlThreadStore({ root })
+const store = await SqliteThreadStore.open(root)
 let requests = 0
 let secondRequestStarted!: () => void
 const started = new Promise<void>((resolve) => {

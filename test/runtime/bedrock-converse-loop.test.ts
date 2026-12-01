@@ -1,3 +1,4 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { once } from "node:events"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
@@ -5,7 +6,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fetch as bedrockFetch } from "undici"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { isJsonObject, type JsonObject } from "../../src/kernel/index.ts"
 import { createBedrockConverseProvider } from "../../src/runtime/providers/bedrock-converse-provider.ts"
@@ -61,7 +61,7 @@ it("persists streamed Converse tool rounds and resumes native history without re
   const managers: ThreadManager[] = []
   const registries: ReturnType<typeof createProviderRegistry>[] = []
   let effects = 0
-  const createManager = () => {
+  const createManager = async () => {
     const registry = createProviderRegistry({
       work: createModelProvider({
         info: {
@@ -88,7 +88,7 @@ it("persists streamed Converse tool rounds and resumes native history without re
     })
     registries.push(registry)
     const manager = new ThreadManager({
-      store: new JsonlThreadStore({ root }),
+      store: await openTestSqliteThreadStore(root),
       createTurnProcessor: () =>
         createTurnProcessor({
           modelClient: registry.createClient(),
@@ -121,7 +121,7 @@ it("persists streamed Converse tool rounds and resumes native history without re
     return manager
   }
   try {
-    const manager = createManager()
+    const manager = await createManager()
     const thread = await manager.createThread({
       workingDirectory: root,
       mateId: "mate",
@@ -153,7 +153,7 @@ it("persists streamed Converse tool rounds and resumes native history without re
       ],
     })
     await manager.shutdown()
-    const resumed = await createManager().resumeThread(thread.id)
+    const resumed = await (await createManager()).resumeThread(thread.id)
     if (!resumed) throw new Error("Missing resumed thread")
     const native = resumed
       .snapshot()

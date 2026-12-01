@@ -1,6 +1,5 @@
 import { mkdir, realpath, stat } from "node:fs/promises"
 import { basename, join } from "node:path"
-import type { DatabaseSync } from "node:sqlite"
 import packageJson from "../../package.json" with { type: "json" }
 import {
   createSqliteAgentGraphStore,
@@ -8,7 +7,7 @@ import {
   type ThreadStore,
 } from "../core/index.ts"
 import type { createRolloutAssets } from "../core/rollout-assets.ts"
-import { closeSqliteDatabase } from "../kernel/sqlite.ts"
+import { SessionDatabase } from "../core/session-database.ts"
 import { SqliteGoalStore } from "../core/sqlite-goal-store.ts"
 import {
   createMateKernel,
@@ -33,17 +32,15 @@ import { createLocalSkillsSource } from "../runtime/extensions/skills.ts"
 import {
   type AgentRuntime,
   type ApprovalPolicy,
-  acquireRuntimeLock,
   createAgentRuntime,
   createPermissionGate,
   createUserShellEnv,
   type McpConnectionManager,
   type ProviderRegistry,
-  type RuntimeLock,
 } from "../runtime/index.ts"
 import { modelRoutingRequirements } from "../runtime/models/model-routing-requirements.ts"
 import { createThreadCollaboration } from "../runtime/thread-collaboration.ts"
-import { openAppStateDatabase } from "./app-state-database.ts"
+import { initializeAppStateDatabase } from "./session-state-import.ts"
 import type { YakitoriApplicationOptions } from "./application-options.ts"
 import { createAssetLeaseCoordinator } from "./asset-lease-coordinator.ts"
 import { BrowserControl } from "./browser-control.ts"
@@ -159,12 +156,11 @@ export async function createYakitoriApplication(
     | undefined
   let engines: EngineRegistry | undefined
   let goals: GoalRuntime | undefined
-  let runtimeLock: RuntimeLock | undefined
+  let sessionDatabase: SessionDatabase | undefined
   let threadStoreForCleanup: ThreadStore | undefined
   let closeHandlersForCleanup: (() => Promise<void>) | undefined
   let threadManagerForCleanup: ThreadManager | undefined
   let agentRuntimeForCleanup: AgentRuntime | undefined
-  let databaseForCleanup: DatabaseSync | undefined
   let sideChatsForCleanup: SideChatService | undefined
   let computerPreview: ComputerPreviewService | undefined
   const elicitations = createElicitationBroker()
@@ -195,14 +191,14 @@ export async function createYakitoriApplication(
   try {
     await mkdir(configuredSessionStoreRoot, { recursive: true })
     const sessionStoreRoot = await realpath(configuredSessionStoreRoot)
-    runtimeLock = await acquireRuntimeLock(sessionStoreRoot)
-    const database = openAppStateDatabase({
+    sessionDatabase = await SessionDatabase.open(sessionStoreRoot)
+    const database = sessionDatabase.connection
+    initializeAppStateDatabase(database, {
       rootDir,
       sessionStoreRoot,
       mateDatabasePath: options.mateDatabasePath,
       projectDatabasePath: options.projectDatabasePath,
     })
-    databaseForCleanup = database
     const engineRegistry = new EngineRegistry({
       configurations: engineConfigurations,
       database,
@@ -332,7 +328,7 @@ export async function createYakitoriApplication(
       chatGPTConnections,
     } = providerRuntime
     const { store: threadStore, sidebar } =
-      createSessionStorage(sessionStoreRoot)
+      await createSessionStorage(sessionDatabase)
     threadStoreForCleanup = threadStore
     const {
       rolloutAssets,
@@ -600,7 +596,7 @@ export async function createYakitoriApplication(
       goals: sessionGoals,
       handlers,
       mateKernel,
-      appStateDatabasePath: join(sessionStoreRoot, "app-state.sqlite"),
+      appStateDatabasePath: join(sessionStoreRoot, "sessions.sqlite"),
       projectStore,
       threadManager,
       threadStore,
@@ -729,9 +725,8 @@ export async function createYakitoriApplication(
           threadManager,
           threadStore,
           handlers.close,
-          database,
           agentRuntime.close,
-          runtimeLock,
+          sessionDatabase,
           sideChats,
           closeExtensions,
           goals,
@@ -748,9 +743,8 @@ export async function createYakitoriApplication(
         threadManagerForCleanup,
         threadStoreForCleanup,
         closeHandlersForCleanup,
-        databaseForCleanup,
         agentRuntimeForCleanup?.close,
-        runtimeLock,
+        sessionDatabase,
         sideChatsForCleanup,
         closeExtensions,
         goals,
@@ -780,9 +774,8 @@ async function closeApplicationResources(
   threadManager: ThreadManager | undefined,
   threadStore: ThreadStore | undefined,
   closeHandlers: (() => Promise<void>) | undefined,
-  database: DatabaseSync | undefined,
   closeAgentRuntime: (() => Promise<void>) | undefined,
-  runtimeLock: RuntimeLock | undefined,
+  sessionDatabase: SessionDatabase | undefined,
   sideChats?: SideChatService,
   closeExtensions?: () => Promise<void>,
   goals?: GoalRuntime,
@@ -836,12 +829,7 @@ async function closeApplicationResources(
     errors.push(error)
   }
   try {
-    if (database) closeSqliteDatabase(database)
-  } catch (error) {
-    errors.push(error)
-  }
-  try {
-    await runtimeLock?.release()
+    await sessionDatabase?.close()
   } catch (error) {
     errors.push(error)
   }

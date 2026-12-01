@@ -177,7 +177,7 @@ describe("Turn processor", () => {
         },
       )
       const { threadId } = JSON.parse(result) as { threadId: string }
-      const reopened = createTestSessionStorage({ root })
+      const reopened = await createTestSessionStorage({ root })
       const stored = await reopened.readThread(threadId)
       expect(
         stored?.rollout
@@ -208,7 +208,7 @@ describe("Turn processor", () => {
 
   it("persists goal continuations as developer context without invoking user prompt hooks", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-goal-input-"))
-    const store = createTestSessionStorage({ root })
+    const store = await createTestSessionStorage({ root })
     const entered = deferred<void>()
     const release = deferred<void>()
     const submittedPrompts: string[] = []
@@ -859,7 +859,7 @@ describe("Turn processor", () => {
     const root = await mkdtemp(
       join(tmpdir(), "yakitori-prompt-materialization-"),
     )
-    const store = createTestSessionStorage({ root })
+    const store = await createTestSessionStorage({ root })
     let threadId = ""
     let sampled = false
     const manager = new ThreadManager({
@@ -5216,7 +5216,7 @@ it.each([
   cleanups.push(() => rm(assetsRoot, { recursive: true, force: true }))
   const assets = createRolloutAssets(assetsRoot, {
     withMutationLease: async (id, mutate) => {
-      await mkdir(join(assetsRoot, "rollouts", id), { recursive: true })
+      await mkdir(join(assetsRoot, "files", id), { recursive: true })
       return mutate()
     },
   })
@@ -5355,7 +5355,7 @@ it("reprojects persisted MCP PDFs when switching between image, text, and native
   cleanups.push(() => rm(assetsRoot, { recursive: true, force: true }))
   const assets = createRolloutAssets(assetsRoot, {
     withMutationLease: async (id, mutate) => {
-      await mkdir(join(assetsRoot, "rollouts", id), { recursive: true })
+      await mkdir(join(assetsRoot, "files", id), { recursive: true })
       return mutate()
     },
   })
@@ -5575,7 +5575,7 @@ it.each([
   cleanups.push(() => rm(assetsRoot, { recursive: true, force: true }))
   const assets = createRolloutAssets(assetsRoot, {
     withMutationLease: async (id, mutate) => {
-      await mkdir(join(assetsRoot, "rollouts", id), { recursive: true })
+      await mkdir(join(assetsRoot, "files", id), { recursive: true })
       return mutate()
     },
   })
@@ -5747,7 +5747,7 @@ it("keeps a Turn's model directory and transport together across provider replac
   cleanups.push(() => rm(assetsRoot, { recursive: true, force: true }))
   const assets = createRolloutAssets(assetsRoot, {
     withMutationLease: async (id, mutate) => {
-      await mkdir(join(assetsRoot, "rollouts", id), { recursive: true })
+      await mkdir(join(assetsRoot, "files", id), { recursive: true })
       return mutate()
     },
   })
@@ -6207,7 +6207,7 @@ it("shares Gemini's PDF page budget across user attachments and parallel tool re
   cleanups.push(() => rm(assetsRoot, { recursive: true, force: true }))
   const assets = createRolloutAssets(assetsRoot, {
     withMutationLease: async (id, mutate) => {
-      await mkdir(join(assetsRoot, "rollouts", id), { recursive: true })
+      await mkdir(join(assetsRoot, "files", id), { recursive: true })
       return mutate()
     },
   })
@@ -6337,7 +6337,7 @@ it("reprojects ordered user PDFs across native, text, image and unknown-model ca
   cleanups.push(() => rm(assetsRoot, { recursive: true, force: true }))
   const assets = createRolloutAssets(assetsRoot, {
     withMutationLease: async (id, mutate) => {
-      await mkdir(join(assetsRoot, "rollouts", id), { recursive: true })
+      await mkdir(join(assetsRoot, "files", id), { recursive: true })
       return mutate()
     },
   })
@@ -6506,7 +6506,7 @@ it.each([
   cleanups.push(() => rm(assetsRoot, { recursive: true, force: true }))
   const assets = createRolloutAssets(assetsRoot, {
     withMutationLease: async (id, mutate) => {
-      await mkdir(join(assetsRoot, "rollouts", id), { recursive: true })
+      await mkdir(join(assetsRoot, "files", id), { recursive: true })
       return mutate()
     },
   })
@@ -6655,7 +6655,7 @@ it("rebuilds Anthropic's shared user and parallel-tool media budget for retries,
   cleanups.push(() => rm(assetsRoot, { recursive: true, force: true }))
   const assets = createRolloutAssets(assetsRoot, {
     withMutationLease: async (id, mutate) => {
-      await mkdir(join(assetsRoot, "rollouts", id), { recursive: true })
+      await mkdir(join(assetsRoot, "files", id), { recursive: true })
       return mutate()
     },
   })

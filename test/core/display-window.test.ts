@@ -1,12 +1,5 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
-import {
-  displayTailReady,
-  readJsonlTail,
-  selectDisplayWindow,
-} from "../../src/core/display-window.ts"
+import { describe, expect, it } from "vitest"
+import { selectDisplayWindow } from "../../src/core/display-window.ts"
 import type {
   ResponseItemEnvelope,
   StoredRolloutItem,
@@ -17,14 +10,6 @@ import {
   inputContentToModelMessage,
 } from "../../src/core/user-input.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
-
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(
-    roots.splice(0).map((root) => rm(root, { recursive: true })),
-  )
-})
 
 function record(
   seq: number,
@@ -282,7 +267,7 @@ describe("selectDisplayWindow", () => {
           turnId: "turn_hidden",
           createdAt: "2026-11-11T00:00:00.000Z",
           item,
-            ...(submissionMetadata === undefined ? {} : { submissionMetadata }),
+          ...(submissionMetadata === undefined ? {} : { submissionMetadata }),
         },
       }),
     ]
@@ -319,206 +304,5 @@ describe("selectDisplayWindow", () => {
     const latest = selectDisplayWindow(records)
     expect(latest.lookbehind.map((entry) => entry.seq)).toEqual([1, 3, 4, 5])
     expect(latest.records.map((entry) => entry.seq)).toEqual([8, 9])
-  })
-})
-
-describe("displayTailReady", () => {
-  it("stops scanning once a thread task and its owning Turn state are available", () => {
-    const records = [
-      turnContext(1, "input_cached"),
-      record(2, {
-        type: "turn_completed",
-        turnId: "input_cached",
-        outcome: "completed",
-      }),
-      turnStart(3, "input_latest"),
-      turnContext(4, "input_latest"),
-      threadInput(5, "input_latest"),
-      record(6, {
-        type: "token_count",
-        turnId: "input_latest",
-        activeContextTokens: 12,
-      }),
-    ]
-
-    expect(displayTailReady(records, false)).toBe(true)
-    expect(
-      selectDisplayWindow(records).records.map((entry) => entry.seq),
-    ).toEqual([3, 4, 5, 6])
-  })
-
-  it("requires owning Turn state and matching cache context before stopping", () => {
-    const prompt = userInput(8, "input_latest", "current")
-    expect(
-      displayTailReady(
-        [
-          userInput(1, "input_old", "old"),
-          userInput(2, "input_other", "other"),
-          turnStart(6, "input_latest"),
-          prompt,
-          record(9, {
-            type: "token_count",
-            turnId: "input_latest",
-            activeContextTokens: 12,
-          }),
-        ],
-        false,
-      ),
-    ).toBe(false)
-    const state = [
-      turnContext(1, "input_cached"),
-      record(2, {
-        type: "turn_completed",
-        turnId: "input_cached",
-        outcome: "completed",
-      }),
-      turnStart(6, "input_latest"),
-      turnContext(7, "input_latest"),
-      prompt,
-      record(9, {
-        type: "token_count",
-        turnId: "input_latest",
-        activeContextTokens: 12,
-      }),
-    ]
-    expect(displayTailReady(state.slice(1), false)).toBe(false)
-    expect(displayTailReady(state, false)).toBe(true)
-    expect(displayTailReady([prompt], true)).toBe(true)
-  })
-})
-
-describe("readJsonlTail", () => {
-  it("stops at preceding model state while the latest prompt awaits resolution", async () => {
-    const root = await mkdtemp(join(tmpdir(), "yakitori-display-pending-"))
-    roots.push(root)
-    const path = join(root, "rollout.jsonl")
-    const records = [
-      turnContext(2_001, "input_previous"),
-      record(2_002, {
-        type: "token_count",
-        turnId: "input_previous",
-        activeContextTokens: 20,
-      }),
-      record(2_003, {
-        type: "turn_completed",
-        turnId: "input_previous",
-        outcome: "completed",
-      }),
-      turnStart(2_004, "input_latest"),
-      userInput(2_005, "input_latest", "pending"),
-    ]
-    const padding =
-      `${JSON.stringify(userInput(1, "input_old", "old"))}\n`.repeat(2_000)
-    await writeFile(
-      path,
-      `{not-json\n${padding}${records.map((entry) => JSON.stringify(entry)).join("\n")}\n`,
-    )
-    const tail = await readJsonlTail(path, {
-      parse: (line) => JSON.parse(line) as StoredRolloutItem,
-      enough: displayTailReady,
-    })
-    expect(tail.reachedStart).toBe(false)
-    const window = selectDisplayWindow(tail.records)
-    expect(window.records.map((entry) => entry.seq)).toEqual([2_004, 2_005])
-    expect(window.lookbehind.map((entry) => entry.seq)).toEqual([
-      2_001, 2_002, 2_003,
-    ])
-  })
-
-  it("stops before a corrupt prefix once the latest prompt is in hand", async () => {
-    const root = await mkdtemp(join(tmpdir(), "yakitori-display-window-"))
-    roots.push(root)
-    const path = join(root, "rollout.jsonl")
-    const latest = userInput(9, "input_latest", "current")
-    const reply = record(10, {
-      type: "token_count",
-      turnId: "turn_latest",
-      activeContextTokens: 20,
-    })
-    const padding =
-      `${JSON.stringify(userInput(1, "input_old", "old"))}\n`.repeat(2_000)
-    const lines = [
-      "{not-json",
-      padding.trimEnd(),
-      JSON.stringify(turnStart(7, "input_latest")),
-      JSON.stringify(turnContext(8, "input_latest")),
-      JSON.stringify(latest),
-      JSON.stringify(reply),
-      JSON.stringify(
-        record(11, {
-          type: "turn_completed",
-          turnId: "input_latest",
-          outcome: "completed",
-        }),
-      ),
-    ]
-    await writeFile(path, `${lines.join("\n")}\n`)
-    const parsed: number[] = []
-    const tail = await readJsonlTail(path, {
-      parse(line) {
-        if (line.startsWith("{not-json")) {
-          throw new Error("tail read reached the corrupt prefix")
-        }
-        const value = JSON.parse(line) as StoredRolloutItem
-        parsed.push(value.seq)
-        return value
-      },
-      enough: (records, reachedStart) =>
-        displayTailReady(records, reachedStart),
-    })
-    expect(tail.reachedStart).toBe(false)
-    expect(parsed.length).toBeGreaterThan(0)
-    expect(tail.records.at(-1)?.seq).toBe(11)
-    expect(tail.records.some((entry) => entry.seq === 9)).toBe(true)
-  })
-
-  it("seeks earlier pages without replaying the newer suffix", async () => {
-    const root = await mkdtemp(join(tmpdir(), "yakitori-display-window-"))
-    roots.push(root)
-    const path = join(root, "rollout.jsonl")
-    const rows = Array.from({ length: 2_000 }, (_, index) =>
-      userInput(index + 1, `input_${index + 1}`, "多字节".repeat(100)),
-    )
-    await writeFile(
-      path,
-      `${rows.map((entry) => JSON.stringify(entry)).join("\n")}\n`,
-    )
-    const parsed: number[] = []
-    const tail = await readJsonlTail(path, {
-      beforeSeqExclusive: 11,
-      parse(line) {
-        const value = JSON.parse(line) as StoredRolloutItem
-        parsed.push(value.seq)
-        return value
-      },
-      enough: (_records, reachedStart) => reachedStart,
-    })
-    expect(tail.records.map((entry) => entry.seq)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
-    ])
-    expect(tail.records[0]?.item).toEqual(rows[0]?.item)
-    expect(tail.endSeq).toBe(2_000)
-    // Sequence probes may inspect newer anchors; newer history is not replayed.
-    expect(parsed.filter((seq) => seq >= 11).length).toBeLessThan(40)
-  })
-
-  it("preserves records spanning chunks while ignoring an incomplete file tail", async () => {
-    const root = await mkdtemp(join(tmpdir(), "yakitori-display-window-"))
-    roots.push(root)
-    const path = join(root, "rollout.jsonl")
-    const rows = [
-      userInput(1, "input_first", "你好".repeat(50_000)),
-      userInput(2, "input_second", "second"),
-    ]
-    await writeFile(
-      path,
-      `${rows.map((entry) => JSON.stringify(entry)).join("\n")}\n{"seq":`,
-    )
-    const tail = await readJsonlTail(path, {
-      parse: (line) => JSON.parse(line) as StoredRolloutItem,
-      enough: (_records, reachedStart) => reachedStart,
-    })
-    expect(tail.records).toEqual(rows)
-    expect(tail.endSeq).toBe(2)
   })
 })

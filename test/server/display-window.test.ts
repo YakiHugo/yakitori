@@ -21,7 +21,7 @@ afterEach(async () => {
 async function createHandlers(items: readonly RolloutItem[]) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-display-handlers-"))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
-  const writer = createTestSessionStorage({ root })
+  const writer = await createTestSessionStorage({ root })
   await writer.createThread({
     id: sessionId,
     conversationId: sessionId,
@@ -33,7 +33,7 @@ async function createHandlers(items: readonly RolloutItem[]) {
   await writer.shutdownThread(sessionId)
 
   // Reopen the real persisted store without installing a live Session actor.
-  const store = createTestSessionStorage({ root })
+  const store = await createTestSessionStorage({ root })
   const manager = new ThreadManager({
     store,
     createTurnProcessor: () => {

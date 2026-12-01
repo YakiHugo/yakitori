@@ -32,7 +32,7 @@ describe.skipIf(process.platform === "win32")(
           const root = ${JSON.stringify(root)};
           const operation = ${JSON.stringify(operation)};
           const source = "rollout_source", target = operation === "copy" ? "rollout_target" : source;
-          for (const id of new Set([source, target])) await mkdir(join(root, "rollouts", id), { recursive: true });
+          for (const id of new Set([source, target])) await mkdir(join(root, "files", id), { recursive: true });
           const assets = createRolloutAssets(root, { withMutationLease: async (_id, mutate) => mutate() });
           const png = Buffer.alloc(24);
           Buffer.from([137,80,78,71,13,10,26,10]).copy(png);
@@ -50,7 +50,7 @@ describe.skipIf(process.platform === "win32")(
           };
           const [retained] = await prepare(1);
           const namespace = operation === "bytes" || operation === "paths" ? "staging" : "requests";
-          const directory = join(root,"rollouts",target,"files","attachments",namespace,"owner");
+          const directory = join(root,"files",target,"attachments",namespace,"owner");
           const candidate = join(directory,"2.png");
           const directoryInfo = await stat(directory);
           const probe = await open(join(root,"probe"),"w+");

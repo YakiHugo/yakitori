@@ -21,7 +21,7 @@ type CompletedTurnRow = Readonly<{
 
 export function createDisplayTables(database: DatabaseSync): void {
   database.exec(`
-    CREATE TABLE IF NOT EXISTS thread_items (
+    CREATE TABLE IF NOT EXISTS display_items (
       thread_id TEXT NOT NULL REFERENCES projection_threads(thread_id) ON DELETE CASCADE,
       seq INTEGER NOT NULL,
       kind TEXT NOT NULL,
@@ -31,28 +31,39 @@ export function createDisplayTables(database: DatabaseSync): void {
       assistant_with_text INTEGER NOT NULL,
       successful INTEGER NOT NULL,
       transcript INTEGER NOT NULL,
-      record_json TEXT NOT NULL,
+      origin_id TEXT NOT NULL,
+      record_json TEXT,
       byte_size INTEGER NOT NULL,
       PRIMARY KEY (thread_id, seq)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS display_state
-      ON thread_items (thread_id, kind, seq);
+      ON display_items (thread_id, kind, seq);
     CREATE INDEX IF NOT EXISTS display_turn
-      ON thread_items (thread_id, turn_id, kind, seq);
+      ON display_items (thread_id, turn_id, kind, seq);
     CREATE INDEX IF NOT EXISTS display_turn_sequence
-      ON thread_items (thread_id, turn_id, seq);
+      ON display_items (thread_id, turn_id, seq);
     CREATE INDEX IF NOT EXISTS display_transcript
-      ON thread_items (thread_id, transcript, seq);
+      ON display_items (thread_id, transcript, seq);
     CREATE INDEX IF NOT EXISTS display_activity
-      ON thread_items (thread_id, turn_id, seq) WHERE transcript = 0;
+      ON display_items (thread_id, turn_id, seq) WHERE transcript = 0;
     CREATE INDEX IF NOT EXISTS display_summary_items
-      ON thread_items (thread_id, turn_id, seq) WHERE transcript = 1;
+      ON display_items (thread_id, turn_id, seq) WHERE transcript = 1;
     CREATE INDEX IF NOT EXISTS display_location
-      ON thread_items (thread_id, turn_id, item_id) WHERE item_id IS NOT NULL;
+      ON display_items (thread_id, turn_id, item_id) WHERE item_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS display_request
-      ON thread_items (thread_id, request_id, seq) WHERE request_id IS NOT NULL;
+      ON display_items (thread_id, request_id, seq) WHERE request_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS display_assistant
-      ON thread_items (thread_id, turn_id, seq) WHERE assistant_with_text = 1;
+      ON display_items (thread_id, turn_id, seq) WHERE assistant_with_text = 1;
+    CREATE VIEW IF NOT EXISTS thread_items AS
+      SELECT d.thread_id,d.seq,d.kind,d.turn_id,d.item_id,d.request_id,d.assistant_with_text,
+        d.successful,d.transcript,d.byte_size,
+        CASE WHEN d.record_json IS NOT NULL THEN d.record_json ELSE
+          json_object('threadId',json_extract(s.identity,'$.id'),'rolloutId',d.origin_id,'seq',d.seq,
+            'createdAt',e.created_at,'item',json_set(e.payload,'$.context.configuration.baseInstructions.text',b.text))
+        END AS record_json
+      FROM display_items d
+      LEFT JOIN session_events e ON d.record_json IS NULL AND e.segment_id=d.origin_id AND e.seq=d.seq
+      LEFT JOIN segments s ON s.id=e.segment_id LEFT JOIN instruction_blobs b ON b.hash=e.instruction_hash;
     CREATE TABLE IF NOT EXISTS thread_turns (
       thread_id TEXT NOT NULL REFERENCES projection_threads(thread_id) ON DELETE CASCADE,
       turn_id TEXT NOT NULL,
@@ -77,9 +88,9 @@ export function applyDisplayEntries(
   activeTurnId: string | undefined,
 ): void {
   const insert = database.prepare(`
-    INSERT INTO thread_items
-      (thread_id, seq, kind, turn_id, item_id, request_id, assistant_with_text, successful, transcript, record_json, byte_size)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO display_items
+      (thread_id, seq, kind, turn_id, item_id, request_id, assistant_with_text, successful, transcript, origin_id, record_json, byte_size)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const completeTurn = database.prepare(`
     INSERT INTO thread_turns (
@@ -135,7 +146,8 @@ export function applyDisplayEntries(
       assistantWithText ? 1 : 0,
       item.type === "turn_completed" && item.outcome === "completed" ? 1 : 0,
       isTranscriptRecord(record) ? 1 : 0,
-      json,
+      record.rolloutId,
+      item.type === "turn_context" ? null : json,
       Buffer.byteLength(json),
     )
     if (item.type === "turn_completed") {

@@ -36,7 +36,6 @@ export async function createAssetLeaseCoordinator(
     }
   }
   const rolloutAssets = createRolloutAssets(sessionStoreRoot, {
-    ...(threadStore.assetLayout ? { layout: threadStore.assetLayout } : {}),
     validateImage: async (bytes) => {
       const { validateModelImage } = await import(
         "../runtime/models/prepare-model-image.ts"

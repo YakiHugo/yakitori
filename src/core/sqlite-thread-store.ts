@@ -1,11 +1,13 @@
+import { ensureRolloutAssetDirectory } from "./rollout-assets.ts"
 import { existsSync } from "node:fs"
-import { mkdir, readdir, rm } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { readdir, rm } from "node:fs/promises"
+import { dirname, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { createYakitoriError, YakitoriErrorCode } from "../kernel/errors.ts"
 import { isStorageKey } from "../kernel/ids.ts"
-import { acquireRuntimeLock, type RuntimeLock } from "../kernel/runtime-lock.ts"
-import { openSqliteDatabase, reclaimSqlitePages } from "../kernel/sqlite.ts"
+import { SessionDatabase } from "./session-database.ts"
+import { SqliteSessionProjections } from "./sqlite-session-projections.ts"
+import { reclaimSqlitePages } from "../kernel/sqlite.ts"
 import {
   isStoredRolloutItem,
   isThreadMetadata,
@@ -34,14 +36,18 @@ import type {
   ThreadStore,
 } from "./thread-store.ts"
 
+// Bound synchronous maintenance to 1 MiB at the default 4 KiB page size.
+const vacuumPageBudget = 256
+
 export class SqliteThreadStore
   extends SqliteThreadReads
   implements ThreadStore
 {
-  readonly assetLayout = "standalone"
   readonly #db: DatabaseSync
   readonly #storage: SqliteSessionJournal
-  readonly #lock: RuntimeLock
+  readonly #releaseWriter: () => void
+  readonly #owner?: SessionDatabase
+  protected readonly indexes: SqliteSessionProjections
   readonly #files: string
   readonly #writers = new Map<string, { rolloutId: string; next: number }>()
   readonly #reservations = new Map<
@@ -51,34 +57,38 @@ export class SqliteThreadStore
   readonly #ephemeral = new Map<string, () => void>()
   readonly #assetWrites = new Map<string, number>()
   #fileWork: Promise<void> = Promise.resolve()
+  readonly #discarding = new Map<string, Promise<void>>()
+  #initialized: Promise<void> | undefined
   #closing?: Promise<void>
 
   static async open(root: string): Promise<SqliteThreadStore> {
-    const directory = resolve(root)
-    const lock = await acquireRuntimeLock(directory)
+    const owner = await SessionDatabase.open(root)
     try {
-      const db = openSqliteDatabase(join(directory, "sessions.sqlite"), {
-        profile: "durable",
-        incrementalVacuum: true,
-      })
-      try {
-        return new SqliteThreadStore(directory, lock, db)
-      } catch (error) {
-        db.close()
-        throw error
-      }
+      return new SqliteThreadStore(owner, true)
     } catch (error) {
-      await lock.release()
+      await owner.close()
       throw error
     }
   }
-
-  private constructor(root: string, lock: RuntimeLock, db: DatabaseSync) {
+  static using(owner: SessionDatabase) {
+    return new SqliteThreadStore(owner, false)
+  }
+  private constructor(owner: SessionDatabase, ownsConnection: boolean) {
     super()
-    this.#lock = lock
-    this.#db = db
-    this.#storage = new SqliteSessionJournal(db)
-    this.#files = join(root, "files")
+    if (ownsConnection) this.#owner = owner
+    this.#db = owner.connection
+    this.#storage = new SqliteSessionJournal(this.#db)
+    this.#releaseWriter = owner.claimThreadWriter()
+    try {
+      this.indexes = this.#storage.transaction(
+        () => new SqliteSessionProjections(this.#db, this.#storage),
+      )
+      if (this.indexes.rebuilt) this.reclaimUnusedPages()
+    } catch (error) {
+      this.#releaseWriter()
+      throw error
+    }
+    this.#files = join(owner.root, "files")
   }
 
   protected get journal() {
@@ -103,11 +113,8 @@ export class SqliteThreadStore
     try {
       await this.#collectFiles()
     } finally {
-      try {
-        this.#db.close()
-      } finally {
-        await this.#lock.release()
-      }
+      this.#releaseWriter()
+      await this.#owner?.close()
     }
   }
 
@@ -125,6 +132,7 @@ export class SqliteThreadStore
     if (!isThreadMetadata(metadata)) throw new Error("Invalid thread metadata.")
     if (
       this.staged.has(input.id) ||
+      this.#discarding.has(input.id) ||
       this.#storage.hasSegment(input.id) ||
       this.#ephemeral.has(input.id) ||
       this.#assetWrites.has(input.id) ||
@@ -139,7 +147,7 @@ export class SqliteThreadStore
     const stored = { metadata, rollout: [sessionHeader(metadata)] }
     if (metadata.parentThreadId === undefined)
       this.staged.set(metadata.id, stored)
-    else this.#storage.transaction(() => this.#storage.createSegment(metadata))
+    else this.#publish(stored)
     this.#writers.set(metadata.id, { rolloutId: metadata.rolloutId, next: 1 })
     return structuredClone(stored)
   }
@@ -190,7 +198,13 @@ export class SqliteThreadStore
       )
         this.#publish(next)
       else this.staged.set(id, next)
-    } else this.#storage.transaction(() => this.#storage.append(records))
+    } else if (records.length)
+      this.#storage.transaction(() => {
+        this.#storage.append(records)
+        const metadata = this.#storage.head(id)
+        if (!metadata) throw new Error("Missing session head.")
+        this.indexes.append(metadata, records)
+      })
     writer.next += records.length
     return { throughSeq: writer.next, records: structuredClone(records) }
   }
@@ -199,6 +213,13 @@ export class SqliteThreadStore
     this.#storage.transaction(() => {
       this.#storage.createSegment(stored.metadata)
       this.#storage.append(stored.rollout.slice(1))
+      this.indexes.replace(
+        {
+          metadata: this.#storage.head(stored.metadata.id) ?? stored.metadata,
+          rollout: stored.rollout,
+        },
+        [],
+      )
     })
     this.staged.delete(stored.metadata.id)
   }
@@ -215,11 +236,23 @@ export class SqliteThreadStore
     this.#writer(id)
   }
 
-  async shutdownThread(id: string) {
+  onDiscardStaged?: (id: string) => void
+  isStaged(id: string) {
+    return this.staged.has(id)
+  }
+
+  shutdownThread(id: string): Promise<void> {
     this.assertOpen()
+    const pending = this.#discarding.get(id)
+    if (pending) return pending
     this.#writers.delete(id)
-    if (this.staged.delete(id))
-      await this.#queueFiles(() => this.#collectFiles())
+    if (!this.staged.delete(id)) return Promise.resolve()
+    this.onDiscardStaged?.(id)
+    const cleanup = this.#queueFiles(() => this.#collectFiles()).finally(() =>
+      this.#discarding.delete(id),
+    )
+    this.#discarding.set(id, cleanup)
+    return cleanup
   }
 
   discardThread(id: string) {
@@ -288,7 +321,12 @@ export class SqliteThreadStore
   #replaceWriter(metadata: ThreadMetadata) {
     const thread = this.#storage.transaction(() => {
       this.#storage.createSegment(metadata)
-      return this.#storage.read(metadata.rolloutId)
+      const thread = this.#storage.read(metadata.rolloutId)
+      this.indexes.replace(
+        thread,
+        metadata.previousRolloutId ? this.#storage.versions(metadata.id) : [],
+      )
+      return thread
     })
     this.#writers.set(metadata.id, {
       rolloutId: metadata.rolloutId,
@@ -309,11 +347,18 @@ export class SqliteThreadStore
       throw new Error("Thread still has a live writer.")
     if ([...this.#reservations.values()].some((r) => r.source === id))
       throw new Error("Thread has an active fork reservation.")
-    this.#storage.delete(id)
-    await this.#queueFiles(() => this.#collectFiles())
+    this.#storage.transaction(() => {
+      this.#storage.delete(id)
+      this.indexes.usage.delete(id)
+    })
+    try {
+      this.reclaimUnusedPages()
+    } finally {
+      await this.#queueFiles(() => this.#collectFiles())
+    }
   }
 
-  reclaimUnusedPages(maxPages: number) {
+  reclaimUnusedPages(maxPages = vacuumPageBudget) {
     this.assertOpen()
     return reclaimSqlitePages(this.#db, maxPages)
   }
@@ -332,7 +377,13 @@ export class SqliteThreadStore
 
   initialize() {
     this.assertOpen()
-    return this.#queueFiles(() => this.#collectFiles())
+    this.#initialized ??= this.#queueFiles(() =>
+      this.#collectFiles(true),
+    ).catch((error: unknown) => {
+      this.#initialized = undefined
+      throw error
+    })
+    return this.#initialized
   }
 
   async withRolloutAssetMutation<T>(
@@ -356,7 +407,7 @@ export class SqliteThreadStore
     this.#assetWrites.set(id, (this.#assetWrites.get(id) ?? 0) + 1)
     return this.#queueFiles(async () => {
       try {
-        await mkdir(join(this.#files, id), { recursive: true, mode: 0o700 })
+        await ensureRolloutAssetDirectory(dirname(this.#files), id)
         return await mutate()
       } finally {
         const remaining = Number(this.#assetWrites.get(id)) - 1
@@ -376,16 +427,27 @@ export class SqliteThreadStore
     return result
   }
 
-  async #collectFiles() {
+  async #collectFiles(cleanStaging = false) {
     if (!existsSync(this.#files)) return
+    const external = this.#db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='external_sessions'")
+      .get()
+      ? this.#db.prepare("SELECT 1 FROM external_sessions WHERE id=?")
+      : undefined
     for (const entry of await readdir(this.#files, { withFileTypes: true })) {
+      if (cleanStaging && entry.isDirectory() && isStorageKey(entry.name))
+        await rm(join(this.#files, entry.name, "attachments", "staging"), {
+          recursive: true,
+          force: true,
+        })
       if (
         entry.isDirectory() &&
         isStorageKey(entry.name) &&
         !this.staged.has(entry.name) &&
         !this.#ephemeral.has(entry.name) &&
         !this.#assetWrites.has(entry.name) &&
-        !this.#storage.hasSegment(entry.name)
+        !this.#storage.hasSegment(entry.name) &&
+        !external?.get(entry.name)
       )
         await rm(join(this.#files, entry.name), {
           recursive: true,

@@ -1,8 +1,8 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { toAnthropicMessages } from "../../src/runtime/providers/anthropic-provider.ts"
 import { toChatCompletionsMessages } from "../../src/runtime/providers/chat-completions-provider.ts"
@@ -66,7 +66,7 @@ it("replays one parallel call batch after streamed results interleave and the Se
         },
       }
   }
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   const manager = new ThreadManager({
     store,
     createTurnProcessor: () =>
@@ -104,7 +104,7 @@ it("replays one parallel call batch after streamed results interleave and the Se
     })
     await expect.poll(() => thread.agentStatus).toEqual({ completed: "Done" })
     await manager.shutdown()
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     const restored = await reopened.resumeThread(thread.id)
     expect(restored).toBeDefined()
     const messages: ModelMessage[] =

@@ -1,8 +1,8 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { SessionStatus } from "../../src/core/session-io.ts"
 import { TaskCleanupError } from "../../src/core/session-task.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
@@ -24,7 +24,7 @@ async function fixture(
 ) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-script-")),
     gate = createPermissionGate(),
-    store = new JsonlThreadStore({ root: join(root, "store") })
+    store = await openTestSqliteThreadStore(join(root, "store"))
   const provider = createFauxProvider([
     {
       stopReason: ModelStopReason.ToolUse,

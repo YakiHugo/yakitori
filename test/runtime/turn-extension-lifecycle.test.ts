@@ -1,10 +1,10 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { once } from "node:events"
 import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, onTestFinished } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { SessionStatus } from "../../src/core/session-io.ts"
 import { TaskCleanupError } from "../../src/core/session-task.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
@@ -60,9 +60,9 @@ describe("turn extension boundaries", () => {
       baseURL: endpoint.url,
       model: "scripted",
     })
-    const createManager = () =>
+    const createManager = async () =>
       new ThreadManager({
-        store: new JsonlThreadStore({ root: storeRoot }),
+        store: await openTestSqliteThreadStore(storeRoot),
         createTurnProcessor: () =>
           createTurnProcessor({
             stream,
@@ -95,7 +95,7 @@ describe("turn extension boundaries", () => {
             ]),
           }),
       })
-    let manager = createManager()
+    let manager = await createManager()
     try {
       const thread = await manager.createThread({
         workingDirectory: root,
@@ -138,7 +138,7 @@ describe("turn extension boundaries", () => {
       }
 
       await manager.shutdown()
-      manager = createManager()
+      manager = await createManager()
       const restored = await manager.resumeThread(thread.id)
       if (restored === undefined) throw new Error("Thread was not restored")
       const persisted = restored
@@ -227,7 +227,7 @@ describe("turn extension boundaries", () => {
       },
       { content: [{ type: "text", text: "done" }] },
     ])
-    const store = new JsonlThreadStore({ root: join(root, "store") })
+    const store = await openTestSqliteThreadStore(join(root, "store"))
     const manager = new ThreadManager({
       store,
       createTurnProcessor: () =>

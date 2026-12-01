@@ -1,10 +1,10 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
 import { createModelRouter } from "../../src/server/model-router.ts"
 import type { ModelRequest } from "../../src/runtime/models/model.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
 import { createTurnLoop } from "../../src/runtime/turn-loop.ts"
@@ -203,7 +203,7 @@ it("completes two real configured TokenHub turns with immutable native history a
     content: "must not run",
   }))
   const manager = new ThreadManager({
-    store: new JsonlThreadStore({ root: join(root, "store") }),
+    store: await openTestSqliteThreadStore(join(root, "store")),
     createTurnProcessor: () =>
       createTurnLoop({
         modelClient: registry.createClient(),

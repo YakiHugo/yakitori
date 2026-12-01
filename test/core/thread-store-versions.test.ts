@@ -1,9 +1,9 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { DatabaseSync } from "node:sqlite"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { RolloutItem } from "../../src/core/rollout.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import {
@@ -21,19 +21,13 @@ afterEach(async () => {
   )
 })
 
-describe.each([
-  "jsonl",
-  "memory",
-  "sqlite",
-] as const)("%s retained versions", (kind) => {
+describe.each(["memory", "sqlite"] as const)("%s retained versions", (kind) => {
   it("retains truncated results and durable receipts without adding them to current history or explicit forks", async () => {
     const root = await temporaryRoot()
     const store: ThreadStore =
-      kind === "jsonl"
-        ? new JsonlThreadStore({ root })
-        : kind === "sqlite"
-          ? await openTestSqliteThreadStore(root)
-          : new MemoryThreadStore()
+      kind === "sqlite"
+        ? await openTestSqliteThreadStore(root)
+        : new MemoryThreadStore()
     const id = "session_receipts"
     await createThread(store, id)
     await store.appendItems(id, receiptTurn("old"))
@@ -58,11 +52,7 @@ describe.each([
 
     if (kind === "sqlite") await store.close()
     const reader =
-      kind === "jsonl"
-        ? new JsonlThreadStore({ root })
-        : kind === "sqlite"
-          ? await openTestSqliteThreadStore(root)
-          : store
+      kind === "sqlite" ? await openTestSqliteThreadStore(root) : store
     const versions = await reader.readThreadVersions(id)
     expect(versions.map(({ metadata }) => metadata.rolloutId)).toEqual([
       second.thread.metadata.rolloutId,
@@ -94,11 +84,6 @@ describe.each([
     expect(
       (await reader.searchThreads({ searchTerm: "result", limit: 10 })).matches,
     ).toEqual([])
-    if (kind === "jsonl") {
-      expect((await readdir(join(root, "rollouts"))).sort()).toEqual(
-        versions.map(({ metadata }) => metadata.rolloutId).sort(),
-      )
-    }
 
     await reader.resumeThread(id)
     await reader.appendItems(id, receiptTurn("current"))
@@ -129,19 +114,12 @@ describe.each([
   })
 })
 
-it.each([
-  "jsonl",
-  "sqlite",
-])("keeps assets in fully truncated versions across restart and collection in %s", async (kind) => {
+it("keeps assets in fully truncated versions across restart and collection", async () => {
   const root = await temporaryRoot()
-  const open = () =>
-    kind === "jsonl"
-      ? new JsonlThreadStore({ root })
-      : openTestSqliteThreadStore(root)
+  const open = () => openTestSqliteThreadStore(root)
   const store = await open()
   await createThread(store, "session_assets")
   const assets = createRolloutAssets(root, {
-    ...(kind === "sqlite" ? { layout: "standalone" as const } : {}),
     withMutationLease: (rolloutId, mutate) =>
       store.withRolloutAssetMutation(rolloutId, mutate),
   })
@@ -174,7 +152,7 @@ it.each([
 
 it("rejects version cycles and links to a different session identity", async () => {
   const root = await temporaryRoot()
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   await createThread(store, "session_one")
   await createThread(store, "session_other")
   await store.appendItems("session_one", receiptTurn("one"))
@@ -186,27 +164,17 @@ it("rejects version cycles and links to a different session identity", async () 
     expectedRolloutId: "session_one",
   })
   await store.shutdownThread("session_one")
-  const path = join(root, "threads", "session_one.json")
-  const valid = await readFile(path, "utf8")
-  await writeFile(
-    path,
-    JSON.stringify({
-      ...result.thread.metadata,
-      previousRolloutId: result.thread.metadata.rolloutId,
-    }),
+  using db = new DatabaseSync(join(root, "sessions.sqlite"))
+  const link = db.prepare(
+    "UPDATE session_versions SET previous=? WHERE segment_id=?",
   )
+  const head = result.thread.metadata.rolloutId
+  link.run(head, head)
   await expect(store.readThreadVersions("session_one")).rejects.toThrow("cycle")
-  await writeFile(
-    path,
-    JSON.stringify({
-      ...result.thread.metadata,
-      previousRolloutId: "session_other",
-    }),
-  )
+  link.run("session_other", head)
   await expect(store.readThreadVersions("session_one")).rejects.toThrow(
     "different Thread",
   )
-  await writeFile(path, valid)
 })
 
 async function temporaryRoot() {

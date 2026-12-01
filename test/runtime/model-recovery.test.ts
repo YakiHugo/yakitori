@@ -1,8 +1,8 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import type { ModelMessage, StreamFn } from "../../src/runtime/models/model.ts"
 import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
@@ -83,7 +83,7 @@ it("recovers a model request without replaying a completed tool or duplicating i
     },
   ])
   const storeRoot = join(root, "store")
-  const store = new JsonlThreadStore({ root: storeRoot })
+  const store = await openTestSqliteThreadStore(storeRoot)
   await store.initialize()
   const manager = new ThreadManager({
     store,
@@ -120,7 +120,7 @@ it("recovers a model request without replaying a completed tool or duplicating i
       }),
     )
     expect(histories[2]).toEqual(histories[1])
-    const reopenedStore = new JsonlThreadStore({ root: storeRoot })
+    const reopenedStore = await openTestSqliteThreadStore(storeRoot)
     await reopenedStore.initialize()
     const stored = await reopenedStore.readThread(thread.id)
     expect(

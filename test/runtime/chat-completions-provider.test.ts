@@ -1,3 +1,4 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import {
   createServer,
@@ -8,7 +9,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { ContextManager } from "../../src/core/context-manager.ts"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { isModelMessage, type ModelMessage } from "../../src/kernel/index.ts"
@@ -683,7 +683,7 @@ describe("Chat Completions provider", () => {
           content: terminal(events).content,
         }
         const root = await mkdtemp(join(tmpdir(), "yakitori-chat-history-"))
-        const store = new JsonlThreadStore({ root })
+        const store = await openTestSqliteThreadStore(root)
         let writerOpen = false
         try {
           await store.createThread({
@@ -707,7 +707,7 @@ describe("Chat Completions provider", () => {
           await store.persistThread("thread_signature", "turn_start")
           await store.shutdownThread("thread_signature")
           writerOpen = false
-          const reopened = new JsonlThreadStore({ root })
+          const reopened = await openTestSqliteThreadStore(root)
           const stored = await reopened.readThread("thread_signature")
           if (stored === undefined) throw new Error("Missing durable history")
           const history = ContextManager.fromStoredThread(stored)
@@ -1142,7 +1142,7 @@ describe("Chat Completions provider", () => {
       },
       async (baseURL) => {
         const root = await mkdtemp(join(tmpdir(), "yakitori-chat-tool-loop-"))
-        const store = new JsonlThreadStore({ root })
+        const store = await openTestSqliteThreadStore(root)
         const tools = createToolRegistry([
           {
             toolName: plainToolName("inspect"),
@@ -1237,7 +1237,7 @@ describe("Chat Completions provider", () => {
           await manager.shutdown()
           if (threadId === undefined)
             throw new Error("Missing completed thread")
-          const reopened = new JsonlThreadStore({ root })
+          const reopened = await openTestSqliteThreadStore(root)
           const stored = await reopened.readThread(threadId)
           if (stored === undefined)
             throw new Error("Missing persisted tool loop")
@@ -1356,11 +1356,11 @@ describe("Chat Completions provider", () => {
       async (baseURL) => {
         const root = await mkdtemp(join(tmpdir(), "yakitori-chat-images-"))
         await writeFile(join(root, "screen.png"), png)
-        const openManager = () => {
-          const store = new JsonlThreadStore({ root })
+        const openManager = async () => {
+          const store = await openTestSqliteThreadStore(root)
           const assets = createRolloutAssets(root, {
             withMutationLease: async (id, mutate) => {
-              await mkdir(join(root, "rollouts", id), { recursive: true })
+              await mkdir(join(root, "files", id), { recursive: true })
               return mutate()
             },
           })
@@ -1404,7 +1404,7 @@ describe("Chat Completions provider", () => {
           })
           return { manager, store, assets }
         }
-        let runtime = openManager()
+        let runtime = await openManager()
         try {
           const thread = await runtime.manager.createThread({
             workingDirectory: root,
@@ -1448,7 +1448,7 @@ describe("Chat Completions provider", () => {
             .snapshot()
             .context.history.map((entry) => entry.item)
           await runtime.manager.shutdown()
-          runtime = openManager()
+          runtime = await openManager()
           const stored = await runtime.store.readThread(thread.id)
           if (stored === undefined)
             throw new Error("Missing durable image history")

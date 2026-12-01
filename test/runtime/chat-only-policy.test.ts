@@ -1,8 +1,8 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
 import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
@@ -182,7 +182,7 @@ it.each([
 ] as const)("enforces portable chat output for %s without tool effects", async (type) => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-chat-only-"))
   const tool = runtimeTool("mutate")
-  const store = new JsonlThreadStore({ root: join(root, "store") })
+  const store = await openTestSqliteThreadStore(join(root, "store"))
   const fallback = createStaticModelsManager("faux")
   const models = { ...fallback, resolve: () => model }
   const cleanup = vi.fn()
@@ -270,7 +270,7 @@ it.each([
 
 it("completes two portable Chat turns while retaining native history and images", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-chat-native-"))
-  const store = new JsonlThreadStore({ root: join(root, "store") })
+  const store = await openTestSqliteThreadStore(join(root, "store"))
   const tool = runtimeTool("mutate")
   const fallback = createStaticModelsManager("faux")
   const visualModel = {

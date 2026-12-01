@@ -8,7 +8,10 @@ import type { RolloutItem } from "../../src/core/rollout.ts"
 import { SqliteThreadHistoryProjection } from "../../src/core/sqlite-thread-history-projection.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
-import { ModelStopReason, type StreamFn } from "../../src/runtime/models/model.ts"
+import {
+  ModelStopReason,
+  type StreamFn,
+} from "../../src/runtime/models/model.ts"
 import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createUserQuestionsTool } from "../../src/runtime/tools/user-questions.ts"
@@ -92,7 +95,7 @@ async function persistedHandlers(
   } = {},
 ) {
   const root = await rootDirectory()
-  const writer = createTestSessionStorage({ root })
+  const writer = await createTestSessionStorage({ root })
   await writer.createThread({
     id: sessionId,
     conversationId: sessionId,
@@ -106,7 +109,7 @@ async function persistedHandlers(
   await writer.appendItems(sessionId, items)
   await writer.shutdownThread(sessionId)
   options.beforeReopen?.(root)
-  const store = createTestSessionStorage({ root })
+  const store = await createTestSessionStorage({ root })
   await store.initialize()
   const manager = new ThreadManager({
     store,
@@ -226,7 +229,10 @@ describe("authoritative session sidebar status", () => {
     vi.spyOn(store, "readDisplayWindow").mockRejectedValue(
       new Error("Status reads must not load display history."),
     )
-    const rebuild = vi.spyOn(SqliteThreadHistoryProjection.prototype, "rebuild")
+    const rebuild = vi.spyOn(
+      SqliteThreadHistoryProjection.prototype,
+      "applyEntries",
+    )
     const { processor } = createTestProcessor({ handlers })
     const connection = openTestConnection(processor)
     try {
@@ -262,7 +268,10 @@ describe("authoritative session sidebar status", () => {
       start("turn_failure"),
       { type: "turn_completed", turnId: "turn_failure", outcome: "failed" },
     ])
-    const rebuild = vi.spyOn(SqliteThreadHistoryProjection.prototype, "rebuild")
+    const rebuild = vi.spyOn(
+      SqliteThreadHistoryProjection.prototype,
+      "applyEntries",
+    )
     for (let iteration = 0; iteration < 2; iteration++) {
       expect(await handlers.listSessions()).toMatchObject({
         ok: true,
@@ -297,7 +306,7 @@ describe("authoritative session sidebar status", () => {
       ],
       {
         beforeReopen(root) {
-          const cache = new DatabaseSync(join(root, "thread-history.sqlite"))
+          const cache = new DatabaseSync(join(root, "sessions.sqlite"))
           try {
             cache
               .prepare(
@@ -311,7 +320,7 @@ describe("authoritative session sidebar status", () => {
                 }),
                 sessionId,
               )
-            cache.exec("PRAGMA user_version = 3")
+            cache.exec("UPDATE projection_version SET version=0")
           } finally {
             cache.close()
           }
@@ -390,7 +399,7 @@ describe("authoritative session sidebar status", () => {
         },
       }
     }
-    const store = createTestSessionStorage({ root: join(root, "state") })
+    const store = await createTestSessionStorage({ root: join(root, "state") })
     const manager = new ThreadManager({
       store,
       createTurnProcessor: () =>

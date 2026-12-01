@@ -1,8 +1,8 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { SessionStatus } from "../../src/core/session-io.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
@@ -28,7 +28,7 @@ it.each([
     ready = join(root, "hook-ready"),
     effect = join(root, "effect"),
     script = join(root, "hook.mjs"),
-    store = new JsonlThreadStore({ root: join(root, "store") })
+    store = await openTestSqliteThreadStore(join(root, "store"))
   await writeFile(
     script,
     `import {writeFileSync} from 'node:fs';for await(const _ of process.stdin){};writeFileSync(${JSON.stringify(ready)},String(process.pid));setInterval(()=>{},1000);`,

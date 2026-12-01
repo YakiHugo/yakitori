@@ -47,7 +47,6 @@ export type RolloutAssetMutationLease = <T>(
 ) => Promise<T>
 
 export type RolloutAssetStore = {
-  readonly assetLayout?: "standalone"
   initialize(): Promise<void>
   withRolloutAssetMutation: RolloutAssetMutationLease
   retainEphemeralRolloutAssets(rolloutId: string): () => void
@@ -94,17 +93,14 @@ export type RolloutAssets = {
 export function createRolloutAssets(
   storageRoot: string,
   options: Readonly<{
-    layout?: "standalone"
     withMutationLease: RolloutAssetMutationLease
     validatePdf?: (bytes: Uint8Array) => Promise<void>
     validateImage?: (bytes: Uint8Array) => Promise<void>
   }>,
 ): RolloutAssets {
   const storageRootPath = resolve(storageRoot)
-  const standalone = options.layout === "standalone"
-  const root = join(storageRootPath, standalone ? "files" : "rollouts")
-  const filesDirectory = (id: string) =>
-    join(root, id, standalone ? "" : "files")
+  const root = join(storageRootPath, "files")
+  const filesDirectory = (id: string) => join(root, id)
 
   function resolveReference(reference: AssetSource): string {
     if ("url" in reference)
@@ -797,6 +793,14 @@ async function writeOnce(
   }
 }
 
+export async function ensureRolloutAssetDirectory(
+  storageRoot: string,
+  rolloutId: string,
+) {
+  requireRolloutId(rolloutId)
+  await ensureDirectoryChain(storageRoot, join(storageRoot, "files", rolloutId))
+}
+
 async function ensureDirectoryChain(root: string, target: string) {
   const rootMetadata = await stat(root)
   if (!rootMetadata.isDirectory()) {
@@ -810,7 +814,7 @@ async function ensureDirectoryChain(root: string, target: string) {
   for (const segment of segments) {
     const directory = join(parent, segment)
     try {
-      await mkdir(directory)
+      await mkdir(directory, { mode: 0o700 })
       await syncDirectory(parent)
     } catch (error) {
       if (!isAlreadyExists(error)) throw error

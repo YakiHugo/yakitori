@@ -6,8 +6,25 @@ import type {
   StoredThread,
   ThreadMetadata,
 } from "./rollout.ts"
-import { isStoredRolloutItem, isThreadMetadata } from "./rollout-schema.ts"
+import {
+  isStoredRolloutItem,
+  isThreadMetadata,
+  isRecord,
+} from "./rollout-schema.ts"
 
+// A malformed stored session can be isolated during a projection rebuild.
+export class InvalidSessionHistory extends Error {}
+function journalJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      throw new InvalidSessionHistory("Invalid JSON in session history.", {
+        cause: error,
+      })
+    throw error
+  }
+}
 type SegmentRow = {
   id: string
   identity: string
@@ -23,12 +40,9 @@ const segmentSelect = `
   LEFT JOIN sessions h ON h.segment_id = s.id
 `
 
-export class SqliteSessionJournal {
-  readonly #db: DatabaseSync
-  constructor(db: DatabaseSync) {
-    this.#db = db
-    migrateSqliteDatabase(db, [
-      `
+export function initializeSessionJournal(db: DatabaseSync) {
+  migrateSqliteDatabase(db, [
+    `
         CREATE TABLE segments (
           id TEXT PRIMARY KEY, identity TEXT NOT NULL,
           parent TEXT REFERENCES segments(id), inherit_end INTEGER,
@@ -59,7 +73,18 @@ export class SqliteSessionJournal {
           PRIMARY KEY (segment_id, seq)
         ) STRICT;
       `,
-    ])
+    `ALTER TABLE session_events ADD COLUMN event_type TEXT GENERATED ALWAYS AS (json_extract(payload,'$.type')) VIRTUAL;
+     ALTER TABLE session_events ADD COLUMN turn_id TEXT GENERATED ALWAYS AS
+       (coalesce(json_extract(payload,'$.turnId'),json_extract(payload,'$.context.turnId'),json_extract(payload,'$.item.turnId'))) VIRTUAL;
+     ALTER TABLE session_events ADD COLUMN item_id TEXT GENERATED ALWAYS AS
+       (coalesce(json_extract(payload,'$.item.id'),json_extract(payload,'$.item.itemId'))) VIRTUAL;`,
+  ])
+}
+
+export class SqliteSessionJournal {
+  readonly #db: DatabaseSync
+  constructor(db: DatabaseSync) {
+    this.#db = db
   }
 
   transaction<T>(write: () => T): T {
@@ -98,7 +123,14 @@ export class SqliteSessionJournal {
     const rows = this.#db
       .prepare(`${segmentSelect} WHERE h.id IS NOT NULL ORDER BY h.id`)
       .all() as unknown as SegmentRow[]
-    return rows.map((row) => segmentMetadata(row, true))
+    return rows.flatMap((row) => {
+      try {
+        return [segmentMetadata(row, true)]
+      } catch (error) {
+        if (error instanceof InvalidSessionHistory) return []
+        throw error
+      }
+    })
   }
 
   head(id: string): ThreadMetadata | undefined {
@@ -185,7 +217,7 @@ export class SqliteSessionJournal {
     const row = this.#db
       .prepare(`${segmentSelect} WHERE s.id=?`)
       .get(rolloutId) as SegmentRow | undefined
-    if (!row) throw new Error(`Missing rollout ${rolloutId}.`)
+    if (!row) throw new InvalidSessionHistory(`Missing rollout ${rolloutId}.`)
     const metadata = segmentMetadata(row)
     const records = [sessionHeader(metadata)]
     const rows = this.#db
@@ -194,8 +226,8 @@ export class SqliteSessionJournal {
         SELECT ancestor_id, end_seq FROM segment_paths WHERE segment_id=?
         UNION ALL SELECT ?, NULL
       )
-      SELECT e.segment_id, e.seq, e.created_at, json_extract(s.identity,'$.id') AS thread_id,
-        CASE WHEN e.instruction_hash IS NULL THEN e.payload
+      SELECT e.segment_id, e.seq, e.created_at, CASE WHEN json_valid(s.identity) THEN json_extract(s.identity,'$.id') END AS thread_id,
+        CASE WHEN e.instruction_hash IS NULL OR NOT json_valid(e.payload) THEN e.payload
              ELSE json_set(e.payload,'$.context.configuration.baseInstructions.text',b.text) END AS item
       FROM ranges r JOIN session_events e ON e.segment_id=r.id AND (r.cutoff IS NULL OR e.seq<r.cutoff)
       JOIN segments s ON s.id=e.segment_id LEFT JOIN instruction_blobs b ON b.hash=e.instruction_hash
@@ -208,20 +240,22 @@ export class SqliteSessionJournal {
         rolloutId: row.segment_id,
         seq: row.seq,
         createdAt: row.created_at,
-        item: JSON.parse(String(row.item)),
+        item: journalJson(String(row.item)),
       }
       if (
         !isStoredRolloutItem(record) ||
         record.seq !== records.length ||
         record.item.type === "session_meta"
       )
-        throw new Error(
+        throw new InvalidSessionHistory(
           `Invalid event in rollout ${rolloutId} at sequence ${row.seq}.`,
         )
       records.push(record)
     }
     if (records.length < (metadata.historyBase?.endSeqExclusive ?? 1))
-      throw new Error(`Incomplete history prefix for rollout ${rolloutId}.`)
+      throw new InvalidSessionHistory(
+        `Incomplete history prefix for rollout ${rolloutId}.`,
+      )
     return {
       metadata: {
         ...metadata,
@@ -231,16 +265,37 @@ export class SqliteSessionJournal {
     }
   }
 
+  transcriptRecord(segment: string, seq: number): StoredRolloutItem {
+    const row = this.#db
+      .prepare(`SELECT CASE WHEN json_valid(s.identity) THEN json_extract(s.identity,'$.id') END AS thread_id,e.created_at,e.payload
+      FROM session_events e JOIN segments s ON s.id=e.segment_id WHERE e.segment_id=? AND e.seq=? AND e.event_type IN ('response_item','agent_message')`)
+      .get(segment, seq)
+    if (!row) throw new Error("Missing indexed transcript record.")
+    const record = {
+      threadId: row.thread_id,
+      rolloutId: segment,
+      seq,
+      createdAt: row.created_at,
+      item: JSON.parse(String(row.payload)),
+    }
+    if (!isStoredRolloutItem(record))
+      throw new Error("Invalid indexed transcript record.")
+    return record
+  }
+
   versions(threadId: string): StoredThread[] {
     const versions: StoredThread[] = []
     const seen = new Set<string>()
     let id = this.head(threadId)?.rolloutId
     while (id !== undefined) {
-      if (seen.has(id)) throw new Error("Thread versions contain a cycle.")
+      if (seen.has(id))
+        throw new InvalidSessionHistory("Thread versions contain a cycle.")
       seen.add(id)
       const version = this.read(id)
       if (version.metadata.id !== threadId)
-        throw new Error("Version belongs to a different Thread.")
+        throw new InvalidSessionHistory(
+          "Version belongs to a different Thread.",
+        )
       versions.push(version)
       id = version.metadata.previousRolloutId
     }
@@ -248,11 +303,10 @@ export class SqliteSessionJournal {
   }
 
   delete(id: string) {
-    this.transaction(() => {
-      this.#db.prepare("DELETE FROM sessions WHERE id=?").run(id)
-      // A fork retains its visible ancestors. Only the original session owns
-      // the old versions on its revert chain.
-      this.#db.exec(`
+    this.#db.prepare("DELETE FROM sessions WHERE id=?").run(id)
+    // A fork retains its visible ancestors. Only the original session owns
+    // the old versions on its revert chain.
+    this.#db.exec(`
         DELETE FROM segments WHERE id NOT IN (
           SELECT segment_id FROM session_versions UNION
           SELECT p.ancestor_id FROM segment_paths p JOIN session_versions v USING(segment_id)
@@ -261,27 +315,28 @@ export class SqliteSessionJournal {
           SELECT instruction_hash FROM session_events WHERE instruction_hash IS NOT NULL
         );
       `)
-    })
   }
 }
 
 function segmentMetadata(row: SegmentRow, current = false): ThreadMetadata {
-  const metadata = { ...JSON.parse(row.identity), rolloutId: row.id }
-  if (!isThreadMetadata(metadata))
-    throw new Error(`Invalid metadata for rollout ${row.id}.`)
-  return {
-    ...metadata,
+  const identity = journalJson(row.identity)
+  const metadata = {
+    ...(isRecord(identity) ? identity : {}),
+    rolloutId: row.id,
     ...(current && row.updated_at ? { updatedAt: row.updated_at } : {}),
     ...(row.parent === null
       ? {}
       : {
           historyBase: {
             rolloutId: row.parent,
-            endSeqExclusive: Number(row.inherit_end),
+            endSeqExclusive: row.inherit_end,
           },
         }),
     ...(row.previous === null ? {} : { previousRolloutId: row.previous }),
   }
+  if (!isThreadMetadata(metadata))
+    throw new InvalidSessionHistory(`Invalid metadata for rollout ${row.id}.`)
+  return metadata
 }
 
 export function sessionHeader(metadata: ThreadMetadata): StoredRolloutItem {

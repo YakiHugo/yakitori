@@ -35,7 +35,7 @@ async function fixture(
     bytes = Buffer.from([0, 255, 1, 2, 3])
   roots.push(root)
   await writeFile(path, bytes)
-  await mkdir(join(root, "assets/rollouts/rollout_download"), {
+  await mkdir(join(root, "assets/files/rollout_download"), {
     recursive: true,
   })
   const assets = createRolloutAssets(join(root, "assets"), {

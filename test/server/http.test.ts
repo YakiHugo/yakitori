@@ -386,7 +386,7 @@ it("serves original PDF bytes inline or as a safely named same-origin download",
     const assets = createRolloutAssets(root, {
       withMutationLease: async (_id, mutate) => mutate(),
     })
-    await mkdir(join(root, "rollouts", "rollout_download"), { recursive: true })
+    await mkdir(join(root, "files", "rollout_download"), { recursive: true })
     const bytes = Buffer.from("%PDF-1.7\noriginal bytes")
     const saved = await assets.saveToolFile(
       "rollout_download",

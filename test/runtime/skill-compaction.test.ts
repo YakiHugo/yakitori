@@ -1,8 +1,8 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import {
   type ModelRequest,
@@ -86,8 +86,8 @@ it.each([
       continuationScope: "test",
     }),
   })
-  const start = () => {
-    const store = new JsonlThreadStore({ root: join(root, "store") })
+  const start = async () => {
+    const store = await openTestSqliteThreadStore(join(root, "store"))
     const manager = new ThreadManager({
       store,
       createTurnProcessor: () =>
@@ -102,7 +102,7 @@ it.each([
     })
     return { store, manager }
   }
-  let runtime = start()
+  let runtime = await start()
   try {
     const thread = await runtime.manager.createThread({
       workingDirectory: root,
@@ -160,7 +160,7 @@ it.each([
     ).toBe(true)
 
     await runtime.manager.shutdown()
-    runtime = start()
+    runtime = await start()
     const resumed = await runtime.manager.resumeThread(thread.id)
     if (resumed === undefined) throw new Error("Missing restored thread")
     expect(resumed.snapshot().context.history).toContainEqual(original)

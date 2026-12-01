@@ -5,7 +5,6 @@ import type { StoredRolloutItem, ThreadStatusProjection } from "./rollout.ts"
 import {
   projectedThreadSummary,
   type ProjectedThreadRow,
-  SqliteRolloutProjection,
 } from "./sqlite-rollout-projection.ts"
 import {
   literalMatches,
@@ -46,9 +45,11 @@ type OccurrenceCursor = Readonly<{
   toolActivity?: boolean
 }>
 
-export class SqliteThreadSearchProjection extends SqliteRolloutProjection {
-  constructor(databasePath: string) {
-    super(databasePath, 16, dropSearchTables, createSearchTables)
+export class SqliteThreadSearchProjection {
+  readonly database: DatabaseSync
+  constructor(database: DatabaseSync) {
+    this.database = database
+    createSearchTables(database)
     this.database.function(
       "literal_match",
       { deterministic: true },
@@ -61,10 +62,9 @@ export class SqliteThreadSearchProjection extends SqliteRolloutProjection {
     )
   }
 
-  protected applyEntries(
+  applyEntries(
     threadId: string,
     entries: readonly StoredRolloutItem[],
-    _locations: unknown,
     previous: ThreadStatusProjection,
   ): void {
     applySearchEntries(this.database, threadId, entries, previous.activeTurnId)
@@ -579,18 +579,6 @@ function parseOccurrenceCursor(
     itemId: value.itemId,
     occurrenceIndex: value.occurrenceIndex,
   }
-}
-
-function dropSearchTables(database: DatabaseSync): void {
-  database.exec(`
-    DROP TABLE IF EXISTS search_answer_items;
-    DROP TABLE IF EXISTS display_records;
-    DROP TABLE IF EXISTS transcript_locations;
-    DROP TABLE IF EXISTS rollout_checkpoints;
-    DROP TABLE IF EXISTS search_messages;
-    DROP TABLE IF EXISTS search_turns;
-    DROP TABLE IF EXISTS search_threads;
-  `)
 }
 
 function createSearchTables(database: DatabaseSync): void {

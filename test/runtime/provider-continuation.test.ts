@@ -1,9 +1,10 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
+import type { SqliteThreadStore } from "../../src/core/sqlite-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import type { JsonObject } from "../../src/kernel/index.ts"
 import type { ModelResponse } from "../../src/runtime/models/model.ts"
@@ -72,8 +73,8 @@ it("replays the entire public compact window after persistence without a Codex t
     model: "test",
     baseURL: `http://127.0.0.1:${address.port}`,
   })
-  const store = new JsonlThreadStore({ root })
-  let writer: JsonlThreadStore | undefined
+  const store = await openTestSqliteThreadStore(root)
+  let writer: SqliteThreadStore | undefined
   try {
     let terminal: ModelResponse | undefined
     for await (const event of stream({
@@ -139,7 +140,7 @@ it("replays the entire public compact window after persistence without a Codex t
     ])
     await store.shutdownThread("thread_compact")
     writer = undefined
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     const restored = await reopened.resumeThread("thread_compact")
     writer = reopened
     const item = restored?.rollout.find(
@@ -231,7 +232,7 @@ it("continues a Messages server-tool pause with native blocks and persists both 
       continuationScope: "account",
     }),
   })
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   const manager = new ThreadManager({
     store,
     createTurnProcessor: () =>

@@ -61,7 +61,6 @@ export function windowFromRecords(
     lookbehind: window.lookbehind,
     hasEarlier: window.hasEarlier || !reachedRoot,
     endSeq: records.at(-1)?.seq ?? 0,
-    projectionReady: true,
   }
 }
 

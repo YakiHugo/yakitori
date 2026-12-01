@@ -1,17 +1,9 @@
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises"
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import type { Server as HttpServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import { PersistContext } from "../../src/core/thread-store.ts"
 import {
@@ -59,9 +51,18 @@ describe("rollout asset lineage", () => {
     await initial.threadStore.persistThread(threadId, PersistContext.TurnStart)
     await initial.close()
 
-    const rolloutId = "rollout_physical_integration"
-    await reidentifyPhysicalRollout(sessionStoreRoot, threadId, rolloutId)
-    const assetStore = new JsonlThreadStore({ root: sessionStoreRoot })
+    const assetStore = await openTestSqliteThreadStore(sessionStoreRoot)
+    await assetStore.resumeThread(threadId)
+    await assetStore.appendItems(threadId, [
+      { type: "turn_started", turnId: "discard", inputItemId: "input_discard" },
+    ])
+    await assetStore.shutdownThread(threadId)
+    const { thread } = await assetStore.revertThread({
+      threadId,
+      expectedRolloutId: threadId,
+      beforeTurnId: "discard",
+    })
+    const rolloutId = thread.metadata.rolloutId
     await assetStore.initialize()
     const assets = createRolloutAssets(sessionStoreRoot, {
       withMutationLease: (candidate, mutate) =>
@@ -74,10 +75,11 @@ describe("rollout asset lineage", () => {
       new Uint8Array(),
     )
     await writeFile(retainedCommand.path, "physical output")
-    const orphanDirectory = join(sessionStoreRoot, "rollouts", "rollout_orphan")
+    const orphanDirectory = join(sessionStoreRoot, "files", "rollout_orphan")
     await mkdir(join(orphanDirectory, "files"), { recursive: true })
     await writeFile(join(orphanDirectory, "files", "orphan.tmp"), "orphan")
 
+    await assetStore.close()
     const application = await createYakitoriApplication({
       ...options,
       stream: createFauxProvider([
@@ -93,7 +95,7 @@ describe("rollout asset lineage", () => {
         application.rolloutAssets.read(retainedCommand.reference),
       ).resolves.toEqual(Buffer.from("physical output"))
       await expect(
-        stat(join(sessionStoreRoot, "rollouts", "rollout_orphan")),
+        stat(join(sessionStoreRoot, "files", "rollout_orphan")),
       ).rejects.toMatchObject({ code: "ENOENT" })
 
       const imageBytes = pngImageBytes(128)
@@ -282,7 +284,7 @@ describe("rollout asset lineage", () => {
     })
     try {
       await expect(
-        stat(join(restarted.sessionStoreRoot, "rollouts", sourceId)),
+        stat(join(restarted.sessionStoreRoot, "files", sourceId)),
       ).rejects.toMatchObject({ code: "ENOENT" })
     } finally {
       await restarted.close()
@@ -370,55 +372,13 @@ describe("rollout asset lineage", () => {
     })
     try {
       await expect(
-        stat(join(collected.sessionStoreRoot, "rollouts", sourceId)),
+        stat(join(collected.sessionStoreRoot, "files", sourceId)),
       ).rejects.toMatchObject({ code: "ENOENT" })
     } finally {
       await collected.close()
     }
   })
 })
-
-async function reidentifyPhysicalRollout(
-  sessionStoreRoot: string,
-  threadId: string,
-  rolloutId: string,
-): Promise<void> {
-  const metadataPath = join(sessionStoreRoot, "threads", `${threadId}.json`)
-  const metadata = JSON.parse(await readFile(metadataPath, "utf8")) as Record<
-    string,
-    unknown
-  >
-  metadata.rolloutId = rolloutId
-  await writeFile(metadataPath, JSON.stringify(metadata))
-
-  const sourceDirectory = join(sessionStoreRoot, "rollouts", threadId)
-  const targetDirectory = join(sessionStoreRoot, "rollouts", rolloutId)
-  await rename(sourceDirectory, targetDirectory)
-  const rolloutPath = join(targetDirectory, "rollout.jsonl")
-  const records = (await readFile(rolloutPath, "utf8"))
-    .trimEnd()
-    .split("\n")
-    .map((line) => JSON.parse(line) as Record<string, unknown>)
-  for (const record of records) {
-    record.rolloutId = rolloutId
-    const item = record.item
-    if (
-      typeof item === "object" &&
-      item !== null &&
-      "type" in item &&
-      item.type === "session_meta" &&
-      "metadata" in item &&
-      typeof item.metadata === "object" &&
-      item.metadata !== null
-    ) {
-      ;(item.metadata as Record<string, unknown>).rolloutId = rolloutId
-    }
-  }
-  await writeFile(
-    rolloutPath,
-    `${records.map((record) => JSON.stringify(record)).join("\n")}\n`,
-  )
-}
 
 async function listen(server: HttpServer): Promise<string> {
   await new Promise<void>((resolve) => {

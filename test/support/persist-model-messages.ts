@@ -1,16 +1,16 @@
+import { openTestSqliteThreadStore } from "./sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect } from "vitest"
 import { ContextManager } from "../../src/core/context-manager.ts"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { ModelMessage } from "../../src/kernel/index.ts"
 
 export async function persistModelMessages(
   messages: ModelMessage[],
 ): Promise<ModelMessage[]> {
   const root = await mkdtemp(join(tmpdir(), "yakitori-citations-"))
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   let writerOpen = false
   try {
     await store.createThread({
@@ -35,7 +35,7 @@ export async function persistModelMessages(
     await store.persistThread("thread_content", "turn_start")
     await store.shutdownThread("thread_content")
     writerOpen = false
-    const stored = await new JsonlThreadStore({ root }).readThread(
+    const stored = await (await openTestSqliteThreadStore(root)).readThread(
       "thread_content",
     )
     if (stored === undefined) throw new Error("Missing persisted content")

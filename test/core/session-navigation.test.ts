@@ -1,9 +1,10 @@
+import { DatabaseSync } from "node:sqlite"
 import { createTestSessionStorage } from "../support/session-storage.ts"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import type { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
+import type { SqliteThreadStore } from "../../src/core/sqlite-thread-store.ts"
 import {
   type CreateThreadMetadata,
   PersistContext,
@@ -19,12 +20,12 @@ afterEach(async () => {
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), "yakitori-navigation-"))
   roots.push(root)
-  const store = createTestSessionStorage({ root })
+  const store = await createTestSessionStorage({ root })
   await store.initialize()
   return { root, store }
 }
 async function save(
-  store: JsonlThreadStore,
+  store: SqliteThreadStore,
   id: string,
   extra: Partial<CreateThreadMetadata> = {},
 ) {
@@ -50,7 +51,7 @@ describe("session navigation persistence", () => {
       ),
     )
     await store.close()
-    const reopened = createTestSessionStorage({ root })
+    const reopened = await createTestSessionStorage({ root })
     try {
       expect(
         (await reopened.sidebar.read()).sections
@@ -75,18 +76,20 @@ describe("session navigation persistence", () => {
       title: "Healthy conversation",
       sectionId: "pinned",
     })
-    const path = join(root, "threads", "session_invalid.json")
-    const saved = JSON.parse(await readFile(path, "utf8")) as Record<
-      string,
-      unknown
-    >
+    await store.close()
+    using db = new DatabaseSync(join(root, "sessions.sqlite"))
+    const source = db
+      .prepare("SELECT identity FROM segments WHERE id='session_invalid'")
+      .get()
+    const identity = JSON.parse(String(source?.identity))
     const contents =
       invalid === "invalid JSON"
         ? '{"id":'
-        : JSON.stringify({ ...saved, unsupportedField: true })
-    await writeFile(path, contents)
-
-    const restarted = createTestSessionStorage({ root })
+        : JSON.stringify({ ...identity, unsupportedField: true })
+    db.prepare("UPDATE segments SET identity=? WHERE id='session_invalid'").run(
+      contents,
+    )
+    const restarted = await createTestSessionStorage({ root })
     expect(
       await restarted.sidebar.presentation("session_healthy"),
     ).toMatchObject({
@@ -108,29 +111,12 @@ describe("session navigation persistence", () => {
     ])
     await expect(
       restarted.readThreadMetadata("session_invalid"),
-    ).rejects.toThrow("invalid metadata")
-    expect(await readFile(path, "utf8")).toBe(contents)
-  })
-
-  it("reads one session's presentation independently while surfacing navigation I/O failures", async () => {
-    const { root, store } = await setup()
-    await save(store, "session_healthy")
-    await store.sidebar.update({
-      type: "session",
-      sessionId: "session_healthy",
-      title: "Healthy conversation",
-    })
-    await mkdir(join(root, "threads", "session_unreadable.json"))
-
-    expect(await store.sidebar.presentation("session_healthy")).toEqual({
-      title: "Healthy conversation",
-    })
-    await expect(
-      store.sidebar.searchSessions({
-        searchTerm: "Healthy",
-        limit: 10,
-      }),
-    ).rejects.toMatchObject({ code: "EISDIR" })
+    ).rejects.toThrow(/invalid.*(metadata|JSON)/i)
+    expect(
+      db
+        .prepare("SELECT identity FROM segments WHERE id='session_invalid'")
+        .get()?.identity,
+    ).toBe(contents)
   })
 
   it("filters agent threads before list and search pagination while preserving explicit forks", async () => {
@@ -186,7 +172,7 @@ it("keeps names, section membership and archive state across reverts, restarts a
     sessionId: "session_original",
     archived: true,
   })
-  const restarted = createTestSessionStorage({ root })
+  const restarted = await createTestSessionStorage({ root })
   expect(
     (await restarted.sidebar.listSessions({ limit: 1 })).threads.map(
       (s) => s.id,
@@ -252,7 +238,7 @@ it("keeps names, section membership and archive state across reverts, restarts a
 it("persists independent section identities and returns members to default when a section is removed", async () => {
   const { root, store } = await setup()
   await save(store, "session_a")
-  const other = createTestSessionStorage({ root })
+  const other = store
   await Promise.all([
     store.sidebar.update({ type: "create-section", name: "Work" }),
     other.sidebar.update({ type: "create-section", name: "Research" }),
@@ -282,7 +268,7 @@ it("persists independent section identities and returns members to default when 
     (await other.sidebar.listSessions({ sectionId })).threads,
   ).toHaveLength(1)
   await other.sidebar.update({ type: "delete-section", sectionId })
-  const restarted = createTestSessionStorage({ root })
+  const restarted = await createTestSessionStorage({ root })
   expect(
     (await restarted.sidebar.listSessions({ sectionId: null })).threads.map(
       (s) => s.id,
@@ -317,7 +303,7 @@ it("pages a manual section order without rollout changes shifting the boundary",
   ])
   if (!first.nextCursor) throw new Error("Missing ordered cursor")
   await revertSavedSession(store, "session_c")
-  const reopened = createTestSessionStorage({ root })
+  const reopened = await createTestSessionStorage({ root })
   const second = await reopened.sidebar.listSessions({
     sectionId: "pinned",
     limit: 2,
@@ -356,7 +342,7 @@ it("pages a manual section order without rollout changes shifting the boundary",
   expect(await reopened.sidebar.read()).toEqual(before)
 })
 
-async function revertSavedSession(store: JsonlThreadStore, id: string) {
+async function revertSavedSession(store: SqliteThreadStore, id: string) {
   const prior = await store.resumeThread(id)
   if (prior === undefined) throw new Error("Missing saved session.")
   await store.appendItems(id, [
@@ -400,7 +386,7 @@ it("renumbers exhausted section positions without changing the requested order",
       beforeSessionId: i % 2 === 0 ? "session_b" : "session_a",
     })
   }
-  const reopened = createTestSessionStorage({ root })
+  const reopened = await createTestSessionStorage({ root })
   expect(
     (await reopened.sidebar.listSessions({ sectionId: "pinned" })).threads.map(
       (thread) => thread.id,

@@ -1,3 +1,5 @@
+import { SessionDatabase } from "../../src/core/session-database.ts"
+import { createSessionStorage } from "../../src/server/session-sidebar-store.ts"
 import { execFile } from "node:child_process"
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -80,6 +82,64 @@ it("rolls back an entire failed publication, append or version switch and retrie
   } finally {
     db.close()
     await store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it("publishes staged presentation and short Chinese search hits with the journal in one transaction", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-sqlite-publish-"))
+  const owner = await SessionDatabase.open(root)
+  const { store, sidebar } = await createSessionStorage(owner)
+  const id = "session_search"
+  try {
+    await store.createThread(metadata(id))
+    await sidebar.update({ type: "session", sessionId: id, title: "Draft" })
+    await store.appendItems(id, [
+      {
+        type: "response_item",
+        item: {
+          id: "input_one",
+          turnId: "turn_one",
+          createdAt: "2026-12-01T10:00:00Z",
+          item: {
+            role: "user",
+            content: [{ type: "text", text: "你好，你好" }],
+          },
+        },
+      },
+    ])
+    owner.connection.exec(
+      "CREATE TRIGGER fail_search BEFORE INSERT ON search_messages BEGIN SELECT RAISE(ABORT,'search failed'); END",
+    )
+    await expect(store.persistThread(id, "turn_start")).rejects.toThrow(
+      "search failed",
+    )
+    expect(await store.listThreadIds()).toEqual([])
+    expect(
+      owner.connection.prepare("SELECT thread_id FROM sidebar_entries").all(),
+    ).toEqual([])
+    expect(await sidebar.presentation(id)).toEqual({ title: "Draft" })
+    owner.connection.exec("DROP TRIGGER fail_search")
+    await store.persistThread(id, "turn_start")
+    expect(
+      owner.connection.prepare("SELECT title FROM sidebar_entries").get(),
+    ).toEqual({ title: "Draft" })
+    for (const [searchTerm, ends] of [
+      ["好", [2, 5]],
+      ["你好", [2, 5]],
+    ] as const) {
+      const result = await store.searchThreadOccurrences({
+        threadId: id,
+        searchTerm,
+        limit: 10,
+      })
+      expect(result?.occurrences.map((hit) => hit.snippetMatchRange)).toEqual(
+        ends.map((end) => ({ start: end - searchTerm.length, end })),
+      )
+    }
+  } finally {
+    await store.close()
+    await owner.close()
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -278,6 +338,13 @@ it("restores the model history and exact instruction text for a second turn afte
       readOnly: true,
     })
     try {
+      expect(
+        db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM display_items WHERE kind='turn_context' AND record_json IS NOT NULL",
+          )
+          .get(),
+      ).toEqual({ n: 0 })
       expect(db.prepare("SELECT text FROM instruction_blobs").all()).toEqual([
         { text: instructions },
       ])
@@ -330,6 +397,44 @@ it("holds runtime.lock until an admitted asset write finishes and discards the u
   } finally {
     release.resolve()
     await store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.each([
+  "delete",
+  "rebuild",
+] as const)("returns unused pages to the database file after a projection %s", async (action) => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-reclaim-"))
+  const owner = await SessionDatabase.open(root)
+  let store = SqliteThreadStore.using(owner)
+  const db = owner.connection
+  try {
+    await store.createThread(metadata("large"))
+    await store.persistThread("large", "goal_set")
+    await store.shutdownThread("large")
+    // Model a large obsolete projection. A rebuild should discard this row
+    // because it has no matching journal event.
+    db.exec(
+      `INSERT INTO search_messages VALUES('large',1,'turn','input','user',hex(zeroblob(1500000)),NULL)`,
+    )
+    const pageCount = () =>
+      Number(db.prepare("PRAGMA page_count").get()?.page_count)
+    const before = pageCount()
+    if (action === "delete") await store.deleteThread("large")
+    else {
+      await store.close()
+      db.exec("UPDATE projection_version SET version=0")
+      store = SqliteThreadStore.using(owner)
+    }
+    expect(pageCount()).toBeLessThan(before)
+    expect(
+      Number(db.prepare("PRAGMA freelist_count").get()?.freelist_count),
+    ).toBeGreaterThan(0)
+    expect(db.prepare("SELECT item_id FROM search_messages").all()).toEqual([])
+  } finally {
+    await store.close()
+    await owner.close()
     await rm(root, { recursive: true, force: true })
   }
 })

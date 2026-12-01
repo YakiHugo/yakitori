@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
+import type { SqliteThreadStore } from "../../src/core/sqlite-thread-store.ts"
 import type { RolloutItem } from "../../src/core/rollout.ts"
 import {
   type CreateThreadMetadata,
@@ -59,7 +59,7 @@ describe("persisted thread search", () => {
       },
       completed(turnId),
     ])
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     for (const [searchTerm, itemId] of [
       [hostedUrl, "item_hosted"],
       [step, "item_plan"],
@@ -113,7 +113,7 @@ describe("persisted thread search", () => {
       },
       completed(turnId),
     ])
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     const location = {
       rolloutId: threadId,
       turnId,
@@ -189,7 +189,7 @@ describe("persisted thread search", () => {
       ],
       { title: "title only" },
     )
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     const result = await reopened.searchThreads({
       searchTerm: "unique needle",
       limit: 5,
@@ -270,7 +270,7 @@ describe("persisted thread search", () => {
       response("turn_incomplete", "assistant", "unfinished-only"),
     ])
 
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     for (const searchTerm of [
       "internal-only",
       "draft-only",
@@ -335,7 +335,7 @@ describe("persisted thread search", () => {
       matches: [{ summary: { id: threadId }, snippet: source }],
     })
     await store.shutdownThread(threadId)
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     await expect(
       reopened.searchThreadOccurrences({ threadId, searchTerm, limit: 10 }),
     ).resolves.toEqual({
@@ -356,7 +356,7 @@ describe("persisted thread search", () => {
       response("turn_rendered", "assistant", "😀 **Final**  \nneedle"),
       completed("turn_rendered"),
     ])
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     await expect(
       reopened.searchThreadOccurrences({
         threadId: "session_rendered",
@@ -395,7 +395,7 @@ describe("persisted thread search", () => {
       matches: [{ summary: { id: threadId }, snippet: visible }],
     })
     await store.shutdownThread(threadId)
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     await expect(
       reopened.searchThreads({ searchTerm: visible, limit: 10 }),
     ).resolves.toMatchObject({
@@ -444,7 +444,7 @@ describe("persisted thread search", () => {
         completion: { answerItemIds: [] },
       },
     ])
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     await expect(
       reopened.searchThreadOccurrences({
         threadId: "session_answers",
@@ -479,7 +479,7 @@ describe("persisted thread search", () => {
     ])
     if (first.nextCursor === undefined) throw new Error("missing cursor")
     await store.deleteThread("session_z_new")
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     const second = await reopened.searchThreads({
       searchTerm: "needle",
       limit: 1,
@@ -491,83 +491,16 @@ describe("persisted thread search", () => {
   })
 })
 
-it("rebuilds old search text projections from unchanged authoritative rollouts", async () => {
-  const { root, store } = await setup()
-  const threadId = "session_old_projection"
-  await save(store, threadId, [
-    response("turn_source", "user", "Use `foo_bar | baz` now."),
-    response("turn_literal", "assistant", "Use `foo_bar | baz` now."),
-    completed("turn_literal"),
-  ])
-  const stored = await store.readThread(threadId)
-  if (!stored) throw new Error("Missing persisted thread")
-  const rolloutPath = join(
-    root,
-    "rollouts",
-    stored.metadata.rolloutId,
-    "rollout.jsonl",
-  )
-  const authoritative = await readFile(rolloutPath)
-  await store.searchThreads({ searchTerm: "foo_bar", limit: 10 })
-  const database = new DatabaseSync(join(root, "thread-search.sqlite"))
-  try {
-    // Version 3 parsed user source as Markdown. Keep the source stamps current:
-    // only changing the disposable projection version can rebuild this cache.
-    database
-      .prepare(
-        "UPDATE search_messages SET text = ? WHERE thread_id = ? AND kind = 'user'",
-      )
-      .run("Use foo_bar | baz now.", threadId)
-    database.exec("PRAGMA user_version = 3")
-  } finally {
-    database.close()
-  }
-  const reopened = new JsonlThreadStore({ root })
-  await expect(
-    reopened.searchThreadOccurrences({
-      threadId,
-      searchTerm: "`foo_bar | baz`",
-      limit: 10,
-    }),
-  ).resolves.toEqual({
-    occurrences: [
-      {
-        turnId: "turn_source",
-        itemId: "item_turn_source_user",
-        snippet: "Use `foo_bar | baz` now.",
-        snippetMatchRange: { start: 4, end: 19 },
-      },
-    ],
-  })
-  await expect(
-    reopened.searchThreadOccurrences({
-      threadId,
-      searchTerm: "Use foo_bar | baz now.",
-      limit: 10,
-    }),
-  ).resolves.toEqual({
-    occurrences: [
-      {
-        turnId: "turn_literal",
-        itemId: "item_turn_literal_assistant",
-        snippet: "Use foo_bar | baz now.",
-        snippetMatchRange: { start: 0, end: 22 },
-      },
-    ],
-  })
-  expect(await readFile(rolloutPath)).toEqual(authoritative)
-})
-
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), "yakitori-search-"))
   roots.push(root)
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   await store.initialize()
   return { root, store }
 }
 
 async function save(
-  store: JsonlThreadStore,
+  store: SqliteThreadStore,
   id: string,
   items: readonly RolloutItem[],
   extra: Partial<CreateThreadMetadata> = {},

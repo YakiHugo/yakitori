@@ -1,8 +1,8 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { SessionStatus } from "../../src/core/session-io.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
@@ -19,7 +19,7 @@ it.each([
 ] as const)("keeps nested %s decisions and effects durable without inventing model tool calls", async (behavior) => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-composed-tools-")),
     effect = join(root, "effect"),
-    store = new JsonlThreadStore({ root: join(root, "store") }),
+    store = await openTestSqliteThreadStore(join(root, "store")),
     gate = createPermissionGate(),
     provider = createFauxProvider([
       {

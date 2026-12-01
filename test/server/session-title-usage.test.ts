@@ -1,5 +1,5 @@
 import { createTestSessionStorage } from "../support/session-storage.ts"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -10,7 +10,7 @@ import { createSessionTitleGenerator } from "../../src/server/session-title.ts"
 
 it("durably accounts title provider usage without creating a user turn", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-title-usage-"))
-  const store = createTestSessionStorage({ root })
+  const store = await createTestSessionStorage({ root })
   const sessionId = "session_title_usage"
   try {
     await store.createThread({
@@ -48,7 +48,7 @@ it("durably accounts title provider usage without creating a user turn", async (
       "Fix login",
     )
     await store.shutdownThread(sessionId)
-    const reopened = createTestSessionStorage({ root })
+    const reopened = await createTestSessionStorage({ root })
     const summary = await reopened.readUsageSummary()
     expect(summary.totals).toEqual({
       turns: 0,
@@ -83,7 +83,7 @@ afterEach(async () => {
 async function fixture(stream: StreamFn) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-title-attempt-"))
   roots.push(root)
-  const store = createTestSessionStorage({ root })
+  const store = await createTestSessionStorage({ root })
   const sessionId = "session_title_attempt"
   await store.createThread({
     id: sessionId,
@@ -257,7 +257,7 @@ it("aborts and drains observed usage before closing the writer and fences late a
     sessionId: f.sessionId,
     text: "late event",
   })
-  const reopened = createTestSessionStorage({ root: f.root })
+  const reopened = await createTestSessionStorage({ root: f.root })
   expect((await reopened.readUsageSummary()).totals).toMatchObject({
     turns: 0,
     inputTokens: 29,
@@ -330,10 +330,10 @@ it("rebuilds title accounting without double-counting retries of a stored record
   await f.store.deleteThread(f.sessionId)
   expect((await f.store.readUsageSummary()).totals).toEqual(before.totals)
   await f.store.shutdownThread("session_title_child")
-  const cache = new DatabaseSync(join(f.root, "thread-usage.sqlite"))
-  cache.exec("PRAGMA user_version = 4")
+  const cache = new DatabaseSync(join(f.root, "sessions.sqlite"))
+  cache.exec("UPDATE projection_version SET version=0")
   cache.close()
-  const reopened = createTestSessionStorage({ root: f.root })
+  const reopened = await createTestSessionStorage({ root: f.root })
   const summary = await reopened.readUsageSummary()
   expect(summary.totals).toEqual(before.totals)
   expect(summary.unavailableThreads).toBeUndefined()
@@ -370,23 +370,17 @@ it("rejects malformed auxiliary accounting in both executable and accounting his
     text: "title",
   })
   await f.generator.closeSession(f.sessionId)
-  await f.store.shutdownThread(f.sessionId)
-  const path = join(f.root, "rollouts", f.sessionId, "rollout.jsonl")
-  const bytes = await readFile(path, "utf8")
-  const corrupt = bytes
-    .split("\n")
-    .map((line) => {
-      if (!line) return line
-      const value = JSON.parse(line)
-      if (value.item.type === "auxiliary_usage")
-        value.item.occurredAt = "invalid timestamp"
-      return JSON.stringify(value)
-    })
-    .join("\n")
-  await writeFile(path, corrupt)
-  await expect(f.store.readThread(f.sessionId)).rejects.toThrow("invalid item")
-  const summary = await f.store.readUsageSummary()
-  expect(summary.unavailableThreads).toBe(1)
-  expect(summary.totals.inputTokens).toBe(0)
-  expect(await readFile(path, "utf8")).toBe(corrupt)
+  const before = await f.store.readThread(f.sessionId)
+  const usage = before?.rollout.find(
+    ({ item }) => item.type === "auxiliary_usage",
+  )?.item
+  if (usage?.type !== "auxiliary_usage")
+    throw new Error("Missing accounting event.")
+  await expect(
+    f.store.appendItems(f.sessionId, [
+      { ...usage, occurredAt: "invalid timestamp" },
+    ]),
+  ).rejects.toThrow()
+  expect(await f.store.readThread(f.sessionId)).toEqual(before)
+  expect((await f.store.readUsageSummary()).totals.inputTokens).toBe(9)
 })

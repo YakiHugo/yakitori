@@ -1,10 +1,13 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
-import { ModelStopReason, type StreamFn } from "../../src/runtime/models/model.ts"
+import {
+  ModelStopReason,
+  type StreamFn,
+} from "../../src/runtime/models/model.ts"
 import { createYakitoriApplication } from "../../src/server/application.ts"
 
 const done = {
@@ -218,9 +221,9 @@ it("waits for durable completion before starting direct input and treats each or
       "turn_completed:another",
     ])
     await app.close()
-    const recovered = await new JsonlThreadStore({
-      root: app.sessionStoreRoot,
-    }).readThread(sessionId)
+    const recovered = await (
+      await openTestSqliteThreadStore(app.sessionStoreRoot)
+    ).readThread(sessionId)
     expect(
       recovered?.rollout.flatMap(({ item }) =>
         item.type === "turn_started" || item.type === "turn_completed"

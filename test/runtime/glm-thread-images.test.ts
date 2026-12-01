@@ -1,9 +1,9 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import sharp from "sharp"
 import { expect, it, vi } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
@@ -55,11 +55,11 @@ it("preserves GLM tool-image pixels through actual execution, persistence and a 
         { headers: { "content-type": "text/event-stream" } },
       )
     })
-  const open = () => {
-    const store = new JsonlThreadStore({ root })
+  const open = async () => {
+    const store = await openTestSqliteThreadStore(root)
     const assets = createRolloutAssets(root, {
       withMutationLease: async (id, mutate) => {
-        await mkdir(join(root, "rollouts", id), { recursive: true })
+        await mkdir(join(root, "files", id), { recursive: true })
         return mutate()
       },
     })
@@ -91,7 +91,7 @@ it("preserves GLM tool-image pixels through actual execution, persistence and a 
     })
     return { manager, store, assets, provider }
   }
-  let runtime = open()
+  let runtime = await open()
   try {
     const thread = await runtime.manager.createThread({
       workingDirectory: root,
@@ -130,7 +130,7 @@ it("preserves GLM tool-image pixels through actual execution, persistence and a 
     expect(JSON.parse(bodies[1] ?? "{}").messages).toContainEqual(expected)
     await runtime.manager.shutdown()
     await runtime.provider.close?.()
-    runtime = open()
+    runtime = await open()
     expect(await runtime.assets.read(storedImage.file)).toEqual(bytes)
     const resumed = await runtime.manager.resumeThread(thread.id)
     if (resumed === undefined) throw new Error("Missing resumed GLM thread")

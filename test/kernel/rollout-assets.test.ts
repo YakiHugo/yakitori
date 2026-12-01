@@ -137,7 +137,7 @@ describe("rollout assets", () => {
       files.importAttachmentPaths(rolloutId, "bounded", [source]),
     ).rejects.toThrow("local safety boundary")
     await expect(
-      stat(join(root, "rollouts", rolloutId, "files")),
+      stat(join(root, "files", rolloutId, "attachments")),
     ).rejects.toMatchObject({ code: "ENOENT" })
   })
 
@@ -160,15 +160,7 @@ describe("rollout assets", () => {
     expect(await files.read(existing.file)).toEqual(pdf)
     expect(
       await readdir(
-        join(
-          root,
-          "rollouts",
-          rolloutId,
-          "files",
-          "attachments",
-          "staging",
-          "retry",
-        ),
+        join(root, "files", rolloutId, "attachments", "staging", "retry"),
       ),
     ).toEqual(["1.pdf"])
   })
@@ -206,7 +198,7 @@ describe("rollout assets", () => {
       "copy",
       stored.attachments,
     )
-    await rm(join(root, "rollouts", rolloutId), { recursive: true })
+    await rm(join(root, "files", rolloutId), { recursive: true })
     const copy = copied.attachments[0]
     assert(copy !== undefined)
     expect(await files.read(copy.file)).toEqual(original)
@@ -296,9 +288,8 @@ describe("rollout assets", () => {
       await readFile(
         join(
           root,
-          "rollouts",
-          sessionId,
           "files",
+          sessionId,
           "attachments",
           "requests",
           "attachment_1",
@@ -423,15 +414,7 @@ describe("rollout assets", () => {
     ).rejects.toMatchObject({ code: "ENOENT" })
     expect(
       await readdir(
-        join(
-          root,
-          "rollouts",
-          target,
-          "files",
-          "attachments",
-          "requests",
-          "retry",
-        ),
+        join(root, "files", target, "attachments", "requests", "retry"),
       ),
     ).toEqual(["1.png"])
     for (const attachment of [
@@ -459,7 +442,7 @@ describe("rollout assets", () => {
       files.promoteAttachments("rollout_other", "request", drafts),
     ).rejects.toThrow("not a draft owned by this rollout")
     await expect(
-      stat(join(root, "rollouts", "rollout_other", "files")),
+      stat(join(root, "files", "rollout_other", "attachments")),
     ).rejects.toMatchObject({ code: "ENOENT" })
     assert(drafts[0] !== undefined)
     expect(await files.read(drafts[0].file)).toEqual(pngBytes())
@@ -549,9 +532,8 @@ describe("rollout assets", () => {
       readFile(
         join(
           root,
-          "rollouts",
-          sessionId,
           "files",
+          sessionId,
           "attachments",
           "staging",
           "atomic_batch",
@@ -574,15 +556,7 @@ describe("rollout assets", () => {
     await writeFile(prepared.path, "output")
 
     expect(prepared.path).toBe(
-      join(
-        root,
-        "rollouts",
-        rolloutId,
-        "files",
-        "tools",
-        "call_1",
-        "stdout.log",
-      ),
+      join(root, "files", rolloutId, "tools", "call_1", "stdout.log"),
     )
     await expect(files.read(prepared.reference)).resolves.toEqual(
       Buffer.from("output"),
@@ -597,15 +571,15 @@ describe("rollout assets", () => {
     await expect(
       files.saveToolFile(rolloutId, "call_1", "stdout.log", new Uint8Array()),
     ).rejects.toThrow("has no journal")
-    await expect(stat(join(root, "rollouts", rolloutId))).rejects.toMatchObject(
-      { code: "ENOENT" },
-    )
+    await expect(stat(join(root, "files", rolloutId))).rejects.toMatchObject({
+      code: "ENOENT",
+    })
   })
 })
 
 async function createTestRolloutAssets(root: string, ...rolloutIds: string[]) {
   for (const rolloutId of rolloutIds) {
-    const directory = join(root, "rollouts", rolloutId)
+    const directory = join(root, "files", rolloutId)
     await mkdir(directory, { recursive: true })
     await writeFile(join(directory, "rollout.jsonl"), "fixture\n")
   }
@@ -621,7 +595,7 @@ function createTestAssetStore(root: string) {
     },
     async withMutationLease(rolloutId, mutate) {
       const journal = await stat(
-        join(root, "rollouts", rolloutId, "rollout.jsonl"),
+        join(root, "files", rolloutId, "rollout.jsonl"),
       ).catch(() => {
         throw new Error(`Physical rollout ${rolloutId} has no journal.`)
       })

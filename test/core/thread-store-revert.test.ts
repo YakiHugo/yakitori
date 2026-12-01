@@ -1,12 +1,10 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { RolloutItem, StoredThread } from "../../src/core/rollout.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
-import { SqliteThreadUsageProjection } from "../../src/core/sqlite-thread-usage-projection.ts"
 import {
   type CreateThreadMetadata,
   PersistContext,
@@ -23,11 +21,7 @@ afterEach(async () => {
   )
 })
 
-describe.each([
-  "jsonl",
-  "memory",
-  "sqlite",
-] as const)("%s revert contract", (kind) => {
+describe.each(["memory", "sqlite"] as const)("%s revert contract", (kind) => {
   it("retains identity and ancestry while replacing the rollout and its writable suffix", async () => {
     const store = await contractStore(kind)
     const id = "session_stable"
@@ -49,7 +43,6 @@ describe.each([
       historyBase: {
         rolloutId: prior.metadata.rolloutId,
         endSeqExclusive: 5,
-        ...(kind === "sqlite" ? {} : { endByteOffset: expect.any(Number) }),
       },
     })
     expect(result.thread.metadata.rolloutId).not.toBe(prior.metadata.rolloutId)
@@ -109,7 +102,7 @@ describe.each([
 
 describe("JSONL stable session history", () => {
   it("keeps repeated reverts, restart, search, usage, paging and inherited assets consistent", async () => {
-    const { root, store } = await jsonlStore()
+    const { root, store } = await diskStore()
     const id = "session_repeated"
     await createThread(store, metadata(id))
     const assets = createRolloutAssets(root, {
@@ -206,7 +199,7 @@ describe("JSONL stable session history", () => {
     expect(secondRevert.historyEndSeqExclusive).toBe(5)
     await store.shutdownThread(id)
 
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     const stored = await requiredThread(reopened, id)
     expect(stored.metadata.rolloutId).toBe(
       secondRevert.thread.metadata.rolloutId,
@@ -226,9 +219,9 @@ describe("JSONL stable session history", () => {
       }),
     ).toMatchObject({ occurrences: [] })
     expect(await assets.read(saved.reference)).toEqual(bytes)
-    expect(
-      await readFile(join(root, "rollouts", id, "rollout.jsonl"), "utf8"),
-    ).toContain("needle three")
+    expect(JSON.stringify(await reopened.readThreadVersions(id))).toContain(
+      "needle three",
+    )
     expect(await reopened.resumeThread(id)).toEqual(stored)
     await reopened.appendItems(id, turn("after_restart", 50))
     await reopened.shutdownThread(id)
@@ -246,7 +239,7 @@ describe("JSONL stable session history", () => {
       secondRevert.thread.metadata.rolloutId,
     )
     await reopened.shutdownThread(id)
-    const nested = new JsonlThreadStore({ root })
+    const nested = await openTestSqliteThreadStore(root)
     expect(await pageSequences(nested, id)).toEqual([
       [1, 2, 4],
       [5, 6, 8],
@@ -255,102 +248,8 @@ describe("JSONL stable session history", () => {
     expect(await assets.read(saved.reference)).toEqual(bytes)
   })
 
-  it("checks the expected rollout again after preparing the prefix", async () => {
-    const { store } = await jsonlStore()
-    const id = "session_cas"
-    await createThread(store, metadata(id))
-    await store.appendItems(id, [...turn("one", 10), ...turn("two", 20)])
-    await store.shutdownThread(id)
-    const prepareFork = store.prepareFork.bind(store)
-    let preparedStarted: () => void = () => {}
-    const started = new Promise<void>((resolve) => {
-      preparedStarted = resolve
-    })
-    let release: () => void = () => {}
-    const barrier = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    vi.spyOn(store, "prepareFork").mockImplementationOnce(async (input) => {
-      const prepared = await prepareFork(input)
-      preparedStarted()
-      await barrier
-      return prepared
-    })
-    const stale = store.revertThread({
-      threadId: id,
-      beforeTurnId: "turn_two",
-      expectedRolloutId: id,
-    })
-    await started
-    const current = await store.revertThread({
-      threadId: id,
-      beforeTurnId: "turn_two",
-      expectedRolloutId: id,
-    })
-    await store.shutdownThread(id)
-    const head = await requiredThread(store, id)
-    release()
-    await expect(stale).rejects.toThrow("rollout changed")
-    expect((await requiredThread(store, id)).metadata.rolloutId).toBe(
-      current.thread.metadata.rolloutId,
-    )
-    expect(await store.readThread(id)).toEqual(head)
-  })
-
-  it("rejects another store's live writer without changing its current rollout", async () => {
-    const { root, store } = await jsonlStore()
-    const id = "session_writer"
-    await createThread(store, metadata(id))
-    await store.appendItems(id, turn("one", 10))
-    const other = new JsonlThreadStore({ root })
-    const prior = await requiredThread(store, id)
-    await expect(
-      other.revertThread({
-        threadId: id,
-        beforeTurnId: "turn_one",
-        expectedRolloutId: id,
-      }),
-    ).rejects.toThrow("active writer")
-    expect(await other.readThread(id)).toEqual(prior)
-    await store.shutdownThread(id)
-    expect(await readdir(join(root, "locks", "reservations"))).toEqual([])
-  })
-
-  it("restores canonical metadata and both projections when publication fails", async () => {
-    const { root, store } = await jsonlStore()
-    const id = "session_failed_revert"
-    await createThread(store, metadata(id))
-    await store.appendItems(id, [...turn("one", 10), ...turn("two", 20)])
-    await store.shutdownThread(id)
-    const prior = await requiredThread(store, id)
-    expect((await store.readUsageSummary()).totals.inputTokens).toBe(30)
-    vi.spyOn(
-      SqliteThreadUsageProjection.prototype,
-      "rebuild",
-    ).mockImplementationOnce(() => {
-      throw new Error("usage projection publication failed")
-    })
-    await expect(
-      store.revertThread({
-        threadId: id,
-        beforeTurnId: "turn_two",
-        expectedRolloutId: id,
-      }),
-    ).rejects.toThrow("usage projection publication failed")
-    expect(await store.readThread(id)).toEqual(prior)
-    expect((await store.readUsageSummary()).totals.inputTokens).toBe(30)
-    expect(
-      (await store.searchThreads({ searchTerm: "two", limit: 10 })).matches,
-    ).toHaveLength(1)
-    expect(await readdir(join(root, "rollouts"))).toEqual([id])
-    expect(await readdir(join(root, "locks", "reservations"))).toEqual([])
-    expect(await new JsonlThreadStore({ root }).readThread(id)).toEqual(prior)
-    await store.resumeThread(id)
-    await store.shutdownThread(id)
-  })
-
   it("preserves existing fork reservations and ordinary explicit fork behavior", async () => {
-    const { root, store } = await jsonlStore()
+    const { root, store } = await diskStore()
     const id = "session_reserved"
     await createThread(store, metadata(id))
     await store.appendItems(id, [...turn("one", 10), ...turn("two", 20)])
@@ -374,25 +273,24 @@ describe("JSONL stable session history", () => {
     await store.shutdownThread(id)
     await store.shutdownThread("session_explicit")
     await store.deleteThread(id)
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     expect(
       (await requiredThread(reopened, "session_explicit")).rollout,
     ).toHaveLength(9)
   })
 })
 
-async function contractStore(kind: "sqlite" | "memory" | "jsonl") {
+async function contractStore(kind: "sqlite" | "memory") {
   if (kind === "memory") return new MemoryThreadStore()
-  if (kind === "jsonl") return (await jsonlStore()).store
   const root = await mkdtemp(join(tmpdir(), "yakitori-revert-"))
   roots.push(root)
   return openTestSqliteThreadStore(root)
 }
 
-async function jsonlStore() {
+async function diskStore() {
   const root = await mkdtemp(join(tmpdir(), "yakitori-revert-"))
   roots.push(root)
-  return { root, store: new JsonlThreadStore({ root }) }
+  return { root, store: await openTestSqliteThreadStore(root) }
 }
 
 function metadata(id: string): CreateThreadMetadata {

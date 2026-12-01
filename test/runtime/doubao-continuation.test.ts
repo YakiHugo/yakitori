@@ -1,8 +1,8 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
 import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
@@ -62,7 +62,7 @@ it.each([
         { headers: { "content-type": "text/event-stream" } },
       )
     })
-  const makeManager = (scope: string) => {
+  const makeManager = async (scope: string) => {
     const provider = (id: string) =>
       createModelProvider({
         info: {
@@ -83,7 +83,7 @@ it.each([
       ark: provider("ark"),
       other: provider("other"),
     })
-    const store = new JsonlThreadStore({ root })
+    const store = await openTestSqliteThreadStore(root)
     const manager = new ThreadManager({
       store,
       createTurnProcessor: () =>
@@ -110,7 +110,7 @@ it.each([
     })
     return { store, manager }
   }
-  let runtime = makeManager("account-a")
+  let runtime = await makeManager("account-a")
   try {
     const thread = await runtime.manager.createThread({
       workingDirectory: root,
@@ -149,7 +149,7 @@ it.each([
       }),
     )
     await runtime.manager.shutdown()
-    runtime = makeManager("account-a")
+    runtime = await makeManager("account-a")
     const reopened = await runtime.manager.resumeThread(id)
     if (!reopened) throw new Error("Thread missing after reopening")
     await reopened.startIfIdle({
@@ -164,7 +164,7 @@ it.each([
     await expect.poll(() => reopened.agentStatus).toEqual({ completed: "Done" })
     expect(bodies[3]).not.toContain("opaque-ark-secret")
     await runtime.manager.shutdown()
-    runtime = makeManager("account-b")
+    runtime = await makeManager("account-b")
     const accountChanged = await runtime.manager.resumeThread(id)
     if (!accountChanged) throw new Error("Thread missing after account change")
     await accountChanged.startIfIdle({

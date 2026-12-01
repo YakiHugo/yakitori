@@ -1,8 +1,8 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
 import {
@@ -881,7 +881,7 @@ async function setupConfigured(stream: StreamFn, remoteCompaction = false) {
     ]),
   })
   const manager = new ThreadManager({
-    store: new JsonlThreadStore({ root }),
+    store: await openTestSqliteThreadStore(root),
     createTurnProcessor: () =>
       createTurnProcessor({
         modelClient: registry.createClient(),
@@ -942,7 +942,7 @@ function recordingStream(requests: ModelRequest[], usage: number): StreamFn {
 async function setup(fixtures: Record<string, ModelFixture>, stream: StreamFn) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-model-switch-"))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   const registry = createProviderRegistry(
     Object.fromEntries(
       ["codex", "kimi-code"].map((provider) => {

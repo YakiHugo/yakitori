@@ -1,9 +1,6 @@
-import { readFile } from "node:fs/promises"
-import { join } from "node:path"
-import { acquireOwnedLock, releaseOwnedLock } from "../core/file-lock.ts"
-import { JsonlThreadStore } from "../core/jsonl-thread-store.ts"
-import { atomicWrite, durableRemove, pathExists } from "../core/rollout-io.ts"
-import { isRecord } from "../core/rollout-schema.ts"
+import type { DatabaseSync } from "node:sqlite"
+import type { SessionDatabase } from "../core/session-database.ts"
+import { SqliteThreadStore } from "../core/sqlite-thread-store.ts"
 import {
   compareThreadSummaries,
   startAfterThreadCursor,
@@ -30,32 +27,53 @@ import {
   startAfterSectionCursor,
 } from "./session-sidebar.ts"
 
-export function createSessionStorage(root: string) {
-  const store: JsonlThreadStore = new JsonlThreadStore({
-    root,
-    lifecycle: {
-      publish: (id, open) => sidebar.publish(id, open),
-      discardStaged: (id) => sidebar.discardStaged(id),
-      delete: (id, remove) => sidebar.delete(id, remove),
-    },
-  })
-  const sidebar = new SessionSidebarStore(store, root)
-  return { store, sidebar }
+export function initializeSidebarTables(db: DatabaseSync) {
+  db.exec(`CREATE TABLE IF NOT EXISTS sidebar_sections(id TEXT PRIMARY KEY,name TEXT NOT NULL,position INTEGER NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS sidebar_entries(thread_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,title TEXT,archived INTEGER CHECK(archived IN (0,1)),section_id TEXT,section_position INTEGER) STRICT;`)
 }
 
+export async function createSessionStorage(owner: SessionDatabase) {
+  const store = SqliteThreadStore.using(owner)
+  try {
+    const sidebar = new SessionSidebarStore(store, owner)
+    return { store, sidebar }
+  } catch (error) {
+    await store.close()
+    throw error
+  }
+}
 type SessionFilter = { archived?: boolean; sectionId?: string | null }
 export class SessionSidebarStore {
   readonly #threads: ThreadStore
-  readonly #root: string | undefined
+  readonly #db?: DatabaseSync
+  readonly #store?: SqliteThreadStore
   readonly #staged = new Map<string, SessionPresentation>()
   #memory = emptySessionSidebar()
   #tail = Promise.resolve()
-  constructor(threads: ThreadStore, root?: string) {
+  constructor(threads: ThreadStore, owner?: SessionDatabase) {
     this.#threads = threads
-    this.#root = root
+    if (!owner) return
+    if (!(threads instanceof SqliteThreadStore))
+      throw new Error("Durable sidebar requires a SQLite thread store.")
+    this.#store = threads
+    const db = owner.connection
+    this.#db = db
+    db.exec("BEGIN IMMEDIATE")
+    try {
+      initializeSidebarTables(db)
+      db.exec(`CREATE TEMP TABLE IF NOT EXISTS staged_sidebar(thread_id TEXT PRIMARY KEY,title TEXT,archived INTEGER CHECK(archived IN (0,1)),section_id TEXT,section_position INTEGER) STRICT;
+        CREATE TEMP TRIGGER IF NOT EXISTS publish_sidebar AFTER INSERT ON main.sessions BEGIN
+          INSERT INTO sidebar_entries SELECT * FROM staged_sidebar WHERE thread_id=NEW.id;
+          DELETE FROM staged_sidebar WHERE thread_id=NEW.id;
+        END;`)
+      db.exec("COMMIT")
+    } finally {
+      if (db.isTransaction) db.exec("ROLLBACK")
+    }
+    threads.onDiscardStaged = (id) => {
+      db.prepare("DELETE FROM staged_sidebar WHERE thread_id=?").run(id)
+    }
   }
-  // Queue local contenders before flock so waiting calls cannot exhaust the
-  // worker pool needed to finish the current owner's filesystem operations.
   #sequence<T>(work: () => T | Promise<T>): Promise<T> {
     const result = this.#tail.then(work)
     this.#tail = result.then(
@@ -65,85 +83,79 @@ export class SessionSidebarStore {
     return result
   }
 
-  #withSidebar<T>(work: () => Promise<T>): Promise<T> {
-    return this.#sequence(async () => {
-      if (this.#root === undefined) return work()
-      const lock = await acquireOwnedLock(
-        join(this.#root, "sidebar.lock"),
-        "Sidebar is being updated.",
-        false,
-        true,
-      )
-      try {
-        return await work()
-      } finally {
-        await releaseOwnedLock(lock)
-      }
-    })
-  }
-
-  async #write(sidebar: SessionSidebar) {
-    if (this.#root)
-      await atomicWrite(
-        join(this.#root, "session-sidebar.json"),
-        JSON.stringify(sidebar),
-      )
-    else this.#memory = sidebar
-  }
-  async #readDurableSessionSidebar(): Promise<SessionSidebar> {
-    if (!this.#root) return this.#memory
-    try {
-      // Canonical UI state is separate from the disposable search projection.
-      const value: unknown = JSON.parse(
-        await readFile(join(this.#root, "session-sidebar.json"), "utf8"),
-      )
-      if (
-        !isRecord(value) ||
-        !Array.isArray(value.sections) ||
-        !isRecord(value.entries) ||
-        !value.sections.every(
-          (section) =>
-            isRecord(section) &&
-            typeof section.id === "string" &&
-            typeof section.name === "string",
-        ) ||
-        !Object.values(value.entries).every(
-          (entry) =>
-            isRecord(entry) &&
-            (entry.title === undefined || typeof entry.title === "string") &&
-            (entry.archived === undefined ||
-              typeof entry.archived === "boolean") &&
-            (entry.sectionId === undefined ||
-              typeof entry.sectionId === "string") &&
-            (entry.sectionPosition === undefined ||
-              (typeof entry.sectionPosition === "number" &&
-                Number.isSafeInteger(entry.sectionPosition))),
-        )
-      ) {
-        throw new Error("Invalid session sidebar state.")
-      }
-      return value as SessionSidebar
-    } catch (error) {
-      if (isRecord(error) && error.code === "ENOENT")
-        return emptySessionSidebar()
-      throw error
+  #write(state: SessionSidebar) {
+    const db = this.#db
+    if (!db) {
+      this.#memory = state
+      return
+    }
+    const prior = this.#read()
+    if (JSON.stringify(state.sections) !== JSON.stringify(prior.sections)) {
+      db.exec("DELETE FROM sidebar_sections")
+      const section = db.prepare("INSERT INTO sidebar_sections VALUES (?,?,?)")
+      state.sections.forEach(({ id, name }, i) => {
+        section.run(id, name, i)
+      })
+    }
+    const durable = db.prepare(`INSERT OR REPLACE INTO sidebar_entries
+      SELECT id,?,?,?,? FROM sessions WHERE id=?`)
+    const staged = db.prepare(
+      "INSERT OR REPLACE INTO staged_sidebar VALUES(?,?,?,?,?)",
+    )
+    for (const id of Object.keys(prior.entries)) {
+      if (Object.hasOwn(state.entries, id)) continue
+      db.prepare("DELETE FROM sidebar_entries WHERE thread_id=?").run(id)
+      db.prepare("DELETE FROM staged_sidebar WHERE thread_id=?").run(id)
+    }
+    for (const [id, entry] of Object.entries(state.entries)) {
+      if (JSON.stringify(prior.entries[id]) === JSON.stringify(entry)) continue
+      const values = [
+        entry.title ?? null,
+        entry.archived === undefined ? null : Number(entry.archived),
+        entry.sectionId ?? null,
+        entry.sectionPosition ?? null,
+      ]
+      if (this.#store?.isStaged(id)) staged.run(id, ...values)
+      else durable.run(...values, id)
     }
   }
-
-  async read(): Promise<SessionSidebar> {
-    // A fresh workspace has no durable navigation. Reading it must not create a lock file.
-    if (
-      this.#root &&
-      !(await pathExists(join(this.#root, "session-sidebar.json")))
-    )
-      return { sections: [], entries: Object.fromEntries(this.#staged) }
-    return this.#withSidebar(async () => {
-      const state = await this.#readDurableSessionSidebar()
+  #read(): SessionSidebar {
+    const db = this.#db
+    if (!db)
       return {
-        ...state,
-        entries: { ...state.entries, ...Object.fromEntries(this.#staged) },
+        ...this.#memory,
+        entries: {
+          ...this.#memory.entries,
+          ...Object.fromEntries(this.#staged),
+        },
       }
-    })
+    const sections = db
+      .prepare("SELECT id,name FROM sidebar_sections ORDER BY position")
+      .all() as { id: string; name: string }[]
+    const entries = Object.fromEntries(
+      db
+        .prepare(
+          "SELECT * FROM sidebar_entries UNION ALL SELECT * FROM staged_sidebar",
+        )
+        .all()
+        .map((row) => [
+          String(row.thread_id),
+          {
+            ...(row.title === null ? {} : { title: String(row.title) }),
+            ...(row.archived === null ? {} : { archived: row.archived === 1 }),
+            ...(row.section_id === null
+              ? {}
+              : { sectionId: String(row.section_id) }),
+            ...(row.section_position === null
+              ? {}
+              : { sectionPosition: Number(row.section_position) }),
+          },
+        ]),
+    )
+    return { sections, entries }
+  }
+  async read(): Promise<SessionSidebar> {
+    return this.#read()
   }
   async presentation(id: string) {
     const metadata = await this.#threads.readThreadMetadata(id)
@@ -154,19 +166,16 @@ export class SessionSidebarStore {
     change: SidebarChange,
     options: { onlyIfUntitled?: boolean } = {},
   ) {
-    return this.#withSidebar(async () => {
+    return this.#sequence(async () => {
       const { durable: metadata, staged } =
-        await this.#threads.listThreadMetadata()
+        this.#store?.metadataSnapshot() ??
+        (await this.#threads.listThreadMetadata())
       const durableIds = new Set(metadata.map((e) => e.id))
       const sessions = sessionEntries([
         ...metadata,
         ...staged.filter((e) => !durableIds.has(e.id)),
       ])
-      const durable = await this.#readDurableSessionSidebar()
-      const current = {
-        ...durable,
-        entries: { ...durable.entries, ...Object.fromEntries(this.#staged) },
-      }
+      const current = this.#read()
       if (options.onlyIfUntitled && change.type === "session") {
         const session = sessions.find((entry) => entry.id === change.sessionId)
         if (
@@ -177,6 +186,16 @@ export class SessionSidebarStore {
           return current
       }
       const state = changeSessionSidebar(current, change, sessions)
+      if (this.#db) {
+        this.#db.exec("BEGIN IMMEDIATE")
+        try {
+          this.#write(state)
+          this.#db.exec("COMMIT")
+        } finally {
+          if (this.#db.isTransaction) this.#db.exec("ROLLBACK")
+        }
+        return state
+      }
       const stagedIds = new Set(
         staged.filter((e) => !durableIds.has(e.id)).map((e) => e.id),
       )
@@ -186,9 +205,7 @@ export class SessionSidebarStore {
           Object.entries(state.entries).filter(([id]) => !stagedIds.has(id)),
         ),
       }
-      if (JSON.stringify(persisted) !== JSON.stringify(durable)) {
-        await this.#write(persisted)
-      }
+      this.#write(persisted)
       for (const id of stagedIds) {
         const entry = state.entries[id]
         if (entry) this.#staged.set(id, entry)
@@ -203,42 +220,23 @@ export class SessionSidebarStore {
     })
   }
   async publish(id: string, openWriter: () => Promise<void>) {
-    await this.#withSidebar(async () => {
+    await this.#sequence(async () => {
+      await openWriter()
       const entry = this.#staged.get(id)
-      if (!entry) return openWriter()
-      const prior = await this.#readDurableSessionSidebar()
-      const path = this.#root && join(this.#root, "session-sidebar.json")
-      const existed = path && (await pathExists(path))
-      try {
-        await this.#write({
-          ...prior,
-          entries: { ...prior.entries, [id]: entry },
-        })
-        await openWriter()
-      } catch (error) {
-        if (path && !existed) await durableRemove(path)
-        else await this.#write(prior)
-        throw error
-      }
+      if (entry)
+        this.#memory = {
+          ...this.#memory,
+          entries: { ...this.#memory.entries, [id]: entry },
+        }
       this.#staged.delete(id)
     })
   }
   async delete(id: string, remove: () => Promise<void>) {
-    await this.#withSidebar(async () => {
-      const before = await this.#readDurableSessionSidebar()
-      if (Object.hasOwn(before.entries, id)) {
-        const entries = { ...before.entries }
-        delete entries[id]
-        try {
-          await this.#write({ ...before, entries })
-          await remove()
-        } catch (error) {
-          // The unlink can succeed before syncing its directory fails.
-          if (await this.#threads.readThreadMetadata(id))
-            await this.#write(before)
-          throw error
-        }
-      } else await remove()
+    await this.#sequence(async () => {
+      await remove()
+      const entries = { ...this.#memory.entries }
+      delete entries[id]
+      this.#memory = { ...this.#memory, entries }
       this.#staged.delete(id)
     })
   }

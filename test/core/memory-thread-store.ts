@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite"
 import { SessionSidebarStore } from "../../src/server/session-sidebar-store.ts"
 import { ContextManager } from "../../src/core/context-manager.ts"
 import {
@@ -207,7 +208,6 @@ export class MemoryThreadStore implements ThreadStore {
             historyPosition: {
               rolloutId: last.rolloutId,
               endSeqExclusive: last.seq + 1,
-              endByteOffset: last.seq + 1,
             },
           }),
       modelContext: modelContextAt(prefix),
@@ -403,7 +403,6 @@ export class MemoryThreadStore implements ThreadStore {
       lookbehind: window.lookbehind,
       hasEarlier: window.hasEarlier,
       endSeq: thread.rollout.at(-1)?.seq ?? 0,
-      projectionReady: true,
     }
   }
 
@@ -506,28 +505,34 @@ export class MemoryThreadStore implements ThreadStore {
   }
 
   async searchThreads(input: ThreadStoreSearchInput) {
-    return this.#searchProjection().searchThreads(input)
+    using db = new DatabaseSync(":memory:")
+    return this.#searchProjection(db).searchThreads(input)
   }
-
   async searchThreadOccurrences(input: ThreadStoreOccurrenceSearchInput) {
-    return this.#searchProjection().searchThreadOccurrences(input)
+    using db = new DatabaseSync(":memory:")
+    return this.#searchProjection(db).searchThreadOccurrences(input)
   }
-
-  #searchProjection() {
-    const projection = new SqliteThreadSearchProjection(":memory:")
-    for (const stored of this.#threads.values()) {
-      projection.rebuild(stored, {
-        metadataSize: 0,
-        metadataMtimeMs: 0,
-        rolloutSize: 0,
-        rolloutMtimeMs: 0,
-      })
+  #searchProjection(db: DatabaseSync) {
+    db.exec(
+      "CREATE TABLE projection_threads(thread_id TEXT PRIMARY KEY, metadata_json TEXT,status_json TEXT,title TEXT,updated_at TEXT,seq INTEGER)",
+    )
+    const index = new SqliteThreadSearchProjection(db)
+    for (const { metadata, rollout } of this.#threads.values()) {
+      db.prepare("INSERT INTO projection_threads VALUES(?,?,?,?,?,?)").run(
+        metadata.id,
+        JSON.stringify(metadata),
+        JSON.stringify(advanceThreadStatus({}, rollout)),
+        metadata.title ?? "",
+        metadata.updatedAt,
+        rollout.length - 1,
+      )
+      index.applyEntries(metadata.id, rollout, {})
     }
-    return projection
+    return index
   }
-
   async readUsageSummary() {
-    const projection = new SqliteThreadUsageProjection(":memory:")
+    using db = new DatabaseSync(":memory:")
+    const projection = new SqliteThreadUsageProjection(db)
     for (const stored of this.#threads.values()) {
       const records = new Map<string, StoredRolloutItem>()
       const versions = await this.readThreadVersions(stored.metadata.id)
@@ -536,15 +541,7 @@ export class MemoryThreadStore implements ThreadStore {
           records.set(`${record.rolloutId}:${record.seq}`, record)
         }
       }
-      projection.rebuild(
-        { ...stored, rollout: [...records.values()] },
-        {
-          metadataSize: 0,
-          metadataMtimeMs: 0,
-          rolloutSize: 0,
-          rolloutMtimeMs: 0,
-        },
-      )
+      projection.rebuild({ ...stored, rollout: [...records.values()] })
     }
     return projection.readUsage()
   }

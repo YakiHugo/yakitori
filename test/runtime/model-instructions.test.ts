@@ -1,8 +1,8 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import type { ModelRequest, StreamFn } from "../../src/runtime/models/model.ts"
 import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
@@ -14,7 +14,7 @@ import { inputFixture } from "../fixtures/user-input.ts"
 
 it("persists discovered model instructions before sampling and updates them across resume and model switches", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-model-instructions-"))
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   const requests: ModelRequest[] = []
   let revision = 1
   const models = createDiscoveringModelsManager({
@@ -152,7 +152,7 @@ it.each([
   ["grok", "grok-4.6"],
 ])("keeps %s request prefixes stable across tools, turns, and restart", async (provider, model) => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-cache-prefix-"))
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   const requests: ModelRequest[] = []
   const stream: StreamFn = async function* (request) {
     const {

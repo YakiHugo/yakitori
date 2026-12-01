@@ -1,9 +1,9 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import type { AgentThread } from "../../src/core/agent-thread.ts"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { RolloutItem } from "../../src/core/rollout.ts"
 import type { TurnInput } from "../../src/core/session-io.ts"
 import type { SessionTaskRunner } from "../../src/core/session.ts"
@@ -255,18 +255,17 @@ describe("thread message admission", () => {
     }
   })
 
-  it("repairs a missing idle receipt from its persisted start after reopening JSONL", async () => {
+  it("repairs a missing idle receipt from its persisted start after reopening SQLite", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-message-recovery-"))
-    class FailingReceiptStore extends JsonlThreadStore {
-      override appendItems(threadId: string, items: readonly RolloutItem[]) {
-        if (items.some((item) => item.type === "thread_message_admitted"))
-          return Promise.reject(
-            new Error("Receipt append failed before buffering"),
-          )
-        return super.appendItems(threadId, items)
-      }
+    const store = await openTestSqliteThreadStore(root)
+    const append = store.appendItems.bind(store)
+    store.appendItems = (threadId, items) => {
+      if (items.some((item) => item.type === "thread_message_admitted"))
+        return Promise.reject(
+          new Error("Receipt append failed before buffering"),
+        )
+      return append(threadId, items)
     }
-    const store = new FailingReceiptStore({ root })
     const manager = createManager(store)
     const external = message("missing_receipt", "Recover the original identity")
     try {
@@ -294,7 +293,7 @@ describe("thread message admission", () => {
           ({ item }) => item.type === "thread_message_admitted",
         ),
       ).toBe(false)
-      const resumedStore = new JsonlThreadStore({ root })
+      const resumedStore = await openTestSqliteThreadStore(root)
       let executions = 0
       const resumed = createManager(resumedStore, async () => {
         executions += 1
@@ -348,7 +347,7 @@ describe("thread message admission", () => {
       } finally {
         await resumed.shutdown()
       }
-      const reopened = createManager(new JsonlThreadStore({ root }))
+      const reopened = createManager(await openTestSqliteThreadStore(root))
       try {
         const restored = await reopened.resumeThread(thread.id)
         expect(await restored?.startOrSteer(external)).toEqual({
@@ -562,7 +561,7 @@ describe("thread message admission", () => {
 
   it("preserves external content, consumed identity and usage through JSONL restart", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-thread-message-"))
-    const store = new JsonlThreadStore({ root })
+    const store = await openTestSqliteThreadStore(root)
     const manager = createManager(store, async (runtime) => {
       await runtime.checkpointUsage({ inputTokens: 123, outputTokens: 45 })
     })
@@ -583,7 +582,7 @@ describe("thread message admission", () => {
         turns: 1,
       })
       await manager.shutdown()
-      const reopenedStore = new JsonlThreadStore({ root })
+      const reopenedStore = await openTestSqliteThreadStore(root)
       const reopened = createManager(reopenedStore)
       try {
         const restored = await reopened.resumeThread(thread.id)

@@ -272,7 +272,7 @@ it("stores browser pixels as a conversation asset and projects an image without 
     closeSession: async () => {},
   })
   try {
-    await mkdir(join(root, "rollouts", "rollout_owned"), { recursive: true })
+    await mkdir(join(root, "files", "rollout_owned"), { recursive: true })
     const result = await tool.execute(input, {
       workspaceRoot: root,
       threadId: "session_owned",

@@ -1,17 +1,14 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
 import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { RolloutItem } from "../../src/core/rollout.ts"
 import {
   type CreateThreadMetadata,
   PersistContext,
   type ThreadStore,
 } from "../../src/core/thread-store.ts"
-import { readUsageHistory } from "../../src/core/usage-history.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { MemoryThreadStore } from "./memory-thread-store.ts"
 
@@ -22,20 +19,14 @@ afterEach(async () => {
   )
 })
 
-describe.each([
-  "jsonl",
-  "memory",
-  "sqlite",
-] as const)("%s actual spent", (kind) => {
+describe.each(["memory", "sqlite"] as const)("%s actual spent", (kind) => {
   it("keeps truncated turn and title usage through repeated reverts without counting inherited copies twice", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-spent-"))
     roots.push(root)
     const store: ThreadStore =
-      kind === "jsonl"
-        ? new JsonlThreadStore({ root })
-        : kind === "sqlite"
-          ? await openTestSqliteThreadStore(root)
-          : new MemoryThreadStore()
+      kind === "sqlite"
+        ? await openTestSqliteThreadStore(root)
+        : new MemoryThreadStore()
     const id = "session_spent"
     await store.createThread(metadata(id))
     await store.persistThread(id, PersistContext.TurnStart)
@@ -91,69 +82,7 @@ describe.each([
     })
     await store.shutdownThread(id)
 
-    if (kind === "jsonl") {
-      const history = await readUsageHistory(
-        second.thread.metadata,
-        join(root, "rollouts"),
-      )
-      const physicalRecords = history.rollout.map(
-        ({ rolloutId, seq }) => `${rolloutId}:${seq}`,
-      )
-      expect(new Set(physicalRecords).size).toBe(physicalRecords.length)
-      expect(
-        history.rollout
-          .filter(({ item }) => item.type === "turn_completed")
-          .map(({ item }) => item.type === "turn_completed" && item.turnId),
-      ).toEqual(["turn_retained", "turn_discarded", "turn_replacement"])
-      const fork = await store.readThreadMetadata("session_fork")
-      if (fork === undefined) throw new Error("Missing fork.")
-      const forkHistory = await readUsageHistory(fork, join(root, "rollouts"))
-      expect(
-        forkHistory.rollout.some(
-          ({ item }) =>
-            item.type === "turn_completed" && item.turnId === "turn_discarded",
-        ),
-      ).toBe(false)
-
-      // A projection built by the prefix-only accounting reader must rebuild.
-      const oldCache = new DatabaseSync(join(root, "thread-usage.sqlite"))
-      oldCache.exec("UPDATE usage_turns SET input_tokens = 0")
-      oldCache.exec("PRAGMA user_version = 5")
-      oldCache.close()
-      const reopened = new JsonlThreadStore({ root })
-      const usage = await reopened.readUsageSummary()
-      expect(usage.totals.inputTokens).toBe(72)
-      expect(usage.totals.outputTokens).toBe(14)
-      expect(
-        usage.models.map(({ model, inputTokens }) => [model, inputTokens]),
-      ).toEqual([
-        ["replacement", 30],
-        ["discarded", 20],
-        ["title", 12],
-        ["retained", 10],
-      ])
-      expect(usage.threads).toMatchObject([
-        { threadId: id, inputTokens: 72, turns: 3 },
-      ])
-      expect((await reopened.readThread(id))?.rollout).toHaveLength(1)
-      expect(
-        (
-          await reopened.searchThreadOccurrences({
-            threadId: id,
-            searchTerm: "replacement",
-            limit: 10,
-          })
-        )?.occurrences,
-      ).toEqual([])
-
-      const cache = new DatabaseSync(join(root, "thread-usage.sqlite"))
-      cache.exec("PRAGMA foreign_keys = ON")
-      cache.exec("DELETE FROM usage_threads")
-      cache.close()
-      expect((await reopened.readUsageSummary()).totals.inputTokens).toBe(72)
-      await reopened.deleteThread("session_fork")
-      expect((await reopened.readUsageSummary()).totals.inputTokens).toBe(72)
-    } else {
+    {
       if (kind === "sqlite") await store.close()
       const reader =
         kind === "sqlite" ? await openTestSqliteThreadStore(root) : store
