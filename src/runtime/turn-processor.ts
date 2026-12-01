@@ -93,17 +93,21 @@ export function createTurnProcessor(
           : { fallbackFilenames: configuration.projectInstructionFilenames }),
         onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
       })
-      const preparedSkills = await skillExtension.prepare({
-        ...discovery,
-        ...(configuration.skills === undefined
-          ? {}
-          : { configuration: configuration.skills }),
-        ...(configuration.skillMcpServers === undefined
-          ? {}
-          : { mcpServers: configuration.skillMcpServers }),
-      })
+      const preparedSkills = await skillExtension.prepare(
+        {
+          ...discovery,
+          ...(configuration.skills === undefined
+            ? {}
+            : { configuration: configuration.skills }),
+          ...(configuration.skillMcpServers === undefined
+            ? {}
+            : { mcpServers: configuration.skillMcpServers }),
+        },
+        signal,
+      )
       const goal = await loadSessionGoal?.()
       return {
+        ...(preparedSkills.skillTool ? { skillTool: preparedSkills.skillTool } : {}),
         hasActiveGoal: goal !== undefined && (goal.status ?? "active") === "active",
         ...(configuration.agents === undefined
           ? {}

@@ -146,6 +146,7 @@ function toolInstructionsSection(
     names.has("read_file")
       ? "read_file supports paginated reads. Continue reading when instruction files are truncated."
       : "",
+    names.has("skill") ? "Use skill to read an available skill by name from the current catalog. Use this tool for vendor examples mentioning skills.list or skills.read." : "",
     names.has("run_script")
       ? "Use run_script for multi-step tool calls, batch searches and filtering results in JavaScript. Discover it with tool_search when deferred."
       : "",

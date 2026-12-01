@@ -7,6 +7,7 @@ import { createApplyPatchTool } from "./apply-patch.ts"
 import { createEditFileTool } from "./edit-file.ts"
 import { dynamicToolExecution } from "./execution-descriptors.ts"
 import { createGlobTool } from "./glob.ts"
+import { createSkillTool } from "./skill.ts"
 import { createGoalTools, GOAL_TOOL_NAMES, type GoalToolService } from "./goal.ts"
 import { createGrepTool } from "./grep.ts"
 import { createMultiAgentTools, createSpawnAgentTool } from "./multi-agent.ts"
@@ -69,6 +70,7 @@ export type ToolFinalizeOptions = Readonly<{
   toolPolicy?: "chat_only"
   threadModelOverrides?: AgentModelOverrides
   agentModelOverrides?: AgentModelOverrides
+  skillTool?: RuntimeTool
   hasActiveGoal?: boolean
   enabledTrustedTools: ReadonlySet<string>
   customToolMode: "function" | "native"
@@ -235,7 +237,8 @@ export function createToolRegistry(
         ([name, entry]) =>
           options.toolPolicy !== "chat_only" &&
           (entry.source.kind === "external" ||
-            options.enabledTrustedTools.has(name)),
+            (options.enabledTrustedTools.has(name) &&
+              (name !== "skill" || options.skillTool !== undefined))),
       )
       for (let index = 0; index < eligible.length; index++) {
         const entry = eligible[index]
@@ -243,7 +246,9 @@ export function createToolRegistry(
         if (options.hasActiveGoal && GOAL_TOOL_NAMES.has(entry[0]))
           eligible[index] = [entry[0], { ...entry[1], exposure: "direct" }]
         const runtime =
-          entry[0] === "spawn_agent"
+          entry[0] === "skill"
+            ? options.skillTool
+            : entry[0] === "spawn_agent"
             ? createSpawnAgentTool(options.agentModelOverrides)
             : entry[0] === "create_thread"
               ? createThreadTool(options.threadModelOverrides)
@@ -848,6 +853,7 @@ export function createDefaultTools(
 ): ReadonlyArray<RuntimeTool> {
   return [
     createReadFileTool(),
+    createSkillTool(),
     createViewImageTool(),
     createReadDocumentTool(),
     createRunScriptTool(),
