@@ -27,7 +27,7 @@ async function context(
   const root = await mkdtemp(join(tmpdir(), "yakitori-pdf-"))
   roots.push(root)
   const rolloutId = createSessionId()
-  await mkdir(join(root, "rollouts", rolloutId), { recursive: true })
+  await mkdir(join(root, "files", rolloutId), { recursive: true })
   await writeFile(join(root, "document.pdf"), pdfFixture(pages))
   return {
     workspaceRoot: root,

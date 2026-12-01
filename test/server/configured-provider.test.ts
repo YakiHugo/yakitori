@@ -263,7 +263,7 @@ it.each([
   directories.push(directory)
   const assets = createRolloutAssets(directory, {
     withMutationLease: async (id, mutate) => {
-      await mkdir(join(directory, "rollouts", id), { recursive: true })
+      await mkdir(join(directory, "files", id), { recursive: true })
       return mutate()
     },
   })
@@ -447,7 +447,7 @@ it.each([
   directories.push(directory)
   const assets = createRolloutAssets(directory, {
     withMutationLease: async (id, mutate) => {
-      await mkdir(join(directory, "rollouts", id), { recursive: true })
+      await mkdir(join(directory, "files", id), { recursive: true })
       return mutate()
     },
   })

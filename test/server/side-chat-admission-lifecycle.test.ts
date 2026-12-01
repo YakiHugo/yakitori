@@ -31,7 +31,7 @@ describe("side conversation admission and draft cleanup", () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-side-admission-"))
     const assets = createRolloutAssets(root, {
       async withMutationLease(id, mutate) {
-        await mkdir(join(root, "rollouts", id), { recursive: true })
+        await mkdir(join(root, "files", id), { recursive: true })
         return mutate()
       },
     })

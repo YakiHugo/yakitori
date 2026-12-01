@@ -1,15 +1,14 @@
 import { displayRecord } from "./display-window.ts"
-import type { StoredRolloutItem, StoredThread } from "./rollout.ts"
-import { SqliteThreadHistoryProjection } from "./sqlite-thread-history-projection.ts"
-import { SqliteThreadSearchProjection } from "./sqlite-thread-search-projection.ts"
-import { SqliteThreadUsageProjection } from "./sqlite-thread-usage-projection.ts"
-import type { SqliteSessionJournal } from "./sqlite-session-journal.ts"
-import { eventsFromRecords, windowFromRecords } from "./thread-history.ts"
+import type { StoredThread } from "./rollout.ts"
+import type { HistoryLocation } from "../protocol/application.ts"
+import { advanceThreadModelRouting } from "./thread-model-routing.ts"
+import type { SqliteSessionProjections } from "./sqlite-session-projections.ts"
 import {
-  compareThreadSummaries,
-  startAfterThreadCursor,
-  threadCursor,
-} from "./thread-search.ts"
+  sessionHeader,
+  type SqliteSessionJournal,
+} from "./sqlite-session-journal.ts"
+import { eventsFromRecords, windowFromRecords } from "./thread-history.ts"
+import { startAfterThreadCursor, threadCursor } from "./thread-search.ts"
 import { advanceThreadStatus } from "./thread-status.ts"
 import type {
   CompletedTurnsQuery,
@@ -18,9 +17,8 @@ import type {
   ThreadStoreSearchInput,
 } from "./thread-store.ts"
 
-// Derived reads use the existing reducers over a disposable snapshot until the
-// default store switches to transactionally maintained projection tables.
 export abstract class SqliteThreadReads {
+  protected abstract readonly indexes: SqliteSessionProjections
   protected abstract assertOpen(): void
   protected abstract get journal(): SqliteSessionJournal
   protected readonly staged = new Map<string, StoredThread>()
@@ -62,6 +60,9 @@ export abstract class SqliteThreadReads {
     return this.journal.ids()
   }
   async listThreadMetadata() {
+    return this.metadataSnapshot()
+  }
+  metadataSnapshot() {
     const journal = this.journal
     return {
       durable: journal.heads(),
@@ -71,14 +72,14 @@ export abstract class SqliteThreadReads {
     }
   }
   async readThreadSummary(id: string) {
-    const stored = this.snapshot(id)
-    return (
-      stored && {
-        ...stored.metadata,
-        ...advanceThreadStatus({}, stored.rollout),
-        seq: stored.rollout.at(-1)?.seq ?? 0,
-      }
-    )
+    this.assertOpen()
+    const stored = this.staged.get(id)
+    if (!stored) return this.indexes.history.readSummary(id)
+    return {
+      ...stored.metadata,
+      ...advanceThreadStatus({}, stored.rollout),
+      seq: stored.rollout.at(-1)?.seq ?? 0,
+    }
   }
   async readProjectedThreadSummary(id: string) {
     const draft = this.staged.get(id)
@@ -89,18 +90,16 @@ export abstract class SqliteThreadReads {
     return this.readThreadSummary(id)
   }
   async listThreadSummaries() {
-    const journal = this.journal
-    return journal
-      .heads()
-      .map((metadata) => {
-        const stored = journal.read(metadata.rolloutId)
-        return {
-          ...stored.metadata,
-          ...advanceThreadStatus({}, stored.rollout),
-          seq: stored.rollout.length - 1,
-        }
-      })
-      .sort(compareThreadSummaries)
+    this.assertOpen()
+    return this.indexes.summaries()
+  }
+  async readModelRouting(id: string) {
+    this.assertOpen()
+    const staged = this.staged.get(id)
+    return staged
+      ? advanceThreadModelRouting({}, staged.rollout)
+      : this.journal.head(id) &&
+          (this.indexes.history.readModelRouting(id) ?? {})
   }
   async listThreads(input: ThreadStoreListInput = {}) {
     const summaries = (await this.listThreadSummaries()).filter(
@@ -120,19 +119,42 @@ export abstract class SqliteThreadReads {
     }
   }
 
-  #history<T>(
+  async readTranscriptItem(
     id: string,
-    read: (index: SqliteThreadHistoryProjection, stored: StoredThread) => T,
+    itemId: string,
+    snapshot?: { rolloutId: string; through: number },
   ) {
-    const stored = this.snapshot(id)
-    if (!stored) return undefined
-    const index = new SqliteThreadHistoryProjection(":memory:")
-    try {
-      index.rebuild(stored)
-      return read(index, stored)
-    } finally {
-      index.close()
-    }
+    const metadata = this.journal.head(id)
+    if (!metadata || (snapshot && snapshot.rolloutId !== metadata.rolloutId))
+      return undefined
+    const found = this.indexes.history.findTranscriptItem(
+      id,
+      itemId,
+      snapshot?.through,
+    )
+    if (!found) return undefined
+    const { location, itemCount, anchor } = found
+    const record = this.journal.transcriptRecord(
+      location.rolloutId,
+      location.seq,
+    )
+    if (
+      (record.item.type !== "response_item" &&
+        record.item.type !== "agent_message") ||
+      record.item.item.id !== itemId
+    )
+      throw new Error("Indexed transcript item does not match its record.")
+    return { metadata, record, itemCount, anchor }
+  }
+  async readDisplayLocation(
+    id: string,
+    location: HistoryLocation,
+    page: { before?: number; after?: number },
+  ) {
+    const metadata = this.journal.head(id)
+    if (metadata?.rolloutId !== location.rolloutId) return undefined
+    const window = this.indexes.history.readDisplayLocation(id, location, page)
+    return window && { ...window, metadata }
   }
   async readDisplayWindow(id: string, before?: number, transcript?: boolean) {
     if (this.staged.has(id)) {
@@ -142,12 +164,16 @@ export abstract class SqliteThreadReads {
         windowFromRecords(snapshot.metadata, snapshot.rollout, before, true)
       )
     }
-    return this.#history(id, (index, stored) => ({
-      ...index.readDisplayWindow(id, before, transcript),
-      metadata: stored.metadata,
-      endSeq: stored.rollout.length - 1,
-      projectionReady: true,
-    }))
+    const metadata = this.journal.head(id)
+    if (!metadata) return undefined
+    const summary = this.indexes.history.readSummary(id)
+    return (
+      summary && {
+        ...this.indexes.history.readDisplayWindow(id, before, transcript),
+        metadata,
+        endSeq: summary.seq,
+      }
+    )
   }
   async readDisplayActivity(
     id: string,
@@ -155,11 +181,9 @@ export abstract class SqliteThreadReads {
     turnId: string,
     page: number | { aroundItemId: string },
   ) {
-    return this.#history(id, (index, stored) =>
-      stored.metadata.rolloutId === rolloutId
-        ? index.readDisplayActivity(id, turnId, page)
-        : undefined,
-    )
+    return this.journal.head(id)?.rolloutId === rolloutId
+      ? this.indexes.history.readDisplayActivity(id, turnId, page)
+      : undefined
   }
   async readCompletedTurns(id: string, query: CompletedTurnsQuery) {
     this.assertOpen()
@@ -171,7 +195,7 @@ export abstract class SqliteThreadReads {
         ? undefined
         : { rolloutId, seq: 1, turns: [] }
     }
-    return this.#history(id, (index) => index.readCompletedTurns(id, query))
+    return this.indexes.history.readCompletedTurns(id, query)
   }
   async readThreadEvents(
     id: string,
@@ -186,10 +210,37 @@ export abstract class SqliteThreadReads {
         (!Number.isSafeInteger(input.through) || input.through < input.after))
     )
       throw new Error("Invalid Thread event range.")
-    const stored = this.snapshot(id)
-    return stored && eventsFromRecords(stored, input)
+    this.assertOpen()
+    const staged = this.staged.get(id)
+    if (staged) return eventsFromRecords(staged, input)
+    const metadata = this.journal.head(id)
+    if (!metadata) return undefined
+    const endSeq = this.indexes.history.readSummary(id)?.seq ?? 0
+    const through = Math.max(
+      input.after,
+      Math.min(input.through ?? endSeq, endSeq),
+    )
+    const page = this.indexes.history.readThreadEvents(id, {
+      ...input,
+      through,
+    })
+    return input.after < 0 && through >= 0
+      ? eventsFromRecords(
+          { metadata, rollout: [sessionHeader(metadata), ...page.records] },
+          input,
+          endSeq,
+          page.hasMore,
+        )
+      : { ...page, metadata, endSeq }
   }
   async readInputAdmissions(id: string, requestIds: readonly string[]) {
+    const metadata = this.journal.head(id)
+    if (metadata)
+      return {
+        metadata,
+        endSeq: this.indexes.history.readSummary(id)?.seq ?? 0,
+        records: this.indexes.history.readInputAdmissions(id, requestIds),
+      }
     const stored = this.snapshot(id)
     const ids = new Set(requestIds)
     return (
@@ -205,46 +256,26 @@ export abstract class SqliteThreadReads {
       }
     )
   }
-  #search<T>(
-    ids: readonly string[],
-    query: (index: SqliteThreadSearchProjection) => T,
-  ) {
-    const journal = this.journal
-    const index = new SqliteThreadSearchProjection(":memory:")
-    try {
-      for (const id of ids) {
-        const metadata = journal.head(id)
-        if (metadata) index.rebuild(journal.read(metadata.rolloutId))
-      }
-      return query(index)
-    } finally {
-      index.close()
+  async searchThreads(input: ThreadStoreSearchInput) {
+    this.assertOpen()
+    const unavailableThreadCount = this.indexes.unavailableCount(
+      input.threadIds,
+    )
+    return {
+      ...this.indexes.search.searchThreads(input),
+      ...(unavailableThreadCount ? { unavailableThreadCount } : {}),
     }
   }
-  async searchThreads(input: ThreadStoreSearchInput) {
-    return this.#search(input.threadIds ?? this.journal.ids(), (index) =>
-      index.searchThreads(input),
-    )
-  }
   async searchThreadOccurrences(input: ThreadStoreOccurrenceSearchInput) {
-    return this.#search([input.threadId], (index) =>
-      index.searchThreadOccurrences(input),
-    )
+    this.assertOpen()
+    return this.indexes.search.searchThreadOccurrences(input)
   }
   async readUsageSummary() {
-    const index = new SqliteThreadUsageProjection(":memory:")
-    try {
-      for (const metadata of this.journal.heads()) {
-        const versions = this.journal.versions(metadata.id)
-        const records = new Map<string, StoredRolloutItem>()
-        for (const version of versions.toReversed())
-          for (const record of version.rollout)
-            records.set(`${record.rolloutId}:${record.seq}`, record)
-        index.rebuild({ metadata, rollout: [...records.values()] })
-      }
-      return index.readUsage()
-    } finally {
-      index.close()
+    this.assertOpen()
+    const unavailableThreads = this.indexes.unavailableCount()
+    return {
+      ...this.indexes.usage.readUsage(),
+      ...(unavailableThreads ? { unavailableThreads } : {}),
     }
   }
 }

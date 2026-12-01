@@ -1,13 +1,13 @@
+import { DatabaseSync } from "node:sqlite"
 import { createTestSessionStorage } from "../support/session-storage.ts"
 import { execFile } from "node:child_process"
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
-import { PersistContext } from "../../src/core/thread-store.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
 import { draftToEditorParts } from "../../src/gui/input-draft.ts"
 import {
@@ -15,8 +15,14 @@ import {
   YakitoriErrorCode,
 } from "../../src/kernel/errors.ts"
 import { isKernelEvent } from "../../src/kernel/events.ts"
-import { HookEvent, type HookRunner } from "../../src/runtime/extensions/hooks.ts"
-import { ModelStopReason, type StreamFn } from "../../src/runtime/models/model.ts"
+import {
+  HookEvent,
+  type HookRunner,
+} from "../../src/runtime/extensions/hooks.ts"
+import {
+  ModelStopReason,
+  type StreamFn,
+} from "../../src/runtime/models/model.ts"
 import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
 import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
@@ -58,7 +64,9 @@ describe("thread server handlers", () => {
     "edit",
   ] as const)("%s replaces history under the same session id, retires the actor and clears durable queued input", async (reason) => {
     const workspace = await mkdtemp(join(tmpdir(), "yakitori-revert-live-"))
-    const store = createTestSessionStorage({ root: join(workspace, "store") })
+    const store = await createTestSessionStorage({
+      root: join(workspace, "store"),
+    })
     const queuePath = join(workspace, "queue.sqlite")
     const inputQueue = new InputQueue(queuePath)
     const sampling = deferred<void>()
@@ -494,7 +502,9 @@ describe("thread server handlers", () => {
 
   it("runs manual compaction through the shared task lifecycle and rejects duplicate requests", async () => {
     const workspace = await mkdtemp(join(tmpdir(), "yakitori-handler-compact-"))
-    const store = createTestSessionStorage({ root: join(workspace, "store") })
+    const store = await createTestSessionStorage({
+      root: join(workspace, "store"),
+    })
     let requests = 0
     let releaseCompaction!: () => void
     const compactionGate = new Promise<void>((resolve) => {
@@ -1027,7 +1037,7 @@ describe("thread server handlers", () => {
     if (!admitted.ok) throw new Error(admitted.error.message)
     await waitForValue(() => (requests.length === 1 ? true : undefined))
 
-    await mkdir(join(workspace, "rollouts", sessionId), { recursive: true })
+    await mkdir(join(workspace, "files", sessionId), { recursive: true })
     const attachments = await rolloutAssets.importAttachmentBytes(
       sessionId,
       "draft_queue_cancel",
@@ -1343,7 +1353,7 @@ describe("thread server handlers", () => {
     if (!created.ok) throw new Error(created.error.message)
     const sessionId = created.value.session.id
     expect(await manager.closeThread(sessionId)).toBe(true)
-    await mkdir(join(workspace, "rollouts", sessionId), { recursive: true })
+    await mkdir(join(workspace, "files", sessionId), { recursive: true })
     const attachment = await rolloutAssets.importAttachmentBytes(
       sessionId,
       "draft_cold_queue",
@@ -1658,7 +1668,7 @@ describe("thread server handlers", () => {
 
   it("returns healthy search results with an explicit count of unreadable sessions", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-partial-search-"))
-    const original = createTestSessionStorage({ root })
+    const original = await createTestSessionStorage({ root })
     for (const id of ["session_healthy", "session_unreadable"]) {
       await original.createThread({
         id,
@@ -1667,14 +1677,14 @@ describe("thread server handlers", () => {
         createdAt: "2026-09-20T00:00:00.000Z",
         updatedAt: "2026-09-20T00:00:00.000Z",
       })
-      await original.persistThread(id, PersistContext.TurnStart)
+      await original.persistThread(id, "turn_start")
       await original.shutdownThread(id)
     }
-    await appendFile(
-      join(root, "rollouts", "session_unreadable", "rollout.jsonl"),
-      '{"invalid":"rollout item"}\n',
-    )
-    const store = createTestSessionStorage({ root })
+    await original.close()
+    using damaged = new DatabaseSync(join(root, "sessions.sqlite"))
+    damaged.exec(`INSERT INTO session_events VALUES('session_unreadable',1,'2026-12-01','{"type":"unknown"}',NULL);
+      UPDATE projection_version SET version=0`)
+    const store = await createTestSessionStorage({ root })
     const manager = new ThreadManager({
       store,
       createTurnProcessor: () =>
@@ -2038,7 +2048,9 @@ describe("thread server handlers", () => {
     },
   ])("publishes appended records in order $behavior", async ({ auxiliary }) => {
     const workspace = await mkdtemp(join(tmpdir(), "yakitori-handler-fence-"))
-    const store = createTestSessionStorage({ root: join(workspace, "store") })
+    const store = await createTestSessionStorage({
+      root: join(workspace, "store"),
+    })
     const provider = createFauxProvider([
       {
         snapshots: ["final answer"],
@@ -2395,7 +2407,7 @@ describe("thread server handlers", () => {
   it("admits a promoted attachment once into the replacement actor after closing a materialized Session", async () => {
     const workspace = await mkdtemp(join(tmpdir(), "yakitori-promote-reopen-"))
     const storageRoot = join(workspace, "store")
-    const store = createTestSessionStorage({ root: storageRoot })
+    const store = await createTestSessionStorage({ root: storageRoot })
     const promotionStarted = deferred<void>()
     const releasePromotion = deferred<void>()
     const rolloutAssets = createRolloutAssets(storageRoot, {
@@ -2546,7 +2558,7 @@ describe("thread server handlers", () => {
     })
     await store.shutdownThread(threadId)
     store.reidentifyRollout(threadId, rolloutId)
-    const rolloutDirectory = join(workspace, "rollouts", rolloutId)
+    const rolloutDirectory = join(workspace, "files", rolloutId)
     await mkdir(rolloutDirectory, { recursive: true })
     await writeFile(join(rolloutDirectory, "rollout.jsonl"), "fixture\n")
     const rolloutAssets = createRolloutAssets(workspace, {
@@ -2680,7 +2692,7 @@ describe("thread server handlers", () => {
     const sessionId = created.value.session.id
     const rolloutId = (await store.readThread(sessionId))?.metadata.rolloutId
     if (rolloutId === undefined) throw new Error("Missing rollout id.")
-    await mkdir(join(workspace, "rollouts", rolloutId), { recursive: true })
+    await mkdir(join(workspace, "files", rolloutId), { recursive: true })
     const [draft] = await rolloutAssets.importAttachmentBytes(
       rolloutId,
       "draft_rejected",
@@ -2787,9 +2799,9 @@ describe("thread server handlers", () => {
     })
     if (!created.ok) throw new Error(created.error.message)
     const sessionId = created.value.session.id
-    await mkdir(join(workspace, "rollouts", sessionId), { recursive: true })
+    await mkdir(join(workspace, "files", sessionId), { recursive: true })
     await writeFile(
-      join(workspace, "rollouts", sessionId, "rollout.jsonl"),
+      join(workspace, "files", sessionId, "rollout.jsonl"),
       "fixture\n",
     )
     const draft = await rolloutAssets.importAttachmentBytes(

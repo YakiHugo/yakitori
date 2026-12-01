@@ -1,9 +1,11 @@
+import { DatabaseSync } from "node:sqlite"
+import { SqliteSessionJournal } from "../../src/core/sqlite-session-journal.ts"
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { strict as assert } from "node:assert"
 import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import type { StoredRolloutItem } from "../../src/core/rollout.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import type {
@@ -62,7 +64,7 @@ describe("durable Turn execution contracts", () => {
       { content: [{ type: "text", text: "done" }] },
     ])
     const image = pngImageBytes()
-    const runtime = createRuntime(provider.stream, [
+    const runtime = await createRuntime(provider.stream, [
       {
         ...tool("browser_capture"),
         exposure: "deferred",
@@ -130,9 +132,8 @@ describe("durable Turn execution contracts", () => {
     for (const toolCallId of ["first", "second"]) {
       const path = join(
         runtime.root,
-        "rollouts",
-        thread.id,
         "files",
+        thread.id,
         "tools",
         toolCallId,
         "capture.png",
@@ -168,7 +169,7 @@ describe("durable Turn execution contracts", () => {
         ],
       },
     ])
-    const runtime = createRuntime(provider.stream, [
+    const runtime = await createRuntime(provider.stream, [
       {
         ...tool("stuck"),
         async waitUntilReady() {
@@ -219,7 +220,7 @@ describe("durable Turn execution contracts", () => {
         ],
       },
     ])
-    const runtime = createRuntime(initial.stream, [
+    const runtime = await createRuntime(initial.stream, [
       {
         ...tool("wait"),
         execute(_input, context) {
@@ -291,7 +292,7 @@ describe("durable Turn execution contracts", () => {
         usage: { inputTokens: 4, outputTokens: 1 },
       },
     ])
-    const reopened = createRuntime(resumedProvider.stream)
+    const reopened = await createRuntime(resumedProvider.stream)
     const resumed = await reopened.manager.resumeThread(thread.id)
     assert(resumed !== undefined)
     await resumed.startIfIdle(input("continue", "recovery_turn"))
@@ -324,9 +325,9 @@ describe("durable Turn execution contracts", () => {
       },
     })
     await reopened.manager.shutdown()
-    const stored = await new JsonlThreadStore({
-      root: runtime.root,
-    }).readThread(thread.id)
+    const stored = await (
+      await openTestSqliteThreadStore(runtime.root)
+    ).readThread(thread.id)
     expect(stored?.rollout).toEqual(failed)
     expect(initial.callCount).toBe(1)
     expect(resumedProvider.callCount).toBe(2)
@@ -354,7 +355,7 @@ describe("durable Turn execution contracts", () => {
       observed.resolve()
       await release.promise
     }
-    const runtime = createRuntime(
+    const runtime = await createRuntime(
       mode === "raw"
         ? stream
         : createModelRequestStream(stream, { wireApi: "unknown" }),
@@ -430,8 +431,11 @@ describe("durable Turn execution contracts", () => {
       ),
     ).toEqual([])
     expect(
-      (await new JsonlThreadStore({ root: runtime.root }).readThread(thread.id))
-        ?.rollout,
+      (
+        await (
+          await openTestSqliteThreadStore(runtime.root)
+        ).readThread(thread.id)
+      )?.rollout,
     ).toEqual(journal)
   })
 
@@ -490,7 +494,7 @@ describe("durable Turn execution contracts", () => {
         attemptClosed.resolve()
       }
     }
-    const runtime = createRuntime(
+    const runtime = await createRuntime(
       createModelRequestStream(raw, {
         wireApi: "unknown",
         maxAttempts: 2,
@@ -567,7 +571,7 @@ describe("durable Turn execution contracts", () => {
         content: [{ type: "text", text: "already applied" }],
       },
     ])
-    const reopened = createRuntime(next.stream)
+    const reopened = await createRuntime(next.stream)
     const resumed = await reopened.manager.resumeThread(thread.id)
     assert(resumed !== undefined)
     await resumed.startIfIdle(input("what happened?", "after_reload"))
@@ -583,9 +587,9 @@ describe("durable Turn execution contracts", () => {
   })
 })
 
-function createRuntime(stream: StreamFn, tools: RuntimeTool[] = []) {
+async function createRuntime(stream: StreamFn, tools: RuntimeTool[] = []) {
   const root = testHome.path
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   const assets = createRolloutAssets(root, {
     withMutationLease: (rolloutId, mutate) =>
       store.withRolloutAssetMutation(rolloutId, mutate),
@@ -650,15 +654,8 @@ async function readJournal(
   root: string,
   rolloutId: string,
 ): Promise<StoredRolloutItem[]> {
-  const text = await readFile(
-    join(root, "rollouts", rolloutId, "rollout.jsonl"),
-    "utf8",
-  )
-  expect(text.endsWith("\n")).toBe(true)
-  return text
-    .trimEnd()
-    .split("\n")
-    .map((line) => JSON.parse(line) as StoredRolloutItem)
+  using db = new DatabaseSync(join(root, "sessions.sqlite"), { readOnly: true })
+  return [...new SqliteSessionJournal(db).read(rolloutId).rollout]
 }
 
 async function assertDurableTerminal(

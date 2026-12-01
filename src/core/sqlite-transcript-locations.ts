@@ -1,9 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { RolloutRecordLocation } from "./display-window.ts"
 import type { StoredRolloutItem } from "./rollout.ts"
 
-type IndexedLocation = RolloutRecordLocation &
-  Readonly<{ rolloutId: string; seq: number }>
+type IndexedLocation = Readonly<{ rolloutId: string; seq: number }>
 
 export function createTranscriptLocationTable(database: DatabaseSync): void {
   database.exec(`
@@ -13,8 +11,6 @@ export function createTranscriptLocationTable(database: DatabaseSync): void {
       rollout_id TEXT NOT NULL,
       turn_id TEXT NOT NULL,
       item_id TEXT NOT NULL,
-      start INTEGER NOT NULL,
-      length INTEGER NOT NULL,
       PRIMARY KEY (thread_id, seq)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS transcript_locations_by_item
@@ -26,19 +22,15 @@ export function indexTranscriptLocations(
   database: DatabaseSync,
   threadId: string,
   records: readonly StoredRolloutItem[],
-  locations: ReadonlyMap<number, RolloutRecordLocation>,
 ): void {
   const insert = database.prepare(`
-    INSERT INTO transcript_locations (thread_id, seq, rollout_id, turn_id, item_id, start, length)
+    INSERT INTO transcript_locations (thread_id, seq, rollout_id, turn_id, item_id)
     VALUES (?, ?, ?, COALESCE(
       (SELECT turn_id FROM thread_items WHERE thread_id = ? AND seq = ?), ?
-    ), ?, ?, ?)
+    ), ?)
   `)
   for (const { item, rolloutId, seq } of records) {
     if (item.type !== "response_item" && item.type !== "agent_message") continue
-    const location = locations.get(seq)
-    if (location === undefined)
-      throw new Error("Missing transcript record position.")
     insert.run(
       threadId,
       seq,
@@ -47,8 +39,6 @@ export function indexTranscriptLocations(
       seq,
       item.item.turnId,
       item.item.id,
-      location.start,
-      location.length,
     )
   }
 }
@@ -77,7 +67,7 @@ export function findTranscriptLocation(
   if (anchor === undefined) return undefined
   const matches = database
     .prepare(`
-    SELECT rollout_id AS rolloutId, seq, start, length FROM transcript_locations
+    SELECT rollout_id AS rolloutId, seq FROM transcript_locations
     WHERE thread_id = ? AND item_id = ? AND seq <= ? LIMIT 2
   `)
     .all(threadId, itemId, anchor.seq) as IndexedLocation[]

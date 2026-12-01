@@ -1,5 +1,9 @@
 import {
   cpSync,
+  closeSync,
+  fsyncSync,
+  openSync,
+  readdirSync,
   existsSync,
   mkdirSync,
   renameSync,
@@ -118,16 +122,21 @@ export function initializeAppStateDatabase(
         const source = join(paths.sessionStoreRoot, "rollouts", id, "files")
         const files = join(paths.sessionStoreRoot, "files")
         const target = join(files, id)
-        if (!existsSync(source) || existsSync(target)) continue
-        mkdirSync(files, { recursive: true, mode: 0o700 })
-        const temporary = join(files, `.import-${id}`)
-        rmSync(temporary, { recursive: true, force: true })
-        cpSync(source, temporary, {
-          recursive: true,
-          errorOnExist: true,
-          force: false,
-        })
-        renameSync(temporary, target)
+        if (!existsSync(source)) continue
+        if (!existsSync(target)) {
+          mkdirSync(files, { recursive: true, mode: 0o700 })
+          const temporary = join(files, `.import-${id}`)
+          rmSync(temporary, { recursive: true, force: true })
+          cpSync(source, temporary, {
+            recursive: true,
+            errorOnExist: true,
+            force: false,
+          })
+          syncCopiedTree(temporary)
+          renameSync(temporary, target)
+        }
+        syncPath(files)
+        syncPath(paths.sessionStoreRoot)
       }
       // Queue mutations normally advance per-session revisions. Install those
       // triggers after restoring the exact saved revisions and pending inputs.
@@ -138,6 +147,25 @@ export function initializeAppStateDatabase(
   } finally {
     if (database.isTransaction) database.exec("ROLLBACK")
   }
+}
+
+// The database marker may outlive an unsynced rename after power loss.
+function syncPath(path: string) {
+  if (process.platform === "win32") return
+  const fd = openSync(path, "r")
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+function syncCopiedTree(directory: string) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) syncCopiedTree(path)
+    else if (entry.isFile()) syncPath(path)
+  }
+  syncPath(directory)
 }
 
 function importLegacyStore(

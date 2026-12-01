@@ -430,11 +430,13 @@ it("projects PDF raster fallback separately while delegating ordinary inline and
   const { createRolloutAssets } = await import(
     "../../src/core/rollout-assets.ts"
   )
-  const { prepareModelMedia } = await import("../../src/runtime/models/model-media.ts")
+  const { prepareModelMedia } = await import(
+    "../../src/runtime/models/model-media.ts"
+  )
   const { pdfFixture } = await import("./tools/pdf-fixture.ts")
   const root = await mkdtemp(join(tmpdir(), "native-image-projection-"))
   try {
-    await mkdir(join(root, "rollouts", "rollout_test"), { recursive: true })
+    await mkdir(join(root, "files", "rollout_test"), { recursive: true })
     const assets = createRolloutAssets(root, {
       withMutationLease: async (_id, mutate) => mutate(),
     })

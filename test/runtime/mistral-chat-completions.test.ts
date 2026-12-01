@@ -1,9 +1,9 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { createServer, type IncomingMessage } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
 import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
@@ -291,9 +291,9 @@ describe("Mistral structured Chat Completions", () => {
             }),
           }),
         })
-        const createManager = () =>
+        const createManager = async () =>
           new ThreadManager({
-            store: new JsonlThreadStore({ root }),
+            store: await openTestSqliteThreadStore(root),
             createTurnProcessor: () =>
               createTurnProcessor({
                 modelClient: registry.createClient(),
@@ -304,7 +304,7 @@ describe("Mistral structured Chat Completions", () => {
                 loadProjectInstructions: async () => undefined,
               }),
           })
-        let manager = createManager()
+        let manager = await createManager()
         try {
           const thread = await manager.createThread({
             workingDirectory: root,
@@ -320,7 +320,7 @@ describe("Mistral structured Chat Completions", () => {
           expect(executions).toBe(2)
           await manager.shutdown()
           tools = createTools()
-          manager = createManager()
+          manager = await createManager()
           const reopened = await manager.resumeThread(thread.id)
           if (reopened === undefined)
             throw new Error("Missing persisted Session")

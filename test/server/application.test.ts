@@ -2310,9 +2310,8 @@ describe("application composition", () => {
           await readFile(
             join(
               application.sessionStoreRoot,
-              "rollouts",
-              sessionId,
               "files",
+              sessionId,
               "attachments",
               "requests",
               "request_image",
@@ -2324,9 +2323,8 @@ describe("application composition", () => {
           readFile(
             join(
               application.sessionStoreRoot,
-              "rollouts",
-              draftRolloutId,
               "files",
+              draftRolloutId,
               requireStoredAssetSource(attachments[0]?.file).path ?? "",
             ),
           ),
@@ -2393,9 +2391,8 @@ describe("application composition", () => {
           await readFile(
             join(
               application.sessionStoreRoot,
-              "rollouts",
-              sessionId,
               "files",
+              sessionId,
               "attachments",
               "requests",
               "request_image",
@@ -2787,7 +2784,7 @@ describe("application composition", () => {
     })
   })
 
-  it("keeps business state in one database and opens the separate search projection on demand", async () => {
+  it("keeps business state, history and search in one database", async () => {
     await withApplicationRoot(async (rootDir, workspace) => {
       const app = await createYakitoriApplication(
         testApplicationOptions({ rootDir, workspace }),
@@ -2800,23 +2797,14 @@ describe("application composition", () => {
         expect(
           (await readdir(rootDir)).filter((file) => file.endsWith(".sqlite")),
         ).toEqual([])
-        expect(await sqliteFiles()).toEqual([
-          "app-state.sqlite",
-          "thread-history.sqlite",
-          "thread-usage.sqlite",
-        ])
+        expect(await sqliteFiles()).toEqual(["sessions.sqlite"])
         await app.threadStore.searchThreads({ searchTerm: "hello", limit: 1 })
-        expect(await sqliteFiles()).toEqual([
-          "app-state.sqlite",
-          "thread-history.sqlite",
-          "thread-search.sqlite",
-          "thread-usage.sqlite",
-        ])
+        expect(await sqliteFiles()).toEqual(["sessions.sqlite"])
       } finally {
         await app.close()
       }
       expect(await readdir(app.sessionStoreRoot)).not.toContain(
-        "app-state.sqlite-wal",
+        "sessions.sqlite-wal",
       )
     })
   })
@@ -2832,7 +2820,7 @@ describe("application composition", () => {
         await realpath(join(rootDir, "sessions")),
       )
       expect(first.appStateDatabasePath).toBe(
-        join(first.sessionStoreRoot, "app-state.sqlite"),
+        join(first.sessionStoreRoot, "sessions.sqlite"),
       )
       await Promise.all([first.close(), first.close()])
 
@@ -2868,7 +2856,7 @@ describe("application composition", () => {
       )
       try {
         expect(application.appStateDatabasePath).toBe(
-          join(application.sessionStoreRoot, "app-state.sqlite"),
+          join(application.sessionStoreRoot, "sessions.sqlite"),
         )
         expect(application.activeMate.mateId).not.toBe(legacyMate.mate.id)
         expect((await application.mateKernel.listMates()).mates).toHaveLength(1)

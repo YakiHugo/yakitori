@@ -1,11 +1,14 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
-import type { ModelContentBlock, StreamFn } from "../../src/runtime/models/model.ts"
+import type {
+  ModelContentBlock,
+  StreamFn,
+} from "../../src/runtime/models/model.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnLoop } from "../../src/runtime/turn-loop.ts"
 
@@ -59,7 +62,7 @@ it("preserves output order and identities through live delivery, persistence, an
     yield { type: "output_item", itemId: "response", content }
     yield { type: "response", response: { stopReason: "end_turn", content } }
   }
-  const store = new JsonlThreadStore({ root: join(root, "store") })
+  const store = await openTestSqliteThreadStore(join(root, "store"))
   const manager = new ThreadManager({
     store,
     createTurnProcessor: () =>

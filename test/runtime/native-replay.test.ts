@@ -1,9 +1,10 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
+import type { SqliteThreadStore } from "../../src/core/sqlite-thread-store.ts"
 import {
   isJsonObject,
   type JsonObject,
@@ -300,9 +301,9 @@ it.each(
     toolWireProtocol: "eager",
     streamOutputItems: true,
   }
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   const id = "thread_native"
-  let writer: JsonlThreadStore | undefined
+  let writer: SqliteThreadStore | undefined
   try {
     let terminal: ModelResponse | undefined
     for await (const event of stream(request)) {
@@ -392,7 +393,7 @@ it.each(
     ])
     await store.shutdownThread(id)
     writer = undefined
-    const reopened = new JsonlThreadStore({ root })
+    const reopened = await openTestSqliteThreadStore(root)
     const saved = await reopened.resumeThread(id)
     const attempt = saved?.rollout.find(
       ({ item }) => item.type === "model_attempt",

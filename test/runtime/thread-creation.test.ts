@@ -33,8 +33,8 @@ async function fixture() {
     { content: [{ type: "text", text: "independent answer" }] },
     { content: [{ type: "text", text: "followup answer" }] },
   ])
-  const start = () => {
-    const store = createTestSessionStorage({ root })
+  const start = async () => {
+    const store = await createTestSessionStorage({ root })
     const manager = new ThreadManager({
       store,
       createTurnProcessor: () =>
@@ -51,7 +51,7 @@ async function fixture() {
     })
     return { store, manager, service }
   }
-  const first = start()
+  const first = await start()
   const configuration = SessionConfiguration.create({
     selection: target,
     workspaceRoot: process.cwd(),
@@ -149,7 +149,7 @@ describe("independent session creation", () => {
         }),
       ),
     )
-    const store = createTestSessionStorage({ root })
+    const store = await createTestSessionStorage({ root })
     const manager = new ThreadManager({
       store,
       createTurnProcessor: () =>
@@ -319,7 +319,7 @@ describe("independent session creation", () => {
       ).rejects.toMatchObject({ code: "request_conflict" })
 
       await f.manager.shutdown()
-      const restarted = f.start()
+      const restarted = await f.start()
       try {
         const recovered = restarted.service.bind(f.source.id, {
           ...context,
@@ -482,7 +482,7 @@ describe("independent session creation", () => {
       ).toBe(false)
       expect(f.provider.callCount).toBe(1)
       await f.manager.shutdown()
-      const restarted = f.start()
+      const restarted = await f.start()
       try {
         const recovered = restarted.service.bind(f.source.id, {
           ...context,

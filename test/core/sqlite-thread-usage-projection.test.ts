@@ -1,24 +1,17 @@
+import { DatabaseSync } from "node:sqlite"
 import { describe, expect, it } from "vitest"
 import type {
   StoredRolloutItem,
   StoredThread,
   ThreadMetadata,
 } from "../../src/core/rollout.ts"
-import {
-  SqliteThreadUsageProjection,
-  type ThreadUsageProjectionStamp,
-} from "../../src/core/sqlite-thread-usage-projection.ts"
-
-const stamp: ThreadUsageProjectionStamp = {
-  metadataSize: 1,
-  metadataMtimeMs: 1,
-  rolloutSize: 1,
-  rolloutMtimeMs: 1,
-}
+import { SqliteThreadUsageProjection } from "../../src/core/sqlite-thread-usage-projection.ts"
 
 describe("thread usage projection", () => {
   it("aggregates totals, days, and per-thread rows from turn completions", () => {
-    const projection = new SqliteThreadUsageProjection(":memory:")
+    const projection = new SqliteThreadUsageProjection(
+      new DatabaseSync(":memory:"),
+    )
     projection.rebuild(
       thread("session_a", "first session", [
         turnContext("turn_1", "codex", "gpt-6"),
@@ -33,7 +26,6 @@ describe("thread usage projection", () => {
           outputTokens: 100,
         }),
       ]),
-      stamp,
     )
     projection.rebuild(
       thread("session_b", "second session", [
@@ -44,7 +36,6 @@ describe("thread usage projection", () => {
           cacheWriteInputTokens: 10,
         }),
       ]),
-      stamp,
     )
 
     const usage = projection.readUsage({
@@ -105,7 +96,9 @@ describe("thread usage projection", () => {
   })
 
   it("keeps provider/model attribution and UTC calendar windows accurate", () => {
-    const projection = new SqliteThreadUsageProjection(":memory:")
+    const projection = new SqliteThreadUsageProjection(
+      new DatabaseSync(":memory:"),
+    )
     projection.rebuild(
       thread("one", "Mixed", [
         turnContext("old", "codex", "same"),
@@ -133,7 +126,6 @@ describe("thread usage projection", () => {
           outputTokens: 5,
         }),
       ]),
-      stamp,
     )
     const usage = projection.readUsage({
       days: 1,
@@ -192,7 +184,9 @@ describe("thread usage projection", () => {
   })
 
   it("counts physical completions once across surviving fork copies", () => {
-    const projection = new SqliteThreadUsageProjection(":memory:")
+    const projection = new SqliteThreadUsageProjection(
+      new DatabaseSync(":memory:"),
+    )
     const parent = thread("parent", "Original", [
       turnContext("parent_turn", "codex", "gpt-6"),
       turnCompleted("parent_turn", "2026-10-02T10:00:00Z", {
@@ -207,11 +201,11 @@ describe("thread usage projection", () => {
         outputTokens: 10,
       }),
     ])
-    projection.rebuild(parent, stamp)
-    projection.rebuild(
-      { ...child, rollout: [...parent.rollout, ...child.rollout] },
-      stamp,
-    )
+    projection.rebuild(parent)
+    projection.rebuild({
+      ...child,
+      rollout: [...parent.rollout, ...child.rollout],
+    })
     const usage = projection.readUsage({
       now: new Date("2026-10-02T12:00:00Z"),
     })
@@ -244,7 +238,7 @@ describe("thread usage projection", () => {
       metadata: { ...child.metadata, id: "sibling", rolloutId: "sibling" },
       rollout: [...parent.rollout, ...child.rollout],
     }
-    projection.rebuild(sibling, stamp)
+    projection.rebuild(sibling)
     expect(projection.readUsage().totals).toEqual(usage.totals)
     projection.delete("child")
     expect(projection.readUsage().totals).toEqual(usage.totals)
@@ -253,7 +247,9 @@ describe("thread usage projection", () => {
   })
 
   it("uses the latest retained completion for a physical turn instead of counting older fork prefixes again", () => {
-    const projection = new SqliteThreadUsageProjection(":memory:")
+    const projection = new SqliteThreadUsageProjection(
+      new DatabaseSync(":memory:"),
+    )
     const original = thread("source", "Source", [
       turnContext("turn", "codex", "model"),
       turnCompleted("turn", "2026-10-02T10:00:00Z", {
@@ -272,8 +268,8 @@ describe("thread usage projection", () => {
       ...thread("late", "Late", []),
       rollout: [...original.rollout, ...correction.rollout],
     }
-    projection.rebuild(late, stamp)
-    projection.rebuild(early, stamp)
+    projection.rebuild(late)
+    projection.rebuild(early)
     const latest = projection.readUsage({
       now: new Date("2026-10-02T12:00:00Z"),
     })
@@ -294,17 +290,14 @@ describe("thread usage projection", () => {
     })
   })
 
-  it("tracks currency by file stamp and skips turns without usage", () => {
-    const projection = new SqliteThreadUsageProjection(":memory:")
+  it("skips turns without usage", () => {
+    const projection = new SqliteThreadUsageProjection(
+      new DatabaseSync(":memory:"),
+    )
     const stored = thread("session_a", "t", [
       turnCompleted("turn_1", "2026-09-20T10:00:00.000Z", undefined),
     ])
-    expect(projection.isCurrent("session_a", stamp)).toBe(false)
-    projection.rebuild(stored, stamp)
-    expect(projection.isCurrent("session_a", stamp)).toBe(true)
-    expect(
-      projection.isCurrent("session_a", { ...stamp, rolloutSize: 2 }),
-    ).toBe(false)
+    projection.rebuild(stored)
     expect(
       projection.readUsage({ now: new Date("2026-10-02T12:00:00Z") }).totals
         .turns,

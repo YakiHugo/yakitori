@@ -176,9 +176,8 @@ describe("spawnServerProcess", () => {
         stat(
           join(
             storage,
-            "rollouts",
-            "draft_mixed",
             "files",
+            "draft_mixed",
             "attachments",
             "staging",
             "draft_invalid",

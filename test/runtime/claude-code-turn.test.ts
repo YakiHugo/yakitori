@@ -1,9 +1,9 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import sharp from "sharp"
 import { afterEach, expect, it, vi } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import {
@@ -175,7 +175,7 @@ it.each([
     "test",
   )
   const manager = new ThreadManager({
-    store: new JsonlThreadStore({ root }),
+    store: await openTestSqliteThreadStore(root),
     createTurnProcessor: () =>
       createTurnProcessor({
         modelClient: createProviderRegistry({

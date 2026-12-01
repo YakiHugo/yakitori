@@ -1,10 +1,10 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, onTestFinished } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { SessionStatus } from "../../src/core/session-io.ts"
 import { TaskCleanupError } from "../../src/core/session-task.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
@@ -58,7 +58,7 @@ it.each([
       sleep: async () => {},
     },
   )
-  const store = new JsonlThreadStore({ root: join(root, "store") })
+  const store = await openTestSqliteThreadStore(join(root, "store"))
   const manager = new ThreadManager({
     store,
     createTurnProcessor: () =>

@@ -34,7 +34,7 @@ async function fixture(
   await writeFile(join(incoming, "crashed-upload"), png)
   const assets = createRolloutAssets(root, {
     withMutationLease: async (id, mutate) => {
-      await mkdir(join(root, "rollouts", id), { recursive: true })
+      await mkdir(join(root, "files", id), { recursive: true })
       return mutate()
     },
     ...(options.validateImage === undefined
@@ -172,7 +172,7 @@ describe("binary attachment uploads", () => {
     const id = randomUUID()
     expect((await f.put(id, Buffer.from("not an image"))).status).toBe(400)
     expect(await readdir(f.incoming)).toEqual([])
-    expect(await readdir(join(f.root, "rollouts"))).toEqual([])
+    expect(await readdir(join(f.root, "files"))).toEqual([])
     expect(await attachment(await f.put(id))).toMatchObject({
       sizeBytes: png.length,
     })
@@ -467,7 +467,7 @@ describe("binary attachment uploads", () => {
     f.gate.close()
     await f.gate.shutdown()
     expect(await readdir(f.incoming)).toEqual([])
-    expect(await readdir(join(f.root, "rollouts"))).toEqual([])
+    expect(await readdir(join(f.root, "files"))).toEqual([])
   })
   it("reports unexpected cleanup failures even after the client disconnects", async () => {
     const f = await fixture()

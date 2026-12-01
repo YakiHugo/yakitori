@@ -156,11 +156,7 @@ export async function mapStoredThread(
   }
 }
 
-// Resolves which of the referenced projectIds still exist. Returns undefined
-// when no project store is configured (projectIds then pass through); with a
-// store, an id absent from the result reads as no project — the append-only
-// orphan-on-delete contract, deliberately replacing Codex's `ON DELETE SET
-// NULL` UPDATE, which a JSONL rollout cannot perform.
+// A deleted project is hidden from navigation while its original ID remains in session history.
 export async function liveProjectIds(
   options: ThreadServerHandlerOptions,
   threads: readonly Readonly<{ projectId?: string }>[],

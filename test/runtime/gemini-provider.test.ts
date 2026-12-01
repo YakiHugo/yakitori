@@ -1,3 +1,4 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import {
   createServer,
@@ -8,14 +9,16 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { ContextManager } from "../../src/core/context-manager.ts"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { isModelMessage, type ModelMessage } from "../../src/kernel/index.ts"
 import {
   createGeminiProvider,
   toGeminiContents,
 } from "../../src/runtime/providers/gemini-provider.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
+import type {
+  ModelRequest,
+  ModelStreamEvent,
+} from "../../src/runtime/models/model.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import {
   createToolRegistry,
@@ -390,7 +393,7 @@ describe("native Gemini provider", () => {
       },
       async (baseURL) => {
         const root = await mkdtemp(join(tmpdir(), "yakitori-native-gemini-"))
-        const store = new JsonlThreadStore({ root })
+        const store = await openTestSqliteThreadStore(root)
         const tools = createToolRegistry([
           {
             toolName: plainToolName("inspect"),
@@ -467,7 +470,7 @@ describe("native Gemini provider", () => {
             ]),
           )
           await manager.shutdown()
-          const reopened = new JsonlThreadStore({ root })
+          const reopened = await openTestSqliteThreadStore(root)
           const stored = await reopened.readThread(thread.id)
           if (stored === undefined) throw new Error("Missing thread")
           const history = ContextManager.fromStoredThread(stored)

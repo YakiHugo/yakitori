@@ -7,7 +7,7 @@ import { createSessionTitleGenerator } from "../../src/server/session-title.ts"
 
 it("preserves a manual rename committed after the generated title's final read", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-title-race-"))
-  const store = createTestSessionStorage({ root })
+  const store = await createTestSessionStorage({ root })
   const sessionId = "session_title_race"
   try {
     await store.createThread({
@@ -18,11 +18,10 @@ it("preserves a manual rename committed after the generated title's final read",
     })
     await store.persistThread(sessionId, "turn_start")
     const write = store.sidebar.update.bind(store.sidebar)
-    const competing = createTestSessionStorage({ root })
     // Commit a genuine competing storage write after generation has finished
     // its last read, immediately before its write reaches the storage lock.
     vi.spyOn(store.sidebar, "update").mockImplementation(async (...args) => {
-      await competing.sidebar.update({
+      await write({
         type: "session",
         sessionId,
         title: "Manual title",
@@ -53,7 +52,7 @@ it("preserves a manual rename committed after the generated title's final read",
       "Manual title",
     )
     await store.shutdownThread(sessionId)
-    const reopened = createTestSessionStorage({ root })
+    const reopened = await createTestSessionStorage({ root })
     expect((await reopened.sidebar.presentation(sessionId)).title).toBe(
       "Manual title",
     )

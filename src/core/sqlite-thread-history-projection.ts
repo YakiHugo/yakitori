@@ -1,9 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { HistoryLocation } from "../protocol/application.ts"
-import type { DisplayWindow, RolloutRecordLocation } from "./display-window.ts"
+import type { DisplayWindow } from "./display-window.ts"
 import type {
   StoredRolloutItem,
-  ThreadMetadata,
   ThreadSummary,
   ThreadStatusProjection,
 } from "./rollout.ts"
@@ -11,7 +10,6 @@ import { sessionCacheExpiry } from "./session-cache-expiry.ts"
 import {
   type ProjectedThreadRow,
   projectedThreadSummary,
-  SqliteRolloutProjection,
 } from "./sqlite-rollout-projection.ts"
 import {
   applyDisplayEntries,
@@ -37,25 +35,24 @@ import type {
   CompletedTurnsRead,
 } from "./thread-store.ts"
 
-export class SqliteThreadHistoryProjection extends SqliteRolloutProjection {
-  constructor(databasePath: string) {
-    super(databasePath, 4, dropHistoryTables, createHistoryTables)
+export class SqliteThreadHistoryProjection {
+  readonly database: DatabaseSync
+  constructor(database: DatabaseSync) {
+    this.database = database
+    createHistoryTables(database)
   }
-
-  protected applyEntries(
+  applyEntries(
     threadId: string,
     entries: readonly StoredRolloutItem[],
-    locations: ReadonlyMap<number, RolloutRecordLocation> | undefined,
     previousStatus: ThreadStatusProjection,
-  ): void {
+  ) {
     applyDisplayEntries(
       this.database,
       threadId,
       entries,
       previousStatus.activeTurnId,
     )
-    if (locations !== undefined)
-      indexTranscriptLocations(this.database, threadId, entries, locations)
+    indexTranscriptLocations(this.database, threadId, entries)
     const previous = this.readModelRouting(threadId) ?? {}
     const current = advanceThreadModelRouting(previous, entries)
     if (current !== previous)
@@ -76,28 +73,12 @@ export class SqliteThreadHistoryProjection extends SqliteRolloutProjection {
       : (JSON.parse(row.routing_json) as ThreadModelRouting)
   }
 
-  readCurrentSummary(
-    metadata: ThreadMetadata,
-    rollout: Readonly<{ size: number; mtimeMs: number }>,
-  ): ThreadSummary | undefined {
+  readSummary(id: string): ThreadSummary | undefined {
     const row = this.database
-      .prepare(`
-        SELECT thread.thread_id, thread.metadata_json, thread.seq, thread.title,
-               thread.status_json
-        FROM projection_threads AS thread JOIN rollout_checkpoints AS checkpoint
-          ON checkpoint.thread_id = thread.thread_id
-        WHERE thread.thread_id = ? AND checkpoint.rollout_id = ?
-          AND checkpoint.end_byte_offset = ? AND thread.rollout_mtime_ms = ?
-          AND json_extract(thread.metadata_json, '$.rolloutId') = checkpoint.rollout_id
-      `)
-      .get(metadata.id, metadata.rolloutId, rollout.size, rollout.mtimeMs) as
-      | ProjectedThreadRow
-      | undefined
-    return row === undefined
-      ? undefined
-      : { ...projectedThreadSummary(row), ...metadata }
+      .prepare("SELECT * FROM projection_threads WHERE thread_id=?")
+      .get(id) as ProjectedThreadRow | undefined
+    return row && projectedThreadSummary(row)
   }
-
   readDisplayWindow(
     threadId: string,
     before = Number.MAX_SAFE_INTEGER,
@@ -303,16 +284,6 @@ export class SqliteThreadHistoryProjection extends SqliteRolloutProjection {
   findTranscriptItem(threadId: string, itemId: string, through?: number) {
     return findTranscriptLocation(this.database, threadId, itemId, through)
   }
-}
-
-function dropHistoryTables(database: DatabaseSync): void {
-  database.exec(`
-    DROP TABLE IF EXISTS thread_turns;
-    DROP TABLE IF EXISTS display_records;
-    DROP TABLE IF EXISTS thread_items;
-    DROP TABLE IF EXISTS transcript_locations;
-    DROP TABLE IF EXISTS history_routing;
-  `)
 }
 
 function createHistoryTables(database: DatabaseSync): void {

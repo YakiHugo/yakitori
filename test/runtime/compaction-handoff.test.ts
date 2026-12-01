@@ -1,10 +1,10 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { isJsonObject, type JsonObject } from "../../src/kernel/index.ts"
 import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
@@ -106,7 +106,7 @@ it.each([
     throw new Error("Missing test server address")
   const baseURL = `http://127.0.0.1:${address.port}/v1`
   const managers: ThreadManager[] = []
-  const createManager = () => {
+  const createManager = async () => {
     // Recreate both the provider and store so replay relies on durable history
     // and stable account identity, rather than a previous transport's state.
     const registry = createProviderRegistry({
@@ -140,7 +140,7 @@ it.each([
       }),
     })
     const manager = new ThreadManager({
-      store: new JsonlThreadStore({ root }),
+      store: await openTestSqliteThreadStore(root),
       createTurnProcessor: () =>
         createTurnProcessor({
           modelClient: registry.createClient(),
@@ -153,7 +153,7 @@ it.each([
     return manager
   }
   try {
-    const manager = createManager()
+    const manager = await createManager()
     const thread = await manager.createThread({
       workingDirectory: root,
       mateId: "mate",
@@ -168,7 +168,7 @@ it.each([
         .toEqual({ completed: `Answer ${index + 1}` })
     }
     await manager.shutdown()
-    const resumedManager = createManager()
+    const resumedManager = await createManager()
     const resumed = await resumedManager.resumeThread(thread.id)
     if (resumed === undefined) throw new Error("Missing restored thread")
     const restoredCheckpoint = resumed
@@ -220,7 +220,7 @@ it.each([
     expect(targetInput).not.toContain("opaque-model-a-state")
     await resumedManager.shutdown()
 
-    const continued = await createManager().resumeThread(thread.id)
+    const continued = await (await createManager()).resumeThread(thread.id)
     if (continued === undefined) throw new Error("Missing converted thread")
     await continued.startIfIdle({
       content: inputFixture([

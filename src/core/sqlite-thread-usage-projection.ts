@@ -7,141 +7,85 @@ export type {
 } from "../protocol/usage.ts"
 
 import type { DatabaseSync } from "node:sqlite"
-import { closeSqliteDatabase, openSqliteDatabase } from "../kernel/sqlite.ts"
-import type { StoredThread } from "./rollout.ts"
-import {
-  type RolloutProjectionStamp,
-  unstampedProjection,
-} from "./sqlite-rollout-projection.ts"
-import type { UsageHistory } from "./usage-history.ts"
+import type {
+  StoredRolloutItem,
+  StoredThread,
+  ThreadMetadata,
+} from "./rollout.ts"
 
-export type ThreadUsageProjectionStamp = RolloutProjectionStamp
-
-type StampRow = Readonly<{
-  metadata_size: number
-  metadata_mtime_ms: number
-  rollout_size: number
-  rollout_mtime_ms: number
-}>
-
-const schemaVersion = 6
-
-// Disposable SQLite materialization of turn and auxiliary token usage. The rollout
-// remains authoritative; stamps let readers rebuild only stale projections.
 export class SqliteThreadUsageProjection {
   readonly #database: DatabaseSync
-
-  constructor(databasePath: string) {
-    this.#database = openSqliteDatabase(databasePath, { profile: "projection" })
-    try {
-      initializeDatabase(this.#database)
-    } catch (error) {
-      closeSqliteDatabase(this.#database)
-      throw error
-    }
+  constructor(db: DatabaseSync) {
+    this.#database = db
+    initializeDatabase(db)
   }
 
-  close(): void {
-    closeSqliteDatabase(this.#database)
+  rebuild(stored: StoredThread) {
+    this.delete(stored.metadata.id)
+    this.append(stored.metadata, stored.rollout)
   }
 
-  indexedThreadIds(): readonly string[] {
-    const rows = this.#database
-      .prepare("SELECT thread_id FROM usage_threads")
-      .all() as unknown as ReadonlyArray<Readonly<{ thread_id: string }>>
-    return rows.map((row) => row.thread_id)
-  }
-
-  isCurrent(threadId: string, stamp: ThreadUsageProjectionStamp): boolean {
-    const row = this.#database
-      .prepare(`
-        SELECT metadata_size, metadata_mtime_ms, rollout_size, rollout_mtime_ms
-        FROM usage_threads
-        WHERE thread_id = ?
-      `)
-      .get(threadId) as StampRow | undefined
-    return (
-      row?.metadata_size === stamp.metadataSize &&
-      row?.metadata_mtime_ms === stamp.metadataMtimeMs &&
-      row?.rollout_size === stamp.rolloutSize &&
-      row?.rollout_mtime_ms === stamp.rolloutMtimeMs
-    )
-  }
-
-  rebuild(
-    stored: StoredThread | UsageHistory,
-    stamp: ThreadUsageProjectionStamp = unstampedProjection,
-  ): void {
-    this.#database.exec("BEGIN")
-    try {
-      this.#database
-        .prepare("DELETE FROM usage_threads WHERE thread_id = ?")
-        .run(stored.metadata.id)
-      this.#database
-        .prepare(`
-          INSERT INTO usage_threads (
-            thread_id, title, updated_at,
-            metadata_size, metadata_mtime_ms, rollout_size, rollout_mtime_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          stored.metadata.id,
-          stored.metadata.title ?? "",
-          stored.metadata.updatedAt,
-          stamp.metadataSize,
-          stamp.metadataMtimeMs,
-          stamp.rolloutSize,
-          stamp.rolloutMtimeMs,
-        )
-      const insertTurn = this.#database.prepare(`
-        INSERT OR REPLACE INTO usage_turns (
+  append(metadata: ThreadMetadata, entries: readonly StoredRolloutItem[]) {
+    this.#database
+      .prepare(`INSERT INTO usage_threads VALUES (?,?,?) ON CONFLICT(thread_id) DO UPDATE
+    SET updated_at=excluded.updated_at, title=excluded.title`)
+      .run(metadata.id, metadata.title ?? "", metadata.updatedAt)
+    const insertTurn = this.#database.prepare(`
+        INSERT INTO usage_turns (
           thread_id, origin_rollout_id, origin_thread_id, completion_seq, turn_id, source_kind, occurred_at, provider, model,
           input_tokens, output_tokens,
           cache_read_input_tokens, cache_write_input_tokens
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(thread_id,origin_rollout_id,source_kind,turn_id) DO UPDATE SET
+          completion_seq=excluded.completion_seq,occurred_at=excluded.occurred_at,provider=excluded.provider,model=excluded.model,
+          input_tokens=excluded.input_tokens,output_tokens=excluded.output_tokens,
+          cache_read_input_tokens=excluded.cache_read_input_tokens,cache_write_input_tokens=excluded.cache_write_input_tokens
+        WHERE excluded.completion_seq>=usage_turns.completion_seq
       `)
-      const turnModels = new Map<string, { provider: string; model: string }>()
-      for (const record of stored.rollout) {
-        const item = record.item
-        if (item.type === "turn_context") {
-          turnModels.set(item.context.turnId, {
-            provider: item.context.selection.provider,
-            model: item.context.selection.model,
-          })
-          continue
-        }
-        if (
-          (item.type !== "turn_completed" &&
-            item.type !== "turn_usage" &&
-            item.type !== "auxiliary_usage") ||
-          item.usage === undefined
+    const setModel = this.#database.prepare(
+      "INSERT OR REPLACE INTO usage_models VALUES (?,?,?,?)",
+    )
+    const model = this.#database.prepare(
+      "SELECT provider,model FROM usage_models WHERE thread_id=? AND turn_id=?",
+    )
+    for (const record of entries) {
+      const item = record.item
+      if (item.type === "turn_context") {
+        setModel.run(
+          metadata.id,
+          item.context.turnId,
+          item.context.selection.provider,
+          item.context.selection.model,
         )
-          continue
-        // Keep every retained copy: an ancestor's metadata can be deleted while
-        // a fork still references its physical history. The SQL view deduplicates
-        // by physical rollout, source and accounting ID, independent of metadata.
-        const auxiliary = item.type === "auxiliary_usage"
-        const target = auxiliary ? item : turnModels.get(item.turnId)
-        insertTurn.run(
-          stored.metadata.id,
-          record.rolloutId,
-          record.threadId,
-          record.seq,
-          auxiliary ? item.requestId : item.turnId,
-          auxiliary ? item.source : "turn",
-          auxiliary ? item.occurredAt : record.createdAt,
-          target?.provider ?? "",
-          target?.model ?? "",
-          item.usage.inputTokens,
-          item.usage.outputTokens,
-          item.usage.cacheReadInputTokens ?? 0,
-          item.usage.cacheWriteInputTokens ?? 0,
-        )
+        continue
       }
-      this.#database.exec("COMMIT")
-    } catch (error) {
-      this.#database.exec("ROLLBACK")
-      throw error
+      if (
+        (item.type !== "turn_completed" &&
+          item.type !== "turn_usage" &&
+          item.type !== "auxiliary_usage") ||
+        item.usage === undefined
+      )
+        continue
+      // Keep every retained copy: an ancestor's metadata can be deleted while
+      // a fork still references its physical history. The SQL view deduplicates
+      // by physical rollout, source and accounting ID, independent of metadata.
+      const auxiliary = item.type === "auxiliary_usage"
+      const target = auxiliary ? item : model.get(metadata.id, item.turnId)
+      insertTurn.run(
+        metadata.id,
+        record.rolloutId,
+        record.threadId,
+        record.seq,
+        auxiliary ? item.requestId : item.turnId,
+        auxiliary ? item.source : "turn",
+        auxiliary ? item.occurredAt : record.createdAt,
+        target?.provider ?? "",
+        target?.model ?? "",
+        item.usage.inputTokens,
+        item.usage.outputTokens,
+        item.usage.cacheReadInputTokens ?? 0,
+        item.usage.cacheWriteInputTokens ?? 0,
+      )
     }
   }
 
@@ -290,27 +234,14 @@ function totalsFromRow(row: TotalsRow) {
 }
 
 function initializeDatabase(database: DatabaseSync): void {
-  const version = database.prepare("PRAGMA user_version").get() as
-    | Readonly<{ user_version: number }>
-    | undefined
-  if ((version?.user_version ?? 0) !== schemaVersion) {
-    database.exec(`
-      DROP VIEW IF EXISTS usage_unique_turns;
-      DROP TABLE IF EXISTS usage_turns;
-      DROP TABLE IF EXISTS usage_threads;
-    `)
-  }
   database.exec(`
     CREATE TABLE IF NOT EXISTS usage_threads (
       thread_id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      metadata_size INTEGER NOT NULL,
-      metadata_mtime_ms REAL NOT NULL,
-      rollout_size INTEGER NOT NULL,
-      rollout_mtime_ms REAL NOT NULL
+      updated_at TEXT NOT NULL
     ) STRICT;
 
+    CREATE TABLE IF NOT EXISTS usage_models (thread_id TEXT REFERENCES usage_threads(thread_id) ON DELETE CASCADE, turn_id TEXT, provider TEXT, model TEXT, PRIMARY KEY(thread_id,turn_id)) STRICT;
     CREATE TABLE IF NOT EXISTS usage_turns (
       thread_id TEXT NOT NULL REFERENCES usage_threads(thread_id) ON DELETE CASCADE,
       origin_rollout_id TEXT NOT NULL,
@@ -342,6 +273,6 @@ function initializeDatabase(database: DatabaseSync): void {
       ) AS usage_rank FROM usage_turns
     ) WHERE usage_rank = 1;
 
-    PRAGMA user_version = ${schemaVersion};
+
   `)
 }

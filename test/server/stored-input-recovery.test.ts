@@ -1,5 +1,5 @@
 import { createTestSessionStorage } from "../support/session-storage.ts"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -25,7 +25,7 @@ describe("stored input recovery", () => {
   ] as const)("restores %s input, editor positions and references without rewriting history or repeating an accepted queued request", async (format) => {
     const f = await recoveryFixture(format)
     f.writeQueue("request_saved")
-    const originalBytes = await readFile(f.rolloutPath, "utf8")
+    const originalBytes = await f.store.readThread(f.id)
     const queued = f.queue.list(f.id)[0]
     expect(queued?.input.content).toEqual(f.expected)
     const detail = await f.handlers.readSession({ sessionId: f.id })
@@ -57,7 +57,7 @@ describe("stored input recovery", () => {
     expect(retry).toMatchObject({ ok: false, error: { code: "conflict" } })
     await expect.poll(() => f.queue.list(f.id).length).toBe(0)
     expect(f.runs()).toBe(0)
-    expect(await readFile(f.rolloutPath, "utf8")).toBe(originalBytes)
+    expect(await f.store.readThread(f.id)).toEqual(originalBytes)
     expect(await f.assets.read(f.image.file)).toEqual(f.png)
     const thread = f.manager.getThread(f.id)
     if (thread === undefined) throw new Error("Missing resumed thread")
@@ -143,7 +143,7 @@ describe("stored input recovery", () => {
 async function recoveryFixture(format: "parts" | "text", fingerprint = true) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-stored-input-"))
   const id = "session_00000000-0000-4000-8000-000000000000"
-  const store = createTestSessionStorage({ root })
+  const store = await createTestSessionStorage({ root })
   const queuePath = join(root, "input-queue.sqlite")
   const queue = new InputQueue(queuePath)
   const assets = createRolloutAssets(root, {
@@ -297,7 +297,6 @@ async function recoveryFixture(format: "parts" | "text", fingerprint = true) {
     image,
     png,
     expected,
-    rolloutPath: join(root, "rollouts", id, "rollout.jsonl"),
     runs: () => runs,
     writeQueue(requestId: string) {
       const raw = new DatabaseSync(queuePath)

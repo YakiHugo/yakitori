@@ -1,7 +1,7 @@
 import { createTestSessionStorage } from "../support/session-storage.ts"
-import { cp, mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { RolloutItem } from "../../src/core/rollout.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
@@ -32,7 +32,7 @@ async function setup(
   options: { cold?: boolean; activity?: boolean; steering?: boolean } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-session-loading-"))
-  let store = createTestSessionStorage({ root: join(root, "store") })
+  let store = await createTestSessionStorage({ root: join(root, "store") })
   await store.createThread({
     id: sessionId,
     conversationId: "conversation_loading",
@@ -171,11 +171,8 @@ async function setup(
   await store.flushThread(sessionId)
   if (options.cold) {
     await store.shutdownThread(sessionId)
-    await cp(join(root, "store"), join(root, "cold-store"), {
-      recursive: true,
-      filter: (path) => !basename(path).startsWith("thread-history.sqlite"),
-    })
-    store = createTestSessionStorage({ root: join(root, "cold-store") })
+    await store.close()
+    store = await createTestSessionStorage({ root: join(root, "store") })
   } else {
     await store.readInputAdmissions(sessionId, [])
   }

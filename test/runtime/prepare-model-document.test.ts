@@ -22,7 +22,7 @@ async function context() {
   const root = await mkdtemp(join(tmpdir(), "yakitori-document-projection-"))
   roots.push(root)
   const rolloutId = createSessionId()
-  await mkdir(join(root, "rollouts", rolloutId), { recursive: true })
+  await mkdir(join(root, "files", rolloutId), { recursive: true })
   return {
     workspaceRoot: root,
     rolloutId,

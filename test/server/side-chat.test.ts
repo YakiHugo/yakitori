@@ -818,7 +818,7 @@ describe("temporary side conversations", () => {
     const assets = createRolloutAssets(root, {
       async withMutationLease(id, mutate) {
         if (!owners.has(id)) throw new Error("Missing ephemeral owner")
-        await mkdir(join(root, "rollouts", id), { recursive: true })
+        await mkdir(join(root, "files", id), { recursive: true })
         return mutate()
       },
       async validatePdf(bytes) {
@@ -1072,12 +1072,12 @@ describe("temporary side conversations", () => {
       }
       await service.remove(nested.id)
       expect(owners).toEqual(new Set([parentId]))
-      expect(await readdir(join(root, "rollouts"))).toEqual([])
+      expect(await readdir(join(root, "files"))).toEqual([])
       await expect(
         service.create({ sourceSessionId: parentId }),
       ).rejects.toMatchObject({ code: "ENOENT" })
       expect(owners).toEqual(new Set([parentId]))
-      expect(await readdir(join(root, "rollouts"))).toEqual([])
+      expect(await readdir(join(root, "files"))).toEqual([])
     } finally {
       await service.close()
       await rm(root, { recursive: true, force: true })

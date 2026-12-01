@@ -1,3 +1,4 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -6,13 +7,15 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setImmediate } from "node:timers/promises"
 import { expect, it, onTestFinished } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { SessionStatus } from "../../src/core/session-io.ts"
 import { TaskCleanupError } from "../../src/core/session-task.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
 import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
-import type { ModelStreamEvent, StreamFn } from "../../src/runtime/models/model.ts"
+import type {
+  ModelStreamEvent,
+  StreamFn,
+} from "../../src/runtime/models/model.ts"
 import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
 import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
@@ -215,7 +218,7 @@ async function inferenceFixture(options: {
     ...requestOptions,
     wireApi: "openai_chat_completions",
   })
-  const store = new JsonlThreadStore({ root: join(root, "store") })
+  const store = await openTestSqliteThreadStore(join(root, "store"))
   const manager = new ThreadManager({
     store,
     createTurnProcessor: () =>

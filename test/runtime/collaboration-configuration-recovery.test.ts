@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
@@ -11,7 +11,7 @@ import { createFauxProvider } from "../support/faux-provider.ts"
 
 it("restores and forks historical default tools without rewriting persisted history or instructions", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-collaboration-defaults-"))
-  const oldStore = new JsonlThreadStore({ root })
+  const oldStore = await openTestSqliteThreadStore(root)
   const selection = { provider: "faux", model: "scripted" }
   const { collaborationToolsVersion: _version, ...legacy } =
     SessionConfiguration.create({
@@ -73,13 +73,7 @@ it("restores and forks historical default tools without rewriting persisted hist
     ])
   }
   await oldStore.shutdownThread(old.metadata.id)
-  const rolloutPath = join(
-    root,
-    "rollouts",
-    old.metadata.rolloutId,
-    "rollout.jsonl",
-  )
-  const originalBytes = await readFile(rolloutPath, "utf8")
+  const original = (await oldStore.readThread(old.metadata.id))?.rollout
   const provider = createFauxProvider(
     Array.from({ length: 2 }, () => ({
       assertRequest(request) {
@@ -98,7 +92,7 @@ it("restores and forks historical default tools without rewriting persisted hist
       content: [{ type: "text" as const, text: "recovered" }],
     })),
   )
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   const manager = new ThreadManager({
     store,
     createTurnProcessor: () =>
@@ -116,7 +110,7 @@ it("restores and forks historical default tools without rewriting persisted hist
       sourceThreadId: source.id,
       beforeTurnId: "legacy-cut",
     })
-    expect(await readFile(rolloutPath, "utf8")).toBe(originalBytes)
+    expect((await store.readThread(old.metadata.id))?.rollout).toEqual(original)
     for (const thread of [fork, source]) {
       await thread.startIfIdle({ content: createUserInput("continue") })
       await expect
@@ -130,8 +124,11 @@ it("restores and forks historical default tools without rewriting persisted hist
       expect(configurations?.at(-1)?.collaborationToolsVersion).toBe(2)
     }
     expect(
-      (await readFile(rolloutPath, "utf8")).startsWith(originalBytes),
-    ).toBe(true)
+      (await store.readThread(old.metadata.id))?.rollout.slice(
+        0,
+        original?.length,
+      ),
+    ).toEqual(original)
   } finally {
     await manager.shutdown()
     await rm(root, { recursive: true, force: true })

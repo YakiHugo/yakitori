@@ -1,13 +1,13 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 
 it("releases a physical child writer when seeding fails and permits retry", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-manager-cleanup-"))
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   const manager = new ThreadManager({
     store,
     createTurnProcessor: () => {
@@ -46,7 +46,7 @@ it("releases a physical child writer when seeding fails and permits retry", asyn
 
 it("removes a physical child created across the shutdown boundary", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-manager-shutdown-"))
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   const manager = new ThreadManager({
     store,
     createTurnProcessor: () => {
@@ -75,7 +75,7 @@ it("removes a physical child created across the shutdown boundary", async () => 
 
 it("releases and removes a fork created across the shutdown boundary", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-manager-fork-"))
-  const store = new JsonlThreadStore({ root })
+  const store = await openTestSqliteThreadStore(root)
   const manager = new ThreadManager({
     store,
     createTurnProcessor: () => ({

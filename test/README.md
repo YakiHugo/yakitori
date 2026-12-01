@@ -7,11 +7,11 @@ named `gui` does not imply that a contract needs a rendered component.
 
 - **Execution and recovery:** `runtime/turn-processor.test.ts` and
   `runtime/durable-turn-contracts.test.ts` own turn lifecycle, cancellation,
-  tool effects and recovery. Use the real JSONL store
+  tool effects and recovery. Use the real SQLite store
   when claiming durability; reopen it with a new manager when claiming restart
   recovery. A transport retry is not a promise of exactly-once external effects
   across an arbitrary process crash.
-- **History and assets:** `core/jsonl-thread-store.test.ts` and
+- **History and assets:** `core/thread-store-contracts.test.ts` and
   `kernel/rollout-assets.test.ts` own durable ordering, attachment bytes,
   request ownership and rollback. Use real temporary files. Cross-layer tests
   still own their RPC/transport wiring; a store round trip cannot replace them.

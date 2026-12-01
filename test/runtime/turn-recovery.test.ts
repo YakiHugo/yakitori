@@ -10,7 +10,10 @@ import {
   reduceExecutionView,
 } from "../../src/gui/execution-view.ts"
 import { createRequestId } from "../../src/kernel/ids.ts"
-import { ModelStopReason, type StreamFn } from "../../src/runtime/models/model.ts"
+import {
+  ModelStopReason,
+  type StreamFn,
+} from "../../src/runtime/models/model.ts"
 import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
 import { createStaticModelsManager } from "../../src/runtime/models/models-manager.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
@@ -870,7 +873,7 @@ function deferred() {
 
 async function fixture(stream: StreamFn, tools: RuntimeTool[]) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-turn-recovery-"))
-  const store = createTestSessionStorage({ root: join(root, "store") })
+  const store = await createTestSessionStorage({ root: join(root, "store") })
   const models = createStaticModelsManager("faux")
   const registry = createProviderRegistry({
     faux: createModelProvider({

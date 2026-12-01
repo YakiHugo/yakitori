@@ -1,8 +1,8 @@
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
-import { JsonlThreadStore } from "../../src/core/jsonl-thread-store.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
 import type { ModelRequest, StreamFn } from "../../src/runtime/models/model.ts"
@@ -43,7 +43,7 @@ it("executes a real file tool and recovers durable completion without native con
             },
     }
   }
-  const store = new JsonlThreadStore({ root: join(root, "store") })
+  const store = await openTestSqliteThreadStore(join(root, "store"))
   const createManager = () =>
     new ThreadManager({
       store,

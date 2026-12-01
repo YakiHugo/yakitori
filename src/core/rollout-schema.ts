@@ -20,30 +20,9 @@ import type {
 } from "./rollout.ts"
 import { isInputContent } from "./user-input.ts"
 
-export type RolloutSegment = Readonly<{
-  rolloutId: string
-  sessionMeta: StoredRolloutItem & {
-    item: Extract<RolloutItem, { type: "session_meta" }>
-  }
-  position?: HistoryPosition
-}>
-
 export function requireThreadId(threadId: string): void {
   if (!isStorageKey(threadId)) {
     throw new Error("Thread id contains unsupported characters.")
-  }
-}
-
-export function normalizeMetadata(metadata: ThreadMetadata): ThreadMetadata {
-  const copy = structuredClone(metadata)
-  requireThreadId(copy.id)
-  requireThreadId(copy.rolloutId)
-  return copy
-}
-
-export class InvalidThreadMetadataError extends Error {
-  constructor(threadId: string, options?: ErrorOptions) {
-    super(`Thread ${threadId} has invalid metadata.`, options)
   }
 }
 
@@ -88,17 +67,6 @@ export function isThreadMetadata(value: unknown): value is ThreadMetadata {
   )
 }
 
-export function isJsonlThreadMetadata(value: unknown): value is ThreadMetadata {
-  return isThreadMetadata(value) && hasJsonlPosition(value)
-}
-
-function hasJsonlPosition(metadata: ThreadMetadata): boolean {
-  return (
-    metadata.historyBase === undefined ||
-    metadata.historyBase.endByteOffset !== undefined
-  )
-}
-
 function isGitInfo(value: unknown): boolean {
   return (
     isRecord(value) &&
@@ -110,142 +78,6 @@ function isGitInfo(value: unknown): boolean {
       value.branch !== undefined ||
       value.originUrl !== undefined)
   )
-}
-
-export function parseRolloutLine(line: string): StoredRolloutItem {
-  const value = normalizeStoredModelContent(JSON.parse(line))
-  if (!isJsonlStoredRolloutItem(value)) {
-    throw new Error("Rollout contains an invalid item.")
-  }
-  return value
-}
-
-export function validateRolloutSegment(
-  records: readonly StoredRolloutItem[],
-  segment: RolloutSegment,
-): void {
-  const metadata = segment.sessionMeta.item.metadata
-  const startSeq = metadata.historyBase?.endSeqExclusive ?? 1
-  let expectedSeq: number | undefined
-  for (const record of records) {
-    if (record.item.type === "session_meta") {
-      if (expectedSeq !== undefined || record.seq !== 0) {
-        throw new Error(
-          `Rollout ${segment.rolloutId} has invalid local ordering.`,
-        )
-      }
-      expectedSeq = startSeq
-      continue
-    }
-    if (
-      record.rolloutId !== segment.rolloutId ||
-      record.threadId !== metadata.id ||
-      record.seq < startSeq ||
-      (expectedSeq !== undefined && record.seq !== expectedSeq) ||
-      (segment.position !== undefined &&
-        record.seq >= segment.position.endSeqExclusive)
-    ) {
-      throw new Error(
-        `Rollout ${segment.rolloutId} has invalid local ordering.`,
-      )
-    }
-    expectedSeq = record.seq + 1
-  }
-}
-
-export function normalizeStoredModelContent(value: unknown): unknown {
-  if (!isRecord(value) || !isRecord(value.item)) return value
-  const rollout = value.item
-  const normalizeReasoning = (block: unknown): unknown => {
-    if (
-      !isRecord(block) ||
-      block.type !== "reasoning" ||
-      !("representation" in block)
-    )
-      return block
-    const { representation, ...reasoning } = block
-    return { ...reasoning, format: reasoning.format ?? representation }
-  }
-  if (
-    rollout.type === "item_completed" &&
-    isRecord(rollout.item) &&
-    rollout.item.type === "reasoning"
-  ) {
-    return {
-      ...value,
-      item: { ...rollout, item: normalizeReasoning(rollout.item) },
-    }
-  }
-  const normalize = (envelope: unknown): unknown => {
-    if (!isRecord(envelope) || !isRecord(envelope.item)) return envelope
-    const message = envelope.item
-    if (message.role === "assistant" && Array.isArray(message.content)) {
-      return {
-        ...envelope,
-        item: { ...message, content: message.content.map(normalizeReasoning) },
-      }
-    }
-    if (message.role === "tool" && typeof message.content === "string") {
-      const { images, documents, ...tool } = message
-      if (
-        (images !== undefined && !Array.isArray(images)) ||
-        (documents !== undefined && !Array.isArray(documents))
-      )
-        return envelope
-      if (
-        (images ?? []).some(
-          (block: unknown) => !isRecord(block) || block.type !== "image",
-        ) ||
-        (documents ?? []).some(
-          (block: unknown) => !isRecord(block) || block.type !== "document",
-        )
-      )
-        return envelope
-      // The old format already lost interleaving; preserve its actual text,
-      // images, documents order without guessing or rewriting stored bytes.
-      const canonical = {
-        ...tool,
-        content: [
-          { type: "text", text: message.content },
-          ...(images ?? []),
-          ...(documents ?? []),
-        ],
-      }
-      return isModelMessage(canonical)
-        ? { ...envelope, item: canonical }
-        : envelope
-    }
-    if (
-      message.role !== "user" ||
-      !Array.isArray(message.images) ||
-      !message.images.every(
-        (block) => isRecord(block) && block.type === "image",
-      ) ||
-      !Array.isArray(message.content) ||
-      !message.content.every(
-        (block) => isRecord(block) && block.type === "text",
-      )
-    )
-      return envelope
-    const { images, ...user } = message
-    // Validate the original text-only portion as well as the combined result.
-    // Mixed new content plus a legacy side array is ambiguous and stays invalid.
-    if (!isModelMessage(user)) return envelope
-    const canonical = { ...user, content: [...message.content, ...images] }
-    return isModelMessage(canonical)
-      ? { ...envelope, item: canonical }
-      : envelope
-  }
-  if (rollout.type === "response_item" || rollout.type === "agent_message") {
-    return { ...value, item: { ...rollout, item: normalize(rollout.item) } }
-  }
-  if (rollout.type === "compacted" && Array.isArray(rollout.replacement)) {
-    return {
-      ...value,
-      item: { ...rollout, replacement: rollout.replacement.map(normalize) },
-    }
-  }
-  return value
 }
 
 export function isStoredRolloutItem(
@@ -261,16 +93,6 @@ export function isStoredRolloutItem(
     value.seq >= 0 &&
     typeof value.createdAt === "string" &&
     isRolloutItem(value.item)
-  )
-}
-
-export function isJsonlStoredRolloutItem(
-  value: unknown,
-): value is StoredRolloutItem {
-  return (
-    isStoredRolloutItem(value) &&
-    (value.item.type !== "session_meta" ||
-      hasJsonlPosition(value.item.metadata))
   )
 }
 
@@ -687,10 +509,7 @@ function isHistoryPosition(value: unknown): value is HistoryPosition {
     isRecord(value) &&
     isStorageKey(value.rolloutId) &&
     Number.isInteger(value.endSeqExclusive) &&
-    Number(value.endSeqExclusive) >= 1 &&
-    (value.endByteOffset === undefined ||
-      (Number.isSafeInteger(value.endByteOffset) &&
-        Number(value.endByteOffset) > 0))
+    Number(value.endSeqExclusive) >= 1
   )
 }
 

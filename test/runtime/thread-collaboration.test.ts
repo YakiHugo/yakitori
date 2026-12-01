@@ -19,8 +19,8 @@ import {
 async function fixture(script: readonly FauxScriptedResponse[]) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-thread-collaboration-"))
   const provider = createFauxProvider(script)
-  const start = () => {
-    const store = createTestSessionStorage({ root })
+  const start = async () => {
+    const store = await createTestSessionStorage({ root })
     const manager = new ThreadManager({
       store,
       createTurnProcessor: () =>
@@ -37,7 +37,7 @@ async function fixture(script: readonly FauxScriptedResponse[]) {
     })
     return { store, manager, service }
   }
-  const first = start()
+  const first = await start()
   const source = await first.manager.createThread({
     title: "Source",
     workingDirectory: process.cwd(),
@@ -323,7 +323,7 @@ describe("independent session collaboration", () => {
     const f = await fixture([
       { content: [{ type: "text", text: "archived session result" }] },
     ])
-    let restarted: ReturnType<typeof f.start> | undefined
+    let restarted: Awaited<ReturnType<typeof f.start>> | undefined
     try {
       await f.store.sidebar.update({
         type: "session",
@@ -357,7 +357,7 @@ describe("independent session collaboration", () => {
       ).toContain("archived session result")
 
       await f.manager.shutdown()
-      restarted = f.start()
+      restarted = await f.start()
       const restored = restarted.service.bind(f.source.id)
       expect(await restored.send(request)).toMatchObject({
         ...sent,
@@ -378,7 +378,7 @@ describe("independent session collaboration", () => {
       { content: [{ type: "text", text: "independent result" }] },
       { content: [{ type: "text", text: "later unrelated answer" }] },
     ])
-    let restarted: ReturnType<typeof f.start> | undefined
+    let restarted: Awaited<ReturnType<typeof f.start>> | undefined
     try {
       const control = f.service.bind(f.source.id)
       const request = {
@@ -421,7 +421,7 @@ describe("independent session collaboration", () => {
       await expect.poll(() => f.target.status).toBe("idle")
       expect(await control.wait([sent], 0)).toEqual(result)
       await f.manager.shutdown()
-      restarted = f.start()
+      restarted = await f.start()
       const restored = restarted.service.bind(f.source.id)
       expect(await restored.send(request)).toMatchObject({
         ...sent,
@@ -449,7 +449,7 @@ describe("independent session collaboration", () => {
       { content: [{ type: "text", text: "visible baseline" }] },
       { content: [{ type: "text", text: answer }] },
     ])
-    let restarted: ReturnType<typeof f.start> | undefined
+    let restarted: Awaited<ReturnType<typeof f.start>> | undefined
     try {
       const baseline = await f.target.startIfIdle({
         content: createUserInput("keep this turn"),
@@ -559,7 +559,7 @@ describe("independent session collaboration", () => {
       expect(await control.wait([sent], 0)).toEqual(completed)
 
       await f.manager.shutdown()
-      restarted = f.start()
+      restarted = await f.start()
       const restored = restarted.service.bind(f.source.id)
       expect(restarted.manager.getThread(f.target.id)).toBeUndefined()
       expect(await restored.send(request)).toEqual({

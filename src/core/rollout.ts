@@ -28,8 +28,6 @@ import type { InputContent } from "./user-input.ts"
 export type HistoryPosition = Readonly<{
   rolloutId: string
   endSeqExclusive: number
-  // JSONL additionally pins the physical byte boundary of its prefix.
-  endByteOffset?: number
 }>
 
 export type ThreadMetadata = Readonly<{
