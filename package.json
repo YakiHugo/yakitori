@@ -9,6 +9,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "session:export": "node scripts/export-session.ts",
     "dev": "pnpm build:desktop && pnpm run --parallel \"/^dev:(gui|shell)$/\"",
     "dev:web": "pnpm run --parallel \"/^dev:(gui|server)$/\"",
     "build": "pnpm build:gui && pnpm build:desktop",

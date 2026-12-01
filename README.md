@@ -218,3 +218,13 @@ checkout and its native module builds untouched:
 ```sh
 pnpm app:update --build
 ```
+
+## Export a session
+
+Export the current visible history of a native session from a read-only SQLite snapshot. Forks include their inherited prefix. The command writes to standard output and can run while Yakitori is open.
+
+```sh
+pnpm session:export --database ~/.yakitori/sessions/sessions.sqlite --session "$SESSION_ID" --format markdown
+```
+
+Use `--format jsonl` for one complete stored event per line. Attachment references point to the adjacent `files/` directory.

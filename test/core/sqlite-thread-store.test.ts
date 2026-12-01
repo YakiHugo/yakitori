@@ -334,6 +334,26 @@ it("restores the model history and exact instruction text for a second turn afte
         : [],
     )
     expect(prompts).toEqual([instructions, instructions])
+    const exportSession = (format: string) =>
+      promisify(execFile)(process.execPath, [
+        "scripts/export-session.ts",
+        "--database",
+        join(root, "sessions.sqlite"),
+        "--session",
+        thread.id,
+        "--format",
+        format,
+      ])
+    const jsonl = await exportSession("jsonl")
+    expect(
+      jsonl.stdout
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual(records)
+    const markdown = await exportSession("markdown")
+    expect(markdown.stdout).toContain(thread.id)
+    expect(markdown.stdout).toContain("first answer")
     const db = new DatabaseSync(join(root, "sessions.sqlite"), {
       readOnly: true,
     })
