@@ -85,6 +85,9 @@ export type ToolOutputBudget = Readonly<{ maxBytes: number; maxLines: number }>
 export type ToolModelContent = Pick<ModelToolResultMessage, "content"> &
   Readonly<{
     // Projection-only metadata; hook additions do not change body completeness.
+    // Whole recovery addresses are indivisible when a preview budget is smaller
+    // than the address itself. These exact text blocks may exceed that budget.
+    recoveryControls?: readonly string[]
     retainedReadText?: boolean
     toolContentTruncated?: boolean
     toolContentBlockCount?: number

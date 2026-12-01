@@ -1333,6 +1333,7 @@ async function executeTurnModelLoop(
                 const {
                   toolContentTruncated,
                   retainedReadText,
+                  recoveryControls,
                   toolContentBlockCount,
                   content,
                 } = await finalizeToolOutput(
@@ -1347,17 +1348,28 @@ async function executeTurnModelLoop(
                   ? clippedFileObservations(grants, retainedReadText === true)
                   : grants
                 return {
-                  ...original,
-                  item: {
-                    ...original.item,
-                    role: "tool" as const,
-                    toolCallId: call.id,
-                    content,
-                    ...(fileObservations.length ? { fileObservations } : {}),
+                  // A complete recovery address has no smaller representation.
+                  // Keep later arrivals from rewriting the same disk artifact.
+                  indivisible:
+                    Boolean(recoveryControls?.length) &&
+                    content.every(
+                      (part) =>
+                        part.type !== "text" ||
+                        recoveryControls?.includes(part.text),
+                    ),
+                  envelope: {
+                    ...original,
+                    item: {
+                      ...original.item,
+                      role: "tool" as const,
+                      toolCallId: call.id,
+                      content,
+                      ...(fileObservations.length ? { fileObservations } : {}),
+                    },
+                    ...(toolContentBlockCount === undefined
+                      ? {}
+                      : { toolContentBlockCount }),
                   },
-                  ...(toolContentBlockCount === undefined
-                    ? {}
-                    : { toolContentBlockCount }),
                 }
               }
               const resultItem = await resultBatch.record(

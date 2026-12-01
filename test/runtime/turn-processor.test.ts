@@ -4972,6 +4972,83 @@ describe("Turn processor", () => {
     ).toBe(false)
   })
 
+  it("can reopen every result and hook when a parallel share is smaller than a recovery address", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yakitori-small-shares-"))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const store = await createTestSessionStorage({ root })
+    const assets = createRolloutAssets(root, {
+      withMutationLease: (id, mutate) =>
+        store.withRolloutAssetMutation(id, mutate),
+    })
+    const calls = Array.from({ length: 4 }, (_, n) => ({
+      type: "tool_call" as const,
+      id: `long_output_${n}`,
+      name: "sample",
+      input: n,
+    }))
+    const hook = "hook feedback ".repeat(60)
+    const body = (n: number) => `entry ${n} `.repeat(100)
+    const provider = createFauxProvider([
+      { stopReason: ModelStopReason.ToolUse, content: calls },
+      { content: [{ type: "text", text: "done" }] },
+    ])
+    const runtime = await createRuntime(
+      provider.stream,
+      createToolRegistry([
+        {
+          toolName: plainToolName("sample"),
+          effect: "observe",
+          supportsParallelToolCalls: true,
+          description: "Read an entry",
+          inputSchema: { type: "integer" },
+          approvalRequirement: { kind: "none" },
+          async execute(n) {
+            return { ok: true, output: null, content: body(Number(n)) }
+          },
+        },
+      ]),
+      {
+        rolloutAssets: assets,
+        executionPolicy: createSessionExecutionPolicy({
+          modelVisibleToolResultBytes: 140,
+          modelVisibleToolResultLines: 2,
+        }),
+        hookRunner: {
+          async dispose() {},
+          async run(event) {
+            return {
+              continue: true,
+              additionalContext:
+                event.event === HookEvent.PostToolUse ? [hook] : [],
+            }
+          },
+        },
+      },
+      undefined,
+      store,
+    )
+    const thread = await runtime.createThread()
+    await thread.startIfIdle({ content: createUserInput("read the entries") })
+    await expect.poll(() => thread.agentStatus).toEqual({ completed: "done" })
+    const stored = await store.readThread(thread.id)
+    if (!stored) throw new Error("Missing rollout")
+    const history = ContextManager.fromStoredThread(stored).snapshot().history
+    for (const [n, call] of calls.entries()) {
+      const result = history.find(
+        ({ item }) => item.role === "tool" && item.toolCallId === call.id,
+      )?.item
+      if (result?.role !== "tool") throw new Error("Missing result")
+      const [bodyPath, hookPath] = toolContentText(result.content).split("\n")
+      if (!bodyPath || !hookPath) throw new Error("Missing recovery address")
+      expect(bodyPath).toMatch(/result\.txt$/)
+      expect(hookPath).toMatch(/hook-context\.txt$/)
+      expect(await readFile(bodyPath, "utf8")).toBe(body(n))
+      expect(await readFile(hookPath, "utf8")).toBe(
+        `<hook_context>\n${hook}\n</hook_context>`,
+      )
+    }
+  })
+
   it("recovers large skill, script and child MCP receipts without exposing private metadata to scripts or history", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-receipts-"))
     cleanups.push(() => rm(root, { recursive: true, force: true }))

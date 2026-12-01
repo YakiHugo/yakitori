@@ -280,6 +280,14 @@ describe("tool result persistence and model projection", () => {
         Buffer.byteLength(toolContentText(projected.content)),
       ).toBeLessThanOrEqual(1024)
       expect(await readFile(output.output_file, "utf8")).toContain("MIDDLE")
+      const tiny = await finalizeToolOutput(
+        result,
+        { maxBytes: 24, maxLines: 1 },
+        ctx,
+      )
+      expect(toolContentText(tiny.content)).toBe(
+        `session_id=${output.session_id} ${output.output_file}`,
+      )
       const finished = await stdin.execute(
         { session_id: output.session_id },
         ctx,
@@ -454,6 +462,12 @@ describe("tool result persistence and model projection", () => {
         /saved to (.+?)\. Use/,
       )?.[1]
       if (path === undefined) throw new Error("Missing recovery path")
+      const tiny = await finalizeToolOutput(
+        result,
+        { maxBytes: 24, maxLines: 1 },
+        ctx,
+      )
+      expect(toolContentText(tiny.content)).toBe(path)
       expect(await readFile(path, "utf8")).toContain("UNIQUE_PAGE_END")
       expect(toolContentText(projected.content)).not.toContain(
         "UNIQUE_PAGE_END",
@@ -466,6 +480,36 @@ describe("tool result persistence and model projection", () => {
         server.close((error) => (error ? reject(error) : resolve())),
       )
     }
+  })
+
+  it("keeps directory pages and read failures inside read_file's own preview", async () => {
+    const ctx = await context()
+    const saves = vi.spyOn(ctx.rolloutAssets, "saveToolFile")
+    for (let n = 0; n < 8; n++)
+      await writeFile(join(ctx.workspaceRoot, `entry-with-a-name-${n}.ts`), "")
+    const tool = createReadFileTool()
+    const limit = { maxBytes: 72, maxLines: 2 }
+    const listing = await tool.execute({ path: "." }, ctx)
+    const error = await tool.execute(
+      { path: ".", ["unknown".repeat(30)]: true },
+      ctx,
+    )
+    expect(listing.ok).toBe(true)
+    expect(error.ok).toBe(false)
+    for (const result of [listing, error]) {
+      const projected = await finalizeToolOutput(
+        result,
+        limit,
+        ctx,
+        "result.txt",
+        "read_file",
+      )
+      expect(projected.toolContentTruncated).toBe(true)
+      expect(
+        Buffer.byteLength(toolContentText(projected.content)),
+      ).toBeLessThanOrEqual(limit.maxBytes)
+    }
+    expect(saves).not.toHaveBeenCalled()
   })
 
   it("does not recursively offload a paginated file read", async () => {

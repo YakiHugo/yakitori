@@ -87,6 +87,38 @@ export function mediaPresentation(
   }
 }
 
+// Preserve ordered media and at least one usable address, even when the
+// model's entire text allowance is smaller than the filesystem path.
+export function recoverablePreview(
+  content: readonly ModelToolContentBlock[],
+  budget: ToolOutputBudget,
+  notice: string,
+  control: string,
+): ToolModelContent {
+  if (fitText(notice, budget) === notice)
+    return {
+      content: boundedContent(content, budget, notice),
+      toolContentTruncated: true,
+    }
+  if (fitText(control, budget) === control)
+    return {
+      content: boundedContent(content, budget, control),
+      toolContentTruncated: true,
+    }
+  let placed = false
+  const blocks = content.flatMap((block): ModelToolContentBlock[] => {
+    if (block.type !== "text") return [block]
+    if (placed) return []
+    placed = true
+    return [{ type: "text", text: control }]
+  })
+  return {
+    content: blocks,
+    recoveryControls: [control],
+    toolContentTruncated: true,
+  }
+}
+
 export async function finalizeToolContent(
   content: readonly ModelToolContentBlock[],
   budget: ToolOutputBudget,
@@ -113,16 +145,10 @@ export async function finalizeToolContent(
     saved === undefined
       ? "[Output truncated. Full output unavailable: no rollout asset storage.]"
       : `[Output truncated. Full text saved to ${saved.path}. Use read_file with offset and limit, or a bounded command for long lines.]`
-  const notice =
-    saved && fitText(fullNotice, budget) !== fullNotice
-      ? saved.path
-      : fullNotice
+  const notice = errorCode ? `${errorCode}: ${fullNotice}` : fullNotice
+  if (saved) return recoverablePreview(content, budget, notice, saved.path)
   return {
-    content: boundedContent(
-      content,
-      budget,
-      errorCode ? `${errorCode}: ${notice}` : notice,
-    ),
+    content: boundedContent(content, budget, notice),
     toolContentTruncated: true,
   }
 }
@@ -141,8 +167,16 @@ export async function finalizeToolOutput(
   if (result.presentation !== undefined) {
     const projected = await result.presentation.toModelContent(budget)
     const text = toolContentText(projected.content)
-    if (fitText(text, budget) !== text)
-      throw new Error("Tool result exceeded its declared output budget.")
+    if (fitText(text, budget) !== text) {
+      const controls = new Set(projected.recoveryControls)
+      const body = toolContentText(
+        projected.content.filter(
+          (part) => part.type !== "text" || !controls.has(part.text),
+        ),
+      )
+      if (fitText(body, budget) !== body)
+        throw new Error("Tool result exceeded its declared output budget.")
+    }
     return {
       ...projected,
       ...(emptyNotice &&
@@ -155,6 +189,19 @@ export async function finalizeToolOutput(
         : {}),
       toolContentTruncated:
         projected.toolContentTruncated ?? text !== result.content,
+    }
+  }
+  if (toolName === "read_file") {
+    // Directory pages and read failures can be obtained again from the same
+    // input, just like the regular-file presentation. Never spill the read.
+    const text = result.content || emptyNotice
+    const notice = result.ok
+      ? "[Read preview truncated. Retry with a smaller limit.]"
+      : `${result.code}: [Read error truncated.]`
+    const preview = textPreview(text, budget, notice)
+    return {
+      content: [{ type: "text", text: preview }],
+      toolContentTruncated: preview !== text,
     }
   }
   return finalizeToolContent(

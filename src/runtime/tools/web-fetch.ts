@@ -4,7 +4,7 @@ import {
   completeWebFetchExecution,
   webFetchExecution,
 } from "./execution-descriptors.ts"
-import { textPreview } from "./result-output.ts"
+import { fitText, recoverablePreview, textPreview } from "./result-output.ts"
 import { plainToolName } from "./tool-name.ts"
 import type {
   RuntimeTool,
@@ -293,21 +293,22 @@ async function buildResult(
           presentation: {
             toModelContent(budget) {
               const notice = `[Page preview truncated. Full received text saved to ${saved.path}. Use read_file with offset and limit, or a bounded command for long lines.${body.truncated ? " Response reception limit reached; saved text is incomplete." : ""}]`
+              const previewBudget = {
+                maxBytes: Math.min(budget.maxBytes, Buffer.byteLength(content)),
+                maxLines: budget.maxLines,
+              }
+              if (fitText(notice, previewBudget) !== notice)
+                return recoverablePreview(
+                  [{ type: "text", text: fullContent }],
+                  previewBudget,
+                  notice,
+                  saved.path,
+                )
               return {
                 content: [
                   {
                     type: "text",
-                    text: textPreview(
-                      fullContent,
-                      {
-                        maxBytes: Math.min(
-                          budget.maxBytes,
-                          Buffer.byteLength(content),
-                        ),
-                        maxLines: budget.maxLines,
-                      },
-                      notice,
-                    ),
+                    text: textPreview(fullContent, previewBudget, notice),
                   },
                 ],
               }

@@ -395,7 +395,7 @@ export async function completeToolItem(
     ? undefined
     : { code: result.code, message: result.message }
   let receiptFile: RolloutAssetReference | undefined
-  if (storage.rolloutAssets) {
+  if (storage.rolloutAssets && started.name !== "read_file") {
     const budget = storage.historyOutputBudget
     const encoded =
       result.receipt?.storage === "spillable" && output !== undefined
@@ -661,9 +661,15 @@ async function executePreparedTool(
                 ),
               },
               projectionContext,
+              "result.txt",
+              prepared.invocation.name,
             )
             return {
               ...body,
+              recoveryControls: [
+                ...(body.recoveryControls ?? []),
+                ...(hook.recoveryControls ?? []),
+              ],
               toolContentBlockCount: body.content.filter(
                 (part) => part.type !== "text" || part.text !== "",
               ).length,
