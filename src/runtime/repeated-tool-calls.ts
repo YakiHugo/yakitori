@@ -47,7 +47,13 @@ export class RepeatedToolCalls {
       name,
       input,
       result.ok
-        ? [visible.content, visible.fileObservations ?? []]
+        ? // Recovery paths contain the fresh call ID. Compare the original
+          // text and keep media/version evidence for observations that changed.
+          [
+            result.content,
+            visible.content.filter((part) => part.type !== "text"),
+            visible.fileObservations ?? [],
+          ]
         : [result.code, result.message],
     ])
     if (signature !== this.#signature) {

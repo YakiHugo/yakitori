@@ -3,13 +3,21 @@ import { RepeatedToolCalls } from "../../src/runtime/repeated-tool-calls.ts"
 
 it("starts a fresh observation streak when the visible result changes", () => {
   const calls = new RepeatedToolCalls()
+  let callId = 0
   function observe(status: string) {
     calls.observe(
       "inspect",
       { target: "current" },
       "observe",
       { ok: true, output: { status }, content: status },
-      { content: [{ type: "text", text: status }] },
+      {
+        content: [
+          {
+            type: "text",
+            text: `Full result saved to /assets/call_${++callId}/result.txt`,
+          },
+        ],
+      },
     )
     return calls.beforeSampling()
   }
