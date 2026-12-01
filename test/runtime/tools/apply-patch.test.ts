@@ -303,6 +303,49 @@ EOF`,
     expect(await readFile(join(root, "File.txt"), "utf8")).toBe("after\n")
   })
 
+  it("shows complete diffs for long additions and deletions that fit the byte budget", async () => {
+    const root = await temporaryDirectory()
+    const tool = createApplyPatchTool()
+    const addedLines = Array.from(
+      { length: 1_500 },
+      (_, index) => `+x${index}`,
+    ).join("\n")
+    const add = await tool.execute(
+      `*** Begin Patch\n*** Add File: many.txt\n${addedLines}\n*** End Patch`,
+      { workspaceRoot: root },
+    )
+    expect(add).toMatchObject({
+      ok: true,
+      output: {
+        changes: [
+          {
+            diff: {
+              text: expect.stringContaining("\n+x1499"),
+              truncated: false,
+            },
+          },
+        ],
+      },
+    })
+    const remove = await tool.execute(
+      "*** Begin Patch\n*** Delete File: many.txt\n*** End Patch",
+      { workspaceRoot: root },
+    )
+    expect(remove).toMatchObject({
+      ok: true,
+      output: {
+        changes: [
+          {
+            diff: {
+              text: expect.stringContaining("\n-x1499"),
+              truncated: false,
+            },
+          },
+        ],
+      },
+    })
+  })
+
   it("preflights a move destination against its observed revision before committing siblings", async () => {
     const root = await temporaryDirectory()
     await writeFile(join(root, "src"), "source")

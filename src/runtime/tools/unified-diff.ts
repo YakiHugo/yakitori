@@ -21,15 +21,18 @@ export function createBoundedUnifiedDiff(
 ): BoundedUnifiedDiff {
   const oldName = input.before === null ? "/dev/null" : `a/${input.path}`
   const newName = input.after === null ? "/dev/null" : `b/${input.path}`
-  const patch = structuredPatch(
-    oldName,
-    newName,
-    (input.before ?? "").replace(/\r\n|\r/gu, "\n"),
-    (input.after ?? "").replace(/\r\n|\r/gu, "\n"),
-    undefined,
-    undefined,
-    { context: 3, maxEditLength: DIFF_EDIT_DISTANCE_LIMIT },
-  )
+  const before = (input.before ?? "").replace(/\r\n|\r/gu, "\n")
+  const after = (input.after ?? "").replace(/\r\n|\r/gu, "\n")
+  const oneSided = before === "" || after === ""
+  // A new or removed file has a single linear hunk. Skip an oversized one
+  // before tokenization; its line prefixes only increase the output size.
+  const patch =
+    oneSided && Buffer.byteLength(before || after) > input.maxBytes
+      ? undefined
+      : structuredPatch(oldName, newName, before, after, undefined, undefined, {
+          context: 3,
+          maxEditLength: oneSided ? Infinity : DIFF_EDIT_DISTANCE_LIMIT,
+        })
   const lines = [`--- ${oldName}\n+++ ${newName}`]
   let bytes = Buffer.byteLength(lines[0] ?? "")
   let truncated = patch === undefined || bytes > input.maxBytes
