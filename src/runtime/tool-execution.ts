@@ -118,7 +118,7 @@ export async function* executeToolCalls(
         })
         if (hookOutcome?.updatedInput !== undefined) {
           invocation = input.toolPlan.resolveInvocation(
-            call.name,
+            invocation.name,
             hookOutcome.updatedInput,
           )
           descriptor = input.toolPlan.describeExecution(

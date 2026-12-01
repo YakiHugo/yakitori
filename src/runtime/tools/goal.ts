@@ -40,6 +40,7 @@ export function createGoalTools(service: GoalToolService): RuntimeTool[] {
         required: [],
       },
       effect: "observe",
+      supportsParallelToolCalls: true,
       approvalRequirement: noToolApprovalRequired,
       async execute(input, context) {
         if (!isRecord(input) || Object.keys(input).length !== 0)

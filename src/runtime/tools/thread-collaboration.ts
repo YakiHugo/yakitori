@@ -315,12 +315,13 @@ function tool(
     context: ToolExecutionContext,
   ) => Promise<JsonValue>,
 ): RuntimeTool {
+  const isObserve = name === "list_threads" || name === "read_thread"
   return {
     toolName: plainToolName(name),
     description,
     approvalRequirement: noToolApprovalRequired,
-    effect:
-      name === "list_threads" || name === "read_thread" ? "observe" : "opaque",
+    effect: isObserve ? "observe" : "opaque",
+    ...(isObserve ? { supportsParallelToolCalls: true } : {}),
     inputSchema: {
       type: "object",
       additionalProperties: false,

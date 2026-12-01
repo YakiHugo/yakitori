@@ -632,7 +632,11 @@ function hasCatastrophicRmPath(words: readonly string[]): boolean {
       continue
     }
     if (!optionsEnded && word.startsWith("-")) continue
-    const path = word.length > 1 ? word.replace(/\/+$/, "") : word
+    const path = /^\/+$/.test(word)
+      ? "/"
+      : word.length > 1
+        ? word.replace(/\/+$/, "")
+        : word
     if (
       path === "/" ||
       path === "/*" ||
