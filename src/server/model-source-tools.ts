@@ -2,6 +2,7 @@ import type { JsonValue } from "../kernel/index.ts"
 import { providerServiceForEndpoint } from "../runtime/models/provider-services.ts"
 import { providerPresets } from "../runtime/models/provider-presets.ts"
 import { plainToolName } from "../runtime/tools/tool-name.ts"
+import { waitForTurnReadiness } from "../runtime/turn-readiness.ts"
 import type {
   RuntimeTool,
   ToolApprovalRequirement,
@@ -126,14 +127,16 @@ export function createModelSourceTool(service: ProviderService): RuntimeTool {
     async execute(input, { signal }) {
       try {
         signal?.throwIfAborted()
-        const draft = await resolve(input)
+        const wait = <T>(pending: Promise<T>) =>
+          signal ? waitForTurnReadiness(pending, signal) : pending
+        const draft = await wait(resolve(input))
         if (typeof input === "object" && input !== null) drafts.delete(input)
         if (draft.kind === "invalid") throw draft.error
         signal?.throwIfAborted()
         let result: unknown
         switch (draft.kind) {
           case "list":
-            result = await service.read()
+            result = await wait(service.read())
             break
           case "restore":
             result = await service.restore(draft.undoId, signal)
@@ -147,8 +150,9 @@ export function createModelSourceTool(service: ProviderService): RuntimeTool {
           case "refresh":
             if (draft.id) result = await service.refreshModels(draft.id, signal)
             else {
-              await service.reload()
-              result = await service.read()
+              await wait(service.reload(signal))
+              signal?.throwIfAborted()
+              result = await wait(service.read())
             }
             break
           default:

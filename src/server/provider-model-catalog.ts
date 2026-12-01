@@ -139,9 +139,10 @@ export function createProviderModelCatalog(input: {
           throw error
       })
     },
-    async models(): Promise<readonly ConfiguredModel[]> {
+    async models(signal?: AbortSignal): Promise<readonly ConfiguredModel[]> {
+      signal?.throwIfAborted()
       await load()
-      if (!snapshot.models.length) return refresh()
+      if (!snapshot.models.length) return refresh(signal)
       return snapshot.models
     },
   }

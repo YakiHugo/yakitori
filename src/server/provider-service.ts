@@ -98,7 +98,7 @@ export type ProviderService = {
   ): Promise<
     readonly import("../runtime/models/provider-presets.ts").ConfiguredModel[]
   >
-  reload(): Promise<Readonly<Record<string, ModelProvider>>>
+  reload(signal?: AbortSignal): Promise<Readonly<Record<string, ModelProvider>>>
   refreshModels(
     id: string,
     signal?: AbortSignal,
@@ -165,6 +165,7 @@ export function createProviderService(
     }
   >()
   let reloadGeneration = 0
+  let supersedingReload = 0
   let activeProviders: Readonly<Record<string, ModelProvider>> = {}
   let activeIdentities = new Map<string, string>()
   const catalogFor = (
@@ -215,8 +216,12 @@ export function createProviderService(
   const readConfigurations = async () => {
     return (await input.userConfig.readConfiguration()).modelProviders ?? {}
   }
-  const reload = async () => {
+  const reload = async (signal?: AbortSignal) => {
+    signal?.throwIfAborted()
     const generation = ++reloadGeneration
+    // A host reload protects an authoritative configuration change immediately.
+    // A cancellable refresh only supersedes earlier work once it can publish.
+    if (!signal) supersedingReload = generation
     const configurations = await readConfigurations()
     const entries = await Promise.all(
       Object.entries(configurations).map(async ([id, configuration]) => {
@@ -258,7 +263,7 @@ export function createProviderService(
         const catalog = catalogFor(id, configuration, key)
         let discovered: readonly ConfiguredModel[]
         try {
-          discovered = await catalog.models()
+          discovered = await catalog.models(signal)
         } catch (error) {
           if (!(error instanceof ConfigurationError)) throw error
           discovered = []
@@ -318,7 +323,9 @@ export function createProviderService(
         }),
       ),
     )
-    if (generation !== reloadGeneration) return activeProviders
+    signal?.throwIfAborted()
+    if (generation < supersedingReload) return activeProviders
+    supersedingReload = generation
     activeIdentities = identities
     activeProviders = providers
     await input.apply(providers, configurations)

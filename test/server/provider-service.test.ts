@@ -336,6 +336,78 @@ describe("provider configuration", () => {
     expect((await service.read()).providers).toEqual([])
   })
 
+  it("cancels a model source listing while the host is reading its configuration", async () => {
+    const { service, userConfig } = await fixture()
+    const configuration = await userConfig.readConfiguration()
+    const reading = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    vi.spyOn(userConfig, "readConfiguration").mockImplementationOnce(
+      async () => {
+        reading.resolve()
+        await release.promise
+        return configuration
+      },
+    )
+    const controller = new AbortController()
+    const listing = createModelSourceTool(service).execute(
+      { action: "list" },
+      { workspaceRoot: tmpdir(), signal: controller.signal },
+    )
+    try {
+      await reading.promise
+      controller.abort()
+      await expect(listing).rejects.toMatchObject({ name: "AbortError" })
+    } finally {
+      release.resolve()
+    }
+  })
+
+  it.each([
+    false,
+    true,
+  ])("cancels a refresh of all sources with a concurrent host reload: %s", async (shared) => {
+    const { service, userConfig, applied } = await fixture()
+    await userConfig.writeValue({
+      keyPath: ["model_providers", "personal"],
+      value: providerConfigValue({ ...configuration, authentication: "none" }),
+    })
+    const started = Promise.withResolvers<AbortSignal>()
+    const response = Promise.withResolvers<Response>()
+    vi.stubGlobal("fetch", (_url: URL, { signal }: RequestInit) => {
+      if (!signal) throw new Error("Missing catalog request signal")
+      started.resolve(signal)
+      signal.addEventListener("abort", () => response.reject(signal.reason), {
+        once: true,
+      })
+      return response.promise
+    })
+    const controller = new AbortController()
+    const reloading = vi.spyOn(service, "reload")
+    const host = shared ? service.reload() : undefined
+    if (host) await started.promise
+    const refresh = createModelSourceTool(service).execute(
+      { action: "refresh" },
+      { workspaceRoot: tmpdir(), signal: controller.signal },
+    )
+    const networkSignal = await started.promise
+    await expect
+      .poll(() =>
+        reloading.mock.calls.some(([signal]) => signal === controller.signal),
+      )
+      .toBe(true)
+    controller.abort()
+    await expect(refresh).rejects.toMatchObject({ name: "AbortError" })
+    if (host) {
+      expect(networkSignal.aborted).toBe(false)
+      response.resolve(Response.json({ data: [{ id: "coding-model" }] }))
+      expect(await host).toHaveProperty("personal")
+      expect(applied).toHaveBeenCalledOnce()
+    } else {
+      await expect.poll(() => networkSignal.aborted).toBe(true)
+      expect(applied).not.toHaveBeenCalled()
+    }
+  })
+
   it("applies account metadata changes without requiring another catalog request", async () => {
     const fetch = vi
       .fn()
