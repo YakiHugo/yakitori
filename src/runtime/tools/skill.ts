@@ -27,14 +27,31 @@ export function createSkillTool(
       required: ["name"],
       additionalProperties: false,
       properties: {
-        name: { type: "string", minLength: 1 },
-        path: { type: "string" },
+        name: {
+          type: "string",
+          minLength: 1,
+          description: "Skill name from the current catalog.",
+        },
+        path: {
+          type: "string",
+          description: "Exact catalog path for an ambiguous name.",
+        },
+        byte_offset: {
+          type: "integer",
+          minimum: 0,
+          description:
+            "Continue at the nextByteOffset returned by the preceding page.",
+        },
       },
     },
     effect: "observe",
     supportsParallelToolCalls: true,
     approvalRequirement: noToolApprovalRequired,
     async execute(input) {
+      const offset =
+        input && typeof input === "object" && "byte_offset" in input
+          ? input.byte_offset
+          : 0
       if (
         !input ||
         typeof input !== "object" ||
@@ -43,7 +60,12 @@ export function createSkillTool(
         typeof input.name !== "string" ||
         !input.name.trim() ||
         ("path" in input && typeof input.path !== "string") ||
-        Object.keys(input).some((key) => key !== "name" && key !== "path")
+        typeof offset !== "number" ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        Object.keys(input).some(
+          (key) => !["name", "path", "byte_offset"].includes(key),
+        )
       ) {
         const message =
           "Provide a skill name and optionally its exact catalog path."
@@ -77,6 +99,7 @@ export function createSkillTool(
         const result = await catalog.resources.read(
           skill,
           SKILL_BODY_READ_BYTES,
+          offset,
         )
         const body = utf8Prefix(result.text, SKILL_BODY_READ_BYTES)
         const diagnostics =
@@ -88,15 +111,31 @@ export function createSkillTool(
         const root = /^[a-z][a-z0-9+.-]*:\/\//iu.test(skill.path)
           ? new URL(".", skill.path).href
           : dirname(skill.path)
-        const output = {
+        const truncated = result.truncated || body !== result.text
+        if (truncated && body.length === 0) {
+          const message = "Skill reader returned an empty partial page."
+          return {
+            ok: false,
+            code: "skill_read_failed",
+            message,
+            content: message,
+          }
+        }
+        const metadata = {
           name: skill.name,
           path: skill.path,
           root,
-          body,
-          truncated: result.truncated || body !== result.text,
+          truncated,
+          ...(truncated
+            ? { nextByteOffset: offset + Buffer.byteLength(body) }
+            : {}),
           diagnostics,
         }
-        return { ok: true, output, content: JSON.stringify(output) }
+        return {
+          ok: true,
+          output: { ...metadata, body },
+          content: [JSON.stringify(metadata), body].join("\n"),
+        }
       } catch (error) {
         if (!isFileSystemError(error)) throw error
         return {

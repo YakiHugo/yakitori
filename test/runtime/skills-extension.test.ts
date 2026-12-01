@@ -99,3 +99,57 @@ it("only exposes model-invocable skills and keeps explicit selections available 
     step.skillTool?.execute({ name: "review" }, { workspaceRoot: "/" }),
   ).resolves.toMatchObject({ ok: false, code: "skill_unavailable" })
 })
+
+it("continues long skills through their captured resource reader", async () => {
+  const body = Buffer.from(`${"语".repeat(90_000)}\nFinal instructions.`)
+  const source: SkillsSource = {
+    async load() {
+      return {
+        skills: [
+          {
+            name: "large",
+            description: "Long instructions",
+            path: "skills://package/large/SKILL.md",
+            scope: "user",
+          },
+        ],
+        diagnostics: [],
+        resources: {
+          async resolve(path) {
+            return path
+          },
+          async read(_skill, maxBytes, start = 0) {
+            let end = Math.min(body.length, start + maxBytes)
+            while (end < body.length && (body.readUInt8(end) & 0xc0) === 0x80) end--
+            return {
+              text: body.toString("utf8", start, end),
+              truncated: end < body.length,
+              byteCount: end - start,
+            }
+          },
+        },
+      }
+    },
+  }
+  const { skillTool } = await createSkillsExtension({ source }).prepare({
+    workingDirectory: "/",
+  })
+  if (!skillTool) throw new Error("Expected a model-invocable skill")
+  const first = await skillTool.execute(
+    { name: "large" },
+    { workspaceRoot: "/" },
+  )
+  expect(first).toMatchObject({
+    ok: true,
+    output: { truncated: true, nextByteOffset: 262143 },
+  })
+  const last = await skillTool.execute(
+    { name: "large", byte_offset: 262143 },
+    { workspaceRoot: "/" },
+  )
+  expect(last).toMatchObject({
+    ok: true,
+    output: { truncated: false, body: body.toString("utf8", 262143) },
+  })
+  expect(last.content).toContain("\nFinal instructions.")
+})

@@ -73,7 +73,8 @@ export type SkillLoadInput = Readonly<{
 // back to the host filesystem merely because their identifiers resemble paths.
 export type SkillResourceReader = Readonly<{
   resolve(path: string): Promise<string>
-  read(skill: SkillMetadata, maxBytes: number): Promise<InstructionPrefix>
+  // Continuations start on a UTF-8 boundary in this same resource.
+  read(skill: SkillMetadata, maxBytes: number, byteOffset?: number): Promise<InstructionPrefix>
 }>
 
 export type SkillsSource = Readonly<{
@@ -94,7 +95,7 @@ const localSkillResources: SkillResourceReader = {
       return path
     }
   },
-  read: (skill, maxBytes) => readInstructionPrefix(skill.path, maxBytes),
+  read: (skill, maxBytes, byteOffset) => readInstructionPrefix(skill.path, maxBytes, byteOffset),
 }
 
 export function createLocalSkillsSource(): SkillsSource {
