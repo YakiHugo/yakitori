@@ -1,6 +1,12 @@
 import type { JsonObject } from "./events.ts"
 import { isJsonObject } from "./json.ts"
 
+export type BrowserReadOptions = Readonly<{
+  selector?: string
+  offset?: number
+  maxChars?: number
+}>
+
 export type BrowserTarget = Readonly<{
   tabId: string
   webContentsId: number

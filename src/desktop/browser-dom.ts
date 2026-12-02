@@ -136,7 +136,7 @@ export async function scanBrowserControls(
   return controls
 }
 
-export function readBrowserTextPage(offset: number, limit: number) {
+export function readBrowserTextBlocks(offset: number, limit: number) {
   const blocks: string[] = []
   const encoder = new TextEncoder()
   const tags = new Set([
@@ -154,25 +154,34 @@ export function readBrowserTextPage(offset: number, limit: number) {
     "DT",
     "DD",
   ])
+  const root = document.body ?? document.documentElement
   const walker = document.createTreeWalker(
-    document.body ?? document.documentElement,
-    NodeFilter.SHOW_ELEMENT,
+    root,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
   )
+  const tagged = [...tags].join(",")
+  const range = document.createRange()
   let visited = 0,
     position = 0,
     bytes = 0
-  for (let element = walker.nextNode(); element; element = walker.nextNode()) {
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (++visited > 16_000) return { blocks, truncated: true }
+    const plain = node.nodeType === Node.TEXT_NODE
+    const element = plain ? node.parentElement : node
+    if (!(element instanceof HTMLElement)) continue
     if (
-      !(element instanceof HTMLElement) ||
-      !tags.has(element.tagName) ||
+      (plain ? element.closest(tagged) : !tags.has(element.tagName)) ||
       element.parentElement?.closest("li, table, pre, blockquote") ||
-      !element.getClientRects().length ||
+      (!plain && !element.getClientRects().length) ||
       getComputedStyle(element).visibility !== "visible"
     )
       continue
-    const raw = element.innerText.trim()
+    const raw = (plain ? (node.textContent ?? "") : element.innerText).trim()
     if (!raw) continue
+    if (plain) {
+      range.selectNodeContents(node)
+      if (!range.getClientRects().length) continue
+    }
     if (position++ < offset) continue
     const tag = element.tagName
     const heading = /^H[1-6]$/.test(tag) ? `${"#".repeat(Number(tag[1]))} ` : ""
@@ -190,4 +199,62 @@ export function readBrowserTextPage(offset: number, limit: number) {
     bytes += size
   }
   return { blocks, truncated: false }
+}
+
+// Runs in Chromium's isolated observation world. Keep the body self-contained.
+export function readBrowserTextPage(input: {
+  selector?: string
+  offset: number
+  maxChars: number
+}) {
+  let root = document.body as HTMLElement | null
+  let hint: string | undefined
+  if (input.selector !== undefined) {
+    try {
+      const selected = document.querySelector(input.selector)
+      if (selected instanceof HTMLElement) root = selected
+      else
+        hint =
+          "Selector did not match an HTML element. Returned the whole page."
+    } catch (cause) {
+      if (!(cause instanceof DOMException) || cause.name !== "SyntaxError")
+        throw cause
+      hint = "Invalid CSS selector. Returned the whole page."
+    }
+  }
+  // An unrendered root's innerText falls back to textContent, including hidden descendants.
+  let box = root
+  while (box && getComputedStyle(box).display === "contents")
+    box = box.parentElement
+  const source = (root && box?.checkVisibility() ? root.innerText : "")
+    .trim()
+    .replace(/\n(?:[ \t]*\n){2,}/g, "\n\n")
+  let start = 0,
+    end = 0,
+    position = 0
+  // Count Unicode code points without allocating an array for the whole document.
+  // The read contract's 16 Ki code-point ceiling also bounds UTF-8 output to 64 KiB.
+  for (const character of source) {
+    if (position < input.offset) start += character.length
+    else if (position - input.offset >= input.maxChars) break
+    end += character.length
+    position++
+  }
+  return {
+    text: source.slice(start, end),
+    offset: input.offset,
+    ...(end < source.length ? { nextOffset: position } : {}),
+    ...(hint ? { hint } : {}),
+  }
+}
+
+export function sampleBrowserPageContent() {
+  const text = document.body?.innerText.trim() ?? ""
+  return {
+    state: document.readyState,
+    length: text.length,
+    // Only defer short interstitials; a real article can mention these phrases.
+    placeholder:
+      text.length < 256 && /^(?:loading\b|just a moment\b)/i.test(text),
+  }
 }

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { setTimeout as delay } from "node:timers/promises"
 import type { WebContents } from "electron"
 import {
   type BrowserCaptureRequest,
@@ -9,11 +10,13 @@ import {
   type BrowserDragRequest,
   type BrowserKeyRequest,
   type BrowserPointerRequest,
+  type BrowserReadOptions,
   type BrowserSelectRequest,
   type BrowserTextInputRequest,
   type BrowserUploadRequest,
 } from "../protocol/desktop-browser.ts"
 import type { JsonObject } from "../protocol/events.ts"
+import { isBrowserNavigation } from "../protocol/workspace-browser-url.ts"
 import {
   type BrowserControlReference,
   browserAccessibility,
@@ -22,7 +25,12 @@ import {
 import { captureBrowserPage } from "./browser-capture.ts"
 import { BrowserFileChooser } from "./browser-chooser.ts"
 import { BrowserDialogs } from "./browser-dialogs.ts"
-import { readBrowserTextPage, scanBrowserControls } from "./browser-dom.ts"
+import {
+  readBrowserTextBlocks,
+  readBrowserTextPage,
+  sampleBrowserPageContent,
+  scanBrowserControls,
+} from "./browser-dom.ts"
 import { setBrowserDirectory } from "./browser-directory.ts"
 import { BrowserDrag } from "./browser-drag.ts"
 import { clearBrowserFiles, inspectBrowserFiles } from "./browser-files.ts"
@@ -102,7 +110,11 @@ export class BrowserDocumentConnection {
     viewReady: (signal: AbortSignal) => Promise<void> = async (signal) => {
       signal.throwIfAborted()
     },
-    options: { telemetry?: BrowserTelemetry; allowBlank?: boolean } = {},
+    options: {
+      telemetry?: BrowserTelemetry
+      allowBlank?: boolean
+      waitForContent?: boolean
+    } = {},
   ) {
     this.#contents = contents
     this.#viewReady = viewReady
@@ -113,10 +125,11 @@ export class BrowserDocumentConnection {
     if (
       contents.isDestroyed() ||
       !(
-        /^https?:\/\//.test(contents.getURL()) ||
-        (options.allowBlank && ["", "about:blank"].includes(contents.getURL()))
+        isBrowserNavigation(contents.getURL()) ||
+        ((options.allowBlank || options.waitForContent) &&
+          ["", "about:blank"].includes(contents.getURL()))
       ) ||
-      contents.isLoadingMainFrame()
+      (!options.waitForContent && contents.isLoadingMainFrame())
     )
       throw new BrowserControlError(
         "browser_unready",
@@ -408,18 +421,25 @@ export class BrowserDocumentConnection {
     })
   }
 
-  async text(
-    input: { offset?: number; limit?: number; frameReference?: string },
+  async #readDocumentText(
+    expression: string,
     signal: AbortSignal,
-  ): Promise<JsonObject> {
+    frameReference?: string,
+  ) {
     return this.#read(signal, async (command) => {
-      const selection = input.frameReference
-        ? await this.#frameCatalog.resolve(input.frameReference, command)
+      const selection = frameReference
+        ? await this.#frameCatalog.resolve(frameReference, command)
         : undefined
       const sessionId = selection?.frame.sessionId
       const before =
         selection?.frame.document ??
         documentIdentity(await command("Page.getFrameTree"))
+      const root = selection?.root ?? before
+      if (!isBrowserNavigation(root.url))
+        throw new BrowserControlError(
+          "browser_unready",
+          "A loaded HTTP(S) page is required to read text.",
+        )
       const world = object(
         await command(
           "Page.createIsolatedWorld",
@@ -432,46 +452,191 @@ export class BrowserDocumentConnection {
       )
       if (typeof world.executionContextId !== "number")
         throw new Error("Missing browser text world.")
-      const offset = input.offset ?? 0
       const evaluated = object(
         await command(
           "Runtime.evaluate",
           {
             contextId: world.executionContextId,
             returnByValue: true,
-            expression: `(${readBrowserTextPage.toString()})(${offset},${input.limit ?? 80})`,
+            expression,
           },
           sessionId,
         ),
       )
       const value = object(object(evaluated.result).value)
-      const after = input.frameReference
-        ? (await this.#frameCatalog.resolve(input.frameReference, command))
-            .frame.document
+      const after = frameReference
+        ? (await this.#frameCatalog.resolve(frameReference, command)).frame
+            .document
         : documentIdentity(await command("Page.getFrameTree"))
       if (
         before.frameId !== after.frameId ||
         before.documentId !== after.documentId ||
-        before.url !== after.url
+        before.url !== after.url ||
+        this.#contents.isDestroyed() ||
+        this.#contents.getURL() !== root.url
       )
         throw new BrowserControlError(
           "browser_target_changed",
           "The document changed while reading text.",
         )
-      if (
-        !Array.isArray(value.blocks) ||
-        !value.blocks.every((block) => typeof block === "string")
-      )
-        throw new Error("Invalid browser text blocks.")
-      return {
-        text: value.blocks.join("\n\n"),
-        offset,
-        truncated: value.truncated === true,
-        ...(typeof value.nextOffset === "number"
-          ? { nextOffset: value.nextOffset }
-          : {}),
-      }
+      return { value, document: after }
     })
+  }
+
+  async text(
+    input: { offset?: number; limit?: number; frameReference?: string },
+    signal: AbortSignal,
+  ): Promise<JsonObject> {
+    const offset = input.offset ?? 0
+    const { value } = await this.#readDocumentText(
+      `(${readBrowserTextBlocks.toString()})(${offset},${input.limit ?? 80})`,
+      signal,
+      input.frameReference,
+    )
+    if (
+      !Array.isArray(value.blocks) ||
+      !value.blocks.every((block) => typeof block === "string")
+    )
+      throw new Error("Invalid browser text blocks.")
+    return {
+      text: value.blocks.join("\n\n"),
+      offset,
+      truncated: value.truncated === true,
+      ...(typeof value.nextOffset === "number"
+        ? { nextOffset: value.nextOffset }
+        : {}),
+    }
+  }
+
+  async readPage(
+    input: BrowserReadOptions,
+    signal: AbortSignal,
+  ): Promise<JsonObject> {
+    const { selector, offset = 0, maxChars = 4096 } = input
+    const { value, document } = await this.#readDocumentText(
+      `(${readBrowserTextPage.toString()})(${JSON.stringify({ selector, offset, maxChars })})`,
+      signal,
+    )
+    if (typeof value.text !== "string")
+      throw new Error("Missing rendered browser text.")
+    return {
+      url: document.url.slice(0, 8192),
+      text: value.text,
+      offset,
+      ...(typeof value.nextOffset === "number"
+        ? { nextOffset: value.nextOffset }
+        : {}),
+      ...(typeof value.hint === "string" ? { hint: value.hint } : {}),
+    }
+  }
+
+  async #pageContentSample(signal: AbortSignal) {
+    const contents = this.#contents
+    if (contents.isDestroyed())
+      throw new BrowserControlError(
+        "browser_target_changed",
+        "The tab closed while waiting for content.",
+      )
+    const url = contents.getURL()
+    if (url === "" || url === "about:blank") return
+    if (!isBrowserNavigation(url))
+      throw new BrowserControlError(
+        "browser_unready",
+        "Reading requires an HTTP(S) document.",
+      )
+    try {
+      const { value, document } = await this.#readDocumentText(
+        `(${sampleBrowserPageContent.toString()})()`,
+        signal,
+      )
+      const { state, length, placeholder } = value
+      if (
+        typeof length !== "number" ||
+        typeof state !== "string" ||
+        typeof placeholder !== "boolean"
+      )
+        throw new Error("Invalid browser readiness sample.")
+      // The old page can still report 'complete' until navigation commits.
+      if (
+        state === "interactive" ||
+        (state === "complete" && !contents.isLoadingMainFrame())
+      )
+        return { documentId: document.documentId, length, placeholder }
+    } catch (cause) {
+      // Chromium can replace the sampled frame or world between CDP commands.
+      if (
+        cause instanceof BrowserControlError &&
+        (cause.code === "browser_target_changed" ||
+          cause.code === "browser_unready" ||
+          (cause.code === "browser_protocol_error" &&
+            /(?:execution context was destroyed|cannot find context with specified id|no frame with given id)/i.test(
+              cause.message,
+            )))
+      )
+        return
+      throw cause
+    }
+  }
+
+  async waitForPageContent(signal: AbortSignal): Promise<void> {
+    const contents = this.#contents
+    const timeoutMs = 5000,
+      pollMs = 150
+    const timeout = AbortSignal.timeout(timeoutMs)
+    const probeSignal = AbortSignal.any([signal, timeout])
+    // Leave one probe interval before the hard deadline to return a *current*
+    // sample even on a legitimately empty page or a persistent interstitial.
+    const finalProbeAt = performance.now() + timeoutMs - pollMs
+    let previous: { documentId: string; length: number } | undefined
+    try {
+      while (!timeout.aborted) {
+        signal.throwIfAborted()
+        const finalProbe = performance.now() >= finalProbeAt
+        const sample = await this.#pageContentSample(probeSignal)
+        if (
+          sample &&
+          (finalProbe ||
+            (sample.length > 0 &&
+              !sample.placeholder &&
+              (sample.length >= 256 ||
+                (previous?.documentId === sample.documentId &&
+                  previous.length === sample.length))))
+        )
+          return
+        if (finalProbe) break
+        previous = sample
+        await delay(
+          Math.max(0, Math.min(pollMs, finalProbeAt - performance.now())),
+          undefined,
+          { signal },
+        )
+      }
+      signal.throwIfAborted()
+      throw new BrowserControlError(
+        "browser_unready",
+        "No readable HTTP(S) document became ready within five seconds.",
+      )
+    } catch (cause) {
+      if (
+        !this.closed &&
+        (contents.isDestroyed() ||
+          contents.isLoadingMainFrame() ||
+          !isBrowserNavigation(contents.getURL()))
+      )
+        await this.close()
+      if (
+        cause instanceof BrowserControlError &&
+        cause.code === "browser_cancelled" &&
+        timeout.aborted &&
+        !signal.aborted
+      )
+        throw new BrowserControlError(
+          "browser_unready",
+          "The renderer did not respond while waiting for content.",
+          { cause },
+        )
+      throw cause
+    }
   }
 
   async matchesWait(
@@ -549,7 +714,11 @@ export class BrowserDocumentConnection {
   async observe(
     signal: AbortSignal,
     frameReference?: string,
-    options: Readonly<{ interactiveOnly?: boolean; scopeRef?: string }> = {},
+    options: Readonly<{
+      interactiveOnly?: boolean
+      scopeRef?: string
+      waitForContent?: true
+    }> = {},
   ): Promise<JsonObject> {
     await this.enableNetwork(signal)
     const scoped = options.scopeRef
@@ -572,6 +741,11 @@ export class BrowserDocumentConnection {
         selected?.frame.document ??
         documentIdentity(await command("Page.getFrameTree"))
       const root = selected?.root ?? before
+      if (options.waitForContent && !isBrowserNavigation(root.url))
+        throw new BrowserControlError(
+          "browser_unready",
+          "Snapshot requires a loaded HTTP(S) page.",
+        )
       if (
         scoped &&
         (scoped.document.frameId !== before.frameId ||
