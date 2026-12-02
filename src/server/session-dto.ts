@@ -1,5 +1,4 @@
 import type { AgentThread } from "../core/agent-thread.ts"
-import type { ThreadGoal } from "../core/goal.ts"
 import type {
   RolloutItem,
   StoredRolloutItem,
@@ -17,6 +16,7 @@ import {
 import type { InputContent, TokenUsage } from "../kernel/index.ts"
 import type { SessionPresentation } from "../protocol/sidebar.ts"
 import type { ApiSessionDetail, ApiSessionSummary } from "./protocol.ts"
+import type { ApiSideChatSummary } from "../protocol/application.ts"
 import type { ThreadServerHandlerOptions } from "./session-handler-contract.ts"
 import { notFound } from "./session-request-validation.ts"
 import { invalidInput } from "./thread-handler-errors.ts"
@@ -47,11 +47,13 @@ function mapSessionStatus(
 export function mapThreadSummary(
   thread: ThreadSummary & SessionPresentation,
   liveProjects: ReadonlySet<string> | undefined,
-  goal?: ThreadGoal,
-  options?: ThreadServerHandlerOptions,
+  options: ThreadServerHandlerOptions,
+  sideChats?: readonly ApiSideChatSummary[],
 ): ApiSessionSummary {
+  const goal = options.goals?.read(thread.id)
   return {
     ...mapSessionStatus(thread, options),
+    ...(sideChats === undefined ? {} : { sideChats }),
     ...(goal === undefined ? {} : { goal }),
     ...(thread.archived === undefined ? {} : { archived: thread.archived }),
     ...(thread.sectionPosition === undefined
@@ -61,6 +63,10 @@ export function mapThreadSummary(
     id: thread.id,
     rolloutId: thread.rolloutId,
     conversationId: thread.conversationId,
+    ...(thread.placement === undefined ? {} : { placement: thread.placement }),
+    ...(thread.inheritedThroughSeq === undefined
+      ? {}
+      : { inheritedThroughSeq: thread.inheritedThroughSeq }),
     seq: thread.seq + 1,
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt,
@@ -84,25 +90,67 @@ export function mapThreadSummary(
   }
 }
 
+export async function sideChatsByParent(
+  options: ThreadServerHandlerOptions,
+  parentIds: readonly string[],
+): Promise<Map<string, ApiSideChatSummary[]>> {
+  const grouped = new Map<string, ApiSideChatSummary[]>()
+  if (!parentIds.length) return grouped
+  const threads = await options.store.listSideThreadSummaries(parentIds)
+  if (!threads.length) return grouped
+  const sidebar = await options.sidebar.read()
+  const running = new Set(options.manager.runningSessionIds)
+  for (const thread of threads.toSorted(
+    (a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id),
+  )) {
+    const owner = thread.parentThreadId
+    if (!owner) continue
+    const title = sidebar.entries[thread.id]?.title ?? thread.title
+    const siblings = grouped.get(owner) ?? []
+    siblings.push({
+      id: thread.id,
+      rolloutId: thread.rolloutId,
+      updatedAt: thread.updatedAt,
+      running: running.has(thread.id),
+      ...(title === undefined ? {} : { title }),
+      ...(thread.latestTurnOutcome === undefined
+        ? {}
+        : { lastTurnStatus: thread.latestTurnOutcome }),
+      ...(thread.latestCompletionSeq === undefined
+        ? {}
+        : { latestCompletionSeq: thread.latestCompletionSeq }),
+    })
+    grouped.set(owner, siblings)
+  }
+  return grouped
+}
+
 export async function mapStoredThread(
   stored: StoredThread,
   live: AgentThread | undefined,
   options: ThreadServerHandlerOptions,
   projectedSummary?: ThreadSummary,
 ): Promise<ApiSessionDetail> {
-  const rollout = stored.rollout.map((record) => record.item)
+  const ownRecords =
+    stored.metadata.placement === "side"
+      ? stored.rollout.filter(
+          (record) => record.threadId === stored.metadata.id,
+        )
+      : stored.rollout
+  const rollout = ownRecords.map((record) => record.item)
   const contexts = rollout.filter(
     (item): item is Extract<RolloutItem, Readonly<{ type: "turn_context" }>> =>
       item.type === "turn_context",
   )
   const counts =
     projectedSummary?.displayCounts ??
-    advanceThreadStatus({}, stored.rollout).displayCounts
+    advanceThreadStatus({}, ownRecords).displayCounts
   const usage = rollout.reduce<TokenUsage | undefined>((total, item) => {
     if (item.type !== "turn_completed" || item.usage === undefined) return total
     return addUsage(total, item.usage)
   }, undefined)
-  const cacheExpiry = sessionCacheExpiry(stored.rollout)
+  const cacheExpiry = sessionCacheExpiry(ownRecords)
   const pendingPermissions =
     options.listPendingPermissions?.(stored.metadata.id) ?? []
   const currentContext = contexts.at(-1)
@@ -117,14 +165,13 @@ export async function mapStoredThread(
     seq: Math.max(0, threadSeq(stored) - 1),
   }
   const liveProjects = await liveProjectIds(options, [stored.metadata])
+  const sides =
+    summary.placement === "side"
+      ? undefined
+      : (await sideChatsByParent(options, [summary.id])).get(summary.id)
   const pendingQueue = options.inputQueue?.list(stored.metadata.id) ?? []
   return {
-    ...mapThreadSummary(
-      summary,
-      liveProjects,
-      options.goals?.read(summary.id),
-      options,
-    ),
+    ...mapThreadSummary(summary, liveProjects, options, sides),
     ...(live?.snapshot().activeTurnId === undefined
       ? {}
       : { active: true, activeTurnId: live.snapshot().activeTurnId }),

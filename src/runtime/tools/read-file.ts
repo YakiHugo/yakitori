@@ -124,7 +124,7 @@ export function createReadFileTool(
               ? "This file is an image."
               : "read_file only supports UTF-8 text; the first 4 KB appears binary.",
           page.media === "pdf"
-            ? { suggestion: "Use read_document to read this PDF." }
+            ? { suggestion: "Use read_document to read this PDF. If deferred, find it with tool_search." }
             : page.media === "image" && context.documentReading?.images === true
               ? { suggestion: "Use view_image to view this image." }
               : {},
@@ -254,17 +254,12 @@ export function createReadFileTool(
         content: visibleContent,
         presentation: {
           toModelContent(budget) {
+            const notice = `[Read preview truncated. Read ${resolved.displayPath} with a smaller limit or use a bounded command for long lines.]`
+            const preview = textPreview(visibleContent, budget, notice)
             return {
-              content: [
-                {
-                  type: "text",
-                  text: textPreview(
-                    visibleContent,
-                    budget,
-                    `[Read preview truncated. Read ${resolved.displayPath} with a smaller limit or use a bounded command for long lines.]`,
-                  ),
-                },
-              ],
+              content: [{ type: "text", text: preview }],
+              retainedReadText:
+                preview === visibleContent || preview.startsWith(`${notice}\n`),
             }
           },
         },
@@ -406,10 +401,12 @@ function renderBoundedLine(
   const available = Math.max(0, maxCharacters - prefix.length - marker.length)
   const leading = Math.ceil(available / 2)
   const trailing = Math.floor(available / 2)
-  const head = line.full ?? line.head ?? ""
-  const tail = line.full ?? line.tail ?? ""
+  const head = Array.from(line.full ?? line.head ?? "")
+    .slice(0, leading)
+    .join("")
+  const tail = Array.from(line.full ?? line.tail ?? "")
   return {
-    content: `${prefix}${head.slice(0, leading)}${marker}${tail.slice(tail.length - trailing)}`,
+    content: `${prefix}${head}${marker}${tail.slice(Math.max(0, tail.length - trailing)).join("")}`,
     truncated: true,
   }
 }

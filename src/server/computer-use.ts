@@ -1,3 +1,6 @@
+import { isJsonObject } from "../protocol/json.ts"
+import type { RuntimeTool } from "../runtime/tools/types.ts"
+import type { ComputerControl, ComputerUseOwner } from "./computer-control.ts"
 import { constants } from "node:fs"
 import { access } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
@@ -6,7 +9,10 @@ import {
   type ComputerUseStatus,
   computerUseServerName,
 } from "../protocol/connections.ts"
-import { McpClient, McpConnectionError } from "../runtime/extensions/mcp-client.ts"
+import {
+  McpClient,
+  McpConnectionError,
+} from "../runtime/extensions/mcp-client.ts"
 import type { McpServerConfig } from "../runtime/extensions/mcp-config.ts"
 import type { UserConfigStore } from "./user-config.ts"
 
@@ -22,6 +28,77 @@ export class ComputerUseUnavailableError extends Error {}
 
 export const computerModelTools: readonly string[] = ["observe", "input", "app"]
 export const computerInternalTool = "internal"
+
+export function bindComputerTool(
+  tool: RuntimeTool,
+  control: ComputerControl,
+  currentOwner: () => ComputerUseOwner | undefined,
+): RuntimeTool {
+  const read = tool.toolName.name === "observe"
+  return {
+    ...tool,
+    approvalRequirement:
+      typeof tool.approvalRequirement === "object" &&
+      tool.approvalRequirement.kind === "approval"
+        ? { ...tool.approvalRequirement, action: "computer_control" }
+        : tool.approvalRequirement,
+    // Each native helper maintains one current observation ticket.
+    supportsParallelToolCalls: false,
+    async execute(input, context) {
+      context.signal?.throwIfAborted()
+      const owner = currentOwner()
+      if (!owner || owner.turnId !== context.turnId)
+        throw new Error("Computer tool has no owning task.")
+      if (
+        read &&
+        isJsonObject(input) &&
+        context.documentReading?.images !== true
+      ) {
+        const mode =
+          input.mode === undefined
+            ? input.action === "observe"
+              ? "both"
+              : "ax"
+            : input.mode
+        if (
+          input.action === "zoom" ||
+          (["observe", "wait_for", "wait_for_change"].some(
+            (action) => action === input.action,
+          ) &&
+            mode !== "ax")
+        ) {
+          const message =
+            "This model cannot receive computer screenshots. Use an AX observation (mode=ax), list or query instead."
+          return {
+            ok: false,
+            code: "unsupported_model",
+            content: message,
+            message,
+          }
+        }
+      }
+      const refusal = control.acquire(owner, read ? "observe" : "input")
+      if (refusal) {
+        const message = {
+          computer_taken_over:
+            "The user took over the computer. Reconnect computer use before another action.",
+          computer_disconnected:
+            "Computer use is disconnected. Reconnect before another action.",
+          computer_cleanup_pending:
+            "Computer input cleanup is unconfirmed. Wait for the owning turn to confirm cleanup.",
+          computer_busy:
+            "Computer use is busy in another operation. Wait for it to finish before retrying.",
+        }[refusal]
+        return { ok: false, code: refusal, message, content: message }
+      }
+      try {
+        return await tool.execute(input, context)
+      } finally {
+        if (read) control.finishObservation(owner)
+      }
+    },
+  }
+}
 
 export function computerToolsEnabled(config: McpServerConfig): boolean {
   return computerModelTools.every(

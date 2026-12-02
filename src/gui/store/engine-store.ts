@@ -384,6 +384,7 @@ export async function initializeEngineSessions(
     }
   }
   rpc.subscribeToEngineSummaries((session) => {
+    if (session.placement === "side") return
     useEngineStore.setState((state) => ({
       sessions: [
         session,
@@ -391,8 +392,8 @@ export async function initializeEngineSessions(
       ],
     }))
   })
-  rpc.subscribeToEngineSessionChanges((sessionId) => {
-    if (sessionId === undefined) void refreshCatalog()
+  rpc.subscribeToEngineSessionChanges((sessionId, listChanged) => {
+    if (sessionId === undefined || listChanged) void refreshCatalog()
     if (
       sessionId === undefined ||
       sessionId === useEngineStore.getState().sessionId

@@ -30,6 +30,7 @@
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
   --link: oklch(0.48 0.14 250);
+  --unread: #2563eb;
   --scrollbar-thumb: color-mix(in oklab, var(--foreground) 50%, transparent);
 }
 
@@ -53,6 +54,16 @@
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
   --link: oklch(0.76 0.11 250);
+  --unread: #60a5fa;
+}
+
+.session-unread-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--unread);
 }
 
 @theme inline {

@@ -12,6 +12,7 @@ import {
 } from "electron"
 import {
   BrowserControlError,
+  browserRequestMutates,
   type BrowserOwner,
   type DesktopBrowser,
 } from "../protocol/desktop-browser.ts"
@@ -60,17 +61,32 @@ export function registerWorkspaceBrowser(
     contents: WebContents
     connection: BrowserDocumentConnection
     busy: boolean
+    exclusive: boolean
+    closing?: Promise<void>
   }
-  // Each tab's debugger stays attached until that tab's owning turn settles.
+  // An idle observer can reuse its debugger-bound refs until another turn needs the tab.
   const connections = new Map<string, OwnedConnection>()
   const isAgentOwned = (tab: BrowserTab) =>
     loads.has(tab.instanceId) ||
-    [...connections.values()].some((entry) => entry.targetId === tab.instanceId)
-  const closeConnection = async (key: string, entry: OwnedConnection) => {
-    await entry.connection.close()
-    if (!entry.contents.isDestroyed())
-      entry.contents.setIgnoreMenuShortcuts(false)
-    if (connections.get(key) === entry) connections.delete(key)
+    [...connections.values()].some(
+      (entry) => entry.targetId === tab.instanceId && entry.exclusive,
+    )
+  const closeConnection = (
+    key: string,
+    entry: OwnedConnection,
+  ): Promise<void> => {
+    entry.closing ??= entry.connection
+      .close()
+      .then(() => {
+        if (connections.get(key) !== entry) return
+        if (!entry.contents.isDestroyed())
+          entry.contents.setIgnoreMenuShortcuts(false)
+        connections.delete(key)
+      })
+      .finally(() => {
+        delete entry.closing
+      })
+    return entry.closing
   }
   const sameOwner = (left: BrowserOwner, right: BrowserOwner) =>
     left.sessionId === right.sessionId && left.turnId === right.turnId
@@ -78,6 +94,7 @@ export function registerWorkspaceBrowser(
     tabId: string,
     tab: BrowserTab,
     owner: BrowserOwner,
+    exclusive: boolean,
     allowBlank = false,
   ) => {
     const contents = tab.view.webContents
@@ -91,9 +108,10 @@ export function registerWorkspaceBrowser(
         { telemetry: tab.telemetry, allowBlank },
       ),
       busy: false,
+      exclusive,
     }
     connections.set(tabId, entry)
-    contents.setIgnoreMenuShortcuts(true)
+    if (exclusive) contents.setIgnoreMenuShortcuts(true)
     return entry
   }
   const confirmCleanup = async (operations: Promise<unknown>[]) => {
@@ -724,12 +742,41 @@ export function registerWorkspaceBrowser(
       }
       const { target } = input
       const key = target.tabId
-      const current = connections.get(key)
-      if (current && (!sameOwner(current.owner, owner) || current.busy))
+      let current = connections.get(key)
+      if (
+        current?.busy ||
+        current?.closing ||
+        (current?.exclusive && !sameOwner(current.owner, owner))
+      )
         throw new BrowserControlError(
           "browser_busy",
           "This browser tab has an active owner or request.",
         )
+      if (current && !sameOwner(current.owner, owner)) {
+        // Retiring an idle read connection also retires its owner's refs.
+        // A fresh connection never inherits another turn's snapshot tokens.
+        current.busy = true
+        try {
+          await closeConnection(key, current)
+        } catch (cause) {
+          // Keep the previous debugger quarantined until its own cleanup succeeds.
+          current.exclusive = true
+          throw new BrowserControlError(
+            "browser_cleanup_pending",
+            "The previous observer's debugger cleanup is unconfirmed.",
+            { cause },
+          )
+        } finally {
+          current.busy = false
+        }
+        signal.throwIfAborted()
+        current = undefined
+      }
+      const exclusive = browserRequestMutates(input)
+      if (current && exclusive && !current.exclusive) {
+        current.exclusive = true
+        current.contents.setIgnoreMenuShortcuts(true)
+      }
       if ("downloadId" in input) {
         if (current) current.busy = true
         try {
@@ -953,7 +1000,7 @@ export function registerWorkspaceBrowser(
         const navigationEntry =
           current ??
           (tab.ownerSessionId && isBrowserNavigation(contents.getURL())
-            ? claimConnection(target.tabId, tab, owner, true)
+            ? claimConnection(target.tabId, tab, owner, true, true)
             : undefined)
         if (navigationEntry) {
           navigationEntry.busy = true
@@ -1052,7 +1099,13 @@ export function registerWorkspaceBrowser(
           "Observe this target in the current turn before typing.",
         )
       if (!entry) {
-        entry = claimConnection(key, tab, owner, input.action === "network")
+        entry = claimConnection(
+          key,
+          tab,
+          owner,
+          exclusive,
+          input.action === "network",
+        )
       }
       entry.busy = true
       let observation: JsonObject

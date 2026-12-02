@@ -1503,16 +1503,20 @@ describe("application composition", () => {
         expect(stored?.metadata.parentThreadId).toBeUndefined()
         expect(stored?.metadata.metadata?.agent).toBeUndefined()
 
-        const side = await application.sideChats.create({})
-        await application.sideChats.send({
-          sideChatId: side.id,
-          requestId: "side_probe_input",
-          content: inputFixture([{ type: "text", text: "side probe" }]),
+        const side = await application.handlers.forkSide({
+          draftId: `session_${crypto.randomUUID()}`,
+          sourceSessionId: targetId,
+          anchor: { rolloutId: targetId, throughSeq: 0 },
         })
+        expectOk(side)
+        expectOk(
+          await application.handlers.admitInput({
+            sessionId: side.value.sessionId,
+            requestId: "side_probe_input",
+            content: inputFixture([{ type: "text", text: "side probe" }]),
+          }),
+        )
         await vi.waitFor(() => {
-          expect(
-            application.sideChats.read(side.id).activeTurnId,
-          ).toBeUndefined()
           expect(sideRequest).toBeDefined()
         })
         for (const name of [...currentTools, "spawn_agent", "send_message"])
@@ -1536,15 +1540,48 @@ describe("application composition", () => {
         configPath,
         `${toolName === "create_thread" ? "model_context_window = 600000\nmodel_auto_compact_token_limit = 500000\n" : ""}[agents]\nexpose_model_overrides = ${toolName === "spawn_agent"}\n`,
       )
+      const delegateInput = {
+        message: "independent work",
+        model: "beta/shared",
+        reasoning_effort: "medium",
+        ...(toolName === "spawn_agent"
+          ? { task_name: "worker", fork_turns: "none" }
+          : { title: "Independent task" }),
+      }
       const parent = createFauxProvider([
+        ...(toolName === "create_thread"
+          ? [
+              {
+                stopReason: ModelStopReason.ToolUse,
+                content: [
+                  {
+                    type: "tool_call" as const,
+                    id: "discover_thread",
+                    name: "tool_search",
+                    input: { query: "create_thread" },
+                  },
+                ],
+              },
+            ]
+          : []),
         {
           assertRequest(request) {
-            expect(
-              request.tools.find((tool) => tool.name === toolName)?.inputSchema
-                .properties,
-            ).toMatchObject({
-              model: { enum: ["alpha/shared", "beta/shared"] },
-              reasoning_effort: { enum: ["high", "low", "medium"] },
+            const previous = request.messages.at(-1)
+            const definition =
+              toolName === "create_thread"
+                ? previous?.role === "tool" &&
+                  previous.content[0]?.type === "text"
+                  ? JSON.parse(previous.content[0].text).tools[0]
+                  : undefined
+                : request.tools.find((tool) => tool.name === toolName)
+            expect(definition).toMatchObject({
+              name: toolName,
+              inputSchema: {
+                properties: {
+                  model: { enum: ["alpha/shared", "beta/shared"] },
+                  reasoning_effort: { enum: ["high", "low", "medium"] },
+                },
+              },
             })
           },
           stopReason: ModelStopReason.ToolUse,
@@ -1552,15 +1589,11 @@ describe("application composition", () => {
             {
               type: "tool_call",
               id: "delegate",
-              name: toolName,
-              input: {
-                message: "independent work",
-                model: "beta/shared",
-                reasoning_effort: "medium",
-                ...(toolName === "spawn_agent"
-                  ? { task_name: "worker", fork_turns: "none" }
-                  : { title: "Independent task" }),
-              },
+              name: toolName === "create_thread" ? "use_tool" : toolName,
+              input:
+                toolName === "create_thread"
+                  ? { tool_name: toolName, tool_input: delegateInput }
+                  : delegateInput,
             },
           ],
         },
@@ -3198,6 +3231,35 @@ describe("application composition", () => {
         skills: enabled,
         stream: async function* (request) {
           prompts.push(request)
+          if (
+            request.messages.some(
+              (m) =>
+                m.role === "user" &&
+                m.content.some(
+                  (b) =>
+                    b.type === "text" && b.text === "Read the catalog entry.",
+                ),
+            ) &&
+            !request.messages.some(
+              (m) => m.role === "tool" && m.toolCallId === "load_remote",
+            )
+          ) {
+            yield {
+              type: "response",
+              response: {
+                stopReason: ModelStopReason.ToolUse,
+                content: [
+                  {
+                    type: "tool_call",
+                    id: "load_remote",
+                    name: "skill",
+                    input: { name: "remote-demo" },
+                  },
+                ],
+              },
+            }
+            return
+          }
           yield {
             type: "response",
             response: {
@@ -3236,9 +3298,37 @@ describe("application composition", () => {
             () => application.threadManager.getThread(sessionId)?.agentStatus,
           )
           .toEqual({ completed: "source complete" })
+        expect(prompts[0]?.tools.some((tool) => tool.name === "skill")).toBe(
+          enabled,
+        )
         if (enabled) {
           expect(JSON.stringify(prompts)).toContain("SourceOwnedBodyMarker")
           expect(requests.filter((path) => path === "/body")).toHaveLength(1)
+          expectOk(
+            await application.handlers.admitInput({
+              sessionId,
+              requestId: "read_source",
+              content: inputFixture([
+                { type: "text", text: "Read the catalog entry." },
+              ]),
+            }),
+          )
+          await waitForThreadIdle(application, sessionId)
+          const result = prompts
+            .at(-1)
+            ?.messages.find(
+              (m) => m.role === "tool" && m.toolCallId === "load_remote",
+            )
+          expect(result).toMatchObject({
+            role: "tool",
+            content: [
+              {
+                type: "text",
+                text: expect.stringContaining("SourceOwnedBodyMarker"),
+              },
+            ],
+          })
+          expect(requests.filter((path) => path === "/body")).toHaveLength(2)
         } else {
           expect(JSON.stringify(prompts)).not.toContain("SourceOwnedBodyMarker")
           expect(requests).toEqual([])
@@ -3247,7 +3337,7 @@ describe("application composition", () => {
           completedTurnCount(
             await application.threadStore.readThread(sessionId),
           ),
-        ).toBe(1)
+        ).toBe(enabled ? 2 : 1)
       } finally {
         await application.close()
         await new Promise<void>((resolve) => endpoint.close(() => resolve()))

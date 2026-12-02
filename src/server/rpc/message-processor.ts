@@ -28,7 +28,6 @@ import type { ProviderService } from "../provider-service.ts"
 import { createRequestGate, type RequestGate } from "../request-gate.ts"
 import type { SessionGoalService } from "../session-goal-handlers.ts"
 import type { ServerHandlers } from "../session-handler-contract.ts"
-import type { SideChatService } from "../side-chat.ts"
 import type { ProjectStore } from "../sqlite-project-store.ts"
 import {
   ConfigVersionConflictError,
@@ -79,7 +78,6 @@ export type MessageProcessorOptions = Readonly<{
   mcp?: McpService
   interactions?: SessionInteractions
   engines?: EngineRegistry
-  sideChats?: SideChatService
   goals?: SessionGoalService
   handlers: ServerHandlers
   eventHub?: SessionEventHub
@@ -128,7 +126,6 @@ export class MessageProcessor {
   private readonly goals: SessionGoalService | undefined
   private readonly handlers: ServerHandlers
   private readonly engines: EngineRegistry | undefined
-  private readonly sideChats: SideChatService | undefined
   private readonly interactions: SessionInteractions | undefined
   private readonly chatgpt: ChatGPTConnections | undefined
   private readonly providerConfiguration: ProviderService | undefined
@@ -164,7 +161,6 @@ export class MessageProcessor {
     this.goals = options.goals
     this.handlers = options.handlers
     this.engines = options.engines
-    this.sideChats = options.sideChats
     this.interactions = options.interactions
     this.providerConfiguration = options.providerConfiguration
     this.chatgpt = options.chatgpt
@@ -346,7 +342,6 @@ export class MessageProcessor {
     }
     const context: RpcMethodContext = {
       ...(this.engines === undefined ? {} : { engines: this.engines }),
-      ...(this.sideChats === undefined ? {} : { sideChats: this.sideChats }),
       ...(this.interactions === undefined
         ? {}
         : { interactions: this.interactions }),

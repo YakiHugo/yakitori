@@ -9,20 +9,15 @@ import {
   createStaticModelsManager,
 } from "../../src/runtime/models/models-manager.ts"
 import { getModelInstructions } from "../../src/runtime/prompt-registry.ts"
+import manifest from "../../src/runtime/prompts/manifest.json" with {
+  type: "json",
+}
 
 // Metadata verified against openai/codex models.json @ 7e8143a8970394e38830ff7b30143da539bd0a18.
 it.each([
-  [
-    "gpt-6.1-sol",
-    272000,
-    "6df4f6b6b8d1ce39e103a724d36d77d712c5f8ed518ff7e43270554a3613954f",
-  ],
-  [
-    "gpt-6.1-terra",
-    500000,
-    "8e5e8f9a863bb360482e4d9fc000f1e4f1a85b1fdab7301dba58b36d1185b707",
-  ],
-] as const)("provides offline %s metadata without substituting public API limits", async (model, contextWindowTokens, revision) => {
+  ["gpt-6.1-sol", 272000],
+  ["gpt-6.1-terra", 500000],
+] as const)("provides offline %s metadata without substituting public API limits", async (model, contextWindowTokens) => {
   const manager = createStaticModelsManager("personal", "codex")
   const target = { provider: "personal", model }
   const resolved = manager.resolve(target)
@@ -54,7 +49,10 @@ it.each([
   expect(resolveModelWireEffort({ ...target, effort: "ultra" }, resolved)).toBe(
     "xhigh",
   )
-  expect(getModelInstructions(resolved).revision).toBe(revision)
+  expect(getModelInstructions(resolved)).toMatchObject({
+    id: model,
+    revision: manifest[model].sha256,
+  })
   expect(resolveModel({ provider: "openai", model })).toMatchObject({
     defaultEffort: "medium",
     imageDetailModes: ["high"],

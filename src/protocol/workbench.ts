@@ -1,5 +1,9 @@
-import type { ApiSessionSummary, HistoryLocation } from "./application.ts"
-import type { EngineSessionActivity } from "./engine.ts"
+import type {
+  ApiSessionSummary,
+  ApiSideChatSummary,
+  HistoryLocation,
+} from "./application.ts"
+import type { EngineSessionActivity, EngineSessionSummary } from "./engine.ts"
 import type { SessionPresentation } from "./sidebar.ts"
 
 export type WorkbenchExternalSession = SessionPresentation &
@@ -11,6 +15,10 @@ export type WorkbenchExternalSession = SessionPresentation &
     createdAt: string
     updatedAt: string
     activity?: EngineSessionActivity
+    placement?: EngineSessionSummary["placement"]
+    latestCompletionSeq?: number
+    sideActivity?: ApiSideChatSummary
+    sideChats?: readonly ApiSideChatSummary[]
     active?: boolean
     status?: ApiSessionSummary["status"]
   }>
@@ -31,7 +39,7 @@ export type WorkbenchSearchResponse = Readonly<{
 }>
 
 export function externalWorkbenchSession(
-  summary: import("./engine.ts").EngineSessionSummary,
+  summary: EngineSessionSummary,
 ): WorkbenchExternalSession {
   return {
     id: summary.id,
@@ -43,6 +51,18 @@ export function externalWorkbenchSession(
       ? {}
       : { projectId: summary.projectId }),
     ...(summary.title === undefined ? {} : { title: summary.title }),
+    ...(summary.placement === undefined
+      ? {}
+      : { placement: summary.placement }),
+    ...(summary.latestCompletionSeq === undefined
+      ? {}
+      : { latestCompletionSeq: summary.latestCompletionSeq }),
+    ...(summary.sideActivity === undefined
+      ? {}
+      : { sideActivity: summary.sideActivity }),
+    ...(summary.sideChats === undefined
+      ? {}
+      : { sideChats: summary.sideChats }),
     ...(summary.activity === undefined
       ? {}
       : {

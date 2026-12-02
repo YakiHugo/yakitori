@@ -77,6 +77,15 @@ describe("web_fetch contract", () => {
       subject: "https://example.com/a",
     })
     expect(
+      await approvalRequirement({ url: "http://127.example.com/" }, context),
+    ).toMatchObject({ subject: "https://127.example.com/" })
+    expect(
+      await createWebFetchTool().execute(
+        { url: "http://localhost/", unused: true },
+        context,
+      ),
+    ).toMatchObject({ ok: false, code: "invalid_url" })
+    expect(
       await approvalRequirement({ url: "file:///tmp/a" }, context),
     ).toEqual({ kind: "none" })
   })
@@ -393,14 +402,14 @@ describe("htmlToText", () => {
 
   it("retains Markdown lists, tables, and code after removing boilerplate", async () => {
     const text = await htmlToText(
-      '<html class="advert-layout"><body><nav>Navigation</nav><div class="cookie">Consent</div><main><h2>Title</h2><ul><li>First</li><li>Second</li></ul><table><tr><th>Name</th><th>Value</th></tr><tr><td>Alpha</td><td>1</td></tr></table><pre><code>const x = 1 &lt; 2\n  next()</code></pre></main></body></html>',
+      '<html class="advert-layout"><body><nav>Navigation</nav><div class="cookie">Consent</div><main><article class="download-body"><header><h2>Title</h2></header></article><div class="extra ad-banner">Advert</div><ul><li>First</li><li>Second</li></ul><table><tr><th>Name</th><th>Value</th></tr><tr><td>Alpha</td><td>1</td></tr></table><pre><code>const x = 1 &lt; 2\n  next()</code></pre></main></body></html>',
     )
     expect(text).toContain("## Title")
     expect(text).toMatch(/-\s+First\n-\s+Second/)
     expect(text).toContain("| Name | Value |")
     expect(text).toContain("| Alpha | 1 |")
     expect(text).toContain("```\nconst x = 1 < 2\n  next()\n```")
-    expect(text).not.toMatch(/Navigation|Consent/)
+    expect(text).not.toMatch(/Navigation|Consent|Advert/)
   })
 
   it("preserves relative links without a base and omits embedded data URLs", async () => {

@@ -7,7 +7,8 @@ import { createApplyPatchTool } from "./apply-patch.ts"
 import { createEditFileTool } from "./edit-file.ts"
 import { dynamicToolExecution } from "./execution-descriptors.ts"
 import { createGlobTool } from "./glob.ts"
-import { createGoalTools, type GoalToolService } from "./goal.ts"
+import { createSkillTool } from "./skill.ts"
+import { createGoalTools, GOAL_TOOL_NAMES, type GoalToolService } from "./goal.ts"
 import { createGrepTool } from "./grep.ts"
 import { createMultiAgentTools, createSpawnAgentTool } from "./multi-agent.ts"
 import { createReadFileTool } from "./read-file.ts"
@@ -30,6 +31,7 @@ import type {
   ToolExecutionContext,
   ToolExecutionResult,
   ToolExposure,
+  ToolPermissionContext,
 } from "./types.ts"
 import { createUnifiedExecTools } from "./unified-exec.ts"
 import { createUserQuestionsTool } from "./user-questions.ts"
@@ -69,6 +71,8 @@ export type ToolFinalizeOptions = Readonly<{
   toolPolicy?: "chat_only"
   threadModelOverrides?: AgentModelOverrides
   agentModelOverrides?: AgentModelOverrides
+  skillTool?: RuntimeTool
+  hasActiveGoal?: boolean
   enabledTrustedTools: ReadonlySet<string>
   customToolMode: "function" | "native"
   wireProtocol: ToolWireProtocol
@@ -95,7 +99,7 @@ export type ToolRouter = Readonly<{
   approvalRequirement(
     name: string,
     input: unknown,
-    context: Readonly<{ workspaceRoot: string }>,
+    context: ToolPermissionContext,
   ): Promise<ToolApprovalRequirement>
   waitUntilReady(
     name: string,
@@ -234,13 +238,18 @@ export function createToolRegistry(
         ([name, entry]) =>
           options.toolPolicy !== "chat_only" &&
           (entry.source.kind === "external" ||
-            options.enabledTrustedTools.has(name)),
+            (options.enabledTrustedTools.has(name) &&
+              (name !== "skill" || options.skillTool !== undefined))),
       )
       for (let index = 0; index < eligible.length; index++) {
         const entry = eligible[index]
         if (entry === undefined || entry[1].source.kind !== "trusted") continue
+        if (options.hasActiveGoal && GOAL_TOOL_NAMES.has(entry[0]))
+          eligible[index] = [entry[0], { ...entry[1], exposure: "direct" }]
         const runtime =
-          entry[0] === "spawn_agent"
+          entry[0] === "skill"
+            ? options.skillTool
+            : entry[0] === "spawn_agent"
             ? createSpawnAgentTool(options.agentModelOverrides)
             : entry[0] === "create_thread"
               ? createThreadTool(options.threadModelOverrides)
@@ -610,6 +619,8 @@ function createToolSearchTool(
       if (typeof input !== "object" || input === null || Array.isArray(input)) {
         return invalidToolSearchInput("input must be an object")
       }
+      if (Object.keys(input).some((key) => key !== "query" && key !== "limit"))
+        return invalidToolSearchInput("unknown argument")
       const query = Reflect.get(input, "query")
       const rawLimit = Reflect.get(input, "limit")
       if (typeof query !== "string" || query.trim().length === 0) {
@@ -843,6 +854,7 @@ export function createDefaultTools(
 ): ReadonlyArray<RuntimeTool> {
   return [
     createReadFileTool(),
+    createSkillTool(),
     createViewImageTool(),
     createReadDocumentTool(),
     createRunScriptTool(),

@@ -5,8 +5,15 @@ import type {
 import { createEngineSessionProjection } from "../../shared/acp-execution-view.ts"
 import type { AppRpcClient } from "../lib/rpc-client.ts"
 
+type EngineStreamClient = Pick<
+  AppRpcClient,
+  "request" | "subscribeToEngineEvents"
+>
+
+const owners = new WeakMap<EngineStreamClient, Map<string, number>>()
+
 export function openEngineSessionStream(
-  rpc: Pick<AppRpcClient, "request" | "subscribeToEngineEvents">,
+  rpc: EngineStreamClient,
   id: string,
   render: (
     snapshot: EngineSessionSnapshot,
@@ -14,6 +21,9 @@ export function openEngineSessionStream(
   ) => void,
   fail: (error: unknown) => void,
 ) {
+  const owned = owners.get(rpc) ?? new Map<string, number>()
+  owners.set(rpc, owned)
+  owned.set(id, (owned.get(id) ?? 0) + 1)
   let snapshot: EngineSessionSnapshot | undefined
   let projection = createEngineSessionProjection()
   let log: EngineSessionSnapshot["events"][number][] = []
@@ -39,7 +49,10 @@ export function openEngineSessionStream(
         if (!next.session)
           session = { ...session, updatedAt: next.event.createdAt }
       }
-      if (next.session) session = next.session
+      if (next.session)
+        session = session.inheritedContext
+          ? { ...next.session, inheritedContext: session.inheritedContext }
+          : next.session
       if (next.receipts) {
         const updated = new Map(requests.map((r) => [r.requestId, r]))
         for (const receipt of next.receipts)
@@ -157,6 +170,13 @@ export function openEngineSessionStream(
       if (closed) return
       closed = true
       remove()
+      const remaining = (owned.get(id) ?? 1) - 1
+      if (remaining) {
+        // The WebSocket registers this once even when two panes use it.
+        owned.set(id, remaining)
+        return
+      }
+      owned.delete(id)
       void rpc
         .request("engineSession/unsubscribe", { sessionId: id })
         .catch(() => {})

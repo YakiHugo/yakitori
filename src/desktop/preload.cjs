@@ -2,6 +2,25 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron")
 
 contextBridge.exposeInMainWorld("yakitoriDesktop", {
   platform: process.platform,
+  ...(process.platform === "darwin"
+    ? {
+        voice: {
+          start: (input) => ipcRenderer.invoke("yakitori:voice-start", input),
+          stop: (sessionId) =>
+            ipcRenderer.invoke("yakitori:voice-stop", sessionId),
+          cancel: (sessionId) =>
+            ipcRenderer.invoke("yakitori:voice-cancel", sessionId),
+          openPrivacySettings: (permission) =>
+            ipcRenderer.invoke("yakitori:voice-privacy", permission),
+          onEvent(listener) {
+            const handler = (_event, value) => listener(value)
+            ipcRenderer.on("yakitori:voice-event", handler)
+            return () =>
+              ipcRenderer.removeListener("yakitori:voice-event", handler)
+          },
+        },
+      }
+    : {}),
   updates: {
     getState: () => ipcRenderer.invoke("yakitori:update-state-get"),
     check: () => ipcRenderer.invoke("yakitori:update-check"),
@@ -17,6 +36,12 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
     return ipcRenderer.invoke("yakitori:focus-window")
   },
   notifications: {
+    onOpen(listener) {
+      const handler = (_event, target) => listener(target)
+      ipcRenderer.on("yakitori:notification-open", handler)
+      return () =>
+        ipcRenderer.removeListener("yakitori:notification-open", handler)
+    },
     permission: () => ipcRenderer.invoke("yakitori:notification-permission"),
     show: (input) => ipcRenderer.invoke("yakitori:notification-show", input),
   },

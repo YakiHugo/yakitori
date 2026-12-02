@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { EngineSessionStateError } from "./engines/engine.ts"
 
+// ACP session/new has no idempotency key. Persist the intent immediately before
+// binding. A failed connection or local validation can still be retried.
 export type ExternalSessionCreate = Readonly<{
   cwd: string
   projectId?: string
@@ -9,8 +11,6 @@ export type ExternalSessionCreate = Readonly<{
   requestId?: string
 }>
 
-// ACP session/new has no request-id field. Crossing the process boundary once
-// leaves a receipt even if the host never learns the remote session identity.
 export class ExternalSessionCreation<Session> {
   readonly #pending = new Map<
     string,
@@ -18,20 +18,23 @@ export class ExternalSessionCreation<Session> {
   >()
   readonly #database: DatabaseSync
   readonly #engineId: string
+
   constructor(database: DatabaseSync, engineId: string) {
     this.#database = database
     this.#engineId = engineId
   }
+
   create(
-    input: ExternalSessionCreate,
+    scope: string,
+    requestId: string | undefined,
+    params: string,
     read: (id: string) => Session | undefined,
-    bind: (id: string) => Promise<Session>,
+    bind: (id: string, recordIntent: () => void) => Promise<Session>,
   ): Promise<Session> {
-    const id = `session_${randomUUID()}`
-    const { requestId } = input
-    if (requestId === undefined) return bind(id)
-    const params = JSON.stringify([input.cwd, input.projectId, input.title])
-    const pending = this.#pending.get(requestId)
+    if (requestId === undefined)
+      return bind(`session_${randomUUID()}`, () => {})
+    const key = JSON.stringify([scope, requestId])
+    const pending = this.#pending.get(key)
     if (pending) {
       if (params !== pending.params)
         throw new EngineSessionStateError(
@@ -41,9 +44,9 @@ export class ExternalSessionCreation<Session> {
     }
     const prior = this.#database
       .prepare(
-        "SELECT session_id,params FROM external_creations WHERE engine_id=? AND scope='' AND request_id=?",
+        "SELECT session_id, params FROM external_creations WHERE engine_id = ? AND scope = ? AND request_id = ?",
       )
-      .get(this.#engineId, requestId)
+      .get(this.#engineId, scope, requestId)
     if (prior) {
       if (prior.params === null)
         throw new EngineSessionStateError("External session was deleted.")
@@ -52,19 +55,20 @@ export class ExternalSessionCreation<Session> {
           "External session creation request conflict.",
         )
       const session = read(String(prior.session_id))
-      if (!session)
-        throw new EngineSessionStateError(
-          "External session creation outcome is unknown.",
-        )
-      return Promise.resolve(session)
-    }
-    this.#database
-      .prepare(
-        "INSERT INTO external_creations(engine_id,scope,request_id,session_id,params) VALUES(?,'',?,?,?)",
+      if (session) return Promise.resolve(session)
+      throw new EngineSessionStateError(
+        "External session creation outcome is unknown.",
       )
-      .run(this.#engineId, requestId, id, params)
-    const result = bind(id).finally(() => this.#pending.delete(requestId))
-    this.#pending.set(requestId, { params, result })
+    }
+    const id = `session_${randomUUID()}`
+    const result = bind(id, () => {
+      this.#database
+        .prepare(
+          "INSERT INTO external_creations (engine_id, scope, request_id, session_id, params) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(this.#engineId, scope, requestId, id, params)
+    }).finally(() => this.#pending.delete(key))
+    this.#pending.set(key, { params, result })
     return result
   }
 }

@@ -4,6 +4,9 @@ import { matchCatastrophicCommand } from "../../../src/runtime/tools/command-fus
 describe("catastrophic command fuse", () => {
   it.each([
     ["rm -rf /", "rm_root"],
+    ["rm -rf //", "rm_root"],
+    ["rm -rf ///", "rm_root"],
+    ["sudo rm -rf //", "rm_root"],
     ["rm -rf ~", "rm_root"],
     ["rm -rf /usr", "rm_root"],
     ["git status && rm -rf /", "rm_root"],

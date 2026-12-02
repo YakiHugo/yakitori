@@ -142,6 +142,27 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
     registry.delete(string(params, "sessionId")),
   ),
   entry("engineSession/list", (registry) => ({ sessions: registry.list() })),
+  entry("engineSession/createSideChat", (registry, params) => {
+    const throughSeq = params.throughSeq
+    if (
+      throughSeq !== undefined &&
+      (typeof throughSeq !== "number" ||
+        !Number.isSafeInteger(throughSeq) ||
+        throughSeq < 0)
+    )
+      throw new EngineRegistryError("Invalid side chat history boundary.")
+    return registry.createSideChat({
+      parentSessionId: string(params, "parentSessionId"),
+      requestId: string(params, "requestId"),
+      ...(throughSeq === undefined ? {} : { throughSeq }),
+    })
+  }),
+  entry("engineSession/listSideChats", (registry, params) => ({
+    sessions: registry.listSideChats(string(params, "parentSessionId")),
+  })),
+  entry("engineSession/promote", (registry, params) =>
+    registry.promote(string(params, "sessionId")),
+  ),
   entry("engineSession/create", async (registry, params) => {
     const cwd = optional(params, "cwd")
     const requestId = optional(params, "requestId")

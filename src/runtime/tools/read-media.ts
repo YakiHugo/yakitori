@@ -1,4 +1,3 @@
-import { constants } from "node:fs"
 import { open } from "node:fs/promises"
 import { basename } from "node:path"
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
@@ -6,6 +5,7 @@ import { imageDecodeError } from "../models/prepare-model-image.ts"
 import { noToolApprovalRequired } from "./approval-requirements.ts"
 import { resolveReadPath } from "./path-policy.ts"
 import { mediaPresentation } from "./result-output.ts"
+import { regularFileReadFlags } from "./text-file-snapshot.ts"
 import { plainToolName } from "./tool-name.ts"
 import type {
   RuntimeTool,
@@ -27,6 +27,10 @@ function createMediaTool(kind: "image" | "document"): RuntimeTool {
   const name = kind === "image" ? "view_image" : "read_document"
   return {
     toolName: plainToolName(name),
+    ...(kind === "document" ? {
+      exposure: "deferred" as const,
+      search: { source: "files", searchText: "阅读文档 读取 PDF 提取页面文字" },
+    } : {}),
     description:
       kind === "image"
         ? "View a local image visually. Accepts workspace-relative or absolute paths. The image is snapshotted for this conversation. detail can be high or original."
@@ -117,13 +121,20 @@ function createMediaTool(kind: "image" | "document"): RuntimeTool {
           "unsupported_file_type",
           "Media path must be a regular file.",
         )
-      const handle = await open(
-        path.absolutePath,
-        constants.O_RDONLY | constants.O_NONBLOCK,
+      const handle = await open(path.absolutePath, regularFileReadFlags).catch(
+        (error: unknown) => {
+          if (!(error instanceof Error && "code" in error)) throw error
+          return undefined
+        },
       )
+      if (!handle)
+        return failure(
+          "read_failed",
+          `Could not open ${path.displayPath} safely.`,
+        )
       let bytes: Buffer
       try {
-        const stat = await handle.stat()
+        const stat = await handle.stat({ bigint: true })
         if (
           !stat.isFile() ||
           stat.size <= 0 ||
@@ -134,7 +145,7 @@ function createMediaTool(kind: "image" | "document"): RuntimeTool {
             "Media must be a nonempty regular file within the snapshot memory safety boundary (50 MB).",
           )
         // A bounded read also protects against concurrent growth after stat.
-        bytes = Buffer.alloc(stat.size + 1)
+        bytes = Buffer.alloc(Number(stat.size) + 1)
         let length = 0
         while (length < bytes.length) {
           context.signal?.throwIfAborted()
@@ -147,11 +158,12 @@ function createMediaTool(kind: "image" | "document"): RuntimeTool {
           if (read.bytesRead === 0) break
           length += read.bytesRead
         }
-        const after = await handle.stat()
+        const after = await handle.stat({ bigint: true })
         if (
-          length !== stat.size ||
-          after.mtimeMs !== stat.mtimeMs ||
-          after.ctimeMs !== stat.ctimeMs
+          BigInt(length) !== stat.size ||
+          after.size !== stat.size ||
+          after.mtimeNs !== stat.mtimeNs ||
+          after.ctimeNs !== stat.ctimeNs
         )
           return failure(
             "file_changed_during_read",
@@ -230,7 +242,7 @@ async function readDocument(
   const { readPdf } = await import("./read-pdf.ts")
   const result = await readPdf(
     {
-      bytes: Uint8Array.from(bytes),
+      bytes,
       format,
       ...(input.pages === undefined ? {} : { pages: input.pages }),
     },

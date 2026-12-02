@@ -7,6 +7,7 @@ export function createRunScriptTool(): RuntimeTool {
   return {
     toolName: plainToolName("run_script"),
     exposure: "deferred",
+    search: { source: "runtime", searchText: "运行脚本 批量工具调用 汇总搜索结果 JavaScript code mode batch" },
     effect: "opaque",
     supportsParallelToolCalls: false,
     composesTools: true,
@@ -33,6 +34,9 @@ export function createRunScriptTool(): RuntimeTool {
       if (
         typeof input !== "object" ||
         input === null ||
+        Object.keys(input).some(
+          (key) => key !== "code" && key !== "arguments",
+        ) ||
         !("code" in input) ||
         typeof input.code !== "string" ||
         ("arguments" in input && !isJsonValue(input.arguments))
@@ -79,6 +83,8 @@ export function createRunScriptTool(): RuntimeTool {
         ? {
             ok: true,
             output,
+            receipt: { storage: "spillable" },
+            ...(result.calledTools ? {} : { observationState: "settled" }),
             content,
             ...(presentation ? { presentation } : {}),
           }
@@ -87,6 +93,7 @@ export function createRunScriptTool(): RuntimeTool {
             code: result.outcome.code,
             message: result.outcome.message,
             output,
+            receipt: { storage: "spillable" },
             content,
             ...(presentation ? { presentation } : {}),
           }

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { isBrowserNavigation } from "../../../protocol/workspace-browser-url.ts"
 import { isAbsolute } from "node:path"
+import { isBrowserNavigation } from "../../../protocol/workspace-browser-url.ts"
 import type {
   EngineAdapter,
   EngineBinding,
@@ -30,6 +30,7 @@ import {
 type BindInput = Pick<EngineBinding, "cwd" | "appSessionId"> & {
   projectId?: string
   selectedModel?: string
+  recordIntent?: () => void
   engineSessionId?: string
 }
 
@@ -42,6 +43,7 @@ type Session = {
   binding: EngineBinding
   connection?: AcpStdioConnection
   capabilities?: EngineCapabilities
+  supportsClose?: boolean
   startupUpdates: { sessionId: string; update: Record<string, unknown> }[]
   startupConfigOptions?: unknown[]
   observingBackground: boolean
@@ -358,13 +360,18 @@ export class AcpEngine implements EngineAdapter {
     let connection: AcpStdioConnection | undefined
     try {
       connection = await this.openConnection(input.cwd, session)
-      const { result: initialization, capabilities } = await initializeAcp(
+      const {
+        result: initialization,
+        capabilities,
+        supportsSessionClose,
+      } = await initializeAcp(
         connection,
         this.options.initializeTimeoutMs,
         this.options.elicit !== undefined,
       )
       this.negotiated = capabilities
       session.capabilities = capabilities
+      session.supportsClose = supportsSessionClose
       session.antigravity =
         initialization.agentInfo != null &&
         object(initialization.agentInfo).name === "Antigravity ACP Server"
@@ -409,6 +416,7 @@ export class AcpEngine implements EngineAdapter {
             "External agent returned a different session ID",
           )
       } else {
+        input.recordIntent?.()
         result = object(await connection.request("session/new", params))
         if (typeof result.sessionId !== "string" || !result.sessionId)
           throw new Error("ACP session/new returned no session ID")
@@ -558,6 +566,10 @@ export class AcpEngine implements EngineAdapter {
     }
   }
 
+  promptCapabilities(binding: EngineBinding) {
+    return this.requireSession(binding).capabilities?.prompt
+  }
+
   async send(
     binding: EngineBinding,
     input: EngineInput,
@@ -589,7 +601,13 @@ export class AcpEngine implements EngineAdapter {
     let prompt: readonly Record<string, unknown>[]
     session.preparingPrompt = true
     try {
-      prompt = await this.preparePrompt(input, session.capabilities?.prompt)
+      const authored = await this.preparePrompt(
+        input,
+        session.capabilities?.prompt,
+      )
+      prompt = input.sidePromptPrefix
+        ? [{ type: "text", text: input.sidePromptPrefix }, ...authored]
+        : authored
     } catch (error) {
       return {
         status: "rejected",
@@ -664,7 +682,10 @@ export class AcpEngine implements EngineAdapter {
     capabilities: EnginePromptCapabilities | undefined,
   ): Promise<readonly Record<string, unknown>[]> {
     const content = input.content
-    if (content === undefined) return [{ type: "text", text: input.text }]
+    if (content === undefined)
+      return !input.text && input.sidePromptPrefix
+        ? []
+        : [{ type: "text", text: input.text }]
     const prompt: Record<string, unknown>[] = []
     let offset = 0
     for (const element of content.elements) {
@@ -718,7 +739,8 @@ export class AcpEngine implements EngineAdapter {
         },
       })
     }
-    if (prompt.length === 0) throw new Error("The engine prompt is empty.")
+    if (prompt.length === 0 && !input.sidePromptPrefix)
+      throw new Error("The engine prompt is empty.")
     return prompt
   }
 
@@ -766,6 +788,55 @@ export class AcpEngine implements EngineAdapter {
     for (const event of session.backlog.splice(0)) listener(event)
     return () => {
       session.listeners.delete(listener)
+    }
+  }
+
+  async tryCloseSession(
+    binding: EngineBinding,
+    timeoutMs: number,
+  ): Promise<boolean> {
+    if (binding.engineId !== this.id)
+      throw new Error("Unknown ACP session binding")
+    const session = this.sessions.has(binding.appSessionId)
+      ? this.requireSession(binding)
+      : undefined
+    const live = session?.connected ? session.connection : undefined
+    // After restart, confirm closure by the persisted ID without resuming the
+    // session or starting its configured MCP services.
+    const connection = live ?? (await this.openConnection(binding.cwd))
+    try {
+      const supportsClose = live
+        ? session?.supportsClose
+        : (await initializeAcp(connection, this.options.initializeTimeoutMs))
+            .supportsSessionClose
+      if (!supportsClose) return false
+      try {
+        const result = await connection.request(
+          "session/close",
+          { sessionId: binding.engineSessionId },
+          timeoutMs,
+        )
+        object(result)
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "TimeoutError")
+          throw new EngineSessionStateError(error.message)
+        // ACP v1 treats unknown-session as an idempotent acknowledgement.
+        if (!(error instanceof AcpRpcError)) throw error
+        if (error.code !== -32002)
+          throw new EngineSessionStateError(
+            `External engine did not confirm closure: ${error.message}`,
+          )
+      }
+      if (session?.active) {
+        const turnId = session.active.turnId
+        delete session.active
+        this.cancelTurnRequests(session)
+        this.emit(session, { type: "turn.status", turnId, status: "cancelled" })
+      }
+      await this.releaseBinding(binding)
+      return true
+    } finally {
+      if (!live) await this.closeConnection(connection)
     }
   }
 

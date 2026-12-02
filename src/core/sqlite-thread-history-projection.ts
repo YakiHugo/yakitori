@@ -122,10 +122,14 @@ export class SqliteThreadHistoryProjection {
       this.database
         .prepare(`
       SELECT record_json FROM thread_items
-      WHERE thread_id = ? AND kind = 'turn_completed' AND successful = 1 AND seq < ?
+      WHERE thread_id = ? AND kind = 'turn_completed' AND successful = 1 AND seq >= ? AND seq < ?
       ORDER BY seq DESC LIMIT 1
     `)
-        .get(threadId, seq),
+        .get(
+          threadId,
+          summary.placement === "side" ? (summary.inheritedThroughSeq ?? 0) : 0,
+          seq,
+        ),
     )
     const cacheContext =
       completion?.item.type !== "turn_completed"

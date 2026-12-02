@@ -10,6 +10,9 @@ export async function readPdf(
   signal?: AbortSignal,
 ): Promise<PdfReadResult> {
   signal?.throwIfAborted()
+  // The caller keeps the validated snapshot for persistence; transfer only
+  // the parser's owned copy, including when the caller supplied a pooled view.
+  const bytes = Uint8Array.from(input.bytes)
   const worker = new Worker(
     new URL(
       import.meta.url.endsWith(".ts")
@@ -18,7 +21,8 @@ export async function readPdf(
       import.meta.url,
     ),
     {
-      workerData: input,
+      workerData: { ...input, bytes },
+      transferList: [bytes.buffer],
     },
   )
   let timer: NodeJS.Timeout | undefined

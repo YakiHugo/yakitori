@@ -1,0 +1,209 @@
+import type { ThreadMetadata } from "../core/rollout.ts"
+import { sideChatsByParent } from "./session-dto.ts"
+import type { SessionEventCoordinator } from "./session-event-coordinator.ts"
+import type {
+  ServerHandlers,
+  ThreadServerHandlerOptions,
+} from "./session-handler-contract.ts"
+import {
+  applySessionCreateDefaults,
+  fail,
+  notFound,
+  ok,
+  requireReadSessionRequest,
+  requireRecord,
+  requireSessionId,
+  requireString,
+} from "./session-request-validation.ts"
+import { isUserSession } from "./session-navigation.ts"
+import { conflict, invalidInput } from "./thread-handler-errors.ts"
+
+function requireSideSource(source: ThreadMetadata) {
+  if (!isUserSession(source))
+    throw invalidInput(
+      "Side conversations require a user session as their source.",
+    )
+}
+
+export function createSideSessionHandlers(
+  options: ThreadServerHandlerOptions,
+  coordinator: SessionEventCoordinator,
+): Pick<
+  ServerHandlers,
+  | "sideAnchor"
+  | "forkSide"
+  | "listSideChats"
+  | "promoteSession"
+  | "deleteSession"
+> {
+  const { queuedItems, reporter } = coordinator
+  async function ownerOf(sessionId: string) {
+    const metadata = await options.store.readThreadMetadata(sessionId)
+    if (!metadata)
+      throw notFound(`Session ${sessionId} was not found.`, { sessionId })
+    return metadata.placement === "side"
+      ? (metadata.parentThreadId ?? sessionId)
+      : sessionId
+  }
+
+  // Fork, promotion and deletion order membership changes under the root lock.
+  // A queued operation must recheck ownership after another one promotes its source.
+  async function withOwner<T>(
+    id: string,
+    work: (owner: string) => Promise<T>,
+  ): Promise<T> {
+    const owner = await ownerOf(id)
+    return queuedItems.withLock(owner, async () => {
+      if (owner !== (await ownerOf(id)))
+        throw conflict("Side chat ownership changed. Retry the operation.")
+      return work(owner)
+    })
+  }
+
+  async function discard(id: string) {
+    await (options.discardThread?.(id) ?? options.manager.discardThread(id))
+    queuedItems.deleteSession(id)
+    options.goals?.clear(id)
+    coordinator.forgetWatermark(id)
+  }
+
+  return {
+    async sideAnchor(input) {
+      try {
+        const { sessionId } = requireReadSessionRequest(input)
+        const summary = await options.store.readThreadSummary(sessionId)
+        if (!summary)
+          throw notFound(`Session ${sessionId} was not found.`, { sessionId })
+        requireSideSource(summary)
+        return ok({
+          rolloutId: summary.rolloutId,
+          throughSeq: Math.max(
+            summary.placement === "side"
+              ? (summary.inheritedThroughSeq ?? 0)
+              : 0,
+            summary.latestCompletionSeq ?? 0,
+          ),
+        })
+      } catch (error) {
+        return fail(error, reporter, "side-chat-anchor")
+      }
+    },
+    async forkSide(input) {
+      try {
+        const record = requireRecord(input, "Expected a side chat draft.")
+        const threadId = requireSessionId(record.draftId, "draftId")
+        const sourceId =
+          record.sourceSessionId === undefined
+            ? undefined
+            : requireSessionId(record.sourceSessionId, "sourceSessionId")
+        if ((sourceId === undefined) !== (record.anchor === undefined))
+          throw invalidInput(
+            "A conversation source and its frozen anchor must be supplied together.",
+          )
+        if (sourceId !== undefined) {
+          if (sourceId === threadId)
+            throw invalidInput("Draft and source IDs must differ.")
+          const anchor = requireRecord(
+            record.anchor,
+            "Expected a frozen source anchor.",
+          )
+          const rolloutId = requireString(anchor.rolloutId, "rolloutId")
+          const throughSeq = anchor.throughSeq
+          if (
+            typeof throughSeq !== "number" ||
+            !Number.isSafeInteger(throughSeq) ||
+            throughSeq < 0
+          )
+            throw invalidInput("Invalid side chat sequence.")
+          // An acknowledged creation may be retried after promotion and removal
+          // of the original source. The durable draft receipt belongs to the child.
+          const existing = await options.store.readThreadMetadata(threadId)
+          const lockTarget = existing ? threadId : sourceId
+          return await withOwner(lockTarget, async (owner) => {
+            if (!existing) {
+              const source = await options.store.readThreadMetadata(sourceId)
+              if (!source)
+                throw notFound("The source conversation no longer exists.")
+              requireSideSource(source)
+            }
+            const thread = await options.manager.createSideThread({
+              threadId,
+              source: { threadId: sourceId, rolloutId, throughSeq },
+            })
+            options.notifySidebarChanged?.(owner)
+            return ok({ sessionId: thread.id })
+          })
+        }
+        const projectId =
+          record.projectId === undefined
+            ? undefined
+            : requireString(record.projectId, "projectId")
+        if (projectId && !(await options.projectStore?.readProject(projectId)))
+          throw invalidInput("projectId must name an existing project.")
+        const defaults = await applySessionCreateDefaults(
+          {
+            ...(record.cwd === undefined
+              ? {}
+              : { workingDirectory: requireString(record.cwd, "cwd") }),
+            ...(projectId === undefined ? {} : { projectId }),
+          },
+          options.sessionDefaults,
+        )
+        const thread = await queuedItems.withLock(threadId, () =>
+          options.manager.createSideThread({ threadId, ...defaults }),
+        )
+        return ok({ sessionId: thread.id })
+      } catch (error) {
+        return fail(error, reporter, "fork-side-chat")
+      }
+    },
+    async listSideChats(input) {
+      try {
+        const { sessionId } = requireReadSessionRequest(input)
+        const owner = await ownerOf(sessionId)
+        const groups = await sideChatsByParent(options, [owner])
+        return ok({ sideChats: groups.get(owner) ?? [] })
+      } catch (error) {
+        return fail(error, reporter, "list-side-chats")
+      }
+    },
+    async promoteSession(input) {
+      try {
+        const { sessionId } = requireReadSessionRequest(input)
+        await withOwner(sessionId, async (owner) => {
+          if (owner === sessionId)
+            await options.manager.promoteSideThread(sessionId)
+          else
+            await queuedItems.withLock(sessionId, () =>
+              options.manager.promoteSideThread(sessionId),
+            )
+          options.notifySidebarChanged?.(owner)
+          options.notifySidebarChanged?.(sessionId)
+        })
+        return ok({ sessionId })
+      } catch (error) {
+        return fail(error, reporter, "promote-side-chat")
+      }
+    },
+    async deleteSession(input) {
+      try {
+        const { sessionId } = requireReadSessionRequest(input)
+        await withOwner(sessionId, async (owner) => {
+          if (owner !== sessionId) {
+            await queuedItems.withLock(sessionId, () => discard(sessionId))
+            options.notifySidebarChanged?.(owner)
+            return
+          }
+          const children = await options.store.listSideThreadSummaries([owner])
+          for (const child of children) {
+            await queuedItems.withLock(child.id, () => discard(child.id))
+          }
+          await discard(owner)
+        })
+        return ok({ sessionId })
+      } catch (error) {
+        return fail(error, reporter, "delete-session")
+      }
+    },
+  }
+}

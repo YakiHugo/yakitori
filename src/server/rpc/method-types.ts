@@ -15,7 +15,6 @@ import {
 import type { ProviderService } from "../provider-service.ts"
 import type { SessionGoalService } from "../session-goal-handlers.ts"
 import type { ServerHandlers } from "../session-handler-contract.ts"
-import type { SideChatService } from "../side-chat.ts"
 import type { ProjectStore } from "../sqlite-project-store.ts"
 import type { UserConfigStore } from "../user-config.ts"
 import type { SessionInteractions } from "../user-interactions.ts"
@@ -43,7 +42,6 @@ export type RpcMethodContext = Readonly<{
   interactions?: SessionInteractions
   engines?: EngineRegistry
   goals?: SessionGoalService
-  sideChats?: SideChatService
   engineSubscriptions: Map<string, () => void>
   notify(method: string, params: unknown): void
   connectionId: number

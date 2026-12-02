@@ -424,3 +424,205 @@ test("takes over both existing Antigravity acceptance conversations and continue
     }
   }
 })
+
+test("restores real Antigravity history and promotes a persistent side chat after its reply", async ({
+  page,
+}) => {
+  test.skip(
+    process.env.YAKITORI_TEST_AGY !== "1",
+    "Requires authenticated local agy",
+  )
+  test.setTimeout(300_000)
+  const environment = await createSmokeEnvironment()
+  let server: Awaited<ReturnType<typeof startAntigravity>> | undefined
+  let client: ReturnType<typeof createAppRpcClient> | undefined
+  try {
+    server = await startAntigravity(environment)
+    client = createAppRpcClient({ apiBase: server.url })
+    const cwd = await realpath(environment.root)
+    const { project } = await client.request("project/create", {
+      name: "Antigravity side chat acceptance",
+      roots: [cwd],
+    })
+
+    async function reply(
+      rpc: ReturnType<typeof createAppRpcClient>,
+      sessionId: string,
+      prompt: string,
+      expected: string,
+    ) {
+      const result = await rpc.request("engineSession/send", {
+        sessionId,
+        requestId: crypto.randomUUID(),
+        text: prompt,
+      })
+      if (result.status !== "accepted")
+        throw new Error(`Antigravity rejected the prompt: ${result.reason}`)
+      await expect
+        .poll(
+          async () => {
+            const snapshot = await rpc.request("engineSession/read", {
+              sessionId,
+            })
+            const status = snapshot.events.findLast(
+              ({ event }) =>
+                event.type === "turn.status" && event.turnId === result.turnId,
+            )?.event
+            const text = projectEngineSession(snapshot)
+              .executionView.entries.flatMap((entry) =>
+                entry.kind === "assistant" && entry.turnId === result.turnId
+                  ? [entry.text]
+                  : [],
+              )
+              .join("")
+              .trim()
+            return {
+              status:
+                status?.type === "turn.status" ? status.status : undefined,
+              text,
+            }
+          },
+          { timeout: 85_000, intervals: [500, 1500, 3000] },
+        )
+        .toEqual({ status: "completed", text: expected })
+    }
+
+    const marker = crypto.randomUUID().slice(0, 8).toUpperCase()
+    const original = await client.request("engineSession/create", {
+      engineId: "agy",
+      title: "Original Antigravity history",
+      projectId: project.id,
+      cwd,
+    })
+    await selectAntigravityTestModel(client, original.session.id)
+    const originalToken = `ORIGINAL${marker}`
+    await reply(
+      client,
+      original.session.id,
+      `Reply with exactly ${originalToken}. Do not use tools.`,
+      originalToken,
+    )
+    expect(
+      await client.request("engineSession/delete", {
+        sessionId: original.session.id,
+      }),
+    ).toEqual({ deleted: true })
+
+    let historyId: string | undefined
+    let cursor: string | undefined
+    do {
+      const history = await client.request("engineHistory/list", {
+        engineId: "agy",
+        ...(cursor ? { cursor } : {}),
+      })
+      historyId = history.sessions.find(
+        (session) => session.cwd === cwd,
+      )?.historyId
+      cursor = history.nextCursor
+    } while (!historyId && cursor)
+    if (!historyId)
+      throw new Error(
+        "Antigravity did not list the conversation it just completed",
+      )
+    const parent = await client.request("engineHistory/open", {
+      engineId: "agy",
+      historyId,
+    })
+    expect(parent.id).not.toBe(original.session.id)
+    const restored = await client.request("engineSession/read", {
+      sessionId: parent.id,
+    })
+    expect(projectEngineSession(restored).executionView.entries).toContainEqual(
+      expect.objectContaining({ kind: "assistant", text: originalToken }),
+    )
+
+    const { session: side } = await client.request(
+      "engineSession/createSideChat",
+      {
+        parentSessionId: parent.id,
+        requestId: crypto.randomUUID(),
+      },
+    )
+    await selectAntigravityTestModel(client, side.id)
+    expect(side.inheritedContext?.summary).toContain(
+      `assistant: ${originalToken}`,
+    )
+    expect(
+      (
+        await client.request("workbench/list", { projectId: project.id })
+      ).sessions.map((row) => row.id),
+    ).toEqual([parent.id])
+    await reply(
+      client,
+      side.id,
+      "Reply with exactly the code beginning with ORIGINAL from the frozen parent conversation. Do not use tools.",
+      originalToken,
+    )
+    expect(
+      (await client.request("engineSession/read", { sessionId: parent.id }))
+        .session.sideChats,
+    ).toContainEqual(
+      expect.objectContaining({
+        id: side.id,
+        running: false,
+        latestCompletionSeq: expect.any(Number),
+      }),
+    )
+    await client.request("engineSession/promote", { sessionId: side.id })
+    const { session: attached } = await client.request(
+      "engineSession/createSideChat",
+      {
+        parentSessionId: parent.id,
+        requestId: crypto.randomUUID(),
+      },
+    )
+    expect(
+      await client.request("engineSession/delete", { sessionId: parent.id }),
+    ).toEqual({ deleted: true })
+    await expect(
+      client.request("engineSession/read", { sessionId: attached.id }),
+    ).rejects.toThrow(/not found/i)
+
+    client.close()
+    await server.stop()
+    server = await startAntigravity(environment)
+    client = createAppRpcClient({ apiBase: server.url })
+    const { sessions } = await client.request("workbench/list", {
+      projectId: project.id,
+    })
+    expect(sessions.map((row) => row.id)).toEqual([side.id])
+    const title = sessions[0]?.title
+    if (!title)
+      throw new Error("The promoted conversation has no sidebar title")
+    await page.goto(server.url)
+    const row = page.getByRole("button", { name: title, exact: true })
+    if (!(await row.isVisible())) {
+      const group = page.getByRole("button", {
+        name: project.name,
+        exact: true,
+      })
+      if ((await group.getAttribute("aria-expanded")) === "false")
+        await group.click()
+    }
+    await row.click()
+    await expect(
+      page
+        .getByRole("region", { name: "Engine conversation" })
+        .getByText(originalToken, { exact: true }),
+    ).toBeVisible()
+    expect(
+      await client.request("engineSession/delete", { sessionId: side.id }),
+    ).toEqual({ deleted: true })
+    expect(
+      (await client.request("workbench/list", { projectId: project.id }))
+        .sessions,
+    ).toEqual([])
+  } finally {
+    client?.close()
+    try {
+      await server?.stop()
+    } finally {
+      await environment.cleanup()
+    }
+  }
+})

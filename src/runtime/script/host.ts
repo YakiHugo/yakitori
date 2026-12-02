@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { Worker } from "node:worker_threads"
 import { settleTaskResources } from "../../core/session-task.ts"
+import { utf8Prefix } from "../instruction-files.ts"
 import {
   isJsonObject,
   isJsonValue,
@@ -26,6 +27,7 @@ let active = 0
 
 export type ScriptRun = Readonly<{
   outcome: ScriptOutcome
+  calledTools: boolean
   text: string[]
   shown: ComposedToolResult[]
   fileObservations: FileObservationGrant[]
@@ -43,6 +45,7 @@ export async function runScript(
   const argumentsJson = JSON.stringify(args)
   const failure = (code: string, message: string): ScriptRun => ({
     outcome: { ok: false, code, message },
+    calledTools: false,
     text: [],
     shown: [],
     fileObservations: [],
@@ -181,10 +184,19 @@ export async function runScript(
             .then((result) => {
               entry.result = result
               const body = {
-                ...result.result,
                 callId: message.id,
+                ok: result.result.ok,
+                output:
+                  result.result.receipt?.scriptOutput === undefined
+                    ? result.result.output
+                    : result.result.receipt.scriptOutput,
                 content: result.content,
-                presentation: undefined,
+                ...(result.result.ok
+                  ? {}
+                  : {
+                      code: result.result.code,
+                      message: result.result.message,
+                    }),
               }
               let encoded = JSON.stringify(body)
               entry.complete =
@@ -193,15 +205,19 @@ export async function runScript(
                 encoded = JSON.stringify({
                   callId: message.id,
                   ok: result.result.ok,
+                  truncated: true,
                   ...(result.result.ok
-                    ? {}
+                    ? {
+                        message:
+                          "The operation completed, but its result exceeded the 2MiB bridge safety boundary. Inspect its execution record; do not replay it automatically.",
+                      }
                     : {
                         code: result.result.code,
-                        message: result.result.message,
+                        message: utf8Prefix(
+                          result.result.message,
+                          scriptSafety.outputBytes,
+                        ),
                       }),
-                  truncated: true,
-                  message:
-                    "The operation completed, but its result exceeded the 2MiB bridge safety boundary. Inspect its execution record; do not replay it automatically.",
                 })
               entry.state = "sent"
               post({ type: "reply", id: message.id, resultJson: encoded })
@@ -307,7 +323,7 @@ export async function runScript(
     context.signal?.addEventListener("abort", onAbort, { once: true })
     if (context.signal?.aborted) onAbort()
     const outcome = await terminal.promise
-    return { outcome, text, shown, fileObservations }
+    return { outcome, calledTools: pending.size > 0, text, shown, fileObservations }
   } finally {
     settled = true
     clearTimeout(cpuTimer)

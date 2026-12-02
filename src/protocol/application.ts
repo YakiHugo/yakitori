@@ -402,11 +402,37 @@ export type ApiReadSessionEventsResponse = {
   readonly nextAfter?: number
 }
 
+export type SideChatAnchor = Readonly<{
+  rolloutId: string
+  throughSeq: number
+}>
+
+export type ApiForkSideRequest = Readonly<{
+  draftId: string
+  sourceSessionId?: string
+  anchor?: SideChatAnchor
+  cwd?: string
+  projectId?: string
+}>
+
+export type ApiSideChatSummary = Readonly<{
+  id: string
+  rolloutId: string
+  updatedAt: string
+  title?: string
+  running: boolean
+  lastTurnStatus?: "completed" | "interrupted" | "failed"
+  latestCompletionSeq?: number
+}>
+
 export type ApiSessionSummary = Readonly<{
   archived?: boolean
   sectionId?: string
   sectionPosition?: number
   id: string
+  placement?: "side"
+  inheritedThroughSeq?: number
+  sideChats?: readonly ApiSideChatSummary[]
   // Revert preserves id and replaces the history sequence identified here.
   rolloutId: string
   conversationId: string

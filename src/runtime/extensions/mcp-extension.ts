@@ -3,7 +3,6 @@ import {
   type McpServerConfig,
 } from "./mcp-connection-manager.ts"
 import type { ToolRegistry } from "../tools/registry.ts"
-import type { RuntimeTool } from "../tools/types.ts"
 
 type ManagerOptions = NonNullable<
   Parameters<typeof createMcpConnectionManager>[0]
@@ -21,11 +20,8 @@ export type McpServerAvailability = Readonly<{
 export function createMcpExtension(
   options: Readonly<{
     registry: ToolRegistry
-    connection?: Omit<ManagerOptions, "installTools">
-    mapTools?: (
-      name: string,
-      tools: readonly RuntimeTool[],
-    ) => readonly RuntimeTool[]
+    connection?: Omit<ManagerOptions, "installTools" | "mapTools">
+    mapTools?: NonNullable<ManagerOptions["mapTools"]>
   }>,
 ) {
   const sources = new Set<string>()
@@ -33,13 +29,10 @@ export function createMcpExtension(
   let configuration: string | undefined
   const manager = createMcpConnectionManager({
     ...options.connection,
+    ...(options.mapTools ? { mapTools: options.mapTools } : {}),
     installTools(name, tools) {
-      if (closing !== undefined) return
       const source = `mcp:${name}`
-      options.registry.replaceExternalSource(
-        source,
-        options.mapTools?.(name, tools) ?? tools,
-      )
+      options.registry.replaceExternalSource(source, tools)
       sources.add(source)
     },
   })

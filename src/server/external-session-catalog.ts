@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite"
+import type { ApiSideChatSummary } from "../protocol/application.ts"
 import type { EngineSessionSummary } from "../protocol/engine.ts"
 import {
   externalChangeCursor,
@@ -10,6 +11,7 @@ import {
 export const externalCatalogSql = `
   SELECT e.id, e.engine_id, e.cwd, e.updated_at, json_extract(e.data,'$.createdAt') AS created_at,
     json_extract(e.data,'$.selectedModel') AS selected_model,
+    json_extract(e.data,'$.latestCompletionSeq') AS latest_completion_seq,
     COALESCE(s.title,e.title) AS title, s.archived, s.section_id, s.section_position,
     e.project_id AS claimed_project,
     CASE WHEN e.project_id IS NULL THEN (
@@ -23,6 +25,7 @@ export function externalCatalogSummary(
   row: Record<string, SQLOutputValue>,
 ): EngineSessionSummary {
   const id = String(row.id)
+  const sideChats = externalSideActivities(db, String(row.engine_id), id)
   return {
     id,
     engineId: String(row.engine_id),
@@ -34,6 +37,10 @@ export function externalCatalogSummary(
     ...(typeof row.selected_model === "string"
       ? { selectedModel: row.selected_model }
       : {}),
+    ...(typeof row.latest_completion_seq === "number"
+      ? { latestCompletionSeq: row.latest_completion_seq }
+      : {}),
+    ...(sideChats.length ? { sideChats } : {}),
     activity: externalSessionActivity(db, id),
     revision: externalChangeCursor(db, id),
   }
@@ -49,4 +56,22 @@ export function externalSessionCatalog(
   return (id === undefined ? query.all() : query.all(id)).map((row) =>
     externalCatalogSummary(db, row),
   )
+}
+
+export function externalSideActivities(
+  db: DatabaseSync,
+  engineId: string,
+  parentSessionId: string,
+): ApiSideChatSummary[] {
+  return db
+    .prepare(`SELECT json_extract(data,'$.sideActivity') AS activity
+      FROM external_sessions
+      WHERE engine_id=? AND json_extract(data,'$.parentSessionId')=? AND placement='side'
+      ORDER BY updated_at DESC,id DESC`)
+    .all(engineId, parentSessionId)
+    .flatMap(({ activity }) =>
+      typeof activity === "string"
+        ? [JSON.parse(activity) as ApiSideChatSummary]
+        : [],
+    )
 }

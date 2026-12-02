@@ -32,7 +32,7 @@ export const GrepInputSchema: JsonObject = {
     path: {
       type: "string",
       description:
-        'Workspace-relative or absolute file or directory to search. Defaults to ".". External absolute paths require approval.',
+        'Workspace-relative or absolute file or directory to search. Defaults to ".".',
     },
     glob: {
       type: "string",

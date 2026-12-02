@@ -1,9 +1,10 @@
+import { isIPv4 } from "node:net"
 import { noToolApprovalRequired } from "./approval-requirements.ts"
 import {
   completeWebFetchExecution,
   webFetchExecution,
 } from "./execution-descriptors.ts"
-import { textPreview } from "./result-output.ts"
+import { fitText, recoverablePreview, textPreview } from "./result-output.ts"
 import { plainToolName } from "./tool-name.ts"
 import type {
   RuntimeTool,
@@ -54,7 +55,11 @@ export function createWebFetchTool(
     approvalRequirement(input) {
       const parsed = parseWebFetchInput(input)
       return parsed.ok
-        ? { kind: "approval", action: "network_fetch", subject: parsed.url.href }
+        ? {
+            kind: "approval",
+            action: "network_fetch",
+            subject: parsed.url.href,
+          }
         : noToolApprovalRequired
     },
     effect: "observe",
@@ -288,21 +293,22 @@ async function buildResult(
           presentation: {
             toModelContent(budget) {
               const notice = `[Page preview truncated. Full received text saved to ${saved.path}. Use read_file with offset and limit, or a bounded command for long lines.${body.truncated ? " Response reception limit reached; saved text is incomplete." : ""}]`
+              const previewBudget = {
+                maxBytes: Math.min(budget.maxBytes, Buffer.byteLength(content)),
+                maxLines: budget.maxLines,
+              }
+              if (fitText(notice, previewBudget) !== notice)
+                return recoverablePreview(
+                  [{ type: "text", text: fullContent }],
+                  previewBudget,
+                  notice,
+                  saved.path,
+                )
               return {
                 content: [
                   {
                     type: "text",
-                    text: textPreview(
-                      fullContent,
-                      {
-                        maxBytes: Math.min(
-                          budget.maxBytes,
-                          Buffer.byteLength(content),
-                        ),
-                        maxLines: budget.maxLines,
-                      },
-                      notice,
-                    ),
+                    text: textPreview(fullContent, previewBudget, notice),
                   },
                 ],
               }
@@ -388,12 +394,21 @@ export async function htmlToText(html: string, pageUrl?: URL): Promise<string> {
   const baseUrl =
     baseHref === undefined ? pageUrl : (URL.parse(baseHref, pageUrl) ?? pageUrl)
   document(
-    "head, script, style, noscript, template, svg, iframe, object, embed, nav, header, footer, " +
-      "[class*='cookie'], [class*='sidebar'], [class*='ad-'], [class*='advert'], " +
-      "[id*='cookie'], [id*='sidebar'], [id*='ad-'], [id*='advert']",
+    "head, script, style, noscript, template, svg, iframe, object, embed, nav, footer, " +
+      "[class*='cookie'], [class*='sidebar'], [id*='cookie'], [id*='sidebar']",
   )
     .not("html")
     .remove()
+  document("header").not("article header, main header").remove()
+  const advert =
+    /(?:^|\s)(?:ad|ads|advert|advertising|advertisement)(?:[-_]|\s|$)/i
+  document("[id], [class]")
+    .not("html, body")
+    .each((_index, element) => {
+      const node = document(element)
+      if (advert.test(`${node.attr("id") ?? ""} ${node.attr("class") ?? ""}`))
+        node.remove()
+    })
   for (const [selector, attribute] of [
     ["a[href]", "href"],
     ["img[src]", "src"],
@@ -441,6 +456,9 @@ function parseWebFetchInput(
   ) {
     return { ok: false, message: "web_fetch url must be a string." }
   }
+  const unknown = Object.keys(input).find((key) => key !== "url")
+  if (unknown !== undefined)
+    return { ok: false, message: `web_fetch does not accept ${unknown}.` }
   const raw = (input as Record<string, unknown>).url as string
   if (raw.length === 0 || raw.length > MAX_URL_CHARACTERS) {
     return {
@@ -484,7 +502,7 @@ function isLoopback(url: URL): boolean {
     hostname === "localhost" ||
     hostname.endsWith(".localhost") ||
     hostname === "[::1]" ||
-    hostname.startsWith("127.")
+    (isIPv4(hostname) && hostname.startsWith("127."))
   )
 }
 

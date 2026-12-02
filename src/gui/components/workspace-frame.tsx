@@ -11,16 +11,18 @@ import {
   type CSSProperties,
   type ReactNode,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
 } from "react"
 import { flushSync } from "react-dom"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
+import { inputContent } from "../../protocol/user-input.ts"
 import { connectBrowserViewRequests } from "../browser-view-requests.ts"
+import { useSideChatHistory } from "../hooks/use-side-chat-history.ts"
 import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { hasInputDraft, trimInputDraft } from "../input-draft.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { useEngineStore } from "../store/engine-store.ts"
 import {
@@ -30,13 +32,11 @@ import {
 } from "../store/renderer-stores.ts"
 import { selectCurrentThreadId } from "../store/session-state.ts"
 import {
-  isSideChatExpired,
   selectWorkspacePresentation,
   useWorkspaceStore,
   type WorkspaceTab,
 } from "../store/workspace-store.ts"
 import { BrowserPanel } from "./browser-panel.tsx"
-import { CloseSideChatDialog } from "./close-side-chat-dialog.tsx"
 import { ComputerPanel } from "./computer-panel.tsx"
 import {
   type ContextSourceNavigation,
@@ -90,17 +90,28 @@ export function WorkspaceFrame({
   const externalSessionId = useEngineStore((state) => state.sessionId)
   const externalCwd = useEngineStore(
     (state) =>
-      state.snapshot?.session.cwd ??
+      (state.snapshot?.session.id === state.sessionId
+        ? state.snapshot?.session.cwd
+        : undefined) ??
       state.sessions.find((session) => session.id === state.sessionId)?.cwd,
   )
   const externalProjectId = useEngineStore(
     (state) =>
-      state.snapshot?.session.projectId ??
+      (state.snapshot?.session.id === state.sessionId
+        ? state.snapshot?.session.projectId
+        : undefined) ??
       state.sessions.find((session) => session.id === state.sessionId)
         ?.projectId,
   )
   const draftProjectId = useEngineStore((state) => state.draftProjectId)
   const draftCwd = useEngineStore((state) => state.draftCwd)
+  const acceptsMainExcerpts = useEngineStore(
+    (state) =>
+      !state.engineId ||
+      (state.view?.chrome.prompt?.embeddedContext ??
+        state.engines.find((engine) => engine.id === state.engineId)
+          ?.capabilities.prompt?.embeddedContext) === true,
+  )
   const external = externalEngine !== undefined
   const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
@@ -183,8 +194,6 @@ export function WorkspaceFrame({
   )
   const setWidth = (value: number) =>
     setWidthRatio(Math.min(maximumWidth, Math.max(320, value)) / available)
-  const [closing, setClosing] =
-    useState<Extract<WorkspaceTab, { kind: "chat" }>>()
   const [closingFile, setClosingFile] =
     useState<Extract<WorkspaceTab, { kind: "file" }>>()
   const [resizing, setResizing] = useState(false)
@@ -203,6 +212,21 @@ export function WorkspaceFrame({
       ? draftCwd
       : externalCwd
     : nativeCwd
+  const sourceSessionId = external ? externalSessionId : nativeSessionId
+  const history = useSideChatHistory(apiBase, sourceSessionId, externalEngine)
+  const sideOrigin = () => {
+    const parent = external ? useEngineStore.getState().snapshot : undefined
+    return {
+      ...(externalEngine ? { engineId: externalEngine } : {}),
+      ...(cwd ? { cwd } : {}),
+      ...(projectId ? { projectId } : {}),
+      ...(parent && parent.session.id === sourceSessionId
+        ? { throughSeq: parent.events.at(-1)?.seq ?? 0 }
+        : {}),
+    }
+  }
+  const openSide = () => addTab("chat", sourceSessionId, sideOrigin())
+  const openSideEvent = useEffectEvent(openSide)
   const mainVisible = !open || !expanded
   const canOpenOverview = Boolean(cwd) && !settingsOpen && mainVisible
   const showOverview = overviewOpen && canOpenOverview
@@ -214,7 +238,11 @@ export function WorkspaceFrame({
   const addToMain = (excerpt: ContextExcerpt) => {
     useWorkspaceStore.getState().setExpanded(false)
     if (window.innerWidth < 1180) setOpen(false)
-    addPromptExcerpt(excerpt)
+    if (external)
+      useEngineStore.setState(({ draft }) => ({
+        draft: inputContent(draft, [...(draft.references ?? []), excerpt]),
+      }))
+    else addPromptExcerpt(excerpt)
   }
   const focusSelectedTab = () => {
     const workspace = selectWorkspacePresentation(useWorkspaceStore.getState())
@@ -245,18 +273,8 @@ export function WorkspaceFrame({
       setClosingFile(tab)
       return
     }
-    if (
-      tab.kind === "chat" &&
-      (tab.hasMessages ||
-        tab.activeTurnId ||
-        hasInputDraft(trimInputDraft(tab.draft)) ||
-        tab.excerpts.length)
-    )
-      setClosing(tab)
-    else {
-      flushSync(() => closeTab(tab.id))
-      focusSelectedTab()
-    }
+    flushSync(() => closeTab(tab.id))
+    focusSelectedTab()
   }
   const projectOverviewTrigger = canOpenOverview ? (
     <button
@@ -312,8 +330,17 @@ export function WorkspaceFrame({
   }, [external, cwd])
 
   useLayoutEffect(() => {
-    useWorkspaceStore.getState().setSession(workspaceSessionId)
-  }, [workspaceSessionId])
+    const workspace = useWorkspaceStore.getState()
+    workspace.setSession(workspaceSessionId)
+    // A side promoted in another window may now open as the main conversation.
+    // Leave its sole native stream subscription to the foreground reader.
+    if (sourceSessionId) {
+      for (const tab of workspace.tabs) {
+        if (tab.kind === "chat" && tab.sessionId === sourceSessionId)
+          workspace.closeTab(tab.id)
+      }
+    }
+  }, [workspaceSessionId, sourceSessionId])
 
   useLayoutEffect(() => {
     const element = shell.current
@@ -384,7 +411,8 @@ export function WorkspaceFrame({
       if (useUiOverlayStore.getState().settingsSection !== undefined) return
       if (action === "toggle-workspace")
         setOpen(!selectWorkspacePresentation(useWorkspaceStore.getState()).open)
-      else if (!external || action !== "new-side-chat")
+      else if (action === "new-side-chat") openSideEvent()
+      else
         addTab(
           action === "new-browser"
             ? "browser"
@@ -394,7 +422,7 @@ export function WorkspaceFrame({
           sessionId,
         )
     })
-  }, [addTab, setOpen, sessionId, external])
+  }, [addTab, setOpen, sessionId])
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (
@@ -425,9 +453,9 @@ export function WorkspaceFrame({
           event.preventDefault()
           addTab("files")
         }
-        if (key === "s" && event.altKey && !external) {
+        if (key === "s" && event.altKey) {
           event.preventDefault()
-          addTab("chat", sessionId)
+          openSideEvent()
         }
       }
       if (
@@ -441,7 +469,7 @@ export function WorkspaceFrame({
     }
     window.addEventListener("keydown", keydown)
     return () => window.removeEventListener("keydown", keydown)
-  }, [setOpen, addTab, sessionId, external])
+  }, [setOpen, addTab])
 
   return (
     <div
@@ -475,6 +503,8 @@ export function WorkspaceFrame({
               {open && (
                 <>
                   <WorkspaceTabStrip
+                    sideChats={history.chats}
+                    onManageChat={history.manage}
                     tabs={
                       launcher === emptyLauncher
                         ? [...visibleTabs, launcher]
@@ -659,6 +689,11 @@ export function WorkspaceFrame({
             }}
             onLostPointerCapture={() => setResizing(false)}
           />
+          {history.error && open && (
+            <p role="alert" className="px-4 py-2 text-xs text-destructive">
+              {history.error}
+            </p>
+          )}
           <div className="workspace-body">
             {contentTabs.map((tab) => (
               <div
@@ -697,7 +732,11 @@ export function WorkspaceFrame({
                     tab={tab}
                     apiBase={apiBase}
                     cwd={cwd}
-                    active={open && activeId === tab.id}
+                    active={
+                      open &&
+                      tab.workspaceSessionId === workspaceSessionId &&
+                      activeId === tab.id
+                    }
                   />
                 ) : tab.kind === "browser" ? (
                   <BrowserPanel
@@ -712,7 +751,6 @@ export function WorkspaceFrame({
                         .setBrowserTitle(tab.id, title)
                     }
                     onSelection={(selection) => {
-                      if (external) return
                       const workspace = selectWorkspacePresentation(
                         useWorkspaceStore.getState(),
                       )
@@ -720,7 +758,7 @@ export function WorkspaceFrame({
                         !workspace.open ||
                         workspace.activeId !== tab.id ||
                         tab.workspaceSessionId !==
-                          selectCurrentThreadId(useSessionStore.getState())
+                          useWorkspaceStore.getState().sessionId
                       )
                         return
                       const excerpt: ContextExcerpt = {
@@ -733,8 +771,19 @@ export function WorkspaceFrame({
                         },
                       }
                       if (selection.action === "chat")
-                        askInSideChat(excerpt, sessionId)
-                      else addToMain(excerpt)
+                        askInSideChat(
+                          excerpt,
+                          sourceSessionId,
+                          undefined,
+                          sideOrigin(),
+                        )
+                      else if (acceptsMainExcerpts) addToMain(excerpt)
+                      else
+                        useEngineStore.setState({
+                          error: t(
+                            "This engine accepts selected text in side chats.",
+                          ),
+                        })
                     }}
                   />
                 ) : tab.kind === "skill" ? (
@@ -813,9 +862,21 @@ export function WorkspaceFrame({
                   apiBase={apiBase}
                   cwd={cwd}
                   external={external}
+                  sideChats={history.chats}
+                  onOpenChat={(chat) =>
+                    sourceSessionId &&
+                    openFromLauncher(() =>
+                      useWorkspaceStore
+                        .getState()
+                        .reopenSideChat(sourceSessionId, chat, sideOrigin()),
+                    )
+                  }
+                  onManageChat={history.manage}
                   inputRef={launcherInput}
                   onOpenView={(view) =>
-                    openFromLauncher(() => addTab(view, sessionId))
+                    openFromLauncher(() =>
+                      view === "chat" ? openSide() : addTab(view, sessionId),
+                    )
                   }
                   onOpenFile={(path, root) =>
                     openFromLauncher(() => openFile(path, root))
@@ -852,81 +913,62 @@ export function WorkspaceFrame({
             }}
           />
         ) : null}
-        {!external && (
-          <>
-            <ExcerptSourceLayer
-              items={[
-                ...excerpts.map((excerpt, index) => ({
-                  excerpt,
-                  number: index + 1,
-                  ownerId: `main:${nativeThreadId}`,
-                  conversation: t("main conversation"),
-                })),
-                ...visibleTabs.flatMap((tab) =>
-                  tab.kind === "chat" &&
-                  !isSideChatExpired(tab) &&
-                  open &&
-                  tab.id === activeId
-                    ? tab.excerpts.map((excerpt, index) => ({
-                        excerpt,
-                        number: index + 1,
-                        ownerId: `side:${tab.id}`,
-                        conversation: workspaceTabPresentation(tab, t).label,
-                      }))
-                    : [],
-                ),
-              ]}
-            />
-            <SelectionActions
-              readOnlySideChatIds={visibleTabs.flatMap((tab) =>
-                tab.kind === "chat" && isSideChatExpired(tab) ? [tab.id] : [],
-              )}
-              key={`${apiBase}:${selectionRevision}:${open}:${activeId}`}
-              onAddToConversation={(excerpt, sideChatId) => {
-                const app = useSessionStore.getState()
-                if (
-                  app.apiBase !== apiBase ||
-                  app.sessionSelectionIntentRevision !== selectionRevision
-                )
-                  return
-                // Mount the card before asking its owner to edit the new quote.
-                flushSync(() => {
-                  if (sideChatId)
-                    useWorkspaceStore
-                      .getState()
-                      .addChatExcerpt(sideChatId, excerpt)
-                  else addToMain(excerpt)
-                })
-                requestExcerptEdit({
-                  ownerId: sideChatId
-                    ? `side:${sideChatId}`
-                    : `main:${nativeThreadId}`,
-                  excerptId: excerpt.id,
-                  creating: true,
-                })
-              }}
-              onAskInSideChat={(excerpt, sideChatId) => {
-                const app = useSessionStore.getState()
-                if (
-                  app.apiBase !== apiBase ||
-                  app.sessionSelectionIntentRevision !== selectionRevision
-                )
-                  return
-                askInSideChat(excerpt, sessionId, sideChatId)
-              }}
-            />
-          </>
-        )}
-        {closing && (
-          <CloseSideChatDialog
-            title={workspaceTabPresentation(closing, t).label}
-            onCancel={() => setClosing(undefined)}
-            onConfirm={() => {
-              closeTab(closing.id)
-              setClosing(undefined)
-            }}
-          />
-        )}
+        <ExcerptSourceLayer
+          items={[
+            ...(external ? [] : excerpts).map((excerpt, index) => ({
+              excerpt,
+              number: index + 1,
+              ownerId: `main:${nativeThreadId}`,
+              conversation: t("main conversation"),
+            })),
+            ...visibleTabs.flatMap((tab) =>
+              tab.kind === "chat" && open && tab.id === activeId
+                ? tab.excerpts.map((excerpt, index) => ({
+                    excerpt,
+                    number: index + 1,
+                    ownerId: `side:${tab.id}`,
+                    conversation: workspaceTabPresentation(tab, t).label,
+                  }))
+                : [],
+            ),
+          ]}
+        />
+        <SelectionActions
+          canAddToMain={acceptsMainExcerpts}
+          key={`${apiBase}:${selectionRevision}:${open}:${activeId}`}
+          onAddToConversation={(excerpt, sideChatId) => {
+            const app = useSessionStore.getState()
+            if (
+              app.apiBase !== apiBase ||
+              app.sessionSelectionIntentRevision !== selectionRevision
+            )
+              return
+            // Mount the card before asking its owner to edit the new quote.
+            flushSync(() => {
+              if (sideChatId)
+                useWorkspaceStore.getState().addChatExcerpt(sideChatId, excerpt)
+              else addToMain(excerpt)
+            })
+            requestExcerptEdit({
+              ownerId: sideChatId
+                ? `side:${sideChatId}`
+                : external
+                  ? `engine:${externalSessionId ?? externalEngine}`
+                  : `main:${nativeThreadId}`,
+              excerptId: excerpt.id,
+              creating: true,
+            })
+          }}
+          onAskInSideChat={(excerpt, sideChatId) => {
+            const app = useSessionStore.getState()
+            if (
+              app.apiBase !== apiBase ||
+              app.sessionSelectionIntentRevision !== selectionRevision
+            )
+              return
+            askInSideChat(excerpt, sourceSessionId, sideChatId, sideOrigin())
+          }}
+        />
       </div>
     </div>
   )

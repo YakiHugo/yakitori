@@ -19,6 +19,19 @@ export function forkBoundaryIndex(
   input: PrepareForkInput,
 ): number {
   if (input.boundary.type === "latest") return history.length
+  if (input.boundary.type === "completed_snapshot") {
+    const { throughSeq } = input.boundary
+    if (throughSeq === 0) return 0
+    // The header at sequence zero is absent from this array.
+    const terminal = history[throughSeq - 2]
+    if (
+      terminal?.seq !== throughSeq - 1 ||
+      terminal.item.type !== "turn_completed" ||
+      terminal.item.outcome !== "completed"
+    )
+      return -1
+    return throughSeq - 1
+  }
   if (input.boundary.type === "before_turn") {
     const turnId = input.boundary.turnId
     return history.findIndex(
@@ -36,10 +49,16 @@ export function forkBoundaryIndex(
 
 export function modelContextAt(
   rollout: readonly StoredRolloutItem[],
+  inheritedThroughSeq?: number,
 ): readonly ResponseItemEnvelope[] {
   // A fork sees exactly the model history of its selected rollout prefix.
   // Pending queue receipts must not become conversation items in that prefix.
-  return ContextManager.fromStoredThread({ rollout }).snapshot().history
+  return ContextManager.fromStoredThread({
+    rollout,
+    ...(inheritedThroughSeq === undefined
+      ? {}
+      : { metadata: { inheritedThroughSeq } }),
+  }).snapshot().history
 }
 
 export function windowFromRecords(

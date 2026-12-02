@@ -30,21 +30,7 @@ const SKILLS_CATALOG_MAX_BYTES = 20 * 1024
 // Host safety boundaries: bound metadata I/O, traversal memory, and injected
 // text independently. Large bodies do not remove a skill from discovery.
 const METADATA_READ_BYTES = 32 * 1024
-const BODY_READ_BYTES = 256 * 1024
-// Common shell variables are not skill mentions, matching Codex selection.
-const commonEnvironmentVariables = new Set([
-  "PATH",
-  "HOME",
-  "USER",
-  "SHELL",
-  "PWD",
-  "TMPDIR",
-  "TEMP",
-  "TMP",
-  "LANG",
-  "TERM",
-  "XDG_CONFIG_HOME",
-])
+export const SKILL_BODY_READ_BYTES = 256 * 1024
 export type SkillConfiguration = Readonly<{
   paths?: readonly string[]
   config?: readonly Readonly<{
@@ -87,7 +73,8 @@ export type SkillLoadInput = Readonly<{
 // back to the host filesystem merely because their identifiers resemble paths.
 export type SkillResourceReader = Readonly<{
   resolve(path: string): Promise<string>
-  read(skill: SkillMetadata, maxBytes: number): Promise<InstructionPrefix>
+  // Continuations start on a UTF-8 boundary in this same resource.
+  read(skill: SkillMetadata, maxBytes: number, byteOffset?: number): Promise<InstructionPrefix>
 }>
 
 export type SkillsSource = Readonly<{
@@ -95,6 +82,7 @@ export type SkillsSource = Readonly<{
   // cannot redirect an already prepared Step to a different account/package.
   load(
     input: SkillLoadInput,
+    turn?: AbortSignal,
   ): Promise<SkillsSnapshot & Readonly<{ resources: SkillResourceReader }>>
 }>
 
@@ -107,14 +95,24 @@ const localSkillResources: SkillResourceReader = {
       return path
     }
   },
-  read: (skill, maxBytes) => readInstructionPrefix(skill.path, maxBytes),
+  read: (skill, maxBytes, byteOffset) => readInstructionPrefix(skill.path, maxBytes, byteOffset),
 }
 
 export function createLocalSkillsSource(): SkillsSource {
   const load = createSkillsLoader()
+  // A turn shares its discovery pass. Fresh turns, configuration changes and
+  // out-of-turn inventory requests (such as the skills picker) rediscover.
+  const inventories = new WeakMap<AbortSignal, {
+    key: string
+    inventory: Promise<SkillsSnapshot>
+  }>()
   return {
-    async load(input) {
-      return { ...(await load(input)), resources: localSkillResources }
+    async load(input, turn) {
+      const key = JSON.stringify(input)
+      const cached = turn && inventories.get(turn)
+      const inventory = cached?.key === key ? cached.inventory : load(input)
+      if (turn && inventory !== cached?.inventory) inventories.set(turn, { key, inventory })
+      return { ...(await inventory), resources: localSkillResources }
     },
   }
 }
@@ -122,7 +120,7 @@ export function createLocalSkillsSource(): SkillsSource {
 const usage = `## Skills
 A skill is a workflow in a SKILL.md file. User instructions take precedence over skill instructions.
 When the user names a skill with $name or plain text, use it for that turn. Otherwise use a skill only when its description clearly matches the task. Do not carry skill activation across turns automatically.
-Before taking task actions, read the selected SKILL.md completely; continue truncated or paginated reads until EOF. A skill body already supplied with this input need not be read again unless incomplete.
+Use the skill tool to load a catalog entry by name when available. Before taking task actions, read the selected SKILL.md completely; continue truncated or paginated reads until EOF. A skill body already supplied with this input need not be read again unless incomplete.
 Resolve relative references from the skill directory. Follow its references routing and read required instruction files yourself before acting; load only relevant references. Reuse supplied scripts, assets, and templates.
 For multiple skills, choose the smallest sufficient set and announce the order. Report missing, disabled, ambiguous, or unreadable skills; do not claim they were loaded. Continue with an appropriate fallback when possible.
 `
@@ -273,15 +271,15 @@ function parseSkillMetadata(
   return { name, description, path }
 }
 
+export function allowsImplicitSkill(skill: SkillMetadata): boolean {
+  return skill.enabled !== false && skill.policy?.allowImplicitInvocation !== false
+}
+
 export function renderSkillsCatalog(
   snapshot: SkillsSnapshot,
   maxBytes = SKILLS_CATALOG_MAX_BYTES,
 ): SkillsCatalog | undefined {
-  const skills = snapshot.skills.filter(
-    (skill) =>
-      skill.enabled !== false &&
-      skill.policy?.allowImplicitInvocation !== false,
-  )
+  const skills = snapshot.skills.filter(allowsImplicitSkill)
   if (skills.length === 0 && snapshot.diagnostics.length === 0) return undefined
   const intro =
     usage +
@@ -337,10 +335,6 @@ export async function loadExplicitSkillInstructions(
   const diagnostics: string[] = []
   const paths = new Set(
     [...text.matchAll(/\[\$([^\]]+)\]\(([^)]+)\)/g)]
-      .filter(
-        (match) =>
-          !commonEnvironmentVariables.has((match[1] ?? "").toUpperCase()),
-      )
       .map((match) => match[2]),
   )
   for (const path of paths) {
@@ -360,7 +354,7 @@ export async function loadExplicitSkillInstructions(
     ),
   )
   for (const name of names) {
-    if (commonEnvironmentVariables.has((name ?? "").toUpperCase())) continue
+    if (!snapshot.skills.some((skill) => skill.name === name)) continue
     const matches = snapshot.skills.filter(
       (skill) => skill.name === name && skill.enabled !== false,
     )
@@ -383,10 +377,10 @@ export async function loadExplicitSkillInstructions(
     )
   for (const skill of selected.values()) {
     try {
-      const resource = await resources.read(skill, BODY_READ_BYTES)
+      const resource = await resources.read(skill, SKILL_BODY_READ_BYTES)
       // Keep the host injection bound even when a custom reader returns more
       // than requested. Reader hints do not control model context admission.
-      const body = utf8Prefix(resource.text, BODY_READ_BYTES)
+      const body = utf8Prefix(resource.text, SKILL_BODY_READ_BYTES)
       const truncated = resource.truncated || body.length < resource.text.length
       blocks.push(
         `<skill>\n<name>${skill.name}</name>\n<path>${skill.path}</path>\n${body}\n${truncated ? "Skill body reached the host injection safety boundary; read the remainder before acting.\n" : ""}</skill>`,

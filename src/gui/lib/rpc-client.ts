@@ -41,10 +41,8 @@ import {
   sessionsActivityMethod,
   sessionTransientMethod,
   sidebarChangedMethod,
-  sideChatChangedMethod,
   websocketRpcPath,
 } from "../../protocol/rpc-wire.ts"
-import type { SideChatSnapshot } from "../../protocol/side-chat.ts"
 import type { SessionStreamSnapshot } from "./session-turn-history.ts"
 
 export class ApiRequestError extends Error {
@@ -97,7 +95,7 @@ export type AppRpcClient = {
     listener: (session: EngineSessionSummary) => void,
   ): () => void
   subscribeToEngineSessionChanges(
-    listener: (sessionId: string | undefined) => void,
+    listener: (sessionId: string | undefined, listChanged?: boolean) => void,
   ): () => void
   subscribeToProviderChanges(listener: () => void): () => void
   subscribeToGoalChanges(
@@ -105,9 +103,6 @@ export type AppRpcClient = {
   ): () => void
   subscribeToCompletions(
     listener: (notification: SessionCompletedNotification) => void,
-  ): () => void
-  subscribeToSideChatChanges(
-    listener: (snapshot: SideChatSnapshot | undefined) => void,
   ): () => void
   request<M extends AppMethod>(
     method: M,
@@ -243,10 +238,7 @@ export function createAppRpcClient(options: {
     (sessionId: string | undefined) => void
   >()
   const engineSessionListeners = new Set<
-    (sessionId: string | undefined) => void
-  >()
-  const sideChatListeners = new Set<
-    (snapshot: SideChatSnapshot | undefined) => void
+    (sessionId: string | undefined, listChanged?: boolean) => void
   >()
   const completionListeners = new Set<
     (notification: SessionCompletedNotification) => void
@@ -339,7 +331,6 @@ export function createAppRpcClient(options: {
           for (const listener of goalChangeListeners) listener(undefined)
           for (const listener of sidebarChangeListeners) listener({})
           for (const listener of sessionActivityListeners) listener(undefined)
-          for (const listener of sideChatListeners) listener(undefined)
           for (const listener of engineSessionListeners) listener(undefined)
         } else resubscribeAll()
         initializedOnce = true
@@ -501,13 +492,12 @@ export function createAppRpcClient(options: {
       return
     }
     if (message.method === "engineSession/changed") {
-      const params = message.params as { sessionId?: string }
-      for (const listener of engineSessionListeners) listener(params.sessionId)
-      return
-    }
-    if (message.method === sideChatChangedMethod) {
-      const params = message.params as { sideChat: SideChatSnapshot }
-      for (const listener of sideChatListeners) listener(params.sideChat)
+      const params = message.params as {
+        sessionId?: string
+        listChanged?: boolean
+      }
+      for (const listener of engineSessionListeners)
+        listener(params.sessionId, params.listChanged)
       return
     }
     if (message.method === sessionEventMethod) {
@@ -823,12 +813,6 @@ export function createAppRpcClient(options: {
       engineSessionListeners.add(listener)
       return () => {
         engineSessionListeners.delete(listener)
-      }
-    },
-    subscribeToSideChatChanges(listener) {
-      sideChatListeners.add(listener)
-      return () => {
-        sideChatListeners.delete(listener)
       }
     },
     openSessionStream(sessionId, after, handlers) {

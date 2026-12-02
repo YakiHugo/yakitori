@@ -6,6 +6,7 @@ import type { SessionTurnOutline } from "../protocol/session-turns.ts"
 import type { DisplayWindowRead } from "./display-window.ts"
 import type {
   HistoryPosition,
+  SideThreadSource,
   RolloutItem,
   StoredRolloutItem,
   StoredThread,
@@ -27,6 +28,8 @@ export type PersistContext =
 
 export type ForkBoundary =
   | { readonly type: "latest" }
+  | (Readonly<{ type: "completed_snapshot" }> &
+      Pick<SideThreadSource, "rolloutId" | "throughSeq">)
   | { readonly type: "before_turn"; readonly turnId: string }
   | { readonly type: "through_turn"; readonly turnId: string }
 
@@ -189,6 +192,7 @@ export type ThreadStore = {
   // The previous writer must be shut down. Success owns a new live writer for
   // the same Thread, with only the history before the selected turn retained.
   revertThread(input: RevertThreadInput): Promise<RevertThreadResult>
+  promoteSideThread(threadId: string): Promise<void>
   releasePreparedFork(prepared: PreparedFork): Promise<void>
   readThreadMetadata(threadId: string): Promise<ThreadMetadata | undefined>
   readThread(threadId: string): Promise<StoredThread | undefined>
@@ -240,6 +244,9 @@ export type ThreadStore = {
     durable: readonly ThreadMetadata[]
     staged: readonly ThreadMetadata[]
   }>
+  listSideThreadSummaries(
+    parentThreadIds: readonly string[],
+  ): Promise<readonly ThreadSummary[]>
   listThreadSummaries(): Promise<readonly ThreadSummary[]>
   listThreads(input?: ThreadStoreListInput): Promise<ThreadStoreListResult>
   searchThreads(input: ThreadStoreSearchInput): Promise<ThreadStoreSearchResult>

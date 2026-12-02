@@ -1,3 +1,5 @@
+import { pngImageBytes } from "../fixtures/images.ts"
+import { inputFixture } from "../fixtures/user-input.ts"
 import { DatabaseSync } from "node:sqlite"
 import { createRequestGate } from "../../src/server/request-gate.ts"
 import { spawnServerProcess } from "../../src/desktop/server-process.ts"
@@ -22,6 +24,10 @@ import type {
   EngineRpcResponses,
   EngineSessionSnapshot,
 } from "../../src/protocol/engine.ts"
+import type {
+  WorkbenchListResponse,
+  WorkbenchSearchResponse,
+} from "../../src/protocol/workbench.ts"
 import type { UserShellEnv } from "../../src/runtime/user-shell-env.ts"
 import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
 import { readAcpEngineConfiguration } from "../../src/server/engine-configuration.ts"
@@ -113,6 +119,7 @@ async function start(
   const ws = socket
   let id = 0
   const notifications: unknown[] = []
+  const completions: unknown[] = []
   const events: import("../../src/protocol/engine.ts").EngineSessionChange[] =
     []
   const summaries: import("../../src/protocol/engine.ts").EngineSessionSummary[] =
@@ -122,6 +129,7 @@ async function start(
     if (frame.method === "engineSession/summaryChanged")
       summaries.push(frame.params.session)
     if (frame.method === "engineSession/event") events.push(frame.params)
+    if (frame.method === "session/completed") completions.push(frame.params)
     if (frame.method === "engineSession/changed")
       notifications.push(frame.params)
   })
@@ -147,12 +155,14 @@ async function start(
     clientInfo: { name: "engine-test", version: "1" },
   })
   return {
+    application: app,
     requestGate,
     configPath: join(root, "config.toml"),
     callRaw,
     notifications,
     events,
     summaries,
+    completions,
     call: <M extends keyof EngineRpcParams>(
       method: M,
       params: EngineRpcParams[M],
@@ -1161,4 +1171,252 @@ it("archives a background-only session and replays its terminal send receipt whi
   })
   const view = await rpc.call("engineSession/read", { sessionId })
   expect(view.requests.map((r) => r.requestId)).toEqual(["once"])
+})
+
+it("forks attached ACP conversations from the selected completed prefix, promotes independently and cancels a running child on parent deletion", async () => {
+  let rpc = await start(true, false, undefined, "config")
+  if (!app || !root) throw new Error("Expected an in-process application")
+  const { project } = await app.projectStore.createProject({
+    name: "External side chats",
+    roots: [root],
+  })
+  const main = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+    requestId: "main",
+    projectId: project.id,
+  })
+  const parentSessionId = main.session.id
+  const { cursor: parentCursor } = await rpc.call("engineSession/subscribe", {
+    sessionId: parentSessionId,
+  })
+  const searchSidePrompt = async () =>
+    (await rpc.callRaw("workbench/search", {
+      searchTerm: "inspect inherited context",
+      limit: 20,
+    })) as WorkbenchSearchResponse
+  const run = async (sessionId: string, text: string, requestId: string) => {
+    const sent = await rpc.call("engineSession/send", {
+      sessionId,
+      text,
+      requestId,
+    })
+    expect(sent.status).toBe("accepted")
+    return vi.waitFor(async () => {
+      const snapshot = await rpc.call("engineSession/read", { sessionId })
+      expect(
+        snapshot.requests.find((request) => request.requestId === requestId)
+          ?.status,
+      ).toBe("terminal")
+      return snapshot
+    })
+  }
+  const first = await run(parentSessionId, "early question", "first")
+  const throughSeq = first.events.at(-1)?.seq ?? 0
+  await run(parentSessionId, "late question", "later")
+  const create = () =>
+    rpc.call("engineSession/createSideChat", {
+      parentSessionId,
+      throughSeq,
+      requestId: "lazy",
+    })
+  const [side, concurrent] = await Promise.all([create(), create()])
+  const sessionId = side.session.id
+  expect(concurrent.session.id).toBe(sessionId)
+  expect(side.session.inheritedContext?.summary).toContain("early question")
+  expect(side.session.inheritedContext?.summary).not.toContain("late question")
+  expect(side.session).toMatchObject({
+    projectId: project.id,
+    parentSessionId,
+    engineId: "fixture",
+    placement: "side",
+  })
+  expect(
+    side.events.some(({ event }) => event.type === "input.submitted"),
+  ).toBe(false)
+  const sent = await run(sessionId, "inspect inherited context", "child")
+  const answer = sent.events.find(
+    ({ event }) =>
+      event.type === "session.update" &&
+      event.update.sessionUpdate === "agent_message_chunk",
+  )?.event
+  expect(answer).toMatchObject({
+    update: { content: { text: expect.stringContaining("early question") } },
+  })
+  expect(
+    sent.events
+      .filter(({ event }) => event.type === "input.submitted")
+      .map(({ event }) => event.type === "input.submitted" && event.text),
+  ).toEqual(["inspect inherited context"])
+  expect((await rpc.call("engineSession/list", {})).sessions).toMatchObject([
+    {
+      id: parentSessionId,
+      sideChats: [
+        {
+          id: sessionId,
+          title: "inspect inherited context",
+          running: false,
+          lastTurnStatus: "completed",
+          latestCompletionSeq: expect.any(Number),
+        },
+      ],
+    },
+  ])
+  expect(
+    (
+      await rpc.call("engineSession/listSideChats", { parentSessionId })
+    ).sessions.map((row) => row.id),
+  ).toEqual([sessionId])
+  expect((await searchSidePrompt()).data).toHaveLength(0)
+  const workbench = (await rpc.callRaw("workbench/list", {
+    projectId: project.id,
+    limit: 20,
+  })) as WorkbenchListResponse
+  expect(workbench.sessions).toMatchObject([
+    {
+      id: parentSessionId,
+      sideChats: [{ id: sessionId, lastTurnStatus: "completed" }],
+    },
+  ])
+  const completionDelta = rpc.events.find(
+    (change) =>
+      change.sessionId === parentSessionId &&
+      change.session?.sideChats?.some(
+        (side) => side.id === sessionId && side.lastTurnStatus === "completed",
+      ),
+  )
+  expect(completionDelta?.seq).toBeGreaterThan(parentCursor)
+  expect(rpc.summaries).toContainEqual(
+    expect.objectContaining({
+      id: parentSessionId,
+      revision: completionDelta?.seq,
+      sideChats: [expect.objectContaining({ id: sessionId, running: false })],
+    }),
+  )
+  expect(rpc.notifications).toContainEqual({
+    sessionId: parentSessionId,
+    listChanged: true,
+  })
+  expect(rpc.completions).toContainEqual(
+    expect.objectContaining({
+      sessionId,
+      parentSessionId,
+      engineId: "fixture",
+      turnId: sent.requests[0]?.turnId,
+    }),
+  )
+  const promoted = await rpc.call("engineSession/promote", { sessionId })
+  expect(promoted.session.parentSessionId).toBeUndefined()
+  expect((await searchSidePrompt()).data.map((hit) => hit.session.id)).toEqual([
+    sessionId,
+  ])
+  const other = await rpc.call("engineSession/createSideChat", {
+    parentSessionId,
+    requestId: "another",
+  })
+  // The store owns the side session's accepted attachment after draft cleanup.
+  if (!app) throw new Error("Missing application")
+  const [draft] = await app.rolloutAssets.importAttachmentBytes(
+    "draft_side_acp",
+    "original",
+    [{ name: "image.png", data: pngImageBytes() }],
+  )
+  if (!draft) throw new Error("Missing attachment")
+  const content = inputFixture([
+    { type: "text", text: "Check the image" },
+    { type: "image", ...draft },
+  ])
+  await rpc.call("engineSession/send", {
+    sessionId: other.session.id,
+    requestId: "image",
+    text: "Check the image",
+    content,
+  })
+  const copied = await vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", {
+      sessionId: other.session.id,
+    })
+    expect(snapshot.requests[0]?.status).toBe("terminal")
+    const input = snapshot.events.find(
+      ({ event }) => event.type === "input.submitted",
+    )?.event
+    if (input?.type !== "input.submitted" || !input.content?.attachments[0])
+      throw new Error("Missing accepted attachment")
+    return input.content.attachments[0].file
+  })
+  expect(await app.rolloutAssets.read(copied)).toEqual(pngImageBytes())
+  socket?.terminate()
+  await stopServer?.()
+  stopServer = undefined
+  await app.close()
+  app = undefined
+  rpc = await start(true, false, undefined, "config")
+  const reopened = rpc.application
+  if (!reopened) throw new Error("Missing restarted application")
+  expect(await reopened.rolloutAssets.read(copied)).toEqual(pngImageBytes())
+  await rpc.call("engineSession/send", {
+    sessionId: other.session.id,
+    text: "cancel",
+    requestId: "pending",
+  })
+  await rpc.call("engineSession/send", {
+    sessionId: parentSessionId,
+    text: "cancel",
+    requestId: "parent-pending",
+  })
+  expect(
+    await rpc.call("engineSession/delete", { sessionId: parentSessionId }),
+  ).toEqual({ deleted: true })
+  expect(
+    (await rpc.call("engineSession/list", {})).sessions.map((row) => row.id),
+  ).toEqual([sessionId])
+  await expect(reopened.rolloutAssets.read(copied)).rejects.toMatchObject({
+    code: "ENOENT",
+  })
+  await expect(
+    rpc.call("engineSession/read", { sessionId: other.session.id }),
+  ).rejects.toThrow("not found")
+  expect(
+    (await rpc.call("engineSession/read", { sessionId })).session
+      .inheritedContext?.summary,
+  ).toContain("early question")
+})
+
+it.each([
+  "close-existing",
+  "close-unknown",
+  "close-error",
+])("reconciles an interrupted ACP session through its close capability without replaying a prompt (%s)", async (mode) => {
+  let rpc = await start()
+  const created = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const sessionId = created.session.id
+  await rpc.call("engineSession/send", {
+    sessionId,
+    text: "cancel",
+    requestId: "lost",
+  })
+  socket?.terminate()
+  await stopServer?.()
+  stopServer = undefined
+  await app?.close()
+  app = undefined
+  rpc = await start(true, false, undefined, mode)
+  const before = await rpc.call("engineSession/read", { sessionId })
+  expect(before.requests).toMatchObject([
+    { requestId: "lost", status: "unknown" },
+  ])
+  if (mode === "close-error") {
+    await expect(
+      rpc.call("engineSession/delete", { sessionId }),
+    ).rejects.toThrow("Session close denied")
+    expect(
+      (await rpc.call("engineSession/read", { sessionId })).requests,
+    ).toEqual(before.requests)
+  } else {
+    expect(await rpc.call("engineSession/delete", { sessionId })).toEqual({
+      deleted: true,
+    })
+    expect((await rpc.call("engineSession/list", {})).sessions).toEqual([])
+  }
 })

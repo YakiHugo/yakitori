@@ -27,8 +27,7 @@ type RenderingApp = {
   callTool(
     prompt: string,
     name: string,
-    input: Record<string, unknown>,
-    count?: number,
+    input: Record<string, unknown> | readonly Record<string, unknown>[],
   ): Promise<void>
   finish(prompt: string): Promise<void>
   reopen(): Promise<void>
@@ -226,11 +225,12 @@ const test = base.extend<{ renderingApp: RenderingApp }>({
             chunk(stream.completionId, text, false, "refusal"),
           )
         },
-        async callTool(prompt, name, input, count = 1) {
+        async callTool(prompt, name, input) {
           await expect.poll(() => streams.has(prompt)).toBe(true)
           const stream = streams.get(prompt)
           if (!stream) throw new Error("Rendering stream disappeared.")
           streams.delete(prompt)
+          const inputs = Array.isArray(input) ? input : [input]
           stream.response.end(
             `data: ${JSON.stringify({
               id: stream.completionId,
@@ -241,11 +241,14 @@ const test = base.extend<{ renderingApp: RenderingApp }>({
                 {
                   index: 0,
                   delta: {
-                    tool_calls: Array.from({ length: count }, (_, index) => ({
+                    tool_calls: inputs.map((arguments_, index) => ({
                       index,
                       id: `call-${stream.completionId}-${index}`,
                       type: "function",
-                      function: { name, arguments: JSON.stringify(input) },
+                      function: {
+                        name,
+                        arguments: JSON.stringify(arguments_),
+                      },
                     })),
                   },
                   finish_reason: "tool_calls",
@@ -1943,7 +1946,7 @@ test("long tool groups bound details, fade scroll edges and retain opened output
   await page.emulateMedia({ reducedMotion: "no-preference" })
   await writeFile(
     join(renderingApp.workspace, "large.ts"),
-    Array.from({ length: 200 }, (_, index) => `Source row ${index + 1}`).join(
+    Array.from({ length: 192 }, (_, index) => `Source row ${index + 1}`).join(
       "\n",
     ),
   )
@@ -1952,10 +1955,13 @@ test("long tool groups bound details, fade scroll edges and retain opened output
   await renderingApp.callTool(
     prompt,
     "read_file",
-    { path: "large.ts", limit: 200 },
-    24,
+    Array.from({ length: 24 }, (_, index) => ({
+      path: "large.ts",
+      offset: 1 + 8 * index,
+      limit: 8,
+    })),
   )
-  await renderingApp.append(prompt, "Checked the files.")
+  await renderingApp.append(prompt, "Checked the file.")
   await renderingApp.finish(prompt)
   const response = page.getByRole("region", { name: "Response", exact: true })
   const root = response.getByRole("button", { name: /^Worked for/ })
@@ -2016,7 +2022,7 @@ test("long tool groups bound details, fade scroll edges and retain opened output
   const last = rows.last()
   await last.locator(".tool-trigger").scrollIntoViewIfNeeded()
   await expect(last.locator(".tool-trigger")).toBeInViewport()
-  await expect(last.locator("pre")).toContainText("Source row 200")
+  await expect(last.locator("pre")).toContainText("Source row 192")
   await expect(last.locator(".tool-detail-surface")).toHaveCSS(
     "border-top-width",
     "0px",
@@ -2048,12 +2054,8 @@ test("short tool groups keep both edge rows fully visible without a fade", async
   await writeFile(join(renderingApp.workspace, "short.ts"), "Short source.\n")
   const prompt = "Check a short group of file reads."
   await renderingApp.send(prompt)
-  await renderingApp.callTool(
-    prompt,
-    "read_file",
-    { path: "short.ts", limit: 1 },
-    2,
-  )
+  const input = { path: "short.ts", limit: 1 }
+  await renderingApp.callTool(prompt, "read_file", [input, input])
   await renderingApp.append(prompt, "Checked both files.")
   await renderingApp.finish(prompt)
   const response = page.getByRole("region", { name: "Response", exact: true })

@@ -209,11 +209,11 @@ describe("ordered tool content", () => {
     )
     expect(projected.toolContentTruncated).toBe(true)
     expect(projected.content).toEqual([
+      { type: "text", text: "😀😀😀😀😀😀😀" },
       {
         type: "text",
         text: "[Output truncated. Full output unavailable: no rollout asset storage.]",
       },
-      { type: "text", text: "😀😀😀😀😀😀😀" },
       image,
       image,
     ])

@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process"
 import { randomInt } from "node:crypto"
-import { closeSync, fsyncSync, openSync, writeSync } from "node:fs"
+import { createWriteStream, type WriteStream } from "node:fs"
+import { finished } from "node:stream/promises"
 import { basename } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { type IPty, spawn as spawnPty } from "node-pty"
@@ -274,7 +275,7 @@ export function createUnifiedExecTools(
           minimum: MIN_YIELD_MS,
           maximum: MAX_EMPTY_POLL_MS,
           description:
-            "Wait before yielding. Non-empty writes default to 250 ms; empty polls default to 5000 ms.",
+            "Wait before yielding. Non-empty writes accept 250–30000 ms (default 250); empty polls accept 250–300000 ms (default 5000).",
         },
         max_output_tokens: {
           type: "integer",
@@ -384,7 +385,7 @@ export function createUnifiedExecProcessManager(
           ? launchPty(input, output)
           : launchPipe(input, output)
       } catch (error) {
-        output.finish()
+        await output.finish()
         throw error
       }
       const timeout =
@@ -399,7 +400,10 @@ export function createUnifiedExecProcessManager(
         id,
         handle: spawned.handle,
         output,
-        exit: spawned.exit,
+        exit: spawned.exit.then(async (exit) => {
+          await output.finish()
+          return exit
+        }),
         timeout,
         tty: input.tty,
         interaction: Promise.resolve(),
@@ -409,7 +413,6 @@ export function createUnifiedExecProcessManager(
       entries.set(id, entry)
       ownedProcesses.add(entry)
       void entry.exit.then((exit) => {
-        output.finish()
         entry.exited = exit
         clearTimeout(timeout)
         ownedProcesses.delete(entry)
@@ -429,11 +432,12 @@ export function createUnifiedExecProcessManager(
         // A cancelled foreground interaction retains ownership until actual
         // process exit. Yielding a session id transfers it to this manager.
         if (input.signal?.aborted) await entry.exit
-        return observe(
+        return await observe(
           entry,
-          Date.now() - startedAt,
+          startedAt,
           input.maxOutputTokens,
           entries,
+          input.signal,
         )
       } finally {
         stopWatching?.()
@@ -469,21 +473,8 @@ export function createUnifiedExecProcessManager(
             entry.handle.write(input.chars)
           }
           const startedAt = Date.now()
-          const yieldTimeMs =
-            input.chars.length === 0
-              ? clamp(
-                  input.yieldTimeMs,
-                  DEFAULT_EMPTY_POLL_MS,
-                  MAX_EMPTY_POLL_MS,
-                )
-              : clamp(input.yieldTimeMs, MIN_YIELD_MS, MAX_YIELD_MS)
-          await waitForExitOrYield(entry, yieldTimeMs, signal)
-          return observe(
-            entry,
-            Date.now() - startedAt,
-            input.maxOutputTokens,
-            entries,
-          )
+          await waitForExitOrYield(entry, input.yieldTimeMs, signal)
+          return await observe(entry, startedAt, input.maxOutputTokens, entries)
         } finally {
           stopWatching?.()
           entry.interactionCount -= 1
@@ -645,23 +636,37 @@ async function waitForExitOrYield(
   }
 }
 
-function observe(
+async function observe(
   entry: ProcessEntry,
-  wallTimeMs: number,
+  startedAt: number,
   maxOutputTokens: number,
   entries: Map<number, ProcessEntry>,
-): UnifiedExecOutput {
-  const captured = entry.output.drain(
-    Math.min(MAX_OUTPUT_BYTES, maxOutputTokens * 4),
-  )
-  const exit = entry.exited
+  foregroundSignal?: AbortSignal,
+): Promise<UnifiedExecOutput> {
+  const maxBytes = Math.min(MAX_OUTPUT_BYTES, maxOutputTokens * 4)
+  let exit = entry.exited
+  let captured = entry.output.drain(maxBytes, exit !== undefined)
+  await entry.output.flush()
+  // An interactive poll observes an already-owned session. Only the initial
+  // foreground call must join a cancellation that arrived during the log write.
+  if (!exit && foregroundSignal?.aborted) {
+    exit = await entry.exit
+    const final = entry.output.drain(maxBytes, true)
+    captured = {
+      text: headTailPreview(captured.text + final.text, {
+        maxBytes,
+        maxLines: Number.MAX_SAFE_INTEGER,
+      }),
+      originalBytes: captured.originalBytes + final.originalBytes,
+    }
+  }
   if (exit !== undefined) {
     entries.delete(entry.id)
     clearTimeout(entry.timeout)
   }
   return {
     chunk_id: globalThis.crypto.randomUUID().slice(0, 6),
-    wall_time_seconds: wallTimeMs / 1_000,
+    wall_time_seconds: (Date.now() - startedAt) / 1_000,
     output: captured.text,
     ...(entry.output.path === undefined
       ? {}
@@ -682,38 +687,42 @@ class IntervalOutputBuffer {
   #head = Buffer.alloc(0)
   #tail = Buffer.alloc(0)
   #totalBytes = 0
-  readonly #observers = new Set<(bytes: Buffer) => void>()
+  readonly #decoder = new StringDecoder("utf8")
+  readonly #observers = new Set<(text: string) => void>()
 
   readonly path: string | undefined
   error: string | undefined
-  #logFd: number | undefined
+  readonly #log: WriteStream | undefined
+  readonly #logClosed: Promise<void> | undefined
   #loggedBytes = 0
   readonly #onLogFailure: (() => void) | undefined
 
   constructor(maxBytes: number, path?: string, onLogFailure?: () => void) {
     this.path = path
     this.#onLogFailure = onLogFailure
-    this.#logFd = path === undefined ? undefined : openSync(path, "a")
+    if (path !== undefined) {
+      this.#log = createWriteStream(path, { flags: "a", flush: true })
+      this.#logClosed = finished(this.#log).catch((error: Error) => {
+        this.error = `Command log incomplete: ${error.message}`
+        this.#onLogFailure?.()
+      })
+    }
     this.#headLimit = Math.floor(maxBytes * OUTPUT_HEAD_RATIO)
     this.#tailLimit = maxBytes - this.#headLimit
   }
 
   append(value: Buffer | string): void {
     const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value)
-    for (const observer of this.#observers) observer(bytes)
-    if (this.#logFd !== undefined && this.error === undefined) {
-      try {
-        if (this.#loggedBytes + bytes.length > COMMAND_LOG_SAFETY_BYTES)
-          throw new Error(
-            "Command log reached the disk safety boundary; process terminated, log incomplete.",
-          )
-        let offset = 0
-        while (offset < bytes.length)
-          offset += writeSync(this.#logFd, bytes, offset)
-        this.#loggedBytes += bytes.length
-      } catch (error) {
-        this.error = `Command log incomplete: ${error instanceof Error ? error.message : String(error)}`
+    const delta = this.#decoder.write(bytes)
+    if (delta) for (const observer of this.#observers) observer(delta)
+    if (this.#log && this.error === undefined) {
+      if (this.#loggedBytes + bytes.length > COMMAND_LOG_SAFETY_BYTES) {
+        this.error =
+          "Command log reached the disk safety boundary; process terminated, log incomplete."
         this.#onLogFailure?.()
+      } else {
+        this.#loggedBytes += bytes.length
+        this.#log.write(bytes)
       }
     }
     this.#totalBytes += bytes.byteLength
@@ -737,55 +746,86 @@ class IntervalOutputBuffer {
   }
 
   watch(onOutput: (delta: string) => void): () => void {
-    const decoder = new StringDecoder("utf8")
-    const observe = (bytes: Buffer) => onOutput(decoder.write(bytes))
-    this.#observers.add(observe)
+    this.#observers.add(onOutput)
     return () => {
-      this.#observers.delete(observe)
-      onOutput(decoder.end())
+      this.#observers.delete(onOutput)
     }
   }
 
-  finish(): void {
-    if (this.#logFd === undefined) return
-    try {
-      fsyncSync(this.#logFd)
-    } catch (error) {
-      this.error = `Command log sync failed: ${error instanceof Error ? error.message : String(error)}`
-    } finally {
-      closeSync(this.#logFd)
-      this.#logFd = undefined
-    }
+  async finish(): Promise<void> {
+    const final = this.#decoder.end()
+    if (final) for (const observer of this.#observers) observer(final)
+    this.#log?.end()
+    await this.#logClosed
   }
 
-  drain(maxBytes: number): {
+  async flush(): Promise<void> {
+    if (!this.#log) return
+    if (this.#log.writable) {
+      // The published output path must contain every byte in this observation.
+      await new Promise<void>((resolve) =>
+        this.#log?.write("", () => resolve()),
+      )
+    }
+    if (!this.#log.writable) await this.#logClosed
+  }
+
+  drain(
+    maxBytes: number,
+    final: boolean,
+  ): {
     readonly text: string
     readonly originalBytes: number
   } {
-    const originalBytes = this.#totalBytes
-    let retained = Buffer.concat([this.#head, this.#tail])
-    const omittedByStorage = Math.max(0, originalBytes - retained.byteLength)
-    if (retained.byteLength > maxBytes) {
+    const buffered = Buffer.concat([this.#head, this.#tail])
+    const endOfText = final
+      ? buffered.length
+      : completeUtf8Prefix(buffered, buffered.length)
+    const retained = buffered.subarray(0, endOfText)
+    const pending = buffered.subarray(endOfText)
+    const originalBytes = this.#totalBytes - pending.length
+    let text: string
+    if (originalBytes <= maxBytes && originalBytes === retained.length) {
+      text = retained.toString("utf8")
+    } else {
       const headBytes = Math.floor(maxBytes * OUTPUT_HEAD_RATIO)
-      const tailBytes = maxBytes - headBytes
-      retained = Buffer.concat([
-        retained.subarray(0, headBytes),
-        retained.subarray(retained.byteLength - tailBytes),
-      ])
+      const end = completeUtf8Prefix(
+        retained,
+        Math.min(headBytes, this.#head.length, retained.length),
+      )
+      const head = retained.subarray(0, end).toString("utf8")
+      let start = Math.max(end, retained.length - (maxBytes - headBytes))
+      while (
+        start < retained.length &&
+        ((retained[start] ?? 0) & 0xc0) === 0x80
+      )
+        start++
+      const omitted = originalBytes - end - (retained.length - start)
+      text = `${head}\n... ${omitted} bytes omitted ...\n${retained.subarray(start).toString("utf8")}`
     }
-    const omitted = Math.max(
-      omittedByStorage,
-      originalBytes - retained.byteLength,
-    )
-    const text =
-      omitted === 0
-        ? retained.toString("utf8")
-        : `${retained.subarray(0, Math.floor(retained.byteLength * OUTPUT_HEAD_RATIO)).toString("utf8")}\n... ${omitted} bytes omitted ...\n${retained.subarray(Math.floor(retained.byteLength * OUTPUT_HEAD_RATIO)).toString("utf8")}`
-    this.#head = Buffer.alloc(0)
+    // A pipe can split a valid UTF-8 character across separate observations.
+    this.#head = Buffer.from(pending)
     this.#tail = Buffer.alloc(0)
-    this.#totalBytes = 0
+    this.#totalBytes = pending.length
     return { text, originalBytes }
   }
+}
+
+function completeUtf8Prefix(bytes: Buffer, end: number): number {
+  if (end === 0) return end
+  let last = end - 1
+  while (last > 0 && end - last < 4 && ((bytes[last] ?? 0) & 0xc0) === 0x80)
+    last--
+  const lead = bytes[last] ?? 0
+  const width =
+    lead >= 0xf0 && lead <= 0xf4
+      ? 4
+      : lead >= 0xe0 && lead <= 0xef
+        ? 3
+        : lead >= 0xc2 && lead <= 0xdf
+          ? 2
+          : 1
+  return last + width > end ? last : end
 }
 
 function parseExecInput(
@@ -864,7 +904,7 @@ function parseWriteInput(
     input.yield_time_ms,
     chars.length === 0 ? DEFAULT_EMPTY_POLL_MS : MIN_YIELD_MS,
     MIN_YIELD_MS,
-    MAX_EMPTY_POLL_MS,
+    chars.length === 0 ? MAX_EMPTY_POLL_MS : MAX_YIELD_MS,
   )
   if (!yieldTimeMs.ok) return invalid(`write_stdin ${yieldTimeMs.message}`)
   const maxOutputTokens = positiveIntegerField(
@@ -960,8 +1000,31 @@ function success(output: UnifiedExecOutput): ToolExecutionResult {
               ]),
           ...(output.output_error === undefined ? [] : [output.output_error]),
         ].join("\n")
-        if (fitText(header, budget) !== header)
-          throw new Error("Command output budget cannot fit process metadata.")
+        if (fitText(header, budget) !== header) {
+          if (output.output_file !== undefined) {
+            const status =
+              output.session_id === undefined
+                ? `exit_code=${output.exit_code}`
+                : `session_id=${output.session_id}`
+            const compact = `${status} ${output.output_file}`
+            return {
+              content: [{ type: "text", text: compact }],
+              toolContentTruncated: true,
+              ...(fitText(compact, budget) === compact
+                ? {}
+                : { recoveryControls: [compact] }),
+            }
+          }
+          return {
+            content: [
+              {
+                type: "text",
+                text: fitText(header.replaceAll("\n", " "), budget),
+              },
+            ],
+            toolContentTruncated: true,
+          }
+        }
         const body = headTailPreview(output.output, {
           maxBytes: budget.maxBytes - Buffer.byteLength(header) - 1,
           maxLines: budget.maxLines - header.split("\n").length,

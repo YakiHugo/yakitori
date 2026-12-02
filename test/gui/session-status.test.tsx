@@ -109,6 +109,46 @@ describe("sidebar session status", () => {
     })
   })
 
+  it("shows a child's running, failed and unread results on its parent row", () => {
+    const side = {
+      id: "attached",
+      rolloutId: "attached-rollout",
+      running: false,
+      updatedAt: summary.updatedAt,
+      latestCompletionSeq: 8,
+    }
+    const apiBase = useSessionStore.getState().apiBase
+    const update = (
+      patch: Partial<typeof side> & { lastTurnStatus?: "failed" },
+    ) =>
+      useSidebarStore.setState({
+        sessionsByProject: {
+          "": {
+            sessions: [
+              {
+                ...summary,
+                latestCompletionSeq: 0,
+                sideChats: [{ ...side, ...patch }],
+              },
+            ],
+          },
+        },
+      })
+    update({ running: true })
+    render(<SessionItems />)
+    expect(screen.getByTitle("Working")).toBeDefined()
+    act(() => update({ lastTurnStatus: "failed" }))
+    expect(screen.getByRole("status", { name: "Failed" })).toBeDefined()
+    act(() => update({}))
+    expect(screen.getByRole("status", { name: "Unread result" })).toBeDefined()
+    act(() =>
+      useSessionReadStore
+        .getState()
+        .markRead(apiBase, side.id, side.rolloutId, 8),
+    )
+    expect(screen.queryByRole("status", { name: "Unread result" })).toBeNull()
+  })
+
   it("shows five states in the title gutter and preserves unread beneath execution states", () => {
     const sessions: ApiSessionSummary[] = [
       {

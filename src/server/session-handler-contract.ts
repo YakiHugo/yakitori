@@ -120,6 +120,20 @@ export type ServerHandlers = {
   searchWorkbench(
     input?: unknown,
   ): Promise<ApplicationResult<WorkbenchSearchResponse>>
+  sideAnchor(
+    input: unknown,
+  ): Promise<
+    ApplicationResult<import("../protocol/application.ts").SideChatAnchor>
+  >
+  forkSide(input: unknown): Promise<ApplicationResult<{ sessionId: string }>>
+  listSideChats(input: unknown): Promise<
+    ApplicationResult<{
+      sideChats: readonly import("../protocol/application.ts").ApiSideChatSummary[]
+    }>
+  >
+  promoteSession(
+    input: unknown,
+  ): Promise<ApplicationResult<{ sessionId: string }>>
   listAgents(input: unknown): Promise<ApplicationResult<ApiListAgentsResponse>>
   readSidebar(): Promise<ApplicationResult<SessionSidebar>>
   updateSidebar(input: unknown): Promise<ApplicationResult<SessionSidebar>>

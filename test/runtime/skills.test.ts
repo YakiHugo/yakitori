@@ -10,35 +10,35 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
+  createLocalSkillsSource,
   createSkillsLoader,
   getSkillDependencyDiagnostics,
   loadExplicitSkillInstructions,
   renderSkillsCatalog,
 } from "../../src/runtime/extensions/skills.ts"
 
-it.each([
-  "PATH",
-  "HOME",
-  "USER",
-  "SHELL",
-  "PWD",
-  "TMPDIR",
-  "TEMP",
-  "TMP",
-  "LANG",
-  "TERM",
-  "XDG_CONFIG_HOME",
-])("ignores shell variable %s in plain and linked mentions", async (name) => {
-  const warnings: string[] = []
-  const text = `Check $${name}, $${name.toLowerCase()} and [$${name}](/missing/SKILL.md).`
-  expect(
-    await loadExplicitSkillInstructions(
-      text,
-      { skills: [], diagnostics: [] },
-      (warning) => warnings.push(warning),
-    ),
-  ).toBeUndefined()
-  expect(warnings).toEqual([])
+it("ignores unrecognized shell variables and reports an unavailable explicit selection", async () => {
+  const snapshot = { skills: [], diagnostics: [] }
+  expect(await loadExplicitSkillInstructions("Check $PATH, $100, $API_KEY and $port.", snapshot)).toBeUndefined()
+  const selected = await loadExplicitSkillInstructions("[$PATH](/missing/SKILL.md)", snapshot)
+  expect(selected).toContain("Skill unavailable at /missing/SKILL.md.")
+})
+
+it("reuses local discovery within a turn and refreshes the next turn", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-skill-turn-"))
+  try {
+    const source = createLocalSkillsSource()
+    const turn = new AbortController().signal
+    const input = { workingDirectory: root, workspaceRoot: root, userHomeDir: root, homeDir: root }
+    expect((await source.load(input, turn)).skills).toEqual([])
+    const directory = join(root, ".agents", "skills", "review")
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, "SKILL.md"), "---\nname: review\ndescription: Review changes.\n---\nReview")
+    expect((await source.load(input, turn)).skills).toEqual([])
+    expect((await source.load(input, new AbortController().signal)).skills.map(s => s.name)).toEqual(["review"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 describe("skills catalog", () => {

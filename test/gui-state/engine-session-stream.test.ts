@@ -15,6 +15,11 @@ it("merges the initial snapshot, buffered updates and gap recovery exactly once"
       cwd: "/tmp",
       createdAt: 1,
       updatedAt: 1,
+      inheritedContext: {
+        sourceSessionId: "original-parent",
+        throughSeq: 8,
+        summary: "Frozen context",
+      },
     },
     history: "observed",
     events: [],
@@ -83,11 +88,35 @@ it("merges the initial snapshot, buffered updates and gap recovery exactly once"
       afterSeq: 3,
     }),
   )
-  page.resolve({ changes: [change(4, "B"), change(5, "C")], watermark: 5 })
+  page.resolve({
+    changes: [
+      change(4, "B"),
+      {
+        ...change(5, "C"),
+        session: {
+          id: "one",
+          engineId: "fixture",
+          cwd: "/tmp",
+          createdAt: 1,
+          updatedAt: 5,
+          latestCompletionSeq: 3,
+        },
+      },
+    ],
+    watermark: 5,
+  })
   await stream.refresh()
   deliver(change(4, "B"))
   expect(states.at(-1)?.events.map((e) => e.seq)).toEqual([1, 2, 3])
   expect(states[1]?.events.map((e) => e.seq)).toEqual([1])
+  expect(states.at(-1)?.session).toMatchObject({
+    inheritedContext: {
+      sourceSessionId: "original-parent",
+      throughSeq: 8,
+      summary: "Frozen context",
+    },
+    latestCompletionSeq: 3,
+  })
   stream.close()
   deliver(change(6, "ignored"))
   expect(states.at(-1)?.cursor).toBe(5)
@@ -148,4 +177,56 @@ it("replaces a non-contiguous catch-up page once and keeps new events during rec
   ).toHaveLength(1)
   expect(fail).not.toHaveBeenCalled()
   stream.close()
+})
+
+it("keeps a WebSocket session subscription until its last pane closes", async () => {
+  const snapshot: EngineSessionSnapshot = {
+    session: {
+      id: "shared",
+      engineId: "fixture",
+      cwd: "/tmp",
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    history: "observed",
+    events: [],
+    requests: [],
+    cursor: 0,
+  }
+  let subscribed = false
+  const listeners = new Set<(change: EngineSessionChange) => void>()
+  const request = vi.fn(async (method: string) => {
+    if (method === "engineSession/subscribe") {
+      subscribed = true
+      return { cursor: 0 }
+    }
+    if (method === "engineSession/read") return snapshot
+    if (method === "engineSession/unsubscribe") subscribed = false
+    return {}
+  })
+  const client = {
+    request: request as AppRpcClient["request"],
+    subscribeToEngineEvents(listener: (change: EngineSessionChange) => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  const cursors: (number | undefined)[] = []
+  const fail = vi.fn()
+  const a = openEngineSessionStream(client, "shared", () => {}, fail)
+  const b = openEngineSessionStream(
+    client,
+    "shared",
+    (current) => cursors.push(current.cursor),
+    fail,
+  )
+  await Promise.all([a.refresh(), b.refresh()])
+  a.close()
+  if (subscribed)
+    for (const listener of listeners) listener({ sessionId: "shared", seq: 1 })
+
+  expect(cursors).toEqual([0, 1])
+  b.close()
+  expect(subscribed).toBe(false)
+  expect(fail).not.toHaveBeenCalled()
 })

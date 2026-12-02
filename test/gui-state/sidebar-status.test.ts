@@ -197,6 +197,39 @@ describe("sidebar status authority", () => {
     expect(fakeRef.current.requestsFor("session/read")).toEqual([])
   })
 
+  it("replaces child activity on a parent refresh and excludes side chats from background main streams", async () => {
+    await boot([sessionSummary()])
+    const child = {
+      id: "side",
+      rolloutId: "child-log",
+      updatedAt: session.updatedAt,
+      running: true,
+    }
+    fakeRef.current.respond = () => sessionSummary({ sideChats: [child] })
+    fakeRef.current.emitSidebarChanged({ sessionId: session.id })
+    await vi.waitFor(() => expect(firstRow()?.sideChats).toEqual([child]))
+    fakeRef.current.respond = () =>
+      sessionSummary({ id: child.id, placement: "side", active: true })
+    fakeRef.current.emitSidebarChanged({ sessionId: child.id })
+    await vi.waitFor(() =>
+      expect(fakeRef.current.requestsFor("session/summary")).toContainEqual({
+        method: "session/summary",
+        params: { sessionId: child.id },
+      }),
+    )
+    fakeRef.current.respond = () => sessionSummary()
+    fakeRef.current.emitSidebarChanged({ sessionId: session.id })
+    await vi.waitFor(() => expect(firstRow()?.sideChats).toBeUndefined())
+    expect(
+      useSidebarStore
+        .getState()
+        .sessionsByProject[""]?.sessions.map((row) => row.id),
+    ).toEqual([session.id])
+    expect(
+      fakeRef.current.streams.map((stream) => stream.sessionId),
+    ).not.toContain(child.id)
+  })
+
   it("keeps authoritative inactivity when output advances a stale active snapshot", async () => {
     await boot()
     fakeRef.current.streams[0]?.emitSnapshot({ session })

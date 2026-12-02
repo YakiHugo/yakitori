@@ -10,6 +10,7 @@ import {
   WorkspaceFilePreview,
   WorkspaceFiles,
 } from "../../src/gui/components/workspace-files.tsx"
+import { WorkspaceLauncher } from "../../src/gui/components/workspace-launcher.tsx"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type {
@@ -45,6 +46,72 @@ function deferred<T>() {
   })
   return { promise, resolve }
 }
+
+it("keeps side chat history actions named and keyboard accessible while a running chat cannot be deleted", async () => {
+  const user = userEvent.setup()
+  const manage = vi.fn()
+  const chat = {
+    id: "running",
+    title: "Working",
+    rolloutId: "rollout-running",
+    updatedAt: "2026-12-02",
+    running: true,
+  }
+  render(
+    <WorkspaceLauncher
+      active
+      apiBase="http://localhost"
+      cwd={undefined}
+      external={false}
+      inputRef={undefined}
+      sideChats={[
+        chat,
+        {
+          ...chat,
+          id: "idle",
+          title: "Finished",
+          rolloutId: "rollout-idle",
+          running: false,
+        },
+      ]}
+      onManageChat={manage}
+      onOpenView={vi.fn()}
+      onOpenFile={vi.fn()}
+      onOpenUrl={vi.fn()}
+    />,
+  )
+  const history = within(
+    screen.getByRole("region", { name: "Side chat history" }),
+  )
+  const running = within(history.getByRole("group", { name: "Working" }))
+  const idle = within(history.getByRole("group", { name: "Finished" }))
+  const promote = running.getByRole("button", {
+    name: "Move to main conversations",
+  })
+  const idleDelete = idle.getByRole("button", { name: "Delete" })
+  expect(running.getByRole("button", { name: "Delete" })).toHaveProperty(
+    "disabled",
+    true,
+  )
+  running.getByRole("button", { name: "Working" }).focus()
+  await user.tab()
+  expect(document.activeElement).toBe(promote)
+  expect(promote.title).toBe("Move to main conversations")
+  await user.keyboard("{Enter}")
+  await user.tab()
+  expect(document.activeElement).toBe(
+    idle.getByRole("button", { name: "Finished" }),
+  )
+  await user.tab()
+  await user.tab()
+  expect(document.activeElement).toBe(idleDelete)
+  expect(idleDelete.title).toBe("Delete")
+  await user.keyboard("{Enter}")
+  expect(manage.mock.calls).toEqual([
+    ["running", "promote"],
+    ["idle", "delete"],
+  ])
+})
 
 it("lists the real workspace root with a relative dot path on entry and re-expansion", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "yakitori-workspace-panel-"))

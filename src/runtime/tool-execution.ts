@@ -3,12 +3,17 @@ import { TaskCleanupError } from "../core/session-task.ts"
 import type {
   CompletedExecutionItem,
   JsonValue,
+  RolloutAssetReference,
   ToolExecutionItem,
 } from "../kernel/index.ts"
 import type { SessionPermissionEvent } from "../protocol/permissions.ts"
 import type { BoundAgentControl } from "./agent-control.ts"
 import { isAbortError } from "./errors.ts"
-import { HookCommandError, HookEvent, type HookRunner } from "./extensions/hooks.ts"
+import {
+  HookCommandError,
+  HookEvent,
+  type HookRunner,
+} from "./extensions/hooks.ts"
 import type { ModelToolCallBlock } from "./models/model.ts"
 import { toolContentText } from "./models/model-tool-content.ts"
 import type { PermissionGate } from "./permission-gate.ts"
@@ -21,11 +26,12 @@ import {
 } from "./tool-execution-gate.ts"
 import { resolveToolPermissionRequest } from "./tool-permissions.ts"
 import type { ToolRegistry } from "./tools/registry.ts"
-import { finalizeToolOutput } from "./tools/result-output.ts"
+import { finalizeToolOutput, textPreview } from "./tools/result-output.ts"
 import type {
   ComposedToolResult,
   ToolExecutionContext,
   ToolExecutionResult,
+  ToolOutputBudget,
   ToolPermissionRequest,
 } from "./tools/types.ts"
 import {
@@ -35,6 +41,7 @@ import {
 import { waitForTurnReadiness } from "./turn-readiness.ts"
 
 type ToolExecutionScope = Readonly<{
+  historyOutputBudget: ToolOutputBudget
   documentReading: { nativePdf: boolean; images: boolean }
   threadId: string
   rolloutId: string
@@ -118,7 +125,7 @@ export async function* executeToolCalls(
         })
         if (hookOutcome?.updatedInput !== undefined) {
           invocation = input.toolPlan.resolveInvocation(
-            call.name,
+            invocation.name,
             hookOutcome.updatedInput,
           )
           descriptor = input.toolPlan.describeExecution(
@@ -129,7 +136,7 @@ export async function* executeToolCalls(
         const requirement = await input.toolPlan.approvalRequirement(
           invocation.name,
           invocation.input,
-          { workspaceRoot: input.workspaceRoot },
+          { workspaceRoot: input.workspaceRoot, signal: startSignal },
         )
         const permission = resolveToolPermissionRequest(
           requirement,
@@ -252,21 +259,24 @@ async function executeComposedTool(
   ): Promise<ComposedToolResult> => {
     const projected = await finalizeToolOutput(
       result,
-      { maxBytes: Number.MAX_SAFE_INTEGER, maxLines: Number.MAX_SAFE_INTEGER },
+      input.historyOutputBudget,
       {
         workspaceRoot: input.workspaceRoot,
         rolloutId: input.rolloutId,
         toolCallId: item.toolCallId,
         ...(input.rolloutAssets ? { rolloutAssets: input.rolloutAssets } : {}),
       },
+      "result.txt",
+      item.name,
     )
     await input.recordNestedToolResult(
-      completeToolItem(
+      await completeToolItem(
         input.toolPlan,
         item,
         `nested_result_${crypto.randomUUID()}`,
         result,
         projected,
+        input,
       ),
     )
     return { toolCallId: item.toolCallId, result, content: projected.content }
@@ -368,27 +378,55 @@ async function executeComposedTool(
   return result.value
 }
 
-export function completeToolItem(
+export async function completeToolItem(
   toolPlan: ReturnType<ToolRegistry["finalize"]>,
   started: ToolExecutionItem,
   resultItemId: string,
   result: ToolExecutionResult,
   modelContent: import("./tools/types.ts").ToolModelContent,
-): Extract<CompletedExecutionItem, { toolCallId: string }> {
+  storage: Pick<
+    ToolExecutionScope,
+    "rolloutAssets" | "rolloutId" | "historyOutputBudget"
+  >,
+): Promise<Extract<CompletedExecutionItem, { toolCallId: string }>> {
   const completed = completeToolExecution(toolPlan, started, result)
+  let output = result.output
+  let error = result.ok
+    ? undefined
+    : { code: result.code, message: result.message }
+  let receiptFile: RolloutAssetReference | undefined
+  if (storage.rolloutAssets && started.name !== "read_file") {
+    const budget = storage.historyOutputBudget
+    const encoded =
+      result.receipt?.storage === "spillable" && output !== undefined
+        ? JSON.stringify({ output, error })
+        : undefined
+    const oversized =
+      encoded !== undefined &&
+      (Buffer.byteLength(encoded) > budget.maxBytes ||
+        result.content.split("\n", budget.maxLines + 1).length > budget.maxLines)
+    const message =
+      error && textPreview(error.message, budget, "[Error message truncated.]")
+    if (oversized || message !== error?.message) {
+      const saved = await storage.rolloutAssets.saveToolFile(
+        storage.rolloutId,
+        // Keep the host receipt outside the publicly linked text asset directory.
+        resultItemId,
+        "receipt.json",
+        Buffer.from(encoded ?? JSON.stringify({ error })),
+      )
+      receiptFile = saved.reference
+      if (encoded !== undefined) output = undefined
+      if (error && message !== undefined) error = { ...error, message }
+    }
+  }
   return {
     ...completed,
     resultItemId,
     content: { kind: "tool_result", parts: modelContent.content },
-    ...(result.output === undefined ? {} : { output: result.output }),
-    ...(result.ok
-      ? {}
-      : {
-          error: {
-            message: result.message,
-            code: result.code,
-          },
-        }),
+    ...(output === undefined ? {} : { output }),
+    ...(receiptFile === undefined ? {} : { receiptFile }),
+    ...(error === undefined ? {} : { error }),
   }
 }
 
@@ -603,28 +641,41 @@ async function executePreparedTool(
               { ok: true, content: contextText, output: contextText },
               {
                 maxBytes: Math.floor(budget.maxBytes / 2),
-                maxLines: Math.floor(budget.maxLines / 2),
+                maxLines: Math.max(1, Math.floor(budget.maxLines / 2)),
               },
               projectionContext,
               "hook-context.txt",
             )
+            const hookText = toolContentText(hook.content)
             const body = await finalizeToolOutput(
               result,
               {
-                maxBytes:
-                  budget.maxBytes -
-                  utf8Bytes(toolContentText(hook.content)) -
-                  1,
-                maxLines:
+                maxBytes: Math.max(
+                  0,
+                  budget.maxBytes - utf8Bytes(hookText) - (hookText ? 1 : 0),
+                ),
+                maxLines: Math.max(
+                  0,
                   budget.maxLines -
-                  toolContentText(hook.content).split("\n").length,
+                    (hookText ? hookText.split("\n").length : 0),
+                ),
               },
               projectionContext,
+              "result.txt",
+              prepared.invocation.name,
             )
             return {
               ...body,
-              toolContentBlockCount: body.content.length,
-              content: [...body.content, ...hook.content],
+              recoveryControls: [
+                ...(body.recoveryControls ?? []),
+                ...(hook.recoveryControls ?? []),
+              ],
+              toolContentBlockCount: body.content.filter(
+                (part) => part.type !== "text" || part.text !== "",
+              ).length,
+              content: [...body.content, ...hook.content].filter(
+                (part) => part.type !== "text" || part.text !== "",
+              ),
             }
           },
         },

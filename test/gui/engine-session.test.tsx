@@ -3,6 +3,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -11,6 +12,8 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { EngineConversation } from "../../src/gui/components/engine-session.tsx"
 import { EngineSelector } from "../../src/gui/components/new-session-welcome.tsx"
+import { SessionStatus } from "../../src/gui/components/session-status.tsx"
+import { useSessionRead } from "../../src/gui/hooks/use-session-read.ts"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
 import {
   cancelEngineTurn,
@@ -24,15 +27,19 @@ import {
   useEngineStore,
 } from "../../src/gui/store/engine-store.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { useSessionReadStore } from "../../src/gui/store/session-read-store.ts"
+import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import type {
   EngineDescriptor,
   EngineEvent,
   EngineSessionSnapshot,
 } from "../../src/protocol/engine.ts"
+import { externalWorkbenchSession } from "../../src/protocol/workbench.ts"
 import {
   createEngineSessionProjection,
   projectEngineSession,
 } from "../../src/shared/acp-execution-view.ts"
+import { sidePromptPrefix } from "../../src/shared/acp-side-chat.ts"
 
 const request = vi.hoisted(() => vi.fn())
 const subscribeToEngineSessionChanges = vi.hoisted(() =>
@@ -125,6 +132,80 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe("external engine workspace", () => {
+  it("keeps completed replies unread until their own external transcript is displayed in a focused window", () => {
+    const workspace = useWorkspaceStore.getState()
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false)
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("visible")
+    try {
+      const completed = snapshot([
+        { type: "turn.status", turnId: "first", status: "completed" },
+      ])
+      const current = {
+        ...completed.session,
+        title: "Current conversation",
+        latestCompletionSeq: 1,
+      }
+      const other = {
+        ...current,
+        id: "background",
+        title: "Background conversation",
+      }
+      useEngineStore.setState({
+        engineId: engine.id,
+        sessionId: current.id,
+        sessions: [current, other],
+        snapshot: { ...completed, session: other },
+      })
+      useSessionReadStore.setState({ readSeqs: {} })
+      render(
+        [current, other].map((entry) => (
+          <button key={entry.id} type="button">
+            <SessionStatus session={externalWorkbenchSession(entry)} />
+            {entry.title}
+          </button>
+        )),
+      )
+      renderHook(() => useSessionRead())
+      focus.mockReturnValue(true)
+      act(() => window.dispatchEvent(new Event("focus")))
+      expect(
+        screen.getAllByRole("status", { name: "Unread result" }),
+      ).toHaveLength(2)
+
+      act(() => {
+        workspace.setOpen(true)
+        workspace.setExpanded(true)
+        useEngineStore.setState({
+          snapshot: { ...completed, session: current },
+        })
+      })
+      expect(
+        screen.getAllByRole("status", { name: "Unread result" }),
+      ).toHaveLength(2)
+      focus.mockReturnValue(false)
+      act(() => workspace.setExpanded(false))
+      expect(
+        screen.getAllByRole("status", { name: "Unread result" }),
+      ).toHaveLength(2)
+      focus.mockReturnValue(true)
+      act(() => window.dispatchEvent(new Event("focus")))
+      expect(
+        screen.getAllByRole("status", { name: "Unread result" }),
+      ).toHaveLength(1)
+      expect(
+        screen.getByRole("status", { name: "Unread result" }).closest("button")
+          ?.textContent,
+      ).toContain(other.title)
+    } finally {
+      cleanup()
+      useWorkspaceStore.setState(workspace, true)
+      focus.mockRestore()
+      visibility.mockRestore()
+    }
+  })
+
   it.each([
     { status: "accepted", draft: "Send this once", expected: "" },
     { status: "terminal", draft: " Send this once ", expected: "" },
@@ -795,6 +876,60 @@ describe("external engine workspace", () => {
         .filter((entry) => entry.kind === "user_input")
         .map(({ inputId }) => inputId),
     ).toEqual(["observed", expect.stringMatching(/^acp:replay:/u)])
+  })
+
+  it("reconciles split side prompt replay when its authored receipt arrives later", () => {
+    const requestId = "promoted-side-turn"
+    const text = "Which file is relevant?"
+    const prefix = sidePromptPrefix(
+      requestId,
+      {
+        sourceSessionId: "parent",
+        throughSeq: 3,
+        summary: "Parent-only content",
+      },
+      [],
+    )
+    const history = snapshot([
+      { type: "input.submitted", requestId, turnId: "observed", text },
+      { type: "turn.status", turnId: "observed", status: "completed" },
+      ...[prefix.slice(0, 12), prefix.slice(12), text].map(
+        (chunk): EngineEvent => ({
+          type: "session.update",
+          replayed: true,
+          update: {
+            sessionUpdate: "user_message_chunk",
+            content: { type: "text", text: chunk },
+          },
+        }),
+      ),
+      {
+        type: "session.update",
+        replayed: true,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "The replay has a different answer" },
+        },
+      },
+    ])
+    const projection = createEngineSessionProjection()
+    projection.append(history.events)
+    expect(
+      projection
+        .view(history)
+        .executionView.entries.filter((entry) => entry.kind === "user_input"),
+    ).toHaveLength(2)
+
+    const effective = {
+      ...history,
+      requests: [
+        { requestId, input: { text, requestId }, status: "terminal" as const },
+      ],
+    }
+    expect(projection.view(effective).executionView.entries).toMatchObject([
+      { kind: "user_input", inputId: requestId, text },
+    ])
+    expect(projectEngineSession(effective)).toEqual(projection.view(effective))
   })
 
   it("adds missing loaded history and keeps the already observed turns once", () => {

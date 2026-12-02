@@ -13,6 +13,8 @@ import type {
   EngineHistoryAccess,
   EngineSessionChange,
 } from "../../src/protocol/engine.ts"
+import { initializeExternalSessionTables } from "../../src/server/external-session-schema.ts"
+import { refreshExternalSearch } from "../../src/server/external-session-search.ts"
 import { EngineHistory } from "../../src/server/engine-history.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
 import { afterEach, describe, expect, it } from "vitest"
@@ -60,7 +62,9 @@ function testEngine(id = "test-external") {
     },
     async connect() {},
     async bind(input) {
-      bindings.push(input)
+      const { recordIntent, ...target } = input
+      if (!target.engineSessionId) recordIntent?.()
+      bindings.push(target)
       return {
         appSessionId: input.appSessionId,
         cwd: input.cwd,
@@ -973,6 +977,199 @@ it("releases a reconnect completed during deletion without sending its waiting c
     expect(configured).toBe(false)
   } finally {
     resume.resolve()
+    await service.close()
+  }
+})
+it("keeps failed and uncertain execution out of inherited context, bounds UTF-8 and retains the family if cancellation cannot be confirmed", async () => {
+  const external = testEngine()
+  const file = await databasePath()
+  let service = createExternalSessionService({
+    engine: external.engine,
+    database: file,
+  })
+  try {
+    const parent = await service.create({ cwd: "/project" })
+    await service.send(parent.id, { requestId: "bad", text: "failed secret" })
+    external.emit({ type: "turn.status", turnId: "turn-bad", status: "failed" })
+    await service.send(parent.id, { requestId: "completed", text: "Question" })
+    external.emit({
+      type: "message.delta",
+      turnId: "turn-completed",
+      channel: "assistant",
+      text: "烧".repeat(8000),
+    })
+    external.emit({
+      type: "turn.status",
+      turnId: "turn-completed",
+      status: "completed",
+    })
+    await service.send(parent.id, {
+      requestId: "running",
+      text: "running secret",
+    })
+    const child = await service.createSideChat(parent.id, "child")
+    const seed = child.inheritedContext?.summary ?? ""
+    expect(seed).toMatch(/^assistant: 烧+$/u)
+    expect(Buffer.byteLength(seed)).toBeLessThanOrEqual(18 * 1024)
+    await service.close()
+    service = createExternalSessionService({
+      engine: testEngine().engine,
+      database: file,
+    })
+    expect((await service.createSideChat(parent.id, "child")).id).toBe(child.id)
+    await expect(service.delete(parent.id)).rejects.toThrow("Cannot confirm")
+    expect(
+      service
+        .list()
+        .map((session) => session.id)
+        .sort(),
+    ).toEqual([parent.id, child.id].sort())
+  } finally {
+    await service.close()
+  }
+})
+
+it("shows the authored prompt once in the transcript and search after a promoted ACP conversation replays its quoted input", async () => {
+  const external = testEngine()
+  const database = new DatabaseSync(":memory:")
+  initializeExternalSessionTables(database)
+  const service = createExternalSessionService({
+    engine: external.engine,
+    database,
+  })
+  try {
+    const parent = await service.create({ cwd: "/project" })
+    const child = await service.createSideChat(parent.id, "child")
+    const content = createUserInput(
+      "Explain this",
+      [],
+      [],
+      [
+        {
+          id: "quote",
+          text: "quoted-context-only",
+          source: { kind: "file", label: "README", path: "README.md" },
+        },
+      ],
+    )
+    await service.send(child.id, {
+      requestId: "quoted",
+      text: content.text,
+      content,
+    })
+    const prefix = external.sends.at(-1)?.sidePromptPrefix
+    if (!prefix) throw new Error("Expected side chat context on the wire")
+    expect(prefix).toContain("quoted-context-only")
+    expect(external.sends.at(-1)?.content?.references).toBeUndefined()
+    external.emit({
+      type: "message.delta",
+      turnId: "turn-quoted",
+      channel: "assistant",
+      text: "An answer",
+    })
+    external.emit({
+      type: "turn.status",
+      turnId: "turn-quoted",
+      status: "completed",
+    })
+    external.emit({
+      type: "session.update",
+      update: {
+        sessionUpdate: "session_info_update",
+        title: "Explanation of quoted text",
+      },
+    })
+    expect(service.list(parent.id)[0]?.sideActivity?.title).toBe(
+      "Explanation of quoted text",
+    )
+    service.promote(child.id)
+    // An ACP load response need not provide stable remote message IDs and may
+    // split our context and the authored text across multiple update frames.
+    for (const [channel, text] of [
+      ["user_message_chunk", prefix.slice(0, 28)],
+      ["user_message_chunk", prefix.slice(28)],
+      ["user_message_chunk", content.text],
+      ["agent_message_chunk", "An answer"],
+    ]) {
+      external.emit({
+        type: "session.update",
+        replayed: true,
+        update: { sessionUpdate: channel, content: { type: "text", text } },
+      })
+      refreshExternalSearch(database)
+    }
+    const indexed = database
+      .prepare(`SELECT text FROM external_search_messages
+      WHERE session_id=? AND role LIKE 'user:%'`)
+      .all(child.id)
+    expect(indexed.map((row) => row.text)).toEqual([
+      "Explain this",
+      "Explain this",
+    ])
+    const saved = service.read(child.id)
+    if (!saved) throw new Error("Missing promoted session")
+    const entries = projectEngineSession({
+      ...saved,
+      session: { ...service.summary(child.id), ...saved.session },
+    }).executionView.entries
+    expect(
+      entries
+        .filter((entry) => entry.kind === "user_input")
+        .map((entry) => entry.content),
+    ).toEqual([content])
+    expect(
+      entries
+        .filter((entry) => entry.kind === "assistant")
+        .map((entry) => entry.text),
+    ).toEqual(["An answer"])
+  } finally {
+    await service.close()
+    database.close()
+  }
+})
+
+it("inherits the answered prefix of sealed ACP history immediately after takeover", async () => {
+  const external = testEngine()
+  external.engine.attachSession = (input) => external.engine.bind(input)
+  const service = createExternalSessionService({
+    engine: external.engine,
+    database: ":memory:",
+  })
+  try {
+    const parent = await service.openHistory({
+      cwd: "/project",
+      engineSessionId: "history",
+    })
+    for (const [channel, text] of [
+      ["user_message_chunk", "Remember the code."],
+      ["agent_message_chunk", "The code is COPPER."],
+      ["user_message_chunk", "This unanswered draft should stay private."],
+    ]) {
+      external.emit({
+        type: "session.update",
+        replayed: true,
+        update: { sessionUpdate: channel, content: { type: "text", text } },
+      })
+    }
+    external.emit({
+      type: "session.update",
+      update: { sessionUpdate: "session_initialized" },
+    })
+    external.emit({
+      type: "session.update",
+      replayed: true,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Incomplete next replay." },
+      },
+    })
+    const child = await service.createSideChat(parent.id, "receipt")
+    expect(child.inheritedContext).toEqual({
+      sourceSessionId: parent.id,
+      throughSeq: 4,
+      summary: "user: Remember the code.\nassistant: The code is COPPER.",
+    })
+  } finally {
     await service.close()
   }
 })

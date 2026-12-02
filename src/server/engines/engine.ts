@@ -40,6 +40,8 @@ export type EngineCapabilities = Readonly<{
 }>
 
 export type EngineInput = Readonly<{
+  // Host-owned context sent to the engine separately from the authored input.
+  sidePromptPrefix?: string
   purpose?: "question_answer"
   requestId: string
   text: string
@@ -124,11 +126,15 @@ export interface EngineAdapter {
     input: Readonly<{
       projectId?: string
       selectedModel?: string
+      recordIntent?: () => void
       appSessionId: string
       engineSessionId?: string
       cwd: string
     }>,
   ): Promise<EngineBinding>
+  promptCapabilities?(
+    binding: EngineBinding,
+  ): EnginePromptCapabilities | undefined
   // Acceptance is not completion. Reconnect must never replay an unknown send.
   send(binding: EngineBinding, input: EngineInput): Promise<EngineSendResult>
   cancel(
@@ -150,6 +156,9 @@ export interface EngineAdapter {
     binding: EngineBinding,
     listener: (event: EngineEvent) => void,
   ): () => void
+  // Close by the persisted engine session ID, even after losing the original
+  // prompt connection. A true result confirms that the session has stopped.
+  tryCloseSession?(binding: EngineBinding, timeoutMs: number): Promise<boolean>
   releaseBinding?(binding: EngineBinding): Promise<void>
   close(): Promise<void>
 }

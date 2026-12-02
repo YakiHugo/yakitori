@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { flushSync } from "react-dom"
 import { externalWorkbenchSession } from "../../protocol/workbench.ts"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
 import { useChatInterrupt } from "../hooks/use-chat-interrupt.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { sameInputDraft, textInputDraft } from "../input-draft.ts"
 import {
   answerEnginePermission,
   cancelEngineTurn,
@@ -14,6 +14,7 @@ import {
   useEngineStore,
 } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { presentTool } from "../tool-presentation.ts"
 import { ApprovalPrompt } from "./approval-prompt.tsx"
 import { ToolDetailView, ToolFileLocations } from "./cells/tool-detail.tsx"
@@ -24,8 +25,7 @@ import {
   type ConversationCapabilities,
   ConversationScopeContext,
 } from "./conversation-scope.tsx"
-import { ExcerptSourceLayer, requestExcerptEdit } from "./excerpt-source.tsx"
-import { SelectionActions } from "./selection-actions.tsx"
+import { ExcerptSourceLayer } from "./excerpt-source.tsx"
 import { SessionElicitation } from "./session-elicitation.tsx"
 import { SessionStatus } from "./session-status.tsx"
 import { Select } from "./ui/select.tsx"
@@ -154,6 +154,14 @@ export function EngineConversation() {
             }}
           />
           {state.loading && <p role="status">{t("Loading conversation…")}</p>}
+          {state.snapshot?.session.inheritedContext?.summary && (
+            <details>
+              <summary>{t("Show inherited conversation")}</summary>
+              <p className="whitespace-pre-wrap">
+                {state.snapshot.session.inheritedContext.summary}
+              </p>
+            </details>
+          )}
           {view === undefined ? null : (
             <ConversationScopeContext.Provider
               value={{
@@ -252,36 +260,14 @@ export function EngineConversation() {
         </ApprovalPrompt>
       ))}
       {capabilities.supportsContextExcerpts && state.sessionId !== undefined ? (
-        <>
-          <ExcerptSourceLayer
-            items={excerpts.map((excerpt, index) => ({
-              excerpt,
-              number: index + 1,
-              ownerId: excerptOwnerId,
-              conversation: t("engine conversation"),
-            }))}
-          />
-          <SelectionActions
-            sourceRoot={scroll}
-            onAddToConversation={(excerpt) => {
-              if (useEngineStore.getState().sessionId !== state.sessionId)
-                return
-              flushSync(() =>
-                useEngineStore.setState(({ draft }) => ({
-                  draft: inputContent(draft, [
-                    ...(draft.references ?? []),
-                    excerpt,
-                  ]),
-                })),
-              )
-              requestExcerptEdit({
-                ownerId: excerptOwnerId,
-                excerptId: excerpt.id,
-                creating: true,
-              })
-            }}
-          />
-        </>
+        <ExcerptSourceLayer
+          items={excerpts.map((excerpt, index) => ({
+            excerpt,
+            number: index + 1,
+            ownerId: excerptOwnerId,
+            conversation: t("engine conversation"),
+          }))}
+        />
       ) : null}
       {archived && state.sessionId ? (
         <div className="mx-auto flex items-center gap-3 rounded-xl border p-3 text-sm">
@@ -327,6 +313,17 @@ export function EngineConversation() {
           sessionSkills={[]}
           apiBase={apiBase}
           historyParts={[]}
+          isCurrentDraft={(expected) => {
+            const current = useEngineStore.getState()
+            return (
+              useSessionStore.getState().apiBase === apiBase &&
+              current.engineId === state.engineId &&
+              current.sessionId === state.sessionId &&
+              current.draftProjectId === state.draftProjectId &&
+              current.draftCwd === state.draftCwd &&
+              sameInputDraft(current.draft, expected)
+            )
+          }}
           setPromptDraft={(draft) =>
             useEngineStore.setState((current) => ({
               draft: inputContent(draft, current.draft.references),
@@ -351,6 +348,32 @@ export function EngineConversation() {
             }))
           }
           onSubmit={(draft) => {
+            const text = inputContentText(draft)
+            if (
+              state.engineId &&
+              !draft.attachments.length &&
+              !excerpts.length &&
+              /^\/side(?:\s|$)/.test(text)
+            ) {
+              const question = text.slice(5).trim()
+              const snapshot = state.snapshot
+              const parent =
+                snapshot?.session.id === state.sessionId ? snapshot : undefined
+              const projectId =
+                parent?.session.projectId ?? state.draftProjectId
+              const cwd = parent?.session.cwd ?? state.draftCwd
+              useWorkspaceStore.getState().addTab("chat", state.sessionId, {
+                engineId: state.engineId,
+                ...(parent
+                  ? { throughSeq: parent.events.at(-1)?.seq ?? 0 }
+                  : {}),
+                ...(cwd ? { cwd } : {}),
+                ...(projectId ? { projectId } : {}),
+                ...(question ? { question } : {}),
+              })
+              useEngineStore.setState({ draft: textInputDraft("") })
+              return
+            }
             if (!view?.activeTurnId && !awaitingAcknowledgement) {
               const content = inputContent(
                 draft,
@@ -398,7 +421,12 @@ export function EngineConversation() {
           readingAttachments={false}
           onAttachmentError={(error) => useEngineStore.setState({ error })}
           allowCommands={false}
-          engineCommands={view?.chrome.commands}
+          engineCommands={[
+            { name: "/side", description: t("Start a side chat") },
+            ...(view?.chrome.commands.filter(
+              (command) => command.name !== "/side",
+            ) ?? []),
+          ]}
           allowAttachments={
             promptCapabilities?.image === true ||
             promptCapabilities?.embeddedContext === true

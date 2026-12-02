@@ -657,6 +657,7 @@ export function readInputAdmissions(
     .prepare(`
     SELECT record_json, byte_size FROM thread_items
     WHERE thread_id = ? AND request_id IN (SELECT value FROM json_each(?))
+      AND json_extract(record_json, '$.threadId') = thread_id
     ORDER BY seq
   `)
     .all(threadId, JSON.stringify(requestIds)) as unknown as DisplayRow[]

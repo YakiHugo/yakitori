@@ -1,3 +1,4 @@
+import { isUserSession } from "./session-navigation.ts"
 import type { AgentThread } from "../core/agent-thread.ts"
 import type { RolloutItem, StoredRolloutItem } from "../core/rollout.ts"
 import type { TurnInput, TurnInputSubmission } from "../core/session-io.ts"
@@ -82,6 +83,7 @@ export function createSessionEventCoordinator(
   const pumps = new Map<AgentThread, Promise<void>>()
   const pumpReady = new Map<AgentThread, Promise<void>>()
   const publishedThrough = new Map<string, number>()
+  const navigationOwners = new WeakMap<AgentThread, string>()
   const activeDisplays = new WeakMap<AgentThread, ActiveTurnDisplay>()
   const admissionTails = new Map<string, Promise<void>>()
   const pendingInitialDrafts = new Map<string, readonly InputContent[]>()
@@ -172,6 +174,7 @@ export function createSessionEventCoordinator(
       )
     }
     for (const record of records) {
+      if (record.threadId !== threadId) continue
       recordTurnInput(publication, record.item)
       if (isInitialUserInput(record)) {
         publication.firstUserInputId ??= record.item.item.id
@@ -286,18 +289,30 @@ export function createSessionEventCoordinator(
       }
       const activeDisplay = new ActiveTurnDisplay()
       activeDisplays.set(thread, activeDisplay)
-      const initialTurnId = thread.snapshot().activeTurnId
+      const installed = thread.snapshot()
+      const owner =
+        installed.metadata.placement === "side"
+          ? (installed.metadata.parentThreadId ?? thread.id)
+          : thread.id
+      navigationOwners.set(thread, owner)
+      const initialTurnId = installed.activeTurnId
       const publication = {
         activeDisplay,
-        rolloutId: thread.snapshot().metadata.rolloutId,
-        firstUserInputId:
-          stored?.rollout.find(isInitialUserInput)?.item.item.id,
+        rolloutId: installed.metadata.rolloutId,
+        firstUserInputId: stored?.rollout
+          .filter(
+            (record) =>
+              stored.metadata.placement !== "side" ||
+              record.threadId === thread.id,
+          )
+          .find(isInitialUserInput)?.item.item.id,
         processedThrough: publishedThrough.get(thread.id) ?? 0,
         turns: new Map<string, { inputItemId?: string; accepted: boolean }>(),
       }
       for (const record of stored?.rollout ?? []) {
         if (hostSeq(record) > (publishedThrough.get(thread.id) ?? 0)) break
         if (initialTurnId !== undefined) activeDisplay.append([record])
+        if (record.threadId !== thread.id) continue
         recordTurnInput(publication, record.item)
         if (record.item.type === "turn_completed")
           publication.turns.delete(record.item.turnId)
@@ -341,7 +356,7 @@ export function createSessionEventCoordinator(
           }
           presentation.publish(event)
           if (event.type === "permission") {
-            options.notifySidebarChanged?.(event.threadId)
+            options.notifySidebarChanged?.(owner)
           }
           if (
             event.type === "turn.completed" ||
@@ -351,25 +366,22 @@ export function createSessionEventCoordinator(
             publication.activeDisplay.finish(event.input.submissionId)
             if (event.type === "turn.completed") {
               const snapshot = thread.snapshot()
-              const agent = snapshot.metadata.metadata?.agent
-              const subagent =
-                typeof agent === "object" &&
-                agent !== null &&
-                !Array.isArray(agent) &&
-                "kind" in agent &&
-                agent.kind === "subagent"
               if (
-                !subagent &&
+                isUserSession(snapshot.metadata) &&
                 options.goals?.read(event.threadId)?.status !== "active" &&
                 (snapshot.activeTurnId === undefined ||
                   snapshot.activeTurnId === event.input.submissionId)
               ) {
+                const title =
+                  owner === thread.id
+                    ? snapshot.metadata.title
+                    : ((await options.sidebar.presentation(thread.id)).title ??
+                      snapshot.metadata.title)
                 options.onRootTurnCompleted?.({
                   sessionId: event.threadId,
                   turnId: event.input.submissionId,
-                  ...(snapshot.metadata.title === undefined
-                    ? {}
-                    : { title: snapshot.metadata.title }),
+                  ...(owner === thread.id ? {} : { parentSessionId: owner }),
+                  ...(title === undefined ? {} : { title }),
                 })
               }
             }
@@ -392,17 +404,18 @@ export function createSessionEventCoordinator(
         })
       pumps.set(thread, pump)
       queuedItems.install(thread)
-      options.goals?.install(thread, async () => {
-        if (closing || inputQueue.list(thread.id).length > 0) return false
-        const presentation = await options.sidebar.presentation(thread.id)
-        if (presentation.archived) return false
-        return (
-          inputQueue.list(thread.id).length === 0 &&
-          ![...admissionTails.keys()].some((key) =>
-            key.startsWith(`${thread.id}\0`),
+      if (stored?.metadata.placement !== "side")
+        options.goals?.install(thread, async () => {
+          if (closing || inputQueue.list(thread.id).length > 0) return false
+          const presentation = await options.sidebar.presentation(thread.id)
+          if (presentation.archived) return false
+          return (
+            inputQueue.list(thread.id).length === 0 &&
+            ![...admissionTails.keys()].some((key) =>
+              key.startsWith(`${thread.id}\0`),
+            )
           )
-        )
-      })
+        })
     })()
     pumpReady.set(thread, ready)
     try {
@@ -596,7 +609,8 @@ export function createSessionEventCoordinator(
     // The Turn may record the input before draft tracking is installed.
     const stored = await options.store.readThread(sessionId)
     const recorded = stored?.rollout.some(
-      ({ item }) =>
+      ({ threadId, item }) =>
+        threadId === sessionId &&
         item.type === "response_item" &&
         item.item.turnId === requestId &&
         item.item.item.role === "user" &&
@@ -672,12 +686,14 @@ export function createSessionEventCoordinator(
         if (submitted.type === "replayed" || hasAttachments) {
           const stored = await options.store.readThread(request.sessionId)
           const accepted = stored?.rollout.some(
-            ({ item }) =>
+            ({ threadId, item }) =>
+              threadId === request.sessionId &&
               item.type === "response_item" &&
               item.item.id === submitted.inputItemId,
           )
           const completed = stored?.rollout.some(
-            ({ item }) =>
+            ({ threadId, item }) =>
+              threadId === request.sessionId &&
               item.type === "turn_completed" &&
               item.turnId === submitted.turnId,
           )
@@ -715,14 +731,20 @@ export function createSessionEventCoordinator(
     options.manager.subscribeThreadInstalled(ensureEventPump)
   // A durable completion can precede the actor going idle. Refresh status at
   // the running transition, when the sidebar can read both facts together.
-  let runningSessionIds = new Set(options.manager.runningSessionIds)
+  let runningOwners = new Map<string, string>()
   const unsubscribeRunning = options.manager.subscribeRunningTurnCount(() => {
-    const running = new Set(options.manager.runningSessionIds)
-    const previous = runningSessionIds
-    runningSessionIds = running
-    for (const sessionId of new Set([...previous, ...running])) {
-      if (previous.has(sessionId) !== running.has(sessionId))
-        options.notifySidebarChanged?.(sessionId)
+    const previous = runningOwners
+    runningOwners = new Map(
+      options.manager.runningSessionIds.map((id) => {
+        const thread = options.manager.getThread(id)
+        return [id, (thread && navigationOwners.get(thread)) || id]
+      }),
+    )
+    for (const id of new Set([...previous.keys(), ...runningOwners.keys()])) {
+      if (previous.has(id) !== runningOwners.has(id))
+        options.notifySidebarChanged?.(
+          runningOwners.get(id) ?? previous.get(id) ?? id,
+        )
     }
   })
 

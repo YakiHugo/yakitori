@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { ConfiguredModel } from "../runtime/models/provider-presets.ts"
+import { waitForTurnReadiness } from "../runtime/turn-readiness.ts"
 import { ConfigurationError } from "./config-errors.ts"
 import {
   type ApiConfiguredProvider,
@@ -16,7 +17,7 @@ type Snapshot = NonNullable<ApiConfiguredProvider["catalog"]>
 export function createProviderModelCatalog(input: {
   directory: string
   identity: string
-  discover(): Promise<readonly ConfiguredModel[]>
+  discover(signal?: AbortSignal): Promise<readonly ConfiguredModel[]>
   changed(): void
   now?: () => number
   ttlMs?: number
@@ -29,7 +30,13 @@ export function createProviderModelCatalog(input: {
   )
   let snapshot: Snapshot = { models: [] }
   let loading: Promise<void> | undefined
-  let refreshing: Promise<readonly ConfiguredModel[]> | undefined
+  let refreshing:
+    | {
+        task: Promise<readonly ConfiguredModel[]>
+        controller: AbortController
+        callers: number
+      }
+    | undefined
   const load = () =>
     (loading ??= (async () => {
       let raw: string
@@ -83,22 +90,43 @@ export function createProviderModelCatalog(input: {
     snapshot = next
     input.changed()
   }
-  const refresh = () =>
-    (refreshing ??= (async () => {
-      await load()
-      try {
-        const models = await input.discover()
-        await seed(models)
-        return models
-      } catch (error) {
-        if (!(error instanceof ConfigurationError)) throw error
-        snapshot = { ...snapshot, error: error.message }
-        input.changed()
-        throw error
+  const refresh = async (signal?: AbortSignal) => {
+    signal?.throwIfAborted()
+    if (!refreshing) {
+      const controller = new AbortController()
+      const task = (async () => {
+        await load()
+        controller.signal.throwIfAborted()
+        try {
+          const models = await input.discover(controller.signal)
+          controller.signal.throwIfAborted()
+          await seed(models)
+          return models
+        } catch (error) {
+          if (!(error instanceof ConfigurationError)) throw error
+          snapshot = { ...snapshot, error: error.message }
+          input.changed()
+          throw error
+        }
+      })().finally(() => {
+        if (refreshing?.controller === controller) refreshing = undefined
+      })
+      refreshing = { task, controller, callers: 0 }
+    }
+    const request = refreshing
+    request.callers++
+    try {
+      return await (signal
+        ? waitForTurnReadiness(request.task, signal)
+        : request.task)
+    } finally {
+      // Another turn or the catalog owner can be waiting on this same request.
+      if (--request.callers === 0 && refreshing === request) {
+        refreshing = undefined
+        request.controller.abort()
       }
-    })().finally(() => {
-      refreshing = undefined
-    }))
+    }
+  }
   return {
     snapshot: () => snapshot,
     refresh,
@@ -111,9 +139,10 @@ export function createProviderModelCatalog(input: {
           throw error
       })
     },
-    async models(): Promise<readonly ConfiguredModel[]> {
+    async models(signal?: AbortSignal): Promise<readonly ConfiguredModel[]> {
+      signal?.throwIfAborted()
       await load()
-      if (!snapshot.models.length) return refresh()
+      if (!snapshot.models.length) return refresh(signal)
       return snapshot.models
     },
   }

@@ -179,11 +179,19 @@ function buildFlexiblePattern(
     if (char === " " || char === "\t") {
       const start = index
       while (value[index] === " " || value[index] === "\t") index += 1
-      const beforeLineEnding = value[index] === "\r" || value[index] === "\n"
-      pattern +=
-        options.trailingWhitespace && beforeLineEnding
-          ? "[ \\t]*"
-          : escapeRegExp(value.slice(start, index))
+      if (options.trailingWhitespace && index === value.length && start > 0) {
+        // A final whitespace run may be omitted only at an actual line end.
+        pattern +=
+          "(?:[ \\t]*(?=\\r|\\n|$)|" +
+          escapeRegExp(value.slice(start, index)) +
+          ")"
+      } else {
+        const beforeLineEnding = value[index] === "\r" || value[index] === "\n"
+        pattern +=
+          options.trailingWhitespace && beforeLineEnding
+            ? "[ \\t]*"
+            : escapeRegExp(value.slice(start, index))
+      }
       continue
     }
 

@@ -64,17 +64,30 @@ export function createToolExecutionGate(): ToolExecutionGate {
     if (activeWriter) return
     while (queue[0]?.cancelled) queue.shift()
     const first = queue[0]
-    if (first === undefined || !first.ready) return
+    if (first === undefined) return
     if (first.mode === "exclusive") {
-      if (activeReaders > 0) return
+      if (!first.ready || activeReaders > 0) return
       queue.shift()
       admit(first)
       return
     }
-    while (queue[0]?.mode === "parallel" && queue[0]?.ready) {
-      const reader = queue.shift()
-      if (reader !== undefined) admit(reader)
-      while (queue[0]?.cancelled) queue.shift()
+    // Admit every ready parallel waiter ahead of the first exclusive barrier so
+    // an unapproved parallel tool at queue[0] does not stall ready reads behind it.
+    let index = 0
+    while (index < queue.length) {
+      const waiter = queue[index]
+      if (waiter === undefined) break
+      if (waiter.cancelled) {
+        queue.splice(index, 1)
+        continue
+      }
+      if (waiter.mode === "exclusive") break
+      if (waiter.ready) {
+        queue.splice(index, 1)
+        admit(waiter)
+        continue
+      }
+      index += 1
     }
   }
 

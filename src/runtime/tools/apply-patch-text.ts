@@ -185,7 +185,13 @@ export function applyChunks(
   let writtenThrough = 0
   for (const chunk of chunks) {
     if (chunk.context !== undefined) {
-      const contextIndex = findSequence(lines, [chunk.context], cursor, false)
+      const contextIndex = findSequence(
+        lines,
+        [chunk.context],
+        cursor,
+        false,
+        true,
+      )
       if (contextIndex < 0) {
         throw new PatchContextError(
           `Could not find @@ context: ${chunk.context}`,
@@ -268,6 +274,7 @@ function findSequence(
   expected: readonly string[],
   from: number,
   endOfFile: boolean,
+  contextMarker = false,
 ): number {
   const last = lines.length - expected.length
   const first = endOfFile ? Math.max(from, last) : from
@@ -279,6 +286,7 @@ function findSequence(
     normalizePatchPunctuation,
   ]) {
     const pattern = expected.map(normalize)
+    let match = -1
     for (let index = first; index <= last; index += 1) {
       if (
         pattern.every(
@@ -286,9 +294,16 @@ function findSequence(
             normalize(lines[index + offset]?.text ?? "") === line,
         )
       ) {
-        return index
+        // A named @@ marker sets a lower bound; the change body chooses the unique target.
+        if (contextMarker) return index
+        if (match !== -1)
+          throw new PatchContextError(
+            `Ambiguous patch context on lines ${match + 1} and ${index + 1}. Include more surrounding lines or a unique @@ marker.`,
+          )
+        match = index
       }
     }
+    if (match !== -1) return match
   }
   return -1
 }

@@ -1,5 +1,6 @@
 import type {
   CompletionNotificationRequest,
+  CompletionNotificationTarget,
   NotificationDeliveryResult,
   NotificationPermissionState,
 } from "../protocol/completion-notifications.ts"
@@ -20,11 +21,17 @@ const consumedByClient = new WeakMap<CompletionSource, Set<string>>()
 export function startCompletionNotifications(
   client: CompletionSource,
   apiBase: string,
+  open?: (target: CompletionNotificationTarget) => void,
 ): () => void {
   const apiOrigin = new URL(apiBase, window.location.href).origin
   const consumed = consumedByClient.get(client) ?? new Set<string>()
   consumedByClient.set(client, consumed)
-  return client.subscribeToCompletions((completion) => {
+  const stopOpen =
+    open &&
+    window.yakitoriDesktop?.notifications?.onOpen?.((target) => {
+      if (target.apiBase === apiBase) open(target)
+    })
+  const stop = client.subscribeToCompletions((completion) => {
     const key = JSON.stringify([completion.sessionId, completion.turnId])
     if (consumed.has(key)) return
     consumed.add(key)
@@ -36,12 +43,28 @@ export function startCompletionNotifications(
       {
         title: t("Yakitori — task complete"),
         body: completion.title?.trim() || t("Your task has finished."),
+        ...(completion.parentSessionId
+          ? {
+              target: {
+                apiBase,
+                sessionId: completion.sessionId,
+                ...(completion.engineId
+                  ? { engineId: completion.engineId }
+                  : {}),
+              },
+            }
+          : {}),
         mode: notificationMode,
         sound: notificationSound,
       },
       `yakitori:${JSON.stringify([apiOrigin, completion.sessionId, completion.turnId])}`,
+      open,
     )
   })
+  return () => {
+    stop()
+    stopOpen?.()
+  }
 }
 
 export async function getNotificationPermission(): Promise<NotificationPermissionState> {
@@ -82,6 +105,7 @@ export async function sendTestNotification(): Promise<NotificationDeliveryResult
 async function showNotification(
   request: CompletionNotificationRequest,
   tag?: string,
+  open?: (target: CompletionNotificationTarget) => void,
 ): Promise<NotificationDeliveryResult> {
   try {
     const native = window.yakitoriDesktop?.notifications
@@ -106,6 +130,7 @@ async function showNotification(
     })
     notification.onclick = () => {
       window.focus()
+      if (request.target) open?.(request.target)
       notification.close()
     }
     return "sent"

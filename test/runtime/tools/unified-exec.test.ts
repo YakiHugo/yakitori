@@ -1,5 +1,7 @@
-import { existsSync, watch } from "node:fs"
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
+import { constants, existsSync, watch } from "node:fs"
+import { mkdtemp, open, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
@@ -104,6 +106,54 @@ describe("unified exec tools", () => {
       } finally {
         await rm(root, { recursive: true, force: true })
       }
+    }
+  })
+
+  it("preserves split UTF-8 characters across command and poll output", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yakitori-exec-split-utf8-"))
+    const manager = createUnifiedExecProcessManager()
+    const started = Promise.withResolvers<void>()
+    const deltas: string[] = []
+    const onOutput = (delta: string) => {
+      deltas.push(delta)
+      started.resolve()
+    }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const initial = manager.exec({
+        command:
+          "printf 'x\\344'; while [ ! -f release ]; do sleep .01; done; printf '\\270\\255!'",
+        cwd: root,
+        shell: "/bin/sh",
+        env: process.env,
+        tty: false,
+        yieldTimeMs: 250,
+        maxOutputTokens: 100,
+        onOutput,
+      })
+      await started.promise
+      await vi.advanceTimersByTimeAsync(250)
+      const first = await initial
+      expect(first.output).toBe("x")
+      if (first.session_id === undefined)
+        throw new Error("Missing running session.")
+      const finishing = manager.write(
+        {
+          sessionId: first.session_id,
+          chars: "",
+          yieldTimeMs: 1000,
+          maxOutputTokens: 100,
+        },
+        undefined,
+        onOutput,
+      )
+      await writeFile(join(root, "release"), "")
+      expect(await finishing).toMatchObject({ exit_code: 0, output: "中!" })
+      expect(deltas.join("")).toBe("x中!")
+    } finally {
+      vi.useRealTimers()
+      await manager.close()
+      await rm(root, { recursive: true, force: true })
     }
   })
 
@@ -248,14 +298,15 @@ describe("unified exec tools", () => {
     const output = requireOutput(
       await execCommand.execute(
         {
-          cmd: "printf 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'",
+          cmd: "printf '猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫猫'",
           max_output_tokens: 5,
         },
         context,
       ),
     )
 
-    expect(output.original_token_count).toBe(13)
+    expect(output.original_token_count).toBe(14)
+    expect(output.output).not.toContain("�")
     expect(output.output).toContain("bytes omitted")
     await execCommand.dispose?.()
   })
@@ -523,6 +574,49 @@ describe("unified exec tools", () => {
     await manager.close()
   })
 
+  it.skipIf(process.platform === "win32")(
+    "keeps foreground cancellation active until its log write completes",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "yakitori-exec-flush-"))
+      const log = join(root, "blocked-log")
+      await promisify(execFile)("mkfifo", [log])
+      const manager = createUnifiedExecProcessManager()
+      const controller = new AbortController()
+      const started = Promise.withResolvers<void>()
+      let reader: Awaited<ReturnType<typeof open>> | undefined
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        const running = manager.exec({
+          command: "printf ready; exec sleep 30",
+          cwd: root,
+          shell: "/bin/sh",
+          env: process.env,
+          tty: false,
+          yieldTimeMs: 250,
+          maxOutputTokens: 100,
+          outputPath: log,
+          signal: controller.signal,
+          onOutput: () => started.resolve(),
+        })
+        await started.promise
+        // The pipe has no reader yet, so the observation cannot publish its log.
+        await vi.advanceTimersByTimeAsync(250)
+        controller.abort()
+        reader = await open(log, constants.O_RDWR | constants.O_NONBLOCK)
+        const result = await running
+        expect(result.session_id).toBeUndefined()
+        expect(result.exit_code).toBeTypeOf("number")
+        expect(result.output).toBe("ready")
+      } finally {
+        vi.useRealTimers()
+        reader ??= await open(log, constants.O_RDWR | constants.O_NONBLOCK)
+        await manager.close()
+        await reader.close()
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
+
   it("joins an aborted foreground process even when its yield interval expires first", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-exec-settlement-"))
     const manager = createUnifiedExecProcessManager({ killGraceMs: 2_000 })
@@ -734,6 +828,12 @@ describe("unified exec tools", () => {
     await expect(
       execCommand.execute({ cmd: "rm -rf /" }, context),
     ).resolves.toMatchObject({ ok: false, code: "command_blocked" })
+    await expect(
+      writeStdin.execute(
+        { session_id: 999_999, chars: "x", yield_time_ms: 30_001 },
+        context,
+      ),
+    ).resolves.toMatchObject({ ok: false, code: "invalid_tool_input" })
     await expect(
       writeStdin.execute({ session_id: 999_999 }, context),
     ).resolves.toMatchObject({ ok: false, code: "write_stdin_failed" })

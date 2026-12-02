@@ -1,12 +1,5 @@
 import { useTranslation } from "../i18n/use-translation.ts"
-import {
-  ArrowUp,
-  CornerUpLeft,
-  MessageSquareQuote,
-  Pencil,
-  Trash2,
-  X,
-} from "lucide-react"
+import { CornerUpLeft, MessageSquareQuote, Pencil, Trash2 } from "lucide-react"
 import {
   useCallback,
   useEffect,
@@ -16,6 +9,7 @@ import {
 } from "react"
 import { createPortal } from "react-dom"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
+import { ExcerptCommentEditor } from "./excerpt-comment-editor.tsx"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import {
   type ExcerptEditRequest,
@@ -48,7 +42,7 @@ export function ContextExcerpts({
   const container = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const popover = useRef<HTMLDivElement>(null)
-  const input = useRef<HTMLTextAreaElement>(null)
+  const cancelDictation = useRef<(() => void) | null>(null)
   const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const current = useRef({ excerpts, ownerId })
   current.current = { excerpts, ownerId }
@@ -110,6 +104,13 @@ export function ContextExcerpts({
     if (!open) return
     const place = () => {
       if (!trigger.current || !popover.current) return
+      // The editor is portaled to the window, even when its tab is hidden.
+      if (!trigger.current.checkVisibility()) {
+        cancelDictation.current?.()
+        setEditing(undefined)
+        setSummary(undefined)
+        return
+      }
       const source = active && findContextSource(active.source)
       const range = source && active && resolveExcerptRange(source, active)
       const rectangles =
@@ -160,6 +161,7 @@ export function ContextExcerpts({
     place()
     const observer = new ResizeObserver(place)
     if (popover.current) observer.observe(popover.current)
+    if (trigger.current) observer.observe(trigger.current)
     window.addEventListener("resize", place)
     document.addEventListener("scroll", place, { capture: true, passive: true })
     return () => {
@@ -168,15 +170,10 @@ export function ContextExcerpts({
       document.removeEventListener("scroll", place, true)
     }
   }, [open, active])
-  useLayoutEffect(() => {
-    if (!active || !input.current) return
-    input.current.style.height = "auto"
-    input.current.style.height = `${Math.min(160, input.current.scrollHeight)}px`
-  }, [active])
   useEffect(() => {
-    if (active?.id) input.current?.focus({ preventScroll: true })
-    else if (summary?.pinned) popover.current?.focus({ preventScroll: true })
-  }, [active?.id, summary?.pinned])
+    if (!active && summary?.pinned)
+      popover.current?.focus({ preventScroll: true })
+  }, [active, summary?.pinned])
   useEffect(() => {
     if (!open) return
     const outside = (event: PointerEvent) => {
@@ -185,6 +182,7 @@ export function ContextExcerpts({
         !container.current?.contains(event.target) &&
         !popover.current?.contains(event.target)
       ) {
+        cancelDictation.current?.()
         setEditing(undefined)
         setSummary(undefined)
       }
@@ -195,10 +193,10 @@ export function ContextExcerpts({
       event.stopPropagation()
       cancel()
     }
-    document.addEventListener("pointerdown", outside)
+    document.addEventListener("pointerdown", outside, true)
     document.addEventListener("keydown", keydown)
     return () => {
-      document.removeEventListener("pointerdown", outside)
+      document.removeEventListener("pointerdown", outside, true)
       document.removeEventListener("keydown", keydown)
     }
   })
@@ -229,6 +227,7 @@ export function ContextExcerpts({
         }}
         onMouseLeave={leavePreview}
         onClick={() => {
+          cancelDictation.current?.()
           setEditing(undefined)
           setSummary((value) => (value?.pinned ? undefined : { pinned: true }))
         }}
@@ -257,73 +256,28 @@ export function ContextExcerpts({
               onMouseLeave={leavePreview}
             >
               {active ? (
-                <>
-                  <textarea
-                    ref={input}
-                    aria-label={t("Excerpt comment (optional)")}
-                    placeholder={t("Add an optional comment…")}
-                    rows={2}
-                    value={active.comment ?? ""}
-                    onChange={(event) => {
-                      // Keep edits in the owner before a pending send ACK consumes its snapshot.
-                      const { comment: _comment, ...excerpt } = active
-                      onChange?.(
-                        event.target.value
-                          ? { ...excerpt, comment: event.target.value }
-                          : excerpt,
-                      )
-                    }}
-                    onKeyDown={(event) => {
-                      if (
-                        event.key === "Enter" &&
-                        !event.shiftKey &&
-                        !event.nativeEvent.isComposing
-                      ) {
-                        event.preventDefault()
-                        save()
-                      }
-                    }}
-                  />
-                  <div className="context-excerpt-editor-actions">
-                    <span className="context-excerpt-number">
-                      {excerpts.indexOf(active) + 1}
-                    </span>
-                    {onRemove ? (
-                      <button
-                        type="button"
-                        aria-label={t(
-                          "Remove excerpt {0}",
-                          excerpts.indexOf(active) + 1,
-                        )}
-                        title={t("Remove annotation")}
-                        onClick={() => {
-                          onRemove(active.id)
-                          setEditing(undefined)
-                          focusComposer()
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      aria-label={t("Cancel comment")}
-                      title={t("Cancel · Esc")}
-                      onClick={cancel}
-                    >
-                      <X size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      className="context-excerpt-save"
-                      aria-label={t("Save comment")}
-                      title={t("Save · Enter")}
-                      onClick={save}
-                    >
-                      <ArrowUp size={16} />
-                    </button>
-                  </div>
-                </>
+                <ExcerptCommentEditor
+                  key={active.id}
+                  cancelDictationRef={cancelDictation}
+                  value={active.comment ?? ""}
+                  creating={editing?.creating === true}
+                  number={excerpts.indexOf(active) + 1}
+                  onChange={(value) => {
+                    // Keep edits in the owner before a pending send ACK consumes its snapshot.
+                    const { comment: _comment, ...excerpt } = active
+                    onChange?.(value ? { ...excerpt, comment: value } : excerpt)
+                  }}
+                  onSave={save}
+                  onCancel={cancel}
+                  onRemove={
+                    onRemove &&
+                    (() => {
+                      onRemove(active.id)
+                      setEditing(undefined)
+                      focusComposer()
+                    })
+                  }
+                />
               ) : (
                 <ol className="context-excerpt-list">
                   {excerpts.map((excerpt, index) => {

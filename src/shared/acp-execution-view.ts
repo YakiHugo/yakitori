@@ -22,18 +22,21 @@ import {
   createExecutionViewState,
   projectExecutionView,
 } from "./execution-view.ts"
+import { sidePromptReceipt } from "./acp-side-chat.ts"
 import { scanModelText } from "./model-text.ts"
 
 type ObservedEvent = EngineSessionSnapshot["events"][number]
 type Permission = Extract<EngineEvent, { type: "permission.requested" }>
 type TextEntry = Extract<ExecutionEntry, { kind: "assistant" | "reasoning" }>
+type UserInput = Extract<ExecutionEntry, { kind: "user_input" }>
+
 type Turn = {
   id: string
   startedAt: string
   completedAt?: string
   background?: true
   replayed?: boolean
-  input?: Extract<ExecutionEntry, { kind: "user_input" }>
+  input?: UserInput
   inputMessageId?: string
   entries: ExecutionEntry[]
   openText?: number
@@ -70,12 +73,23 @@ export function createEngineSessionProjection() {
   const ranges = new Map<Turn, { start: number; length: number }>()
   const textCache = new WeakMap<TextEntry, ExecutionEntry>()
   const base = projectExecutionView(createExecutionViewState())
+  const replayMarkers = new Map<Turn, string>()
+  const replayInputs = new Map<Turn, UserInput>()
+  let previousRequests: EngineSessionSnapshot["requests"] | undefined
+  let replayReceipts = new Map<
+    string,
+    EngineSessionSnapshot["requests"][number]
+  >()
 
   function append(envelopes: readonly ObservedEvent[]) {
     for (const envelope of envelopes) {
       const { event } = envelope
       if (event.type === "session.update" && event.replayed) {
-        if (!collecting) replayed = createObservedProjection(true)
+        if (!collecting) {
+          replayed = createObservedProjection(true)
+          replayMarkers.clear()
+          replayInputs.clear()
+        }
         collecting = true
         orderChanged = true
         replayed.append([envelope])
@@ -144,7 +158,8 @@ export function createEngineSessionProjection() {
   }
 
   function renderTurn(turn: Turn) {
-    const rows = turn.input ? [turn.input, ...turn.entries] : turn.entries
+    const input = replayInputs.get(turn) ?? turn.input
+    const rows = input ? [input, ...turn.entries] : turn.entries
     return rows.map((entry) => {
       if (entry.kind !== "assistant") return entry
       const cached = textCache.get(entry)
@@ -158,6 +173,7 @@ export function createEngineSessionProjection() {
     })
   }
   function timing(turn: Turn): TurnTiming {
+    const input = replayInputs.get(turn) ?? turn.input
     return {
       ...(turn.replayed
         ? { outcome: { status: "completed" } }
@@ -165,15 +181,45 @@ export function createEngineSessionProjection() {
       ...(turn.completedAt === undefined
         ? {}
         : { completedAt: turn.completedAt }),
-      ...(turn.input === undefined ? {} : { inputId: turn.input.inputId }),
+      ...(input === undefined ? {} : { inputId: input.inputId }),
     }
   }
 
   function view(snapshot: Pick<EngineSessionSnapshot, "session" | "requests">) {
     replayed.settleReplay()
+    for (const turn of replayed.dirty) {
+      if (replayInputs.has(turn)) continue
+      const id = turn.input && sidePromptReceipt(turn.input.text)
+      if (id) replayMarkers.set(turn, id)
+    }
+    if (replayMarkers.size && previousRequests !== snapshot.requests) {
+      previousRequests = snapshot.requests
+      replayReceipts = new Map(
+        snapshot.requests.map((request) => [request.requestId, request]),
+      )
+    }
+    for (const [turn, id] of replayMarkers) {
+      const receipt = replayReceipts.get(id)
+      if (!turn.input || !receipt) continue
+      // Keep the observed wire input intact so later replay chunks still append
+      // to the complete prompt, and reconcile using the authored receipt.
+      replayInputs.set(turn, {
+        kind: "user_input",
+        inputId: receipt.requestId,
+        requestId: receipt.requestId,
+        text: receipt.input.text,
+        content: receipt.input.content ?? createUserInput(receipt.input.text),
+        at: turn.input.at,
+        ...(receipt.input.content?.references
+          ? { contextAttachments: receipt.input.content.references }
+          : {}),
+      })
+      replayMarkers.delete(turn)
+      orderChanged = true
+    }
     const dirty = new Set([...observed.dirty, ...replayed.dirty])
     if (orderChanged) {
-      ordered = orderEngineTurns(observed, replayed)
+      ordered = orderEngineTurns(observed, replayed, replayInputs)
       ranges.clear()
       entries = []
       timings = {}
@@ -249,6 +295,7 @@ export function createEngineSessionProjection() {
 function orderEngineTurns(
   observed: ReturnType<typeof createObservedProjection>,
   replayed: ReturnType<typeof createObservedProjection>,
+  replayInputs: ReadonlyMap<Turn, UserInput>,
 ): Turn[] {
   const turns: Turn[] = []
   const liveTurns = [...observed.turns.values()]
@@ -263,20 +310,29 @@ function orderEngineTurns(
         : [[turn.inputMessageId, index] as const],
     ),
   )
+  const liveRequestIds = new Map(
+    liveTurns.flatMap((turn, index) =>
+      turn.input?.requestId ? [[turn.input.requestId, index] as const] : [],
+    ),
+  )
   let precedingExact = -1
   const replayMatches = [...replayed.turns.values()].map((turn) => {
+    const authored = replayInputs.get(turn)
     const exact =
-      turn.inputMessageId === undefined
+      (authored?.requestId
+        ? liveRequestIds.get(authored.requestId)
+        : undefined) ??
+      (turn.inputMessageId === undefined
         ? undefined
-        : liveMessageIds.get(turn.inputMessageId)
+        : liveMessageIds.get(turn.inputMessageId))
     const after = precedingExact
     if (exact !== undefined) precedingExact = exact
-    return { turn, exact, after }
+    return { turn, authored, exact, after }
   })
   let liveEnd = liveTurns.length
   // Prefer the newest suffix when text repeats, without crossing an exact ID.
-  for (const { turn, exact, after } of replayMatches.reverse()) {
-    const key = turnIdentity(turn)
+  for (const { turn, authored, exact, after } of replayMatches.reverse()) {
+    const key = turnIdentity(turn, authored)
     const match =
       exact !== undefined
         ? exact < liveEnd
@@ -303,18 +359,16 @@ function orderEngineTurns(
   return turns
 }
 
-function turnIdentity(turn: Turn): string | undefined {
-  if (turn.input === undefined) return undefined
+function turnIdentity(turn: Turn, input = turn.input): string | undefined {
+  if (input === undefined) return undefined
   const text = turn.entries
     .flatMap((entry) => (entry.kind === "assistant" ? [entry.text] : []))
     .join("")
-  if (text !== "") return JSON.stringify([turn.input.text, text])
+  if (text !== "") return JSON.stringify([input.text, text])
   const tools = turn.entries.flatMap((entry) =>
     entry.kind === "tool" ? [entry.toolCallId] : [],
   )
-  return tools.length === 0
-    ? undefined
-    : JSON.stringify([turn.input.text, tools])
+  return tools.length === 0 ? undefined : JSON.stringify([input.text, tools])
 }
 
 function createObservedProjection(replay = false) {

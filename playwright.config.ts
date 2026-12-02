@@ -19,6 +19,7 @@ export default defineConfig({
       testMatch: [
         "browser.spec.ts",
         "input-submission.spec.ts",
+        "dictation.spec.ts",
         "browser-select.spec.ts",
         "browser-files.spec.ts",
         "browser-directory.spec.ts",

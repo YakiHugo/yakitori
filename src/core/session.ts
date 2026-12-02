@@ -3,6 +3,7 @@ import type {
   CompletedExecutionItem,
   JsonObject,
   KernelError,
+  ModelSelection,
   SessionConfigurationSnapshot,
   StartedExecutionItem,
   TokenUsage,
@@ -72,6 +73,7 @@ export type SessionSnapshot = Readonly<{
   metadata: ThreadMetadata
   context: ContextSnapshot
   configuration?: SessionConfigurationSnapshot
+  inheritedModelChoice?: ModelSelection
   activeTurnId?: string
 }>
 
@@ -171,6 +173,7 @@ export class Session {
   >()
   readonly #metadata: ThreadMetadata
   readonly #contextManager: ContextManager
+  readonly #inheritedModelChoice: ModelSelection | undefined
   #configuration: SessionConfigurationSnapshot | undefined
   readonly #submittedInputs = new Map<
     string,
@@ -213,10 +216,29 @@ export class Session {
     this.id = input.stored.metadata.id
     this.#metadata = structuredClone(input.stored.metadata)
     this.#contextManager = ContextManager.fromStoredThread(input.stored)
-    this.#configuration = latestConfiguration(input.stored)
-    this.#agentStatus = agentStatusFromStoredThread(input.stored)
+    const own =
+      input.stored.metadata.placement === "side"
+        ? {
+            ...input.stored,
+            rollout: input.stored.rollout.filter(
+              (entry) => entry.threadId === this.id,
+            ),
+          }
+        : input.stored
+    const latest = latestTurnContext(input.stored)
+    this.#configuration = restoredTurnConfiguration(
+      input.stored.metadata,
+      latest,
+    )
+    const prior = latest?.context.configuration
+    this.#inheritedModelChoice =
+      this.#configuration === undefined && prior !== undefined
+        ? (prior.modelChoice ?? prior.defaultTarget)
+        : undefined
+    this.#agentStatus = agentStatusFromStoredThread(own)
     let recordedTurnId: string | undefined
-    for (const record of input.stored.rollout) {
+    for (const record of own.rollout) {
+      if (record.seq < (this.#metadata.inheritedThroughSeq ?? 0)) continue
       if (record.item.type === "agent_message") {
         this.#receivedAgentMessageIds.add(record.item.messageId)
       }
@@ -320,7 +342,11 @@ export class Session {
       metadata: structuredClone(this.#metadata),
       context: this.#contextManager.snapshot(),
       ...(this.#configuration === undefined
-        ? {}
+        ? this.#inheritedModelChoice
+          ? {
+              inheritedModelChoice: structuredClone(this.#inheritedModelChoice),
+            }
+          : {}
         : { configuration: structuredClone(this.#configuration) }),
       ...(this.#activeTurn === undefined
         ? {}
@@ -670,6 +696,7 @@ export class Session {
           turnId: input.submissionId,
           configuration,
           selection,
+          ...(this.#metadata.placement === "side" ? { placement: "side" } : {}),
         },
       },
     ])
@@ -838,7 +865,13 @@ export class Session {
             ? {}
             : { requestFingerprint: fingerprintTurnInput(input) }),
         },
-        { type: "turn_context", context },
+        {
+          type: "turn_context",
+          context:
+            this.#metadata.placement === "side"
+              ? { ...context, placement: "side" }
+              : context,
+        },
       ],
     }
     this.#pendingTurnStart = pending
@@ -1520,6 +1553,7 @@ export class Session {
     execution: ExecutionContext,
     response: ResponseItemEnvelope,
     completion: Extract<CompletedExecutionItem, { toolCallId: string }>,
+    previousProjections: readonly ResponseItemEnvelope[] = [],
   ): Promise<void> {
     const active = this.#requireExecution(execution, true)
 
@@ -1536,7 +1570,18 @@ export class Session {
     // Admission above is the lease check. Finalization drains this mutation
     // queue, so accepted tool effects remain writable after it starts.
     await this.#withContextMutation(async () => {
+      // Publish older preview reductions in the same storage transaction as
+      // the new receipt. A reopened session never sees an oversized prefix.
       await this.#appendRollout([
+        ...(previousProjections.length
+          ? [
+              {
+                type: "tool_result_projections" as const,
+                turnId: active.input.submissionId,
+                items: previousProjections,
+              },
+            ]
+          : []),
         { type: "response_item", item: response },
         {
           type: "item_completed",
@@ -1544,6 +1589,8 @@ export class Session {
           item: completion,
         },
       ])
+      if (previousProjections.length)
+        this.#contextManager.replaceToolProjections(previousProjections)
       this.#contextManager.record([response])
       this.#notifyExecution(execution, { type: "tool_result", completion })
     })
@@ -2089,14 +2136,32 @@ function notSubmitted(reason: NotSubmittedReason): TurnInputSubmission {
   return { type: "not_submitted", reason }
 }
 
-function latestConfiguration(
-  stored: StoredThread,
-): SessionConfigurationSnapshot | undefined {
-  for (let index = stored.rollout.length - 1; index >= 0; index -= 1) {
-    const item = stored.rollout[index]?.item
-    if (item?.type === "turn_context") {
-      return structuredClone(item.context.configuration)
-    }
+function latestTurnContext(stored: StoredThread) {
+  for (let index = stored.rollout.length - 1; index >= 0; index--) {
+    const record = stored.rollout[index]
+    if (record?.item.type === "turn_context")
+      return { seq: record.seq, context: record.item.context }
   }
   return undefined
+}
+
+export function restoredSessionConfiguration(
+  stored: StoredThread,
+): SessionConfigurationSnapshot | undefined {
+  return restoredTurnConfiguration(stored.metadata, latestTurnContext(stored))
+}
+
+function restoredTurnConfiguration(
+  metadata: ThreadMetadata,
+  latest: ReturnType<typeof latestTurnContext>,
+): SessionConfigurationSnapshot | undefined {
+  // The chosen model crosses placement changes. The enabled tools, working
+  // permissions and host instructions in a turn's configuration do not.
+  if (
+    latest === undefined ||
+    latest.seq < (metadata.inheritedThroughSeq ?? 0) ||
+    latest.context.placement !== metadata.placement
+  )
+    return undefined
+  return structuredClone(latest.context.configuration)
 }

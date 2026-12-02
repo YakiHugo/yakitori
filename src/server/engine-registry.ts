@@ -39,6 +39,7 @@ import {
   type ExternalSessionService,
   listStoredExternalEngineIds,
 } from "./external-session-service.ts"
+import type { SessionCompletedNotification } from "../protocol/rpc-methods.ts"
 
 export class EngineRegistryError extends Error {}
 
@@ -66,7 +67,8 @@ type RegistryOptions = Readonly<{
   shellEnv: UserShellEnv
   sessionRemoved?: (id: string) => void
   summaryChanged?: (summary: EngineSessionSummary) => void
-  changed: (sessionId?: string) => void
+  changed: (sessionId?: string, listChanged?: true) => void
+  completed?: (event: SessionCompletedNotification) => void
   reportReloadError: (cause: unknown) => void
   discardAssets?: (id: string) => Promise<void>
   rolloutAssets?: () => RolloutAssets
@@ -255,9 +257,10 @@ export class EngineRegistry {
           if (summary) options.summaryChanged(summary)
         }
       },
-      changed: (sessionId, listChanged) =>
-        options.changed(listChanged ? undefined : sessionId),
+      changed: options.changed,
+      ...(options.completed ? { completed: options.completed } : {}),
       removed: (binding) => {
+        this.#streamListeners.delete(binding.appSessionId)
         this.#entries.get(id)?.history.forget(binding.engineSessionId)
         options.sessionRemoved?.(binding.appSessionId)
       },
@@ -474,6 +477,29 @@ export class EngineRegistry {
     }
   }
 
+  async createSideChat({
+    parentSessionId,
+    requestId,
+    throughSeq,
+  }: EngineRpcParams["engineSession/createSideChat"]): Promise<EngineSessionSnapshot> {
+    const created = await this.#service(parentSessionId, true).createSideChat(
+      parentSessionId,
+      requestId,
+      throughSeq,
+    )
+    return this.read(created.id)
+  }
+
+  listSideChats(parentSessionId: string): readonly EngineSessionSummary[] {
+    const service = this.#service(parentSessionId)
+    return service.list(parentSessionId).map(({ id }) => service.summary(id))
+  }
+
+  promote(id: string): EngineSessionSnapshot {
+    this.#service(id).promote(id)
+    return this.read(id)
+  }
+
   async delete(id: string): Promise<{ deleted: boolean }> {
     return {
       deleted: this.hasSession(id) && (await this.#service(id).delete(id)),
@@ -484,7 +510,7 @@ export class EngineRegistry {
     return externalSessionCatalog(this.#options.database)
   }
 
-  storedSessionIds(): string[] {
+  assetOwners(): readonly string[] {
     return this.#options.database
       .prepare("SELECT id FROM external_sessions")
       .all()
@@ -518,10 +544,18 @@ export class EngineRegistry {
   }
 
   read(id: string): EngineSessionSnapshot {
-    const snapshot = this.#service(id).read(id)
+    const service = this.#service(id)
+    const snapshot = service.read(id)
     if (!snapshot)
       throw new EngineRegistryError(`External session was not found: ${id}`)
-    return { ...snapshot, session: this.#service(id).summary(id) }
+    const { inheritedContext } = snapshot.session
+    return {
+      ...snapshot,
+      session: {
+        ...service.summary(id),
+        ...(inheritedContext === undefined ? {} : { inheritedContext }),
+      },
+    }
   }
 
   send(input: EngineRpcParams["engineSession/send"]) {

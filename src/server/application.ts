@@ -24,7 +24,6 @@ import {
   sessionQueueChangedMethod,
   sessionsActivityMethod,
   sidebarChangedMethod,
-  sideChatChangedMethod,
 } from "../protocol/rpc-wire.ts"
 import { GoalRuntime } from "../runtime/extensions/goal-runtime.ts"
 import { createMcpOAuth } from "../runtime/extensions/mcp-oauth.ts"
@@ -79,7 +78,6 @@ import {
   resolveSessionMcpServers,
 } from "./session-turn-factory.ts"
 import { resolveProjectConfigRoot } from "./session-workspace.ts"
-import { createSideChatService, type SideChatService } from "./side-chat.ts"
 import {
   createSqliteProjectStore,
   type ProjectStore,
@@ -102,7 +100,6 @@ const defaultMateProfile = {
 const serverUserAgent = `${packageJson.name}/${packageJson.version}`
 
 export type YakitoriApplication = {
-  readonly sideChats: SideChatService
   readonly goals: SessionGoalService
   readonly handlers: ServerHandlers
   readonly mateKernel: MateKernel
@@ -161,7 +158,6 @@ export async function createYakitoriApplication(
   let closeHandlersForCleanup: (() => Promise<void>) | undefined
   let threadManagerForCleanup: ThreadManager | undefined
   let agentRuntimeForCleanup: AgentRuntime | undefined
-  let sideChatsForCleanup: SideChatService | undefined
   let computerPreview: ComputerPreviewService | undefined
   const elicitations = createElicitationBroker()
   const mcpOAuth = createMcpOAuth({ storePath: join(rootDir, "mcp-auth") })
@@ -328,11 +324,13 @@ export async function createYakitoriApplication(
       sessionRemoved: () => broadcastNotification(sidebarChangedMethod, {}),
       summaryChanged: (session) =>
         broadcastNotification("engineSession/summaryChanged", { session }),
-      changed: (sessionId) =>
-        broadcastNotification(
-          "engineSession/changed",
-          sessionId === undefined ? {} : { sessionId },
-        ),
+      changed: (sessionId, listChanged) =>
+        broadcastNotification("engineSession/changed", {
+          ...(sessionId === undefined ? {} : { sessionId }),
+          ...(listChanged ? { listChanged } : {}),
+        }),
+      completed: (event) =>
+        broadcastNotification(sessionCompletedMethod, event),
       reportReloadError: (cause) =>
         reportOperationalFailure(reporter, {
           component: "acp-engines",
@@ -382,11 +380,9 @@ export async function createYakitoriApplication(
     threadStoreForCleanup = threadStore
     const {
       rolloutAssets,
+      discardEngineAssets,
       releaseDraftRolloutAssets,
       attachmentUploads,
-      retainEphemeral,
-      releaseEphemeral,
-      discardEngineAssets,
     } = await createAssetLeaseCoordinator(
       threadStore,
       engineRegistry,
@@ -521,9 +517,7 @@ export async function createYakitoriApplication(
       discardThread: async (threadId) => {
         const descendants =
           await agentGraphStore.listThreadSpawnDescendants(threadId)
-        await (sideChatsForCleanup?.removeForSessionDeletion(threadId, () =>
-          agentRuntime.discardThread(threadId),
-        ) ?? agentRuntime.discardThread(threadId))
+        await agentRuntime.discardThread(threadId)
         for (const id of descendants) goalRuntime.clear(id)
       },
       store: threadStore,
@@ -607,44 +601,8 @@ export async function createYakitoriApplication(
       },
     })
 
-    const sideChats = createSideChatService({
-      defaultCwd: workspace,
-      defaultModel: { provider: provider.provider, model: provider.model },
-      mateId: activeMate.id,
-      mateRevisionId: activeMate.currentRevision.id,
-      readSource: (id) => threadStore.readThread(id),
-      resolvePermission: (input) => permissionGate.resolve(input),
-      rolloutAssets,
-      releaseDraftRolloutAssets,
-      createProcessor: async (stored) => {
-        retainEphemeral(stored.metadata.rolloutId)
-        try {
-          return await createSessionProcessor(stored, true)
-        } catch (error) {
-          releaseEphemeral(stored.metadata.rolloutId)
-          throw error
-        }
-      },
-      releaseAssets: async (id) => {
-        try {
-          await rolloutAssets.discardEphemeralRolloutFiles(id)
-        } finally {
-          releaseEphemeral(id)
-        }
-      },
-      changed: (sideChat) =>
-        broadcastNotification(sideChatChangedMethod, { sideChat }),
-      reportError: (cause) =>
-        reportOperationalFailure(reporter, {
-          component: "turn-processor",
-          operation: "side-chat-events",
-          cause,
-        }),
-    })
-    sideChatsForCleanup = sideChats
     let closePromise: Promise<void> | undefined
     return {
-      sideChats,
       goals: sessionGoals,
       handlers,
       mateKernel,
@@ -668,7 +626,6 @@ export async function createYakitoriApplication(
           engines: engineRegistry,
           mcp,
           interactions,
-          sideChats,
           eventHub,
           goals: sessionGoals,
           handlers,
@@ -679,11 +636,7 @@ export async function createYakitoriApplication(
               sessionId === undefined
                 ? undefined
                 : threadManager.getThread(sessionId)?.snapshot()
-            const side =
-              sessionId === undefined || live
-                ? undefined
-                : sideChats.routingContext(sessionId)
-            const runtime = live ?? side
+            const runtime = live
             const stored =
               sessionId === undefined || runtime !== undefined
                 ? undefined
@@ -779,7 +732,6 @@ export async function createYakitoriApplication(
           handlers.close,
           agentRuntime.close,
           sessionDatabase,
-          sideChats,
           closeExtensions,
           goals,
           engines,
@@ -797,7 +749,6 @@ export async function createYakitoriApplication(
         closeHandlersForCleanup,
         agentRuntimeForCleanup?.close,
         sessionDatabase,
-        sideChatsForCleanup,
         closeExtensions,
         goals,
         engines,
@@ -828,7 +779,6 @@ async function closeApplicationResources(
   closeHandlers: (() => Promise<void>) | undefined,
   closeAgentRuntime: (() => Promise<void>) | undefined,
   sessionDatabase: SessionDatabase | undefined,
-  sideChats?: SideChatService,
   closeExtensions?: () => Promise<void>,
   goals?: GoalRuntime,
   engines?: EngineRegistry,
@@ -842,11 +792,6 @@ async function closeApplicationResources(
   }
   try {
     await closeExtensions?.()
-  } catch (error) {
-    errors.push(error)
-  }
-  try {
-    await sideChats?.close()
   } catch (error) {
     errors.push(error)
   }

@@ -5,6 +5,8 @@ import { initializeExternalSessionChanges } from "./external-session-changes.ts"
 export function initializeExternalSessionTables(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS external_sessions (id TEXT PRIMARY KEY, engine_id TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS external_side_contexts (session_id TEXT PRIMARY KEY REFERENCES external_sessions(id) ON DELETE CASCADE, data TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS external_session_children ON external_sessions(engine_id, json_extract(data,'$.parentSessionId'));
     CREATE TABLE IF NOT EXISTS external_events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (session_id, seq));
     CREATE TABLE IF NOT EXISTS external_requests (session_id TEXT NOT NULL, request_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (session_id, request_id));
     CREATE TABLE IF NOT EXISTS external_creations (engine_id TEXT NOT NULL, scope TEXT NOT NULL, request_id TEXT NOT NULL, session_id TEXT NOT NULL UNIQUE, params TEXT, PRIMARY KEY(engine_id, scope, request_id));

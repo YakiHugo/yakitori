@@ -1,3 +1,4 @@
+import { restoredSessionConfiguration } from "../core/session.ts"
 import { isGoalStatus } from "../core/goal.ts"
 import { PersistContext } from "../core/thread-store.ts"
 import type { SetGoalInput } from "../runtime/extensions/goal-runtime.ts"
@@ -46,6 +47,10 @@ export function createSessionGoalService(
       try {
         const { sessionId } = requireDeleteSessionRequest(input)
         const stored = await requireStoredThread(options.store, sessionId)
+        if (stored.metadata.placement === "side")
+          throw conflict(
+            "Move this side chat to the main session list before setting a goal.",
+          )
         if (options.goals === undefined)
           throw conflict("Goals are unavailable.")
         const value = input as Record<string, unknown>
@@ -105,14 +110,9 @@ export function createSessionGoalService(
           (await options.sidebar.presentation(sessionId)).archived
         )
           throw conflict("Restore this conversation before starting a goal.")
-        const lastContext = stored.rollout
-          .filter(({ item }) => item.type === "turn_context")
-          .at(-1)?.item
         const configuration =
           options.manager.getThread(sessionId)?.snapshot().configuration ??
-          (lastContext?.type === "turn_context"
-            ? lastContext.context.configuration
-            : undefined)
+          restoredSessionConfiguration(stored)
         const enabledTools = configuration?.enabledTools
         if (
           desiredStatus === "active" &&

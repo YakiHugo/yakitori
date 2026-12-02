@@ -5,10 +5,16 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { mapRolloutEvent } from "../../src/server/session-event-projection.ts"
+import {
+  createExecutionViewState,
+  reduceExecutionView,
+} from "../../src/shared/execution-view.ts"
 import { ContextManager } from "../../src/core/context-manager.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import type { SessionEvent } from "../../src/core/session-io.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
+import type { ThreadStore } from "../../src/core/thread-store.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
 import {
   type AgentControl,
@@ -47,6 +53,7 @@ import { createThreadCollaboration } from "../../src/runtime/thread-collaboratio
 import { mcpResult } from "../../src/runtime/tools/mcp-result.ts"
 import { createReadDocumentTool } from "../../src/runtime/tools/read-media.ts"
 import {
+  createDefaultTools,
   createToolRegistry,
   plainToolName,
   type RuntimeTool,
@@ -501,6 +508,140 @@ describe("Turn processor", () => {
       .toEqual({ completed: "New answer", reason: "truncated" })
     expect(provider.callCount).toBe(4)
     expect(stops).toBe(1)
+  })
+
+  it("warns before ending repeated failed calls with equivalent nested arguments", async () => {
+    let attempts = 0
+    const reminders: number[] = []
+    let previousNotices = 0
+    const runtime = await createRuntime(
+      async function* (request) {
+        const notices = request.messages.filter(
+          (message) =>
+            message.role === "developer" &&
+            message.content.some(
+              (part) =>
+                part.type === "text" &&
+                part.text.includes("consecutive times."),
+            ),
+        )
+        if (notices.length > previousNotices) reminders.push(attempts)
+        previousNotices = notices.length
+        if (attempts >= 12) throw new Error("Unexpected additional sampling")
+        attempts++
+        const nested =
+          attempts % 2 ? { left: 1, right: 2 } : { right: 2, left: 1 }
+        yield {
+          type: "response",
+          response: {
+            stopReason: ModelStopReason.ToolUse,
+            content: [
+              {
+                type: "tool_call",
+                id: `repeat_${attempts}`,
+                name: "inspect_state",
+                input: { nested },
+              },
+            ],
+          },
+        }
+      },
+      createToolRegistry([
+        {
+          toolName: plainToolName("inspect_state"),
+          description: "Inspect state",
+          effect: "observe",
+          inputSchema: { type: "object" },
+          approvalRequirement: { kind: "none" },
+          async execute() {
+            return {
+              ok: false,
+              code: "unavailable",
+              message: "Unavailable",
+              content: "Unavailable",
+            }
+          },
+        },
+      ]),
+    )
+    const thread = await runtime.createThread()
+    await thread.startIfIdle({ content: createUserInput("inspect") })
+    await expect
+      .poll(() => thread.agentStatus)
+      .toMatchObject({
+        errored: expect.stringContaining(
+          "12 consecutive calls to inspect_state",
+        ),
+      })
+    expect(reminders).toEqual([3, 5, 8])
+    expect(
+      thread
+        .snapshot()
+        .context.history.filter(({ item }) => item.role === "tool"),
+    ).toHaveLength(12)
+  })
+
+  it("continues polling a silent live command until it exits", async () => {
+    let polling = 0
+    let root = ""
+    const runtime = await createRuntime(async function* (request) {
+      const latest = request.messages
+        .filter((message) => message.role === "tool")
+        .at(-1)
+      if (!latest) {
+        yield {
+          type: "response",
+          response: {
+            stopReason: ModelStopReason.ToolUse,
+            content: [
+              {
+                type: "tool_call",
+                id: "launch",
+                name: "exec_command",
+                input: {
+                  cmd: "while [ ! -f release ]; do sleep 0.05; done; printf finished",
+                  yield_time_ms: 250,
+                },
+              },
+            ],
+          },
+        }
+        return
+      }
+      const last = toolContentText(latest.content)
+      if (last.includes("Process exited with code 0.")) {
+        expect(last).toContain("finished")
+        yield responseEvent("finished")
+        return
+      }
+      const id = last.match(/Process running with session ID (\d+)/)?.[1]
+      if (!id || polling >= 16) throw new Error("Unexpected command state")
+      polling++
+      if (polling === 14) await writeFile(join(root, "release"), "")
+      yield {
+        type: "response",
+        response: {
+          stopReason: ModelStopReason.ToolUse,
+          content: [
+            {
+              type: "tool_call",
+              id: `poll_${polling}`,
+              name: "write_stdin",
+              input: { session_id: Number(id), chars: "", yield_time_ms: 250 },
+            },
+          ],
+        },
+      }
+    }, createToolRegistry())
+    root = runtime.root
+    const thread = await runtime.createThread()
+    await thread.startIfIdle({
+      content: createUserInput("wait for the process"),
+    })
+    await expect
+      .poll(() => thread.agentStatus, { timeout: 15_000 })
+      .toEqual({ completed: "finished" })
+    expect(polling).toBeGreaterThanOrEqual(14)
   })
 
   it("preserves completed streamed tool effects when the response has an incomplete tail", async () => {
@@ -3241,7 +3382,7 @@ describe("Turn processor", () => {
             content: expect.arrayContaining([
               expect.objectContaining({
                 type: "text",
-                text: expect.stringContaining("[Output truncated.]"),
+                text: expect.stringContaining("Read preview truncated"),
               }),
             ]),
           })
@@ -3861,7 +4002,7 @@ describe("Turn processor", () => {
                 input: {
                   session_id: processId,
                   chars: "",
-                  yield_time_ms: 1_000,
+                  yield_time_ms: 5_000,
                   max_output_tokens: 100,
                 },
               },
@@ -4692,6 +4833,451 @@ describe("Turn processor", () => {
     ).toMatchObject({ type: "world_state", full: true })
   })
 
+  it("freezes the largest streamed results within the step budget and reopens their recovery paths", async () => {
+    const assetsRoot = await mkdtemp(join(tmpdir(), "yakitori-result-batch-"))
+    cleanups.push(() => rm(assetsRoot, { recursive: true, force: true }))
+    const store = await createTestSessionStorage({ root: assetsRoot })
+    const assets = createRolloutAssets(assetsRoot, {
+      withMutationLease: (id, mutate) =>
+        store.withRolloutAssetMutation(id, mutate),
+    })
+    const large = `HEAD\n${"中".repeat(330)}\nTAIL`
+    const small = "small".repeat(60)
+    const outputs = [large, small, ""]
+    const calls = outputs.map((_, index) => ({
+      type: "tool_call" as const,
+      name: "sample_result",
+      id: `batch_${index}`,
+      input: index,
+    }))
+    let sampled: ModelRequest | undefined
+    let requests = 0
+    const secondCall = deferred<void>()
+    const finishStream = deferred<void>()
+    const runtime = await createRuntime(
+      async function* (request) {
+        if (++requests === 1) {
+          yield {
+            type: "output_item",
+            itemId: "first_output",
+            content: calls.slice(0, 1),
+          }
+          await secondCall.promise
+          yield {
+            type: "output_item",
+            itemId: "second_output",
+            content: calls.slice(1, 2),
+          }
+          await finishStream.promise
+          yield {
+            type: "response",
+            response: { stopReason: ModelStopReason.ToolUse, content: calls },
+          }
+        } else {
+          sampled = request
+          yield responseEvent("done")
+        }
+      },
+      createToolRegistry([
+        {
+          toolName: plainToolName("sample_result"),
+          effect: "observe",
+          description: "Return sample output",
+          approvalRequirement: { kind: "none" },
+          inputSchema: { type: "integer" },
+          async execute(value) {
+            const content = outputs[Number(value)]
+            if (content === undefined) throw new Error("Unexpected sample")
+            return { ok: true, output: null, content }
+          },
+        },
+      ]),
+      {
+        rolloutAssets: assets,
+        executionPolicy: createSessionExecutionPolicy({
+          modelVisibleToolResultBytes: 1050,
+        }),
+      },
+      undefined,
+      store,
+    )
+    const thread = await runtime.createThread()
+    await thread.startIfIdle({ content: createUserInput("sample") })
+    const reopenResults = async () => {
+      const stored = await runtime.store.readThread(thread.id)
+      return (
+        stored &&
+        ContextManager.fromStoredThread(stored)
+          .snapshot()
+          .history.flatMap(({ item }) =>
+            item.role === "tool" ? [toolContentText(item.content)] : [],
+          )
+      )
+    }
+    try {
+      await expect.poll(reopenResults).toEqual([large])
+      secondCall.resolve()
+      // Crash window: both effects are durable while the provider is still
+      // streaming. A new session built only from storage must fit the step budget.
+      await expect
+        .poll(reopenResults)
+        .toEqual([expect.stringContaining("result.txt"), small])
+      expect(
+        (await reopenResults())?.reduce(
+          (sum, text) => sum + Buffer.byteLength(text),
+          0,
+        ),
+      ).toBeLessThanOrEqual(1050)
+    } finally {
+      secondCall.resolve()
+      finishStream.resolve()
+    }
+    await expect.poll(() => thread.agentStatus).toEqual({ completed: "done" })
+    const results = sampled?.messages.flatMap((m) =>
+      m.role === "tool" ? [toolContentText(m.content)] : [],
+    )
+    expect(results).toHaveLength(3)
+    if (!results) throw new Error("Missing sampled results")
+    const [preview, retained, empty] = results
+    expect(retained).toBe(small)
+    expect(empty).toBe("(sample_result completed with no output)")
+    expect(
+      results.reduce((sum, text) => sum + Buffer.byteLength(text), 0),
+    ).toBeLessThanOrEqual(1050)
+    expect(preview).toContain("HEAD")
+    expect(preview).toContain("TAIL")
+    const path = preview?.match(/saved to (.+?)\. Use/)?.[1]
+    if (!path) throw new Error("Missing result recovery path")
+    expect(await readFile(path, "utf8")).toBe(large)
+    const stored = await runtime.store.readThread(thread.id)
+    if (!stored) throw new Error("Missing rollout")
+    expect(ContextManager.fromStoredThread(stored).snapshot().history).toEqual(
+      thread.snapshot().context.history,
+    )
+    const frozen = ContextManager.fromStoredThread({
+      ...stored,
+      metadata: { ...stored.metadata, inheritedThroughSeq: Infinity },
+    }).snapshot().history
+    expect(frozen.some(({ item }) => JSON.stringify(item).includes(path))).toBe(
+      true,
+    )
+    expect(
+      frozen.some(
+        ({ item }) =>
+          item.role === "user" &&
+          item.content.some(
+            (part) => part.type === "text" && part.text.includes(large),
+          ),
+      ),
+    ).toBe(false)
+  })
+
+  it("can reopen every result and hook when a parallel share is smaller than a recovery address", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yakitori-small-shares-"))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const store = await createTestSessionStorage({ root })
+    const assets = createRolloutAssets(root, {
+      withMutationLease: (id, mutate) =>
+        store.withRolloutAssetMutation(id, mutate),
+    })
+    const calls = Array.from({ length: 4 }, (_, n) => ({
+      type: "tool_call" as const,
+      id: `long_output_${n}`,
+      name: "sample",
+      input: n,
+    }))
+    const hook = "hook feedback ".repeat(60)
+    const body = (n: number) => `entry ${n} `.repeat(100)
+    const provider = createFauxProvider([
+      { stopReason: ModelStopReason.ToolUse, content: calls },
+      { content: [{ type: "text", text: "done" }] },
+    ])
+    const runtime = await createRuntime(
+      provider.stream,
+      createToolRegistry([
+        {
+          toolName: plainToolName("sample"),
+          effect: "observe",
+          supportsParallelToolCalls: true,
+          description: "Read an entry",
+          inputSchema: { type: "integer" },
+          approvalRequirement: { kind: "none" },
+          async execute(n) {
+            return { ok: true, output: null, content: body(Number(n)) }
+          },
+        },
+      ]),
+      {
+        rolloutAssets: assets,
+        executionPolicy: createSessionExecutionPolicy({
+          modelVisibleToolResultBytes: 140,
+          modelVisibleToolResultLines: 2,
+        }),
+        hookRunner: {
+          async dispose() {},
+          async run(event) {
+            return {
+              continue: true,
+              additionalContext:
+                event.event === HookEvent.PostToolUse ? [hook] : [],
+            }
+          },
+        },
+      },
+      undefined,
+      store,
+    )
+    const thread = await runtime.createThread()
+    await thread.startIfIdle({ content: createUserInput("read the entries") })
+    await expect.poll(() => thread.agentStatus).toEqual({ completed: "done" })
+    const stored = await store.readThread(thread.id)
+    if (!stored) throw new Error("Missing rollout")
+    const history = ContextManager.fromStoredThread(stored).snapshot().history
+    for (const [n, call] of calls.entries()) {
+      const result = history.find(
+        ({ item }) => item.role === "tool" && item.toolCallId === call.id,
+      )?.item
+      if (result?.role !== "tool") throw new Error("Missing result")
+      const [bodyPath, hookPath] = toolContentText(result.content).split("\n")
+      if (!bodyPath || !hookPath) throw new Error("Missing recovery address")
+      expect(bodyPath).toMatch(/result\.txt$/)
+      expect(hookPath).toMatch(/hook-context\.txt$/)
+      expect(await readFile(bodyPath, "utf8")).toBe(body(n))
+      expect(await readFile(hookPath, "utf8")).toBe(
+        `<hook_context>\n${hook}\n</hook_context>`,
+      )
+    }
+  })
+
+  it("recovers large skill, script and child MCP receipts without exposing private metadata to scripts or history", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yakitori-receipts-"))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const store = await createTestSessionStorage({ root })
+    const assets = createRolloutAssets(root, {
+      withMutationLease: (id, mutate) =>
+        store.withRolloutAssetMutation(id, mutate),
+    })
+    const hidden = "large-payload-middle"
+    const body = `HEAD${"a".repeat(2000)}${hidden}${"z".repeat(2000)}TAIL`
+    const publicValue = { payload: body, _meta: "application-field" }
+    const mcpError = [
+      JSON.stringify(publicValue),
+      "sample: remote://sample",
+      "resource preview",
+    ].join("\n")
+    const privateValue = "server-private-metadata"
+    const tools = createToolRegistry([
+      ...createDefaultTools(),
+      {
+        toolName: plainToolName("remote_result"),
+        description: "Get a remote result",
+        inputSchema: { type: "object" },
+        effect: "observe",
+        approvalRequirement: { kind: "none" },
+        execute: (_input, context) =>
+          mcpResult(
+            {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify(publicValue),
+                  _meta: { token: privateValue },
+                },
+                {
+                  type: "resource_link",
+                  name: "sample",
+                  uri: "remote://sample",
+                  _meta: { token: privateValue },
+                },
+                {
+                  type: "resource",
+                  resource: {
+                    uri: "remote://sample",
+                    text: "resource preview",
+                    _meta: { token: privateValue },
+                  },
+                },
+              ],
+              structuredContent: publicValue,
+              _meta: { token: privateValue },
+            },
+            context,
+          ),
+      },
+    ])
+    const provider = createFauxProvider([
+      {
+        stopReason: ModelStopReason.ToolUse,
+        content: [
+          {
+            type: "tool_call",
+            id: "skill_call",
+            name: "skill",
+            input: { name: "example" },
+          },
+        ],
+      },
+      {
+        stopReason: ModelStopReason.ToolUse,
+        content: [
+          {
+            type: "tool_call",
+            id: "script_call",
+            name: "run_script",
+            input: {
+              code: `const reply = await tools.call("remote_result", {})
+                if (reply.ok || reply.code !== "mcp_tool_error") throw Error("Expected MCP failure")
+                if ("_meta" in reply.output || reply.output.content.some(block =>
+                  "_meta" in block || (block.resource && "_meta" in block.resource))) throw Error("Exposed host metadata")
+                if (reply.output.structuredContent._meta !== "application-field") throw Error("Missing application data")
+                return reply.output.structuredContent.payload`,
+            },
+          },
+        ],
+      },
+      { content: [{ type: "text", text: "done" }] },
+    ])
+    const hookResponses = new Map<string, unknown>()
+    const runtime = await createRuntime(
+      provider.stream,
+      tools,
+      {
+        rolloutAssets: assets,
+        executionPolicy: createSessionExecutionPolicy({
+          modelVisibleToolResultBytes: 1024,
+        }),
+        skillsSource: {
+          async load() {
+            return {
+              diagnostics: [],
+              skills: [
+                {
+                  name: "example",
+                  path: "remote://example/SKILL.md",
+                  description: "Sample skill",
+                  scope: "repo",
+                },
+              ],
+              resources: {
+                async resolve(path) {
+                  return path
+                },
+                async read() {
+                  return {
+                    text: body,
+                    truncated: false,
+                    byteCount: Buffer.byteLength(body),
+                  }
+                },
+              },
+            }
+          },
+        },
+        hookRunner: {
+          async dispose() {},
+          async run(request) {
+            if (request.event === HookEvent.PostToolUse && request.matcher) {
+              hookResponses.set(request.matcher, request.payload.tool_response)
+              return {
+                continue: true,
+                additionalContext: [`hook for ${request.matcher}`],
+              }
+            }
+            return { continue: true, additionalContext: [] }
+          },
+        },
+      },
+      undefined,
+      store,
+    )
+    const thread = await runtime.createThread()
+    await thread.startIfIdle({
+      content: createUserInput(
+        "Load the example and run the remote operation.",
+      ),
+    })
+    await expect.poll(() => thread.agentStatus).toEqual({ completed: "done" })
+
+    expect(hookResponses.get("skill")).toMatchObject({ body })
+    expect(hookResponses.get("remote_result")).toMatchObject({
+      _meta: { token: privateValue },
+    })
+    expect(hookResponses.get("run_script")).toMatchObject({
+      ok: true,
+      value: body,
+    })
+    await runtime.manager.shutdown()
+    const reopened = await createTestSessionStorage({ root })
+    const stored = await reopened.readThread(thread.id)
+    if (!stored) throw new Error("Missing rollout")
+    expect(JSON.stringify(stored.rollout)).not.toContain(hidden)
+    expect(JSON.stringify(stored.rollout)).not.toContain(privateValue)
+    const records = stored.rollout.flatMap(({ item }) =>
+      item.type === "item_completed" && "toolCallId" in item.item
+        ? [item.item]
+        : [],
+    )
+    expect(records.map((item) => item.name)).toEqual([
+      "skill",
+      "remote_result",
+      "run_script",
+    ])
+    const view = stored.rollout.reduce(
+      (state, record) =>
+        reduceExecutionView(state, {
+          type: "durable",
+          event: mapRolloutEvent(record, thread.id),
+          replay: true,
+        }),
+      createExecutionViewState(),
+    )
+    const modelHistory =
+      ContextManager.fromStoredThread(stored).snapshot().history
+    for (const item of records) {
+      if (!item.receiptFile || item.content.kind !== "tool_result")
+        throw new Error("Missing tool receipt")
+      expect(item.output).toBeUndefined()
+      const full = JSON.parse((await assets.read(item.receiptFile)).toString())
+      expect(full.output).toEqual(hookResponses.get(item.name))
+      if (item.name === "remote_result") {
+        expect(item.parentToolCallId).toBe("script_call")
+        expect(item.error?.code).toBe("mcp_tool_error")
+        expect(item.error?.message).toContain("[Error message truncated.]")
+        expect(full.error).toEqual({
+          code: "mcp_tool_error",
+          message: mcpError,
+        })
+      } else {
+        const message = modelHistory.find(
+          ({ item: message }) =>
+            message.role === "tool" && message.toolCallId === item.toolCallId,
+        )?.item
+        expect(message).toMatchObject({
+          role: "tool",
+          content: item.content.parts,
+        })
+      }
+      const text = toolContentText(item.content.parts)
+      expect(text).toContain(`hook for ${item.name}`)
+      const path = text.match(/saved to (.+?result\.txt)\. Use/)?.[1]
+      if (!path) throw new Error("Missing model's full text asset")
+      const publicText = await readFile(path, "utf8")
+      expect(publicText).toContain(hidden)
+      expect(publicText).not.toContain(privateValue)
+      expect(text).not.toContain("receipt.json")
+      expect(
+        view.entries.find(
+          (entry) =>
+            entry.kind === "tool" && entry.toolCallId === item.toolCallId,
+        ),
+      ).toMatchObject({
+        state: item.error ? "failed" : "completed",
+        resultText: text,
+      })
+    }
+  })
+
   it("applies tool-result visibility limits to compaction sources", async () => {
     const hiddenTail = "hidden tool output ".repeat(2_000)
     const oldText = "old context ".repeat(3_000)
@@ -5294,7 +5880,7 @@ it.each([
     Buffer.byteLength(toolContentText(visible.content)),
   ).toBeLessThanOrEqual(12_000)
   if (hookText !== undefined)
-    expect(toolContentText(visible.content)).toContain("[Output truncated.]")
+    expect(toolContentText(visible.content)).toContain("hook-context.txt")
   const stored = await runtime.store.readThread(thread.id)
   const record = stored?.rollout.find(
     (record) =>
@@ -5324,9 +5910,14 @@ it.each([
     "Read image: screen.png",
   )
   if (hookText !== undefined) {
-    expect(toolContentText(toolResult.content)).toContain(
+    const saved = toolContentText(toolResult.content).match(
+      /saved to (.+?hook-context\.txt)\. Use/,
+    )?.[1]
+    if (!saved) throw new Error("Missing hook recovery path")
+    expect(await readFile(saved, "utf8")).toBe(
       `<hook_context>\n${hookText}\n</hook_context>`,
     )
+    expect(toolContentText(toolResult.content)).not.toContain(hookText)
   }
   if (stored === undefined) throw new Error("Missing rollout")
   const restored = ContextManager.fromStoredThread(stored).snapshot()
@@ -6047,9 +6638,9 @@ async function createRuntime(
     createToolRegistry([]),
   options: Omit<Partial<TurnProcessorOptions>, "stream" | "toolRegistry"> = {},
   agentControlFactory?: (threadId: string) => AgentControl,
+  store: ThreadStore = new MemoryThreadStore(),
 ) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-live-turn-"))
-  const store = new MemoryThreadStore()
   const manager = new ThreadManager({
     store,
     createTurnProcessor: (stored) =>

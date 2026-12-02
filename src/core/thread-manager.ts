@@ -4,9 +4,20 @@ import type {
   ModelMessage,
   SessionConfigurationSnapshot,
 } from "../kernel/events.ts"
-import { createItemId, createSessionId, createTurnId } from "../kernel/ids.ts"
+import { createYakitoriError, YakitoriErrorCode } from "../kernel/errors.ts"
+import {
+  createItemId,
+  createSessionId,
+  createTurnId,
+  isGeneratedSessionId,
+} from "../kernel/ids.ts"
 import { AgentThread } from "./agent-thread.ts"
-import type { GitInfo, ModelContextSettings, StoredThread } from "./rollout.ts"
+import type {
+  GitInfo,
+  ModelContextSettings,
+  SideChatOrigin,
+  StoredThread,
+} from "./rollout.ts"
 import { Session, type SessionTaskRunner } from "./session.ts"
 import { SessionStatus } from "./session-io.ts"
 import {
@@ -38,6 +49,13 @@ export type CreateThreadInput = Readonly<{
     activeContextTokens?: number
   }>
 }>
+
+export type CreateSideThreadInput = SideChatOrigin &
+  Readonly<{
+    threadId: string
+    mateId?: string
+    mateRevisionId?: string
+  }>
 
 export type ForkThreadInput = {
   readonly sourceThreadId: string
@@ -78,6 +96,8 @@ export class ThreadManager {
   readonly #threadInstalledListeners = new Set<
     (thread: AgentThread) => Promise<void>
   >()
+  readonly #promotingThreads = new Set<string>()
+  readonly #sideCreations = new Map<string, Promise<AgentThread>>()
   readonly #loads = new Map<string, Promise<AgentThread | undefined>>()
   readonly #starting = new Set<Promise<unknown>>()
   readonly #closingThreads = new Set<string>()
@@ -260,6 +280,13 @@ export class ThreadManager {
 
   resumeThread(threadId: string): Promise<AgentThread | undefined> {
     this.#requireOpen()
+    if (this.#promotingThreads.has(threadId))
+      return Promise.reject(
+        createYakitoriError({
+          code: YakitoriErrorCode.InvalidState,
+          message: "The conversation is being promoted.",
+        }),
+      )
     if (this.#revertingThreads.has(threadId))
       return Promise.reject(new Error(`Thread ${threadId} is being reverted.`))
     if (this.#discarding.has(threadId)) {
@@ -297,6 +324,154 @@ export class ThreadManager {
     return load
   }
 
+  createSideThread(input: CreateSideThreadInput): Promise<AgentThread> {
+    this.#requireOpen()
+    const { threadId, source, workingDirectory, projectId } = input
+    if (!isGeneratedSessionId(threadId))
+      throw createYakitoriError({
+        code: YakitoriErrorCode.InvalidArgument,
+        message: "A generated session ID is required for a side-chat draft.",
+      })
+    const previous = this.#sideCreations.get(threadId)
+    if (previous) return previous.then(() => this.createSideThread(input))
+    const operation = this.#trackStarting(async () => {
+      const existing = await this.#store.readThreadMetadata(threadId)
+      if (existing) {
+        const origin = existing.sideChatOrigin
+        if (
+          !origin ||
+          origin.workingDirectory !== workingDirectory ||
+          origin.projectId !== projectId ||
+          origin.source?.threadId !== source?.threadId ||
+          origin.source?.rolloutId !== source?.rolloutId ||
+          origin.source?.throughSeq !== source?.throughSeq
+        )
+          throw createYakitoriError({
+            code: YakitoriErrorCode.InvalidState,
+            message: "The draft ID already belongs to another conversation.",
+          })
+        const live = await this.resumeThread(threadId)
+        if (!live)
+          throw createYakitoriError({
+            code: YakitoriErrorCode.NotFound,
+            message: "The conversation was deleted.",
+          })
+        return live
+      }
+      const parent =
+        source && (await this.#store.readThreadMetadata(source.threadId))
+      if (source && !parent)
+        throw createYakitoriError({
+          code: YakitoriErrorCode.NotFound,
+          message: "The source conversation no longer exists.",
+        })
+      const cwd = workingDirectory ?? parent?.workingDirectory
+      const project = projectId ?? parent?.projectId
+      const mate = input.mateId ?? parent?.mateId
+      const revision = input.mateRevisionId ?? parent?.mateRevisionId
+      const now = new Date().toISOString()
+      const target: CreateThreadMetadata = {
+        id: threadId,
+        conversationId: threadId,
+        createdAt: now,
+        updatedAt: now,
+        ...(cwd === undefined ? {} : { workingDirectory: cwd }),
+        ...(project === undefined ? {} : { projectId: project }),
+        ...(mate === undefined ? {} : { mateId: mate }),
+        ...(revision === undefined ? {} : { mateRevisionId: revision }),
+        ...(parent?.gitInfo === undefined ? {} : { gitInfo: parent.gitInfo }),
+        ...(parent && source
+          ? {
+              placement: "side",
+              parentThreadId:
+                parent.placement === "side"
+                  ? (parent.parentThreadId ?? parent.id)
+                  : parent.id,
+              inheritedThroughSeq: source.throughSeq,
+            }
+          : {}),
+        sideChatOrigin: {
+          ...(source === undefined ? {} : { source }),
+          ...(workingDirectory === undefined ? {} : { workingDirectory }),
+          ...(projectId === undefined ? {} : { projectId }),
+        },
+      }
+      let stored: StoredThread
+      if (source) {
+        const prepared = await this.#store.prepareFork({
+          sourceThreadId: source.threadId,
+          boundary: {
+            type: "completed_snapshot",
+            rolloutId: source.rolloutId,
+            throughSeq: source.throughSeq,
+          },
+        })
+        try {
+          stored = (await this.#store.createFork({ prepared, target })).thread
+        } finally {
+          await this.#store.releasePreparedFork(prepared)
+        }
+      } else stored = await this.#store.createThread(target)
+      try {
+        return await this.#installStored(stored)
+      } catch (error) {
+        await this.#store.discardThread(threadId)
+        await this.#store.deleteThread(threadId)
+        throw error
+      }
+    }).finally(() => this.#sideCreations.delete(threadId))
+    this.#sideCreations.set(threadId, operation)
+    return operation
+  }
+
+  async promoteSideThread(threadId: string): Promise<void> {
+    this.#requireOpen()
+    if (
+      this.#closingThreads.has(threadId) ||
+      this.#discarding.has(threadId) ||
+      this.#revertingThreads.has(threadId)
+    )
+      throw createYakitoriError({
+        code: YakitoriErrorCode.InvalidState,
+        message: "The conversation is changing.",
+      })
+    if (this.#promotingThreads.has(threadId))
+      throw createYakitoriError({
+        code: YakitoriErrorCode.InvalidState,
+        message: "The conversation is being promoted.",
+      })
+    this.#promotingThreads.add(threadId)
+    try {
+      await this.#loads.get(threadId)
+      const metadata = await this.#store.readThreadMetadata(threadId)
+      if (!metadata)
+        throw createYakitoriError({
+          code: YakitoriErrorCode.NotFound,
+          message: "The conversation no longer exists.",
+        })
+      if (metadata.placement !== "side") {
+        if (metadata.sideChatOrigin?.source) return
+        throw createYakitoriError({
+          code: YakitoriErrorCode.InvalidState,
+          message: "Only a side conversation can be promoted.",
+        })
+      }
+      const live = this.#threads.get(threadId)
+      if (live) {
+        if (!(await live.shutdownIfIdle()))
+          throw createYakitoriError({
+            code: YakitoriErrorCode.InvalidState,
+            message:
+              "Wait for the active turn before promoting this conversation.",
+          })
+        this.#removeInstalledThread(threadId, live)
+      }
+      await this.#store.promoteSideThread(threadId)
+    } finally {
+      this.#promotingThreads.delete(threadId)
+    }
+  }
+
   forkThread(input: ForkThreadInput): Promise<{
     readonly thread: AgentThread
     readonly result: ThreadStoreForkResult
@@ -309,6 +484,8 @@ export class ThreadManager {
       }
       const sourceMetadata = source.snapshot().metadata
       const {
+        placement: _placement,
+        sideChatOrigin: _sideChatOrigin,
         rolloutId: _rolloutId,
         historyBase: _historyBase,
         previousRolloutId: _previousRolloutId,
@@ -360,6 +537,11 @@ export class ThreadManager {
     }>,
   ): Promise<{ thread: AgentThread; result: RevertThreadResult }> {
     this.#requireOpen()
+    if (this.#promotingThreads.has(input.threadId))
+      throw createYakitoriError({
+        code: YakitoriErrorCode.InvalidState,
+        message: "The conversation is being promoted.",
+      })
     if (this.#revertingThreads.has(input.threadId))
       throw new Error(`Thread ${input.threadId} is already being reverted.`)
     this.#revertingThreads.add(input.threadId)
@@ -369,6 +551,21 @@ export class ThreadManager {
         const metadata = await this.#store.readThreadMetadata(input.threadId)
         if (metadata === undefined)
           throw new Error(`Thread ${input.threadId} was not found.`)
+        if (metadata.placement === "side" && metadata.inheritedThroughSeq) {
+          const stored = await this.#store.readThread(input.threadId)
+          if (
+            stored?.rollout.some(
+              ({ threadId, item }) =>
+                threadId !== input.threadId &&
+                item.type === "turn_started" &&
+                item.turnId === input.beforeTurnId,
+            )
+          )
+            throw createYakitoriError({
+              code: YakitoriErrorCode.InvalidState,
+              message: "Inherited turns are read-only in a side conversation.",
+            })
+        }
         await this.closeThread(input.threadId)
         const result = await this.#store.revertThread({
           threadId: input.threadId,

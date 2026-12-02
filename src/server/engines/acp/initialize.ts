@@ -8,6 +8,7 @@ export async function initializeAcp(
 ): Promise<{
   result: Record<string, unknown>
   capabilities: EngineCapabilities
+  supportsSessionClose: boolean
 }> {
   const timeout = setTimeout(
     () => void connection.close(new Error("ACP initialization timed out")),
@@ -38,6 +39,10 @@ export async function initializeAcp(
         : undefined
     return {
       result,
+      supportsSessionClose:
+        sessions.close !== null &&
+        typeof sessions.close === "object" &&
+        !Array.isArray(sessions.close),
       capabilities: {
         load: agent.loadSession === true,
         resume: sessions.resume != null,

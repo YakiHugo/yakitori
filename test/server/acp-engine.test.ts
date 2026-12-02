@@ -16,11 +16,12 @@ const engines: EngineAdapter[] = []
 const fixture = fileURLToPath(
   new URL("../fixtures/acp/agent.mjs", import.meta.url),
 )
-function engine(mode = "resume") {
+function engine(mode = "resume", env?: NodeJS.ProcessEnv) {
   const adapter = createAcpEngine({
     id: "fixture",
     command: process.execPath,
     args: [fixture, mode],
+    ...(env === undefined ? {} : { env }),
   })
   engines.push(adapter)
   return adapter
@@ -46,9 +47,86 @@ describe("external ACP v1 process boundary", () => {
     })
   })
 
+  it("keeps the binding available when a session close is not acknowledged", async () => {
+    const { adapter, binding } = await setup("close-stall")
+    await expect(adapter.tryCloseSession(binding, 20)).rejects.toThrow(
+      "timed out",
+    )
+    expect(
+      (await adapter.send(binding, { requestId: "continue", text: "hello" }))
+        .status,
+    ).toBe("accepted")
+  })
+
+  it("closes only the target session and leaves a sibling able to complete", async () => {
+    const { adapter, binding, events } = await setup("close-ok")
+    const sibling = await adapter.bind({ appSessionId: "sibling", cwd: "/tmp" })
+    const siblingEvents: EngineEvent[] = []
+    adapter.subscribe(sibling, (event) => siblingEvents.push(event))
+    const running = await adapter.send(binding, {
+      requestId: "running",
+      text: "cancel",
+    })
+    if (running.status !== "accepted") throw new Error(running.reason)
+    await expect(adapter.tryCloseSession(binding, 1000)).resolves.toBe(true)
+    expect(events).toContainEqual({
+      type: "turn.status",
+      status: "cancelled",
+      turnId: running.turnId,
+    })
+    expect(() => adapter.subscribe(binding, () => {})).toThrow(
+      "Unknown ACP session binding",
+    )
+    await adapter.send(sibling, { requestId: "continue", text: "hello" })
+    await expect
+      .poll(() => siblingEvents)
+      .toContainEqual(
+        expect.objectContaining({ type: "turn.status", status: "completed" }),
+      )
+  })
+
+  it("acknowledges an already-closed persisted session after restart without resuming it", async () => {
+    const { adapter, binding } = await setup("close-unknown")
+    await adapter.close()
+    const restarted = engine("close-unknown", {
+      ACP_CLOSE_SESSION_ID: binding.engineSessionId,
+    })
+    await expect(restarted.tryCloseSession(binding, 1000)).resolves.toBe(true)
+  })
+
+  it("reserves a creation only after initialize is ready to send session/new", async () => {
+    const adapter = createAcpEngine({
+      id: "fixture",
+      command: process.execPath,
+      args: [fixture, "rejected-new"],
+      resolveEnvironment: async (cwd) => {
+        if (cwd === "/missing") throw new Error("Cannot resolve environment")
+        return process.env
+      },
+    })
+    engines.push(adapter)
+    const recorded: string[] = []
+    await expect(
+      adapter.bind({
+        appSessionId: "before",
+        cwd: "/missing",
+        recordIntent: () => recorded.push("before"),
+      }),
+    ).rejects.toThrow("Cannot resolve environment")
+    expect(recorded).toEqual([])
+    await expect(
+      adapter.bind({
+        appSessionId: "attempted",
+        cwd: "/tmp",
+        recordIntent: () => recorded.push("attempted"),
+      }),
+    ).rejects.toThrow("ACP session/new returned no session ID")
+    expect(recorded).toEqual(["attempted"])
+  })
+
   it("negotiates capabilities, streams rich updates, and completes only on terminal response", async () => {
     const { adapter, binding, events } = await setup()
-    expect(binding.engineSessionId).toBe("external-session")
+    expect(binding.engineSessionId).toMatch(/^external-session-\d+$/)
     expect(
       events.find((event) => event.type === "session.update")?.update,
     ).not.toHaveProperty("sessionId")

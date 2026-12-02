@@ -477,6 +477,8 @@ function isCompletedExecutionItem(
     isString(value.resultItemId) &&
     isItemContent(value.content) &&
     (value.output === undefined || isJsonValue(value.output)) &&
+    (value.receiptFile === undefined ||
+      (isAssetSource(value.receiptFile) && "rolloutId" in value.receiptFile)) &&
     (value.error === undefined || isKernelError(value.error))
   )
 }
@@ -490,7 +492,7 @@ function isToolExecutionItemWithLifecycle(
   completed: boolean,
 ): value is ToolExecutionItem & Record<string, unknown> {
   const lifecycleKeys = completed
-    ? ["resultItemId", "content", "output", "error"]
+    ? ["resultItemId", "content", "output", "receiptFile", "error"]
     : []
   const commonKeys = [
     "type",

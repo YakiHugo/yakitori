@@ -46,6 +46,9 @@ export type McpElicitationHandler = (
   signal: AbortSignal,
 ) => Promise<ElicitResult>
 
+// A response can satisfy the wire envelope and still violate the captured tool schema.
+export class McpOutputSchemaError extends McpError {}
+
 export class McpConnectionError extends Error {
   readonly code:
     | "initialization_failed"
@@ -89,8 +92,8 @@ export class McpClient {
   readonly #onExit: (error: McpConnectionError) => void
   readonly #authProvider: OAuthClientProvider | undefined
 
-  retain(): void {
-    this.#owners++
+  retain(count = 1): void {
+    this.#owners += count
   }
 
   async release(): Promise<void> {
@@ -350,20 +353,10 @@ export class McpClient {
               // do that: retire failed calls and authenticate the next connection.
               // Inspect this request, not connection state: another parallel call
               // may already have retired the connection when this response arrives.
-              const message: unknown =
-                typeof init?.body === "string" && init.body.startsWith("{")
-                  ? JSON.parse(init.body)
-                  : undefined
-              const initializing =
-                typeof message === "object" &&
-                message !== null &&
-                "method" in message &&
-                message.method === "initialize"
-              if (
-                !initializing &&
-                (response.status === 401 || response.status === 403)
-              )
-                throw new UnauthorizedError("MCP authentication is required.")
+              if (response.status === 401 || response.status === 403) {
+                if (!this.#authProvider || !isInitializationBody(init?.body))
+                  throw new UnauthorizedError("MCP authentication is required.")
+              }
               return response
             },
           },
@@ -514,14 +507,14 @@ export class McpClient {
       }
       if (validate !== undefined) {
         if (result.structuredContent === undefined && !result.isError)
-          throw new McpError(
+          throw new McpOutputSchemaError(
             ErrorCode.InvalidRequest,
             `MCP tool ${name} did not return its declared structured output.`,
           )
         if (result.structuredContent !== undefined) {
           const validation = validate(result.structuredContent)
           if (!validation.valid)
-            throw new McpError(
+            throw new McpOutputSchemaError(
               ErrorCode.InvalidParams,
               `MCP tool ${name} returned invalid structured output: ${validation.errorMessage}`,
             )
@@ -554,11 +547,27 @@ export class McpClient {
         {
           cause,
           code: authentication ? "authentication_required" : "disconnected",
-          retryable: true,
+          retryable: !authentication || this.#authProvider !== undefined,
         },
       ),
     )
     void this.close()
+  }
+}
+
+function isInitializationBody(body: unknown): boolean {
+  if (typeof body !== "string") return false
+  try {
+    const message: unknown = JSON.parse(body)
+    return (
+      typeof message === "object" &&
+      message !== null &&
+      "method" in message &&
+      message.method === "initialize"
+    )
+  } catch (error) {
+    if (error instanceof SyntaxError) return false
+    throw error
   }
 }
 

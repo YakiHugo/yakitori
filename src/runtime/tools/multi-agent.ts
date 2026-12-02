@@ -45,8 +45,8 @@ export function createSpawnAgentTool(
       "Spawn an agent subject to the current delegation policy for a concrete, bounded subtask that can run independently alongside useful local work. Keep the immediate blocking task local; delegate only when the result materially advances the task and you have useful non-overlapping work to do. The child inherits the current model and tools, can spawn descendants within the configured depth limit, and returns immediately with an agent id and canonical task path. It starts with a fresh conversation context by default and receives message as its assigned task. Set fork_turns to all or a positive integer string only when the child genuinely needs parent history." +
       ` ${options.description}`,
     approvalRequirement: noToolApprovalRequired,
-    // Multiple spawn calls in one model response are intentionally safe to
-    // execute together; they do not mutate the workspace themselves.
+    // Keep spawn_agent exclusive so a later list_agents call in the same step
+    // observes the newly registered child rather than racing async creation.
     effect: "observe",
     describeExecution: collaborationExecution("spawn"),
     completeExecution: completeCollaborationExecution,
@@ -243,6 +243,7 @@ function createListAgentsTool(): RuntimeTool {
       "List agents in the current root tree, optionally filtered by a canonical task-path prefix.",
     approvalRequirement: noToolApprovalRequired,
     effect: "observe",
+    supportsParallelToolCalls: true,
     describeExecution: collaborationExecution("list"),
     completeExecution: completeCollaborationExecution,
     inputSchema: {

@@ -1,7 +1,9 @@
+import { createSkillTool } from "../tools/skill.ts"
 import { inputSource } from "../../core/turn-input-metadata.ts"
 import { inputContentText } from "../../core/user-input.ts"
 import { createSkillsSection } from "../models/native-context-sections.ts"
 import {
+  allowsImplicitSkill,
   createLocalSkillsSource,
   loadExplicitSkillInstructions,
   renderSkillsCatalog,
@@ -22,14 +24,20 @@ export function createSkillsExtension(
     async prepare(
       input: SkillLoadInput &
         Readonly<{ mcpServers?: readonly SkillMcpServer[] }>,
+      turn?: AbortSignal,
     ): Promise<PreparedStepContext> {
       // Keep the empty section to revoke a previously persisted catalog when
       // the host resumes a Session with this capability disabled.
       if (options.enabled === false)
         return { sections: [createSkillsSection(undefined)] }
-      const snapshot = await source.load(input)
+      const { mcpServers, ...discovery } = input
+      const snapshot = await source.load(discovery, turn)
+      const implicit = snapshot.skills.filter(allowsImplicitSkill)
       const catalog = renderSkillsCatalog(snapshot)
       return {
+        ...(implicit.length === 0
+          ? {}
+          : { skillTool: createSkillTool({ skills: implicit, resources: snapshot.resources, mcpServers }) }),
         sections: [createSkillsSection(catalog)],
         compactionKey: catalog === undefined ? null : JSON.stringify(catalog),
         diagnostics: snapshot.diagnostics,

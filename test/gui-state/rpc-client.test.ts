@@ -1,9 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
-  createExecutionViewState,
-  projectExecutionView,
-} from "../../src/gui/execution-view.ts"
-import {
   ApiRequestError,
   createAppRpcClient,
   type SessionStreamHandlers,
@@ -217,43 +213,6 @@ describe("app RPC client", () => {
     client.close()
   })
 
-  it("delivers side-chat snapshots and requests a refetch after reconnection", async () => {
-    vi.useFakeTimers()
-    const client = createAppRpcClient({ apiBase: "http://api.test" })
-    const changes = vi.fn()
-    const unsubscribe = client.subscribeToSideChatChanges(changes)
-    const pending = client.request("sideChat/create", {})
-    const socket = completeHandshake(FakeWebSocket.instances[0])
-    await flushMicrotasks()
-    const sideChat = {
-      id: "side",
-      revision: 0,
-      cwd: "/workspace",
-      modelSelection: { provider: "faux", model: "scripted" },
-      expiresAt: "2099-01-01T00:00:00Z",
-      execution: projectExecutionView(createExecutionViewState()),
-    }
-    socket.emitMessage({ id: 1, result: sideChat })
-    await pending
-    socket.emitMessage({
-      method: "sideChat/changed",
-      params: { sideChat: { ...sideChat, revision: 1 } },
-    })
-    expect(changes).toHaveBeenCalledWith({ ...sideChat, revision: 1 })
-    socket.emitClose()
-    await vi.advanceTimersByTimeAsync(250)
-    completeHandshake(FakeWebSocket.instances[1])
-    expect(changes).toHaveBeenLastCalledWith(undefined)
-    unsubscribe()
-    changes.mockClear()
-    FakeWebSocket.instances[1]?.emitMessage({
-      method: "sideChat/changed",
-      params: { sideChat },
-    })
-    expect(changes).not.toHaveBeenCalled()
-    client.close()
-  })
-
   it("invalidates external engine history after changes and reconnection", async () => {
     vi.useFakeTimers()
     const client = createAppRpcClient({ apiBase: "http://api.test" })
@@ -266,9 +225,9 @@ describe("app RPC client", () => {
     await pending
     socket.emitMessage({
       method: "engineSession/changed",
-      params: { sessionId: "external" },
+      params: { sessionId: "external", listChanged: true },
     })
-    expect(changes).toHaveBeenLastCalledWith("external")
+    expect(changes).toHaveBeenLastCalledWith("external", true)
     socket.emitClose()
     await vi.advanceTimersByTimeAsync(250)
     const restored = completeHandshake(FakeWebSocket.instances[1])

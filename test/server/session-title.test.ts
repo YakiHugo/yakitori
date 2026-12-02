@@ -3,7 +3,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
+import type {
+  ModelRequest,
+  ModelStreamEvent,
+} from "../../src/runtime/models/model.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { createThreadServerHandlers } from "../../src/server/handlers.ts"
@@ -255,6 +258,7 @@ describe("admitInput title trigger", () => {
     const provider = createFauxProvider([
       { content: [{ type: "text", text: "done" }] },
       { content: [{ type: "text", text: "done" }] },
+      { content: [{ type: "text", text: "done" }] },
     ])
     const manager = new ThreadManager({
       store,
@@ -266,10 +270,12 @@ describe("admitInput title trigger", () => {
         }),
     })
     const generated: string[] = []
+    const completed = vi.fn()
     const handlers = createThreadServerHandlers({
       sidebar: store.sidebar,
       manager,
       store,
+      onRootTurnCompleted: completed,
       sessionTitle: {
         async generate(input) {
           generated.push(input.text)
@@ -311,5 +317,32 @@ describe("admitInput title trigger", () => {
       expect(generated).toEqual(["first request"])
     })
     expect(await sidebarTitle(store, sessionId)).toBe("Named once")
+    await vi.waitFor(() =>
+      expect(manager.getThread(sessionId)?.status).toBe("idle"),
+    )
+    const anchor = await handlers.sideAnchor({ sessionId })
+    if (!anchor.ok) throw new Error(anchor.error.message)
+    const draftId = `session_${crypto.randomUUID()}`
+    const side = await handlers.forkSide({
+      draftId,
+      sourceSessionId: sessionId,
+      anchor: anchor.value,
+    })
+    if (!side.ok) throw new Error(side.error.message)
+    const sent = await handlers.admitInput({
+      sessionId: draftId,
+      requestId: "side-turn",
+      content: inputFixture([{ type: "text", text: "child question" }]),
+    })
+    if (!sent.ok) throw new Error(sent.error.message)
+    await vi.waitFor(() =>
+      expect(completed).toHaveBeenCalledWith({
+        sessionId: draftId,
+        turnId: "side-turn",
+        parentSessionId: sessionId,
+        title: "Named once",
+      }),
+    )
+    expect(generated).toEqual(["first request", "child question"])
   })
 })

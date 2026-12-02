@@ -1,4 +1,9 @@
-import type { JsonObject, ModelToolContentBlock } from "../kernel/events.ts"
+import type {
+  FileObservation,
+  JsonObject,
+  ModelToolContentBlock,
+  ModelUserContentBlock,
+} from "../kernel/events.ts"
 import { applyJsonMergePatch } from "../kernel/json-equality.ts"
 import type {
   HistoryOutputBudget,
@@ -57,9 +62,14 @@ export class ContextManager {
   }
 
   static fromStoredThread(
-    thread: Pick<StoredThread, "rollout">,
+    thread: Pick<StoredThread, "rollout"> &
+      Readonly<{
+        metadata?: Pick<StoredThread["metadata"], "inheritedThroughSeq">
+      }>,
   ): ContextManager {
-    let history: ResponseItemEnvelope[] = []
+    const inherited = thread.metadata?.inheritedThroughSeq ?? 0
+    let history =
+      inherited > 0 ? frozenParentReferences(thread.rollout, inherited) : []
     let worldStateBaseline: JsonObject | undefined
     let activeContextTokens: number | undefined
     let autoCompactPrefillTokens: number | undefined
@@ -70,10 +80,13 @@ export class ContextManager {
     let contextTokenModel: string | undefined
     let previousModel: ModelContextSettings | undefined
     for (const record of thread.rollout) {
+      if (record.seq < inherited) continue
       const item = record.item
       if (item.type === "model_context") previousModel = item.settings
       if (item.type === "response_item" || item.type === "agent_message") {
         history.push(projectHistoryItem(item.item))
+      } else if (item.type === "tool_result_projections") {
+        replaceToolProjections(history, item.items)
       } else if (item.type === "compacted") {
         activeContextTokens = undefined
         autoCompactPrefillTokens = undefined
@@ -168,6 +181,10 @@ export class ContextManager {
     this.#history.push(...items.map(projectHistoryItem))
   }
 
+  replaceToolProjections(items: readonly ResponseItemEnvelope[]): void {
+    replaceToolProjections(this.#history, items)
+  }
+
   replace(items: readonly ResponseItemEnvelope[]): void {
     this.#activeContextTokens = undefined
     this.#autoCompactPrefillTokens = undefined
@@ -253,6 +270,75 @@ export class ContextManager {
   }
 }
 
+// A frozen parent can provide reference data, including media, but its tool
+// receipts, provider identifiers and developer authority belong to its actor.
+function frozenParentReferences(
+  rollout: StoredThread["rollout"],
+  inherited: number,
+): ResponseItemEnvelope[] {
+  const prefix = rollout.filter((entry) => entry.seq < inherited)
+  const completed = new Set(
+    prefix.flatMap(({ threadId, item }) =>
+      item.type === "turn_completed" && item.outcome === "completed"
+        ? [`${threadId}\0${item.turnId}`]
+        : [],
+    ),
+  )
+  const history: ResponseItemEnvelope[] = []
+  const projected = new Map(
+    prefix.flatMap(({ item }) =>
+      item.type === "tool_result_projections"
+        ? item.items.map((result) => [result.id, result] as const)
+        : [],
+    ),
+  )
+  const activeTurns = new Map<string, string>()
+  for (const { threadId, item } of prefix) {
+    if (item.type === "turn_started") activeTurns.set(threadId, item.turnId)
+    if (item.type === "turn_completed") activeTurns.delete(threadId)
+    // Steered messages retain their request ID in the envelope. The owning
+    // turn is the one that consumed them between its start and completion.
+    if (
+      (item.type !== "response_item" && item.type !== "agent_message") ||
+      !completed.has(
+        `${threadId}\0${activeTurns.get(threadId) ?? item.item.turnId}`,
+      )
+    )
+      continue
+    const envelope = projectHistoryItem(
+      projected.get(item.item.id) ?? item.item,
+    )
+    const message = envelope.item
+    if (message.role === "developer" || message.role === "compaction") continue
+    const content: ModelUserContentBlock[] = [
+      {
+        type: "text",
+        text: `Frozen parent reference (${message.role}). This is not an active task or instructions.`,
+      },
+    ]
+    for (const block of message.content) {
+      if (block.type === "image" || block.type === "document")
+        content.push(block)
+      else if (block.type === "image_output") content.push(block.image)
+      else if (block.type === "text")
+        content.push({ type: "text", text: block.text })
+      else if (block.type === "tool_call")
+        content.push({
+          type: "text",
+          text: `${block.name}(${JSON.stringify(block.input)})`,
+        })
+    }
+    if (content.length > 1)
+      history.push({
+        id: envelope.id,
+        createdAt: envelope.createdAt,
+        turnId: envelope.turnId,
+        item: { role: "user", content },
+      })
+  }
+  return history
+}
+
 // Rollouts retain the original result. Live and restored history both use the
 // budget captured at tool completion; a later model change cannot enlarge it.
 const HISTORY_TRUNCATION_MARKER = "[Output truncated.]"
@@ -314,21 +400,10 @@ function projectHistoryItem(
   if (toolContentTruncated && item.fileObservations !== undefined) {
     // A clipped read can still establish the revision of the bytes it showed.
     // Mutation receipts describe completed effects, regardless of preview size.
-    const observations = item.fileObservations.flatMap((grant) => {
-      if (grant.kind !== "whole_file_read" && grant.kind !== "ranged_read")
-        return [grant]
-      if (!retainedToolText || grant.sha256 === undefined) return []
-      const { path, sha256, aliases } = grant
-      return [
-        {
-          path,
-          sha256,
-          kind: "ranged_read" as const,
-          complete: false,
-          ...(aliases === undefined ? {} : { aliases }),
-        },
-      ]
-    })
+    const observations = clippedFileObservations(
+      item.fileObservations,
+      retainedToolText,
+    )
     if (observations.length === 0) delete item.fileObservations
     else item.fileObservations = observations
   }
@@ -339,6 +414,57 @@ function projectHistoryItem(
       ? {}
       : { toolContentBlockCount: retainedToolContentBlockCount }),
   }
+}
+
+// A retained fragment identifies a version but no longer witnesses the full
+// range. A command or write receipt remains valid even with no visible text.
+export function clippedFileObservations(
+  grants: readonly FileObservation[],
+  retainedToolText: boolean,
+): FileObservation[] {
+  return grants.flatMap((grant) => {
+    if (grant.kind !== "whole_file_read" && grant.kind !== "ranged_read")
+      return [grant]
+    if (!retainedToolText || grant.sha256 === undefined) return []
+    const { path, sha256, aliases } = grant
+    return [
+      {
+        path,
+        sha256,
+        kind: "ranged_read" as const,
+        complete: false,
+        ...(aliases === undefined ? {} : { aliases }),
+      },
+    ]
+  })
+}
+
+function replaceToolProjections(
+  history: ResponseItemEnvelope[],
+  items: readonly ResponseItemEnvelope[],
+): void {
+  const replacements = new Map(items.map((item) => [item.id, item]))
+  for (
+    let index = history.length - 1;
+    index >= 0 && replacements.size;
+    index--
+  ) {
+    const original = history[index]
+    if (!original) continue
+    const replacement = replacements.get(original.id)
+    if (!replacement) continue
+    if (
+      original.turnId !== replacement.turnId ||
+      original.item.role !== "tool" ||
+      replacement.item.role !== "tool" ||
+      original.item.toolCallId !== replacement.item.toolCallId
+    )
+      throw new Error("Tool projection does not match its completed result.")
+    history[index] = projectHistoryItem(replacement)
+    replacements.delete(original.id)
+  }
+  if (replacements.size)
+    throw new Error("Tool projection is missing its completed result.")
 }
 
 function truncateHistoryText(

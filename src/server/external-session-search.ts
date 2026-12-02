@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { markdownVisibleText } from "../core/thread-search.ts"
 import type { EngineSessionSnapshot } from "../protocol/engine.ts"
 import { acpRecord, acpString } from "../shared/acp-message-content.ts"
+import { sidePromptReceipt } from "../shared/acp-side-chat.ts"
 import { literalMatches } from "../shared/literal-matches.ts"
 
 type Envelope = EngineSessionSnapshot["events"][number]
@@ -98,13 +99,31 @@ function indexSession(db: DatabaseSync, id: string) {
     const message = open.get(lane)
     if (message) {
       const markdown = message.role.startsWith("assistant:")
+      const replayedInput =
+        lane === "replay" && message.role.startsWith("user:")
+      const requestId = replayedInput
+        ? sidePromptReceipt(message.text)
+        : undefined
+      const authored =
+        requestId &&
+        db
+          .prepare(
+            `SELECT json_extract(r.data,'$.input.text') AS text
+        FROM external_requests r JOIN external_side_contexts c USING (session_id)
+        WHERE r.session_id=? AND r.request_id=?`,
+          )
+          .get(id, requestId)?.text
       write.run(
         id,
         lane,
         message.first,
         message.role,
-        markdown ? message.text : null,
-        markdown ? markdownVisibleText(message.text) : message.text,
+        markdown || replayedInput ? message.text : null,
+        markdown
+          ? markdownVisibleText(message.text)
+          : typeof authored === "string"
+            ? authored
+            : message.text,
       )
     }
     open.delete(lane)

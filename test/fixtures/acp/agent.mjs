@@ -46,6 +46,7 @@ const outputMedia = (sessionId) => {
   ])
     update(sessionId, { sessionUpdate: "agent_message_chunk", content })
 }
+let createdId
 let prompt
 const historyCwd = process.env.ACP_HISTORY_CWD ?? process.cwd()
 const remoteIds = ["fixture:history/first", "fixture:history/second"]
@@ -89,16 +90,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         ...(mode === "config"
           ? { promptCapabilities: { image: true, embeddedContext: true } }
           : {}),
-        sessionCapabilities: [
-          "history",
-          "resume",
-          "config",
-          "rejected-new",
-        ].includes(mode)
-          ? { resume: {}, list: {} }
-          : mode.startsWith("catalog-")
-            ? { list: {} }
-            : {},
+        sessionCapabilities: mode.startsWith("close-")
+          ? { close: {} }
+          : ["history", "resume", "config", "rejected-new"].includes(mode)
+            ? { resume: {}, list: {} }
+            : mode.startsWith("catalog-")
+              ? { list: {} }
+              : {},
       },
       authMethods: [],
       ...(mode === "steering"
@@ -170,8 +168,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       reply(m.id, {})
       return
     }
-    const sessionId =
-      mode === "isolated" ? `external-${process.pid}` : "external-session"
+    const sessionId = `external-session-${process.pid}`
+    createdId = sessionId
     if (mode === "isolated" && realpathSync(m.params.cwd) !== process.cwd())
       process.exit(20)
     update(sessionId, {
@@ -194,6 +192,24 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       process.exit(17)
     effort = m.params.value
     reply(m.id, { configOptions: configOptions() })
+  } else if (m.method === "session/close") {
+    const expected = createdId ?? process.env.ACP_CLOSE_SESSION_ID
+    if (
+      !mode.startsWith("close-") ||
+      (expected
+        ? m.params.sessionId !== expected
+        : !/^external-session-\d+$/.test(m.params.sessionId))
+    )
+      process.exit(20)
+    if (mode === "close-stall") return
+    if (mode === "close-unknown")
+      send({ id: m.id, error: { code: -32002, message: "Unknown session" } })
+    else if (mode === "close-error")
+      send({
+        id: m.id,
+        error: { code: -32000, message: "Session close denied" },
+      })
+    else reply(m.id, {})
   } else if (m.method === "session/resume" || m.method === "session/load") {
     if (mode === "history" && !remoteIds.includes(m.params.sessionId)) {
       send({
@@ -244,12 +260,21 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     reply(m.id, {})
   } else if (m.method === "session/prompt") {
     prompt = m
-    const content = m.params.prompt[0].text
+    const prefix = m.params.prompt[0].text
+    const isSideChat = prefix?.startsWith("Yakitori side conversation request ")
+    const content = (isSideChat ? m.params.prompt[1]?.text : prefix) ?? ""
+    if (content === "inspect inherited context") {
+      text(m.params.sessionId, prefix)
+      reply(m.id, { stopReason: "end_turn" })
+      return
+    }
     if (content === "continue history") {
       if (!resumedId || m.params.sessionId !== resumedId) process.exit(23)
       text(resumedId, "Continued original history")
       reply(m.id, { stopReason: "end_turn" })
-    } else if (content === "Use the quote") {
+      return
+    }
+    if (content === "Use the quote") {
       const resource = m.params.prompt.find(
         (part) => part.type === "resource",
       )?.resource
@@ -500,6 +525,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if ("id" in m) process.exit(17)
     setTimeout(() => {
       text(m.params.sessionId, "cancellation tail")
+      if (prompt?.params.sessionId !== m.params.sessionId) process.exit(21)
       reply(prompt.id, { stopReason: "cancelled" })
     }, 40)
   }

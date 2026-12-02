@@ -58,4 +58,13 @@ describe("narrow prompt host adaptations", () => {
       )
     }
   })
+
+  it.each([
+    "gpt-5.6-sol", "gpt-6-sol", "gpt-6-luna", "gpt-6-astra",
+    "gpt-6.1-sol", "gpt-6.1-terra",
+  ] as const)("routes %s catalog skill reads through the active tool", (id) => {
+    const text = getInstructionProfile(id).text
+    expect(text).toContain("`skill` tool when it is available")
+    expect(text).not.toMatch(/\bskills\.(?:list|read)\b/)
+  })
 })

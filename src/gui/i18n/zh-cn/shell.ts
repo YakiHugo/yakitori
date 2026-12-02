@@ -12,6 +12,22 @@ export const zhCNShell = {
   Add: "添加",
   "Add a folder Yakitori can read and edit":
     "添加 Yakitori 可以读取和编辑的文件夹",
+  "Starting dictation…": "正在启动听写…",
+  "Finishing dictation…": "正在完成听写…",
+  Listening: "正在聆听",
+  Dictate: "听写",
+  Dictation: "听写",
+  "Start dictation": "开始听写",
+  "Cancel dictation": "取消听写",
+  "Finish dictation": "完成听写",
+  "Stop dictation": "停止听写",
+  "Allow Yakitori Speech to use the microphone in System Settings.":
+    "请在系统设置中允许 Yakitori Speech 使用麦克风。",
+  "Allow speech recognition for Yakitori Speech in System Settings.":
+    "请在系统设置中允许 Yakitori Speech 使用语音识别。",
+  "On-device dictation is unavailable for this language.":
+    "此语言的本机听写不可用。",
+  "Open System Settings": "打开系统设置",
   "Add context": "添加上下文",
   "Add folder": "添加文件夹",
   "Add folder (absolute path)": "添加文件夹（绝对路径）",
@@ -245,8 +261,8 @@ export const zhCNShell = {
     "仅支持文本和图片对话，无法使用工具或访问文件",
   "The selected model does not support images. Attachments will be omitted and the model will receive a notice.":
     "所选模型不支持图片。发送时会省略附件，并告知模型。",
-  "This cannot be undone. Side chats and unsaved file drafts belonging to this conversation will also close.":
-    "此操作无法撤销。此对话的临时对话和未保存的文件草稿也会关闭。",
+  "Running side chats will stop. This conversation and its attached side chats will be permanently deleted, and unsaved file drafts will close.":
+    "运行中的侧聊将停止。此会话及其附属侧聊将被永久删除，未保存的文件草稿也将关闭。",
   "This conversation is archived.": "此对话已归档。",
   "This model has no reasoning effort levels.": "此模型没有可选的推理强度。",
   "This request has an unsupported URL. You can decline or cancel it.":

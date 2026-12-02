@@ -276,6 +276,14 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       historyParts={view.entries.flatMap((entry) =>
         entry.kind === "user_input" ? [entry.content] : [],
       )}
+      isCurrentDraft={(expected) => {
+        const current = useSessionStore.getState()
+        return (
+          current.apiBase === apiBase &&
+          selectCurrentThreadId(current) === threadId &&
+          sameInputDraft(current.promptDraft ?? textInputDraft(""), expected)
+        )
+      }}
       setPromptDraft={setPromptDraft}
       removePromptExcerpt={(id) => {
         if (
@@ -322,8 +330,21 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
             setPromptDraft(textInputDraft(""))
             return
           }
-          if (text === "/side") {
-            useWorkspaceStore.getState().addTab("chat", sessionId)
+          if (/^\/side(?:\s|$)/.test(text)) {
+            const question = text.slice(5).trim()
+            const project = useSidebarStore.getState()
+            const parent = useSessionStore.getState().selectedSession
+            const cwd =
+              parent?.workingDirectory ??
+              project.projects.find(
+                (item) => item.id === project.currentProject,
+              )?.roots[0]
+            const projectId = parent?.projectId ?? project.currentProject
+            useWorkspaceStore.getState().addTab("chat", sessionId, {
+              ...(question ? { question } : {}),
+              ...(cwd ? { cwd } : {}),
+              ...(projectId ? { projectId } : {}),
+            })
             setPromptDraft(textInputDraft(""))
             return
           }

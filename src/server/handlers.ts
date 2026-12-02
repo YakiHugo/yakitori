@@ -15,11 +15,13 @@ import {
   liveProjectIds,
   mapStoredThread,
   mapThreadSummary,
+  sideChatsByParent,
   requestAttachmentOwners,
   requireRolloutAssets,
   requireStoredThread,
   turnIdForInput,
 } from "./session-dto.ts"
+import { createSideSessionHandlers } from "./session-side-handlers.ts"
 import { createSessionEventCoordinator } from "./session-event-coordinator.ts"
 import {
   mapRolloutEvent,
@@ -87,11 +89,11 @@ export function createThreadServerHandlers(
     readLiveSession,
     resetHistory,
     advanceWatermark,
-    forgetWatermark,
     hasPendingSteer,
   } = coordinator
   const handlers: ThreadServerHandlers = {
     close: coordinator.close,
+    ...createSideSessionHandlers(options, coordinator),
     async createSession(input = {}) {
       try {
         const request = await applySessionCreateDefaults(
@@ -251,14 +253,18 @@ export function createThreadServerHandlers(
                 ),
               }),
         })
+        const sideChats = await sideChatsByParent(
+          options,
+          result.threads.map((thread) => thread.id),
+        )
         const liveProjects = await liveProjectIds(options, result.threads)
         return ok({
           sessions: result.threads.map((thread) =>
             mapThreadSummary(
               thread,
               liveProjects,
-              options.goals?.read(thread.id),
               options,
+              sideChats.get(thread.id),
             ),
           ),
           ...(result.nextCursor === undefined
@@ -303,17 +309,19 @@ export function createThreadServerHandlers(
           limit: request.limit,
           ...(storeCursor === undefined ? {} : { cursor: storeCursor }),
         })
-        const liveProjects = await liveProjectIds(
+        const summaries = result.matches.map(({ summary }) => summary)
+        const liveProjects = await liveProjectIds(options, summaries)
+        const sideChats = await sideChatsByParent(
           options,
-          result.matches.map(({ summary }) => summary),
+          summaries.map(({ id }) => id),
         )
         return ok({
           data: result.matches.map(({ summary, snippet, location }) => ({
             session: mapThreadSummary(
               summary,
               liveProjects,
-              options.goals?.read(summary.id),
               options,
+              sideChats.get(summary.id),
             ),
             snippet,
             ...(location === undefined ? {} : { location }),
@@ -394,12 +402,15 @@ export function createThreadServerHandlers(
           ...summary,
           ...(await options.sidebar.presentation(sessionId)),
         }
+        const sides = (await sideChatsByParent(options, [sessionId])).get(
+          sessionId,
+        )
         return ok(
           mapThreadSummary(
             presented,
             await liveProjectIds(options, [summary]),
-            options.goals?.read(sessionId),
             options,
+            sides,
           ),
         )
       } catch (error) {
@@ -473,25 +484,6 @@ export function createThreadServerHandlers(
         })
       } catch (error) {
         return fail(error, reporter, "list-skills")
-      }
-    },
-
-    async deleteSession(input) {
-      try {
-        const { sessionId } = requireDeleteSessionRequest(input)
-        if ((await options.store.readThread(sessionId)) === undefined) {
-          throw notFound(`Session ${sessionId} was not found.`, { sessionId })
-        }
-        await queuedItems.withLock(sessionId, async () => {
-          await (options.discardThread?.(sessionId) ??
-            options.manager.discardThread(sessionId))
-          queuedItems.deleteSession(sessionId)
-        })
-        options.goals?.clear(sessionId)
-        forgetWatermark(sessionId)
-        return ok({ sessionId })
-      } catch (error) {
-        return fail(error, reporter, "delete-session")
       }
     },
 

@@ -56,6 +56,12 @@ export type EngineSessionActivity = Readonly<{
   pendingApprovalCount: number
 }>
 
+export type EngineInheritedContext = Readonly<{
+  sourceSessionId: string
+  throughSeq: number
+  summary: string
+}>
+
 export type EngineSessionSummary = Readonly<{
   id: string
   engineId: string
@@ -63,6 +69,12 @@ export type EngineSessionSummary = Readonly<{
   title?: string
   projectId?: string
   selectedModel?: string
+  placement?: "side"
+  parentSessionId?: string
+  inheritedContext?: EngineInheritedContext
+  latestCompletionSeq?: number
+  sideActivity?: ApiSideChatSummary
+  sideChats?: readonly ApiSideChatSummary[]
   createdAt: number
   updatedAt: number
   revision?: number
@@ -196,6 +208,13 @@ export type EngineRpcParams = {
     title?: string
     projectId?: string
   }
+  "engineSession/createSideChat": {
+    parentSessionId: string
+    requestId: string
+    throughSeq?: number
+  }
+  "engineSession/listSideChats": { parentSessionId: string }
+  "engineSession/promote": { sessionId: string }
   "engineSession/list": Record<string, never>
   "engineSession/read": { sessionId: string }
   "engineSession/changes": { sessionId: string; afterSeq: number }
@@ -233,6 +252,9 @@ export type EngineRpcResponses = {
   "engineLogin/cancel": Record<string, never>
   "engineSession/delete": { deleted: boolean }
   "engineSession/create": EngineSessionSnapshot
+  "engineSession/createSideChat": EngineSessionSnapshot
+  "engineSession/listSideChats": { sessions: readonly EngineSessionSummary[] }
+  "engineSession/promote": EngineSessionSnapshot
   "engineSession/list": { sessions: readonly EngineSessionSummary[] }
   "engineSession/read": EngineSessionSnapshot
   "engineSession/changes": EngineChangePage
@@ -244,6 +266,7 @@ export type EngineRpcResponses = {
   "engineSession/respondPermission": boolean
 }
 
+import type { ApiSideChatSummary } from "./application.ts"
 import type { InputContent } from "./user-input.ts"
 
 export type EnginePromptCapabilities = Readonly<{

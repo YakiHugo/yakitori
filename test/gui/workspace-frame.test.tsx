@@ -14,13 +14,11 @@ import type { BrowserPanelProps } from "../../src/gui/components/browser-panel.t
 import { Composer } from "../../src/gui/components/composer.tsx"
 import { ConversationFind } from "../../src/gui/components/conversation-find.tsx"
 import { ModelSelector } from "../../src/gui/components/model-selector.tsx"
+import { SessionItems } from "../../src/gui/components/sidebar-sessions.tsx"
 import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
 import { WorkspaceFrame } from "../../src/gui/components/workspace-frame.tsx"
 import { contextSourceAttributes } from "../../src/gui/conversation-context.ts"
-import {
-  createExecutionViewState,
-  projectExecutionView,
-} from "../../src/gui/execution-view.ts"
+import type { SessionStreamHandlers } from "../../src/gui/lib/rpc-client.ts"
 import {
   useSessionStore,
   useSidebarStore,
@@ -40,7 +38,14 @@ const browserSelections = vi.hoisted(
 
 const rpc = vi.hoisted(() => ({
   request: vi.fn(),
-  subscribeToSideChatChanges: () => () => {},
+  subscribeToSidebarChanges: () => () => {},
+  subscribeToEngineSessionChanges: () => () => {},
+  subscribeToEngineSummaries: () => () => {},
+  openSessionStream: vi.fn(
+    (_id: string, _after: number, _handlers: SessionStreamHandlers) => ({
+      close() {},
+    }),
+  ),
 }))
 vi.mock("../../src/gui/lib/rpc-client.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/gui/lib/rpc-client.ts")>()),
@@ -158,19 +163,17 @@ beforeEach(() => {
     value: 1440,
   })
   localStorage.clear()
-  rpc.request.mockReset().mockImplementation(async (method: string) =>
-    method === "sideChat/create"
-      ? {
-          id: `side_${crypto.randomUUID()}`,
-          revision: 0,
-          cwd: "/project/one",
-          modelSelection: { provider: "faux", model: "scripted" },
-          execution: projectExecutionView(createExecutionViewState()),
-        }
-      : method === "git/status"
-        ? { repository: true, branch: "main", entries: [] }
-        : { skills: [] },
-  )
+  rpc.request
+    .mockReset()
+    .mockImplementation(async (method: string) =>
+      method === "session/listSideChats"
+        ? { sideChats: [] }
+        : method === "session/sideAnchor"
+          ? { rolloutId: "parent", throughSeq: 0 }
+          : method === "git/status"
+            ? { repository: true, branch: "main", entries: [] }
+            : { skills: [] },
+    )
   useWorkspaceStore.setState({
     tabs: [{ id: "changes", kind: "changes" }],
     sessionId: undefined,
@@ -697,6 +700,79 @@ it("keeps a new tab while switching views and returns to it after the last view 
   )
 })
 
+it("clears the localized unread indicator from the parent, tab and history when the side chat is viewed", async () => {
+  vi.spyOn(navigator, "languages", "get").mockReturnValue(["zh-CN"])
+  vi.spyOn(document, "hasFocus").mockReturnValue(true)
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
+  const user = userEvent.setup()
+  const parent = session("parent-unread", "/repo")
+  const child = {
+    ...session("child-unread", "/repo"),
+    latestCompletionSeq: 8,
+    seq: 8,
+    title: "接口约定",
+  }
+  const summary = {
+    id: child.id,
+    title: child.title,
+    rolloutId: child.rolloutId,
+    updatedAt: child.updatedAt,
+    latestCompletionSeq: 8,
+    running: false,
+  }
+  setTestRendererState({
+    selection: { sessionId: parent.id },
+    selectedSession: parent,
+    sessionsByProject: {
+      "": {
+        sessions: [{ ...parent, title: "代码审阅", sideChats: [summary] }],
+      },
+    },
+  })
+  rpc.request.mockImplementation(async (method: string) =>
+    method === "session/listSideChats"
+      ? { sideChats: [summary] }
+      : { skills: [] },
+  )
+  const workspace = useWorkspaceStore.getState()
+  workspace.setSession(parent.id)
+  workspace.reopenSideChat(parent.id, summary)
+  workspace.addTab("launcher")
+  render(
+    <>
+      <SessionItems />
+      <WorkspaceFrame>
+        <main />
+      </WorkspaceFrame>
+    </>,
+  )
+  const history = await screen.findByRole("group", { name: child.title })
+  const tab = screen.getByRole("tab", { name: /接口约定/ })
+  const sidebar = screen.getByRole("button", { name: "代码审阅" })
+  const stream = rpc.openSessionStream.mock.calls.findLast(
+    ([id]) => id === child.id,
+  )?.[2]
+  if (!stream) throw new Error("Missing child stream")
+  act(() => stream.onSnapshot({ session: child, completedTurns: [] }))
+  for (const surface of [sidebar, tab, history])
+    expect(
+      within(surface).getByRole("status", { name: "有未读回复" }),
+    ).toBeDefined()
+  expect(within(history).queryByText("有未读回复")).toBeNull()
+  await user.click(tab)
+  expect(
+    within(sidebar).queryByRole("status", { name: "有未读回复" }),
+  ).toBeNull()
+  expect(within(tab).queryByRole("status", { name: "有未读回复" })).toBeNull()
+  await user.click(screen.getByRole("tab", { name: "新建标签页" }))
+  expect(
+    within(screen.getByRole("group", { name: child.title })).queryByRole(
+      "status",
+      { name: "有未读回复" },
+    ),
+  ).toBeNull()
+})
+
 it("opens views from the launcher and closes only the chosen tab", async () => {
   const user = userEvent.setup()
   render(
@@ -826,11 +902,11 @@ it("queues selected text in a side chat draft without sending it", async () => {
   ).toContain("Consider this explanation.")
   expect(useSessionStore.getState().promptExcerpts).toEqual([])
   expect(
-    rpc.request.mock.calls.filter(([method]) => method === "sideChat/send"),
+    rpc.request.mock.calls.filter(([method]) => method === "session/input"),
   ).toEqual([])
 })
 
-it("reuses an idle side discussion after browsing and confirms closing a draft", async () => {
+it("reuses an idle side discussion after browsing and closes its tab without interrupting the session", async () => {
   const user = userEvent.setup()
   render(
     <WorkspaceFrame>
@@ -859,11 +935,6 @@ it("reuses an idle side discussion after browsing and confirms closing a draft",
   expect(screen.getAllByRole("tab", { name: "Side chat" })).toHaveLength(1)
   expect(screen.getByRole("button", { name: "2 annotations" })).toBeDefined()
   await user.click(screen.getByRole("button", { name: "Close Side chat" }))
-  expect(screen.getByRole("dialog", { name: "Close Side chat?" })).toBeDefined()
-  await user.click(screen.getByRole("button", { name: "Cancel" }))
-  expect(screen.getByRole("tab", { name: "Side chat" })).toBeDefined()
-  await user.click(screen.getByRole("button", { name: "Close Side chat" }))
-  await user.click(screen.getByRole("button", { name: "Close side chat" }))
   expect(screen.queryByRole("tab", { name: "Side chat" })).toBeNull()
 })
 
@@ -882,37 +953,44 @@ it("attaches side excerpts immediately and edits their comments without changing
   vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(
     Object.assign([rect], { item: () => rect }),
   )
-  rpc.request.mockImplementation(async (method: string) =>
-    method === "sideChat/create"
-      ? {
-          id: "side-source",
-          revision: 0,
-          cwd: "/project/one",
-          modelSelection: { provider: "faux", model: "scripted" },
-          execution: {
-            ...projectExecutionView(createExecutionViewState()),
-            entries: [
+  rpc.openSessionStream.mockImplementation((id, _after, handlers) => {
+    queueMicrotask(() =>
+      handlers.onSnapshot({
+        session: session(id, "/project/one"),
+        completedTurns: [
+          {
+            turnId: "turn",
+            completionSeq: 2,
+            completedAt: "2026-01-01T00:00:01Z",
+            outcome: "completed",
+            activityCount: 0,
+            events: [
               {
-                kind: "assistant",
-                itemId: "response",
-                turnId: "turn",
-                text: "Side explanation",
-                status: "completed",
-                at: "2026-01-01T00:00:00Z",
+                id: "event",
+                version: 1,
+                seq: 1,
+                sessionId: id,
+                createdAt: "2026-01-01T00:00:00Z",
+                type: "item.completed",
+                data: {
+                  turnId: "turn",
+                  item: {
+                    type: "agent_message",
+                    itemId: "response",
+                    content: [{ type: "text", text: "Side explanation" }],
+                  },
+                },
               },
             ],
-            turnTimings: {
-              turn: {
-                startedAt: "2026-01-01T00:00:00Z",
-                completedAt: "2026-01-01T00:00:01Z",
-              },
-            },
           },
-        }
-      : { skills: [] },
-  )
+        ],
+      }),
+    )
+    return { close() {} }
+  })
   useSessionStore.setState({ promptDraft: inputParts("Keep main draft") })
-  const tabId = useWorkspaceStore.getState().addTab("chat")
+  const tabId = useWorkspaceStore.getState().addTab("chat", "parent")
+  useWorkspaceStore.getState().bindSideChat(tabId, "side-source")
   render(
     <WorkspaceFrame>
       <main>
@@ -983,7 +1061,7 @@ it("attaches side excerpts immediately and edits their comments without changing
     selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
   ).not.toBe(tabId)
   expect(
-    rpc.request.mock.calls.filter(([method]) => method === "sideChat/send"),
+    rpc.request.mock.calls.filter(([method]) => method === "session/input"),
   ).toEqual([])
 })
 
