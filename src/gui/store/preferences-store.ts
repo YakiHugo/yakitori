@@ -1,9 +1,11 @@
 import { create } from "zustand"
+import type { VoiceDictationLocale } from "../../protocol/voice-dictation.ts"
 import { type Language, languages } from "../i18n/locale.ts"
 
 export type NotificationMode = "off" | "unfocused" | "always"
 export type Preferences = Readonly<{
   language: Language
+  dictationLanguage: VoiceDictationLocale
   appearance: "light" | "dark" | "system"
   sendShortcut: "enter" | "mod-enter"
   notificationMode: NotificationMode
@@ -12,6 +14,7 @@ export type Preferences = Readonly<{
 
 export const defaultPreferences: Preferences = {
   language: "system",
+  dictationLanguage: "system",
   appearance: "light",
   sendShortcut: "enter",
   // Follow Codex's notification condition: only interrupt when unfocused.
@@ -37,6 +40,12 @@ export function readPreferences(): Preferences {
     language:
       languages.find((option) => option === language) ??
       defaultPreferences.language,
+    dictationLanguage:
+      "dictationLanguage" in value &&
+      (value.dictationLanguage === "zh-CN" ||
+        value.dictationLanguage === "en-US")
+        ? value.dictationLanguage
+        : defaultPreferences.dictationLanguage,
     appearance:
       "appearance" in value &&
       (value.appearance === "dark" || value.appearance === "system")

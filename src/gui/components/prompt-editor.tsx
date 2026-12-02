@@ -32,6 +32,8 @@ import {
   writeThreadScopeValue,
 } from "../store/thread-scope-store.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
+import type { DictationInsertion } from "../hooks/use-dictation.ts"
+import { editPromptDictation } from "./prompt-dictation.ts"
 import {
   parsePrompt,
   parsePromptParts,
@@ -42,6 +44,7 @@ import {
 
 export type PromptEditorHandle = Readonly<{
   focus(atEnd?: boolean): void
+  beginDictation(onInvalidated: () => void): DictationInsertion | undefined
   captureAttachmentInsertion(): Readonly<{
     isCurrent(): boolean
     insert(attachments: readonly UserAttachment[]): boolean
@@ -82,11 +85,13 @@ type Props = Readonly<{
   label: string
   placeholder?: string
   disabled?: boolean
+  readOnly?: boolean
   className?: string
   activeSuggestion?: string | undefined
   menuOpen?: boolean
   suggestionsId?: string
-  onChange(parts: InputDraft): void
+  onChange(parts: InputDraft, provisional?: boolean): void
+  isCurrentDraft?(expected: InputDraft): boolean
   onOpenDocument?(document: PdfAttachment): void
   onDiscardAttachments?(images: readonly UserAttachment[]): void
   onSelection?(from: number, to: number): void
@@ -102,6 +107,7 @@ export function PromptEditor(props: Props) {
   const host = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorView | null>(null)
   const latest = useRef(props)
+  const invalidateDictation = useRef<(() => void) | undefined>(undefined)
   const insertions = useRef(new Set<{ bookmark: SelectionBookmark }>())
   // Images are attachments, not document content: they bypass the document and
   // rejoin every emitted draft, so text edits can never move or delete them.
@@ -177,6 +183,47 @@ export function PromptEditor(props: Props) {
             view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)),
           )
         view.focus()
+      },
+      beginDictation(onInvalidated) {
+        const view = editor.current
+        if (
+          !view?.editable ||
+          view.composing ||
+          invalidateDictation.current ||
+          insertions.current.size
+        )
+          return
+        const original = latest.current.value
+        let expected = original
+        const ownsDraft = () =>
+          latest.current.isCurrentDraft?.(expected) ?? true
+        const insertion = editPromptDictation(view, (provisional) => {
+          const draft = currentDraft(view)
+          expected = sameInputDraft(original, draft) ? original : draft
+          rememberAttachments(expected)
+          latest.current.onChange(expected, provisional)
+          const { doc, selection } = view.state
+          latest.current.onSelection?.(
+            promptOffset(doc, selection.from),
+            promptOffset(doc, selection.to),
+          )
+        })
+        invalidateDictation.current = onInvalidated
+        return {
+          contextualStrings: insertion.contextualStrings,
+          update(final, volatile) {
+            if (invalidateDictation.current !== onInvalidated) return
+            if (ownsDraft()) insertion.update(final, volatile)
+            else onInvalidated()
+          },
+          finish(outcome) {
+            if (invalidateDictation.current !== onInvalidated) return
+            invalidateDictation.current = undefined
+            insertion.finish(
+              outcome === "detach" || !ownsDraft() ? "detach" : outcome,
+            )
+          },
+        }
       },
       captureAttachmentInsertion() {
         const view = editor.current
@@ -270,7 +317,7 @@ export function PromptEditor(props: Props) {
         view.focus()
       },
     }),
-    [currentDraft, emitChange, releaseUnusedAttachments],
+    [currentDraft, emitChange, releaseUnusedAttachments, rememberAttachments],
   )
 
   useLayoutEffect(() => {
@@ -314,6 +361,7 @@ export function PromptEditor(props: Props) {
         }),
       editable: () => !latest.current.disabled,
       dispatchTransaction(tr) {
+        if (tr.docChanged) invalidateDictation.current?.()
         const inserted: { from: number; to: number } | undefined = tr.getMeta(
           "attachmentInsertion",
         )
@@ -500,6 +548,7 @@ export function PromptEditor(props: Props) {
       )
     editor.current = view
     return () => {
+      invalidateDictation.current?.()
       insertions.current.clear()
       if (scopeKey)
         writeThreadScopeValue(scopeKey, "prompt-editor.state", view.state)
@@ -514,6 +563,7 @@ export function PromptEditor(props: Props) {
     if (!view) return
     preservedImages.current = props.value.attachments.filter(isDraftImage)
     if (!sameInputDraft(currentDraft(view), props.value) && !view.composing) {
+      invalidateDictation.current?.()
       insertions.current.clear()
       releaseUnusedAttachments(props.value)
       // External draft restoration/clear starts a fresh undo history, so Undo
@@ -529,12 +579,13 @@ export function PromptEditor(props: Props) {
       )
     }
     view.setProps({
-      editable: () => !props.disabled,
+      editable: () => !props.disabled && !props.readOnly,
       attributes: {
         role: "textbox",
         "aria-label": props.label,
         "aria-multiline": "true",
         "aria-autocomplete": "list",
+        "aria-readonly": String(!!props.readOnly),
         "aria-disabled": String(!!props.disabled),
         "data-placeholder": props.placeholder ?? "",
         ...(props.menuOpen && props.suggestionsId
@@ -550,6 +601,7 @@ export function PromptEditor(props: Props) {
     currentDraft,
     releaseUnusedAttachments,
     props.disabled,
+    props.readOnly,
     props.menuOpen,
     props.suggestionsId,
     props.activeSuggestion,

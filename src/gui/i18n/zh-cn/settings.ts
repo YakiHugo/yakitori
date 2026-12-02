@@ -44,6 +44,8 @@ export const zhCNSettings = {
   "API key budget resets": "API 密钥预算重置时间",
   "API protocol": "API 协议",
   Appearance: "外观",
+  "Dictation language": "听写语言",
+  "Language spoken when dictating a message.": "选择听写消息时使用的语言。",
   "Applies to conversations and side chats.": "适用于主对话和侧边聊天。",
   "Applying changes…": "正在应用更改…",
   Authentication: "身份验证",

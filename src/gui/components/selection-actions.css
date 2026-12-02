@@ -156,8 +156,7 @@
 .context-excerpt-source svg {
   flex-shrink: 0;
 }
-.context-excerpt-icon,
-.context-excerpt-editor-actions button {
+.context-excerpt-icon {
   display: grid;
   place-items: center;
   flex-shrink: 0;
@@ -189,17 +188,23 @@
   font-size: 11px;
 }
 .context-excerpt-editor {
-  width: min(294px, calc(100vw - 16px));
-  padding: 14px 14px 10px;
+  width: min(310px, calc(100vw - 16px));
+  padding: 6px;
   border-radius: 22px;
 }
+.context-excerpt-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+}
 .context-excerpt-editor textarea {
-  display: block;
-  width: 100%;
-  min-height: 64px;
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
   max-height: 160px;
   resize: none;
-  padding: 0;
+  padding: 5px 4px 5px 9px;
   border: 0;
   outline: none;
   background: transparent;
@@ -209,22 +214,15 @@
 .context-excerpt-editor textarea::placeholder {
   color: var(--muted-foreground);
 }
-.context-excerpt-editor-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 8px;
-}
-.context-excerpt-editor-actions .context-excerpt-number {
-  margin-right: auto;
-}
-.context-excerpt-editor-actions .context-excerpt-save {
-  width: 28px;
-  height: 28px;
+.context-excerpt-edit-row .context-excerpt-save {
+  width: 30px;
+  height: 30px;
   background: var(--foreground);
   color: var(--background);
 }
-.context-excerpt-editor-actions .context-excerpt-save:hover {
-  opacity: 0.8;
-  background: var(--foreground);
+.context-excerpt-save:disabled {
+  opacity: 0.35;
+}
+.context-excerpt-save:hover:enabled {
+  opacity: 0.85;
 }

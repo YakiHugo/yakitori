@@ -276,6 +276,14 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       historyParts={view.entries.flatMap((entry) =>
         entry.kind === "user_input" ? [entry.content] : [],
       )}
+      isCurrentDraft={(expected) => {
+        const current = useSessionStore.getState()
+        return (
+          current.apiBase === apiBase &&
+          selectCurrentThreadId(current) === threadId &&
+          sameInputDraft(current.promptDraft ?? textInputDraft(""), expected)
+        )
+      }}
       setPromptDraft={setPromptDraft}
       removePromptExcerpt={(id) => {
         if (

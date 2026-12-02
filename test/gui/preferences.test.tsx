@@ -19,6 +19,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   cleanup()
   usePreferencesStore.setState(defaultPreferences)
   localStorage.clear()
@@ -31,6 +32,7 @@ describe("saved preferences", () => {
     usePreferencesStore.getState().updatePreferences({ appearance: "dark" })
     usePreferencesStore.getState().updatePreferences({
       language: "zh-CN",
+      dictationLanguage: "en-US",
       sendShortcut: "mod-enter",
       notificationMode: "always",
       notificationSound: false,
@@ -38,6 +40,7 @@ describe("saved preferences", () => {
 
     const saved = {
       language: "zh-CN",
+      dictationLanguage: "en-US",
       appearance: "dark",
       sendShortcut: "mod-enter",
       notificationMode: "always",
@@ -60,6 +63,7 @@ describe("saved preferences", () => {
 
     expect(readPreferences()).toEqual({
       language: "system",
+      dictationLanguage: "system",
       appearance: "light",
       sendShortcut: "enter",
       notificationMode: "unfocused",
@@ -72,6 +76,7 @@ describe("saved preferences", () => {
       "yakitori.preferences",
       JSON.stringify({
         language: "fr",
+        dictationLanguage: "invalid",
         appearance: "system",
         sendShortcut: "space",
         notificationMode: "off",
@@ -81,6 +86,7 @@ describe("saved preferences", () => {
     )
     expect(readPreferences()).toEqual({
       language: "system",
+      dictationLanguage: "system",
       appearance: "system",
       sendShortcut: "enter",
       notificationMode: "off",
@@ -98,6 +104,7 @@ describe("saved preferences", () => {
     )
     expect(readPreferences()).toEqual({
       language: "system",
+      dictationLanguage: "system",
       appearance: "light",
       sendShortcut: "mod-enter",
       notificationMode: "unfocused",
@@ -222,10 +229,15 @@ describe("settings page", () => {
   })
 
   it("saves changes from general and notification controls", async () => {
+    vi.stubGlobal("yakitoriDesktop", { voice: {} })
     const user = userEvent.setup()
     useUiOverlayStore.setState({ settingsSection: "general" })
     render(<SettingsPage />)
 
+    await user.click(
+      screen.getByRole("combobox", { name: "Dictation language" }),
+    )
+    await user.click(screen.getByRole("option", { name: "简体中文" }))
     await user.click(screen.getByRole("combobox", { name: "Appearance" }))
     await user.click(screen.getByRole("option", { name: "System" }))
     await user.click(
@@ -241,6 +253,7 @@ describe("settings page", () => {
 
     expect(readPreferences()).toEqual({
       language: "system",
+      dictationLanguage: "zh-CN",
       appearance: "system",
       sendShortcut: "mod-enter",
       notificationMode: "always",

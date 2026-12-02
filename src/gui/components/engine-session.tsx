@@ -5,7 +5,7 @@ import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
 import { useChatInterrupt } from "../hooks/use-chat-interrupt.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { textInputDraft } from "../input-draft.ts"
+import { sameInputDraft, textInputDraft } from "../input-draft.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
   answerEnginePermission,
@@ -402,6 +402,15 @@ export function EngineConversation() {
         sessionSkills={[]}
         apiBase={apiBase}
         historyParts={[]}
+        isCurrentDraft={(expected) => {
+          const current = useEngineStore.getState()
+          return (
+            useSessionStore.getState().apiBase === apiBase &&
+            current.engineId === state.engineId &&
+            current.sessionId === state.sessionId &&
+            sameInputDraft(current.draft, expected)
+          )
+        }}
         setPromptDraft={(draft) =>
           useEngineStore.setState((current) => ({
             draft: inputContent(draft, current.draft.references),

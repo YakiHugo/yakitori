@@ -50,6 +50,25 @@ export function GeneralSettingsSection() {
             ]}
           />
         </SettingRow>
+        {window.yakitoriDesktop?.voice && (
+          <SettingRow
+            title={t("Dictation language")}
+            description={t("Language spoken when dictating a message.")}
+          >
+            <Select
+              aria-label={t("Dictation language")}
+              value={preferences.dictationLanguage}
+              onValueChange={(dictationLanguage) =>
+                update({ dictationLanguage })
+              }
+              options={[
+                { value: "system", label: t("System") },
+                { value: "zh-CN", label: "简体中文" },
+                { value: "en-US", label: "English" },
+              ]}
+            />
+          </SettingRow>
+        )}
         <SettingRow
           title={t("Appearance")}
           description={t("Choose a theme, or follow your system.")}
