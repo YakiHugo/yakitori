@@ -7,7 +7,7 @@ import {
   QueuedInputTooLargeError,
   QueuedSessionArchivedError,
 } from "./queued-item-service.ts"
-import { invalidInput } from "./thread-handler-errors.ts"
+import { conflict, invalidInput } from "./thread-handler-errors.ts"
 import type {
   ThreadServerHandlerOptions,
   ThreadServerHandlers,
@@ -23,7 +23,6 @@ import {
   ok,
   fail,
   notFound,
-  conflict,
   internalError,
 } from "./session-request-validation.ts"
 import type { SessionEventCoordinator } from "./session-event-coordinator.ts"

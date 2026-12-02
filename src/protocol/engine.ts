@@ -12,12 +12,48 @@ export type EngineCapabilities = Readonly<{
   prompt?: EnginePromptCapabilities
 }>
 
+export type AcpEngineSettings = Readonly<{
+  label: string
+  command: string
+  args?: readonly string[]
+  env?: Readonly<Record<string, string>>
+  enabled?: boolean
+}>
+
+export type AcpProbeResult =
+  | Readonly<{
+      ok: true
+      protocolVersion: number
+      agentInfo?: Readonly<{ name: string; version: string; title?: string }>
+      agentCapabilities: Record<string, unknown>
+      authMethods: readonly Readonly<{
+        id: string
+        name: string
+        description?: string
+      }>[]
+      stderr: string
+    }>
+  | Readonly<{ ok: false; error: string; stderr: string }>
+
+export type EngineLoginState =
+  | Readonly<{ phase: "starting" | "verifying" | "signed_in" | "cancelled" }>
+  | Readonly<{ phase: "waiting"; authorizationUrl: string }>
+  | Readonly<{ phase: "failed"; message: string }>
+
 export type EngineDescriptor = Readonly<{
   id: string
   label: string
   kind: "native" | "acp"
+  source?: "environment"
+  googleSignIn?: true
   available: boolean
   capabilities: EngineCapabilities
+}>
+
+export type EngineSessionActivity = Readonly<{
+  status: "idle" | "running" | "background" | "waiting_approval"
+  activeTurnId?: string
+  pendingApprovalCount: number
 }>
 
 export type EngineInheritedContext = Readonly<{
@@ -32,6 +68,7 @@ export type EngineSessionSummary = Readonly<{
   cwd: string
   title?: string
   projectId?: string
+  selectedModel?: string
   placement?: "side"
   parentSessionId?: string
   inheritedContext?: EngineInheritedContext
@@ -40,17 +77,13 @@ export type EngineSessionSummary = Readonly<{
   sideChats?: readonly ApiSideChatSummary[]
   createdAt: number
   updatedAt: number
-}>
-
-export type EngineSessionSearchResult = Readonly<{
-  matches: readonly Readonly<{
-    engineSession: EngineSessionSummary
-    snippet: string
-  }>[]
-  nextOffset?: number
+  revision?: number
+  activity?: EngineSessionActivity
 }>
 
 export type EngineEvent =
+  | Readonly<{ type: "observation.ended" }>
+  | Readonly<{ type: "turn.background"; turnId: string }>
   | Readonly<{
       type: "turn.status"
       turnId: string
@@ -109,6 +142,7 @@ export type EngineSendResult =
 
 export type EngineSessionSnapshot = Readonly<{
   session: EngineSessionSummary
+  cursor?: number
   events: readonly Readonly<{
     seq: number
     event: EngineEvent
@@ -124,9 +158,49 @@ export type EngineSessionSnapshot = Readonly<{
   }>[]
 }>
 
+// The change cursor includes catalog and admission changes. Transcript seq remains
+// the stable identifier of an observed event and its rendered items.
+export type EngineSessionChange = Readonly<{
+  sessionId: string
+  seq: number
+  event?: EngineSessionSnapshot["events"][number]
+  receipts?: EngineSessionSnapshot["requests"]
+  session?: EngineSessionSummary
+}>
+export type EngineChangePage = Readonly<{
+  changes: readonly EngineSessionChange[]
+  watermark: number
+}>
+
+// History handles refer to entries observed in the currently configured engine's
+// catalog. A local session id exists only after Yakitori has a durable binding.
+export type EngineHistorySession = Readonly<{
+  historyId: string
+  cwd: string
+  title?: string
+  updatedAt?: string
+  localSessionId?: string
+}>
+
+export type EngineHistoryAccess = "list" | "resume" | "load"
+
+export type EngineHistoryPage = Readonly<{
+  sessions: readonly EngineHistorySession[]
+  nextCursor?: string
+  historyAccess: EngineHistoryAccess
+}>
+
 export type EngineRpcParams = {
+  "engineHistory/list": { engineId: string; cursor?: string }
+  "engineHistory/open": { engineId: string; historyId: string }
   "engine/list": Record<string, never>
   "engine/inspect": { engineId: string }
+  "engine/probe": { id: string; configuration: AcpEngineSettings }
+  "engineLogin/start": { engineId: string; loginId: string }
+  "engineLogin/read": { engineId: string; loginId: string }
+  "engineLogin/submit": { engineId: string; loginId: string; code: string }
+  "engineLogin/cancel": { engineId: string; loginId: string }
+  "engineSession/delete": { sessionId: string }
   "engineSession/create": {
     engineId: string
     requestId?: string
@@ -141,10 +215,11 @@ export type EngineRpcParams = {
   }
   "engineSession/listSideChats": { parentSessionId: string }
   "engineSession/promote": { sessionId: string }
-  "engineSession/delete": { sessionId: string }
   "engineSession/list": Record<string, never>
-  "engineSession/search": { term: string; offset?: number }
   "engineSession/read": { sessionId: string }
+  "engineSession/changes": { sessionId: string; afterSeq: number }
+  "engineSession/subscribe": { sessionId: string }
+  "engineSession/unsubscribe": { sessionId: string }
   "engineSession/send": {
     sessionId: string
     requestId: string
@@ -166,16 +241,25 @@ export type EngineRpcParams = {
 }
 
 export type EngineRpcResponses = {
+  "engineHistory/list": EngineHistoryPage
+  "engineHistory/open": EngineSessionSummary
   "engine/list": { engines: readonly EngineDescriptor[] }
   "engine/inspect": EngineDescriptor
+  "engine/probe": AcpProbeResult
+  "engineLogin/start": EngineLoginState
+  "engineLogin/read": EngineLoginState
+  "engineLogin/submit": EngineLoginState
+  "engineLogin/cancel": Record<string, never>
+  "engineSession/delete": { deleted: boolean }
   "engineSession/create": EngineSessionSnapshot
   "engineSession/createSideChat": EngineSessionSnapshot
   "engineSession/listSideChats": { sessions: readonly EngineSessionSummary[] }
   "engineSession/promote": EngineSessionSnapshot
-  "engineSession/delete": { deleted: boolean }
   "engineSession/list": { sessions: readonly EngineSessionSummary[] }
-  "engineSession/search": EngineSessionSearchResult
   "engineSession/read": EngineSessionSnapshot
+  "engineSession/changes": EngineChangePage
+  "engineSession/subscribe": { cursor: number }
+  "engineSession/unsubscribe": Record<string, never>
   "engineSession/send": EngineSendResult
   "engineSession/cancel": { status: "requested" | "not_running" }
   "engineSession/configure": boolean

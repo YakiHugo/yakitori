@@ -247,7 +247,8 @@ export function createSessionContext(
                 {
                   ...settled,
                   sessions: list.sessions.map((session) => {
-                    if (session.id !== sessionId) return session
+                    if (session.id !== sessionId || "engineId" in session)
+                      return session
                     const {
                       active: _active,
                       status: _status,
@@ -374,7 +375,6 @@ export function createSessionContext(
     projectsLoaded: (id) => {
       if (get().selection.sessionId === undefined) loadDraftSkills(id)
     },
-    projectOpened: (id) => get().startNewSession(id),
   })
 
   sidebarStore.subscribe((navigation, previous) => {

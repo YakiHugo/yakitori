@@ -23,7 +23,11 @@ import {
   reportOperationalFailure,
 } from "./operational-errors.ts"
 import { ApiErrorCode } from "./protocol.ts"
-import { ApiBoundaryError, invalidInput } from "./thread-handler-errors.ts"
+import {
+  ApiBoundaryError,
+  conflict,
+  invalidInput,
+} from "./thread-handler-errors.ts"
 import type { SessionCreateDefaults } from "./session-handler-contract.ts"
 const sessionListOrder = "updated_at_desc"
 const maxCancelReasonLength = 512
@@ -795,13 +799,6 @@ export function notFound(
   details?: EventMetadata,
 ): ApiBoundaryError {
   return new ApiBoundaryError(ApiErrorCode.NotFound, message, details)
-}
-
-export function conflict(
-  message: string,
-  details?: EventMetadata,
-): ApiBoundaryError {
-  return new ApiBoundaryError(ApiErrorCode.Conflict, message, details)
 }
 
 export function internalError(

@@ -380,7 +380,7 @@ it("keeps the edited draft until replacement history is activated in the same se
   fakeRef.current.respond = (method) => {
     if (method === "session/revert") return response
     if (method === "skill/list") return { skills: [] }
-    if (method === "session/list") return { sessions: [replacement] }
+    if (method === "workbench/list") return { sessions: [replacement] }
     throw new Error(`Unexpected RPC: ${method}`)
   }
   useSessionStore.setState({

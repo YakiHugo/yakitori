@@ -59,9 +59,8 @@ export function useSessionRead(): void {
       snapshot.session.engineId !== state.engineId
     )
       return
-    const seq = snapshot.session.latestCompletionSeq
-    if (seq !== undefined && (snapshot.events.at(-1)?.seq ?? 0) >= seq)
-      return seq
+    // The engine stream applies completion metadata and its event together.
+    return snapshot.session.latestCompletionSeq
   })
   const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,

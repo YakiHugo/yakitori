@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import type { ApiSideChatSummary } from "../../protocol/application.ts"
+import type { EngineSessionSummary } from "../../protocol/engine.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { selectEngineSession } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
@@ -41,9 +42,10 @@ export function useSideChatHistory(
                 })
               ).sideChats
           if (!live) return
+          if (captured !== revision) continue
           setChats(next)
           setError(undefined)
-          if (captured === revision) return
+          return
         }
       } catch (cause) {
         if (live) setError(String(cause))
@@ -58,19 +60,31 @@ export function useSideChatHistory(
       : client.subscribeToSidebarChanges((change) => {
           if (!change.sessionId || change.sessionId === parentId) void refresh()
         })
+    const offSummary = engineId
+      ? client.subscribeToEngineSummaries((session) => {
+          if (session.id !== parentId || session.engineId !== engineId) return
+          revision++
+          setChats(session.sideChats ?? [])
+          setError(undefined)
+        })
+      : undefined
     void refresh()
     return () => {
       live = false
       off()
+      offSummary?.()
     }
   }, [parentId, engineId, client])
   const manage = useCallback(
     async (id: string, action: "promote" | "delete") => {
       try {
         const promoted = action === "promote"
+        let promotedExternal: EngineSessionSummary | undefined
         if (engineId) {
           if (promoted)
-            await client.request("engineSession/promote", { sessionId: id })
+            promotedExternal = (
+              await client.request("engineSession/promote", { sessionId: id })
+            ).session
           else await client.request("engineSession/delete", { sessionId: id })
         } else {
           if (promoted)
@@ -83,7 +97,7 @@ export function useSideChatHistory(
         )
         if (tab) workspace.closeTab(tab.id)
         setChats((current) => current.filter((chat) => chat.id !== id))
-        if (engineId && promoted) await selectEngineSession({ id, engineId })
+        if (promotedExternal) await selectEngineSession(promotedExternal)
         if (!engineId) {
           await useSidebarStore.getState().refreshSidebar()
           if (promoted) await useSessionStore.getState().selectSession(id)

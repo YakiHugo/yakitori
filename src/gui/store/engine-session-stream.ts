@@ -1,0 +1,185 @@
+import type {
+  EngineSessionChange,
+  EngineSessionSnapshot,
+} from "../../protocol/engine.ts"
+import { createEngineSessionProjection } from "../../shared/acp-execution-view.ts"
+import type { AppRpcClient } from "../lib/rpc-client.ts"
+
+type EngineStreamClient = Pick<
+  AppRpcClient,
+  "request" | "subscribeToEngineEvents"
+>
+
+const owners = new WeakMap<EngineStreamClient, Map<string, number>>()
+
+export function openEngineSessionStream(
+  rpc: EngineStreamClient,
+  id: string,
+  render: (
+    snapshot: EngineSessionSnapshot,
+    view: ReturnType<ReturnType<typeof createEngineSessionProjection>["view"]>,
+  ) => void,
+  fail: (error: unknown) => void,
+) {
+  const owned = owners.get(rpc) ?? new Map<string, number>()
+  owners.set(rpc, owned)
+  owned.set(id, (owned.get(id) ?? 0) + 1)
+  let snapshot: EngineSessionSnapshot | undefined
+  let projection = createEngineSessionProjection()
+  let log: EngineSessionSnapshot["events"][number][] = []
+  let cursor = 0
+  let closed = false
+  let reconnect = true
+  let sync: Promise<void> | undefined
+  const pending = new Map<number, EngineSessionChange>()
+
+  function apply(changes: readonly EngineSessionChange[]) {
+    if (!snapshot || closed) return
+    for (const change of changes)
+      if (change.seq > cursor) pending.set(change.seq, change)
+    let next = pending.get(cursor + 1)
+    if (!next) return
+    let { session, requests } = snapshot
+    while (next) {
+      pending.delete(next.seq)
+      cursor = next.seq
+      if (next.event) {
+        log.push(next.event)
+        projection.append([next.event])
+        if (!next.session)
+          session = { ...session, updatedAt: next.event.createdAt }
+      }
+      if (next.session)
+        session = session.inheritedContext
+          ? { ...next.session, inheritedContext: session.inheritedContext }
+          : next.session
+      if (next.receipts) {
+        const updated = new Map(requests.map((r) => [r.requestId, r]))
+        for (const receipt of next.receipts)
+          updated.set(receipt.requestId, receipt)
+        requests = [...updated.values()]
+      }
+      next = pending.get(cursor + 1)
+    }
+    // The renderer consumes the projection. Materialize an immutable raw transcript
+    // only when a caller explicitly requests one, at this snapshot's watermark.
+    const captured = log
+    const length = captured.length
+    let events: EngineSessionSnapshot["events"] | undefined
+    snapshot = {
+      session,
+      requests,
+      cursor,
+      history: "observed",
+      get events() {
+        events ??= captured.slice(0, length)
+        return events
+      },
+    }
+    render(snapshot, projection.view(snapshot))
+  }
+
+  async function replaceSnapshot() {
+    snapshot = undefined
+    cursor = 0
+    const initial = await rpc.request("engineSession/read", { sessionId: id })
+    if (closed) return
+    snapshot = initial
+    cursor = initial.cursor ?? 0
+    projection = createEngineSessionProjection()
+    log = [...initial.events]
+    projection.append(log)
+    for (const seq of pending.keys()) if (seq <= cursor) pending.delete(seq)
+    render(initial, projection.view(initial))
+    apply([])
+  }
+
+  async function refresh(resubscribe = false): Promise<void> {
+    if (closed) return
+    if (resubscribe) reconnect = true
+    if (sync) return sync
+    sync = (async () => {
+      let recovered = false
+      try {
+        do {
+          const beforeSubscribe = cursor
+          const subscribing = reconnect
+          reconnect = false
+          const watermark = subscribing
+            ? (await rpc.request("engineSession/subscribe", { sessionId: id }))
+                .cursor
+            : undefined
+          if (closed) return
+          if (
+            watermark !== undefined &&
+            snapshot &&
+            beforeSubscribe > watermark
+          ) {
+            pending.clear()
+            await replaceSnapshot()
+          } else if (!snapshot) await replaceSnapshot()
+          if (closed) return
+          if (subscribing && !pending.size && (watermark ?? 0) <= cursor)
+            continue
+          let target: number
+          do {
+            const from = cursor
+            const page = await rpc.request("engineSession/changes", {
+              sessionId: id,
+              afterSeq: from,
+            })
+            if (closed) return
+            target = page.watermark
+            apply(page.changes)
+            if (
+              target < from ||
+              (cursor === from && (cursor < target || pending.size))
+            ) {
+              if (recovered)
+                throw new Error(
+                  "External session changes are not contiguous after recovery.",
+                )
+              recovered = true
+              // Prior buffered frames may belong to an obsolete cursor. Keep all
+              // new arrivals during the authoritative snapshot read.
+              pending.clear()
+              await replaceSnapshot()
+              break
+            }
+          } while (cursor < target)
+        } while (!closed && (reconnect || pending.size))
+      } catch (error) {
+        if (!closed) fail(error)
+      } finally {
+        // Release ownership in the same continuation as the final gap check.
+        sync = undefined
+      }
+    })()
+    return sync
+  }
+  const remove = rpc.subscribeToEngineEvents((change) => {
+    if (closed || change.sessionId !== id || change.seq <= cursor) return
+    pending.set(change.seq, change)
+    apply([])
+    if (snapshot && pending.size) void refresh()
+  })
+  return {
+    id,
+    refresh,
+    close() {
+      if (closed) return
+      closed = true
+      remove()
+      const remaining = (owned.get(id) ?? 1) - 1
+      if (remaining) {
+        // The WebSocket registers this once even when two panes use it.
+        owned.set(id, remaining)
+        return
+      }
+      owned.delete(id)
+      void rpc
+        .request("engineSession/unsubscribe", { sessionId: id })
+        .catch(() => {})
+    },
+  }
+}

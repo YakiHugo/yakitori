@@ -18,10 +18,7 @@ if (import.meta.env.DEV && preview === "sidebar") {
   const { seedMockTranscript } = await import("./mock-transcript.ts")
   seedMockTranscript()
 } else {
-  void useSessionStore
-    .getState()
-    .boot()
-    .then(() => initializeEngineSessions())
+  void useSessionStore.getState().boot().then(initializeEngineSessions)
 }
 
 createRoot(root).render(<App />)

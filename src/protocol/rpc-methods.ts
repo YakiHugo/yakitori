@@ -1,4 +1,8 @@
 import type {
+  WorkbenchListResponse,
+  WorkbenchSearchResponse,
+} from "./workbench.ts"
+import type {
   ApiAdmitInputRequest,
   ApiAdmitInputResponse,
   ApiCancelInputRequest,
@@ -256,6 +260,8 @@ export type RpcMethodParams = Readonly<
       "goal/set": ApiSetGoalRequest
       "goal/clear": ApiReadSessionRequest
       "usage/read": Readonly<Record<string, never>>
+      "workbench/list": SessionListParams
+      "workbench/search": ApiSearchSessionsRequest
       "session/list": SessionListParams
       "agent/list": ApiReadSessionRequest
       "session/search": ApiSearchSessionsRequest
@@ -340,6 +346,8 @@ export type RpcMethodResponses = Readonly<
       "goal/set": ApiSetGoalResponse
       "goal/clear": ApiClearGoalResponse
       "usage/read": ApiReadUsageResponse
+      "workbench/list": WorkbenchListResponse
+      "workbench/search": WorkbenchSearchResponse
       "session/list": ApiListSessionsResponse
       "agent/list": ApiListAgentsResponse
       "session/search": ApiSearchSessionsResponse

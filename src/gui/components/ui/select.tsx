@@ -30,7 +30,7 @@ type SelectProps<T extends string | number> = Omit<
   ComponentProps<typeof Trigger>,
   "value" | "onChange" | "children"
 > & {
-  value: T
+  value: T | undefined
   options: readonly SelectOption<T>[]
   onValueChange(value: T): void
   placeholder?: string

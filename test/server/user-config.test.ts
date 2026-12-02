@@ -411,6 +411,36 @@ describe("user config", () => {
     })
   })
 
+  it("keeps external executable settings in the user configuration", async () => {
+    await withConfigPath(async (configPath) => {
+      const workspace = join(dirname(configPath), "workspace")
+      const projectConfig = join(workspace, ".yakitori", "config.toml")
+      await mkdir(dirname(projectConfig), { recursive: true })
+      await writeFile(
+        configPath,
+        `[projects."${workspace}"]\ntrust_level = "trusted"\n`,
+      )
+      await writeFile(
+        projectConfig,
+        '[engines.local]\ncommand = "project-tool"\nlabel = "Local"\n',
+      )
+      const store = createUserConfigStore({
+        configPath,
+        workspaceRoot: workspace,
+      })
+      await expect(
+        store.readSnapshot({ cwd: workspace }),
+      ).rejects.toMatchObject({
+        path: await realpath(projectConfig),
+        keyPath: "engines",
+      })
+      await expect(
+        store.writeValue({ cwd: workspace, keyPath: ["engines"], value: {} }),
+      ).rejects.toThrow("user configuration")
+      expect((await store.readConfiguration()).engines).toBeUndefined()
+    })
+  })
+
   it("merges trusted project layers root-to-cwd and reports leaf provenance", async () => {
     await withConfigPath(async (configPath) => {
       const workspace = join(dirname(configPath), "workspace")

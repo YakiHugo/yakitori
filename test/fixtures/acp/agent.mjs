@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { pngImageBase64 } from "../images.ts"
@@ -45,9 +46,11 @@ const outputMedia = (sessionId) => {
   ])
     update(sessionId, { sessionUpdate: "agent_message_chunk", content })
 }
-let nextSession = 0
-const prompts = new Map()
+let createdId
 let prompt
+const historyCwd = process.env.ACP_HISTORY_CWD ?? process.cwd()
+const remoteIds = ["fixture:history/first", "fixture:history/second"]
+let resumedId
 let pendingPermission
 let effort = "fast"
 const configOptions = () => [
@@ -81,26 +84,94 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     reply(m.id, {
       protocolVersion: mode === "v2" ? 2 : 1,
       agentCapabilities: {
-        ...(["load", "load-media"].includes(mode) ? { loadSession: true } : {}),
+        ...(["history", "load", "load-media"].includes(mode)
+          ? { loadSession: true }
+          : {}),
         ...(mode === "config"
           ? { promptCapabilities: { image: true, embeddedContext: true } }
           : {}),
         sessionCapabilities: mode.startsWith("close-")
           ? { close: {} }
-          : ["resume", "config"].includes(mode)
+          : ["history", "resume", "config", "rejected-new"].includes(mode)
             ? { resume: {}, list: {} }
-            : {},
+            : mode.startsWith("catalog-")
+              ? { list: {} }
+              : {},
       },
       authMethods: [],
       ...(mode === "steering"
         ? { _meta: { steering: { supported: true } } }
         : {}),
     })
+  } else if (m.method === "session/list") {
+    if (mode === "catalog-hang") {
+      process.stderr.write(`catalog pending ${process.pid}\n`)
+      return
+    }
+    if (mode === "catalog-malformed") {
+      reply(m.id, {
+        sessions: [{ sessionId: "invalid", cwd: "relative-path" }],
+      })
+      return
+    }
+    if (["resume", "config", "rejected-new"].includes(mode)) {
+      reply(m.id, { sessions: [] })
+      return
+    }
+    if (mode !== "history") process.exit(22)
+    if (m.params.cwd !== undefined && m.params.cwd !== historyCwd) {
+      reply(m.id, { sessions: [] })
+      return
+    }
+    if (m.params.cursor === undefined)
+      reply(m.id, {
+        sessions: [
+          {
+            sessionId: remoteIds[0],
+            cwd: historyCwd,
+            title: "History notes",
+            updatedAt: "2026-11-29T10:00:00Z",
+          },
+        ],
+        nextCursor: "page:2/+==",
+      })
+    else if (m.params.cursor === "page:2/+==")
+      reply(m.id, {
+        sessions: [
+          {
+            sessionId: remoteIds[1],
+            cwd: historyCwd,
+            title: "Older history",
+            updatedAt: null,
+          },
+        ],
+        nextCursor: null,
+      })
+    else
+      send({
+        id: m.id,
+        error: { code: -32602, message: "Unknown history cursor" },
+      })
   } else if (m.method === "session/new") {
-    const sessionId =
-      ++nextSession === 1
-        ? "external-session"
-        : `external-session-${nextSession}`
+    if (mode === "history") {
+      send({
+        id: m.id,
+        error: {
+          code: -32601,
+          message: "New sessions are unavailable in this fixture",
+        },
+      })
+      return
+    }
+    if (mode === "rejected-new") {
+      process.stderr.write(`child ${process.pid}\n`)
+      reply(m.id, {})
+      return
+    }
+    const sessionId = `external-session-${process.pid}`
+    createdId = sessionId
+    if (mode === "isolated" && realpathSync(m.params.cwd) !== process.cwd())
+      process.exit(20)
     update(sessionId, {
       sessionUpdate: "available_commands_update",
       availableCommands:
@@ -121,11 +192,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       process.exit(17)
     effort = m.params.value
     reply(m.id, { configOptions: configOptions() })
-  } else if (m.method === "session/resume") {
-    if (mode !== "resume" && mode !== "config") process.exit(13)
-    reply(m.id, {})
   } else if (m.method === "session/close") {
-    if (!mode.startsWith("close-") || m.params.sessionId !== "external-session")
+    const expected = createdId ?? process.env.ACP_CLOSE_SESSION_ID
+    if (
+      !mode.startsWith("close-") ||
+      (expected
+        ? m.params.sessionId !== expected
+        : !/^external-session-\d+$/.test(m.params.sessionId))
+    )
       process.exit(20)
     if (mode === "close-stall") return
     if (mode === "close-unknown")
@@ -136,8 +210,25 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         error: { code: -32000, message: "Session close denied" },
       })
     else reply(m.id, {})
-  } else if (m.method === "session/load") {
-    if (mode === "load") text(m.params.sessionId, "replayed history")
+  } else if (m.method === "session/resume" || m.method === "session/load") {
+    if (mode === "history" && !remoteIds.includes(m.params.sessionId)) {
+      send({
+        id: m.id,
+        error: { code: -32602, message: "Unknown historical session" },
+      })
+      return
+    }
+    resumedId = m.params.sessionId
+    if (m.method === "session/resume") {
+      if (!["history", "resume", "config", "rejected-new"].includes(mode))
+        process.exit(13)
+    } else if (mode === "history") {
+      update(resumedId, {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "Earlier historical question" },
+      })
+      text(resumedId, "Saved history reply")
+    } else if (mode === "load") text(m.params.sessionId, "replayed history")
     else if (mode === "load-media") {
       const user = (messageId, content) =>
         update(m.params.sessionId, {
@@ -169,12 +260,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     reply(m.id, {})
   } else if (m.method === "session/prompt") {
     prompt = m
-    prompts.set(m.params.sessionId, m)
     const prefix = m.params.prompt[0].text
     const isSideChat = prefix?.startsWith("Yakitori side conversation request ")
     const content = (isSideChat ? m.params.prompt[1]?.text : prefix) ?? ""
     if (content === "inspect inherited context") {
       text(m.params.sessionId, prefix)
+      reply(m.id, { stopReason: "end_turn" })
+      return
+    }
+    if (content === "continue history") {
+      if (!resumedId || m.params.sessionId !== resumedId) process.exit(23)
+      text(resumedId, "Continued original history")
       reply(m.id, { stopReason: "end_turn" })
       return
     }
@@ -202,6 +298,83 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       )
         process.exit(18)
       text(m.params.sessionId, "Engine received the image.")
+      reply(m.id, { stopReason: "end_turn" })
+      return
+    }
+    if (content === "background") {
+      const sessionId = m.params.sessionId
+      // One write puts the prompt response and the unsolicited requests in one transport chunk.
+      const late = [
+        { id: m.id, result: { stopReason: "end_turn" } },
+        {
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Scheduled work" },
+            },
+          },
+        },
+        {
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "late",
+              status: "in_progress",
+              title: "Scheduled tool",
+            },
+          },
+        },
+        {
+          method: "session/request_permission",
+          id: "late-request",
+          params: {
+            sessionId,
+            toolCall: { toolCallId: "late", title: "Approve scheduled tool" },
+            options: [
+              {
+                optionId: "allow-late",
+                name: "Allow once",
+                kind: "allow_once",
+              },
+            ],
+          },
+        },
+      ]
+      process.stdout.write(
+        late
+          .map(
+            (message) => `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`,
+          )
+          .join(""),
+      )
+      return
+    }
+    if (content === "wake" || content === "overlap") {
+      const chunk = (sessionUpdate, messageId, value) =>
+        update(m.params.sessionId, {
+          sessionUpdate,
+          messageId,
+          content: { type: "text", text: value },
+        })
+      if (content === "wake") {
+        reply(m.id, { stopReason: "end_turn" })
+        chunk("agent_message_chunk", "scheduled-message", "Morning")
+        chunk("agent_thought_chunk", "scheduled-thought", "Considering")
+      } else {
+        chunk("agent_message_chunk", "foreground-message", "Here")
+        chunk("agent_message_chunk", "scheduled-message", " update")
+        chunk("agent_thought_chunk", "scheduled-thought", " details")
+        text(m.params.sessionId, " you go")
+        reply(m.id, { stopReason: "end_turn" })
+      }
+      return
+    }
+    if (content === "who") {
+      text(m.params.sessionId, process.cwd())
       reply(m.id, { stopReason: "end_turn" })
       return
     }
@@ -331,6 +504,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       })
       reply(m.id, { stopReason: "end_turn" })
     }
+  } else if (m.id === "late-request") {
+    update(prompt.params.sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "late",
+      status:
+        m.result.outcome.optionId === "allow-late" ? "completed" : "failed",
+    })
   } else if (m.id === "permission:opaque") {
     if (pendingPermission.params.prompt[0].text === "cancel-permission") {
       if (m.result.outcome.outcome !== "cancelled") process.exit(15)
@@ -345,7 +525,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if ("id" in m) process.exit(17)
     setTimeout(() => {
       text(m.params.sessionId, "cancellation tail")
-      reply(prompts.get(m.params.sessionId).id, { stopReason: "cancelled" })
+      if (prompt?.params.sessionId !== m.params.sessionId) process.exit(21)
+      reply(prompt.id, { stopReason: "cancelled" })
     }, 40)
   }
 })

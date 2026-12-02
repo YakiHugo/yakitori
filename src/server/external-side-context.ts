@@ -14,31 +14,64 @@ export function externalSideContext(
 ): EngineInheritedContext {
   const end = throughSeq ?? snapshot.events.at(-1)?.seq ?? 0
   const completed = new Map<string, number>()
+  let replayPending = false
+  let replayThrough = 0
   for (const { event, seq } of snapshot.events) {
     if (seq > end) break
     if (event.type === "turn.status" && event.status === "completed")
       completed.set(event.turnId, seq)
+    if (event.type !== "session.update") continue
+    if (event.replayed) replayPending = true
+    else if (
+      replayPending &&
+      event.update.sessionUpdate === "session_initialized"
+    ) {
+      // A successful load seals the replay. A trailing partial replay cannot
+      // replace this history or be inherited by a side chat.
+      replayThrough = seq
+      replayPending = false
+    }
   }
-  const entries = projectEngineSession({
+
+  const { entries, turnTimings } = projectEngineSession({
     ...snapshot,
     events: snapshot.events.filter(
       ({ event, seq }) =>
-        seq <= end && event.turnId !== undefined && completed.has(event.turnId),
+        (seq <= replayThrough &&
+          event.type === "session.update" &&
+          (event.replayed ||
+            event.update.sessionUpdate === "session_initialized")) ||
+        (seq <= end &&
+          "turnId" in event &&
+          event.turnId !== undefined &&
+          completed.has(event.turnId)),
     ),
-  }).executionView.entries
+  }).executionView
   const lines: string[] = []
   const answers = new Map<string, string[]>()
+  const inputs = new Map(
+    snapshot.requests.map((request) => [request.turnId, request.input.text]),
+  )
+  const turnByInput = new Map(
+    Object.entries(turnTimings).map(([turnId, timing]) => [
+      timing.inputId,
+      turnId,
+    ]),
+  )
   for (const entry of entries) {
+    if (entry.kind === "user_input") {
+      const turnId = turnByInput.get(entry.inputId)
+      if (turnId !== undefined && !inputs.has(turnId))
+        inputs.set(turnId, entry.text)
+    }
     if (entry.kind !== "assistant" || !entry.text.trim()) continue
     const texts = answers.get(entry.turnId) ?? []
     texts.push(entry.text)
     answers.set(entry.turnId, texts)
   }
-  const inputs = new Map(
-    snapshot.requests.map((request) => [request.turnId, request.input.text]),
-  )
+  const replayed = [...answers.keys()].filter((id) => !completed.has(id))
   let remaining = contextByteBudget
-  for (const id of [...completed.keys()].reverse()) {
+  for (const id of [...replayed, ...completed.keys()].reverse()) {
     const pairs = [
       ["user", inputs.get(id)],
       ["assistant", answers.get(id)?.join("\n")],
@@ -55,7 +88,10 @@ export function externalSideContext(
   }
   return {
     sourceSessionId: snapshot.session.id,
-    throughSeq: [...completed.values()].at(-1) ?? 0,
+    throughSeq: Math.max(
+      replayed.length ? replayThrough : 0,
+      [...completed.values()].at(-1) ?? 0,
+    ),
     summary: lines.reverse().join("").trimEnd(),
   }
 }

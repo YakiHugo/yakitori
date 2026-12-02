@@ -1,5 +1,8 @@
 import type { EventMetadata, ModelSelection } from "../../protocol/events.ts"
-import type { EnginePromptCapabilities } from "../../protocol/engine.ts"
+import type {
+  EngineHistoryAccess,
+  EnginePromptCapabilities,
+} from "../../protocol/engine.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
 
 // An engine owns the complete agent loop and its context. Model providers are
@@ -9,6 +12,19 @@ export type EngineBinding = Readonly<{
   appSessionId: string
   engineSessionId: string
   cwd: string
+}>
+
+export type EngineHistorySession = Readonly<{
+  engineSessionId: string
+  cwd: string
+  title?: string
+  updatedAt?: string
+}>
+
+export type EngineHistoryPage = Readonly<{
+  historyAccess: EngineHistoryAccess
+  sessions: readonly EngineHistorySession[]
+  nextCursor?: string
 }>
 
 export type EngineCapabilities = Readonly<{
@@ -45,6 +61,8 @@ export type EngineSendResult =
   | Readonly<{ status: "rejected"; reason: string }>
 
 export type EngineEvent =
+  | Readonly<{ type: "observation.ended" }>
+  | Readonly<{ type: "turn.background"; turnId: string }>
   | Readonly<{
       type: "turn.status"
       turnId: string
@@ -92,13 +110,31 @@ export interface EngineAdapter {
   readonly id: string
   readonly capabilities: EngineCapabilities
   connect(): Promise<void>
+  listSessions?(
+    input: Readonly<{ cwd?: string; cursor?: string }>,
+  ): Promise<EngineHistoryPage>
+  // Open an existing engine-owned conversation and observe its initial history
+  // when supported. Later reconnects use bind and the persisted identity.
+  attachSession?(
+    input: Readonly<{
+      appSessionId: string
+      engineSessionId: string
+      cwd: string
+    }>,
+  ): Promise<EngineBinding>
   bind(
     input: Readonly<{
+      projectId?: string
+      selectedModel?: string
+      recordIntent?: () => void
       appSessionId: string
       engineSessionId?: string
       cwd: string
     }>,
   ): Promise<EngineBinding>
+  promptCapabilities?(
+    binding: EngineBinding,
+  ): EnginePromptCapabilities | undefined
   // Acceptance is not completion. Reconnect must never replay an unknown send.
   send(binding: EngineBinding, input: EngineInput): Promise<EngineSendResult>
   cancel(
@@ -114,6 +150,7 @@ export interface EngineAdapter {
     binding: EngineBinding,
     configId: string,
     value: string,
+    onModelSelected?: (model: string) => void,
   ): Promise<boolean>
   subscribe(
     binding: EngineBinding,
@@ -122,6 +159,6 @@ export interface EngineAdapter {
   // Close by the persisted engine session ID, even after losing the original
   // prompt connection. A true result confirms that the session has stopped.
   tryCloseSession?(binding: EngineBinding, timeoutMs: number): Promise<boolean>
-  releaseBinding?(binding: EngineBinding): void
+  releaseBinding?(binding: EngineBinding): Promise<void>
   close(): Promise<void>
 }

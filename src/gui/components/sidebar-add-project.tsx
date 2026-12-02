@@ -1,6 +1,7 @@
 import { Folder, FolderPlus, Plus, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { startNewEngineSession } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
 
@@ -92,8 +93,9 @@ export function CreateProjectDialog({
           setPending(true)
           setError(undefined)
           void addProject(path, name)
-            .then((done) => {
-              if (done) {
+            .then((projectId) => {
+              if (projectId !== undefined) {
+                startNewEngineSession({ projectId })
                 focusAfterDialog.current = true
                 close()
               } else {

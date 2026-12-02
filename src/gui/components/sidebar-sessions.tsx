@@ -10,7 +10,13 @@ import {
   Trash2,
 } from "lucide-react"
 import { useState } from "react"
-import type { ApiSessionSummary } from "../../protocol/application.ts"
+import type { WorkbenchSession } from "../../protocol/workbench.ts"
+import {
+  forgetEngineSession,
+  selectEngineSession,
+  useEngineStore,
+} from "../store/engine-store.ts"
+import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import type { SidebarListFilter } from "../store/sidebar-store.ts"
@@ -35,15 +41,20 @@ export function SessionItems({
   const list = useSidebarStore(
     (state) => state.sessionsByProject[sessionListKey(projectId, filter)],
   )
-  const selectedId = useSessionStore((state) => state.selection.sessionId)
+  const nativeId = useSessionStore((state) => state.selection.sessionId)
+  const externalId = useEngineStore((state) => state.sessionId)
+  const selectedId = externalId ?? nativeId
+  const engines = useEngineStore((state) => state.engines)
   const selectSession = useSessionStore((state) => state.selectSession)
   const deleteSession = useSessionStore((state) => state.deleteSession)
   const loadSessions = useSidebarStore((state) => state.loadSessions)
   const inFlight = useSessionStore((state) => state.inFlightActions)
   const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const sections = useSidebarStore((state) => state.sidebar.sections)
-  const [renaming, setRenaming] = useState<ApiSessionSummary>()
-  const [pendingDeleteId, setPendingDeleteId] = useState<string>()
+  const [renaming, setRenaming] = useState<WorkbenchSession>()
+  const [pendingDelete, setPendingDelete] = useState<WorkbenchSession>()
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string>()
   const sessions = list?.sessions ?? []
   const [visibleCount, setVisibleCount] = useState(5)
   // The reference shows five recent rows per project, with an explicit reveal.
@@ -168,7 +179,10 @@ export function SessionItems({
                 label: t("Delete conversation"),
                 icon: <Trash2 size={15} />,
                 destructive: true,
-                action: () => setPendingDeleteId(session.id),
+                action: () => {
+                  setDeleteError(undefined)
+                  setPendingDelete(session)
+                },
               },
             ]}
           >
@@ -183,7 +197,8 @@ export function SessionItems({
               title={session.title ?? t("Untitled session")}
               onClick={() => {
                 onSelect?.()
-                void selectSession(session.id, session)
+                if ("engineId" in session) void selectEngineSession(session)
+                else void selectSession(session.id, session)
               }}
               className="sidebar-row min-w-0 flex-1"
             >
@@ -191,12 +206,22 @@ export function SessionItems({
               <span className="min-w-0 flex-1 truncate text-left">
                 {session.title ?? t("Untitled session")}
               </span>
+              {"engineId" in session && (
+                <span className="max-w-24 truncate rounded border border-border px-1 text-[10px] text-muted-foreground">
+                  {engines.find((engine) => engine.id === session.engineId)
+                    ?.label ?? session.engineId}
+                </span>
+              )}
               {session.sectionId === "pinned" && (
                 <Pin size={12} className="shrink-0 text-muted-foreground" />
               )}
-              {session.parentSessionId !== undefined && (
-                <GitFork size={13} className="shrink-0 text-muted-foreground" />
-              )}
+              {!("engineId" in session) &&
+                session.parentSessionId !== undefined && (
+                  <GitFork
+                    size={13}
+                    className="shrink-0 text-muted-foreground"
+                  />
+                )}
             </button>
           </SidebarMenu>
         </div>
@@ -246,30 +271,49 @@ export function SessionItems({
           }
         />
       )}
-      {pendingDeleteId && (
+      {pendingDelete && (
         <SidebarDialog
           title={t("Delete conversation?")}
-          onClose={() => setPendingDeleteId(undefined)}
+          dismissible={!deleting}
+          onClose={() => setPendingDelete(undefined)}
         >
           <p className="text-sm text-muted-foreground">
             {t(
               "Running side chats will stop. This conversation and its attached side chats will be permanently deleted, and unsaved file drafts will close.",
             )}
           </p>
+          {deleteError && <p role="alert">{deleteError}</p>}
           <div className="mt-5 flex justify-end gap-2">
             <Button
               variant="ghost"
-              onClick={() => setPendingDeleteId(undefined)}
+              disabled={deleting}
+              onClick={() => setPendingDelete(undefined)}
             >
               {t("Cancel")}
             </Button>
             <Button
               variant="destructive"
-              disabled={inFlight.has(`delete:${pendingDeleteId}`)}
-              onClick={() => {
-                void deleteSession(pendingDeleteId).then(() =>
-                  setPendingDeleteId(undefined),
-                )
+              disabled={deleting || inFlight.has(`delete:${pendingDelete.id}`)}
+              onClick={async () => {
+                setDeleting(true)
+                try {
+                  if ("engineId" in pendingDelete) {
+                    await getAppRpcClient(
+                      useSessionStore.getState().apiBase,
+                    ).request("engineSession/delete", {
+                      sessionId: pendingDelete.id,
+                    })
+                    forgetEngineSession(pendingDelete)
+                    await useSidebarStore.getState().refreshSidebar()
+                  } else await deleteSession(pendingDelete.id)
+                  setPendingDelete(undefined)
+                } catch (cause) {
+                  setDeleteError(
+                    cause instanceof Error ? cause.message : String(cause),
+                  )
+                } finally {
+                  setDeleting(false)
+                }
               }}
             >
               {t("Confirm")}

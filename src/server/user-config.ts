@@ -1,4 +1,6 @@
 import type { ModelSettingsConfiguration } from "../protocol/providers.ts"
+import type { AcpEngineSettings } from "../protocol/engine.ts"
+import { enginesFromConfig } from "./engine-configuration.ts"
 import { modelSettingsFromConfig } from "./model-settings.ts"
 import type { ConfigurationSnapshot as WireConfigurationSnapshot } from "../protocol/configuration.ts"
 export type ConfigurationSnapshot = WireConfigurationSnapshot<UserConfiguration>
@@ -88,6 +90,7 @@ export class ConfigVersionConflictError extends Error {
 
 export type UserConfiguration = Readonly<{
   agents?: AgentConfiguration
+  engines?: Readonly<Record<string, AcpEngineSettings>>
   models?: ModelSettingsConfiguration
   modelProviders?: Readonly<Record<string, StoredProviderConfiguration>>
   rolloutBudget?: RolloutBudgetConfig
@@ -110,7 +113,7 @@ export function createUserConfigStore(
     configPath?: string
     workspaceRoot?: string
   }> = {},
-): UserConfigStore {
+): UserConfigStore & Readonly<{ configPath: string }> {
   const configPath =
     options.configPath ?? join(resolveYakitoriHome(), "config.toml")
   const workspaceRoot = options.workspaceRoot
@@ -125,6 +128,7 @@ export function createUserConfigStore(
   }
 
   return {
+    configPath,
     async read() {
       return (await readConfigurationSnapshot(configPath, {})).configuration
         .preference
@@ -193,6 +197,11 @@ async function writeConfigValue(
       "Configuration keyPath contains an invalid segment.",
     )
   }
+  if (input.cwd !== undefined && input.keyPath[0] === "engines")
+    throw new ConfigurationError(
+      "Engines must be configured in the user configuration.",
+      { keyPath: "engines" },
+    )
   const document = await readConfigDocument(configPath)
   const version = document?.version ?? fingerprint("")
   if (
@@ -484,6 +493,11 @@ async function readProjectLayer(
     }
   }
   const { value } = parseConfigDocument(path, content)
+  if (value.engines !== undefined)
+    throw new ConfigurationError(
+      "Engines must be configured in the user configuration.",
+      { path, keyPath: "engines" },
+    )
   return {
     source: "project",
     path,
@@ -618,6 +632,7 @@ async function configurationFromConfig(
   skillDirectories = { paths: baseDirectory, config: baseDirectory },
 ): Promise<UserConfiguration> {
   const agents = agentsFromConfig(value.agents)
+  const engines = enginesFromConfig(value.engines)
   const preference = preferenceFromConfig(value)
   const baseInstructions = await baseInstructionsFromConfig(
     value,
@@ -668,6 +683,7 @@ async function configurationFromConfig(
   }
   return {
     ...instructionConfiguration,
+    ...(engines === undefined ? {} : { engines }),
     ...(agents === undefined ? {} : { agents }),
     ...(value.models === undefined
       ? {}

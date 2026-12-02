@@ -19,6 +19,7 @@ import {
   type WorkspaceTab,
 } from "../store/workspace-store.ts"
 import { ApprovalRequests } from "./approval-bar.tsx"
+import { ApprovalPrompt } from "./approval-prompt.tsx"
 import {
   type ComposerAttachmentImport,
   ComposerSurface,
@@ -26,6 +27,7 @@ import {
 import { ConversationMessages } from "./conversation-messages.tsx"
 import { ConversationScopeContext } from "./conversation-scope.tsx"
 import { ModelSelector } from "./model-selector.tsx"
+import { SessionElicitation } from "./session-elicitation.tsx"
 
 type ChatTab = Extract<WorkspaceTab, { kind: "chat" }>
 type ReadingPosition = { expanded: boolean; top: number; follow: boolean }
@@ -417,40 +419,33 @@ export function SideChatPanel({
             : t("Waiting for the engine to acknowledge this input.")}
         </p>
       ))}
+      {engineId && sessionId && <SessionElicitation sessionId={sessionId} />}
       {engine?.permissions.map((permission) => (
-        <fieldset key={permission.requestId}>
-          <legend>{permission.description}</legend>
-          {permission.options.map((option) => (
-            <button
-              type="button"
-              key={option.id}
-              disabled={resolving === permission.requestId}
-              onClick={async () => {
-                if (!sessionId) return
-                setResolving(permission.requestId)
-                try {
-                  if (
-                    !(await client.request("engineSession/respondPermission", {
-                      sessionId,
-                      turnId: permission.turnId,
-                      requestId: permission.requestId,
-                      optionId: option.id,
-                    }))
-                  )
-                    throw new Error(
-                      "The permission request is no longer pending.",
-                    )
-                } catch (cause) {
-                  setError(String(cause))
-                } finally {
-                  setResolving(undefined)
-                }
-              }}
-            >
-              {option.label}
-            </button>
-          ))}
-        </fieldset>
+        <ApprovalPrompt
+          key={JSON.stringify([sessionId, permission.requestId])}
+          label={t("Permission · {0}", permission.description)}
+          title={t("Permission · {0}", permission.description)}
+          options={permission.options.map((option) => ({
+            ...option,
+            secondary: option.kind?.startsWith("reject") ?? false,
+          }))}
+          onChoose={async (optionId) => {
+            if (!sessionId) return
+            try {
+              if (
+                !(await client.request("engineSession/respondPermission", {
+                  sessionId,
+                  turnId: permission.turnId,
+                  requestId: permission.requestId,
+                  optionId,
+                }))
+              )
+                throw new Error("The permission request is no longer pending.")
+            } catch (cause) {
+              setError(String(cause))
+            }
+          }}
+        />
       ))}
       <ComposerSurface
         sessionId={sessionId}

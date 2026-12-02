@@ -26,6 +26,7 @@ const rpc = vi.hoisted(() => ({
   ),
   answerPermission: vi.fn(),
   subscribeToEngineSessionChanges: vi.fn(() => () => {}),
+  subscribeToEngineEvents: vi.fn(() => () => {}),
 }))
 vi.mock("../../src/gui/lib/rpc-client.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/gui/lib/rpc-client.ts")>()),
@@ -285,6 +286,8 @@ it("uses the external parent's frozen observation cursor and its own send route"
         requests: [],
         history: "observed",
       }
+    if (name === "engineSession/subscribe") return { cursor: 0 }
+    if (name === "session/elicitation/list") return { requests: [] }
     if (name === "engineSession/send")
       return { status: "accepted", turnId: "t" }
     return {}

@@ -135,6 +135,11 @@ its requests and retries. Account-local deployment aliases are equivalent only
 when their model configuration explicitly declares the same identity. External
 ACP engines remain separate execution owners.
 
+For Antigravity, open Settings → Engines → Add Antigravity, test the installed
+`agy acp` command, then save it. Select Antigravity in the new-session engine
+picker. Changing an engine's executable, arguments or environment, or disabling
+it, disconnects its live sessions. Their observed history remains available.
+
 This account model intentionally replaces automatic provider registration.
 Older configurations that relied on environment detection or a provider's name
 must be recreated with an explicit service and authentication source.

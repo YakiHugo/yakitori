@@ -330,7 +330,9 @@ it("polls outside active turns, preserves edits, and cannot resurrect an answere
   })
   const view = render(<SessionElicitation />)
   await act(async () => {})
-  expect(screen.queryByRole("region", { name: "MCP requests" })).toBeNull()
+  expect(
+    screen.queryByRole("region", { name: "Requests for input" }),
+  ).toBeNull()
   await act(async () => vi.advanceTimersByTimeAsync(2_000))
   fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
     target: { value: "Edited" },

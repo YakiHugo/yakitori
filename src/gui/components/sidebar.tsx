@@ -15,10 +15,10 @@ import { useContext, useEffect, useRef, useState } from "react"
 import type { ApiProject } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { cn } from "../lib/utils.ts"
-import { startNewEngineSession } from "../store/engine-store.ts"
+import { startNewEngineSession, useEngineStore } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { sessionListKey } from "../store/sidebar-store.ts"
-import { EngineSelector, EngineSessionItems } from "./engine-session.tsx"
+import { EngineHistory } from "./engine-history.tsx"
 import { AddProjectButton } from "./sidebar-add-project.tsx"
 import { SidebarDragKind } from "./sidebar-drag.tsx"
 import { SidebarGroups, SidebarOptions } from "./sidebar-groups.tsx"
@@ -66,20 +66,19 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
           </button>
         </div>
       </div>
-      <div className="px-2 pb-2">
-        <EngineSelector />
-      </div>
+      <div className="px-2 pb-2"></div>
       <div className="relative px-2 pb-3">
         <button
           type="button"
           aria-label={t("New session")}
           className={cn("sidebar-row w-full", showPinTarget && "invisible")}
-          onClick={startNewEngineSession}
+          onClick={() => startNewEngineSession()}
         >
           <SquarePen size={16} />
           <span className="flex-1 text-left">{t("New session")}</span>
           <span className="text-xs text-muted-foreground">⌘ N</span>
         </button>
+        {!showPinTarget && <EngineHistory />}
         {showPinTarget && (
           <div
             className="sidebar-row absolute inset-x-2 top-0"
@@ -105,7 +104,6 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
               ))}
           />
           <ProjectsSection />
-          <EngineSessionItems />
           {projects.length === 0 ? (
             <SessionItems projectId={undefined} />
           ) : (
@@ -188,7 +186,9 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
   const toggleProjectPinned = useSidebarStore(
     (state) => state.toggleProjectPinned,
   )
-  const startNewSession = useSessionStore((state) => state.startNewSession)
+  const engines = useEngineStore((state) => state.engines).filter(
+    (engine) => engine.available,
+  )
   const loadSessions = useSidebarStore((state) => state.loadSessions)
   const [editing, setEditing] = useState(false)
   useEffect(() => {
@@ -251,7 +251,22 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
             {
               label: t("New session"),
               icon: <SquarePen size={15} />,
-              action: () => startNewSession(project.id),
+              ...(engines.some((engine) => engine.kind === "acp")
+                ? {
+                    items: engines.map((engine) => ({
+                      id: engine.id,
+                      label: engine.label,
+                      action: () =>
+                        startNewEngineSession(
+                          { projectId: project.id },
+                          engine.id,
+                        ),
+                    })),
+                  }
+                : {
+                    action: () =>
+                      startNewEngineSession({ projectId: project.id }),
+                  }),
             },
           ]}
         >
@@ -281,7 +296,7 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
             type="button"
             aria-label={t("New session in {0}", projectLabel(project))}
             className="sidebar-icon sidebar-row-action"
-            onClick={() => startNewSession(project.id)}
+            onClick={() => startNewEngineSession({ projectId: project.id })}
           >
             <SquarePen size={15} />
           </button>

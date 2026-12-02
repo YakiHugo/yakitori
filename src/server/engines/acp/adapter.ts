@@ -1,15 +1,25 @@
 import { randomUUID } from "node:crypto"
 import { isAbsolute } from "node:path"
-import { EngineSessionStateError } from "../engine.ts"
+import { isBrowserNavigation } from "../../../protocol/workspace-browser-url.ts"
 import type {
   EngineAdapter,
   EngineBinding,
   EngineCapabilities,
   EngineEvent,
+  EngineHistoryPage,
   EngineInput,
   EnginePermissionResponse,
   EngineSendResult,
 } from "../engine.ts"
+import { EngineSessionStateError } from "../engine.ts"
+import {
+  acpElicitationParams,
+  antigravityChoiceForm,
+  type AcpElicitor,
+} from "./elicitation.ts"
+import { readAcpHistoryPage } from "./history.ts"
+import { initializeAcp } from "./initialize.ts"
+import type { AcpMcpInteraction, AcpSessionMcp } from "./session-mcp.ts"
 import {
   type AcpCommand,
   AcpRpcError,
@@ -17,26 +27,56 @@ import {
   object,
 } from "./stdio.ts"
 
+type BindInput = Pick<EngineBinding, "cwd" | "appSessionId"> & {
+  projectId?: string
+  selectedModel?: string
+  recordIntent?: () => void
+  engineSessionId?: string
+}
+
 type Permission = {
+  turnId: string
   options: Set<string>
   resolve: (outcome: unknown) => void
 }
 type Session = {
   binding: EngineBinding
+  connection?: AcpStdioConnection
+  capabilities?: EngineCapabilities
+  supportsClose?: boolean
+  startupUpdates: { sessionId: string; update: Record<string, unknown> }[]
+  startupConfigOptions?: unknown[]
+  observingBackground: boolean
+  backgroundTurnId?: string
+  messageTurns: Map<string, string>
+  tools: Map<string, { turnId: string; background: boolean; open: boolean }>
   listeners: Set<(event: EngineEvent) => void>
   backlog: EngineEvent[]
   requests: Map<string, EngineSendResult>
   permissions: Map<string, Permission>
+  elicitations: Map<AbortController, string>
+  antigravity: boolean
   active?: { turnId: string; cancelling: boolean }
   connected: boolean
   loading?: boolean
   controls: readonly AcpConfigControl[]
+  unrestoredModel?: string
   configuring?: boolean
   preparingPrompt?: boolean
 }
 
 export type AcpEngineOptions = AcpCommand & {
   id: string
+  elicit?: AcpElicitor
+  resolveEnvironment?: (cwd: string) => Promise<NodeJS.ProcessEnv>
+  openSessionMcp?: (
+    cwd: string,
+    projectId: string | undefined,
+    environment: NodeJS.ProcessEnv,
+    signal: AbortSignal,
+    interaction?: AcpMcpInteraction,
+  ) => Promise<AcpSessionMcp | undefined>
+  authenticationRequiredHint?: string
   onStderr?: (text: string) => void
   initializeTimeoutMs?: number
   readAttachment?: (source: AssetSource) => Promise<Buffer>
@@ -49,18 +89,19 @@ export function createAcpEngine(options: AcpEngineOptions): AcpEngine {
 
 export class AcpEngine implements EngineAdapter {
   readonly id: string
-  private connection: AcpStdioConnection | undefined
+  private connections = new Map<
+    AcpStdioConnection,
+    {
+      environment: NodeJS.ProcessEnv
+      lifetime: AbortController
+      mcp?: Promise<AcpSessionMcp | undefined>
+      closing?: Promise<void>
+    }
+  >()
   private connecting: Promise<void> | undefined
-  private closing = new Set<Promise<void>>()
   private closed = false
-  private supportsSessionClose = false
   private sessions = new Map<string, Session>()
   private bindingRequests = new Map<string, Promise<EngineBinding>>()
-  private openingSessions = 0
-  private startupUpdates: {
-    sessionId: string
-    update: Record<string, unknown>
-  }[] = []
   private negotiated: EngineCapabilities = {
     resume: false,
     load: false,
@@ -83,118 +124,187 @@ export class AcpEngine implements EngineAdapter {
   connect(): Promise<void> {
     if (this.closed) return Promise.reject(new Error("ACP engine is closed"))
     if (this.connecting) return this.connecting
-    if (this.connection) return Promise.resolve()
-    const connection = new AcpStdioConnection(this.options, {
-      notification: (method, params) => this.notification(method, params),
-      request: (method, params) => this.request(method, params),
-      disconnected: (error) => {
-        if (this.connection !== connection) return
-        this.connection = undefined
-        const closing = connection.close()
-        this.closing.add(closing)
-        void closing.finally(() => this.closing.delete(closing))
-        for (const session of this.sessions.values()) {
-          session.connected = false
-          this.cancelPermissions(session)
-          if (session.active) {
-            this.emit(session, {
-              type: "turn.status",
-              turnId: session.active.turnId,
-              status: "disconnected",
-              message: error.message,
-            })
-            delete session.active
-          }
-        }
-      },
-      ...(this.options.onStderr ? { stderr: this.options.onStderr } : {}),
+    this.connecting = this.withCatalogConnection(() => {}).finally(() => {
+      this.connecting = undefined
     })
-    this.connection = connection
-    const timeout = setTimeout(
-      () => connection.close(new Error("ACP initialization timed out")),
-      this.options.initializeTimeoutMs ?? 15_000,
-    )
-    this.connecting = connection
-      .request("initialize", {
-        protocolVersion: 1,
-        clientInfo: { name: "yakitori", version: "0.0.0" },
-        // File/terminal callbacks are deliberately not advertised: the external
-        // agent owns its execution environment and no client sandbox is bypassed.
-        clientCapabilities: {
-          fs: { readTextFile: false, writeTextFile: false },
-          terminal: false,
-        },
-      })
-      .then((value) => {
-        const result = object(value)
-        if (result.protocolVersion !== 1)
-          throw new Error("External agent does not support ACP v1")
-        const capabilities = object(result.agentCapabilities ?? {})
-        const sessions = object(capabilities.sessionCapabilities ?? {})
-        this.supportsSessionClose =
-          !!sessions.close &&
-          typeof sessions.close === "object" &&
-          !Array.isArray(sessions.close)
-        const prompt = object(capabilities.promptCapabilities ?? {})
-        const promptCapabilities: EnginePromptCapabilities = {
-          ...(prompt.image === true ? { image: true } : {}),
-          ...(prompt.embeddedContext === true ? { embeddedContext: true } : {}),
-        }
-        const meta = result._meta
-        const steering =
-          meta !== null && typeof meta === "object" && "steering" in meta
-            ? meta.steering
-            : undefined
-        // OpenCode advertises this extension separately from standard ACP.
-        const steeringAdvertised =
-          steering !== null &&
-          typeof steering === "object" &&
-          "supported" in steering &&
-          steering.supported === true
-        this.negotiated = {
-          ...this.negotiated,
-          load: capabilities.loadSession === true,
-          resume: sessions.resume != null,
-          list: sessions.list != null,
-          ...(Object.keys(promptCapabilities).length === 0
-            ? {}
-            : { prompt: promptCapabilities }),
-          ...(steeringAdvertised ? { steeringAdvertised: true } : {}),
-        }
-      })
-      .catch((error: unknown) => {
-        connection.close()
-        throw error
-      })
-      .finally(() => {
-        clearTimeout(timeout)
-        this.connecting = undefined
-      })
     return this.connecting
   }
 
-  bind(input: {
-    appSessionId: string
-    engineSessionId?: string
-    cwd: string
-  }): Promise<EngineBinding> {
+  listSessions(
+    input: Readonly<{ cursor?: string; cwd?: string }> = {},
+  ): Promise<EngineHistoryPage> {
+    if (input.cwd !== undefined && !isAbsolute(input.cwd))
+      return Promise.reject(
+        new EngineSessionStateError("ACP history cwd must be absolute"),
+      )
+    return this.withCatalogConnection((connection, capabilities) => {
+      if (!capabilities.list)
+        throw new EngineSessionStateError(
+          "External agent does not support session/list",
+        )
+      const historyAccess = capabilities.load
+        ? "load"
+        : capabilities.resume
+          ? "resume"
+          : "list"
+      return readAcpHistoryPage(connection, input, historyAccess)
+    })
+  }
+
+  private async withCatalogConnection<T>(
+    use: (
+      connection: AcpStdioConnection,
+      capabilities: EngineCapabilities,
+    ) => T | Promise<T>,
+  ): Promise<T> {
+    const connection = await this.openConnection(
+      this.options.cwd ?? process.cwd(),
+    )
+    try {
+      const { capabilities } = await initializeAcp(
+        connection,
+        this.options.initializeTimeoutMs,
+      )
+      this.negotiated = capabilities
+      return await use(connection, capabilities)
+    } finally {
+      await this.closeConnection(connection)
+    }
+  }
+
+  private async openConnection(
+    cwd: string,
+    session?: Session,
+  ): Promise<AcpStdioConnection> {
+    if (this.closed) throw new Error("ACP engine is closed")
+    const shellEnvironment = this.options.resolveEnvironment
+      ? await this.options.resolveEnvironment(cwd)
+      : process.env
+    if (this.closed) throw new Error("ACP engine is closed")
+    if (session && this.sessions.get(session.binding.appSessionId) !== session)
+      throw new Error("ACP session was released")
+    const environment = { ...shellEnvironment, ...this.options.env }
+    const connection = new AcpStdioConnection(
+      {
+        ...this.options,
+        cwd,
+        env: environment,
+      },
+      {
+        notification: (method, params) => {
+          if (session) this.notification(session, method, params)
+        },
+        request: (method, params) => this.request(session, method, params),
+        disconnected: (error) => {
+          if (session?.connection === connection) {
+            delete session.connection
+            session.connected = false
+            const interrupted = new Set(
+              [...session.permissions.values()].map(
+                (permission) => permission.turnId,
+              ),
+            )
+            for (const tool of session.tools.values())
+              if (tool.background && tool.open) interrupted.add(tool.turnId)
+            if (session.active) interrupted.add(session.active.turnId)
+            delete session.active
+            delete session.backgroundTurnId
+            session.messageTurns.clear()
+            session.tools.clear()
+            this.cancelTurnRequests(session)
+            for (const turnId of interrupted)
+              this.emit(session, {
+                type: "turn.status",
+                turnId,
+                status: "disconnected",
+                message: error.message,
+              })
+            if (session.observingBackground) {
+              session.observingBackground = false
+              this.emit(session, { type: "observation.ended" })
+            }
+          }
+          void this.closeConnection(connection)
+        },
+        ...(this.options.authenticationRequiredHint
+          ? {
+              authenticationRequiredHint:
+                this.options.authenticationRequiredHint,
+            }
+          : {}),
+        ...(this.options.onStderr ? { stderr: this.options.onStderr } : {}),
+      },
+    )
+    this.connections.set(connection, {
+      environment,
+      lifetime: new AbortController(),
+    })
+    if (session) session.connection = connection
+    return connection
+  }
+
+  private closeConnection(connection: AcpStdioConnection): Promise<void> {
+    const resources = this.connections.get(connection)
+    if (!resources) return connection.close()
+    if (!resources.closing) {
+      resources.lifetime.abort()
+      // Disconnect can be reported synchronously by close(). Publish the fence first.
+      resources.closing = Promise.resolve().then(async () => {
+        try {
+          await Promise.all([
+            connection.close(),
+            // A failed MCP startup cleans up its partially opened servers itself.
+            resources.mcp?.then(
+              (mcp) => mcp?.close(),
+              () => {},
+            ),
+          ])
+        } finally {
+          this.connections.delete(connection)
+        }
+      })
+    }
+    return resources.closing
+  }
+
+  bind(input: BindInput): Promise<EngineBinding> {
+    return this.queueBind(input, false)
+  }
+
+  attachSession(
+    input: Readonly<{
+      appSessionId: string
+      engineSessionId: string
+      cwd: string
+    }>,
+  ): Promise<EngineBinding> {
+    if (!input.engineSessionId.trim())
+      return Promise.reject(
+        new EngineSessionStateError("Missing external session ID"),
+      )
+    return this.queueBind(input, true)
+  }
+
+  private queueBind(
+    input: BindInput,
+    observeHistory: boolean,
+  ): Promise<EngineBinding> {
     const pending = this.bindingRequests.get(input.appSessionId)
-    if (pending) return pending.then(() => this.bind(input))
-    const binding = this.bindSession(input).finally(() =>
+    if (pending)
+      return pending.then(() => this.queueBind(input, observeHistory))
+    const binding = this.bindSession(input, observeHistory).finally(() =>
       this.bindingRequests.delete(input.appSessionId),
     )
     this.bindingRequests.set(input.appSessionId, binding)
     return binding
   }
 
-  private async bindSession(input: {
-    appSessionId: string
-    engineSessionId?: string
-    cwd: string
-  }): Promise<EngineBinding> {
+  private async bindSession(
+    input: BindInput,
+    observeHistory: boolean,
+  ): Promise<EngineBinding> {
     if (!isAbsolute(input.cwd))
       throw new Error("ACP session cwd must be absolute")
-    await this.connect()
     if (this.closed) throw new Error("ACP engine is closed")
     const old = this.sessions.get(input.appSessionId)
     if (old?.connected) {
@@ -226,10 +336,16 @@ export class AcpEngine implements EngineAdapter {
         engineSessionId: engineSessionId ?? "",
         cwd: input.cwd,
       },
+      messageTurns: new Map(),
+      tools: new Map(),
+      startupUpdates: [],
+      observingBackground: false,
       listeners: new Set(),
       backlog: [],
       requests: new Map(),
       permissions: new Map(),
+      elicitations: new Map(),
+      antigravity: false,
       connected: false,
       controls: [],
     }
@@ -241,89 +357,149 @@ export class AcpEngine implements EngineAdapter {
       throw new Error("ACP reconnect must retain the session binding")
     }
     this.sessions.set(input.appSessionId, session)
-    const params = { cwd: input.cwd, mcpServers: [] }
-    let result: Record<string, unknown>
-    if (engineSessionId) {
-      const method = this.capabilities.resume
-        ? "session/resume"
-        : this.capabilities.load
-          ? "session/load"
-          : undefined
-      if (!method)
-        throw new Error(
-          "External agent cannot reconnect: no session resume/load capability",
+    let connection: AcpStdioConnection | undefined
+    try {
+      connection = await this.openConnection(input.cwd, session)
+      const {
+        result: initialization,
+        capabilities,
+        supportsSessionClose,
+      } = await initializeAcp(
+        connection,
+        this.options.initializeTimeoutMs,
+        this.options.elicit !== undefined,
+      )
+      this.negotiated = capabilities
+      session.capabilities = capabilities
+      session.supportsClose = supportsSessionClose
+      session.antigravity =
+        initialization.agentInfo != null &&
+        object(initialization.agentInfo).name === "Antigravity ACP Server"
+      const resources = this.connections.get(connection)
+      if (!resources || resources.lifetime.signal.aborted)
+        throw new Error("ACP session disconnected")
+      if (session.antigravity && this.options.openSessionMcp) {
+        resources.mcp = this.options.openSessionMcp(
+          input.cwd,
+          input.projectId,
+          resources.environment,
+          resources.lifetime.signal,
+          this.mcpInteraction(session),
         )
-      session.loading = method === "session/load"
-      try {
+      }
+      const mcp = await resources.mcp
+      resources.lifetime.signal.throwIfAborted()
+      const params = { cwd: input.cwd, mcpServers: mcp?.servers ?? [] }
+      let result: Record<string, unknown>
+      if (engineSessionId) {
+        if (!capabilities.load && !capabilities.resume)
+          throw new EngineSessionStateError(
+            "External agent cannot reconnect: no session resume/load capability",
+          )
+        // First takeover requests the transcript; a local reconnect already has one.
+        const method =
+          capabilities.load && (observeHistory || !capabilities.resume)
+            ? "session/load"
+            : "session/resume"
+        session.loading = method === "session/load"
         result = object(
-          await this.requireConnection().request(method, {
+          await connection.request(method, {
             ...params,
             sessionId: engineSessionId,
           }),
         )
-      } finally {
-        delete session.loading
-      }
-    } else {
-      this.openingSessions++
-      try {
-        result = object(
-          await this.requireConnection().request("session/new", params),
+        if (
+          result.sessionId !== undefined &&
+          result.sessionId !== engineSessionId
         )
-      } finally {
-        this.openingSessions--
+          throw new EngineSessionStateError(
+            "External agent returned a different session ID",
+          )
+      } else {
+        input.recordIntent?.()
+        result = object(await connection.request("session/new", params))
+        if (typeof result.sessionId !== "string" || !result.sessionId)
+          throw new Error("ACP session/new returned no session ID")
+        if (
+          [...this.sessions.values()].some(
+            (entry) =>
+              entry !== session &&
+              entry.binding.engineSessionId === result.sessionId,
+          )
+        ) {
+          throw new Error(
+            "ACP session/new returned an already bound session ID",
+          )
+        }
+        session.binding = {
+          ...session.binding,
+          engineSessionId: result.sessionId,
+        }
       }
-      if (typeof result.sessionId !== "string" || !result.sessionId)
-        throw new Error("ACP session/new returned no session ID")
+      if (this.closed || session.connection !== connection)
+        throw new Error("ACP connection closed before binding")
+      for (const pending of session.startupUpdates) {
+        if (pending.sessionId === session.binding.engineSessionId)
+          this.sessionUpdate(session, pending.update)
+      }
+      session.connected = true
+      // Preserve initial modes/configuration without leaking the transport binding.
+      const initialState = { ...result }
+      delete initialState.sessionId
       if (
-        [...this.sessions.values()].some(
-          (entry) =>
-            entry !== session &&
-            entry.binding.engineSessionId === result.sessionId,
+        initialState.configOptions === undefined &&
+        session.startupConfigOptions
+      )
+        initialState.configOptions = session.startupConfigOptions
+      const update = {
+        sessionUpdate: "session_initialized",
+        ...initialState,
+        ...(capabilities.prompt === undefined
+          ? {}
+          : { promptCapabilities: capabilities.prompt }),
+      }
+      session.controls = applyAcpConfig(session.controls, update)
+      this.emit(session, {
+        type: "session.update",
+        update,
+      })
+      // agy can resume the correct transcript with a fresh process's default model.
+      // Restore only a choice acknowledged to this workbench, before releasing bind.
+      delete session.unrestoredModel
+      if (session.antigravity && input.selectedModel) {
+        session.unrestoredModel = input.selectedModel
+        try {
+          await this.configure(session.binding, "model", input.selectedModel)
+        } catch (error) {
+          // Keep the live catalog available so the user can choose a replacement.
+          if (!(error instanceof AcpRpcError)) throw error
+        }
+        if (
+          this.closed ||
+          session.connection !== connection ||
+          !session.connected
         )
-      ) {
-        this.sessions.delete(input.appSessionId)
-        throw new Error("ACP session/new returned an already bound session ID")
+          throw new Error(
+            "ACP connection closed while restoring the selected model",
+          )
       }
-      session.binding = {
-        ...session.binding,
-        engineSessionId: result.sessionId,
-      }
+      return session.binding
+    } catch (error) {
+      if (connection) await this.closeConnection(connection)
+      if (!old) this.sessions.delete(input.appSessionId)
+      throw error
+    } finally {
+      delete session.loading
+      delete session.startupConfigOptions
+      session.startupUpdates.length = 0
     }
-    if (this.closed) throw new Error("ACP engine is closed")
-    session.connected = true
-    for (const pending of this.startupUpdates) {
-      if (pending.sessionId === session.binding.engineSessionId) {
-        this.emit(session, { type: "session.update", update: pending.update })
-      }
-    }
-    this.startupUpdates = this.openingSessions
-      ? this.startupUpdates.filter(
-          (pending) => pending.sessionId !== session.binding.engineSessionId,
-        )
-      : []
-    // Preserve initial modes/configuration without leaking the transport binding.
-    const initialState = { ...result }
-    delete initialState.sessionId
-    const update = {
-      sessionUpdate: "session_initialized",
-      ...initialState,
-      ...(this.negotiated.prompt === undefined
-        ? {}
-        : { promptCapabilities: this.negotiated.prompt }),
-    }
-    session.controls = applyAcpConfig(session.controls, update)
-    this.emit(session, {
-      type: "session.update",
-      update,
-    })
-    return session.binding
   }
 
   async configure(
     binding: EngineBinding,
     configId: string,
     value: string,
+    onModelSelected?: (model: string) => void,
   ): Promise<boolean> {
     const session = this.requireSession(binding)
     if (
@@ -339,17 +515,32 @@ export class AcpEngine implements EngineAdapter {
       !control.options.some((option) => option.value === value)
     )
       return false
-    if (control.value === value) return true
+    const confirm = () => {
+      if (session.antigravity && configId === "model") {
+        if (
+          session.controls.find((option) => option.id === configId)?.value !==
+          value
+        )
+          return false
+        delete session.unrestoredModel
+        onModelSelected?.(value)
+      }
+      return true
+    }
+    if (control.value === value) return confirm()
     session.configuring = true
     const protocolParams = { sessionId: binding.engineSessionId }
     try {
       if (control.kind === "config") {
         const result = object(
-          await this.requireConnection().request("session/set_config_option", {
-            ...protocolParams,
-            configId,
-            value,
-          }),
+          await this.requireConnection(session).request(
+            "session/set_config_option",
+            {
+              ...protocolParams,
+              configId,
+              value,
+            },
+          ),
         )
         const update = {
           sessionUpdate: "config_option_update",
@@ -359,7 +550,7 @@ export class AcpEngine implements EngineAdapter {
         this.emit(session, { type: "session.update", update })
       } else {
         const mode = control.kind === "mode"
-        await this.requireConnection().request(
+        await this.requireConnection(session).request(
           mode ? "session/set_mode" : "session/set_model",
           { ...protocolParams, [mode ? "modeId" : "modelId"]: value },
         )
@@ -369,10 +560,14 @@ export class AcpEngine implements EngineAdapter {
         session.controls = applyAcpConfig(session.controls, update)
         this.emit(session, { type: "session.update", update })
       }
-      return true
+      return confirm()
     } finally {
       delete session.configuring
     }
+  }
+
+  promptCapabilities(binding: EngineBinding) {
+    return this.requireSession(binding).capabilities?.prompt
   }
 
   async send(
@@ -387,7 +582,8 @@ export class AcpEngine implements EngineAdapter {
       return previous.status === "accepted"
         ? { ...previous, replayed: true }
         : previous
-    if (!session.connected)
+    const connection = session.connection
+    if (!session.connected || !connection)
       return {
         status: "rejected",
         reason: "External session is disconnected; reconnect before sending",
@@ -397,10 +593,18 @@ export class AcpEngine implements EngineAdapter {
         status: "rejected",
         reason: "External agent already has an active prompt",
       }
+    if (session.unrestoredModel)
+      return {
+        status: "rejected",
+        reason: `Antigravity could not restore model ${session.unrestoredModel}. Select a model before sending.`,
+      }
     let prompt: readonly Record<string, unknown>[]
     session.preparingPrompt = true
     try {
-      const authored = await this.preparePrompt(input)
+      const authored = await this.preparePrompt(
+        input,
+        session.capabilities?.prompt,
+      )
       prompt = input.sidePromptPrefix
         ? [{ type: "text", text: input.sidePromptPrefix }, ...authored]
         : authored
@@ -415,7 +619,7 @@ export class AcpEngine implements EngineAdapter {
     } finally {
       delete session.preparingPrompt
     }
-    if (!session.connected || this.closed)
+    if (session.connection !== connection || this.closed)
       return {
         status: "rejected",
         reason: "External session disconnected before sending.",
@@ -423,10 +627,12 @@ export class AcpEngine implements EngineAdapter {
     const turnId = `acp_turn_${randomUUID()}`
     const result = { status: "accepted" as const, turnId }
     session.requests.set(input.requestId, result)
+    // A new prompt starts a new display group. Background observation lasts until disconnect.
+    delete session.backgroundTurnId
     session.active = { turnId, cancelling: false }
     this.emit(session, { type: "turn.status", turnId, status: "accepted" })
     this.emit(session, { type: "turn.status", turnId, status: "running" })
-    void this.requireConnection()
+    void connection
       .request("session/prompt", {
         sessionId: binding.engineSessionId,
         prompt,
@@ -447,7 +653,7 @@ export class AcpEngine implements EngineAdapter {
           )
         }
         if (session.active?.turnId !== turnId) return
-        this.cancelPermissions(session)
+        this.cancelTurnRequests(session, turnId)
         delete session.active
         this.emit(session, {
           type: "turn.status",
@@ -459,7 +665,7 @@ export class AcpEngine implements EngineAdapter {
       })
       .catch((error: unknown) => {
         if (session.active?.turnId !== turnId) return
-        this.cancelPermissions(session)
+        this.cancelTurnRequests(session, turnId)
         delete session.active
         this.emit(session, {
           type: "turn.status",
@@ -473,10 +679,13 @@ export class AcpEngine implements EngineAdapter {
 
   private async preparePrompt(
     input: EngineInput,
+    capabilities: EnginePromptCapabilities | undefined,
   ): Promise<readonly Record<string, unknown>[]> {
     const content = input.content
-    if (content === undefined) return [{ type: "text", text: input.text }]
-    const capabilities = this.negotiated.prompt
+    if (content === undefined)
+      return !input.text && input.sidePromptPrefix
+        ? []
+        : [{ type: "text", text: input.text }]
     const prompt: Record<string, unknown>[] = []
     let offset = 0
     for (const element of content.elements) {
@@ -543,8 +752,8 @@ export class AcpEngine implements EngineAdapter {
     if (session.active?.turnId !== turnId) return { status: "not_running" }
     if (session.active.cancelling) return { status: "requested" }
     session.active.cancelling = true
-    this.cancelPermissions(session)
-    this.requireConnection().notify("session/cancel", {
+    this.cancelTurnRequests(session, turnId)
+    this.requireConnection(session).notify("session/cancel", {
       sessionId: binding.engineSessionId,
     })
     // No cancellation acknowledgement exists in v1. Keep consuming the tail
@@ -557,10 +766,12 @@ export class AcpEngine implements EngineAdapter {
     response: EnginePermissionResponse,
   ): Promise<boolean> {
     const session = this.requireSession(binding)
-    if (response.turnId && response.turnId !== session.active?.turnId)
-      return false
     const pending = session.permissions.get(response.requestId)
-    if (!pending?.options.has(response.optionId)) return false
+    if (
+      !pending?.options.has(response.optionId) ||
+      (response.turnId !== undefined && response.turnId !== pending.turnId)
+    )
+      return false
     session.permissions.delete(response.requestId)
     pending.resolve({
       outcome: { outcome: "selected", optionId: response.optionId },
@@ -584,57 +795,71 @@ export class AcpEngine implements EngineAdapter {
     binding: EngineBinding,
     timeoutMs: number,
   ): Promise<boolean> {
-    await this.connect()
-    if (!this.supportsSessionClose) return false
+    if (binding.engineId !== this.id)
+      throw new Error("Unknown ACP session binding")
+    const session = this.sessions.has(binding.appSessionId)
+      ? this.requireSession(binding)
+      : undefined
+    const live = session?.connected ? session.connection : undefined
+    // After restart, confirm closure by the persisted ID without resuming the
+    // session or starting its configured MCP services.
+    const connection = live ?? (await this.openConnection(binding.cwd))
     try {
-      const result = await this.requireConnection().request(
-        "session/close",
-        { sessionId: binding.engineSessionId },
-        timeoutMs,
-      )
-      object(result)
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "TimeoutError")
-        throw new EngineSessionStateError(error.message)
-      // ACP v1 treats unknown-session as an idempotent close acknowledgement.
-      if (!(error instanceof AcpRpcError)) throw error
-      if (error.code !== -32002)
-        throw new EngineSessionStateError(
-          `External engine did not confirm closure: ${error.message}`,
+      const supportsClose = live
+        ? session?.supportsClose
+        : (await initializeAcp(connection, this.options.initializeTimeoutMs))
+            .supportsSessionClose
+      if (!supportsClose) return false
+      try {
+        const result = await connection.request(
+          "session/close",
+          { sessionId: binding.engineSessionId },
+          timeoutMs,
         )
+        object(result)
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "TimeoutError")
+          throw new EngineSessionStateError(error.message)
+        // ACP v1 treats unknown-session as an idempotent acknowledgement.
+        if (!(error instanceof AcpRpcError)) throw error
+        if (error.code !== -32002)
+          throw new EngineSessionStateError(
+            `External engine did not confirm closure: ${error.message}`,
+          )
+      }
+      if (session?.active) {
+        const turnId = session.active.turnId
+        delete session.active
+        this.cancelTurnRequests(session)
+        this.emit(session, { type: "turn.status", turnId, status: "cancelled" })
+      }
+      await this.releaseBinding(binding)
+      return true
+    } finally {
+      if (!live) await this.closeConnection(connection)
     }
-    const session = this.sessions.get(binding.appSessionId)
-    if (session?.active) {
-      const turnId = session.active.turnId
-      delete session.active
-      this.cancelPermissions(session)
-      this.emit(session, { type: "turn.status", turnId, status: "cancelled" })
-    }
-    this.releaseBinding(binding)
-    return true
   }
 
-  releaseBinding(binding: EngineBinding): void {
-    const session = this.sessions.get(binding.appSessionId)
-    if (
-      session &&
-      session.binding.engineSessionId === binding.engineSessionId
-    ) {
-      this.cancelPermissions(session)
-      this.sessions.delete(binding.appSessionId)
-    }
+  async releaseBinding(binding: EngineBinding): Promise<void> {
+    if (!this.sessions.has(binding.appSessionId)) return
+    const session = this.requireSession(binding)
+    this.sessions.delete(binding.appSessionId)
+    if (session.connection) await this.closeConnection(session.connection)
   }
 
   async close(): Promise<void> {
     this.closed = true
-    await this.connection?.close()
-    await Promise.all(this.closing)
+    await Promise.all(
+      [...this.connections.keys()].map((connection) =>
+        this.closeConnection(connection),
+      ),
+    )
   }
 
-  private requireConnection(): AcpStdioConnection {
+  private requireConnection(session: Session): AcpStdioConnection {
     if (this.closed) throw new Error("ACP engine is closed")
-    if (!this.connection) throw new Error("ACP agent disconnected")
-    return this.connection
+    if (!session.connection) throw new Error("ACP agent disconnected")
+    return session.connection
   }
 
   private requireSession(binding: EngineBinding): Session {
@@ -655,26 +880,83 @@ export class AcpEngine implements EngineAdapter {
     for (const listener of session.listeners) listener(event)
   }
 
-  private notification(method: string, value: unknown): void {
+  private backgroundTurn(session: Session): string {
+    if (!session.backgroundTurnId) {
+      // ACP v1 has no prompt ID on notifications and no terminal response for unsolicited activity.
+      // A local display turn groups it without occupying the foreground prompt slot.
+      session.backgroundTurnId = `acp_turn_${randomUUID()}`
+      session.observingBackground = true
+      this.emit(session, {
+        type: "turn.background",
+        turnId: session.backgroundTurnId,
+      })
+    }
+    return session.backgroundTurnId
+  }
+
+  private notification(session: Session, method: string, value: unknown): void {
     if (method !== "session/update") return
     const params = object(value)
-    const session = [...this.sessions.values()].find(
-      (entry) => entry.binding.engineSessionId === params.sessionId,
-    )
     const update = object(params.update)
-    if (!session) {
-      if (this.openingSessions && typeof params.sessionId === "string") {
-        // Startup metadata can precede session/new's ID response. Bound the
-        // unaffiliated queue so an invalid peer cannot grow it indefinitely.
-        if (this.startupUpdates.length >= 32)
-          throw new Error(
-            "Too many ACP startup updates before session/new completed",
-          )
-        this.startupUpdates.push({ sessionId: params.sessionId, update })
-      }
+    if (
+      !session.binding.engineSessionId &&
+      typeof params.sessionId === "string"
+    ) {
+      // Bound unaffiliated startup metadata while waiting for session/new's session ID.
+      if (session.startupUpdates.length >= 32)
+        throw new Error(
+          "Too many ACP startup updates before session/new completed",
+        )
+      session.startupUpdates.push({ sessionId: params.sessionId, update })
       return
     }
-    const turnId = session.active?.turnId
+    if (session.binding.engineSessionId === params.sessionId)
+      this.sessionUpdate(session, update)
+  }
+
+  private sessionUpdate(
+    session: Session,
+    update: Record<string, unknown>,
+  ): void {
+    // Some agents publish the new connection's controls before returning from load/resume.
+    if (!session.connected && Array.isArray(update.configOptions))
+      session.startupConfigOptions = update.configOptions
+    let turnId: string | undefined
+    const kind = update.sessionUpdate
+    if (
+      !session.loading &&
+      (kind === "tool_call" || kind === "tool_call_update")
+    ) {
+      const id =
+        typeof update.toolCallId === "string" ? update.toolCallId : undefined
+      const owner = id === undefined ? undefined : session.tools.get(id)
+      turnId =
+        owner?.turnId ?? session.active?.turnId ?? this.backgroundTurn(session)
+      if (id !== undefined) {
+        const tool = owner ?? {
+          turnId,
+          background: turnId !== session.active?.turnId,
+          open: true,
+        }
+        if (typeof update.status === "string")
+          tool.open =
+            update.status !== "completed" && update.status !== "failed"
+        session.tools.set(id, tool)
+      }
+    } else if (
+      !session.loading &&
+      (kind === "agent_message_chunk" || kind === "agent_thought_chunk")
+    ) {
+      const id = typeof update.messageId === "string" && update.messageId
+      const owner = id ? session.messageTurns.get(id) : undefined
+      turnId = owner ?? session.active?.turnId ?? this.backgroundTurn(session)
+      if (id && !owner) session.messageTurns.set(id, turnId)
+    } else if (
+      !session.loading &&
+      (kind === "user_message_chunk" || kind === "plan")
+    ) {
+      turnId = session.active?.turnId ?? this.backgroundTurn(session)
+    }
     session.controls = applyAcpConfig(session.controls, update)
     this.emit(session, {
       type: "session.update",
@@ -684,15 +966,38 @@ export class AcpEngine implements EngineAdapter {
     })
   }
 
-  private async request(method: string, value: unknown): Promise<unknown> {
-    if (method !== "session/request_permission")
+  private async request(
+    session: Session | undefined,
+    method: string,
+    value: unknown,
+  ): Promise<unknown> {
+    const elicit = this.options.elicit
+    if (
+      method !== "session/request_permission" &&
+      !(method === "elicitation/create" && elicit)
+    )
       throw new AcpRpcError(-32601, `Unsupported ACP client method: ${method}`)
     const params = object(value)
-    const session = [...this.sessions.values()].find(
-      (entry) => entry.binding.engineSessionId === params.sessionId,
+    if (
+      !session?.connected ||
+      session.binding.engineSessionId !== params.sessionId
     )
-    if (!session?.active || session.active.cancelling)
-      return { outcome: { outcome: "cancelled" } }
+      return method === "elicitation/create"
+        ? { action: "cancel" }
+        : { outcome: { outcome: "cancelled" } }
+    if (method === "elicitation/create" && elicit) {
+      const form = acpElicitationParams(params)
+      if (!form) return { action: "decline" }
+      const owner =
+        typeof params.toolCallId === "string"
+          ? session.tools.get(params.toolCallId)
+          : undefined
+      const turnId =
+        owner?.turnId ?? session.active?.turnId ?? this.backgroundTurn(session)
+      if (session.active?.turnId === turnId && session.active.cancelling)
+        return { action: "cancel" }
+      return this.elicit(session, turnId, form, elicit)
+    }
     if (!Array.isArray(params.options))
       throw new AcpRpcError(-32602, "Missing permission options")
     const options = params.options.map((value) => {
@@ -710,9 +1015,38 @@ export class AcpEngine implements EngineAdapter {
     })
     const toolCall = object(params.toolCall)
     const requestId = `acp_permission_${randomUUID()}`
-    const turnId = session.active.turnId
+    const id =
+      typeof toolCall.toolCallId === "string" ? toolCall.toolCallId : undefined
+    const owner = id === undefined ? undefined : session.tools.get(id)
+    const foreground =
+      session.active && (!owner || owner.turnId === session.active.turnId)
+        ? session.active
+        : undefined
+    if (foreground?.cancelling) return { outcome: { outcome: "cancelled" } }
+    const turnId =
+      foreground?.turnId ??
+      (owner?.background ? owner.turnId : this.backgroundTurn(session))
+    if (elicit && session.antigravity && id?.startsWith("interaction_")) {
+      const result = await this.elicit(
+        session,
+        turnId,
+        antigravityChoiceForm(toolCall.title, options),
+        elicit,
+      )
+      return result.action === "accept"
+        ? {
+            outcome: {
+              outcome: "selected",
+              optionId: result.content?.optionId,
+            },
+          }
+        : { outcome: { outcome: "cancelled" } }
+    }
+    if (id !== undefined && !owner)
+      session.tools.set(id, { turnId, background: !foreground, open: true })
     return new Promise((resolve) => {
       session.permissions.set(requestId, {
+        turnId,
         options: new Set(options.map((option) => option.id)),
         resolve,
       })
@@ -730,10 +1064,72 @@ export class AcpEngine implements EngineAdapter {
     })
   }
 
-  private cancelPermissions(session: Session): void {
-    for (const pending of session.permissions.values())
+  private mcpInteraction(session: Session): AcpMcpInteraction | undefined {
+    const elicit = this.options.elicit
+    if (!elicit) return undefined
+    const currentTurn = () =>
+      session.connected
+        ? (session.active?.turnId ?? this.backgroundTurn(session))
+        : undefined
+    return {
+      currentTurn,
+      request: ({ serverName, params, context }, signal) => {
+        if (params.mode === "url" && !isBrowserNavigation(params.url))
+          return Promise.resolve({ action: "decline" })
+        const turnId = context?.turnId ?? currentTurn()
+        if (
+          !session.connected ||
+          !turnId ||
+          (session.active?.turnId === turnId && session.active.cancelling)
+        )
+          return Promise.resolve({ action: "cancel" })
+        return this.elicit(session, turnId, params, elicit, {
+          serverName,
+          signal,
+        })
+      },
+    }
+  }
+
+  private async elicit(
+    session: Session,
+    turnId: string,
+    params: Parameters<AcpElicitor>[1],
+    elicit: AcpElicitor,
+    origin?: { serverName: string; signal: AbortSignal },
+  ): ReturnType<AcpElicitor> {
+    const controller = new AbortController()
+    session.elicitations.set(controller, turnId)
+    try {
+      const { action, content } = await elicit(
+        session.binding.appSessionId,
+        params,
+        origin
+          ? AbortSignal.any([controller.signal, origin.signal])
+          : controller.signal,
+        {
+          id: turnId,
+          background: turnId !== session.active?.turnId,
+        },
+        origin?.serverName,
+      )
+      return action === "accept" && params.mode !== "url"
+        ? { action, content: content ?? {} }
+        : { action }
+    } finally {
+      session.elicitations.delete(controller)
+    }
+  }
+
+  private cancelTurnRequests(session: Session, turnId?: string): void {
+    for (const [controller, owner] of session.elicitations) {
+      if (turnId === undefined || turnId === owner) controller.abort()
+    }
+    for (const [id, pending] of session.permissions) {
+      if (turnId !== undefined && pending.turnId !== turnId) continue
       pending.resolve({ outcome: { outcome: "cancelled" } })
-    session.permissions.clear()
+      session.permissions.delete(id)
+    }
   }
 }
 

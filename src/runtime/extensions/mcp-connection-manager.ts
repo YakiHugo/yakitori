@@ -10,7 +10,7 @@ import {
   type McpElicitationHandler,
   type McpToolDescription,
 } from "./mcp-client.ts"
-import type { McpServerConfig } from "./mcp-config.ts"
+import { isMcpToolEnabled, type McpServerConfig } from "./mcp-config.ts"
 import { mcpResourceTools } from "./mcp-resources.ts"
 import { mcpResponseFailure, mcpResult } from "../tools/mcp-result.ts"
 import type { ToolName } from "../tools/tool-name.ts"
@@ -788,9 +788,7 @@ function makeTools(
   markUsed: (context: ToolExecutionContext) => void,
 ): readonly RuntimeTool[] {
   const seen = new Set<string>()
-  const enabled = (rawName: string) =>
-    !config.disabledTools?.includes(rawName) &&
-    (config.enabledTools === undefined || config.enabledTools.includes(rawName))
+  const enabled = (rawName: string) => isMcpToolEnabled(config, rawName)
   const resourceTools = mcpResourceTools(name, client, names, enabled, markUsed)
   const tools = descriptions.flatMap((tool) => {
     if (seen.has(tool.name) || !enabled(tool.name)) return []

@@ -58,27 +58,54 @@ it("opens the promoted conversation in the main view when its old parent is gone
 })
 
 it("routes external child notifications to the owning engine and parent workspace", async () => {
-  client.respond = async (_method, input) => {
-    const { sessionId } = input as { sessionId: string }
-    return {
-      session: {
-        id: sessionId,
-        engineId: "acp",
-        ...(sessionId === "side"
-          ? {
-              placement: "side",
-              parentSessionId: "external",
-              sideActivity: activity,
-            }
-          : {}),
-      },
-      events: [],
+  client.respond = async (method, input) => {
+    if (method === "engineSession/subscribe") return { cursor: 0 }
+    if (method === "engineSession/unsubscribe") return {}
+    if (method === "engineSession/read") {
+      const { sessionId } = input as { sessionId: string }
+      return {
+        session: {
+          id: sessionId,
+          engineId: "acp",
+          cwd: "/workspace",
+          createdAt: 0,
+          updatedAt: 0,
+          ...(sessionId === "side"
+            ? {
+                placement: "side",
+                parentSessionId: "external",
+                sideActivity: activity,
+              }
+            : {}),
+        },
+        events: [],
+        requests: [],
+        history: "observed",
+        cursor: 0,
+      }
     }
+    return {}
   }
   await openCompletion({ ...target, engineId: "acp" })
+  client.emitEngineEvent({
+    sessionId: "external",
+    seq: 1,
+    event: {
+      seq: 1,
+      createdAt: 1,
+      event: {
+        type: "message.delta",
+        turnId: "parent-turn",
+        channel: "assistant",
+        text: "Parent activity",
+      },
+    },
+  })
   expect(useEngineStore.getState()).toMatchObject({
     engineId: "acp",
     sessionId: "external",
+    snapshot: { cursor: 1 },
+    error: undefined,
   })
   expect(useWorkspaceStore.getState().tabs).toMatchObject([
     {
