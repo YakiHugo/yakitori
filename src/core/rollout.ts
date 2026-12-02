@@ -163,6 +163,11 @@ export type RolloutItem =
   | { readonly type: "model_context"; readonly settings: ModelContextSettings }
   | { readonly type: "session_meta"; readonly metadata: ThreadMetadata }
   | { readonly type: "response_item"; readonly item: ResponseItemEnvelope }
+  | Readonly<{
+      type: "tool_result_projections"
+      turnId: string
+      items: readonly ResponseItemEnvelope[]
+    }>
   | { readonly type: "turn_context"; readonly context: TurnContextItem }
   | Readonly<{
       type: "turn_started"

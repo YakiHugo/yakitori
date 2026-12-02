@@ -16,7 +16,9 @@ import { providerDiscoveryPolicy } from "./provider-discovery-policy.ts"
 export async function discoverProviderModels(
   configuration: ProviderConfiguration,
   apiKey: string | undefined,
+  callerSignal?: AbortSignal,
 ): Promise<readonly ConfiguredModel[]> {
+  callerSignal?.throwIfAborted()
   const messages = configuration.wireApi === "anthropic_messages"
   const gemini =
     configuration.wireApi === "gemini_generate_content" ||
@@ -45,7 +47,10 @@ export async function discoverProviderModels(
   if (messages) headers["anthropic-version"] = "2023-06-01"
   const models = new Map<string, ConfiguredModel>()
   const pages = new Set<string>()
-  const signal = AbortSignal.timeout(15_000)
+  const timeout = AbortSignal.timeout(15_000)
+  const signal = callerSignal
+    ? AbortSignal.any([callerSignal, timeout])
+    : timeout
   while (true) {
     if (pages.has(url.href))
       throw new ConfigurationError("Model catalog pagination repeated a page.")
@@ -54,6 +59,7 @@ export async function discoverProviderModels(
     try {
       response = await fetch(url, { headers, signal, redirect: "error" })
     } catch (cause) {
+      callerSignal?.throwIfAborted()
       if (cause instanceof TypeError || signal.aborted)
         throw new ConfigurationError(
           "Could not reach the model catalog. Check the address and whether the service is running.",

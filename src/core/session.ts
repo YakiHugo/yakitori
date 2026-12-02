@@ -1553,6 +1553,7 @@ export class Session {
     execution: ExecutionContext,
     response: ResponseItemEnvelope,
     completion: Extract<CompletedExecutionItem, { toolCallId: string }>,
+    previousProjections: readonly ResponseItemEnvelope[] = [],
   ): Promise<void> {
     const active = this.#requireExecution(execution, true)
 
@@ -1569,7 +1570,18 @@ export class Session {
     // Admission above is the lease check. Finalization drains this mutation
     // queue, so accepted tool effects remain writable after it starts.
     await this.#withContextMutation(async () => {
+      // Publish older preview reductions in the same storage transaction as
+      // the new receipt. A reopened session never sees an oversized prefix.
       await this.#appendRollout([
+        ...(previousProjections.length
+          ? [
+              {
+                type: "tool_result_projections" as const,
+                turnId: active.input.submissionId,
+                items: previousProjections,
+              },
+            ]
+          : []),
         { type: "response_item", item: response },
         {
           type: "item_completed",
@@ -1577,6 +1589,8 @@ export class Session {
           item: completion,
         },
       ])
+      if (previousProjections.length)
+        this.#contextManager.replaceToolProjections(previousProjections)
       this.#contextManager.record([response])
       this.#notifyExecution(execution, { type: "tool_result", completion })
     })

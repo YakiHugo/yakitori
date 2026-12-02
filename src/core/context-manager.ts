@@ -1,4 +1,5 @@
 import type {
+  FileObservation,
   JsonObject,
   ModelToolContentBlock,
   ModelUserContentBlock,
@@ -84,6 +85,8 @@ export class ContextManager {
       if (item.type === "model_context") previousModel = item.settings
       if (item.type === "response_item" || item.type === "agent_message") {
         history.push(projectHistoryItem(item.item))
+      } else if (item.type === "tool_result_projections") {
+        replaceToolProjections(history, item.items)
       } else if (item.type === "compacted") {
         activeContextTokens = undefined
         autoCompactPrefillTokens = undefined
@@ -176,6 +179,10 @@ export class ContextManager {
 
   record(items: readonly ResponseItemEnvelope[]): void {
     this.#history.push(...items.map(projectHistoryItem))
+  }
+
+  replaceToolProjections(items: readonly ResponseItemEnvelope[]): void {
+    replaceToolProjections(this.#history, items)
   }
 
   replace(items: readonly ResponseItemEnvelope[]): void {
@@ -278,6 +285,13 @@ function frozenParentReferences(
     ),
   )
   const history: ResponseItemEnvelope[] = []
+  const projected = new Map(
+    prefix.flatMap(({ item }) =>
+      item.type === "tool_result_projections"
+        ? item.items.map((result) => [result.id, result] as const)
+        : [],
+    ),
+  )
   const activeTurns = new Map<string, string>()
   for (const { threadId, item } of prefix) {
     if (item.type === "turn_started") activeTurns.set(threadId, item.turnId)
@@ -291,7 +305,9 @@ function frozenParentReferences(
       )
     )
       continue
-    const envelope = projectHistoryItem(item.item)
+    const envelope = projectHistoryItem(
+      projected.get(item.item.id) ?? item.item,
+    )
     const message = envelope.item
     if (message.role === "developer" || message.role === "compaction") continue
     const content: ModelUserContentBlock[] = [
@@ -384,21 +400,10 @@ function projectHistoryItem(
   if (toolContentTruncated && item.fileObservations !== undefined) {
     // A clipped read can still establish the revision of the bytes it showed.
     // Mutation receipts describe completed effects, regardless of preview size.
-    const observations = item.fileObservations.flatMap((grant) => {
-      if (grant.kind !== "whole_file_read" && grant.kind !== "ranged_read")
-        return [grant]
-      if (!retainedToolText || grant.sha256 === undefined) return []
-      const { path, sha256, aliases } = grant
-      return [
-        {
-          path,
-          sha256,
-          kind: "ranged_read" as const,
-          complete: false,
-          ...(aliases === undefined ? {} : { aliases }),
-        },
-      ]
-    })
+    const observations = clippedFileObservations(
+      item.fileObservations,
+      retainedToolText,
+    )
     if (observations.length === 0) delete item.fileObservations
     else item.fileObservations = observations
   }
@@ -409,6 +414,57 @@ function projectHistoryItem(
       ? {}
       : { toolContentBlockCount: retainedToolContentBlockCount }),
   }
+}
+
+// A retained fragment identifies a version but no longer witnesses the full
+// range. A command or write receipt remains valid even with no visible text.
+export function clippedFileObservations(
+  grants: readonly FileObservation[],
+  retainedToolText: boolean,
+): FileObservation[] {
+  return grants.flatMap((grant) => {
+    if (grant.kind !== "whole_file_read" && grant.kind !== "ranged_read")
+      return [grant]
+    if (!retainedToolText || grant.sha256 === undefined) return []
+    const { path, sha256, aliases } = grant
+    return [
+      {
+        path,
+        sha256,
+        kind: "ranged_read" as const,
+        complete: false,
+        ...(aliases === undefined ? {} : { aliases }),
+      },
+    ]
+  })
+}
+
+function replaceToolProjections(
+  history: ResponseItemEnvelope[],
+  items: readonly ResponseItemEnvelope[],
+): void {
+  const replacements = new Map(items.map((item) => [item.id, item]))
+  for (
+    let index = history.length - 1;
+    index >= 0 && replacements.size;
+    index--
+  ) {
+    const original = history[index]
+    if (!original) continue
+    const replacement = replacements.get(original.id)
+    if (!replacement) continue
+    if (
+      original.turnId !== replacement.turnId ||
+      original.item.role !== "tool" ||
+      replacement.item.role !== "tool" ||
+      original.item.toolCallId !== replacement.item.toolCallId
+    )
+      throw new Error("Tool projection does not match its completed result.")
+    history[index] = projectHistoryItem(replacement)
+    replacements.delete(original.id)
+  }
+  if (replacements.size)
+    throw new Error("Tool projection is missing its completed result.")
 }
 
 function truncateHistoryText(

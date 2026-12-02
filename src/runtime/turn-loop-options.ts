@@ -22,6 +22,8 @@ import type { ThreadCollaboration } from "./thread-collaboration.ts"
 import type { ToolRegistry } from "./tools/registry.ts"
 
 export type PreparedStepContext = Readonly<{
+  skillTool?: import("./tools/types.ts").RuntimeTool
+  hasActiveGoal?: boolean
   agents?: AgentConfiguration
   sections?: readonly import("./world-state.ts").WorldStateSection[]
   // Only context that affects a prepared compaction belongs in this key.

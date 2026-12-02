@@ -7,6 +7,7 @@ import {
   BrowserControlError,
   type BrowserOwner,
   type BrowserTarget,
+  browserDownloadObservationState,
   browserDownloadSafetyBytes,
   isBrowserDownloadUrl,
 } from "../protocol/desktop-browser.ts"
@@ -268,10 +269,7 @@ export class BrowserDownloads {
 
   #awaitTerminal(job: Download, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted()
-    if (
-      (job.state !== "armed" && job.state !== "progressing") ||
-      (job.state === "armed" && job.expired)
-    )
+    if (browserDownloadObservationState(job.state, job.expired) === "settled")
       return Promise.resolve()
     return new Promise((resolve, reject) => {
       const cleanup = () => {

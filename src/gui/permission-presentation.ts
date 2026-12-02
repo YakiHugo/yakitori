@@ -39,6 +39,14 @@ const actions = new Map<string, { title: Message; reason: Message }>([
     },
   ],
   [
+    "model_source_change",
+    {
+      title: "Model source",
+      reason:
+        "Changes a model connection or uses credentials to contact a model source.",
+    },
+  ],
+  [
     "mcp_tool",
     {
       title: "MCP tool",

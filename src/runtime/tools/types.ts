@@ -26,6 +26,7 @@ export type ToolApprovalAction =
   | "network_fetch"
   | "browser_action"
   | "browser_file_upload"
+  | "model_source_change"
   | "computer_control"
   | "mcp_tool"
 
@@ -78,12 +79,16 @@ export type ToolPermissionRequest = Readonly<{
   reason?: string
 }>
 
-export type ToolPermissionContext = Readonly<{ workspaceRoot: string }>
+export type ToolPermissionContext = ToolReadinessContext
 
 export type ToolOutputBudget = Readonly<{ maxBytes: number; maxLines: number }>
 export type ToolModelContent = Pick<ModelToolResultMessage, "content"> &
   Readonly<{
     // Projection-only metadata; hook additions do not change body completeness.
+    // Whole recovery addresses are indivisible when a preview budget is smaller
+    // than the address itself. These exact text blocks may exceed that budget.
+    recoveryControls?: readonly string[]
+    retainedReadText?: boolean
     toolContentTruncated?: boolean
     toolContentBlockCount?: number
   }>
@@ -99,6 +104,9 @@ export type ToolSuccess = Readonly<{
   output: JsonValue
   content: string
   presentation?: ToolResultPresentation
+  // A mixed-effect tool can report a read-only result. Pending observations
+  // can still change externally even when several polls return the same data.
+  observationState?: "pending" | "settled"
 }>
 
 export type ToolFailure = Readonly<{
@@ -110,7 +118,12 @@ export type ToolFailure = Readonly<{
   output?: JsonValue
 }>
 
-export type ToolExecutionResult = ToolSuccess | ToolFailure
+export type ToolExecutionResult = (ToolSuccess | ToolFailure) &
+  Readonly<{
+    // A large opaque output can live in a rollout asset when the UI uses the
+    // model preview. Scripts may receive a separate, public structured value.
+    receipt?: Readonly<{ storage: "spillable"; scriptOutput?: JsonValue }>
+  }>
 
 export type RuntimeTool = Readonly<{
   toolName: ToolName

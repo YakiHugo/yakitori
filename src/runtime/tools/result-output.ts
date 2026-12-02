@@ -27,8 +27,7 @@ export function textPreview(
   notice: string,
 ): string {
   if (fitText(text, budget) === text) return text
-  if (fitText(notice, budget) !== notice)
-    throw new Error("Tool output budget cannot fit its recovery metadata.")
+  if (fitText(notice, budget) !== notice) return fitText(notice, budget)
   const preview = fitText(text, {
     maxBytes: budget.maxBytes - Buffer.byteLength(notice) - 1,
     maxLines: budget.maxLines - notice.split("\n").length,
@@ -36,8 +35,8 @@ export function textPreview(
   return preview === "" ? notice : `${notice}\n${preview}`
 }
 
-// Allocate one text budget across the whole result, preserving every media slot.
-// Prefix lengths are measured only after fitText has respected UTF-8 boundaries.
+// Share the head and tail across text blocks without moving any media. The
+// prefix and suffix indices below are UTF-16 offsets into the joined text.
 function boundedContent(
   content: readonly ModelToolContentBlock[],
   budget: ToolOutputBudget,
@@ -45,24 +44,32 @@ function boundedContent(
 ): readonly ModelToolContentBlock[] {
   const text = toolContentText(content)
   if (fitText(text, budget) === text) return content
-  if (fitText(notice, budget) !== notice)
-    throw new Error("Tool output budget cannot fit its recovery metadata.")
-  const prefix = fitText(text, {
-    maxBytes: budget.maxBytes - Buffer.byteLength(notice) - 1,
-    maxLines: budget.maxLines - notice.split("\n").length,
-  })
+  const marker = fitText(notice, budget)
+  const [head, tail] = previewEnds(text, budget, marker)
   let offset = 0
-  return [
-    { type: "text", text: notice },
-    ...content.flatMap((block): ModelToolContentBlock[] => {
-      if (block.type !== "text") return [block]
-      const start = offset
-      offset += block.text.length + 1
-      return prefix.length === 0 || start > prefix.length
-        ? []
-        : [{ type: "text", text: block.text.slice(0, prefix.length - start) }]
-    }),
-  ]
+  let marked = false
+  return content.flatMap((block): ModelToolContentBlock[] => {
+    if (block.type !== "text") return [block]
+    const start = offset
+    const end = start + block.text.length
+    offset = end + 1
+    const parts: ModelToolContentBlock[] = []
+    if (start < head.length)
+      parts.push({
+        type: "text",
+        text: block.text.slice(0, head.length - start),
+      })
+    if (!marked && end >= head.length) {
+      if (marker) parts.push({ type: "text", text: marker })
+      marked = true
+    }
+    if (end > text.length - tail.length)
+      parts.push({
+        type: "text",
+        text: block.text.slice(Math.max(0, text.length - tail.length - start)),
+      })
+    return parts
+  })
 }
 
 export function mediaPresentation(
@@ -80,11 +87,44 @@ export function mediaPresentation(
   }
 }
 
+// Preserve ordered media and at least one usable address, even when the
+// model's entire text allowance is smaller than the filesystem path.
+export function recoverablePreview(
+  content: readonly ModelToolContentBlock[],
+  budget: ToolOutputBudget,
+  notice: string,
+  control: string,
+): ToolModelContent {
+  if (fitText(notice, budget) === notice)
+    return {
+      content: boundedContent(content, budget, notice),
+      toolContentTruncated: true,
+    }
+  if (fitText(control, budget) === control)
+    return {
+      content: boundedContent(content, budget, control),
+      toolContentTruncated: true,
+    }
+  let placed = false
+  const blocks = content.flatMap((block): ModelToolContentBlock[] => {
+    if (block.type !== "text") return [block]
+    if (placed) return []
+    placed = true
+    return [{ type: "text", text: control }]
+  })
+  return {
+    content: blocks,
+    recoveryControls: [control],
+    toolContentTruncated: true,
+  }
+}
+
 export async function finalizeToolContent(
   content: readonly ModelToolContentBlock[],
   budget: ToolOutputBudget,
   context: ToolExecutionContext,
   fileName = "result.txt",
+  errorCode?: string,
 ): Promise<ToolModelContent> {
   const text = toolContentText(content)
   if (fitText(text, budget) === text)
@@ -101,10 +141,12 @@ export async function finalizeToolContent(
           Buffer.from(text),
         )
       : undefined
-  const notice =
+  const fullNotice =
     saved === undefined
       ? "[Output truncated. Full output unavailable: no rollout asset storage.]"
       : `[Output truncated. Full text saved to ${saved.path}. Use read_file with offset and limit, or a bounded command for long lines.]`
+  const notice = errorCode ? `${errorCode}: ${fullNotice}` : fullNotice
+  if (saved) return recoverablePreview(content, budget, notice, saved.path)
   return {
     content: boundedContent(content, budget, notice),
     toolContentTruncated: true,
@@ -116,23 +158,58 @@ export async function finalizeToolOutput(
   budget: ToolOutputBudget,
   context: ToolExecutionContext,
   fileName = "result.txt",
+  toolName?: string,
 ): Promise<ToolModelContent> {
+  const emptyNotice =
+    toolName && result.ok
+      ? fitText(`(${toolName} completed with no output)`, budget)
+      : ""
   if (result.presentation !== undefined) {
     const projected = await result.presentation.toModelContent(budget)
     const text = toolContentText(projected.content)
-    if (fitText(text, budget) !== text)
-      throw new Error("Tool result exceeded its declared output budget.")
+    if (fitText(text, budget) !== text) {
+      const controls = new Set(projected.recoveryControls)
+      const body = toolContentText(
+        projected.content.filter(
+          (part) => part.type !== "text" || !controls.has(part.text),
+        ),
+      )
+      if (fitText(body, budget) !== body)
+        throw new Error("Tool result exceeded its declared output budget.")
+    }
     return {
       ...projected,
+      ...(emptyNotice &&
+      projected.toolContentTruncated !== true &&
+      result.content === "" &&
+      projected.content.every(
+        (part) => part.type === "text" && part.text === "",
+      )
+        ? { content: [{ type: "text" as const, text: emptyNotice }] }
+        : {}),
       toolContentTruncated:
         projected.toolContentTruncated ?? text !== result.content,
     }
   }
+  if (toolName === "read_file") {
+    // Directory pages and read failures can be obtained again from the same
+    // input, just like the regular-file presentation. Never spill the read.
+    const text = result.content || emptyNotice
+    const notice = result.ok
+      ? "[Read preview truncated. Retry with a smaller limit.]"
+      : `${result.code}: [Read error truncated.]`
+    const preview = textPreview(text, budget, notice)
+    return {
+      content: [{ type: "text", text: preview }],
+      toolContentTruncated: preview !== text,
+    }
+  }
   return finalizeToolContent(
-    [{ type: "text", text: result.content }],
+    [{ type: "text", text: result.content || emptyNotice }],
     budget,
     context,
     fileName,
+    result.ok ? undefined : result.code,
   )
 }
 
@@ -143,20 +220,31 @@ export function headTailPreview(
   if (fitText(text, budget) === text) return text
   const notice = "[Command preview truncated.]"
   if (fitText(notice, budget) !== notice) return fitText(notice, budget)
-  const bytes = Math.max(0, budget.maxBytes - Buffer.byteLength(notice) - 2)
+  const [head, tail] = previewEnds(text, budget, notice)
+  return [head, notice, tail].filter((part) => part !== "").join("\n")
+}
+
+function previewEnds(
+  text: string,
+  budget: ToolOutputBudget,
+  marker: string,
+): [string, string] {
+  const bytes = Math.max(0, budget.maxBytes - Buffer.byteLength(marker) - 2)
   const lines = Math.max(0, budget.maxLines - 1)
+  if (lines === 1) return [fitText(text, { maxBytes: bytes, maxLines: 1 }), ""]
+  const headLines = Math.max(1, Math.floor(lines * 0.3))
   const head = fitText(text, {
     maxBytes: Math.floor(bytes * 0.3),
-    maxLines: Math.floor(lines * 0.3),
+    maxLines: Math.min(lines, headLines),
   })
+  if (lines === 0 || bytes === 0) return [head, ""]
   const tailLines = text
     .split("\n")
-    .slice(-Math.max(1, lines - Math.floor(lines * 0.3)))
+    .slice(-Math.max(1, lines - headLines))
     .join("\n")
   const tailBytes = Buffer.from(tailLines)
-  let start = Math.max(0, tailBytes.length - (bytes - Math.floor(bytes * 0.3)))
+  let start = Math.max(0, tailBytes.length - (bytes - Buffer.byteLength(head)))
   while (start < tailBytes.length && ((tailBytes[start] ?? 0) & 0xc0) === 0x80)
     start++
-  const tail = lines === 0 ? "" : tailBytes.subarray(start).toString("utf8")
-  return [head, notice, tail].filter((part) => part !== "").join("\n")
+  return [head, tailBytes.subarray(start).toString("utf8")]
 }

@@ -61,7 +61,16 @@ describe("goal model tools", () => {
       customToolMode: "function",
       wireProtocol: "eager",
     })
-    expect(router.definitions.map(({ name }) => name)).toEqual(["get_goal"])
+    expect(router.search("读取目标")[0]?.name).toBe("get_goal")
+    expect(router.definitions.some(({ name }) => name === "get_goal")).toBe(false)
+    const active = present.finalize({
+      enabledTrustedTools: new Set(["get_goal"]),
+      customToolMode: "function",
+      wireProtocol: "meta_dispatch",
+      hasActiveGoal: true,
+    })
+    expect(active.definitions.map(({ name }) => name)).toEqual(["get_goal"])
+    expect(active.get("create_goal")).toBeUndefined()
     expect(router.get("create_goal")).toBeUndefined()
     expect(router.get("update_goal")).toBeUndefined()
   })

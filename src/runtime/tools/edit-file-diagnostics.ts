@@ -73,13 +73,22 @@ export function editMismatchEvidence(
   const actual = content.replace(/\r\n|\r/g, "\n")
   const expected = oldString.replace(/\r\n|\r/g, "\n")
   const unindent = (value: string) => value.replace(/^[ \t]+/gmu, "")
-  if (
-    unindent(expected).trim() !== "" &&
-    unindent(actual).includes(unindent(expected))
-  ) {
-    return {
-      diagnostic: "indentation_mismatch",
-      suggestion: "Use the indentation shown in the current file.",
+  const flatExpected = unindent(expected)
+  const flatActual = unindent(actual)
+  const offset =
+    flatExpected.trim() === "" ? -1 : flatActual.indexOf(flatExpected)
+  if (offset >= 0) {
+    const start = lineNumberAt(flatActual, offset)
+    const lines = actual.split("\n")
+    const requested = expected.split("\n")
+    for (const [index, line] of requested.entries()) {
+      const wanted = /^[ \t]*/u.exec(line)?.[0] ?? ""
+      const found = /^[ \t]*/u.exec(lines[start + index - 1] ?? "")?.[0] ?? ""
+      if (wanted !== found)
+        return {
+          diagnostic: "indentation_mismatch",
+          suggestion: `Line ${start + index} starts with ${JSON.stringify(found)}; oldString uses ${JSON.stringify(wanted)}. Match the file's indentation.`,
+        }
     }
   }
   const normalized = normalizeUnicodePunctuation(actual)

@@ -5,7 +5,10 @@
     "source": "https://chatgpt.com/backend-api/codex/models",
     "version": "2026-09-10",
     "selection": "Exact model entry; default personality, matching Codex ModelInfo rendering.",
-    "sha256": "be213cc3a9566255f6d43f61c54cbc33cafbc3461680ad6513afa0850050c7d6"
+    "sha256": "0055ca061f2863b822ecc69ecffaec6a00aa271e38edbb0b9b5308ee74ad87d1",
+    "upstreamSha256": "be213cc3a9566255f6d43f61c54cbc33cafbc3461680ad6513afa0850050c7d6",
+    "adaptation": "yakitori-host-compatibility-v1",
+    "adaptationNotes": "Uses the current Yakitori skill catalog and reader for on-demand instructions and the injected body for explicit invocations."
   },
   "gpt-6-sol": {
     "file": "codex-gpt-6-sol.md",
@@ -13,7 +16,10 @@
     "source": "https://github.com/openai/codex/blob/24462234b2aeeb27373e17bbe226baf9c0e97d3b/codex-rs/models-manager/models.json",
     "version": "2026-09-23",
     "selection": "Exact model entry; default personality, matching Codex ModelInfo rendering.",
-    "sha256": "6e61d417b2c660f88f59b8be32933df8ed5e21240058ded907e8e3ecfbf2ea5a"
+    "sha256": "7ba56c0ae113593e3e655e54b049e9ad868ee83e33468deb882de1b9241491b1",
+    "upstreamSha256": "6e61d417b2c660f88f59b8be32933df8ed5e21240058ded907e8e3ecfbf2ea5a",
+    "adaptation": "yakitori-host-compatibility-v1",
+    "adaptationNotes": "Uses the current Yakitori skill catalog and reader for on-demand instructions and the injected body for explicit invocations."
   },
   "gpt-6-luna": {
     "file": "codex-gpt-6-luna.md",
@@ -21,7 +27,10 @@
     "source": "https://github.com/openai/codex/blob/24462234b2aeeb27373e17bbe226baf9c0e97d3b/codex-rs/models-manager/models.json",
     "version": "2026-09-23",
     "selection": "Exact model entry; default personality, matching Codex ModelInfo rendering.",
-    "sha256": "49c4958e931333ee6a703ecb258a44ffb46f07f40e0a167a663de04dfdfa6ef1"
+    "sha256": "90c68b5959f87c86ab8e03cbbcbdd77dad58e662be9cad393ea26f3bb5582560",
+    "upstreamSha256": "49c4958e931333ee6a703ecb258a44ffb46f07f40e0a167a663de04dfdfa6ef1",
+    "adaptation": "yakitori-host-compatibility-v1",
+    "adaptationNotes": "Uses the current Yakitori skill catalog and reader for on-demand instructions and the injected body for explicit invocations."
   },
   "gpt-5.1-codex": {
     "file": "codex-fallback.md",
@@ -51,7 +60,10 @@
     "source": "https://chatgpt.com/backend-api/codex/models",
     "version": "2026-09-10",
     "selection": "Exact model entry; default personality, matching Codex ModelInfo rendering.",
-    "sha256": "0972574f9d43b6c30321624b9ba5eec3a47db32251b7ba6d94807bf5295170e3"
+    "sha256": "7d5033c3f56bba6e68c28a45167475b860c1921d97096b7b75eb1dd1b8a49a43",
+    "upstreamSha256": "0972574f9d43b6c30321624b9ba5eec3a47db32251b7ba6d94807bf5295170e3",
+    "adaptation": "yakitori-host-compatibility-v1",
+    "adaptationNotes": "Uses the current Yakitori skill catalog and reader for on-demand instructions and the injected body for explicit invocations."
   },
   "gpt-5.6-terra": {
     "file": "codex-gpt-5.6-sol.md",
@@ -59,7 +71,10 @@
     "source": "https://chatgpt.com/backend-api/codex/models",
     "version": "2026-09-10",
     "selection": "Exact model entry; default personality, matching Codex ModelInfo rendering.",
-    "sha256": "0972574f9d43b6c30321624b9ba5eec3a47db32251b7ba6d94807bf5295170e3"
+    "sha256": "7d5033c3f56bba6e68c28a45167475b860c1921d97096b7b75eb1dd1b8a49a43",
+    "upstreamSha256": "0972574f9d43b6c30321624b9ba5eec3a47db32251b7ba6d94807bf5295170e3",
+    "adaptation": "yakitori-host-compatibility-v1",
+    "adaptationNotes": "Uses the current Yakitori skill catalog and reader for on-demand instructions and the injected body for explicit invocations."
   },
   "gpt-5.6-luna": {
     "file": "codex-gpt-5.6-sol.md",
@@ -67,7 +82,10 @@
     "source": "https://chatgpt.com/backend-api/codex/models",
     "version": "2026-09-10",
     "selection": "Exact model entry; default personality, matching Codex ModelInfo rendering.",
-    "sha256": "0972574f9d43b6c30321624b9ba5eec3a47db32251b7ba6d94807bf5295170e3"
+    "sha256": "7d5033c3f56bba6e68c28a45167475b860c1921d97096b7b75eb1dd1b8a49a43",
+    "upstreamSha256": "0972574f9d43b6c30321624b9ba5eec3a47db32251b7ba6d94807bf5295170e3",
+    "adaptation": "yakitori-host-compatibility-v1",
+    "adaptationNotes": "Uses the current Yakitori skill catalog and reader for on-demand instructions and the injected body for explicit invocations."
   },
   "gpt-5.5": {
     "file": "codex-gpt-5.5.md",
@@ -217,7 +235,10 @@
     "source": "https://github.com/openai/codex/blob/7e8143a8970394e38830ff7b30143da539bd0a18/codex-rs/models-manager/models.json",
     "version": "7e8143a8970394e38830ff7b30143da539bd0a18",
     "selection": "Exact model instructions_template, trimmed; optional persistent, tools, approval and transport-specific blocks remain harness-owned. Literal connector_id example is retained, not a template variable to resolve.",
-    "sha256": "6df4f6b6b8d1ce39e103a724d36d77d712c5f8ed518ff7e43270554a3613954f"
+    "sha256": "e33b31d9b9c5702595466ca8e4e34a2c0ec9647764d1d28a4be0a374e808cc95",
+    "upstreamSha256": "6df4f6b6b8d1ce39e103a724d36d77d712c5f8ed518ff7e43270554a3613954f",
+    "adaptation": "yakitori-host-compatibility-v1",
+    "adaptationNotes": "Uses the current Yakitori skill catalog and reader for on-demand instructions and the injected body for explicit invocations."
   },
   "gpt-6.1-terra": {
     "file": "codex-gpt-6.1-terra.md",
@@ -225,6 +246,9 @@
     "source": "https://github.com/openai/codex/blob/7e8143a8970394e38830ff7b30143da539bd0a18/codex-rs/models-manager/models.json",
     "version": "7e8143a8970394e38830ff7b30143da539bd0a18",
     "selection": "Exact model instructions_template, trimmed; optional persistent, tools, approval and transport-specific blocks remain harness-owned. Literal connector_id example is retained, not a template variable to resolve.",
-    "sha256": "8e5e8f9a863bb360482e4d9fc000f1e4f1a85b1fdab7301dba58b36d1185b707"
+    "sha256": "fc87a60b00364e7491cb1dcde742d60f062db79530238dd68dd3f5023b2e3e23",
+    "upstreamSha256": "8e5e8f9a863bb360482e4d9fc000f1e4f1a85b1fdab7301dba58b36d1185b707",
+    "adaptation": "yakitori-host-compatibility-v1",
+    "adaptationNotes": "Uses the current Yakitori skill catalog and reader for on-demand instructions and the injected body for explicit invocations."
   }
 }

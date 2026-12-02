@@ -1,9 +1,17 @@
 import { isDeepStrictEqual } from "node:util"
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
-import type { JsonValue, ModelToolContentBlock } from "../../kernel/index.ts"
+import type {
+  JsonObject,
+  JsonValue,
+  ModelToolContentBlock,
+} from "../../kernel/index.ts"
 import { imageDecodeError } from "../models/prepare-model-image.ts"
 import { finalizeToolContent } from "./result-output.ts"
-import type { ToolExecutionContext, ToolExecutionResult } from "./types.ts"
+import type {
+  ToolExecutionContext,
+  ToolExecutionResult,
+  ToolFailure,
+} from "./types.ts"
 
 export async function mcpResult(
   value: JsonValue,
@@ -18,7 +26,7 @@ export async function mcpResult(
     text.push(value)
     parts.push({ type: "text", text: value })
   }
-  const visible: JsonValue[] = []
+  const visible: JsonObject[] = []
   for (const [index, block] of blocks.entries()) {
     const item = record(block)
     if (item === undefined) continue
@@ -48,19 +56,20 @@ export async function mcpResult(
       visible.push({ type: String(item.type), unsupported: true })
       continue
     }
-    if (
-      context.rolloutAssets === undefined ||
-      context.rolloutId === undefined ||
-      context.toolCallId === undefined
-    )
-      throw new Error("MCP media requires rollout asset storage.")
     // Reject oversized/invalid transport data before allocating the decoded snapshot.
-    if (data.length > 67_000_000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data))
-      throw new Error("Invalid or oversized MCP media payload.")
+    if (
+      !data.length ||
+      data.length > 67_000_000 ||
+      data.length % 4 === 1 ||
+      (data.endsWith("=") && data.length % 4 !== 0) ||
+      !/^[A-Za-z0-9+/]*={0,2}$/.test(data)
+    )
+      return invalidMedia("Invalid or oversized MCP media payload.")
     const bytes = Buffer.from(data, "base64")
     if (isImage) {
       const error = await imageDecodeError(bytes)
-      if (error !== undefined) throw new Error(`Invalid MCP image: ${error}`)
+      if (error !== undefined)
+        return invalidMedia(`Invalid MCP image: ${error}`)
     }
     const mediaType = isImage
       ? inspectImageBytes(bytes).mediaType
@@ -69,7 +78,13 @@ export async function mcpResult(
       mediaType === "application/pdf" &&
       bytes.subarray(0, 5).toString() !== "%PDF-"
     )
-      throw new Error("Invalid MCP PDF payload.")
+      return invalidMedia("Invalid MCP PDF payload.")
+    if (
+      context.rolloutAssets === undefined ||
+      context.rolloutId === undefined ||
+      context.toolCallId === undefined
+    )
+      throw new Error("MCP media requires rollout asset storage.")
     const saved = await context.rolloutAssets.saveToolFile(
       context.rolloutId,
       context.toolCallId,
@@ -110,11 +125,21 @@ export async function mcpResult(
   )
     appendText(JSON.stringify(structuredContent))
   const content = text.join("\n")
+  const structured =
+    structuredContent === undefined ? {} : { structuredContent }
+  const scriptOutput = {
+    ...structured,
+    content: visible.map(({ _meta, resource, ...block }) => {
+      if (resource === undefined) return block
+      const embedded = record(resource)
+      if (!embedded) return { ...block, resource }
+      const { _meta: resourceMeta, ...publicResource } = embedded
+      return { ...block, resource: publicResource }
+    }),
+  }
   const output = {
+    ...structured,
     content: visible,
-    ...(result?.structuredContent === undefined
-      ? {}
-      : { structuredContent: result.structuredContent }),
     // MCP metadata belongs to the host/UI, never the model projection.
     ...(result?._meta === undefined ? {} : { _meta: result._meta }),
   }
@@ -125,12 +150,33 @@ export async function mcpResult(
   // Text offload remains the common policy, while media never enters text truncation.
   return {
     ...base,
+    receipt: { storage: "spillable", scriptOutput },
     presentation: {
       async toModelContent(budget) {
         return finalizeToolContent(parts, budget, context)
       },
     },
   }
+}
+
+// Protocol.request rejects invalid wire results with the SDK's schema error.
+export function mcpResponseFailure(cause: unknown): ToolFailure {
+  if (
+    typeof cause !== "object" ||
+    cause === null ||
+    !("name" in cause) ||
+    cause.name !== "$ZodError" ||
+    !("issues" in cause) ||
+    !Array.isArray(cause.issues)
+  )
+    throw cause
+  const message =
+    "The MCP server returned a response that does not match the protocol schema."
+  return { ok: false, code: "invalid_mcp_result", message, content: message }
+}
+
+function invalidMedia(message: string): ToolFailure {
+  return { ok: false, code: "invalid_mcp_media", message, content: message }
 }
 
 function carriesStructuredContent(text: string, value: JsonValue): boolean {

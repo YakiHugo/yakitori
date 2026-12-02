@@ -818,6 +818,16 @@ export function parseBrowserDirectoryUploadRequest(
 // native transfers when their next progress notification arrives.
 export const browserDownloadSafetyBytes = 64 * 1024 * 1024
 
+// Navigation invalidates an unused arm, while an existing transfer may finish.
+export function browserDownloadObservationState(
+  state: unknown,
+  expired: unknown,
+): "pending" | "settled" {
+  return state === "progressing" || (state === "armed" && expired !== true)
+    ? "pending"
+    : "settled"
+}
+
 export type BrowserDownloadRequest =
   | Readonly<{
       action: "download_arm"

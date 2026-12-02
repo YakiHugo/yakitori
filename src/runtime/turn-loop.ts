@@ -1,3 +1,5 @@
+import { clippedFileObservations } from "../core/context-manager.ts"
+import { ToolResultBatch } from "./tool-result-batch.ts"
 import { isDeepStrictEqual } from "node:util"
 import type { ResponseItemEnvelope, TurnContextItem } from "../core/rollout.ts"
 import type {
@@ -103,8 +105,9 @@ import {
   throwIfAborted,
 } from "./model-stream-consumer.ts"
 import { assessModelRequest } from "./model-request-preflight.ts"
+import { RepeatedToolCalls } from "./repeated-tool-calls.ts"
 // Follow grok-build's bounded Length salvage, enabled by default in Yakitori.
-// Ordinary ToolUse loops remain unbounded. Unlike grok's adapters, Yakitori
+// Ordinary tool progress has no step limit. Unlike grok's adapters, Yakitori
 // retains Length alongside complete calls across providers, so its tool streak
 // guard also covers paths grok normalizes to ToolUse. Stop before another sample
 // can stream more tool effects. These are recovery safety bounds, not quotas.
@@ -535,6 +538,18 @@ async function executeTurnModelLoop(
   let timeToFirstTokenSamples = 0
   let lengthContinuations = 0
   let lengthToolStreak = 0
+  const repeatedTools = new RepeatedToolCalls()
+  const checkRepeatedTools = async () => {
+    const repeatedToolReminder = repeatedTools.beforeSampling()
+    if (repeatedToolReminder) {
+      await input.session.recordConversationItems(input.execution, [
+        envelope(input.input.submissionId, {
+          role: "developer",
+          content: [{ type: "text", text: repeatedToolReminder }],
+        }),
+      ])
+    }
+  }
   let continuingAnswer = false
   let continuationReminderNeeded = true
   let continuationNeedsCompaction = false
@@ -582,6 +597,7 @@ async function executeTurnModelLoop(
   for (;;) {
     let step: StepContext | undefined
     const pendingTools: Promise<PromiseSettledResult<void>>[] = []
+    let resultBatch = new ToolResultBatch()
     let pendingToolBatches = 0
     let backgroundWork: Promise<void> | undefined
     let backgroundFailure: { cause: unknown } | undefined
@@ -662,6 +678,8 @@ async function executeTurnModelLoop(
           ? await readModelCatalog(turn.requestSettings.target)
           : undefined
       step = captureStepContext({
+        ...(preparedContext.skillTool ? { skillTool: preparedContext.skillTool } : {}),
+        hasActiveGoal: preparedContext.hasActiveGoal === true,
         ...(!needsThreadModels || modelCatalog === undefined
           ? {}
           : { threadModelOverrides: modelCatalog }),
@@ -977,11 +995,13 @@ async function executeTurnModelLoop(
       )
       pendingContextInputs.push(...acceptedSteering)
       if (acceptedSteering.length > 0) {
+        repeatedTools.reset()
         answerItemIds.length = 0
         continuingAnswer = false
         continuationReminderNeeded = true
         continuationNeedsCompaction = false
       }
+      await checkRepeatedTools()
       if (continuingAnswer && continuationReminderNeeded) {
         await input.session.recordConversationItems(input.execution, [
           envelope(input.input.submissionId, {
@@ -1062,6 +1082,8 @@ async function executeTurnModelLoop(
           for (const outcome of outcomes) {
             if (outcome.status === "rejected") throw outcome.reason
           }
+          resultBatch = new ToolResultBatch()
+          await checkRepeatedTools()
           throwIfAborted(input.signal)
           const currentHistory = input.session.executionSnapshot(
             input.execution,
@@ -1194,7 +1216,11 @@ async function executeTurnModelLoop(
           .then(async () => {
             const onScheduled = () => ready.resolve()
             const toolsStartedAt = Date.now()
+            const historyOutputBudget = toolHistoryOutputBudget(
+              executionStep.configuration,
+            )
             const results = executeToolCalls({
+              historyOutputBudget,
               calls,
               startSignal: samplingAbort.signal,
               onScheduled,
@@ -1276,71 +1302,105 @@ async function executeTurnModelLoop(
             toolCalls += calls.length
             for await (const { call, item, result } of results) {
               await previousResults
-              const {
-                toolContentTruncated,
-                toolContentBlockCount,
-                ...modelContent
-              } = await finalizeToolOutput(
-                result,
-                {
-                  maxBytes: Number.MAX_SAFE_INTEGER,
-                  maxLines: Number.MAX_SAFE_INTEGER,
-                },
-                {
-                  workspaceRoot,
-                  rolloutId: metadata.rolloutId,
-                  toolCallId: call.id,
-                  ...(input.options.rolloutAssets === undefined
-                    ? {}
-                    : { rolloutAssets: input.options.rolloutAssets }),
-                },
-              )
-              const fileObservations =
-                toolContentTruncated !== true
-                  ? toolFileObservations(result)
-                  : []
-              const resultItem = {
-                ...envelope(input.input.submissionId, {
-                  role: "tool",
-                  toolCallId: call.id,
-                  ...modelContent,
-                  ...(!result.ok ? { isError: true } : {}),
-                  ...(call.toolKind === "tool_search"
-                    ? {
-                        toolSearch: {
-                          // Search is host-owned; its output is the executed selection,
-                          // including any PreToolUse rewrite.
-                          tools: result.ok
-                            ? (
-                                result.output as {
-                                  tools: readonly ModelToolDefinition[]
-                                }
-                              ).tools
-                            : [],
-                        },
-                      }
-                    : {}),
-                  ...(fileObservations.length === 0
-                    ? {}
-                    : { fileObservations }),
-                }),
-                historyOutputBudget: toolHistoryOutputBudget(
-                  executionStep.configuration,
-                ),
-                ...(toolContentBlockCount === undefined
-                  ? {}
-                  : { toolContentBlockCount }),
+              const projectionContext = {
+                workspaceRoot,
+                rolloutId: metadata.rolloutId,
+                toolCallId: call.id,
+                ...(input.options.rolloutAssets
+                  ? { rolloutAssets: input.options.rolloutAssets }
+                  : {}),
               }
-              await input.session.recordToolResult(
-                input.execution,
-                resultItem,
-                completeToolItem(
-                  toolPlan,
-                  { ...item, modelCallId },
-                  resultItem.id,
+              const original = envelope(input.input.submissionId, {
+                role: "tool",
+                toolCallId: call.id,
+                content: [],
+                ...(!result.ok ? { isError: true } : {}),
+                ...(call.toolKind === "tool_search"
+                  ? {
+                      toolSearch: {
+                        tools: result.ok
+                          ? (
+                              result.output as {
+                                tools: readonly ModelToolDefinition[]
+                              }
+                            ).tools
+                          : [],
+                      },
+                    }
+                  : {}),
+              })
+              const project = async (budget: typeof historyOutputBudget) => {
+                const {
+                  toolContentTruncated,
+                  retainedReadText,
+                  recoveryControls,
+                  toolContentBlockCount,
+                  content,
+                } = await finalizeToolOutput(
                   result,
-                  modelContent,
-                ),
+                  budget,
+                  projectionContext,
+                  "result.txt",
+                  item.name,
+                )
+                const grants = toolFileObservations(result)
+                const fileObservations = toolContentTruncated
+                  ? clippedFileObservations(grants, retainedReadText === true)
+                  : grants
+                return {
+                  // A complete recovery address has no smaller representation.
+                  // Keep later arrivals from rewriting the same disk artifact.
+                  indivisible:
+                    Boolean(recoveryControls?.length) &&
+                    content.every(
+                      (part) =>
+                        part.type !== "text" ||
+                        recoveryControls?.includes(part.text),
+                    ),
+                  envelope: {
+                    ...original,
+                    item: {
+                      ...original.item,
+                      role: "tool" as const,
+                      toolCallId: call.id,
+                      content,
+                      ...(fileObservations.length ? { fileObservations } : {}),
+                    },
+                    ...(toolContentBlockCount === undefined
+                      ? {}
+                      : { toolContentBlockCount }),
+                  },
+                }
+              }
+              const resultItem = await resultBatch.record(
+                await project(historyOutputBudget),
+                project,
+                historyOutputBudget,
+                async (current, previous) =>
+                  input.session.recordToolResult(
+                    input.execution,
+                    current,
+                    await completeToolItem(
+                      toolPlan,
+                      { ...item, modelCallId },
+                      current.id,
+                      result,
+                      { content: current.item.content },
+                      {
+                        historyOutputBudget,
+                        rolloutAssets: input.options.rolloutAssets,
+                        rolloutId: metadata.rolloutId,
+                      },
+                    ),
+                    previous,
+                  ),
+              )
+              repeatedTools.observe(
+                item.name,
+                item.input,
+                toolPlan.get(item.name)?.effect,
+                result,
+                resultItem.item,
               )
             }
             toolDurationMs += Date.now() - toolsStartedAt

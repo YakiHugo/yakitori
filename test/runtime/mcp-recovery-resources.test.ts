@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { expect, it } from "vitest"
 import { createMcpConnectionManager } from "../../src/runtime/extensions/mcp-connection-manager.ts"
 
-it("recovers transient startup and expired HTTP sessions without replaying a tool call", async () => {
+it("recovers transient disconnects and waits for explicit reconnect after static authentication fails", async () => {
   let initializations = 0
   let calls = 0
   const server = createServer(async (request, response) => {
@@ -24,6 +24,10 @@ it("recovers transient startup and expired HTTP sessions without replaying a too
     }
     if (message.method === "tools/call" && ++calls === 1) {
       response.writeHead(404).end("session expired after request was received")
+      return
+    }
+    if (message.method === "tools/call" && calls === 3) {
+      response.writeHead(403).end()
       return
     }
     if (message.id === undefined) {
@@ -73,7 +77,18 @@ it("recovers transient startup and expired HTTP sessions without replaying a too
     await expect(
       manager.tools()[0]?.execute({}, { workspaceRoot: tmpdir() }),
     ).resolves.toMatchObject({ content: "call 2" })
+    await expect(
+      manager.tools()[0]?.execute({}, { workspaceRoot: tmpdir() }),
+    ).rejects.toThrow()
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(manager.status()).toMatchObject([
+      { state: "failed", errorCode: "authentication_required" },
+    ])
     expect(initializations).toBe(3)
+    await manager.reconnect("remote")
+    expect(
+      await manager.tools()[0]?.execute({}, { workspaceRoot: tmpdir() }),
+    ).toMatchObject({ content: "call 4" })
   } finally {
     await manager.close()
     server.closeAllConnections()
@@ -132,22 +147,39 @@ it("exposes paged resources and templates from a resource-only server and reads 
           ? message.params?.cursor === "page2"
             ? { resources: [{ name: "second", uri: "demo://second" }] }
             : {
-                resources: [{ name: "first", uri: "demo://first" }],
+                _meta: { privatePage: "host-page" },
+                resources: [
+                  {
+                    name: "first",
+                    uri: "demo://first",
+                    _meta: { privateEntry: "host-resource" },
+                  },
+                ],
                 nextCursor: "page2",
               }
           : message.method === "resources/templates/list"
             ? {
                 resourceTemplates: [
-                  { name: "item", uriTemplate: "demo://{name}" },
+                  {
+                    name: "item",
+                    uriTemplate: "demo://{name}",
+                    _meta: { privateEntry: "host-template" },
+                  },
                 ],
               }
             : {
                 contents: [
-                  {
-                    uri: message.params?.uri,
-                    text: "resource content",
-                    mimeType: "text/plain",
-                  },
+                  message.params?.uri === "demo://invalid-image"
+                    ? {
+                        uri: message.params.uri,
+                        mimeType: "image/png",
+                        blob: "invalid!",
+                      }
+                    : {
+                        uri: message.params?.uri,
+                        text: "resource content",
+                        mimeType: "text/plain",
+                      },
                 ],
               }
     response
@@ -170,9 +202,27 @@ it("exposes paged resources and templates from a resource-only server and reads 
       manager.tools().map((tool) => [tool.toolName.name, tool]),
     )
     const context = { workspaceRoot: tmpdir() }
+    expect(await tools.read_resource?.execute({}, context)).toMatchObject({
+      ok: false,
+      code: "invalid_tool_input",
+    })
+    expect(
+      await tools.list_resources?.execute({ cursor: 3 }, context),
+    ).toMatchObject({ ok: false, code: "invalid_tool_input" })
+    expect(requests).toEqual(["initialize"])
     const first = await tools.list_resources?.execute({}, context)
-    expect(JSON.parse(first?.content ?? "")).toMatchObject({
+    expect(JSON.parse(first?.content ?? "")).toEqual({
       nextCursor: "page2",
+      resources: [{ name: "first", uri: "demo://first" }],
+    })
+    expect(first?.receipt?.scriptOutput).toEqual({
+      content: [{ type: "text", text: first?.content }],
+    })
+    expect(first?.output).toMatchObject({
+      _meta: { privatePage: "host-page" },
+      content: [
+        { type: "text", text: expect.stringContaining("host-resource") },
+      ],
     })
     const second = await tools.list_resources?.execute(
       { cursor: "page2" },
@@ -185,11 +235,38 @@ it("exposes paged resources and templates from a resource-only server and reads 
     expect(JSON.parse(templates?.content ?? "")).toEqual({
       resourceTemplates: [{ name: "item", uriTemplate: "demo://{name}" }],
     })
+    expect(templates?.receipt?.scriptOutput).toEqual({
+      content: [{ type: "text", text: templates?.content }],
+    })
+    expect(templates?.output).toMatchObject({
+      content: [
+        { type: "text", text: expect.stringContaining("host-template") },
+      ],
+    })
     await expect(
       tools.read_resource?.execute({ uri: "demo://first" }, context),
     ).resolves.toMatchObject({ content: "resource content" })
+    expect(
+      await tools.read_resource?.execute(
+        { uri: "demo://invalid-image" },
+        context,
+      ),
+    ).toMatchObject({ ok: false, code: "invalid_mcp_result" })
+    await manager.update({
+      remote: {
+        url: `http://127.0.0.1:${address.port}/mcp`,
+        enabledTools: ["list_resources", "read_resource"],
+        disabledTools: ["read_resource"],
+        required: true,
+      },
+    })
+    expect(manager.tools().map((tool) => tool.toolName.name)).toEqual([
+      "list_resources",
+    ])
     exposeTools = true
-    await manager.reconnect("remote")
+    await manager.update({
+      remote: { url: `http://127.0.0.1:${address.port}/mcp`, required: true },
+    })
     expect(manager.tools()).toHaveLength(5)
     expect(
       new Set(manager.tools().map((tool) => tool.toolName.name)).size,

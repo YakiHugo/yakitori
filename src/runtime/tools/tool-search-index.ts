@@ -128,18 +128,25 @@ function bm25TermScore(
   )
 }
 
+const wordSegmenter = new Intl.Segmenter("zh", { granularity: "word" })
+
 function tokenize(value: string): string[] {
-  return (
-    splitIdentifier(value)
-      .toLowerCase()
-      .match(/[\p{L}\p{N}]+/gu) ?? []
-  )
+  const words = splitIdentifier(value).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  return words.flatMap((word) => {
+    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(word))
+      return Array.from(wordSegmenter.segment(word), (part) => part.segment)
+    if (/^[a-z]+ies$/u.test(word) && word.length > 4) return word.replace(/ies$/u, "y")
+    if (/^[a-z]+s$/u.test(word) && word.length > 3 && !/(ss|us|is)$/u.test(word))
+      return word.slice(0, -1)
+    return word
+  })
 }
 
 function splitIdentifier(value: string): string {
   return value
     .replaceAll("__", " ")
     .replaceAll(/[_-]+/gu, " ")
+    .replaceAll(/([\p{Lu}]+)([\p{Lu}][\p{Ll}])/gu, "$1 $2")
     .replaceAll(/([\p{Ll}\d])([\p{Lu}])/gu, "$1 $2")
 }
 

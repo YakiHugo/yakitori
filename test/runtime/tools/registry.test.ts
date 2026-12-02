@@ -28,9 +28,12 @@ describe("finalized tool router", () => {
     ]
     const defaults = createToolRegistry()
     const router = finalize(defaults, new Set(defaults.trustedToolNames()))
-    expect(router.definitions.map(({ name }) => name)).toEqual(
+    expect(router.modelDefinitions.map(({ name }) => name)).toEqual(
       expect.arrayContaining(collaborationTools),
     )
+    expect(router.search("帮我查找历史对话")[0]?.name).toBe("list_threads")
+    expect(router.definitions.some(({ name }) => name === "list_threads")).toBe(false)
+    expect(router.deferredDefinitions.some(({ name }) => name === "read_document")).toBe(true)
 
     const restricted = createToolRegistry(
       createDefaultTools({ includeMultiAgent: false }),
@@ -86,7 +89,7 @@ describe("finalized tool router", () => {
     expect(router.supportsParallelToolCalls("exec_command")).toBe(true)
     expect(router.supportsParallelToolCalls("read_file")).toBe(true)
     expect(router.supportsParallelToolCalls("spawn_agent")).toBe(false)
-    expect(router.supportsParallelToolCalls("list_agents")).toBe(false)
+    expect(router.supportsParallelToolCalls("list_agents")).toBe(true)
   })
 
   it("rejects duplicate tool names before a Step is finalized", () => {
@@ -422,7 +425,7 @@ describe("finalized tool router", () => {
           "dashboards",
           "deferred",
         ),
-        description: "Find observability views",
+        description: "Find observability views using XMLParsers",
         inputSchema: {
           type: "object",
           properties: {
@@ -450,9 +453,11 @@ describe("finalized tool router", () => {
     ])
 
     const step = finalize(registry, new Set())
+    await expect(step.execute("tool_search", { query: "events", bogus: "x" }, { workspaceRoot: "/" })).resolves.toMatchObject({ ok: false, code: "invalid_tool_input" })
     expect(step.search("grafana-ai__SearchDashboards")[0]?.name).toBe(
       "grafana-ai__SearchDashboards",
     )
+    expect(step.search("parser")[0]?.name).toBe("grafana-ai__SearchDashboards")
     expect(step.search("search dashboards")[0]?.name).toBe(
       "grafana-ai__SearchDashboards",
     )
@@ -718,7 +723,7 @@ describe("finalized tool router", () => {
     })
 
     const requirements = await Promise.all(
-      router.definitions.map(async (definition) => {
+      router.modelDefinitions.map(async (definition) => {
         const requirement = await router.approvalRequirement(
           definition.name,
           approvalInput(definition.name),
@@ -757,14 +762,9 @@ describe("finalized tool router", () => {
       send_message_to_thread: "none",
       wait_threads: "none",
       tool_search: "none",
+      run_script: "none",
     })
-    await expect(
-      router.approvalRequirement(
-        "run_script",
-        {},
-        { workspaceRoot: process.cwd() },
-      ),
-    ).resolves.toEqual({ kind: "none" })
+
 
     expect(
       router.describeExecution("exec_command", { cmd: "git status" }),

@@ -82,6 +82,77 @@ describe("tool execution gate", () => {
       gate.reserve(true, undefined).run(async () => "next"),
     ).resolves.toBe("next")
   })
+
+  it("admits a ready parallel waiter behind an unready parallel waiter without crossing an exclusive barrier", async () => {
+    const gate = createToolExecutionGate()
+    const events: string[] = []
+    const blockedParallelEntered = deferred<void>()
+    const releaseBlockedParallel = deferred<void>()
+    const writerEntered = deferred<void>()
+    const releaseWriter = deferred<void>()
+    const trailingReaderEntered = deferred<void>()
+
+    const pendingParallel = gate.reserve(true, undefined)
+    const readyParallel = gate.reserve(true, undefined)
+    const exclusive = gate.reserve(false, undefined)
+    const trailingParallel = gate.reserve(true, undefined)
+
+    const readyRun = readyParallel.run(async () => {
+      events.push("start:ready_parallel")
+      events.push("end:ready_parallel")
+    })
+    const exclusiveRun = exclusive.run(async () => {
+      events.push("start:exclusive")
+      writerEntered.resolve()
+      await releaseWriter.promise
+      events.push("end:exclusive")
+    })
+    const trailingRun = trailingParallel.run(async () => {
+      events.push("start:trailing_parallel")
+      trailingReaderEntered.resolve()
+    })
+
+    // ready_parallel finishes immediately even though pendingParallel is not ready yet.
+    await readyRun
+    expect(events).toEqual(["start:ready_parallel", "end:ready_parallel"])
+
+    // Now the earlier parallel waiter becomes ready; exclusive still waits for it.
+    const pendingRun = pendingParallel.run(async () => {
+      events.push("start:pending_parallel")
+      blockedParallelEntered.resolve()
+      await releaseBlockedParallel.promise
+      events.push("end:pending_parallel")
+    })
+    await blockedParallelEntered.promise
+    expect(events).toEqual([
+      "start:ready_parallel",
+      "end:ready_parallel",
+      "start:pending_parallel",
+    ])
+
+    releaseBlockedParallel.resolve()
+    await writerEntered.promise
+    expect(events).toEqual([
+      "start:ready_parallel",
+      "end:ready_parallel",
+      "start:pending_parallel",
+      "end:pending_parallel",
+      "start:exclusive",
+    ])
+
+    releaseWriter.resolve()
+    await trailingReaderEntered.promise
+    await Promise.all([pendingRun, exclusiveRun, trailingRun])
+    expect(events).toEqual([
+      "start:ready_parallel",
+      "end:ready_parallel",
+      "start:pending_parallel",
+      "end:pending_parallel",
+      "start:exclusive",
+      "end:exclusive",
+      "start:trailing_parallel",
+    ])
+  })
 })
 
 function deferred<T>() {

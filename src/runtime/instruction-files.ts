@@ -48,6 +48,7 @@ export function utf8Prefix(text: string, maxBytes: number): string {
 export async function readInstructionPrefix(
   path: string,
   maxBytes: number,
+  byteOffset = 0,
 ): Promise<InstructionPrefix> {
   const file = await open(path, "r")
   try {
@@ -58,7 +59,7 @@ export async function readInstructionPrefix(
         buffer,
         used,
         buffer.length - used,
-        used,
+        byteOffset + used,
       )
       if (bytesRead === 0) break
       used += bytesRead

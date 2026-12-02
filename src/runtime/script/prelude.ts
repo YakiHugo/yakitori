@@ -6,7 +6,11 @@ export const scriptPrelude = `(function(call, text, show, received) {
   const then = Promise.prototype.then, string = String;
   const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
   const failure = error => {
-    try { return stringify({ok:false,code:'script_error',message:string(error)}); }
+    try {
+      const message = string(error);
+      const stack = error && typeof error.stack === 'string' ? error.stack : '';
+      return stringify({ok:false,code:'script_error',message:stack ? message + '\\n' + stack : message});
+    }
     catch { return '{"ok":false,"code":"script_error","message":"The script threw an unreadable error."}'; }
   };
   const output = (...values) => text(values.map(value => typeof value === 'string' ? value : value === undefined ? 'undefined' : stringify(value)).join(' '));

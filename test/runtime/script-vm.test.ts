@@ -2,8 +2,10 @@ import { readFile } from "node:fs/promises"
 import { Worker } from "node:worker_threads"
 import { expect, it } from "vitest"
 import type { JsonValue } from "../../src/kernel/index.ts"
+import { RepeatedToolCalls } from "../../src/runtime/repeated-tool-calls.ts"
 import { runScript } from "../../src/runtime/script/host.ts"
 import type { ScriptWorkerMessage } from "../../src/runtime/script/protocol.ts"
+import { createRunScriptTool } from "../../src/runtime/tools/run-script.ts"
 import type {
   ComposedToolResult,
   ToolExecutionContext,
@@ -44,6 +46,43 @@ it("computes in a fresh VM without ambient Node, network or filesystem access", 
   expect(
     (await runScript("return typeof marker", null, noCalls)).outcome,
   ).toEqual({ ok: true, value: "undefined" })
+})
+
+it("counts repeated pure script results and permits scripts that keep changing host state", async () => {
+  const tool = createRunScriptTool()
+  const calls = new RepeatedToolCalls()
+  let changes = 0
+  const context: ToolExecutionContext = {
+    workspaceRoot: "/",
+    toolCalls: {
+      async execute(name) {
+        if (name !== "increment") throw new Error("Unexpected tool call")
+        changes++
+        return reply(null)
+      },
+    },
+  }
+  async function sample(mutate: boolean) {
+    const input = {
+      code: "if (args.mutate) await tools.call('increment', {}); return 1",
+      arguments: { mutate },
+    }
+    const result = await tool.execute(input, context)
+    if (!result.ok) throw new Error(result.message)
+    expect(result.content).toBe("1")
+    calls.observe(tool.toolName.name, input, tool.effect, result, {
+      content: [{ type: "text", text: result.content }],
+    })
+    return calls.beforeSampling()
+  }
+  for (let i = 1; i < 12; i++) {
+    const reminder = await sample(false)
+    if (i === 3) expect(reminder).toContain("3 consecutive times")
+  }
+  await expect(sample(false)).rejects.toThrow("12 consecutive calls")
+  expect(changes).toBe(0)
+  for (let i = 0; i < 13; i++) expect(await sample(true)).toBeUndefined()
+  expect(changes).toBe(13)
 })
 
 it("delivers tool results before resuming the guest and forwards only owned media", async () => {
@@ -119,6 +158,37 @@ it("marks oversized completed replies without granting unseen file revisions", a
   })
   expect(observations.latest("/file")).toBeUndefined()
   expect(result.fileObservations).toEqual([])
+})
+
+it("retains the child failure and guest stack for diagnostics", async () => {
+  const failed = await runScript("return await tools.call('large', {})", null, {
+    ...noCalls,
+    toolCalls: {
+      execute: async () => ({
+        toolCallId: "child",
+        result: {
+          ok: false,
+          code: "child_failure",
+          message: "No such file",
+          content: "No such file",
+        },
+        content: [{ type: "text", text: "x".repeat(2 * 1024 * 1024) }],
+      }),
+    },
+  })
+  expect(failed.outcome).toMatchObject({
+    ok: true,
+    value: { ok: false, truncated: true, message: "No such file" },
+  })
+  const thrown = await runScript(
+    "function namedGuestFrame(){throw new Error('failed')} namedGuestFrame()",
+    null,
+    noCalls,
+  )
+  expect(thrown.outcome).toMatchObject({
+    ok: false,
+    message: expect.stringContaining("namedGuestFrame"),
+  })
 })
 
 it("does not acknowledge a tool reply that the guest cannot decode", async () => {

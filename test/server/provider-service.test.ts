@@ -8,6 +8,12 @@ import {
   type ModelRequest,
 } from "../../src/runtime/index.ts"
 import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
+import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
+import { executeToolCalls } from "../../src/runtime/tool-execution.ts"
+import { createToolExecutionGate } from "../../src/runtime/tool-execution-gate.ts"
+import { createVisibleFileObservations } from "../../src/runtime/tools/visible-file-observations.ts"
+import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
+import { resolveToolPermissionRequest } from "../../src/runtime/tool-permissions.ts"
 import { ConfigurationError } from "../../src/server/config-errors.ts"
 import { createModelSourceTool } from "../../src/server/model-source-tools.ts"
 import {
@@ -71,6 +77,378 @@ const configuration = {
 } as const
 
 describe("provider configuration", () => {
+  it("requests approval before using a new credential binding or changing a model source", async () => {
+    const { service } = await fixture()
+    const saved = await service.write({
+      id: "personal",
+      configuration,
+      apiKey: "test-key",
+    })
+    const registry = createToolRegistry([createModelSourceTool(service)])
+    const plan = registry.finalize({
+      enabledTrustedTools: new Set(["configure_model_sources"]),
+      customToolMode: "function",
+      wireProtocol: "meta_dispatch",
+    })
+    const context = { workspaceRoot: tmpdir() }
+    const permission = async (args: Record<string, unknown>) =>
+      resolveToolPermissionRequest(
+        await plan.approvalRequirement(
+          "configure_model_sources",
+          args,
+          context,
+        ),
+        "auto_file_tools",
+      )
+    try {
+      for (const args of [
+        {
+          action: "discover",
+          id: "personal",
+          base_url: "https://catalog.example/v1",
+        },
+        {
+          action: "preview",
+          id: "personal",
+          model_ids: [],
+          api_backend: "messages",
+        },
+        {
+          action: "preview",
+          base_url: "https://catalog.example/v1",
+          env_key: "FIXTURE_MODEL_KEY",
+        },
+        {
+          action: "discover",
+          base_url: "https://catalog.example/v1",
+          api_key: "test-key",
+        },
+        { action: "save", id: "personal" },
+        { action: "remove", id: "personal" },
+        { action: "move", id: "personal" },
+        { action: "restore", undo_id: saved.undoId },
+      ]) {
+        const requirement = await permission(args)
+        expect(requirement).toMatchObject({
+          action: "model_source_change",
+          subject: expect.stringContaining(args.action),
+        })
+        expect(JSON.stringify(requirement)).not.toContain("test-key")
+      }
+      for (const args of [
+        { action: "list" },
+        { action: "discover", id: "personal" },
+        {
+          action: "preview",
+          id: "personal",
+          base_url: "https://catalog.example/v1",
+          model_ids: ["chosen"],
+        },
+        {
+          action: "discover",
+          authentication: "none",
+          base_url: "https://catalog.example/v1",
+        },
+      ])
+        expect(await permission(args)).toBeUndefined()
+      // Settings can change while another tool waits for approval in this batch.
+      const read = { action: "discover", id: "personal" }
+      expect(await permission(read)).toBeUndefined()
+      await service.write({
+        id: "personal",
+        configuration: {
+          ...configuration,
+          baseURL: "http://127.0.0.1:2/v1",
+          enabled: false,
+        },
+        apiKey: "replacement",
+      })
+      const fetch = vi.fn()
+      vi.stubGlobal("fetch", fetch)
+      expect(
+        await plan.execute("configure_model_sources", read, context),
+      ).toMatchObject({
+        ok: false,
+        message: expect.stringContaining("source changed"),
+      })
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      await plan.release()
+      await registry.dispose()
+    }
+  })
+
+  it("shows the destination path and sends no catalog request when a same-host change is denied", async () => {
+    const { service } = await fixture()
+    const requests: (string | undefined)[] = []
+    const endpoint = createServer((request, response) => {
+      requests.push(request.url)
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ data: [{ id: "fixture-model" }] }))
+    })
+    await new Promise<void>((resolve) =>
+      endpoint.listen(0, "127.0.0.1", resolve),
+    )
+    const registry = createToolRegistry([createModelSourceTool(service)])
+    const toolPlan = registry.finalize({
+      enabledTrustedTools: new Set(["configure_model_sources"]),
+      customToolMode: "function",
+      wireProtocol: "meta_dispatch",
+    })
+    try {
+      const address = endpoint.address()
+      if (!address || typeof address === "string")
+        throw new Error("Missing fixture endpoint")
+      const origin = `http://127.0.0.1:${address.port}`
+      const destination = `${origin}/tenant-b/v1`
+      await service.write({
+        id: "personal",
+        configuration: {
+          ...configuration,
+          baseURL: `${origin}/tenant-a/v1`,
+          enabled: false,
+        },
+        apiKey: "fixture-stored-key",
+      })
+      const permissionGate = createPermissionGate()
+      const results = await Array.fromAsync(
+        executeToolCalls({
+          toolPlan,
+          permissionGate,
+          toolExecutionGate: createToolExecutionGate(),
+          workspaceRoot: tmpdir(),
+          threadId: "thread_test",
+          turnId: "turn_test",
+          rolloutId: "rollout_test",
+          documentReading: { nativePdf: false, images: false },
+          historyOutputBudget: { maxBytes: 8192, maxLines: 100 },
+          signal: new AbortController().signal,
+          approvalPolicy: "auto_file_tools",
+          permissionTimeoutMs: 2000,
+          visibleFileObservations: createVisibleFileObservations(),
+          rolloutAssets: undefined,
+          recordToolStarted: async () => {},
+          recordNestedToolResult: async () => {},
+          reportOperationalFailure: (cause) => {
+            throw cause
+          },
+          publishPermissionEvent(event) {
+            if (event.type !== "permission.requested") return
+            expect(event.subject).toContain(destination)
+            expect(JSON.stringify(event)).not.toContain("fixture-stored-key")
+            expect(
+              permissionGate.resolve({
+                sessionId: event.sessionId,
+                turnId: event.turnId,
+                permissionRequestId: event.permissionRequestId,
+                behavior: "deny",
+              }),
+            ).toBe(true)
+          },
+          calls: [
+            {
+              type: "tool_call",
+              id: "catalog",
+              name: "use_tool",
+              input: {
+                tool_name: "configure_model_sources",
+                tool_input: {
+                  action: "discover",
+                  id: "personal",
+                  base_url: destination,
+                },
+              },
+            },
+          ],
+        }),
+      )
+      expect(results.map((entry) => entry.result)).toMatchObject([
+        { ok: false, code: "permission_deny" },
+      ])
+      expect(requests).toEqual([])
+    } finally {
+      await toolPlan.release()
+      await registry.dispose()
+      endpoint.closeAllConnections()
+      await new Promise<void>((resolve) => endpoint.close(() => resolve()))
+    }
+  })
+
+  it("clears the environment binding when the tool switches to a different credential source", async () => {
+    const { service } = await fixture()
+    await service.write({
+      id: "personal",
+      configuration: {
+        ...configuration,
+        authentication: "environment",
+        envKey: "SOURCE_TOKEN",
+      },
+    })
+    const tool = createModelSourceTool(service)
+    for (const authentication of ["none", "stored"]) {
+      const result = await tool.execute(
+        { action: "preview", id: "personal", authentication },
+        { workspaceRoot: tmpdir() },
+      )
+      expect(result).toMatchObject({
+        ok: true,
+        output: { configuration: { authentication } },
+      })
+      if (
+        !result.ok ||
+        typeof result.output !== "object" ||
+        !result.output ||
+        !("configuration" in result.output)
+      )
+        throw new Error("Missing preview")
+      expect(result.output.configuration).not.toHaveProperty("envKey")
+    }
+  })
+
+  it("aborts catalog discovery before a model-authored save can persist the source", async () => {
+    const { service } = await fixture()
+    const started = Promise.withResolvers<AbortSignal>()
+    vi.stubGlobal("fetch", (_url: URL, { signal }: RequestInit) => {
+      if (!signal)
+        throw new Error("Catalog request did not receive the turn signal")
+      started.resolve(signal)
+      return new Promise<Response>((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      )
+    })
+    const controller = new AbortController()
+    const tool = createModelSourceTool(service)
+    const pending = tool.execute(
+      {
+        action: "save",
+        base_url: "https://catalog.example/v1",
+        authentication: "none",
+      },
+      { workspaceRoot: tmpdir(), signal: controller.signal },
+    )
+    const signal = await started.promise
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" })
+    expect(signal.aborted).toBe(true)
+    expect((await service.read()).providers).toEqual([])
+  })
+
+  it.each([
+    "list",
+    "discover",
+  ])("cancels %s while its execution or approval is reading source configuration", async (action) => {
+    const { service, userConfig } = await fixture()
+    const configuration = await userConfig.readConfiguration()
+    const reading = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    vi.spyOn(userConfig, "readConfiguration").mockImplementationOnce(
+      async () => {
+        reading.resolve()
+        await release.promise
+        return configuration
+      },
+    )
+    const registry = createToolRegistry([createModelSourceTool(service)])
+    const toolPlan = registry.finalize({
+      enabledTrustedTools: new Set(["configure_model_sources"]),
+      customToolMode: "function",
+      wireProtocol: "eager",
+    })
+    const controller = new AbortController()
+    const pending = Array.fromAsync(
+      executeToolCalls({
+        toolPlan,
+        calls: [
+          {
+            type: "tool_call",
+            id: "call",
+            name: "configure_model_sources",
+            input: { action, id: "personal" },
+          },
+        ],
+        signal: controller.signal,
+        documentReading: { nativePdf: false, images: false },
+        historyOutputBudget: { maxBytes: 1024, maxLines: 10 },
+        threadId: "thread",
+        turnId: "turn",
+        rolloutId: "rollout",
+        workspaceRoot: tmpdir(),
+        permissionGate: createPermissionGate(),
+        toolExecutionGate: createToolExecutionGate(),
+        approvalPolicy: "auto_file_tools",
+        permissionTimeoutMs: 2000,
+        visibleFileObservations: createVisibleFileObservations(),
+        rolloutAssets: undefined,
+        recordToolStarted: async () => {},
+        recordNestedToolResult: async () => {},
+        publishPermissionEvent: () => {
+          throw new Error("Cancelled preparation requested permission")
+        },
+        reportOperationalFailure: (cause) => {
+          throw cause
+        },
+      }),
+    )
+    try {
+      await reading.promise
+      controller.abort()
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" })
+    } finally {
+      release.resolve()
+      await toolPlan.release()
+      await registry.dispose()
+    }
+  })
+
+  it.each([
+    false,
+    true,
+  ])("cancels a refresh of all sources with a concurrent host reload: %s", async (shared) => {
+    const { service, userConfig, applied } = await fixture()
+    await userConfig.writeValue({
+      keyPath: ["model_providers", "personal"],
+      value: providerConfigValue({ ...configuration, authentication: "none" }),
+    })
+    const started = Promise.withResolvers<AbortSignal>()
+    const response = Promise.withResolvers<Response>()
+    vi.stubGlobal("fetch", (_url: URL, { signal }: RequestInit) => {
+      if (!signal) throw new Error("Missing catalog request signal")
+      started.resolve(signal)
+      signal.addEventListener("abort", () => response.reject(signal.reason), {
+        once: true,
+      })
+      return response.promise
+    })
+    const controller = new AbortController()
+    const reloading = vi.spyOn(service, "reload")
+    const host = shared ? service.reload() : undefined
+    if (host) await started.promise
+    const refresh = createModelSourceTool(service).execute(
+      { action: "refresh" },
+      { workspaceRoot: tmpdir(), signal: controller.signal },
+    )
+    const networkSignal = await started.promise
+    await expect
+      .poll(() =>
+        reloading.mock.calls.some(([signal]) => signal === controller.signal),
+      )
+      .toBe(true)
+    controller.abort()
+    await expect(refresh).rejects.toMatchObject({ name: "AbortError" })
+    if (host) {
+      expect(networkSignal.aborted).toBe(false)
+      response.resolve(Response.json({ data: [{ id: "coding-model" }] }))
+      expect(await host).toHaveProperty("personal")
+      expect(applied).toHaveBeenCalledOnce()
+    } else {
+      await expect.poll(() => networkSignal.aborted).toBe(true)
+      expect(applied).not.toHaveBeenCalled()
+    }
+  })
+
   it("applies account metadata changes without requiring another catalog request", async () => {
     const fetch = vi
       .fn()
