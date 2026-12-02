@@ -83,6 +83,55 @@ async function main() {
     await window.webContents.executeJavaScript(
       "yakitoriDesktop.browser.viewport({tabId:'fixture_a',visible:true,x:0,y:0,width:550,height:460})",
     )
+    phase = "read hidden web contents"
+    const [temporary, retained] = await Promise.all([
+      browser.request(
+        {
+          action: "read_url",
+          tabId: "agent_tab_transient",
+          url: `${origin}/form`,
+          selector: "h1",
+        },
+        owner,
+      ),
+      browser.request(
+        {
+          action: "read_url",
+          tabId: "agent_tab_retained",
+          url: `${origin}/tab`,
+          selector: "button",
+          keep: true,
+        },
+        owner,
+      ),
+    ])
+    assert.equal(temporary.text, "Owned form")
+    assert.equal(retained.text, "Open child")
+    const afterReads = await list()
+    assert.equal(
+      afterReads.find((row) => row.active)?.target.tabId,
+      first.tabId,
+    )
+    assert(
+      !afterReads.some((row) => row.target.tabId === "agent_tab_transient"),
+    )
+    const kept = afterReads.find(
+      (row) => row.target.tabId === "agent_tab_retained",
+    )
+    assert(kept)
+    assert.equal(
+      (
+        await browser.request(
+          { action: "read_page", target: kept.target, selector: "button" },
+          owner,
+        )
+      ).text,
+      "Open child",
+    )
+    await browser.request(
+      { action: "close", target: kept.target, fromUrl: kept.url },
+      owner,
+    )
     const click = async (label) => {
       const observed = await browser.request(
         { action: "observe", target: first },

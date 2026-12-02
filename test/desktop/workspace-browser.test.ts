@@ -12,6 +12,7 @@ import { parseBrowserNavigationRequest } from "../../src/protocol/desktop-browse
 type IpcEvent = { sender: unknown; senderFrame: unknown }
 type Handler = (event: IpcEvent, input: unknown) => unknown
 const electron = vi.hoisted(() => ({
+  configureNextView: vi.fn<() => void>(),
   handlers: new Map<string, Handler>(),
   views: [] as Array<{
     options: unknown
@@ -94,12 +95,14 @@ vi.mock("electron", async () => {
       setBounds = vi.fn()
       constructor(public options: unknown) {
         electron.views.push(this)
+        electron.configureNextView()
       }
     },
   }
 })
 
 beforeEach(() => {
+  electron.configureNextView.mockReset()
   electron.profile.on.mockClear()
   electron.profile.off.mockClear()
   electron.handlers.clear()
@@ -148,6 +151,103 @@ function setup() {
   }
   return { call, window, sent, event, browser, controller }
 }
+
+it.each([
+  "cancel",
+  "navigation failure",
+  "close failure",
+] as const)("disposes an unpublished read after %s and retains ownership until native close is confirmed", async (scenario) => {
+  const { browser, call, sent } = setup()
+  call("create", { tabId: "original", url: "https://original.test/" })
+  const started = Promise.withResolvers<void>()
+  const navigation = Promise.withResolvers<void>()
+  const closing = Promise.withResolvers<void>()
+  const cancellation = new AbortController()
+  const owner = { sessionId: "session_owned", turnId: "turn_owned" }
+  const tabId = "agent_tab_read"
+  let destroyed = false
+  electron.configureNextView.mockImplementationOnce(() => {
+    const page = electron.views.at(-1)?.webContents
+    if (!page) throw new Error("Missing read view")
+    const events = new EventEmitter()
+    let attached = false
+    Object.assign(page, {
+      isDevToolsOpened: () => false,
+      isDestroyed: () => destroyed,
+      debugger: Object.assign(events, {
+        isAttached: () => attached,
+        attach: () => {
+          attached = true
+        },
+        detach: () => {
+          attached = false
+          events.emit("detach")
+        },
+      }),
+      loadURL: () => {
+        started.resolve()
+        return navigation.promise
+      },
+    })
+    page.close.mockImplementation(() => {
+      closing.resolve()
+      if (scenario === "close failure" && page.close.mock.calls.length === 1)
+        throw new Error("Native close failed")
+      if (scenario !== "cancel") {
+        destroyed = true
+        page.emit("destroyed")
+      }
+    })
+  })
+  const reading = browser.request(
+    {
+      action: "read_url",
+      tabId,
+      url: "https://pending.test/",
+      keep: true,
+    },
+    cancellation.signal,
+  )
+  const result = expect(reading).rejects.toMatchObject(
+    scenario === "close failure"
+      ? { code: "browser_cleanup_failed" }
+      : scenario === "navigation failure"
+        ? { code: "browser_navigation_unconfirmed" }
+        : { name: "AbortError" },
+  )
+  await started.promise
+  expect((await browser.request({ action: "target" })).target).toMatchObject({
+    tabId: "original",
+  })
+  await expect(
+    browser.request({ action: "target", tabId }),
+  ).rejects.toMatchObject({ code: "browser_target_changed" })
+  if (scenario === "cancel") cancellation.abort()
+  else
+    navigation.reject(
+      Object.assign(new Error("Unreachable host"), { errno: -105 }),
+    )
+  await closing.promise
+  if (scenario === "cancel") {
+    // The ID is still reserved between close() and Electron's destroyed event.
+    await expect(
+      browser.request({ action: "new_tab", tabId }),
+    ).rejects.toMatchObject({ code: "browser_busy" })
+    destroyed = true
+    electron.views[1]?.webContents.emit("destroyed")
+    navigation.reject(Object.assign(new Error("Load cancelled"), { errno: -3 }))
+  }
+  await result
+  if (scenario === "close failure") {
+    expect(destroyed).toBe(false)
+    await browser.finishTurn(owner)
+  }
+  expect(destroyed).toBe(true)
+  expect(sent.mock.calls.some(([, state]) => state?.tabId === tabId)).toBe(
+    false,
+  )
+  expect((await browser.request({ action: "list" })).tabs).toHaveLength(1)
+})
 
 it("displays only an exact current target through the trusted renderer claim and reports native visibility", async () => {
   const { call, browser, sent, event, window } = setup()
