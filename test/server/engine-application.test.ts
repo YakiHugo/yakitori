@@ -1,7 +1,14 @@
 import { DatabaseSync } from "node:sqlite"
 import { createRequestGate } from "../../src/server/request-gate.ts"
 import { spawnServerProcess } from "../../src/desktop/server-process.ts"
-import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import {
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
@@ -16,6 +23,7 @@ import type {
   EngineSessionSnapshot,
 } from "../../src/protocol/engine.ts"
 import type { UserShellEnv } from "../../src/runtime/user-shell-env.ts"
+import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
 import { readAcpEngineConfiguration } from "../../src/server/engine-configuration.ts"
 
 let app: YakitoriApplication | undefined
@@ -40,6 +48,7 @@ async function start(
   sidecar = false,
   userShellEnv?: UserShellEnv,
   fixtureMode = "resume",
+  fixtureScript = "agent.mjs",
 ) {
   root ??= await realpath(await mkdtemp(join(tmpdir(), "yakitori-engine-rpc-")))
   vi.stubEnv("CODEX_HOME", join(root, "no-codex"))
@@ -49,7 +58,7 @@ async function start(
           id: "fixture",
           label: "Fixture ACP",
           command: process.execPath,
-          args: [resolve("test/fixtures/acp/agent.mjs"), fixtureMode],
+          args: [resolve("test/fixtures/acp", fixtureScript), fixtureMode],
           env: { ACP_HISTORY_CWD: root },
         },
       ]
@@ -150,6 +159,128 @@ async function start(
     ) => callRaw(method, params) as Promise<EngineRpcResponses[M]>,
   }
 }
+
+async function startModelFixture(
+  catalogue: "default-a" | "default-c" | "a-only",
+) {
+  socket?.terminate()
+  await stopServer?.()
+  stopServer = undefined
+  await app?.close()
+  app = undefined
+  const rpc = await start(
+    true,
+    false,
+    undefined,
+    catalogue,
+    "model-session.mjs",
+  )
+  return {
+    ...rpc,
+    configure: (sessionId: string, value: string) =>
+      rpc.call("engineSession/configure", {
+        sessionId,
+        configId: "model",
+        value,
+      }),
+    send: (sessionId: string, text: string) =>
+      rpc.call("engineSession/send", { sessionId, requestId: text, text }),
+  }
+}
+
+async function receivedModelPrompts() {
+  if (!root) throw new Error("Expected a running model fixture")
+  return (await readFile(join(root, "model-prompts.jsonl"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((row) => JSON.parse(row))
+}
+
+it("restores an explicit Antigravity model before the first prompt in an acquired conversation and leaves an unconfigured session on the engine default", async () => {
+  let rpc = await startModelFixture("default-a")
+  const engineId = "fixture"
+  const [row] = (await rpc.call("engineHistory/list", { engineId })).sessions
+  if (!row) throw new Error("Expected a remote conversation")
+  const acquired = await rpc.call("engineHistory/open", {
+    engineId,
+    historyId: row.historyId,
+  })
+  const { session: other } = await rpc.call("engineSession/create", {
+    engineId,
+  })
+  expect(await rpc.configure(acquired.id, "model-b")).toBe(true)
+  expect(await rpc.configure(acquired.id, "unknown")).toBe(false)
+  expect((await rpc.call("engineSession/list", {})).sessions).toContainEqual(
+    expect.objectContaining({ id: acquired.id, selectedModel: "model-b" }),
+  )
+  const beforeRestart = await rpc.send(acquired.id, "engine-notice")
+  if (beforeRestart.status !== "accepted")
+    throw new Error("Expected an active turn")
+  await vi.waitFor(async () => {
+    const { events } = await rpc.call("engineSession/read", {
+      sessionId: acquired.id,
+    })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: {
+          type: "turn.status",
+          turnId: beforeRestart.turnId,
+          status: "completed",
+          stopReason: "end_turn",
+        },
+      }),
+    )
+  })
+
+  rpc = await startModelFixture("default-c")
+  expect((await rpc.send(acquired.id, "first-after-restart")).status).toBe(
+    "accepted",
+  )
+  await vi.waitFor(async () =>
+    expect(await receivedModelPrompts()).toEqual([
+      ["engine-notice", "model-b"],
+      ["first-after-restart", "model-b"],
+    ]),
+  )
+  expect((await rpc.send(other.id, "engine-default")).status).toBe("accepted")
+  await vi.waitFor(async () =>
+    expect(await receivedModelPrompts()).toEqual([
+      ["engine-notice", "model-b"],
+      ["first-after-restart", "model-b"],
+      ["engine-default", "model-c"],
+    ]),
+  )
+})
+
+it("keeps a prompt away from the default model when the user's saved choice disappears and accepts a new selection", async () => {
+  let rpc = await startModelFixture("default-a")
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  expect(await rpc.configure(session.id, "model-b")).toBe(true)
+  rpc = await startModelFixture("a-only")
+  const result = await rpc.send(session.id, "must-not-reach-the-engine")
+  expect(result).toMatchObject({
+    status: "rejected",
+    reason: expect.stringContaining("model-b"),
+  })
+  expect(result).toMatchObject({
+    reason: expect.stringMatching(/choose|select/i),
+  })
+  const snapshot = await rpc.call("engineSession/read", {
+    sessionId: session.id,
+  })
+  const picker = projectEngineSession(snapshot).chrome.controls.find(
+    (control) => control.id === "model",
+  )
+  expect(picker?.options.map((option) => option.value)).toEqual(["model-a"])
+
+  expect(await rpc.configure(session.id, "model-a")).toBe(true)
+  expect((await rpc.send(session.id, "replacement")).status).toBe("accepted")
+  await vi.waitFor(async () =>
+    expect(await receivedModelPrompts()).toEqual([["replacement", "model-a"]]),
+  )
+})
 
 it("pushes transcript changes only to a subscribed connection and catches up after unsubscribe", async () => {
   const rpc = await start()

@@ -9,6 +9,7 @@ import {
 // top-level membership, presentation overrides and unambiguous project root.
 export const externalCatalogSql = `
   SELECT e.id, e.engine_id, e.cwd, e.updated_at, json_extract(e.data,'$.createdAt') AS created_at,
+    json_extract(e.data,'$.selectedModel') AS selected_model,
     COALESCE(s.title,e.title) AS title, s.archived, s.section_id, s.section_position,
     e.project_id AS claimed_project,
     CASE WHEN e.project_id IS NULL THEN (
@@ -30,6 +31,9 @@ export function externalCatalogSummary(
     updatedAt: Number(row.updated_at),
     ...(typeof row.title === "string" ? { title: row.title } : {}),
     ...(typeof row.project === "string" ? { projectId: row.project } : {}),
+    ...(typeof row.selected_model === "string"
+      ? { selectedModel: row.selected_model }
+      : {}),
     activity: externalSessionActivity(db, id),
     revision: externalChangeCursor(db, id),
   }

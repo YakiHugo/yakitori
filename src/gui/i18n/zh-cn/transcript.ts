@@ -15,6 +15,7 @@ export const zhCNTranscript = {
   "Changes in {0}": "{0} 中的变更",
   "Child task is not available": "子任务不可用",
   "Choose a suggestion or type your answer": "选择建议的答案或输入你的回答",
+  "Choose another model": "请重新选择模型",
   "Cited text": "引用文本",
   "Context compacted": "上下文已压缩",
   "Context compaction failed": "上下文压缩失败",

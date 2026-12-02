@@ -35,6 +35,7 @@ export type ExternalAppSession = Readonly<{
   id: string
   title?: string
   projectId?: string
+  selectedModel?: string
   binding: EngineBinding
   createdAt: number
   updatedAt: number
@@ -188,14 +189,18 @@ export class ExternalSessionService {
     }
   }
   catalogChanged(id: string): void {
-    const change = recordExternalChange(
+    const change = this.#recordCatalogChange(id)
+    this.#publish?.(change)
+  }
+
+  #recordCatalogChange(id: string): EngineSessionChange {
+    return recordExternalChange(
       this.#database,
       id,
       undefined,
       undefined,
       this.summary(id),
     )
-    this.#publish?.(change)
   }
 
   create(input: ExternalSessionCreate): Promise<ExternalAppSession> {
@@ -549,8 +554,29 @@ export class ExternalSessionService {
     return this.#run(async () => {
       const binding = await this.#bind(id)
       this.#checkAccepting(id)
-      return (await this.#engine.configure?.(binding, configId, value)) ?? false
+      return (
+        (await this.#engine.configure?.(binding, configId, value, (model) =>
+          this.#saveSelectedModel(id, model),
+        )) ?? false
+      )
     }, id)
+  }
+
+  #saveSelectedModel(id: string, model: string): void {
+    let change: EngineSessionChange | undefined
+    this.#database.exec("BEGIN IMMEDIATE")
+    try {
+      const update = this.#database
+        .prepare(
+          "UPDATE external_sessions SET data=json_set(data,'$.selectedModel',?) WHERE id=? AND json_extract(data,'$.selectedModel') IS NOT ?",
+        )
+        .run(model, id, model)
+      if (update.changes) change = this.#recordCatalogChange(id)
+      this.#database.exec("COMMIT")
+    } finally {
+      if (this.#database.isTransaction) this.#database.exec("ROLLBACK")
+    }
+    if (change) this.#publish?.(change)
   }
 
   respondPermission(
@@ -663,6 +689,9 @@ export class ExternalSessionService {
     const pending = (async () => {
       const binding = await this.#engine.bind({
         ...(session.projectId ? { projectId: session.projectId } : {}),
+        ...(session.selectedModel
+          ? { selectedModel: session.selectedModel }
+          : {}),
         appSessionId: id,
         engineSessionId: session.binding.engineSessionId,
         cwd: session.binding.cwd,

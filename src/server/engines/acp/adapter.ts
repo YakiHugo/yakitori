@@ -29,6 +29,7 @@ import {
 
 type BindInput = Pick<EngineBinding, "cwd" | "appSessionId"> & {
   projectId?: string
+  selectedModel?: string
   engineSessionId?: string
 }
 
@@ -42,6 +43,7 @@ type Session = {
   connection?: AcpStdioConnection
   capabilities?: EngineCapabilities
   startupUpdates: { sessionId: string; update: Record<string, unknown> }[]
+  startupConfigOptions?: unknown[]
   observingBackground: boolean
   backgroundTurnId?: string
   messageTurns: Map<string, string>
@@ -56,6 +58,7 @@ type Session = {
   connected: boolean
   loading?: boolean
   controls: readonly AcpConfigControl[]
+  unrestoredModel?: string
   configuring?: boolean
   preparingPrompt?: boolean
 }
@@ -427,14 +430,19 @@ export class AcpEngine implements EngineAdapter {
       }
       if (this.closed || session.connection !== connection)
         throw new Error("ACP connection closed before binding")
-      session.connected = true
       for (const pending of session.startupUpdates) {
         if (pending.sessionId === session.binding.engineSessionId)
           this.sessionUpdate(session, pending.update)
       }
+      session.connected = true
       // Preserve initial modes/configuration without leaking the transport binding.
       const initialState = { ...result }
       delete initialState.sessionId
+      if (
+        initialState.configOptions === undefined &&
+        session.startupConfigOptions
+      )
+        initialState.configOptions = session.startupConfigOptions
       const update = {
         sessionUpdate: "session_initialized",
         ...initialState,
@@ -447,6 +455,26 @@ export class AcpEngine implements EngineAdapter {
         type: "session.update",
         update,
       })
+      // agy can resume the correct transcript with a fresh process's default model.
+      // Restore only a choice acknowledged to this workbench, before releasing bind.
+      delete session.unrestoredModel
+      if (session.antigravity && input.selectedModel) {
+        session.unrestoredModel = input.selectedModel
+        try {
+          await this.configure(session.binding, "model", input.selectedModel)
+        } catch (error) {
+          // Keep the live catalog available so the user can choose a replacement.
+          if (!(error instanceof AcpRpcError)) throw error
+        }
+        if (
+          this.closed ||
+          session.connection !== connection ||
+          !session.connected
+        )
+          throw new Error(
+            "ACP connection closed while restoring the selected model",
+          )
+      }
       return session.binding
     } catch (error) {
       if (connection) await this.closeConnection(connection)
@@ -454,6 +482,7 @@ export class AcpEngine implements EngineAdapter {
       throw error
     } finally {
       delete session.loading
+      delete session.startupConfigOptions
       session.startupUpdates.length = 0
     }
   }
@@ -462,6 +491,7 @@ export class AcpEngine implements EngineAdapter {
     binding: EngineBinding,
     configId: string,
     value: string,
+    onModelSelected?: (model: string) => void,
   ): Promise<boolean> {
     const session = this.requireSession(binding)
     if (
@@ -477,7 +507,19 @@ export class AcpEngine implements EngineAdapter {
       !control.options.some((option) => option.value === value)
     )
       return false
-    if (control.value === value) return true
+    const confirm = () => {
+      if (session.antigravity && configId === "model") {
+        if (
+          session.controls.find((option) => option.id === configId)?.value !==
+          value
+        )
+          return false
+        delete session.unrestoredModel
+        onModelSelected?.(value)
+      }
+      return true
+    }
+    if (control.value === value) return confirm()
     session.configuring = true
     const protocolParams = { sessionId: binding.engineSessionId }
     try {
@@ -510,7 +552,7 @@ export class AcpEngine implements EngineAdapter {
         session.controls = applyAcpConfig(session.controls, update)
         this.emit(session, { type: "session.update", update })
       }
-      return true
+      return confirm()
     } finally {
       delete session.configuring
     }
@@ -538,6 +580,11 @@ export class AcpEngine implements EngineAdapter {
       return {
         status: "rejected",
         reason: "External agent already has an active prompt",
+      }
+    if (session.unrestoredModel)
+      return {
+        status: "rejected",
+        reason: `Antigravity could not restore model ${session.unrestoredModel}. Select a model before sending.`,
       }
     let prompt: readonly Record<string, unknown>[]
     session.preparingPrompt = true
@@ -800,6 +847,9 @@ export class AcpEngine implements EngineAdapter {
     session: Session,
     update: Record<string, unknown>,
   ): void {
+    // Some agents publish the new connection's controls before returning from load/resume.
+    if (!session.connected && Array.isArray(update.configOptions))
+      session.startupConfigOptions = update.configOptions
     let turnId: string | undefined
     const kind = update.sessionUpdate
     if (

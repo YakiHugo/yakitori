@@ -140,6 +140,7 @@ export function EngineConversation() {
           <EngineSessionChrome
             chrome={view?.chrome}
             label={descriptor?.label ?? state.engineId}
+            selectedModel={state.snapshot?.session.selectedModel}
             disabled={
               configuring ||
               awaitingAcknowledgement ||
@@ -422,11 +423,13 @@ export function EngineConversation() {
 function EngineSessionChrome({
   chrome,
   label,
+  selectedModel,
   disabled,
   onConfigure,
 }: Readonly<{
   chrome: ReturnType<typeof projectEngineSession>["chrome"] | undefined
   label: string | undefined
+  selectedModel: string | undefined
   disabled: boolean
   onConfigure(id: string, value: string): void
 }>) {
@@ -434,18 +437,36 @@ function EngineSessionChrome({
   return (
     <div className="flex flex-wrap items-center gap-2">
       {chrome?.controls.length ? (
-        chrome.controls.map((control) => (
-          <Select
-            key={control.id}
-            size="sm"
-            variant="ghost"
-            aria-label={control.label}
-            value={control.value}
-            options={control.options}
-            disabled={disabled}
-            onValueChange={(value) => onConfigure(control.id, value)}
-          />
-        ))
+        chrome.controls.map((control) => {
+          // After a failed restore, even selecting the engine's current default
+          // must call configure so it can replace the saved model.
+          let modelPlaceholder: string | undefined
+          if (control.id === "model" && selectedModel !== undefined) {
+            if (
+              !control.options.some((option) => option.value === selectedModel)
+            )
+              modelPlaceholder = t("Choose another model")
+            else if (selectedModel !== control.value)
+              modelPlaceholder =
+                control.options.find((option) => option.value === control.value)
+                  ?.label ?? t("Choose another model")
+          }
+          return (
+            <Select
+              key={control.id}
+              size="sm"
+              variant="ghost"
+              aria-label={control.label}
+              value={modelPlaceholder === undefined ? control.value : undefined}
+              {...(modelPlaceholder !== undefined && {
+                placeholder: modelPlaceholder,
+              })}
+              options={control.options}
+              disabled={disabled}
+              onValueChange={(value) => onConfigure(control.id, value)}
+            />
+          )
+        })
       ) : (
         <span className="text-xs text-muted-foreground">
           {label} {t("· Engine-managed model")}

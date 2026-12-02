@@ -62,6 +62,7 @@ export type EngineSessionSummary = Readonly<{
   cwd: string
   title?: string
   projectId?: string
+  selectedModel?: string
   createdAt: number
   updatedAt: number
   revision?: number

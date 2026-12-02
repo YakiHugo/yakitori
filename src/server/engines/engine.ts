@@ -123,6 +123,7 @@ export interface EngineAdapter {
   bind(
     input: Readonly<{
       projectId?: string
+      selectedModel?: string
       appSessionId: string
       engineSessionId?: string
       cwd: string
@@ -143,6 +144,7 @@ export interface EngineAdapter {
     binding: EngineBinding,
     configId: string,
     value: string,
+    onModelSelected?: (model: string) => void,
   ): Promise<boolean>
   subscribe(
     binding: EngineBinding,

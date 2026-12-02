@@ -219,6 +219,66 @@ describe("external engine workspace", () => {
     expect(useEngineStore.getState().draft.text).toBe("")
   })
 
+  it.each([
+    { available: false, placeholder: "Choose another model" },
+    { available: true, placeholder: "Current model" },
+  ])("can choose the engine default and keep a rejected draft when restoring the selected model failed (listed: $available)", async ({
+    available,
+    placeholder,
+  }) => {
+    const user = userEvent.setup()
+    const current = snapshot([
+      {
+        type: "session.update",
+        update: {
+          sessionUpdate: "session_initialized",
+          configOptions: [
+            {
+              id: "model",
+              type: "select",
+              name: "Model",
+              currentValue: "default",
+              options: [
+                { value: "default", name: "Current model" },
+                ...(available
+                  ? [{ value: "previous", name: "Previous model" }]
+                  : []),
+              ],
+            },
+          ],
+        },
+      },
+    ])
+    const resumed = {
+      ...current,
+      session: { ...current.session, selectedModel: "previous" },
+    }
+    request.mockImplementation(async (method) => {
+      if (method === "engineSession/send")
+        return {
+          status: "rejected",
+          reason: "Could not restore the selected model.",
+        }
+      if (method === "engineSession/configure") return true
+      return resumed
+    })
+    await selectEngineSession(resumed.session)
+    useEngineStore.setState({ draft: textInputDraft("Keep this prompt") })
+    render(<EngineConversation />)
+    await user.click(screen.getByRole("button", { name: "Send" }))
+    await screen.findByText(/Could not restore the selected model/)
+    expect(useEngineStore.getState().draft.text).toBe("Keep this prompt")
+    const model = screen.getByRole("combobox", { name: "Model" })
+    expect(model.textContent).toContain(placeholder)
+    await user.click(model)
+    await user.click(screen.getByRole("option", { name: "Current model" }))
+    expect(request).toHaveBeenCalledWith("engineSession/configure", {
+      sessionId: resumed.session.id,
+      configId: "model",
+      value: "default",
+    })
+  })
+
   it("projects the admission before an earlier observed answer without duplicating persisted chunks", () => {
     const view = projectEngineSession(
       snapshot([
