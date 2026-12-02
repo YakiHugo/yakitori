@@ -46,7 +46,7 @@ export const zhCNShell = {
   "Conversations return to their project or All sessions.":
     "对话将归回原项目或「所有会话」。",
   "Could not create the project. Try again.": "无法创建项目，请重试。",
-  "Could not load MCP requests.": "无法加载 MCP 请求。",
+  "Could not load input requests.": "无法加载待回答的问题。",
   "Could not load this part of the conversation.": "无法加载这部分对话。",
   "Could not open PDF.": "无法打开 PDF。",
   "Could not open the folder picker.": "无法打开文件夹选择器。",
@@ -122,7 +122,7 @@ export const zhCNShell = {
   "Loading conversation…": "正在加载对话…",
   "Loading sessions…": "正在加载会话…",
   "Manage accounts": "管理账号",
-  "MCP requests": "MCP 请求",
+  "Requests for input": "待回答的问题",
   "Message the Mate": "给 Mate 发消息",
   "Move down": "下移",
   "Move project down": "下移项目",

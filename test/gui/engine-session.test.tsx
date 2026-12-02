@@ -42,6 +42,8 @@ vi.mock("../../src/gui/lib/rpc-client.ts", async (original) => ({
   ...(await original<object>()),
   getAppRpcClient: () => ({
     request: (method: string, params: unknown) => {
+      if (method === "session/elicitation/list")
+        return Promise.resolve({ requests: [] })
       if (method === "engineSession/subscribe")
         return Promise.resolve({ cursor: 0 })
       if (method === "engineSession/unsubscribe") return Promise.resolve({})

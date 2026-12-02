@@ -1,4 +1,5 @@
 import { EngineHistory } from "./engine-history.ts"
+import type { ElicitationBroker } from "./user-interactions.ts"
 import { externalSessionCatalog } from "./external-session-catalog.ts"
 import { realpath, stat } from "node:fs/promises"
 import {
@@ -44,6 +45,7 @@ const unavailableCapabilities = {
 }
 
 type RegistryOptions = Readonly<{
+  elicitations: ElicitationBroker
   overrides: readonly AcpEngineConfiguration[]
   configPath: string
   readSettings: () => Promise<
@@ -190,6 +192,14 @@ export class EngineRegistry {
     const adapter: EngineAdapter = available
       ? createAcpEngine({
           id,
+          elicit: (sessionId, params, signal, turn) =>
+            options.elicitations.request(
+              sessionId,
+              settings.label,
+              params,
+              signal,
+              turn,
+            ),
           command: settings.command,
           cwd: options.workspace,
           ...(settings.args ? { args: [...settings.args] } : {}),

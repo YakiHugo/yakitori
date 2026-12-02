@@ -26,6 +26,7 @@ import {
 } from "./conversation-scope.tsx"
 import { ExcerptSourceLayer, requestExcerptEdit } from "./excerpt-source.tsx"
 import { SelectionActions } from "./selection-actions.tsx"
+import { SessionElicitation } from "./session-elicitation.tsx"
 import { SessionStatus } from "./session-status.tsx"
 import { Select } from "./ui/select.tsx"
 
@@ -206,6 +207,11 @@ export function EngineConversation() {
         <p role="alert" className="px-5 py-2 text-sm text-destructive">
           {state.error}
         </p>
+      )}
+      {state.sessionId && (
+        <div className="mx-auto max-h-[45vh] w-full max-w-3xl overflow-y-auto px-5">
+          <SessionElicitation sessionId={state.sessionId} />
+        </div>
       )}
       {view?.permissions.map((permission) => (
         <ApprovalPrompt

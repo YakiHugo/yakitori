@@ -8,6 +8,7 @@ import { createSmokeEnvironment } from "./fixtures.ts"
 
 function startAntigravity(
   environment: Awaited<ReturnType<typeof createSmokeEnvironment>>,
+  fixture?: string,
 ) {
   return spawnServerProcess({
     command: process.execPath,
@@ -20,16 +21,113 @@ function startAntigravity(
         {
           id: "agy",
           label: "Antigravity",
-          command: process.env.YAKITORI_AGY_BIN ?? "agy",
-          args: ["acp"],
-          env: {
-            HOME: homedir(),
-            XDG_CONFIG_HOME:
-              process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"),
-          },
+          command: fixture
+            ? process.execPath
+            : (process.env.YAKITORI_AGY_BIN ?? "agy"),
+          args: fixture ? [fixture] : ["acp"],
+          env: fixture
+            ? {}
+            : {
+                HOME: homedir(),
+                XDG_CONFIG_HOME:
+                  process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"),
+              },
         },
       ]),
     },
+  })
+}
+
+for (const live of [false, true]) {
+  test(`answers Antigravity input requests in the conversation (${live ? "local agy" : "ACP fixture"})`, async ({
+    page,
+    context,
+  }) => {
+    test.skip(
+      live && process.env.YAKITORI_TEST_AGY !== "1",
+      "Requires authenticated local agy",
+    )
+    test.setTimeout(live ? 150_000 : 60_000)
+    const environment = await createSmokeEnvironment()
+    try {
+      const server = await startAntigravity(
+        environment,
+        live ? undefined : resolve("test/fixtures/acp/elicitation.mjs"),
+      )
+      try {
+        await page.goto(server.url)
+        await page
+          .getByRole("button", {
+            name: "New session in workspace",
+            exact: true,
+          })
+          .click()
+        await page.getByRole("combobox", { name: "New session engine" }).click()
+        await page
+          .getByRole("option", { name: "Antigravity", exact: true })
+          .click()
+        const editor = page.getByRole("textbox", { name: "Message the Mate" })
+        const send = async (message: string) => {
+          await editor.fill(message)
+          await page.getByRole("button", { name: "Send", exact: true }).click()
+        }
+        const requests = page.getByRole("region", {
+          name: "Requests for input",
+        })
+        const transcript = page.getByRole("region", {
+          name: "Engine conversation",
+        })
+        await send(
+          live
+            ? "Invoke your built-in ask_question tool now. Ask me to choose between the two options Tea and Coffee. Use no other tools. After I answer, reply with just my chosen word."
+            : "form",
+        )
+        const choice = requests.getByRole("combobox")
+        await expect(choice).toBeVisible({ timeout: 75_000 })
+        await choice.click()
+        await page.getByRole("option", { name: "Coffee", exact: true }).click()
+        await requests
+          .getByRole("button", { name: "Submit", exact: true })
+          .click()
+        await expect(
+          transcript.getByText(
+            live ? "Coffee" : '{"action":"accept","content":{"q1":"2"}}',
+            { exact: true },
+          ),
+        ).toBeVisible({ timeout: 60_000 })
+        if (live) return
+
+        await send("url")
+        const authorize = requests.getByRole("button", {
+          name: "Open example.test",
+        })
+        await expect(authorize).toBeVisible()
+        await expect(requests.getByText("Current turn")).toBeVisible()
+        expect(context.pages()).toHaveLength(1)
+        const target = "https://example.test/complete?state=private"
+        await context.route(target, (route) =>
+          route.fulfill({ body: "Fixture authorization" }),
+        )
+        const opened = context.waitForEvent("page")
+        await authorize.click()
+        const popup = await opened
+        await popup.waitForURL(target)
+        await popup.close()
+        await requests.getByRole("button", { name: "Done" }).click()
+        await expect(
+          transcript.getByText('{"action":"accept"}', { exact: true }),
+        ).toBeVisible()
+
+        await send("background-url")
+        await expect(requests.getByText("Background activity")).toBeVisible()
+        await requests.getByRole("button", { name: "Decline" }).click()
+        await expect(requests).toHaveCount(0)
+      } finally {
+        await server.stop()
+      }
+    } finally {
+      await environment.cleanup()
+    }
   })
 }
 

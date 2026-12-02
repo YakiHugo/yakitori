@@ -43,6 +43,7 @@ export function createElicitationBroker() {
       serverName: string,
       params: ElicitRequest["params"],
       signal: AbortSignal,
+      turn?: PendingElicitation["turn"],
     ): Promise<ElicitResult> {
       signal.throwIfAborted()
       const requestId = randomUUID()
@@ -61,7 +62,12 @@ export function createElicitationBroker() {
         const cancel = () => finish({ action: "cancel" })
         pending.set(requestId, {
           sessionId,
-          request: { requestId, serverName, params },
+          request: {
+            requestId,
+            serverName,
+            params,
+            ...(turn === undefined ? {} : { turn }),
+          },
           finish,
           validate(content) {
             const result = validator?.(content)

@@ -285,6 +285,7 @@ export async function createYakitoriApplication(
           : { shellEnvironmentPolicy: configuredShellEnvironmentPolicy }),
       })
     const engineRegistry = new EngineRegistry({
+      elicitations,
       overrides: engineConfigurations,
       configPath: userConfig.configPath,
       readSettings: async () => (await userConfig.readConfiguration()).engines,

@@ -4,6 +4,7 @@ import { type AcpStdioConnection, object } from "./stdio.ts"
 export async function initializeAcp(
   connection: AcpStdioConnection,
   timeoutMs = 15_000,
+  elicitation = false,
 ): Promise<{
   result: Record<string, unknown>
   capabilities: EngineCapabilities
@@ -21,6 +22,7 @@ export async function initializeAcp(
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
+          ...(elicitation ? { elicitation: { form: {}, url: {} } } : {}),
         },
       }),
     )

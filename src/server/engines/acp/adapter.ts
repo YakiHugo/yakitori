@@ -11,6 +11,11 @@ import type {
   EngineSendResult,
 } from "../engine.ts"
 import { EngineSessionStateError } from "../engine.ts"
+import {
+  acpElicitationParams,
+  antigravityChoiceForm,
+  type AcpElicitor,
+} from "./elicitation.ts"
 import { readAcpHistoryPage } from "./history.ts"
 import { initializeAcp } from "./initialize.ts"
 import {
@@ -42,6 +47,8 @@ type Session = {
   backlog: EngineEvent[]
   requests: Map<string, EngineSendResult>
   permissions: Map<string, Permission>
+  elicitations: Map<AbortController, string>
+  antigravity: boolean
   active?: { turnId: string; cancelling: boolean }
   connected: boolean
   loading?: boolean
@@ -52,6 +59,7 @@ type Session = {
 
 export type AcpEngineOptions = AcpCommand & {
   id: string
+  elicit?: AcpElicitor
   resolveEnvironment?: (cwd: string) => Promise<NodeJS.ProcessEnv>
   onStderr?: (text: string) => void
   initializeTimeoutMs?: number
@@ -178,7 +186,7 @@ export class AcpEngine implements EngineAdapter {
             delete session.backgroundTurnId
             session.messageTurns.clear()
             session.tools.clear()
-            this.cancelPermissions(session)
+            this.cancelTurnRequests(session)
             for (const turnId of interrupted)
               this.emit(session, {
                 type: "turn.status",
@@ -280,6 +288,8 @@ export class AcpEngine implements EngineAdapter {
       backlog: [],
       requests: new Map(),
       permissions: new Map(),
+      elicitations: new Map(),
+      antigravity: false,
       connected: false,
       controls: [],
     }
@@ -294,12 +304,16 @@ export class AcpEngine implements EngineAdapter {
     let connection: AcpStdioConnection | undefined
     try {
       connection = await this.openConnection(input.cwd, session)
-      const { capabilities } = await initializeAcp(
+      const { result: initialization, capabilities } = await initializeAcp(
         connection,
         this.options.initializeTimeoutMs,
+        this.options.elicit !== undefined,
       )
       this.negotiated = capabilities
       session.capabilities = capabilities
+      session.antigravity =
+        initialization.agentInfo != null &&
+        object(initialization.agentInfo).name === "Antigravity ACP Server"
       const params = { cwd: input.cwd, mcpServers: [] }
       let result: Record<string, unknown>
       if (engineSessionId) {
@@ -509,7 +523,7 @@ export class AcpEngine implements EngineAdapter {
           )
         }
         if (session.active?.turnId !== turnId) return
-        this.cancelPermissions(session, turnId)
+        this.cancelTurnRequests(session, turnId)
         delete session.active
         this.emit(session, {
           type: "turn.status",
@@ -521,7 +535,7 @@ export class AcpEngine implements EngineAdapter {
       })
       .catch((error: unknown) => {
         if (session.active?.turnId !== turnId) return
-        this.cancelPermissions(session, turnId)
+        this.cancelTurnRequests(session, turnId)
         delete session.active
         this.emit(session, {
           type: "turn.status",
@@ -604,7 +618,7 @@ export class AcpEngine implements EngineAdapter {
     if (session.active?.turnId !== turnId) return { status: "not_running" }
     if (session.active.cancelling) return { status: "requested" }
     session.active.cancelling = true
-    this.cancelPermissions(session, turnId)
+    this.cancelTurnRequests(session, turnId)
     this.requireConnection(session).notify("session/cancel", {
       sessionId: binding.engineSessionId,
     })
@@ -769,14 +783,33 @@ export class AcpEngine implements EngineAdapter {
     method: string,
     value: unknown,
   ): Promise<unknown> {
-    if (method !== "session/request_permission")
+    const elicit = this.options.elicit
+    if (
+      method !== "session/request_permission" &&
+      !(method === "elicitation/create" && elicit)
+    )
       throw new AcpRpcError(-32601, `Unsupported ACP client method: ${method}`)
     const params = object(value)
     if (
       !session?.connected ||
       session.binding.engineSessionId !== params.sessionId
     )
-      return { outcome: { outcome: "cancelled" } }
+      return method === "elicitation/create"
+        ? { action: "cancel" }
+        : { outcome: { outcome: "cancelled" } }
+    if (method === "elicitation/create" && elicit) {
+      const form = acpElicitationParams(params)
+      if (!form) return { action: "decline" }
+      const owner =
+        typeof params.toolCallId === "string"
+          ? session.tools.get(params.toolCallId)
+          : undefined
+      const turnId =
+        owner?.turnId ?? session.active?.turnId ?? this.backgroundTurn(session)
+      if (session.active?.turnId === turnId && session.active.cancelling)
+        return { action: "cancel" }
+      return this.elicit(session, turnId, form, elicit)
+    }
     if (!Array.isArray(params.options))
       throw new AcpRpcError(-32602, "Missing permission options")
     const options = params.options.map((value) => {
@@ -805,6 +838,22 @@ export class AcpEngine implements EngineAdapter {
     const turnId =
       foreground?.turnId ??
       (owner?.background ? owner.turnId : this.backgroundTurn(session))
+    if (elicit && session.antigravity && id?.startsWith("interaction_")) {
+      const result = await this.elicit(
+        session,
+        turnId,
+        antigravityChoiceForm(toolCall.title, options),
+        elicit,
+      )
+      return result.action === "accept"
+        ? {
+            outcome: {
+              outcome: "selected",
+              optionId: result.content?.optionId,
+            },
+          }
+        : { outcome: { outcome: "cancelled" } }
+    }
     if (id !== undefined && !owner)
       session.tools.set(id, { turnId, background: !foreground, open: true })
     return new Promise((resolve) => {
@@ -827,7 +876,36 @@ export class AcpEngine implements EngineAdapter {
     })
   }
 
-  private cancelPermissions(session: Session, turnId?: string): void {
+  private async elicit(
+    session: Session,
+    turnId: string,
+    params: Parameters<AcpElicitor>[1],
+    elicit: AcpElicitor,
+  ): ReturnType<AcpElicitor> {
+    const controller = new AbortController()
+    session.elicitations.set(controller, turnId)
+    try {
+      const { action, content } = await elicit(
+        session.binding.appSessionId,
+        params,
+        controller.signal,
+        {
+          id: turnId,
+          background: turnId !== session.active?.turnId,
+        },
+      )
+      return action === "accept" && params.mode !== "url"
+        ? { action, content: content ?? {} }
+        : { action }
+    } finally {
+      session.elicitations.delete(controller)
+    }
+  }
+
+  private cancelTurnRequests(session: Session, turnId?: string): void {
+    for (const [controller, owner] of session.elicitations) {
+      if (turnId === undefined || turnId === owner) controller.abort()
+    }
     for (const [id, pending] of session.permissions) {
       if (turnId !== undefined && pending.turnId !== turnId) continue
       pending.resolve({ outcome: { outcome: "cancelled" } })
