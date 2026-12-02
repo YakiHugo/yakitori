@@ -586,6 +586,11 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
                 action: "observe",
                 target,
                 interactiveOnly: true,
+                ...(action === "navigate" ||
+                (action === "new_tab" && fields.url !== undefined) ||
+                action === "batch"
+                  ? { waitForContent: true }
+                  : {}),
               }),
             )
             const { outline, nodes: _nodes, ...metadata } = observed

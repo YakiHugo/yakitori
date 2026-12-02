@@ -146,6 +146,36 @@ it("preflights all batch steps against one tab and stops at the first unconfirme
   ])
 })
 
+it("waits for content only when a navigation or batch needs a follow-up snapshot", async () => {
+  const tool = createBrowserActTool({
+    async request(request) {
+      if (request.action === "target")
+        return { target, url: "https://page.test/" }
+      if (request.action === "observe")
+        return { outline: request.waitForContent ? "settled" : "immediate" }
+      return { target }
+    },
+    async finishTurn() {},
+    async closeSession() {},
+  })
+  const url = "https://page.test/article",
+    click = { action: "click", ref: "e1" }
+  for (const [action, expected] of [
+    [{ action: "navigate", url }, "settled"],
+    [{ action: "new_tab", url, background: true }, "settled"],
+    [{ action: "new_tab", background: true }, "immediate"],
+    [{ action: "batch", steps: [click] }, "settled"],
+    [click, "immediate"],
+  ] as const) {
+    expect(
+      await tool.execute({ ...action, returnSnapshot: true }, context),
+    ).toMatchObject({
+      ok: true,
+      output: { snapshot: { outline: expected } },
+    })
+  }
+})
+
 it("names local-file disclosures in browser approval and refuses a context-dependent upload target", async () => {
   const tool = createBrowserActTool({
     async request() {

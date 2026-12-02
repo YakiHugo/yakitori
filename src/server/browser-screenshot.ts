@@ -67,6 +67,7 @@ export function createBrowserScreenshot(
           )
         return {
           ok: true,
+          observationState: "settled",
           output,
           content,
           presentation: mediaPresentation({
