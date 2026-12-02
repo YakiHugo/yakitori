@@ -660,7 +660,13 @@ test("desktop builds a selected local workspace with cached outputs before offer
       join(fixture.userData, "local-build.log"),
       "utf8",
     )
-    for (const stage of ["gui", "computer", "desktop", "electron-addons"])
+    for (const stage of [
+      "gui",
+      "computer",
+      "speech",
+      "desktop",
+      "electron-addons",
+    ])
       expect(log).toContain(`[build-cache] ${stage}: hit`)
     await page.screenshot({
       path: test.info().outputPath("desktop-local-update-ready.png"),

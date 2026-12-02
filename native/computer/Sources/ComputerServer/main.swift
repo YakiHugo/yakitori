@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationProxy
 import ComputerCore
 import Darwin
 

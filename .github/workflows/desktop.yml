@@ -36,6 +36,9 @@ jobs:
       - name: Verify native computer contracts and app transport
         run: pnpm test:computer
 
+      - name: Verify native speech contracts
+        run: bash native/speech/Tests/run.sh
+
       - name: Package the desktop app
         run: pnpm package
 

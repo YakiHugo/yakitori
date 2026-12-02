@@ -1,6 +1,9 @@
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import { signDesktopApplication } from "../src/desktop/app-signing.ts"
+import {
+  nativeHelperBundles,
+  signDesktopApplication,
+} from "../src/desktop/app-signing.ts"
 import {
   buildDesktop,
   desktopCacheDirectory,
@@ -118,6 +121,9 @@ await withBuildCacheLock(desktopCacheDirectory, async () => {
     outputs: [
       application,
       join(application, "Contents/MacOS/Yakitori"),
+      ...Object.values(nativeHelperBundles).map((path) =>
+        join(application, path),
+      ),
       "dist/build-info.json",
     ],
     build: async () => {

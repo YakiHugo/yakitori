@@ -93,24 +93,36 @@ export async function buildDesktop(): Promise<void> {
     const swift = (await capture("swift", ["--version"])).stdout.trim()
     const sdk = (await capture("xcrun", ["--show-sdk-path"])).stdout.trim()
     const clang = (await capture("clang", ["--version"])).stdout.trim()
-    await cachedBuild(desktopCacheDirectory, {
-      name: "computer",
-      inputs: [
-        {
-          path: "native/computer",
-          exclude: (name) => name.startsWith(".build/") || name === ".build",
+    for (const [kind, bundle] of [
+      ["computer", "Yakitori Computer.app"],
+      ["speech", "Yakitori Speech.app"],
+    ] as const) {
+      const output = join("dist/native", bundle)
+      await cachedBuild(desktopCacheDirectory, {
+        name: kind,
+        inputs: [
+          ...[`native/${kind}`, "native/application-proxy"].map((path) => ({
+            path,
+            exclude: (name: string) =>
+              name.startsWith(".build/") || name === ".build",
+          })),
+          { path: "scripts/build-native.ts" },
+          { path: "scripts/lib/build-process.ts" },
+          { path: "package.json" },
+        ],
+        context: {
+          toolchain,
+          swift,
+          sdk,
+          clang,
+          ci: process.env.CI === "true",
         },
-        { path: "scripts/build-computer.ts" },
-      ],
-      context: { toolchain, swift, sdk, clang },
-      outputs: [
-        "dist/native/Yakitori Computer.app",
-        "dist/native/Yakitori Computer.app/Contents/MacOS/yakitori-computer",
-      ],
-      build: async () => {
-        await runBuild("pnpm", ["build:computer"])
-      },
-    })
+        outputs: [output, join(output, `Contents/MacOS/yakitori-${kind}`)],
+        build: async () => {
+          await runBuild("pnpm", [`build:${kind}`])
+        },
+      })
+    }
   }
   await cachedBuild(desktopCacheDirectory, {
     name: "desktop",

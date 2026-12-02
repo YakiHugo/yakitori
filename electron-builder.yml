@@ -50,8 +50,10 @@ files:
 extraResources:
   - from: dist/build-info.json
     to: build-info.json
-  - from: dist/native
-    to: computer
+  - from: dist/native/Yakitori Computer.app
+    to: computer/Yakitori Computer.app
+  - from: dist/native/Yakitori Speech.app
+    to: speech/Yakitori Speech.app
   - from: dist/gui
     to: gui
     filter:

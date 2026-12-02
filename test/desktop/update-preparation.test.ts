@@ -311,6 +311,12 @@ darwin(
       "Contents/Resources/computer/Yakitori Computer.app",
     )
     await bundle(stagedHelper, "com.yakitori.computer", "yakitori-computer")
+    const speechBundle = "Contents/Resources/speech/Yakitori Speech.app"
+    await bundle(
+      join(source, speechBundle),
+      "com.yakitori.speech",
+      "yakitori-speech",
+    )
     await bundle(
       join(source, "Contents/Frameworks/Test Helper.app"),
       "com.yakitori.fixture",
@@ -330,6 +336,13 @@ darwin(
       "-R",
       `=${oldRequirement ?? ""}`,
       join(appPath, "Contents/Resources/computer/Yakitori Computer.app"),
+    ])
+    await exec("/usr/bin/codesign", [
+      "--verify",
+      "--strict",
+      "-R",
+      `=identifier "com.yakitori.speech" and certificate leaf = H"${fingerprint}"`,
+      join(appPath, speechBundle),
     ])
     expect(
       await readFile(
