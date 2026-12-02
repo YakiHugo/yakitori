@@ -73,11 +73,12 @@ export class McpConnectionError extends Error {
 const MAX_CATALOG_PAGES = 100
 const MAX_CATALOG_TOOLS = 2_048
 const MAX_CURSOR_BYTES = 64 * 1024
-const MAX_STDIO_BUFFER_BYTES = 8 * 1024 * 1024
+export const MAX_MCP_STDIO_BUFFER_BYTES = 8 * 1024 * 1024
 
 export class McpClient {
   readonly #client: Client
   readonly #config: McpServerConfig
+  readonly #environment: NodeJS.ProcessEnv
   #running = false
   #closing = false
   #close: Promise<void> | undefined
@@ -103,6 +104,7 @@ export class McpClient {
     onToolsChanged: () => void,
     onClosed: () => void,
     options: {
+      environment?: NodeJS.ProcessEnv
       authProvider?: OAuthClientProvider
       onElicitation?: McpElicitationHandler
     } = {},
@@ -110,6 +112,7 @@ export class McpClient {
     this.#onExit = onExit
     this.#authProvider = options.authProvider
     this.#config = config
+    this.#environment = options.environment ?? process.env
     this.#client = new Client(
       { name: "yakitori", version: "0.0.0" },
       options.onElicitation
@@ -300,12 +303,12 @@ export class McpClient {
           args: [...(config.args ?? [])],
           ...(config.cwd === undefined ? {} : { cwd: config.cwd }),
           env: Object.fromEntries(
-            Object.entries({ ...process.env, ...config.env }).filter(
+            Object.entries({ ...this.#environment, ...config.env }).filter(
               (entry): entry is [string, string] => entry[1] !== undefined,
             ),
           ),
           stderr: "pipe",
-          maxBufferSize: MAX_STDIO_BUFFER_BYTES,
+          maxBufferSize: MAX_MCP_STDIO_BUFFER_BYTES,
         })
         // Drain stderr without exposing arbitrary server output as a protocol error.
         transport.stderr?.on("data", () => {})
@@ -315,7 +318,7 @@ export class McpClient {
         for (const [header, variable] of Object.entries(
           config.envHttpHeaders ?? {},
         )) {
-          const value = process.env[variable]
+          const value = this.#environment[variable]
           if (value === undefined)
             throw new McpConnectionError(
               `MCP header environment variable ${variable} is not set.`,
@@ -323,7 +326,7 @@ export class McpClient {
           headers.set(header, value)
         }
         if (config.bearerTokenEnvVar !== undefined) {
-          const token = process.env[config.bearerTokenEnvVar]
+          const token = this.#environment[config.bearerTokenEnvVar]
           if (token === undefined)
             throw new McpConnectionError(
               `MCP bearer token environment variable ${config.bearerTokenEnvVar} is not set.`,

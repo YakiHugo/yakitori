@@ -4,6 +4,7 @@ import {
   type ElicitRequest,
   type ElicitResult,
 } from "@modelcontextprotocol/sdk/types.js"
+import { isBrowserNavigation } from "../../../protocol/workspace-browser-url.ts"
 import type { PendingElicitation } from "../../../protocol/interactions.ts"
 import { AcpRpcError, object } from "./stdio.ts"
 
@@ -12,6 +13,7 @@ export type AcpElicitor = (
   params: ElicitRequest["params"],
   signal: AbortSignal,
   turn: NonNullable<PendingElicitation["turn"]>,
+  serverName?: string,
 ) => Promise<ElicitResult>
 
 // agy also encodes fixed-choice questions as permission requests. Choice
@@ -54,15 +56,11 @@ export function acpElicitationParams(
     throw new AcpRpcError(-32602, "Missing elicitation message")
   if (mode === "url") {
     const { url, elicitationId } = params
-    const target = typeof url === "string" ? URL.parse(url) : null
     if (
       typeof elicitationId !== "string" ||
       !elicitationId ||
       typeof url !== "string" ||
-      !target ||
-      !["https:", "http:"].includes(target.protocol) ||
-      target.username ||
-      target.password
+      !isBrowserNavigation(url)
     )
       throw new AcpRpcError(
         -32602,

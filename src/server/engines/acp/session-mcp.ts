@@ -1,0 +1,261 @@
+import { randomUUID } from "node:crypto"
+import { mkdtemp, rm } from "node:fs/promises"
+import { createServer, type Socket } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Server } from "@modelcontextprotocol/sdk/server/index.js"
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
+import {
+  CallToolRequestSchema,
+  ErrorCode,
+  ListResourcesRequestSchema,
+  ListResourceTemplatesRequestSchema,
+  ListToolsRequestSchema,
+  McpError,
+  ReadResourceRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js"
+import { computerUseServerName } from "../../../protocol/connections.ts"
+import {
+  MAX_MCP_STDIO_BUFFER_BYTES,
+  McpClient,
+  McpConnectionError,
+  type McpElicitationHandler,
+} from "../../../runtime/extensions/mcp-client.ts"
+import { EngineSessionStateError } from "../engine.ts"
+import {
+  isMcpToolEnabled,
+  type McpServerConfig,
+} from "../../../runtime/extensions/mcp-config.ts"
+import type { McpOAuth } from "../../../runtime/extensions/mcp-oauth.ts"
+
+type AcpStdioServer = Readonly<{
+  name: string
+  command: string
+  args: readonly string[]
+  env: readonly { name: string; value: string }[]
+}>
+
+export type AcpMcpInteraction = Readonly<{
+  currentTurn(): string | undefined
+  request: McpElicitationHandler
+}>
+
+export type AcpSessionMcp = Readonly<{
+  servers: readonly AcpStdioServer[]
+  close(): Promise<void>
+}>
+
+// ACP v1 always accepts stdio. Keep credentials, tool filters and working directories
+// on the host. The child only relays MCP frames between stdio and its private socket.
+const relay = `
+const socket = require("node:net").connect(process.argv[1])
+process.stdin.pipe(socket).pipe(process.stdout)
+socket.on("error", () => { process.exitCode = 1 })
+socket.on("close", () => process.stdin.destroy())
+`.trim()
+
+export async function openAcpSessionMcp(
+  configs: Readonly<Record<string, McpServerConfig>>,
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+  oauth: McpOAuth,
+  signal: AbortSignal,
+  interaction?: AcpMcpInteraction,
+): Promise<AcpSessionMcp> {
+  // The bundled desktop server requires Yakitori's native turn ownership and cleanup.
+  const entries = Object.entries(configs).filter(
+    ([name, config]) =>
+      name !== computerUseServerName && config.enabled !== false,
+  )
+  if (!entries.length) return { servers: [], close: async () => {} }
+  const directory =
+    process.platform === "win32"
+      ? undefined
+      : await mkdtemp(join(tmpdir(), "ymcp-"))
+  const closeListeners: (() => Promise<void>)[] = []
+  const servers: AcpStdioServer[] = []
+  let closing: Promise<void> | undefined
+  const close = () => {
+    closing ??= (async () => {
+      try {
+        await Promise.all(closeListeners.map((cleanup) => cleanup()))
+      } finally {
+        if (directory) await rm(directory, { recursive: true, force: true })
+      }
+    })()
+    return closing
+  }
+  try {
+    for (const [name, config] of entries) {
+      signal.throwIfAborted()
+      const address = directory
+        ? join(directory, String(servers.length))
+        : `\\\\.\\pipe\\yakitori-mcp-${randomUUID()}`
+      const peers = new Set<ReturnType<typeof createPeer>>()
+      const connect = () => {
+        const result = createPeer(
+          name,
+          config,
+          cwd,
+          environment,
+          oauth,
+          signal,
+          interaction,
+        )
+        peers.add(result)
+        return result
+      }
+      let required = config.required ? connect() : undefined
+      const listener = createServer((socket) => {
+        const current = required ?? connect()
+        required = undefined
+        socket.once("error", () => socket.destroy())
+        socket.once("close", () => {
+          void current.close().finally(() => peers.delete(current))
+        })
+        void current.attach(socket).catch(() => socket.destroy())
+      })
+      closeListeners.push(async () => {
+        const stopped = listener.listening
+          ? new Promise<void>((resolve) => listener.close(() => resolve()))
+          : Promise.resolve()
+        await Promise.all([stopped, ...[...peers].map((item) => item.close())])
+      })
+      try {
+        await required?.ready
+      } catch (cause) {
+        if (cause instanceof McpConnectionError) {
+          throw new EngineSessionStateError(
+            `Required MCP server ${name}: ${cause.message}`,
+            { cause },
+          )
+        }
+        throw cause
+      }
+      await new Promise<void>((resolve, reject) => {
+        listener.once("error", reject)
+        listener.listen(address, () => {
+          listener.off("error", reject)
+          resolve()
+        })
+      })
+      servers.push({
+        name,
+        command: process.execPath,
+        args: ["-e", relay, address],
+        env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1" }],
+      })
+    }
+    signal.throwIfAborted()
+    return { servers, close }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
+
+function createPeer(
+  name: string,
+  config: McpServerConfig,
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+  oauth: McpOAuth,
+  signal: AbortSignal,
+  interaction?: AcpMcpInteraction,
+) {
+  const lifetime = new AbortController()
+  const startup = AbortSignal.any([signal, lifetime.signal])
+  let server: Server | undefined
+  let socket: Socket | undefined
+  let closing: Promise<void> | undefined
+  const authProvider =
+    "url" in config ? oauth.provider(name, config) : undefined
+  const client = new McpClient(
+    name,
+    config,
+    () => socket?.destroy(),
+    () => {
+      if (server?.transport)
+        void server.sendToolListChanged().catch(() => socket?.destroy())
+    },
+    () => {},
+    {
+      environment,
+      ...(authProvider ? { authProvider } : {}),
+      ...(interaction && { onElicitation: interaction.request }),
+    },
+  )
+  const ready = client.start(startup).then((initial) => {
+    let tools = initial.filter((tool) => isMcpToolEnabled(config, tool.name))
+    const resources = client.hasResources()
+    const downstream = new Server(
+      { name, version: "1" },
+      {
+        capabilities: {
+          tools: { listChanged: true },
+          ...(resources ? { resources: {} } : {}),
+        },
+      },
+    )
+    downstream.setRequestHandler(ListToolsRequestSchema, async (_, extra) => {
+      tools = (await client.listTools(extra.signal)).filter((tool) =>
+        isMcpToolEnabled(config, tool.name),
+      )
+      return { tools }
+    })
+    downstream.setRequestHandler(CallToolRequestSchema, ({ params }, extra) => {
+      const tool = tools.find((tool) => tool.name === params.name)
+      if (!tool) throw new McpError(ErrorCode.InvalidParams, "Unknown MCP tool")
+      const turnId = interaction?.currentTurn()
+      return client.bindTool(tool)(params.arguments ?? {}, extra.signal, {
+        workspaceRoot: cwd,
+        ...(turnId && { turnId }),
+        signal: extra.signal,
+      })
+    })
+    if (resources) {
+      downstream.setRequestHandler(
+        ListResourcesRequestSchema,
+        (request, extra) =>
+          client.listResources(request.params?.cursor, extra.signal),
+      )
+      downstream.setRequestHandler(
+        ListResourceTemplatesRequestSchema,
+        (request, extra) =>
+          client.listResourceTemplates(request.params?.cursor, extra.signal),
+      )
+      downstream.setRequestHandler(
+        ReadResourceRequestSchema,
+        (request, extra) =>
+          client.readResource(request.params.uri, {
+            workspaceRoot: cwd,
+            signal: extra.signal,
+          }),
+      )
+    }
+    server = downstream
+    return downstream
+  })
+  return {
+    ready,
+    async attach(peer: Socket) {
+      socket = peer
+      const downstream = await ready
+      startup.throwIfAborted()
+      await downstream.connect(
+        new StdioServerTransport(peer, peer, {
+          maxBufferSize: MAX_MCP_STDIO_BUFFER_BYTES,
+        }),
+      )
+    },
+    close() {
+      closing ??= (async () => {
+        lifetime.abort()
+        socket?.destroy()
+        await Promise.allSettled([ready])
+        await Promise.all([server?.close(), client.close()])
+      })()
+      return closing
+    },
+  }
+}

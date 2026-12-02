@@ -277,7 +277,11 @@ export class ExternalSessionService {
     input: ExternalSessionCreate,
     engineSessionId?: string,
   ): Promise<ExternalAppSession> {
-    const target = { appSessionId: id, cwd: input.cwd }
+    const target = {
+      appSessionId: id,
+      cwd: input.cwd,
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+    }
     const binding =
       engineSessionId === undefined
         ? await this.#engine.bind(target)
@@ -658,6 +662,7 @@ export class ExternalSessionService {
     if (existing !== undefined) return existing
     const pending = (async () => {
       const binding = await this.#engine.bind({
+        ...(session.projectId ? { projectId: session.projectId } : {}),
         appSessionId: id,
         engineSessionId: session.binding.engineSessionId,
         cwd: session.binding.cwd,

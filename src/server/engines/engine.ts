@@ -122,6 +122,7 @@ export interface EngineAdapter {
   ): Promise<EngineBinding>
   bind(
     input: Readonly<{
+      projectId?: string
       appSessionId: string
       engineSessionId?: string
       cwd: string

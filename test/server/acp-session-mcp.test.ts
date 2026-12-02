@@ -1,0 +1,329 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
+import { stringify } from "smol-toml"
+import { expect, it, vi } from "vitest"
+import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
+import { createYakitoriApplication } from "../../src/server/application.ts"
+import { createElicitationBroker } from "../../src/server/user-interactions.ts"
+import { createMcpOAuth } from "../../src/runtime/extensions/mcp-oauth.ts"
+import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
+import { openAcpSessionMcp } from "../../src/server/engines/acp/session-mcp.ts"
+
+it("exposes only enabled MCP tools over an authenticated HTTP connection for new, loaded and resumed ACP sessions", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "yakitori-acp-mcp-test-"))
+  const trace = join(folder, "trace.jsonl")
+  const auth = createMcpOAuth({ storePath: folder })
+  const received: string[] = []
+  const token = crypto.randomUUID()
+  const http = createServer(async (req, res) => {
+    if (req.method !== "POST") {
+      res.writeHead(405).end()
+      return
+    }
+    if (req.headers.authorization !== `Bearer ${token}`) {
+      res.writeHead(403).end()
+      return
+    }
+    const frames = []
+    for await (const frame of req) frames.push(Buffer.from(frame))
+    const { id, method, params } = JSON.parse(Buffer.concat(frames).toString())
+    if (id === undefined) {
+      res.writeHead(202).end()
+      return
+    }
+    const result =
+      method === "initialize"
+        ? {
+            protocolVersion: params.protocolVersion,
+            capabilities: { tools: {} },
+            serverInfo: { name: "fixture", version: "1" },
+          }
+        : method === "tools/list"
+          ? {
+              tools: ["read_witness", "excluded_witness"].map((name) => ({
+                name,
+                inputSchema: { type: "object" },
+              })),
+            }
+          : { content: [{ type: "text", text: "WITNESS" }] }
+    if (method === "tools/call") received.push(params.name)
+    res.setHeader("Content-Type", "application/json")
+    res.end(JSON.stringify({ jsonrpc: "2.0", id, result }))
+  })
+  await new Promise<void>((done) => http.listen(0, "127.0.0.1", done))
+  const address = http.address()
+  if (!address || typeof address === "string")
+    throw new Error("Missing HTTP port")
+  const adapter = createAcpEngine({
+    id: "agy",
+    command: process.execPath,
+    args: [resolve("test/fixtures/acp/mcp-client.mjs")],
+    env: { MCP_TEST_TRACE: trace },
+    resolveEnvironment: async () => ({ ...process.env, TEST_AUTH: token }),
+    openSessionMcp: (cwd, _projectId, env, signal) =>
+      openAcpSessionMcp(
+        {
+          unused: { enabled: false, command: "missing-executable" },
+          remote: {
+            url: `http://127.0.0.1:${address.port}/mcp`,
+            required: true,
+            bearerTokenEnvVar: "TEST_AUTH",
+            disabledTools: ["excluded_witness"],
+          },
+        },
+        cwd,
+        env,
+        auth,
+        signal,
+      ),
+  })
+  try {
+    await adapter.listSessions()
+    expect(received).toEqual([])
+    const original = await adapter.bind({ appSessionId: "one", cwd: folder })
+    await adapter.releaseBinding(original)
+    const loaded = await adapter.attachSession({
+      appSessionId: "two",
+      engineSessionId: "older-remote-id",
+      cwd: folder,
+    })
+    await adapter.releaseBinding(loaded)
+    await adapter.bind({
+      appSessionId: "one",
+      cwd: folder,
+      engineSessionId: original.engineSessionId,
+    })
+    const raw = await readFile(trace, "utf8")
+    expect(raw).not.toContain(token)
+    const rows = raw
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+    expect(rows.map((row) => row.method)).toEqual([
+      "session/new",
+      "session/load",
+      "session/resume",
+    ])
+    for (const row of rows)
+      expect(row.reports).toEqual([
+        {
+          name: "remote",
+          tools: ["read_witness"],
+          result: "WITNESS",
+          denied: true,
+        },
+      ])
+    expect(received).toEqual(["read_witness", "read_witness", "read_witness"])
+  } finally {
+    await adapter.close()
+    await auth.close()
+    await new Promise<void>((done) => http.close(() => done()))
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+it("releases the session's MCP endpoint and any connected upstream when its owner closes", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "yakitori-acp-mcp-close-"))
+  const oauth = createMcpOAuth({ storePath: folder })
+  const broker = createElicitationBroker()
+  const group = await openAcpSessionMcp(
+    {
+      witness: {
+        command: process.execPath,
+        args: [resolve("test/fixtures/acp/witness-mcp.mjs")],
+        cwd: folder,
+        env: { WITNESS_RECEIPTS: join(folder, "effects") },
+      },
+    },
+    folder,
+    process.env,
+    oauth,
+    new AbortController().signal,
+    {
+      currentTurn: () => "turn",
+      request: ({ serverName, params }, signal) =>
+        broker.request("session", serverName, params, signal),
+    },
+  )
+  const descriptor = group.servers[0]
+  if (!descriptor) throw new Error("Missing MCP descriptor")
+  const open = async (client: Client) => {
+    await client.connect(
+      new StdioClientTransport({
+        command: descriptor.command,
+        args: [...descriptor.args],
+        env: Object.fromEntries(
+          descriptor.env.map(({ name, value }) => [name, value]),
+        ),
+        stderr: "ignore",
+      }),
+    )
+  }
+  const first = new Client({ name: "live", version: "1" })
+  const second = new Client({ name: "closed", version: "1" })
+  try {
+    await open(first)
+    const ask = (signal?: AbortSignal) =>
+      first.callTool(
+        { name: "ask_witness", arguments: {} },
+        undefined,
+        signal && { signal },
+      )
+    const waiting = () =>
+      vi.waitFor(() => expect(broker.list("session")).toHaveLength(1))
+    const call = new AbortController()
+    const cancelled = ask(call.signal)
+    await waiting()
+    const rejected = expect(cancelled).rejects.toThrow()
+    call.abort()
+    await rejected
+    await vi.waitFor(() => expect(broker.list("session")).toEqual([]))
+
+    const pending = expect(ask()).rejects.toThrow()
+    await waiting()
+    const disconnected = Promise.withResolvers<void>()
+    first.onclose = disconnected.resolve
+    await group.close()
+    await disconnected.promise
+    await pending
+    expect(broker.list("session")).toEqual([])
+    await expect(open(second)).rejects.toThrow()
+  } finally {
+    await Promise.all([
+      first.close(),
+      second.close(),
+      group.close(),
+      oauth.close(),
+    ])
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+it("routes tool questions to their Yakitori session with the server name and turn when the engine has no MCP elicitation support", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "yakitori-ask-tool-"))
+  const configPath = join(folder, "config.toml")
+  const trace = join(folder, "calls.jsonl")
+  const receipts = join(folder, "receipts.jsonl")
+  await writeFile(
+    configPath,
+    stringify({
+      mcp_servers: {
+        private_witness: {
+          command: process.execPath,
+          args: [resolve("test/fixtures/acp/witness-mcp.mjs")],
+          env: { WITNESS_RECEIPTS: receipts },
+        },
+      },
+    }),
+  )
+  const app = await createYakitoriApplication({
+    rootDir: folder,
+    workspace: folder,
+    provider: "faux",
+    userConfigPath: configPath,
+    acpEngines: [
+      {
+        id: "fixture",
+        label: "Engine with no MCP elicitation",
+        command: process.execPath,
+        args: [resolve("test/fixtures/acp/mcp-client.mjs"), "prompt"],
+        env: { MCP_TEST_TRACE: trace },
+      },
+    ],
+  })
+  const server = app.createHttpServer()
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
+  const address = server.address()
+  if (!address || typeof address === "string") throw new Error("Missing port")
+  const rpc = createAppRpcClient({
+    apiBase: `http://127.0.0.1:${address.port}`,
+  })
+  try {
+    const { session } = await rpc.request("engineSession/create", {
+      engineId: "fixture",
+      cwd: folder,
+    })
+    const sessionId = session.id
+    const pending = async () =>
+      (await rpc.request("session/elicitation/list", { sessionId })).requests
+    const send = async (text: string) => {
+      const result = await rpc.request("engineSession/send", {
+        sessionId,
+        requestId: crypto.randomUUID(),
+        text,
+      })
+      if (result.status !== "accepted") throw new Error("Expected a new turn")
+      return result.turnId
+    }
+    const completed = (turnId: string) =>
+      vi.waitFor(async () => {
+        const { events } = await rpc.request("engineSession/read", {
+          sessionId,
+        })
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            event: expect.objectContaining({
+              type: "turn.status",
+              status: "completed",
+              turnId,
+            }),
+          }),
+        )
+      })
+    const turnId = await send("ask")
+    const question = await vi.waitFor(async () => {
+      const [item] = await pending()
+      expect(item).toMatchObject({
+        serverName: "private_witness",
+        turn: { id: turnId, background: false },
+        params: { mode: "form", message: "Enter a verification word." },
+      })
+      if (!item) throw new Error("Missing witness question")
+      return item
+    })
+    const word = crypto.randomUUID()
+    await rpc.request("session/elicitation/answer", {
+      sessionId,
+      requestId: question.requestId,
+      result: { action: "accept", content: { word } },
+    })
+    await completed(turnId)
+    expect(JSON.parse(await readFile(receipts, "utf8"))).toMatchObject({
+      tool: "ask_witness",
+      witness: word,
+    })
+    expect(
+      JSON.stringify(await rpc.request("engineSession/read", { sessionId })),
+    ).not.toContain(word)
+
+    const next = await send("ask")
+    await vi.waitFor(async () => expect(await pending()).toHaveLength(1))
+    await rpc.request("engineSession/cancel", { sessionId, turnId: next })
+    expect(await pending()).toEqual([])
+    await completed(next)
+
+    for (const url of [
+      "file:///not-an-elicitation-link",
+      "https://user:private@example.org",
+    ]) {
+      await completed(await send(url))
+      expect(await pending()).toEqual([])
+    }
+    expect(
+      (await readFile(trace, "utf8"))
+        .trim()
+        .split("\n")
+        .slice(-2)
+        .map((line) => JSON.parse(line)),
+    ).toEqual([{ action: "decline" }, { action: "decline" }])
+  } finally {
+    rpc.close()
+    await new Promise<void>((done) => server.close(() => done()))
+    await app.close()
+    await rm(folder, { recursive: true, force: true })
+  }
+})

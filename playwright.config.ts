@@ -32,6 +32,7 @@ export default defineConfig({
         "acp-output.spec.ts",
         "acp-history.spec.ts",
         "agy-workbench.spec.ts",
+        "agy-mcp.spec.ts",
         "engine-settings.spec.ts",
         "session-workbench.spec.ts",
         "account-financials.spec.ts",

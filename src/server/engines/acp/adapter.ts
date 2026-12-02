@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { isBrowserNavigation } from "../../../protocol/workspace-browser-url.ts"
 import { isAbsolute } from "node:path"
 import type {
   EngineAdapter,
@@ -18,6 +19,7 @@ import {
 } from "./elicitation.ts"
 import { readAcpHistoryPage } from "./history.ts"
 import { initializeAcp } from "./initialize.ts"
+import type { AcpMcpInteraction, AcpSessionMcp } from "./session-mcp.ts"
 import {
   type AcpCommand,
   AcpRpcError,
@@ -26,6 +28,7 @@ import {
 } from "./stdio.ts"
 
 type BindInput = Pick<EngineBinding, "cwd" | "appSessionId"> & {
+  projectId?: string
   engineSessionId?: string
 }
 
@@ -61,6 +64,13 @@ export type AcpEngineOptions = AcpCommand & {
   id: string
   elicit?: AcpElicitor
   resolveEnvironment?: (cwd: string) => Promise<NodeJS.ProcessEnv>
+  openSessionMcp?: (
+    cwd: string,
+    projectId: string | undefined,
+    environment: NodeJS.ProcessEnv,
+    signal: AbortSignal,
+    interaction?: AcpMcpInteraction,
+  ) => Promise<AcpSessionMcp | undefined>
   authenticationRequiredHint?: string
   onStderr?: (text: string) => void
   initializeTimeoutMs?: number
@@ -74,7 +84,15 @@ export function createAcpEngine(options: AcpEngineOptions): AcpEngine {
 
 export class AcpEngine implements EngineAdapter {
   readonly id: string
-  private connections = new Set<AcpStdioConnection>()
+  private connections = new Map<
+    AcpStdioConnection,
+    {
+      environment: NodeJS.ProcessEnv
+      lifetime: AbortController
+      mcp?: Promise<AcpSessionMcp | undefined>
+      closing?: Promise<void>
+    }
+  >()
   private connecting: Promise<void> | undefined
   private closed = false
   private sessions = new Map<string, Session>()
@@ -145,7 +163,7 @@ export class AcpEngine implements EngineAdapter {
       this.negotiated = capabilities
       return await use(connection, capabilities)
     } finally {
-      await connection.close()
+      await this.closeConnection(connection)
     }
   }
 
@@ -154,17 +172,18 @@ export class AcpEngine implements EngineAdapter {
     session?: Session,
   ): Promise<AcpStdioConnection> {
     if (this.closed) throw new Error("ACP engine is closed")
-    const environment = this.options.resolveEnvironment
+    const shellEnvironment = this.options.resolveEnvironment
       ? await this.options.resolveEnvironment(cwd)
       : process.env
     if (this.closed) throw new Error("ACP engine is closed")
     if (session && this.sessions.get(session.binding.appSessionId) !== session)
       throw new Error("ACP session was released")
+    const environment = { ...shellEnvironment, ...this.options.env }
     const connection = new AcpStdioConnection(
       {
         ...this.options,
         cwd,
-        env: { ...environment, ...this.options.env },
+        env: environment,
       },
       {
         notification: (method, params) => {
@@ -200,9 +219,7 @@ export class AcpEngine implements EngineAdapter {
               this.emit(session, { type: "observation.ended" })
             }
           }
-          void connection
-            .close()
-            .finally(() => this.connections.delete(connection))
+          void this.closeConnection(connection)
         },
         ...(this.options.authenticationRequiredHint
           ? {
@@ -213,9 +230,36 @@ export class AcpEngine implements EngineAdapter {
         ...(this.options.onStderr ? { stderr: this.options.onStderr } : {}),
       },
     )
-    this.connections.add(connection)
+    this.connections.set(connection, {
+      environment,
+      lifetime: new AbortController(),
+    })
     if (session) session.connection = connection
     return connection
+  }
+
+  private closeConnection(connection: AcpStdioConnection): Promise<void> {
+    const resources = this.connections.get(connection)
+    if (!resources) return connection.close()
+    if (!resources.closing) {
+      resources.lifetime.abort()
+      // Disconnect can be reported synchronously by close(). Publish the fence first.
+      resources.closing = Promise.resolve().then(async () => {
+        try {
+          await Promise.all([
+            connection.close(),
+            // A failed MCP startup cleans up its partially opened servers itself.
+            resources.mcp?.then(
+              (mcp) => mcp?.close(),
+              () => {},
+            ),
+          ])
+        } finally {
+          this.connections.delete(connection)
+        }
+      })
+    }
+    return resources.closing
   }
 
   bind(input: BindInput): Promise<EngineBinding> {
@@ -321,7 +365,21 @@ export class AcpEngine implements EngineAdapter {
       session.antigravity =
         initialization.agentInfo != null &&
         object(initialization.agentInfo).name === "Antigravity ACP Server"
-      const params = { cwd: input.cwd, mcpServers: [] }
+      const resources = this.connections.get(connection)
+      if (!resources || resources.lifetime.signal.aborted)
+        throw new Error("ACP session disconnected")
+      if (session.antigravity && this.options.openSessionMcp) {
+        resources.mcp = this.options.openSessionMcp(
+          input.cwd,
+          input.projectId,
+          resources.environment,
+          resources.lifetime.signal,
+          this.mcpInteraction(session),
+        )
+      }
+      const mcp = await resources.mcp
+      resources.lifetime.signal.throwIfAborted()
+      const params = { cwd: input.cwd, mcpServers: mcp?.servers ?? [] }
       let result: Record<string, unknown>
       if (engineSessionId) {
         if (!capabilities.load && !capabilities.resume)
@@ -391,7 +449,7 @@ export class AcpEngine implements EngineAdapter {
       })
       return session.binding
     } catch (error) {
-      await connection?.close()
+      if (connection) await this.closeConnection(connection)
       if (!old) this.sessions.delete(input.appSessionId)
       throw error
     } finally {
@@ -668,13 +726,15 @@ export class AcpEngine implements EngineAdapter {
     if (!this.sessions.has(binding.appSessionId)) return
     const session = this.requireSession(binding)
     this.sessions.delete(binding.appSessionId)
-    await session.connection?.close()
+    if (session.connection) await this.closeConnection(session.connection)
   }
 
   async close(): Promise<void> {
     this.closed = true
     await Promise.all(
-      [...this.connections].map((connection) => connection.close()),
+      [...this.connections.keys()].map((connection) =>
+        this.closeConnection(connection),
+      ),
     )
   }
 
@@ -883,11 +943,39 @@ export class AcpEngine implements EngineAdapter {
     })
   }
 
+  private mcpInteraction(session: Session): AcpMcpInteraction | undefined {
+    const elicit = this.options.elicit
+    if (!elicit) return undefined
+    const currentTurn = () =>
+      session.connected
+        ? (session.active?.turnId ?? this.backgroundTurn(session))
+        : undefined
+    return {
+      currentTurn,
+      request: ({ serverName, params, context }, signal) => {
+        if (params.mode === "url" && !isBrowserNavigation(params.url))
+          return Promise.resolve({ action: "decline" })
+        const turnId = context?.turnId ?? currentTurn()
+        if (
+          !session.connected ||
+          !turnId ||
+          (session.active?.turnId === turnId && session.active.cancelling)
+        )
+          return Promise.resolve({ action: "cancel" })
+        return this.elicit(session, turnId, params, elicit, {
+          serverName,
+          signal,
+        })
+      },
+    }
+  }
+
   private async elicit(
     session: Session,
     turnId: string,
     params: Parameters<AcpElicitor>[1],
     elicit: AcpElicitor,
+    origin?: { serverName: string; signal: AbortSignal },
   ): ReturnType<AcpElicitor> {
     const controller = new AbortController()
     session.elicitations.set(controller, turnId)
@@ -895,11 +983,14 @@ export class AcpEngine implements EngineAdapter {
       const { action, content } = await elicit(
         session.binding.appSessionId,
         params,
-        controller.signal,
+        origin
+          ? AbortSignal.any([controller.signal, origin.signal])
+          : controller.signal,
         {
           id: turnId,
           background: turnId !== session.active?.turnId,
         },
+        origin?.serverName,
       )
       return action === "accept" && params.mode !== "url"
         ? { action, content: content ?? {} }

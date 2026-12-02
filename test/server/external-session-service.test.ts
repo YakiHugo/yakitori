@@ -43,6 +43,7 @@ function testEngine(id = "test-external") {
   const bindings: {
     appSessionId: string
     engineSessionId?: string
+    projectId?: string
     cwd: string
   }[] = []
   let fail = false
@@ -61,7 +62,8 @@ function testEngine(id = "test-external") {
     async bind(input) {
       bindings.push(input)
       return {
-        ...input,
+        appSessionId: input.appSessionId,
+        cwd: input.cwd,
         engineId: id,
         engineSessionId: input.engineSessionId ?? "opaque-external-session",
       }
@@ -540,6 +542,7 @@ describe("external app session persistence", () => {
         {
           appSessionId: session.id,
           cwd: "/project",
+          projectId: "project-one",
           engineSessionId: "opaque-external-session",
         },
       ])

@@ -288,6 +288,36 @@ export async function createYakitoriApplication(
       elicitations,
       overrides: engineConfigurations,
       configPath: userConfig.configPath,
+      openSessionMcp: async (
+        cwd,
+        projectId,
+        environment,
+        signal,
+        interaction,
+      ) => {
+        if (options.mcp === false) return undefined
+        const root = await resolveProjectConfigRoot(
+          projectStore,
+          cwd,
+          projectId,
+        )
+        const snapshot = await createSessionUserConfig(root).readSnapshot({
+          cwd,
+        })
+        const configs = resolveSessionMcpServers(snapshot, cwd)
+        if (Object.keys(configs).length === 0) return undefined
+        const { openAcpSessionMcp } = await import(
+          "./engines/acp/session-mcp.ts"
+        )
+        return openAcpSessionMcp(
+          configs,
+          cwd,
+          environment,
+          mcpOAuth,
+          signal,
+          interaction,
+        )
+      },
       readSettings: async () => (await userConfig.readConfiguration()).engines,
       database,
       workspace,

@@ -29,7 +29,10 @@ import { AcpRpcError, AcpStdioConnection } from "./engines/acp/stdio.ts"
 import { probeAcpConnection } from "./engines/acp/probe.ts"
 import { ConfigurationError } from "./config-errors.ts"
 import type { AcpEngineConfiguration } from "./engine-configuration.ts"
-import { createAcpEngine } from "./engines/acp/adapter.ts"
+import {
+  createAcpEngine,
+  type AcpEngineOptions,
+} from "./engines/acp/adapter.ts"
 import type { EngineAdapter } from "./engines/engine.ts"
 import {
   createExternalSessionService,
@@ -53,6 +56,7 @@ type RegistryOptions = Readonly<{
   elicitations: ElicitationBroker
   overrides: readonly AcpEngineConfiguration[]
   configPath: string
+  openSessionMcp: NonNullable<AcpEngineOptions["openSessionMcp"]>
   readSettings: () => Promise<
     Readonly<Record<string, AcpEngineSettings>> | undefined
   >
@@ -199,10 +203,10 @@ export class EngineRegistry {
     const adapter: EngineAdapter = available
       ? createAcpEngine({
           id,
-          elicit: (sessionId, params, signal, turn) =>
+          elicit: (sessionId, params, signal, turn, serverName) =>
             options.elicitations.request(
               sessionId,
-              settings.label,
+              serverName ?? settings.label,
               params,
               signal,
               turn,
@@ -217,6 +221,7 @@ export class EngineRegistry {
           cwd: options.workspace,
           ...(settings.args ? { args: [...settings.args] } : {}),
           resolveEnvironment: (cwd) => this.#environment(cwd, settings),
+          openSessionMcp: options.openSessionMcp,
           ...(assets
             ? { readAttachment: (source) => assets().read(source) }
             : {}),
