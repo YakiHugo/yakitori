@@ -5,9 +5,12 @@ import { expect, test } from "@playwright/test"
 import { stringify } from "smol-toml"
 import { spawnServerProcess } from "../../src/desktop/server-process.ts"
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
+import { selectAntigravityTestModel } from "./agy-session.ts"
 import { createSmokeEnvironment } from "./fixtures.ts"
 
-test("answers a Yakitori-configured MCP tool's form in an authenticated Antigravity session", async () => {
+test("answers a Yakitori-configured MCP tool's form in an authenticated Antigravity session", async ({
+  page,
+}) => {
   test.skip(
     process.env.YAKITORI_TEST_AGY_MCP !== "1",
     "Requires authenticated local agy",
@@ -37,6 +40,7 @@ test("answers a Yakitori-configured MCP tool's form in an authenticated Antigrav
       cwd: environment.root,
       env: {
         ...environment.env,
+        YAKITORI_GUI_DIR: resolve("dist/gui"),
         YAKITORI_ACP_ENGINES: JSON.stringify([
           {
             id: "agy",
@@ -54,11 +58,16 @@ test("answers a Yakitori-configured MCP tool's form in an authenticated Antigrav
     })
     const client = createAppRpcClient({ apiBase: server.url })
     try {
+      const title = "MCP form acceptance"
       const { session } = await client.request("engineSession/create", {
         engineId: "agy",
         cwd,
+        title,
       })
       const sessionId = session.id
+      await selectAntigravityTestModel(client, sessionId)
+      await page.goto(server.url)
+      await page.getByRole("button", { name: title, exact: true }).click()
       const witness = crypto.randomUUID()
       const input = await client.request("engineSession/send", {
         sessionId,
@@ -122,11 +131,18 @@ test("answers a Yakitori-configured MCP tool's form in an authenticated Antigrav
                     message: "Enter a verification word.",
                   },
                 })
-                await client.request("session/elicitation/answer", {
-                  sessionId,
-                  requestId: request.requestId,
-                  result: { action: "accept", content: { word: witness } },
+                const form = page.getByRole("region", {
+                  name: "witness needs your input",
                 })
+                await expect(
+                  form.getByText("Current turn", { exact: true }),
+                ).toBeVisible()
+                await form
+                  .getByRole("textbox", { name: /Verification word/ })
+                  .fill(witness)
+                await form
+                  .getByRole("button", { name: "Submit", exact: true })
+                  .click()
                 answered = true
               }
             }
@@ -137,6 +153,12 @@ test("answers a Yakitori-configured MCP tool's form in an authenticated Antigrav
         .toBe(true)
       expect(answer.trim()).toBe(witness)
       expect(answered).toBe(true)
+      await expect(
+        page
+          .getByRole("region", { name: "Engine conversation" })
+          .getByText(witness, { exact: true })
+          .last(),
+      ).toBeVisible()
       const proof = JSON.parse((await readFile(receipts, "utf8")).trim())
       expect(proof).toEqual({
         tool: "ask_witness",

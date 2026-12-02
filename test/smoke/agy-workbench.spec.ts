@@ -4,6 +4,8 @@ import { basename, dirname, join, resolve } from "node:path"
 import { expect, test } from "@playwright/test"
 import { spawnServerProcess } from "../../src/desktop/server-process.ts"
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
+import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
+import { selectAntigravityTestModel } from "./agy-session.ts"
 import { createSmokeEnvironment } from "./fixtures.ts"
 
 function startAntigravity(
@@ -55,17 +57,55 @@ for (const live of [false, true]) {
         live ? undefined : resolve("test/fixtures/acp/elicitation.mjs"),
       )
       try {
-        await page.goto(server.url)
-        await page
-          .getByRole("button", {
-            name: "New session in workspace",
-            exact: true,
-          })
-          .click()
-        await page.getByRole("combobox", { name: "New session engine" }).click()
-        await page
-          .getByRole("option", { name: "Antigravity", exact: true })
-          .click()
+        const model = live && process.env.YAKITORI_TEST_AGY_MODEL
+        if (model) {
+          const client = createAppRpcClient({ apiBase: server.url })
+          try {
+            const title = "Antigravity input acceptance"
+            const snapshot = await client.request("engineSession/create", {
+              engineId: "agy",
+              title,
+              cwd: join(environment.root, "workspace"),
+            })
+            const control = projectEngineSession(snapshot).chrome.controls.find(
+              (entry) => entry.id === "model",
+            )
+            const option = control?.options.find(
+              (entry) => entry.value === model,
+            )
+            if (!control || !option)
+              throw new Error(
+                `Antigravity did not offer the requested model ${model}`,
+              )
+            await page.goto(server.url)
+            await page.getByRole("button", { name: title, exact: true }).click()
+            const picker = page.getByRole("combobox", {
+              name: control.label,
+              exact: true,
+            })
+            await picker.click()
+            await page
+              .getByRole("option", { name: option.label, exact: true })
+              .click()
+            await expect(picker).toHaveText(option.label)
+          } finally {
+            client.close()
+          }
+        } else {
+          await page.goto(server.url)
+          await page
+            .getByRole("button", {
+              name: "New session in workspace",
+              exact: true,
+            })
+            .click()
+          await page
+            .getByRole("combobox", { name: "New session engine" })
+            .click()
+          await page
+            .getByRole("option", { name: "Antigravity", exact: true })
+            .click()
+        }
         const editor = page.getByRole("textbox", { name: "Message the Mate" })
         const send = async (message: string) => {
           await editor.fill(message)
@@ -158,6 +198,7 @@ test("independent local Antigravity sessions survive closing a sibling and recon
           projectId: project.id,
           title,
         })
+        await selectAntigravityTestModel(client, session.id)
         const { cursor } = await client.request("engineSession/subscribe", {
           sessionId: session.id,
         })
@@ -357,6 +398,7 @@ test("takes over both existing Antigravity acceptance conversations and continue
           "Acquired conversation did not open in its original project",
         )
       sessionIds.push(session.id)
+      await selectAntigravityTestModel(client, session.id)
       if (letter === "A") await checkRememberedReply("first", "ALPHA")
     }
     client.close()
