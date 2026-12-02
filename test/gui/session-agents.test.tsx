@@ -17,6 +17,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
         rpc.activity = undefined
       }
     },
+    subscribeToEngineSummaries: () => () => {},
     subscribeToSidebarChanges: () => () => {},
   }),
 }))

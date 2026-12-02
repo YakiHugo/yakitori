@@ -19,3 +19,10 @@ export function invalidInput(
 ): ApiBoundaryError {
   return new ApiBoundaryError(ApiErrorCode.InvalidInput, message, details)
 }
+
+export function conflict(
+  message: string,
+  details?: EventMetadata,
+): ApiBoundaryError {
+  return new ApiBoundaryError(ApiErrorCode.Conflict, message, details)
+}

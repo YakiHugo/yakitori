@@ -4,6 +4,7 @@ import {
   ChartColumn,
   CircleUserRound,
   Cpu,
+  Layers,
   Monitor,
   Plug,
   Server,
@@ -13,6 +14,7 @@ import type { Message } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useUiOverlayStore } from "../store/renderer-stores.ts"
 import type { SettingsSection } from "../store/ui-overlay-store.ts"
+import { EngineSettings } from "./engine-settings.tsx"
 import { McpSettings } from "./mcp-settings.tsx"
 import { ProviderSettings } from "./provider-settings.tsx"
 import { RuntimeSettings } from "./runtime-settings.tsx"
@@ -26,6 +28,7 @@ import { UsageSection } from "./usage-section.tsx"
 const sections = [
   { id: "general", label: "General", icon: Monitor },
   { id: "runtime", label: "Runtime", icon: Cpu },
+  { id: "engines", label: "Engines", icon: Layers },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "providers", label: "Providers", icon: Server },
   { id: "subscriptions", label: "Subscriptions", icon: CircleUserRound },
@@ -40,6 +43,7 @@ const sections = [
 const sectionAria: Record<SettingsSection, Message> = {
   general: "General settings",
   runtime: "Runtime settings",
+  engines: "Engine settings",
   notifications: "Notification settings",
   providers: "Provider settings",
   subscriptions: "Subscription settings",
@@ -109,6 +113,8 @@ export function SettingsPage() {
                 <GeneralSettingsSection />
               ) : section === "runtime" ? (
                 <RuntimeSettings />
+              ) : section === "engines" ? (
+                <EngineSettings />
               ) : section === "notifications" ? (
                 <NotificationSettingsSection />
               ) : section === "subscriptions" ? (

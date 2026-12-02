@@ -1,10 +1,16 @@
-import { realpath, stat } from "node:fs/promises"
 import type { EngineRpcParams } from "../../protocol/engine.ts"
 import { inputContentText, isInputContent } from "../../protocol/user-input.ts"
 import { type EngineRegistry, EngineRegistryError } from "../engine-registry.ts"
+import { parseAcpEngineSettings } from "../engine-configuration.ts"
+import { ConfigurationError } from "../config-errors.ts"
+import { AcpRpcError } from "../engines/acp/stdio.ts"
 import { EngineSessionStateError } from "../engines/engine.ts"
 import { INVALID_PARAMS, METHOD_NOT_FOUND } from "./messages.ts"
-import { type RpcMethodDefinition, RpcMethodError } from "./method-types.ts"
+import {
+  type RpcMethodContext,
+  type RpcMethodDefinition,
+  RpcMethodError,
+} from "./method-types.ts"
 
 function string(params: Record<string, unknown>, key: string): string {
   const value = params[key]
@@ -25,6 +31,7 @@ function entry(
   invoke: (
     registry: EngineRegistry,
     params: Record<string, unknown>,
+    context: RpcMethodContext,
   ) => unknown,
 ): RpcMethodDefinition {
   return {
@@ -52,12 +59,15 @@ function entry(
           result: await invoke(
             context.engines,
             params as Record<string, unknown>,
+            context,
           ),
         }
       } catch (error) {
         if (
+          (error instanceof AcpRpcError && error.code === -32000) ||
           error instanceof EngineRegistryError ||
-          error instanceof EngineSessionStateError
+          error instanceof EngineSessionStateError ||
+          error instanceof ConfigurationError
         )
           throw new RpcMethodError(INVALID_PARAMS, error.message)
         throw error
@@ -67,9 +77,69 @@ function entry(
 }
 
 export const engineMethods: readonly RpcMethodDefinition[] = [
+  entry("engineHistory/list", (registry, params) => {
+    const cursor = params.cursor
+    if (cursor !== undefined && typeof cursor !== "string")
+      throw new EngineRegistryError("cursor must be a string.")
+    return registry.listHistory(string(params, "engineId"), cursor)
+  }),
+  entry("engineHistory/open", (registry, params) =>
+    registry.openHistory(
+      string(params, "engineId"),
+      string(params, "historyId"),
+    ),
+  ),
   entry("engine/list", (registry) => ({ engines: registry.engines() })),
+  entry("engine/probe", (registry, params) =>
+    registry.probe(
+      parseAcpEngineSettings(string(params, "id"), params.configuration),
+    ),
+  ),
+  entry("engineLogin/start", (registry, params, context) => {
+    const id = string(params, "engineId")
+    const flow = registry.startLogin(
+      id,
+      string(params, "loginId"),
+      context.connectionId,
+    )
+    context.engineSubscriptions.set(`login:${id}`, () => {
+      void flow.cancel()
+    })
+    return flow.state
+  }),
+  entry(
+    "engineLogin/read",
+    (registry, params, context) =>
+      registry.login(
+        string(params, "engineId"),
+        string(params, "loginId"),
+        context.connectionId,
+      ).state,
+  ),
+  entry("engineLogin/submit", (registry, params, context) =>
+    registry
+      .login(
+        string(params, "engineId"),
+        string(params, "loginId"),
+        context.connectionId,
+      )
+      .submit(string(params, "code")),
+  ),
+  entry("engineLogin/cancel", async (registry, params, context) => {
+    const id = string(params, "engineId")
+    const flow = registry.login(
+      id,
+      string(params, "loginId"),
+      context.connectionId,
+    )
+    await flow.cancel()
+    return {}
+  }),
   entry("engine/inspect", (registry, params) =>
     registry.inspect(string(params, "engineId")),
+  ),
+  entry("engineSession/delete", (registry, params) =>
+    registry.delete(string(params, "sessionId")),
   ),
   entry("engineSession/list", (registry) => ({ sessions: registry.list() })),
   entry("engineSession/createSideChat", (registry, params) => {
@@ -93,49 +163,39 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
   entry("engineSession/promote", (registry, params) =>
     registry.promote(string(params, "sessionId")),
   ),
-  entry("engineSession/delete", (registry, params) =>
-    registry.delete(string(params, "sessionId")),
-  ),
-  entry("engineSession/search", (registry, params) => {
-    const term = string(params, "term").trim()
-    const offset = params.offset ?? 0
-    if (
-      typeof offset !== "number" ||
-      !Number.isSafeInteger(offset) ||
-      offset < 0
-    )
-      throw new EngineRegistryError("Invalid search offset.")
-    return registry.search(term, offset)
-  }),
   entry("engineSession/create", async (registry, params) => {
     const cwd = optional(params, "cwd")
-    let resolved: string | undefined
-    if (cwd !== undefined) {
-      try {
-        resolved = await realpath(cwd)
-        if (!(await stat(resolved)).isDirectory())
-          throw new EngineRegistryError(
-            "Working directory must be a directory.",
-          )
-      } catch (error) {
-        if (
-          (error as NodeJS.ErrnoException).code === "ENOENT" ||
-          (error as NodeJS.ErrnoException).code === "ENOTDIR"
-        )
-          throw new EngineRegistryError("Working directory does not exist.")
-        throw error
-      }
-    }
     const requestId = optional(params, "requestId")
     const title = optional(params, "title")
     const projectId = optional(params, "projectId")
     return registry.create({
       engineId: string(params, "engineId"),
-      ...(requestId ? { requestId } : {}),
-      ...(resolved === undefined ? {} : { cwd: resolved }),
+      ...(requestId === undefined ? {} : { requestId }),
+      ...(cwd === undefined ? {} : { cwd }),
       ...(title === undefined ? {} : { title }),
       ...(projectId === undefined ? {} : { projectId }),
     })
+  }),
+  entry("engineSession/changes", (registry, params) => {
+    const after = params.afterSeq
+    if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0)
+      throw new EngineRegistryError("Invalid external change cursor")
+    return registry.changes(string(params, "sessionId"), after)
+  }),
+  entry("engineSession/subscribe", (registry, params, context) => {
+    const id = string(params, "sessionId")
+    const stream = registry.subscribe(id, (change) =>
+      context.notify("engineSession/event", change),
+    )
+    context.engineSubscriptions.get(id)?.()
+    context.engineSubscriptions.set(id, stream.close)
+    return { cursor: stream.cursor }
+  }),
+  entry("engineSession/unsubscribe", (_registry, params, context) => {
+    const id = string(params, "sessionId")
+    context.engineSubscriptions.get(id)?.()
+    context.engineSubscriptions.delete(id)
+    return {}
   }),
   entry("engineSession/read", (registry, params) =>
     registry.read(string(params, "sessionId")),

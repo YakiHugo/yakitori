@@ -195,21 +195,6 @@ export async function createYakitoriApplication(
       mateDatabasePath: options.mateDatabasePath,
       projectDatabasePath: options.projectDatabasePath,
     })
-    const engineRegistry = new EngineRegistry({
-      configurations: engineConfigurations,
-      database,
-      workspace,
-      rolloutAssets: () => rolloutAssets,
-      changed: (sessionId, listChanged) =>
-        broadcastNotification("engineSession/changed", {
-          sessionId,
-          ...(listChanged ? { listChanged: true } : {}),
-        }),
-      completed: (event) =>
-        broadcastNotification(sessionCompletedMethod, event),
-      discardAssets: (id) => discardEngineAssets(id),
-    })
-    engines = engineRegistry
     const mateKernel = createMateKernel(createSqliteMateStore(database))
     const eventHub = createSessionEventHub({
       reportOperationalFailure: reporter,
@@ -261,6 +246,7 @@ export async function createYakitoriApplication(
       writeValue: async (input) => {
         if (input.cwd === undefined) {
           const result = await userConfig.writeValue(input)
+          if (input.keyPath[0] === "engines") await engineRegistry.reload()
           if (
             input.keyPath[0] === "mcp_servers" &&
             (input.keyPath[1] === undefined ||
@@ -294,6 +280,66 @@ export async function createYakitoriApplication(
           ? {}
           : { shellEnvironmentPolicy: configuredShellEnvironmentPolicy }),
       })
+    const engineRegistry = new EngineRegistry({
+      elicitations,
+      overrides: engineConfigurations,
+      configPath: userConfig.configPath,
+      openSessionMcp: async (
+        cwd,
+        projectId,
+        environment,
+        signal,
+        interaction,
+      ) => {
+        if (options.mcp === false) return undefined
+        const root = await resolveProjectConfigRoot(
+          projectStore,
+          cwd,
+          projectId,
+        )
+        const snapshot = await createSessionUserConfig(root).readSnapshot({
+          cwd,
+        })
+        const configs = resolveSessionMcpServers(snapshot, cwd)
+        if (Object.keys(configs).length === 0) return undefined
+        const { openAcpSessionMcp } = await import(
+          "./engines/acp/session-mcp.ts"
+        )
+        return openAcpSessionMcp(
+          configs,
+          cwd,
+          environment,
+          mcpOAuth,
+          signal,
+          interaction,
+        )
+      },
+      readSettings: async () => (await userConfig.readConfiguration()).engines,
+      database,
+      workspace,
+      shellEnv: defaultUserShellEnv,
+      projectStore,
+      rolloutAssets: () => rolloutAssets,
+      discardAssets: (id) => discardEngineAssets(id),
+      sessionRemoved: () => broadcastNotification(sidebarChangedMethod, {}),
+      summaryChanged: (session) =>
+        broadcastNotification("engineSession/summaryChanged", { session }),
+      changed: (sessionId, listChanged) =>
+        broadcastNotification("engineSession/changed", {
+          ...(sessionId === undefined ? {} : { sessionId }),
+          ...(listChanged ? { listChanged } : {}),
+        }),
+      completed: (event) =>
+        broadcastNotification(sessionCompletedMethod, event),
+      reportReloadError: (cause) =>
+        reportOperationalFailure(reporter, {
+          component: "acp-engines",
+          operation: "reload",
+          cause,
+        }),
+    })
+    engines = engineRegistry
+    await engineRegistry.reload()
     const mcpManagers = new Map<string, McpConnectionManager>()
     // One physical desktop is shared by every session in this server. Hold
     // ownership across model steps so focus/input from two turns cannot mix.
@@ -463,6 +509,7 @@ export async function createYakitoriApplication(
     })
 
     const handlerOptions: ThreadServerHandlerOptions = {
+      workbenchDatabase: database,
       sidebar,
       manager: threadManager,
       goals: goalRuntime,

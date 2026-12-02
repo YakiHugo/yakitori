@@ -1,3 +1,8 @@
+import type { DatabaseSync } from "node:sqlite"
+import type {
+  WorkbenchListResponse,
+  WorkbenchSearchResponse,
+} from "../protocol/workbench.ts"
 import type { StoredThread } from "../core/rollout.ts"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { ThreadManager } from "../core/thread-manager.ts"
@@ -56,6 +61,7 @@ export type ThreadServerHandlerOptions = Readonly<{
   goals?: GoalRuntime
   manager: ThreadManager
   discardThread?: (threadId: string) => Promise<void>
+  workbenchDatabase?: DatabaseSync
   sidebar: SessionSidebarStore
   store: ThreadStore
   listAgents?: (stored: StoredThread) => Promise<readonly AgentSummary[]>
@@ -108,15 +114,19 @@ export type ThreadServerHandlerOptions = Readonly<{
 }>
 
 export type ServerHandlers = {
+  listWorkbench(
+    input?: unknown,
+  ): Promise<ApplicationResult<WorkbenchListResponse>>
+  searchWorkbench(
+    input?: unknown,
+  ): Promise<ApplicationResult<WorkbenchSearchResponse>>
   sideAnchor(
     input: unknown,
   ): Promise<
     ApplicationResult<import("../protocol/application.ts").SideChatAnchor>
   >
   forkSide(input: unknown): Promise<ApplicationResult<{ sessionId: string }>>
-  listSideChats(
-    input: unknown,
-  ): Promise<
+  listSideChats(input: unknown): Promise<
     ApplicationResult<{
       sideChats: readonly import("../protocol/application.ts").ApiSideChatSummary[]
     }>

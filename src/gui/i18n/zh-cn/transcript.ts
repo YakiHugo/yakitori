@@ -1,4 +1,6 @@
 export const zhCNTranscript = {
+  "Background activity": "后台活动",
+  "Current turn": "当前回合",
   "· Engine-managed model": "· 模型由引擎管理",
   "Agent activity": "代理活动",
   "agent message": "代理消息",
@@ -13,6 +15,7 @@ export const zhCNTranscript = {
   "Changes in {0}": "{0} 中的变更",
   "Child task is not available": "子任务不可用",
   "Choose a suggestion or type your answer": "选择建议的答案或输入你的回答",
+  "Choose another model": "请重新选择模型",
   "Cited text": "引用文本",
   "Context compacted": "上下文已压缩",
   "Context compaction failed": "上下文压缩失败",
@@ -109,8 +112,10 @@ export const zhCNTranscript = {
   "Send answers": "发送答案",
   "Sent as goal": "已作为目标发送",
   "Skip questions": "跳过问题",
+  "The engine accepted this input. Its final outcome is unknown.":
+    "引擎已接收这条消息，最终执行结果未知。",
   "The engine's outcome is unknown. This input will not be sent again automatically.":
-    "引擎的执行结果未知，这条消息需要手动重发。",
+    "引擎的执行结果未知，应用不会自动重发这条消息。",
   "This engine does not advertise reconnecting existing sessions.":
     "此引擎未声明支持重新连接已有会话。",
   "Thought for {0}": "思考了 {0}",

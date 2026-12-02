@@ -991,9 +991,9 @@ function applyTransientSessionDetail(
 // Both sides are Object.is-stable when no summary field would change, so
 // durable stream events do not rebuild lists the selected session is not in.
 function updateSessionSummary(
-  sessions: ApiSessionSummary[],
+  sessions: ProjectSessionList["sessions"],
   selectedSession: ApiSessionDetail | undefined,
-): ApiSessionSummary[] {
+): ProjectSessionList["sessions"] {
   if (selectedSession === undefined) return sessions
   const index = sessions.findIndex(
     (session) => session.id === selectedSession.id,
@@ -1001,6 +1001,7 @@ function updateSessionSummary(
   const session = index < 0 ? undefined : sessions[index]
   if (
     session === undefined ||
+    "engineId" in session ||
     selectedSession.seq < session.seq ||
     (session.seq === selectedSession.seq &&
       session.updatedAt === selectedSession.updatedAt)
@@ -1008,7 +1009,7 @@ function updateSessionSummary(
     return sessions
   }
   return sessions.map((entry, entryIndex) =>
-    entryIndex === index
+    entryIndex === index && !("engineId" in entry)
       ? {
           ...entry,
           seq: selectedSession.seq,

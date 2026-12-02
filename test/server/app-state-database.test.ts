@@ -344,3 +344,81 @@ it.each([
   expect(db.prepare("SELECT id FROM sidebar_sections").all()).toEqual([])
   expect(readFileSync(file, "utf8")).toBe(raw)
 })
+
+it("upgrades existing sidebar ownership atomically and guards both engines against replacement", () => {
+  const paths = fixture()
+  const file = join(paths.sessionStoreRoot, "sessions.sqlite")
+  using db = new DatabaseSync(file)
+  db.exec("PRAGMA foreign_keys=ON")
+  initializeSessionJournal(db)
+  db.exec(`
+    INSERT INTO segments(id,identity) VALUES('old','{}');
+    INSERT INTO sessions VALUES('old','old','now');
+    CREATE TABLE external_sessions(id TEXT PRIMARY KEY,engine_id TEXT NOT NULL,data TEXT NOT NULL);
+    INSERT INTO external_sessions VALUES('remote','fixture','{"updatedAt":17,"binding":{"cwd":"/p"},"projectId":"p","engineTitle":"Imported"}');
+    CREATE TABLE sidebar_sections(id TEXT PRIMARY KEY,name TEXT NOT NULL,position INTEGER NOT NULL);
+    CREATE TABLE sidebar_entries(thread_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,title TEXT,archived INTEGER,section_id TEXT,section_position INTEGER);
+    INSERT INTO sidebar_entries VALUES('old','Keep',1,'pinned',3);
+    CREATE TABLE app_state_import(version INTEGER PRIMARY KEY CHECK(version=1));
+    INSERT INTO app_state_import VALUES(1);
+  `)
+  initializeAppStateDatabase(db, paths)
+  expect(
+    db.prepare("SELECT id,kind FROM session_directory ORDER BY id").all(),
+  ).toEqual([
+    { id: "old", kind: "native" },
+    { id: "remote", kind: "external" },
+  ])
+  expect(
+    db
+      .prepare("SELECT title,updated_at,project_id,cwd FROM external_sessions")
+      .get(),
+  ).toEqual({
+    title: "Imported",
+    updated_at: 17,
+    project_id: "p",
+    cwd: "/p",
+  })
+  for (const conflict of ["REPLACE", "IGNORE"]) {
+    expect(() =>
+      db.exec(
+        `INSERT OR ${conflict} INTO external_sessions(id,engine_id,data) VALUES('old','fixture','{}')`,
+      ),
+    ).toThrow("identity")
+  }
+  db.exec(
+    "INSERT INTO sidebar_entries VALUES('remote','My title',1,'pinned',5)",
+  )
+  db.exec("DELETE FROM external_sessions WHERE id='remote'")
+  initializeAppStateDatabase(db, paths)
+  expect(db.prepare("SELECT * FROM sidebar_entries").all()).toEqual([
+    {
+      thread_id: "old",
+      title: "Keep",
+      archived: 1,
+      section_id: "pinned",
+      section_position: 3,
+    },
+  ])
+})
+
+it("rejects existing cross-engine identity collisions without changing the previous sidebar schema", () => {
+  const paths = fixture()
+  using db = new DatabaseSync(join(paths.sessionStoreRoot, "sessions.sqlite"))
+  initializeSessionJournal(db)
+  db.exec(`INSERT INTO segments(id,identity) VALUES('duplicate','{}');
+    INSERT INTO sessions VALUES('duplicate','duplicate','now');
+    CREATE TABLE external_sessions(id TEXT PRIMARY KEY,engine_id TEXT,data TEXT);
+    INSERT INTO external_sessions VALUES('duplicate','fixture','{}');`)
+  expect(() => initializeAppStateDatabase(db, paths)).toThrow(
+    /unique|identity/i,
+  )
+  expect(
+    db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='session_directory'")
+      .get(),
+  ).toBeUndefined()
+  expect(db.prepare("SELECT id FROM external_sessions").get()).toEqual({
+    id: "duplicate",
+  })
+})

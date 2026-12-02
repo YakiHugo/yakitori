@@ -45,7 +45,7 @@ beforeEach(() => {
   fakeRef.current = new FakeRpcClient()
   fakeRef.current.respond = (method) => {
     if (method === "session/skills") return { skills: [] }
-    if (method === "session/list") return { sessions: [] }
+    if (method === "workbench/list") return { sessions: [] }
     throw new ApiRequestError("Unavailable", "not_found")
   }
   setTestRendererState({

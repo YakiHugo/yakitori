@@ -1,14 +1,20 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { EngineSessionStateError } from "./engines/engine.ts"
-import type { ExternalAppSession } from "./external-session-journal.ts"
 
 // ACP session/new has no idempotency key. Persist the intent immediately before
 // binding. A failed connection or local validation can still be retried.
-export class ExternalSessionCreation {
+export type ExternalSessionCreate = Readonly<{
+  cwd: string
+  projectId?: string
+  title?: string
+  requestId?: string
+}>
+
+export class ExternalSessionCreation<Session> {
   readonly #pending = new Map<
     string,
-    { params: string; result: Promise<ExternalAppSession> }
+    { params: string; result: Promise<Session> }
   >()
   readonly #database: DatabaseSync
   readonly #engineId: string
@@ -22,10 +28,11 @@ export class ExternalSessionCreation {
     scope: string,
     requestId: string | undefined,
     params: string,
-    read: (id: string) => ExternalAppSession | undefined,
-    bind: (id: string, recordIntent: () => void) => Promise<ExternalAppSession>,
-  ): Promise<ExternalAppSession> {
-    if (!requestId) return bind(`session_${randomUUID()}`, () => {})
+    read: (id: string) => Session | undefined,
+    bind: (id: string, recordIntent: () => void) => Promise<Session>,
+  ): Promise<Session> {
+    if (requestId === undefined)
+      return bind(`session_${randomUUID()}`, () => {})
     const key = JSON.stringify([scope, requestId])
     const pending = this.#pending.get(key)
     if (pending) {

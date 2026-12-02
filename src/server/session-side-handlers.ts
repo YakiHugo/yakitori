@@ -7,7 +7,6 @@ import type {
 } from "./session-handler-contract.ts"
 import {
   applySessionCreateDefaults,
-  conflict,
   fail,
   notFound,
   ok,
@@ -17,7 +16,7 @@ import {
   requireString,
 } from "./session-request-validation.ts"
 import { isUserSession } from "./session-navigation.ts"
-import { invalidInput } from "./thread-handler-errors.ts"
+import { conflict, invalidInput } from "./thread-handler-errors.ts"
 
 function requireSideSource(source: ThreadMetadata) {
   if (!isUserSession(source))

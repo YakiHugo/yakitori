@@ -28,97 +28,182 @@ import { scanModelText } from "./model-text.ts"
 type ObservedEvent = EngineSessionSnapshot["events"][number]
 type Permission = Extract<EngineEvent, { type: "permission.requested" }>
 type TextEntry = Extract<ExecutionEntry, { kind: "assistant" | "reasoning" }>
+type UserInput = Extract<ExecutionEntry, { kind: "user_input" }>
+
 type Turn = {
   id: string
   startedAt: string
   completedAt?: string
+  background?: true
   replayed?: boolean
-  input?: Extract<ExecutionEntry, { kind: "user_input" }>
+  input?: UserInput
   inputMessageId?: string
   entries: ExecutionEntry[]
   openText?: number
 }
 
+export function engineInputAwaitingAcknowledgement(
+  receipt: EngineSessionSnapshot["requests"][number],
+): boolean {
+  // A disconnected turn can have an unknown outcome after admission was recorded.
+  return (
+    receipt.status === "pending" ||
+    (receipt.status === "unknown" && receipt.turnId === undefined)
+  )
+}
+
 export function projectEngineSession(snapshot: EngineSessionSnapshot) {
+  const projection = createEngineSessionProjection()
+  projection.append(snapshot.events)
+  return projection.view(snapshot)
+}
+
+export function createEngineSessionProjection() {
   let controls: readonly AcpConfigControl[] = []
   let commands: { name: string; description: string }[] = []
   let usage: { used: number; size: number } | undefined
   let prompt: EnginePromptCapabilities | undefined
-  for (const { event } of snapshot.events) {
-    if (event.type !== "session.update") continue
-    const { update } = event
-    controls = applyAcpConfig(controls, update)
-    if (
-      update.sessionUpdate === "session_initialized" &&
-      update.promptCapabilities !== undefined
-    ) {
-      const capabilities = acpRecord(update.promptCapabilities)
-      prompt = {
-        ...(capabilities.image === true ? { image: true } : {}),
-        ...(capabilities.embeddedContext === true
-          ? { embeddedContext: true }
-          : {}),
-      }
-    }
-    if (
-      update.sessionUpdate === "available_commands_update" &&
-      Array.isArray(update.availableCommands)
-    )
-      commands = update.availableCommands.flatMap((command) => {
-        const { name, description } = acpRecord(command)
-        return typeof name === "string" && /^[\p{L}\p{N}_-]+$/u.test(name)
-          ? [
-              {
-                name: `/${name}`,
-                description: typeof description === "string" ? description : "",
-              },
-            ]
-          : []
-      })
-    if (
-      update.sessionUpdate === "usage_update" &&
-      typeof update.used === "number" &&
-      Number.isSafeInteger(update.used) &&
-      update.used >= 0 &&
-      typeof update.size === "number" &&
-      Number.isSafeInteger(update.size) &&
-      update.size > 0
-    )
-      usage = { used: update.used, size: update.size }
-  }
-  const observed = projectObserved(
-    snapshot.events.filter(
-      ({ event }) => event.type !== "session.update" || !event.replayed,
-    ),
-  )
-  // session/load sends the whole transcript again. Only the latest complete
-  // batch is needed and locally observed turns have more detailed state.
-  const latestReplay: ObservedEvent[] = []
+  const observed = createObservedProjection()
+  let replayed = createObservedProjection(true)
   let collecting = false
-  for (const envelope of snapshot.events) {
-    const { event } = envelope
-    if (event.type === "session.update" && event.replayed) {
-      if (!collecting) latestReplay.length = 0
-      latestReplay.push(envelope)
-      collecting = true
-    } else if (
-      event.type === "session.update" &&
-      event.update.sessionUpdate === "session_initialized"
-    ) {
-      collecting = false
+  let orderChanged = true
+  let ordered: Turn[] = []
+  let entries: ExecutionEntry[] = []
+  let timings: Record<string, TurnTiming> = {}
+  const ranges = new Map<Turn, { start: number; length: number }>()
+  const textCache = new WeakMap<TextEntry, ExecutionEntry>()
+  const base = projectExecutionView(createExecutionViewState())
+  const replayMarkers = new Map<Turn, string>()
+  const replayInputs = new Map<Turn, UserInput>()
+  let previousRequests: EngineSessionSnapshot["requests"] | undefined
+  let replayReceipts = new Map<
+    string,
+    EngineSessionSnapshot["requests"][number]
+  >()
+
+  function append(envelopes: readonly ObservedEvent[]) {
+    for (const envelope of envelopes) {
+      const { event } = envelope
+      if (event.type === "session.update" && event.replayed) {
+        if (!collecting) {
+          replayed = createObservedProjection(true)
+          replayMarkers.clear()
+          replayInputs.clear()
+        }
+        collecting = true
+        orderChanged = true
+        replayed.append([envelope])
+      } else {
+        const oldCount = observed.turns.size
+        observed.append([envelope])
+        // Reconcile loaded history when its identities or the turn order may
+        // have changed. An ordinary active text chunk only edits its own turn.
+        if (
+          observed.turns.size !== oldCount ||
+          (replayed.turns.size &&
+            (event.type === "input.submitted" ||
+              event.type === "turn.status" ||
+              (event.type === "session.update" &&
+                (event.update.sessionUpdate === "user_message_chunk" ||
+                  (event.turnId &&
+                    observed.turns.get(event.turnId)?.completedAt !==
+                      undefined)))))
+        )
+          orderChanged = true
+      }
+      if (event.type !== "session.update") continue
+      if (event.update.sessionUpdate === "session_initialized")
+        collecting = false
+      const { update } = event
+      controls = applyAcpConfig(controls, update)
+      if (
+        update.sessionUpdate === "session_initialized" &&
+        update.promptCapabilities !== undefined
+      ) {
+        const capabilities = acpRecord(update.promptCapabilities)
+        prompt = {
+          ...(capabilities.image === true ? { image: true } : {}),
+          ...(capabilities.embeddedContext === true
+            ? { embeddedContext: true }
+            : {}),
+        }
+      }
+      if (
+        update.sessionUpdate === "available_commands_update" &&
+        Array.isArray(update.availableCommands)
+      )
+        commands = update.availableCommands.flatMap((command) => {
+          const { name, description } = acpRecord(command)
+          return typeof name === "string" && /^[\p{L}\p{N}_-]+$/u.test(name)
+            ? [
+                {
+                  name: `/${name}`,
+                  description:
+                    typeof description === "string" ? description : "",
+                },
+              ]
+            : []
+        })
+      if (
+        update.sessionUpdate === "usage_update" &&
+        typeof update.used === "number" &&
+        Number.isSafeInteger(update.used) &&
+        update.used >= 0 &&
+        typeof update.size === "number" &&
+        Number.isSafeInteger(update.size) &&
+        update.size > 0
+      )
+        usage = { used: update.used, size: update.size }
     }
   }
-  const replayed = projectObserved(latestReplay, true)
-  if (snapshot.session.inheritedContext) {
-    const requests = new Map(
-      snapshot.requests.map((request) => [request.requestId, request]),
-    )
-    for (const turn of replayed.turns.values()) {
-      if (!turn.input) continue
-      const id = sidePromptReceipt(turn.input.text)
-      const receipt = id && requests.get(id)
-      if (!receipt) continue
-      turn.input = {
+
+  function renderTurn(turn: Turn) {
+    const input = replayInputs.get(turn) ?? turn.input
+    const rows = input ? [input, ...turn.entries] : turn.entries
+    return rows.map((entry) => {
+      if (entry.kind !== "assistant") return entry
+      const cached = textCache.get(entry)
+      if (cached) return cached
+      const row = {
+        ...entry,
+        text: scanModelText(entry.text, entry.status !== "streaming").text,
+      }
+      textCache.set(entry, row)
+      return row
+    })
+  }
+  function timing(turn: Turn): TurnTiming {
+    const input = replayInputs.get(turn) ?? turn.input
+    return {
+      ...(turn.replayed
+        ? { outcome: { status: "completed" } }
+        : { startedAt: turn.startedAt }),
+      ...(turn.completedAt === undefined
+        ? {}
+        : { completedAt: turn.completedAt }),
+      ...(input === undefined ? {} : { inputId: input.inputId }),
+    }
+  }
+
+  function view(snapshot: Pick<EngineSessionSnapshot, "session" | "requests">) {
+    replayed.settleReplay()
+    for (const turn of replayed.dirty) {
+      if (replayInputs.has(turn)) continue
+      const id = turn.input && sidePromptReceipt(turn.input.text)
+      if (id) replayMarkers.set(turn, id)
+    }
+    if (replayMarkers.size && previousRequests !== snapshot.requests) {
+      previousRequests = snapshot.requests
+      replayReceipts = new Map(
+        snapshot.requests.map((request) => [request.requestId, request]),
+      )
+    }
+    for (const [turn, id] of replayMarkers) {
+      const receipt = replayReceipts.get(id)
+      if (!turn.input || !receipt) continue
+      // Keep the observed wire input intact so later replay chunks still append
+      // to the complete prompt, and reconcile using the authored receipt.
+      replayInputs.set(turn, {
         kind: "user_input",
         inputId: receipt.requestId,
         requestId: receipt.requestId,
@@ -128,11 +213,93 @@ export function projectEngineSession(snapshot: EngineSessionSnapshot) {
         ...(receipt.input.content?.references
           ? { contextAttachments: receipt.input.content.references }
           : {}),
+      })
+      replayMarkers.delete(turn)
+      orderChanged = true
+    }
+    const dirty = new Set([...observed.dirty, ...replayed.dirty])
+    if (orderChanged) {
+      ordered = orderEngineTurns(observed, replayed, replayInputs)
+      ranges.clear()
+      entries = []
+      timings = {}
+      for (const turn of ordered) {
+        const rows = renderTurn(turn)
+        ranges.set(turn, { start: entries.length, length: rows.length })
+        for (const row of rows) entries.push(row)
+        timings[turn.id] = timing(turn)
+      }
+      orderChanged = false
+    } else if (dirty.size) {
+      entries = entries.slice()
+      timings = { ...timings }
+      for (const turn of dirty) {
+        const range = ranges.get(turn)
+        if (!range) continue
+        const rows = renderTurn(turn)
+        const difference = rows.length - range.length
+        if (range.start + range.length === entries.length || !difference) {
+          for (const [index, row] of rows.entries())
+            entries[range.start + index] = row
+          if (difference < 0) entries.length += difference
+        } else {
+          entries = entries
+            .slice(0, range.start)
+            .concat(rows, entries.slice(range.start + range.length))
+        }
+        range.length = rows.length
+        if (difference) {
+          for (let i = ordered.indexOf(turn) + 1; i < ordered.length; i++) {
+            const next = ordered[i]
+            const following = next && ranges.get(next)
+            if (following) following.start += difference
+          }
+        }
+        timings[turn.id] = timing(turn)
       }
     }
+    observed.dirty.clear()
+    replayed.dirty.clear()
+    const executionView: ExecutionView = {
+      ...base,
+      entries,
+      turnTimings: timings,
+      ...(observed.activeTurnId === undefined
+        ? {}
+        : { activeTurnId: observed.activeTurnId }),
+      workingDirectory: snapshot.session.cwd,
+    }
+    const uncertain = snapshot.requests.filter(
+      (request) => request.status === "unknown" || request.status === "pending",
+    )
+    return {
+      executionView,
+      chrome: { controls, commands, usage, prompt },
+      activeTurnId: observed.activeTurnId,
+      permissions: [...observed.permissions.values()].map((permission) => ({
+        ...permission,
+        background: observed.turns.get(permission.turnId)?.background === true,
+        tool: observed.tools.get(
+          acpString(permission.toolCall?.toolCallId) ?? permission.requestId,
+        )?.entry,
+      })),
+      uncertain,
+      awaitingAcknowledgement: uncertain.some(
+        engineInputAwaitingAcknowledgement,
+      ),
+    }
   }
+  return { append, view }
+}
+
+function orderEngineTurns(
+  observed: ReturnType<typeof createObservedProjection>,
+  replayed: ReturnType<typeof createObservedProjection>,
+  replayInputs: ReadonlyMap<Turn, UserInput>,
+): Turn[] {
   const turns: Turn[] = []
   const liveTurns = [...observed.turns.values()]
+  if (!replayed.turns.size) return liveTurns
   const liveKeys = liveTurns.map((turn) =>
     turn.completedAt === undefined ? undefined : turnIdentity(turn),
   )
@@ -150,21 +317,22 @@ export function projectEngineSession(snapshot: EngineSessionSnapshot) {
   )
   let precedingExact = -1
   const replayMatches = [...replayed.turns.values()].map((turn) => {
+    const authored = replayInputs.get(turn)
     const exact =
-      (turn.input?.requestId
-        ? liveRequestIds.get(turn.input.requestId)
+      (authored?.requestId
+        ? liveRequestIds.get(authored.requestId)
         : undefined) ??
       (turn.inputMessageId === undefined
         ? undefined
         : liveMessageIds.get(turn.inputMessageId))
     const after = precedingExact
     if (exact !== undefined) precedingExact = exact
-    return { turn, exact, after }
+    return { turn, authored, exact, after }
   })
   let liveEnd = liveTurns.length
   // Prefer the newest suffix when text repeats, without crossing an exact ID.
-  for (const { turn, exact, after } of replayMatches.reverse()) {
-    const key = turnIdentity(turn)
+  for (const { turn, authored, exact, after } of replayMatches.reverse()) {
+    const key = turnIdentity(turn, authored)
     const match =
       exact !== undefined
         ? exact < liveEnd
@@ -188,73 +356,23 @@ export function projectEngineSession(snapshot: EngineSessionSnapshot) {
   }
   turns.push(...liveTurns.slice(0, liveEnd).reverse())
   turns.reverse()
-  const base = projectExecutionView(createExecutionViewState())
-  const executionView: ExecutionView = {
-    ...base,
-    entries: turns.flatMap((turn) =>
-      (turn.input === undefined
-        ? turn.entries
-        : [turn.input, ...turn.entries]
-      ).map((entry) =>
-        entry.kind === "assistant"
-          ? {
-              ...entry,
-              text: scanModelText(entry.text, entry.status !== "streaming")
-                .text,
-            }
-          : entry,
-      ),
-    ),
-    turnTimings: Object.fromEntries(
-      turns.map((turn): [string, TurnTiming] => [
-        turn.id,
-        {
-          ...(turn.replayed
-            ? { outcome: { status: "completed" } }
-            : { startedAt: turn.startedAt }),
-          ...(turn.completedAt === undefined
-            ? {}
-            : { completedAt: turn.completedAt }),
-          ...(turn.input === undefined ? {} : { inputId: turn.input.inputId }),
-        },
-      ]),
-    ),
-    ...(observed.activeTurnId === undefined
-      ? {}
-      : { activeTurnId: observed.activeTurnId }),
-    workingDirectory: snapshot.session.cwd,
-  }
-  return {
-    executionView,
-    chrome: { controls, commands, usage, prompt },
-    activeTurnId: observed.activeTurnId,
-    permissions: [...observed.permissions.values()].map((permission) => ({
-      ...permission,
-      tool: observed.tools.get(
-        acpString(permission.toolCall?.toolCallId) ?? permission.requestId,
-      )?.entry,
-    })),
-    uncertain: snapshot.requests.filter(
-      (request) => request.status === "unknown" || request.status === "pending",
-    ),
-  }
+  return turns
 }
 
-function turnIdentity(turn: Turn): string | undefined {
-  if (turn.input === undefined) return undefined
+function turnIdentity(turn: Turn, input = turn.input): string | undefined {
+  if (input === undefined) return undefined
   const text = turn.entries
     .flatMap((entry) => (entry.kind === "assistant" ? [entry.text] : []))
     .join("")
-  if (text !== "") return JSON.stringify([turn.input.text, text])
+  if (text !== "") return JSON.stringify([input.text, text])
   const tools = turn.entries.flatMap((entry) =>
     entry.kind === "tool" ? [entry.toolCallId] : [],
   )
-  return tools.length === 0
-    ? undefined
-    : JSON.stringify([turn.input.text, tools])
+  return tools.length === 0 ? undefined : JSON.stringify([input.text, tools])
 }
 
-function projectObserved(events: readonly ObservedEvent[], replay = false) {
+function createObservedProjection(replay = false) {
+  const dirty = new Set<Turn>()
   const turns = new Map<string, Turn>()
   const tools = new Map<
     string,
@@ -272,8 +390,12 @@ function projectObserved(events: readonly ObservedEvent[], replay = false) {
   let replayChannel: string | undefined
   const turnFor = (id: string, at: string) => {
     const prior = turns.get(id)
-    if (prior !== undefined) return prior
+    if (prior !== undefined) {
+      dirty.add(prior)
+      return prior
+    }
     const turn: Turn = { id, startedAt: at, replayed: replay, entries: [] }
+    dirty.add(turn)
     turns.set(id, turn)
     return turn
   }
@@ -327,12 +449,14 @@ function projectObserved(events: readonly ObservedEvent[], replay = false) {
       turnId: turn.id,
       text,
       status:
-        replay || turn.completedAt !== undefined ? "completed" : "streaming",
+        replay || turn.background || turn.completedAt !== undefined
+          ? "completed"
+          : "streaming",
       at,
       ...(kind === "reasoning"
         ? {
             format: "raw",
-            ...(replay || turn.completedAt !== undefined
+            ...(replay || turn.background || turn.completedAt !== undefined
               ? {}
               : { startedAt: at }),
           }
@@ -350,6 +474,7 @@ function projectObserved(events: readonly ObservedEvent[], replay = false) {
     const prior = tools.get(id)
     const owner = prior?.turn ?? turn
     if (owner === undefined) return
+    dirty.add(owner)
     if (turn !== undefined) closeText(turn, at)
     const fields = Object.fromEntries(
       Object.entries(update).filter(([, value]) => value != null),
@@ -380,6 +505,7 @@ function projectObserved(events: readonly ObservedEvent[], replay = false) {
     permissions.delete(id)
     const location = permissionEntries.get(id)
     if (location === undefined) return
+    dirty.add(location.turn)
     const entry = location.turn.entries[location.index]
     if (entry?.kind === "permission")
       location.turn.entries[location.index] = {
@@ -391,6 +517,7 @@ function projectObserved(events: readonly ObservedEvent[], replay = false) {
   const settleTurnTools = (turn: Turn, state: "failed" | "interrupted") => {
     for (const [index, entry] of turn.entries.entries()) {
       if (entry.kind !== "tool" || entry.state !== "requested") continue
+      dirty.add(turn)
       const settled = settleTool(entry, state)
       turn.entries[index] = settled
       const tool = tools.get(entry.toolCallId.slice("acp:".length))
@@ -400,229 +527,251 @@ function projectObserved(events: readonly ObservedEvent[], replay = false) {
   let previousRawText:
     | { turnId: string; kind: TextEntry["kind"]; text: string }
     | undefined
-  for (const { event, seq, createdAt } of events) {
-    const at = new Date(createdAt).toISOString()
-    const formerText = previousRawText
-    previousRawText = undefined
-    if (event.type === "permission.resolved") {
-      resolvePermission(event.requestId, event.optionId)
-      continue
-    }
-    const wireTurnId = event.turnId
-    if (event.type === "session.update") {
-      const { update } = event
-      const channel = update.sessionUpdate
-      const userMessageId =
-        channel === "user_message_chunk"
-          ? acpString(update.messageId)
-          : undefined
-      if (replay && typeof channel === "string") {
-        if (
-          replayTurnId === undefined ||
-          (channel === "user_message_chunk" &&
-            (userMessageId === undefined
-              ? replayChannel !== channel
-              : turns.get(replayTurnId)?.inputMessageId !== userMessageId))
-        )
-          replayTurnId = `acp:replay:${seq}`
-        if (
-          channel === "user_message_chunk" ||
-          channel === "agent_message_chunk" ||
-          channel === "agent_thought_chunk" ||
-          channel === "tool_call" ||
-          channel === "plan"
-        )
-          replayChannel = channel
+  function append(events: readonly ObservedEvent[]) {
+    for (const { event, seq, createdAt } of events) {
+      const at = new Date(createdAt).toISOString()
+      const formerText = previousRawText
+      previousRawText = undefined
+      if (event.type === "permission.resolved") {
+        resolvePermission(event.requestId, event.optionId)
+        continue
       }
-      const id = replay ? replayTurnId : (wireTurnId ?? activeTurnId)
-      const turn = id === undefined ? undefined : turnFor(id, at)
-      if (channel === "tool_call" || channel === "tool_call_update") {
-        const toolCallId = acpString(update.toolCallId)
-        if (toolCallId !== undefined) addTool(turn, update, toolCallId, at)
-      } else if (
-        turn !== undefined &&
-        channel === "plan" &&
-        Array.isArray(update.entries)
-      ) {
-        closeText(turn, at)
-        const plan = update.entries.flatMap<SessionPlan["plan"][number]>(
-          (value) => {
-            const { content, status } = acpRecord(value)
-            if (
-              typeof content !== "string" ||
-              (status !== "pending" &&
-                status !== "in_progress" &&
-                status !== "completed")
+      if (event.type === "observation.ended") {
+        for (const [id, permission] of permissions)
+          if (turns.get(permission.turnId)?.background) resolvePermission(id)
+        for (const turn of turns.values())
+          if (turn.background) settleTurnTools(turn, "interrupted")
+        continue
+      }
+      const wireTurnId = event.turnId
+      if (event.type === "session.update") {
+        const { update } = event
+        const channel = update.sessionUpdate
+        const userMessageId =
+          channel === "user_message_chunk"
+            ? acpString(update.messageId)
+            : undefined
+        if (replay && typeof channel === "string") {
+          if (
+            replayTurnId === undefined ||
+            (channel === "user_message_chunk" &&
+              (userMessageId === undefined
+                ? replayChannel !== channel
+                : turns.get(replayTurnId)?.inputMessageId !== userMessageId))
+          )
+            replayTurnId = `acp:replay:${seq}`
+          if (
+            channel === "user_message_chunk" ||
+            channel === "agent_message_chunk" ||
+            channel === "agent_thought_chunk" ||
+            channel === "tool_call" ||
+            channel === "plan"
+          )
+            replayChannel = channel
+        }
+        const id = replay ? replayTurnId : (wireTurnId ?? activeTurnId)
+        const turn = id === undefined ? undefined : turnFor(id, at)
+        if (channel === "tool_call" || channel === "tool_call_update") {
+          const toolCallId = acpString(update.toolCallId)
+          if (toolCallId !== undefined) addTool(turn, update, toolCallId, at)
+        } else if (
+          turn !== undefined &&
+          channel === "plan" &&
+          Array.isArray(update.entries)
+        ) {
+          closeText(turn, at)
+          const plan = update.entries.flatMap<SessionPlan["plan"][number]>(
+            (value) => {
+              const { content, status } = acpRecord(value)
+              if (
+                typeof content !== "string" ||
+                (status !== "pending" &&
+                  status !== "in_progress" &&
+                  status !== "completed")
+              )
+                return []
+              return [{ step: content, status }]
+            },
+          )
+          turn.entries.push({
+            kind: "plan",
+            turnId: turn.id,
+            itemId: `acp:plan:${seq}`,
+            plan: { kind: "plan", plan },
+          })
+        } else if (
+          turn !== undefined &&
+          (channel === "agent_message_chunk" ||
+            channel === "agent_thought_chunk" ||
+            channel === "user_message_chunk")
+        ) {
+          const content = acpRecord(update.content)
+          const { text, type } = content
+          if (channel === "user_message_chunk") {
+            if (userMessageId !== undefined) turn.inputMessageId = userMessageId
+            if (!replay) continue
+            const id = `acp:input-part:${seq}`
+            const parts: ReplayedInputPart[] = []
+            const textPart =
+              type === "text" && typeof text === "string" ? text : undefined
+            if (textPart !== undefined)
+              parts.push({ type: "text", id, text: textPart })
+            else {
+              const display = acpMessageContent(content, id)
+              if (display.image !== undefined)
+                parts.push({
+                  type: "image",
+                  id: `${id}:image`,
+                  image: display.image,
+                })
+              if (display.source !== undefined) {
+                const text = acpRecord(content.resource).text
+                parts.push({
+                  type: "resource",
+                  id,
+                  source: display.source,
+                  ...(typeof text === "string" ? { text } : {}),
+                })
+              }
+            }
+            if (parts.length === 0) continue
+            const full = (turn.input?.text ?? "") + (textPart ?? "")
+            const earlier = turn.input?.replayedParts ?? []
+            const previous = earlier.at(-1)
+            const first = parts[0]
+            const replayedParts =
+              previous?.type === "text" && first?.type === "text"
+                ? [
+                    ...earlier.slice(0, -1),
+                    { ...previous, text: previous.text + first.text },
+                  ]
+                : [...earlier, ...parts]
+            turn.input = {
+              kind: "user_input",
+              inputId: turn.id,
+              text: full,
+              content: createUserInput(full),
+              replayedParts,
+              at: turn.input?.at ?? at,
+            }
+            continue
+          }
+          if (type !== "text" || typeof text !== "string") {
+            if (channel !== "agent_message_chunk") continue
+            const display = acpMessageContent(content, `acp:source:${seq}`)
+            addText(
+              turn,
+              "assistant",
+              display.text ?? "",
+              seq,
+              at,
+              display.source,
             )
-              return []
-            return [{ step: content, status }]
-          },
-        )
-        turn.entries.push({
-          kind: "plan",
-          turnId: turn.id,
-          itemId: `acp:plan:${seq}`,
-          plan: { kind: "plan", plan },
-        })
-      } else if (
-        turn !== undefined &&
-        (channel === "agent_message_chunk" ||
-          channel === "agent_thought_chunk" ||
-          channel === "user_message_chunk")
-      ) {
-        const content = acpRecord(update.content)
-        const { text, type } = content
-        if (channel === "user_message_chunk") {
-          if (userMessageId !== undefined) turn.inputMessageId = userMessageId
-          if (!replay) continue
-          const id = `acp:input-part:${seq}`
-          const parts: ReplayedInputPart[] = []
-          const textPart =
-            type === "text" && typeof text === "string" ? text : undefined
-          if (textPart !== undefined)
-            parts.push({ type: "text", id, text: textPart })
-          else {
-            const display = acpMessageContent(content, id)
-            if (display.image !== undefined)
-              parts.push({
-                type: "image",
-                id: `${id}:image`,
+            if (display.image !== undefined) {
+              closeText(turn, at)
+              turn.entries.push({
+                kind: "image_output",
+                itemId: `acp:image:${seq}`,
+                turnId: turn.id,
                 image: display.image,
-              })
-            if (display.source !== undefined) {
-              const text = acpRecord(content.resource).text
-              parts.push({
-                type: "resource",
-                id,
-                source: display.source,
-                ...(typeof text === "string" ? { text } : {}),
+                label: "Engine image",
               })
             }
+            continue
           }
-          if (parts.length === 0) continue
-          const full = (turn.input?.text ?? "") + (textPart ?? "")
-          const earlier = turn.input?.replayedParts ?? []
-          const previous = earlier.at(-1)
-          const first = parts[0]
-          const replayedParts =
-            previous?.type === "text" && first?.type === "text"
-              ? [
-                  ...earlier.slice(0, -1),
-                  { ...previous, text: previous.text + first.text },
-                ]
-              : [...earlier, ...parts]
-          turn.input = {
-            kind: "user_input",
-            inputId: turn.id,
-            text: full,
-            content: createUserInput(full),
-            replayedParts,
-            at: turn.input?.at ?? at,
-          }
-          continue
+          const kind =
+            channel === "agent_message_chunk" ? "assistant" : "reasoning"
+          addText(turn, kind, text, seq, at)
+          previousRawText = { turnId: turn.id, kind, text }
         }
-        if (type !== "text" || typeof text !== "string") {
-          if (channel !== "agent_message_chunk") continue
-          const display = acpMessageContent(content, `acp:source:${seq}`)
-          addText(
-            turn,
-            "assistant",
-            display.text ?? "",
-            seq,
-            at,
-            display.source,
-          )
-          if (display.image !== undefined) {
-            closeText(turn, at)
-            turn.entries.push({
-              kind: "image_output",
-              itemId: `acp:image:${seq}`,
-              turnId: turn.id,
-              image: display.image,
-              label: "Engine image",
-            })
-          }
-          continue
-        }
-        const kind =
-          channel === "agent_message_chunk" ? "assistant" : "reasoning"
-        addText(turn, kind, text, seq, at)
-        previousRawText = { turnId: turn.id, kind, text }
-      }
-      continue
-    }
-    const turn = turnFor(event.turnId, at)
-    if (event.type === "message.delta") {
-      if (
-        formerText?.kind === event.channel &&
-        formerText.text === event.text &&
-        formerText.turnId === turn.id
-      )
-        continue
-      addText(turn, event.channel, event.text, seq, at)
-    } else if (event.type === "input.submitted") {
-      turn.input = {
-        kind: "user_input",
-        inputId: event.requestId,
-        requestId: event.requestId,
-        text: event.text,
-        content: event.content ?? createUserInput(event.text),
-        ...(event.content?.references === undefined
-          ? {}
-          : { contextAttachments: event.content.references }),
-        at,
-      }
-    } else if (event.type === "permission.requested") {
-      if (permissions.has(event.requestId)) continue
-      closeText(turn, at)
-      const id = acpString(event.toolCall?.toolCallId) ?? event.requestId
-      if (event.toolCall !== undefined)
-        addTool(turn, event.toolCall, id, at, true)
-      permissions.set(event.requestId, event)
-      permissionEntries.set(event.requestId, {
-        turn,
-        index: turn.entries.length,
-      })
-      turn.entries.push({
-        kind: "permission",
-        turnId: turn.id,
-        permissionRequestId: event.requestId,
-        toolCallId: `acp:${id}`,
-        action: event.description,
-        state: "requested",
-      })
-    } else if (event.type === "turn.status") {
-      if (event.status === "accepted" || event.status === "running") {
-        activeTurnId = turn.id
         continue
       }
-      closeText(turn, at)
-      turn.completedAt = at
-      settleTurnTools(
-        turn,
-        event.status === "failed" ? "failed" : "interrupted",
-      )
-      if (activeTurnId === turn.id) activeTurnId = undefined
-      for (const [id, permission] of permissions)
-        if (permission.turnId === turn.id) resolvePermission(id)
-      if (event.status !== "completed")
-        turn.entries.push({
-          kind: "turn_terminal",
-          turnId: turn.id,
-          state: event.status === "disconnected" ? "interrupted" : event.status,
-          message:
-            event.message ??
-            (event.status === "disconnected"
-              ? "The engine disconnected."
-              : event.status === "failed"
-                ? "The engine reported an error."
-                : "The engine cancelled the response."),
+      const turn = turnFor(event.turnId, at)
+      if (event.type === "turn.background") {
+        turn.background = true
+      } else if (event.type === "message.delta") {
+        if (
+          formerText?.kind === event.channel &&
+          formerText.text === event.text &&
+          formerText.turnId === turn.id
+        )
+          continue
+        addText(turn, event.channel, event.text, seq, at)
+      } else if (event.type === "input.submitted") {
+        turn.input = {
+          kind: "user_input",
+          inputId: event.requestId,
+          requestId: event.requestId,
+          text: event.text,
+          content: event.content ?? createUserInput(event.text),
+          ...(event.content?.references === undefined
+            ? {}
+            : { contextAttachments: event.content.references }),
+          at,
+        }
+      } else if (event.type === "permission.requested") {
+        if (permissions.has(event.requestId)) continue
+        closeText(turn, at)
+        const id = acpString(event.toolCall?.toolCallId) ?? event.requestId
+        if (event.toolCall !== undefined)
+          addTool(turn, event.toolCall, id, at, true)
+        permissions.set(event.requestId, event)
+        permissionEntries.set(event.requestId, {
+          turn,
+          index: turn.entries.length,
         })
+        turn.entries.push({
+          kind: "permission",
+          turnId: turn.id,
+          permissionRequestId: event.requestId,
+          toolCallId: `acp:${id}`,
+          action: event.description,
+          state: "requested",
+        })
+      } else if (event.type === "turn.status") {
+        if (event.status === "accepted" || event.status === "running") {
+          activeTurnId = turn.id
+          continue
+        }
+        closeText(turn, at)
+        turn.completedAt = at
+        settleTurnTools(
+          turn,
+          event.status === "failed" ? "failed" : "interrupted",
+        )
+        if (activeTurnId === turn.id) activeTurnId = undefined
+        for (const [id, permission] of permissions)
+          if (permission.turnId === turn.id) resolvePermission(id)
+        if (event.status !== "completed")
+          turn.entries.push({
+            kind: "turn_terminal",
+            turnId: turn.id,
+            state:
+              event.status === "disconnected" ? "interrupted" : event.status,
+            message:
+              event.message ??
+              (event.status === "disconnected"
+                ? "The engine disconnected."
+                : event.status === "failed"
+                  ? "The engine reported an error."
+                  : "The engine cancelled the response."),
+          })
+      }
     }
   }
-  if (replay)
-    for (const turn of turns.values()) settleTurnTools(turn, "interrupted")
-  return { turns, tools, permissions, activeTurnId }
+  return {
+    turns,
+    tools,
+    permissions,
+    settleReplay() {
+      for (const turn of dirty) settleTurnTools(turn, "interrupted")
+    },
+    dirty,
+    append,
+    get activeTurnId() {
+      return activeTurnId
+    },
+  }
 }
 
 function settleTool(

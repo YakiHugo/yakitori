@@ -35,6 +35,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
     request: (method: string, params: Record<string, unknown>) =>
       method === "agent/list" ? listAgents(params) : request(method, params),
     subscribeToSessionActivity: () => () => {},
+    subscribeToEngineSummaries: () => () => {},
     subscribeToSidebarChanges: () => () => {},
   }),
 }))

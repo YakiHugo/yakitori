@@ -3,7 +3,14 @@ import { inputFixture } from "../fixtures/user-input.ts"
 import { DatabaseSync } from "node:sqlite"
 import { createRequestGate } from "../../src/server/request-gate.ts"
 import { spawnServerProcess } from "../../src/desktop/server-process.ts"
-import { mkdtemp, realpath, rm } from "node:fs/promises"
+import {
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
@@ -17,6 +24,12 @@ import type {
   EngineRpcResponses,
   EngineSessionSnapshot,
 } from "../../src/protocol/engine.ts"
+import type {
+  WorkbenchListResponse,
+  WorkbenchSearchResponse,
+} from "../../src/protocol/workbench.ts"
+import type { UserShellEnv } from "../../src/runtime/user-shell-env.ts"
+import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
 import { readAcpEngineConfiguration } from "../../src/server/engine-configuration.ts"
 
 let app: YakitoriApplication | undefined
@@ -36,7 +49,13 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-async function start(configured = true, sidecar = false, mode = "resume") {
+async function start(
+  configured = true,
+  sidecar = false,
+  userShellEnv?: UserShellEnv,
+  fixtureMode = "resume",
+  fixtureScript = "agent.mjs",
+) {
   root ??= await realpath(await mkdtemp(join(tmpdir(), "yakitori-engine-rpc-")))
   vi.stubEnv("CODEX_HOME", join(root, "no-codex"))
   const acpEngines = configured
@@ -45,7 +64,8 @@ async function start(configured = true, sidecar = false, mode = "resume") {
           id: "fixture",
           label: "Fixture ACP",
           command: process.execPath,
-          args: [resolve("test/fixtures/acp/agent.mjs"), mode],
+          args: [resolve("test/fixtures/acp", fixtureScript), fixtureMode],
+          env: { ACP_HISTORY_CWD: root },
         },
       ]
     : []
@@ -77,6 +97,7 @@ async function start(configured = true, sidecar = false, mode = "resume") {
       workspace: root,
       provider: "faux",
       userConfigPath: join(root, "config.toml"),
+      ...(userShellEnv ? { userShellEnv } : {}),
       acpEngines,
     })
     const server = app.createHttpServer({ requestGate })
@@ -99,8 +120,15 @@ async function start(configured = true, sidecar = false, mode = "resume") {
   let id = 0
   const notifications: unknown[] = []
   const completions: unknown[] = []
+  const events: import("../../src/protocol/engine.ts").EngineSessionChange[] =
+    []
+  const summaries: import("../../src/protocol/engine.ts").EngineSessionSummary[] =
+    []
   ws.on("message", (data) => {
     const frame = JSON.parse(data.toString())
+    if (frame.method === "engineSession/summaryChanged")
+      summaries.push(frame.params.session)
+    if (frame.method === "engineSession/event") events.push(frame.params)
     if (frame.method === "session/completed") completions.push(frame.params)
     if (frame.method === "engineSession/changed")
       notifications.push(frame.params)
@@ -127,8 +155,13 @@ async function start(configured = true, sidecar = false, mode = "resume") {
     clientInfo: { name: "engine-test", version: "1" },
   })
   return {
+    application: app,
     requestGate,
+    configPath: join(root, "config.toml"),
+    callRaw,
     notifications,
+    events,
+    summaries,
     completions,
     call: <M extends keyof EngineRpcParams>(
       method: M,
@@ -136,6 +169,233 @@ async function start(configured = true, sidecar = false, mode = "resume") {
     ) => callRaw(method, params) as Promise<EngineRpcResponses[M]>,
   }
 }
+
+async function startModelFixture(
+  catalogue: "default-a" | "default-c" | "a-only",
+) {
+  socket?.terminate()
+  await stopServer?.()
+  stopServer = undefined
+  await app?.close()
+  app = undefined
+  const rpc = await start(
+    true,
+    false,
+    undefined,
+    catalogue,
+    "model-session.mjs",
+  )
+  return {
+    ...rpc,
+    configure: (sessionId: string, value: string) =>
+      rpc.call("engineSession/configure", {
+        sessionId,
+        configId: "model",
+        value,
+      }),
+    send: (sessionId: string, text: string) =>
+      rpc.call("engineSession/send", { sessionId, requestId: text, text }),
+  }
+}
+
+async function receivedModelPrompts() {
+  if (!root) throw new Error("Expected a running model fixture")
+  return (await readFile(join(root, "model-prompts.jsonl"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((row) => JSON.parse(row))
+}
+
+it("restores an explicit Antigravity model before the first prompt in an acquired conversation and leaves an unconfigured session on the engine default", async () => {
+  let rpc = await startModelFixture("default-a")
+  const engineId = "fixture"
+  const [row] = (await rpc.call("engineHistory/list", { engineId })).sessions
+  if (!row) throw new Error("Expected a remote conversation")
+  const acquired = await rpc.call("engineHistory/open", {
+    engineId,
+    historyId: row.historyId,
+  })
+  const { session: other } = await rpc.call("engineSession/create", {
+    engineId,
+  })
+  expect(await rpc.configure(acquired.id, "model-b")).toBe(true)
+  expect(await rpc.configure(acquired.id, "unknown")).toBe(false)
+  expect((await rpc.call("engineSession/list", {})).sessions).toContainEqual(
+    expect.objectContaining({ id: acquired.id, selectedModel: "model-b" }),
+  )
+  const beforeRestart = await rpc.send(acquired.id, "engine-notice")
+  if (beforeRestart.status !== "accepted")
+    throw new Error("Expected an active turn")
+  await vi.waitFor(async () => {
+    const { events } = await rpc.call("engineSession/read", {
+      sessionId: acquired.id,
+    })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: {
+          type: "turn.status",
+          turnId: beforeRestart.turnId,
+          status: "completed",
+          stopReason: "end_turn",
+        },
+      }),
+    )
+  })
+
+  rpc = await startModelFixture("default-c")
+  expect((await rpc.send(acquired.id, "first-after-restart")).status).toBe(
+    "accepted",
+  )
+  await vi.waitFor(async () =>
+    expect(await receivedModelPrompts()).toEqual([
+      ["engine-notice", "model-b"],
+      ["first-after-restart", "model-b"],
+    ]),
+  )
+  expect((await rpc.send(other.id, "engine-default")).status).toBe("accepted")
+  await vi.waitFor(async () =>
+    expect(await receivedModelPrompts()).toEqual([
+      ["engine-notice", "model-b"],
+      ["first-after-restart", "model-b"],
+      ["engine-default", "model-c"],
+    ]),
+  )
+})
+
+it("keeps a prompt away from the default model when the user's saved choice disappears and accepts a new selection", async () => {
+  let rpc = await startModelFixture("default-a")
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  expect(await rpc.configure(session.id, "model-b")).toBe(true)
+  rpc = await startModelFixture("a-only")
+  const result = await rpc.send(session.id, "must-not-reach-the-engine")
+  expect(result).toMatchObject({
+    status: "rejected",
+    reason: expect.stringContaining("model-b"),
+  })
+  expect(result).toMatchObject({
+    reason: expect.stringMatching(/choose|select/i),
+  })
+  const snapshot = await rpc.call("engineSession/read", {
+    sessionId: session.id,
+  })
+  const picker = projectEngineSession(snapshot).chrome.controls.find(
+    (control) => control.id === "model",
+  )
+  expect(picker?.options.map((option) => option.value)).toEqual(["model-a"])
+
+  expect(await rpc.configure(session.id, "model-a")).toBe(true)
+  expect((await rpc.send(session.id, "replacement")).status).toBe("accepted")
+  await vi.waitFor(async () =>
+    expect(await receivedModelPrompts()).toEqual([["replacement", "model-a"]]),
+  )
+})
+
+it("pushes transcript changes only to a subscribed connection and catches up after unsubscribe", async () => {
+  const rpc = await start()
+  const { session, cursor } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const sessionId = session.id
+  const subscribed = await rpc.call("engineSession/subscribe", { sessionId })
+  expect(subscribed.cursor).toBe(cursor)
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "first",
+    text: "hello",
+  })
+  await vi.waitFor(() =>
+    expect(rpc.events).toContainEqual(
+      expect.objectContaining({
+        event: expect.objectContaining({
+          event: expect.objectContaining({
+            type: "turn.status",
+            status: "completed",
+          }),
+        }),
+      }),
+    ),
+  )
+  const after = rpc.events.at(-1)?.seq
+  if (after === undefined) throw new Error("Missing change cursor")
+  await rpc.call("engineSession/unsubscribe", { sessionId })
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "second",
+    text: "hello",
+  })
+  await vi.waitFor(() =>
+    expect(rpc.summaries.at(-1)?.activity?.status).toBe("idle"),
+  )
+  const page = await rpc.call("engineSession/changes", {
+    sessionId,
+    afterSeq: after,
+  })
+  expect(page.changes[0]?.seq).toBe(after + 1)
+  expect(page.changes).toContainEqual(
+    expect.objectContaining({
+      event: expect.objectContaining({
+        event: expect.objectContaining({
+          type: "turn.status",
+          status: "completed",
+        }),
+      }),
+    }),
+  )
+  expect(rpc.events.at(-1)?.seq).toBe(after)
+})
+
+it("shows unsolicited text as background activity and accepts a new foreground prompt", async () => {
+  const rpc = await start()
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const sessionId = session.id
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "schedule",
+    text: "wake",
+  })
+  await vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", { sessionId })
+    expect(
+      snapshot.events.some(({ event }) => observedText(event, "Morning")),
+    ).toBe(true)
+  })
+  const background = { status: "background", pendingApprovalCount: 0 }
+  await vi.waitFor(() =>
+    expect(rpc.summaries.at(-1)?.activity).toEqual(background),
+  )
+  await expect(rpc.callRaw("workbench/list", {})).resolves.toMatchObject({
+    sessions: [{ id: sessionId, active: false, activity: background }],
+  })
+  const beforeFollowup = rpc.summaries.length
+  await expect(
+    rpc.call("engineSession/send", {
+      sessionId,
+      requestId: "followup",
+      text: "overlap",
+    }),
+  ).resolves.toMatchObject({ status: "accepted" })
+  await vi.waitFor(() => {
+    const followup = rpc.summaries.slice(beforeFollowup)
+    expect(followup.map((session) => session.activity?.status)).toContain(
+      "running",
+    )
+    expect(followup.at(-1)?.activity).toEqual(background)
+  })
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "disconnect",
+    text: "die",
+  })
+  const idle = { status: "idle", pendingApprovalCount: 0 }
+  await vi.waitFor(() => expect(rpc.summaries.at(-1)?.activity).toEqual(idle))
+  await expect(rpc.callRaw("workbench/list", {})).resolves.toMatchObject({
+    sessions: [{ id: sessionId, active: false, activity: idle }],
+  })
+})
 
 it("runs configured ACP through production RPC, persists observed history, and retains it when unconfigured", async () => {
   let rpc = await start()
@@ -172,7 +432,13 @@ it("runs configured ACP through production RPC, persists observed history, and r
   expect(
     snapshot.events.some(({ event }) => observedText(event, "first")),
   ).toBe(true)
-  expect(rpc.notifications).toContainEqual({ sessionId })
+  expect(rpc.summaries).toContainEqual(
+    expect.objectContaining({
+      id: sessionId,
+      activity: expect.objectContaining({ status: "idle" }),
+    }),
+  )
+  expect(rpc.events).toEqual([])
   expect(JSON.stringify(snapshot)).not.toContain("external-session")
   const count = snapshot.events.length
   const replay = await rpc.call("engineSession/send", {
@@ -213,6 +479,112 @@ it("runs configured ACP through production RPC, persists observed history, and r
       (request) => request.requestId,
     ),
   ).toEqual(["request-1"])
+  expect(await rpc.call("engineSession/delete", { sessionId })).toEqual({
+    deleted: true,
+  })
+  expect((await rpc.call("engineSession/list", {})).sessions).toEqual([])
+}, 20_000)
+
+it("browses engine history without creating local rows and reopens the original conversation across restart", async () => {
+  let rpc = await start(true, false, undefined, "history")
+  const engineId = "fixture"
+  const first = await rpc.call("engineHistory/list", { engineId })
+  expect(first).toMatchObject({
+    historyAccess: "load",
+    sessions: [{ title: "History notes", cwd: root }],
+    nextCursor: "page:2/+==",
+  })
+  const historyId = first.sessions[0]?.historyId
+  if (!historyId || first.nextCursor === undefined)
+    throw new Error("Missing history page")
+  expect(JSON.stringify(first)).not.toContain("fixture:history/")
+  const second = await rpc.call("engineHistory/list", {
+    engineId,
+    cursor: first.nextCursor,
+  })
+  expect(second.sessions.map((row) => row.title)).toEqual(["Older history"])
+  expect(second.nextCursor).toBeUndefined()
+  expect((await rpc.call("engineSession/list", {})).sessions).toEqual([])
+  await expect(
+    rpc.call("engineHistory/open", {
+      engineId,
+      historyId: "fixture:history/first",
+    }),
+  ).rejects.toThrow("Refresh")
+  const open = () => rpc.call("engineHistory/open", { engineId, historyId })
+  const [session, concurrent] = await Promise.all([open(), open()])
+  expect(concurrent.id).toBe(session.id)
+  expect(session).toMatchObject({ title: "History notes", cwd: root })
+  const sessionId = session.id
+  const initial = await rpc.call("engineSession/read", { sessionId })
+  expect(
+    initial.events.filter(({ event }) =>
+      observedText(event, "Saved history reply"),
+    ),
+  ).toHaveLength(1)
+  socket?.terminate()
+  await stopServer?.()
+  stopServer = undefined
+  await app?.close()
+  app = undefined
+  rpc = await start(true, false, undefined, "history")
+  await expect(open()).rejects.toThrow("Refresh")
+  const fresh = (await rpc.call("engineHistory/list", { engineId })).sessions[0]
+  if (!fresh) throw new Error("Missing indexed session")
+  expect(fresh.localSessionId).toBe(sessionId)
+  expect(
+    (
+      await rpc.call("engineHistory/open", {
+        engineId,
+        historyId: fresh.historyId,
+      })
+    ).id,
+  ).toBe(sessionId)
+  expect((await rpc.call("engineSession/read", { sessionId })).events).toEqual(
+    initial.events,
+  )
+  expect(
+    (
+      await rpc.call("engineSession/send", {
+        sessionId,
+        requestId: "history-continue",
+        text: "continue history",
+      })
+    ).status,
+  ).toBe("accepted")
+  await vi.waitFor(async () => {
+    const read = await rpc.call("engineSession/read", { sessionId })
+    expect(
+      read.events.some(({ event }) =>
+        observedText(event, "Continued original history"),
+      ),
+    ).toBe(true)
+    expect(
+      read.events.filter(({ event }) =>
+        observedText(event, "Saved history reply"),
+      ),
+    ).toHaveLength(1)
+  })
+  expect(
+    (await rpc.call("engineSession/list", {})).sessions.map((row) => row.id),
+  ).toEqual([sessionId])
+  await rpc.call("engineSession/delete", { sessionId })
+  await expect(
+    rpc.call("engineHistory/open", { engineId, historyId: fresh.historyId }),
+  ).rejects.toThrow("Refresh")
+  const unbound = (await rpc.call("engineHistory/list", { engineId }))
+    .sessions[0]
+  if (!unbound)
+    throw new Error("Expected engine-owned history after local deletion")
+  expect(unbound.localSessionId).toBeUndefined()
+  expect(
+    (
+      await rpc.call("engineHistory/open", {
+        engineId,
+        historyId: unbound.historyId,
+      })
+    ).id,
+  ).not.toBe(sessionId)
 }, 20_000)
 
 it("routes permission replies and cancellation without claiming an immediate stop", async () => {
@@ -536,14 +908,292 @@ function observedText(event: ObservedEvent, text: string): boolean {
   )
 }
 
+it("applies user engine changes at runtime and retains history across disable and removal", async () => {
+  const rpc = await start()
+  const settings = {
+    label: "Local engine",
+    command: process.execPath,
+    args: [resolve("test/fixtures/acp/agent.mjs"), "resume"],
+  }
+  const write = (value: Record<string, unknown>) =>
+    rpc.callRaw("config/write", { keyPath: ["engines"], value })
+  await write({ local: settings, fixture: { ...settings, enabled: false } })
+  expect((await rpc.call("engine/list", {})).engines).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: "fixture",
+        source: "environment",
+        label: "Fixture ACP",
+        available: true,
+      }),
+      expect.objectContaining({ id: "local", available: true }),
+    ]),
+  )
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "local",
+  })
+  const sessionId = session.id
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "pending-approval",
+    text: "permission",
+  })
+  const read = () => rpc.call("engineSession/read", { sessionId })
+  await expect
+    .poll(async () =>
+      (await read()).events.some(
+        ({ event }) => event.type === "permission.requested",
+      ),
+    )
+    .toBe(true)
+
+  await write({
+    local: { ...settings, env: {}, enabled: true, label: "Renamed engine" },
+  })
+  expect((await read()).requests[0]?.status).toBe("accepted")
+  await write({ local: { ...settings, enabled: false } })
+  expect((await read()).requests[0]?.status).toBe("unknown")
+  await expect(
+    rpc.call("engineSession/send", {
+      sessionId,
+      requestId: "blocked",
+      text: "hello",
+    }),
+  ).rejects.toThrow("not configured")
+
+  await write({ local: settings })
+  const accepted = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "resumed",
+    text: "hello",
+  })
+  expect(accepted.status).toBe("accepted")
+  await expect
+    .poll(
+      async () =>
+        (await read()).requests.find(({ requestId }) => requestId === "resumed")
+          ?.status,
+    )
+    .toBe("terminal")
+  await write({})
+  expect((await rpc.call("engine/list", {})).engines).toContainEqual(
+    expect.objectContaining({ id: "local", available: false }),
+  )
+  expect((await read()).requests).toHaveLength(2)
+}, 15_000)
+
+it("reloads file edits and retains the last valid engines while configuration is invalid", async () => {
+  const rpc = await start(false)
+  const { configPath } = rpc
+  await writeFile(
+    configPath,
+    '[engines.file]\nlabel = "From file"\ncommand = "node"\n',
+  )
+  const catalog = async () =>
+    (await rpc.call("engine/list", {})).engines.map(({ id }) => id)
+  await expect.poll(catalog).toContain("file")
+  const notifications = rpc.notifications.length
+  await writeFile(configPath, "[engines.file]\ncommand = false\n")
+  await expect
+    .poll(() => rpc.notifications.length)
+    .toBeGreaterThan(notifications)
+  await expect(rpc.callRaw("config/read", {})).rejects.toThrow("label")
+  expect(await catalog()).toContain("file")
+  await writeFile(configPath, "")
+  await expect.poll(catalog).not.toContain("file")
+})
+
+it("probes an unsaved command on the shell PATH and returns negotiated metadata or bounded stderr", async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "yakitori-probe-")))
+  const path = root
+  const command = "fixture-acp-node"
+  await symlink(process.execPath, join(path, command))
+  const rpc = await start(false, false, {
+    probe: async () => "ready",
+    commandEnvironment: async () => ({
+      shell: "/bin/sh",
+      env: { PATH: path, PROBE_LOG: "from shell" },
+      warnings: [],
+    }),
+    shellName: async () => "sh",
+    shellSnapshot: async () => undefined,
+  })
+  const probe = (script: string) =>
+    rpc.call("engine/probe", {
+      id: "draft",
+      configuration: {
+        command,
+        label: "Draft",
+        enabled: false,
+        env: { PROBE_LOG: "from engine" },
+        args: ["-e", script],
+      },
+    })
+  expect(
+    await probe(`
+    process.stdin.once("data", data => {
+      const message = JSON.parse(data);
+      if (message.method !== "initialize") process.exit(2);
+      process.stderr.write(process.env.PROBE_LOG);
+      console.log(JSON.stringify({jsonrpc:"2.0", id: message.id, result: {
+        protocolVersion:1, agentInfo:{name:"fixture", version:"2.3.4"},
+        agentCapabilities:{sessionCapabilities:{list:{}}}, authMethods:[{id:"one",name:"Sign in"}]
+      }}));
+    });
+  `),
+  ).toEqual({
+    ok: true,
+    protocolVersion: 1,
+    agentInfo: { name: "fixture", version: "2.3.4" },
+    agentCapabilities: { sessionCapabilities: { list: {} } },
+    authMethods: [{ id: "one", name: "Sign in" }],
+    stderr: "from engine",
+  })
+  const failure = await probe(
+    'process.stderr.write("first diagnostic" + ".".repeat(9000) + "last diagnostic", () => process.exit(9))',
+  )
+  expect(failure).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("9"),
+    stderr: expect.stringMatching(/last diagnostic$/),
+  })
+  expect(failure.stderr).not.toContain("first diagnostic")
+  expect((await rpc.call("engineSession/list", {})).sessions).toEqual([])
+})
+
+it("anchors project engine sessions and preserves creation receipts after deleting their local history", async () => {
+  const rpc = await start()
+  if (!app || !root) throw new Error("Expected an in-process application")
+  const directory = await mkdtemp(join(root, "project-"))
+  const { project } = await app.projectStore.createProject({
+    name: "External workspace",
+    roots: [directory],
+  })
+  const input = {
+    engineId: "fixture",
+    projectId: project.id,
+    requestId: "create-once",
+  }
+  const [first, replay] = await Promise.all([
+    rpc.call("engineSession/create", input),
+    rpc.call("engineSession/create", input),
+  ])
+  const sessionId = first.session.id
+  expect(first.session.cwd).toBe(await realpath(directory))
+  expect(replay.session.id).toBe(sessionId)
+  await expect(
+    rpc.call("engineSession/create", { ...input, title: "Different" }),
+  ).rejects.toThrow("conflict")
+  await expect(
+    rpc.call("engineSession/create", { ...input, projectId: "missing" }),
+  ).rejects.toThrow(/project/i)
+  const { reference: uploaded } = await app.rolloutAssets.saveToolFile(
+    sessionId,
+    "note",
+    "local.txt",
+    Buffer.from("local asset"),
+  )
+  expect(await app.rolloutAssets.read(uploaded)).toBeInstanceOf(Buffer)
+  await app.sidebar.update({
+    type: "session",
+    sessionId,
+    title: "Manual",
+    archived: true,
+    sectionId: "pinned",
+  })
+  expect(await app.sidebar.presentation(sessionId)).toMatchObject({
+    title: "Manual",
+    archived: true,
+    sectionId: "pinned",
+  })
+  const prompt = { sessionId, requestId: "r", text: "permission" }
+  expect(await rpc.call("engineSession/send", prompt)).toMatchObject({
+    status: "rejected",
+    reason: expect.stringContaining("Restore"),
+  })
+  await rpc.callRaw("sidebar/update", {
+    type: "session",
+    sessionId,
+    archived: false,
+  })
+  const active = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "r",
+    text: "permission",
+  })
+  expect(active.status).toBe("accepted")
+  await expect(
+    rpc.callRaw("sidebar/update", {
+      type: "session",
+      sessionId,
+      archived: true,
+    }),
+  ).rejects.toThrow("active turn")
+  expect(await rpc.call("engineSession/delete", { sessionId })).toEqual({
+    deleted: true,
+  })
+  await expect(rpc.call("engineSession/create", input)).rejects.toThrow(
+    "deleted",
+  )
+  expect(await rpc.call("engineSession/list", {})).toEqual({ sessions: [] })
+  expect((await app.sidebar.read()).entries[sessionId]).toBeUndefined()
+  await expect(app.rolloutAssets.read(uploaded)).rejects.toThrow()
+})
+
+it("archives a background-only session and replays its terminal send receipt while archived", async () => {
+  const rpc = await start()
+  const {
+    session: { id: sessionId },
+  } = await rpc.call("engineSession/create", { engineId: "fixture" })
+  const input = { sessionId, requestId: "once", text: "background" }
+  const accepted = await rpc.call("engineSession/send", input)
+  expect(accepted.status).toBe("accepted")
+  await vi.waitFor(async () => {
+    const view = await rpc.call("engineSession/read", { sessionId })
+    expect(view.requests[0]?.status).toBe("terminal")
+    expect(view.session.activity?.pendingApprovalCount).toBe(1)
+    expect(view.session.activity?.activeTurnId).toBeUndefined()
+  })
+  await rpc.callRaw("sidebar/update", {
+    type: "session",
+    sessionId,
+    archived: true,
+  })
+  expect(await rpc.call("engineSession/send", input)).toEqual({
+    ...accepted,
+    replayed: true,
+  })
+  expect(
+    await rpc.call("engineSession/send", { ...input, requestId: "new" }),
+  ).toMatchObject({
+    status: "rejected",
+    reason: expect.stringContaining("Restore"),
+  })
+  const view = await rpc.call("engineSession/read", { sessionId })
+  expect(view.requests.map((r) => r.requestId)).toEqual(["once"])
+})
+
 it("forks attached ACP conversations from the selected completed prefix, promotes independently and cancels a running child on parent deletion", async () => {
-  const rpc = await start(true, false, "config")
+  let rpc = await start(true, false, undefined, "config")
+  if (!app || !root) throw new Error("Expected an in-process application")
+  const { project } = await app.projectStore.createProject({
+    name: "External side chats",
+    roots: [root],
+  })
   const main = await rpc.call("engineSession/create", {
     engineId: "fixture",
     requestId: "main",
-    projectId: "project-side",
+    projectId: project.id,
   })
   const parentSessionId = main.session.id
+  const { cursor: parentCursor } = await rpc.call("engineSession/subscribe", {
+    sessionId: parentSessionId,
+  })
+  const searchSidePrompt = async () =>
+    (await rpc.callRaw("workbench/search", {
+      searchTerm: "inspect inherited context",
+      limit: 20,
+    })) as WorkbenchSearchResponse
   const run = async (sessionId: string, text: string, requestId: string) => {
     const sent = await rpc.call("engineSession/send", {
       sessionId,
@@ -575,7 +1225,7 @@ it("forks attached ACP conversations from the selected completed prefix, promote
   expect(side.session.inheritedContext?.summary).toContain("early question")
   expect(side.session.inheritedContext?.summary).not.toContain("late question")
   expect(side.session).toMatchObject({
-    projectId: "project-side",
+    projectId: project.id,
     parentSessionId,
     engineId: "fixture",
     placement: "side",
@@ -616,13 +1266,32 @@ it("forks attached ACP conversations from the selected completed prefix, promote
       await rpc.call("engineSession/listSideChats", { parentSessionId })
     ).sessions.map((row) => row.id),
   ).toEqual([sessionId])
-  expect(
-    (
-      await rpc.call("engineSession/search", {
-        term: "inspect inherited context",
-      })
-    ).matches,
-  ).toHaveLength(0)
+  expect((await searchSidePrompt()).data).toHaveLength(0)
+  const workbench = (await rpc.callRaw("workbench/list", {
+    projectId: project.id,
+    limit: 20,
+  })) as WorkbenchListResponse
+  expect(workbench.sessions).toMatchObject([
+    {
+      id: parentSessionId,
+      sideChats: [{ id: sessionId, lastTurnStatus: "completed" }],
+    },
+  ])
+  const completionDelta = rpc.events.find(
+    (change) =>
+      change.sessionId === parentSessionId &&
+      change.session?.sideChats?.some(
+        (side) => side.id === sessionId && side.lastTurnStatus === "completed",
+      ),
+  )
+  expect(completionDelta?.seq).toBeGreaterThan(parentCursor)
+  expect(rpc.summaries).toContainEqual(
+    expect.objectContaining({
+      id: parentSessionId,
+      revision: completionDelta?.seq,
+      sideChats: [expect.objectContaining({ id: sessionId, running: false })],
+    }),
+  )
   expect(rpc.notifications).toContainEqual({
     sessionId: parentSessionId,
     listChanged: true,
@@ -637,13 +1306,9 @@ it("forks attached ACP conversations from the selected completed prefix, promote
   )
   const promoted = await rpc.call("engineSession/promote", { sessionId })
   expect(promoted.session.parentSessionId).toBeUndefined()
-  expect(
-    (
-      await rpc.call("engineSession/search", {
-        term: "inspect inherited context",
-      })
-    ).matches[0]?.engineSession.id,
-  ).toBe(sessionId)
+  expect((await searchSidePrompt()).data.map((hit) => hit.session.id)).toEqual([
+    sessionId,
+  ])
   const other = await rpc.call("engineSession/createSideChat", {
     parentSessionId,
     requestId: "another",
@@ -679,6 +1344,15 @@ it("forks attached ACP conversations from the selected completed prefix, promote
     return input.content.attachments[0].file
   })
   expect(await app.rolloutAssets.read(copied)).toEqual(pngImageBytes())
+  socket?.terminate()
+  await stopServer?.()
+  stopServer = undefined
+  await app.close()
+  app = undefined
+  rpc = await start(true, false, undefined, "config")
+  const reopened = rpc.application
+  if (!reopened) throw new Error("Missing restarted application")
+  expect(await reopened.rolloutAssets.read(copied)).toEqual(pngImageBytes())
   await rpc.call("engineSession/send", {
     sessionId: other.session.id,
     text: "cancel",
@@ -695,7 +1369,7 @@ it("forks attached ACP conversations from the selected completed prefix, promote
   expect(
     (await rpc.call("engineSession/list", {})).sessions.map((row) => row.id),
   ).toEqual([sessionId])
-  await expect(app.rolloutAssets.read(copied)).rejects.toMatchObject({
+  await expect(reopened.rolloutAssets.read(copied)).rejects.toMatchObject({
     code: "ENOENT",
   })
   await expect(
@@ -727,7 +1401,7 @@ it.each([
   stopServer = undefined
   await app?.close()
   app = undefined
-  rpc = await start(true, false, mode)
+  rpc = await start(true, false, undefined, mode)
   const before = await rpc.call("engineSession/read", { sessionId })
   expect(before.requests).toMatchObject([
     { requestId: "lost", status: "unknown" },

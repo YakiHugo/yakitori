@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
+import { AcpStdioConnection } from "../../src/server/engines/acp/stdio.ts"
 import type {
   EngineAdapter,
   EngineEvent,
@@ -15,11 +16,12 @@ const engines: EngineAdapter[] = []
 const fixture = fileURLToPath(
   new URL("../fixtures/acp/agent.mjs", import.meta.url),
 )
-function engine(mode = "resume") {
+function engine(mode = "resume", env?: NodeJS.ProcessEnv) {
   const adapter = createAcpEngine({
     id: "fixture",
     command: process.execPath,
     args: [fixture, mode],
+    ...(env === undefined ? {} : { env }),
   })
   engines.push(adapter)
   return adapter
@@ -56,9 +58,75 @@ describe("external ACP v1 process boundary", () => {
     ).toBe("accepted")
   })
 
+  it("closes only the target session and leaves a sibling able to complete", async () => {
+    const { adapter, binding, events } = await setup("close-ok")
+    const sibling = await adapter.bind({ appSessionId: "sibling", cwd: "/tmp" })
+    const siblingEvents: EngineEvent[] = []
+    adapter.subscribe(sibling, (event) => siblingEvents.push(event))
+    const running = await adapter.send(binding, {
+      requestId: "running",
+      text: "cancel",
+    })
+    if (running.status !== "accepted") throw new Error(running.reason)
+    await expect(adapter.tryCloseSession(binding, 1000)).resolves.toBe(true)
+    expect(events).toContainEqual({
+      type: "turn.status",
+      status: "cancelled",
+      turnId: running.turnId,
+    })
+    expect(() => adapter.subscribe(binding, () => {})).toThrow(
+      "Unknown ACP session binding",
+    )
+    await adapter.send(sibling, { requestId: "continue", text: "hello" })
+    await expect
+      .poll(() => siblingEvents)
+      .toContainEqual(
+        expect.objectContaining({ type: "turn.status", status: "completed" }),
+      )
+  })
+
+  it("acknowledges an already-closed persisted session after restart without resuming it", async () => {
+    const { adapter, binding } = await setup("close-unknown")
+    await adapter.close()
+    const restarted = engine("close-unknown", {
+      ACP_CLOSE_SESSION_ID: binding.engineSessionId,
+    })
+    await expect(restarted.tryCloseSession(binding, 1000)).resolves.toBe(true)
+  })
+
+  it("reserves a creation only after initialize is ready to send session/new", async () => {
+    const adapter = createAcpEngine({
+      id: "fixture",
+      command: process.execPath,
+      args: [fixture, "rejected-new"],
+      resolveEnvironment: async (cwd) => {
+        if (cwd === "/missing") throw new Error("Cannot resolve environment")
+        return process.env
+      },
+    })
+    engines.push(adapter)
+    const recorded: string[] = []
+    await expect(
+      adapter.bind({
+        appSessionId: "before",
+        cwd: "/missing",
+        recordIntent: () => recorded.push("before"),
+      }),
+    ).rejects.toThrow("Cannot resolve environment")
+    expect(recorded).toEqual([])
+    await expect(
+      adapter.bind({
+        appSessionId: "attempted",
+        cwd: "/tmp",
+        recordIntent: () => recorded.push("attempted"),
+      }),
+    ).rejects.toThrow("ACP session/new returned no session ID")
+    expect(recorded).toEqual(["attempted"])
+  })
+
   it("negotiates capabilities, streams rich updates, and completes only on terminal response", async () => {
     const { adapter, binding, events } = await setup()
-    expect(binding.engineSessionId).toBe("external-session")
+    expect(binding.engineSessionId).toMatch(/^external-session-\d+$/)
     expect(
       events.find((event) => event.type === "session.update")?.update,
     ).not.toHaveProperty("sessionId")
@@ -159,6 +227,260 @@ describe("external ACP v1 process boundary", () => {
         },
       }),
     )
+  })
+
+  it("keeps sessions in their own project processes when a peer disconnects", async () => {
+    const adapter = engine("isolated")
+    const dirs = await Promise.all(
+      ["one", "two"].map((suffix) =>
+        mkdtemp(join(tmpdir(), `yakitori-acp-${suffix}-`)),
+      ),
+    )
+    try {
+      const [a, b] = await Promise.all(
+        dirs.map((cwd, i) => adapter.bind({ appSessionId: String(i), cwd })),
+      )
+      if (!a || !b) throw new Error("Missing isolated session")
+      const first: EngineEvent[] = []
+      const second: EngineEvent[] = []
+      adapter.subscribe(a, (event) => first.push(event))
+      adapter.subscribe(b, (event) => second.push(event))
+      await adapter.send(b, { requestId: "permission", text: "permission" })
+      await expect
+        .poll(() =>
+          second.some((event) => event.type === "permission.requested"),
+        )
+        .toBe(true)
+      await adapter.send(a, { requestId: "a", text: "die" })
+      await expect
+        .poll(() =>
+          first.some(
+            (event) =>
+              event.type === "turn.status" && event.status === "disconnected",
+          ),
+        )
+        .toBe(true)
+      const permission = second.find(
+        (event) => event.type === "permission.requested",
+      )
+      if (!permission) throw new Error("Lost second session permission")
+      expect(
+        await adapter.respondPermission(b, {
+          requestId: permission.requestId,
+          optionId: "opaque:allow/once",
+        }),
+      ).toBe(true)
+      await expect
+        .poll(() =>
+          second.some(
+            (event) =>
+              event.type === "turn.status" && event.status === "completed",
+          ),
+        )
+        .toBe(true)
+      await adapter.send(b, { requestId: "cwd", text: "who" })
+      const cwd = await realpath(b.cwd)
+      await expect
+        .poll(() => second)
+        .toContainEqual(
+          expect.objectContaining({
+            type: "session.update",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: cwd },
+            },
+          }),
+        )
+    } finally {
+      await adapter.close()
+      await Promise.all(
+        dirs.map((dir) => rm(dir, { recursive: true, force: true })),
+      )
+    }
+  })
+
+  it("keeps unsolicited permissions actionable during a later foreground prompt", async () => {
+    const { adapter, binding, events } = await setup()
+    const original = await adapter.send(binding, {
+      requestId: "original",
+      text: "background",
+    })
+    if (original.status !== "accepted") throw new Error("Missing original turn")
+    await expect
+      .poll(() => events.some((event) => event.type === "permission.requested"))
+      .toBe(true)
+    const permission = events.find(
+      (event) => event.type === "permission.requested",
+    )
+    if (!permission) throw new Error("Missing background permission")
+    expect(permission.turnId).not.toBe(original.turnId)
+    const terminal = events.findIndex(
+      (event) => event.type === "turn.status" && event.status === "completed",
+    )
+    expect(terminal).toBeGreaterThan(-1)
+    expect(events.slice(terminal + 1)).toEqual([
+      { type: "turn.background", turnId: permission.turnId },
+      expect.objectContaining({
+        type: "session.update",
+        turnId: permission.turnId,
+        update: expect.objectContaining({
+          sessionUpdate: "agent_message_chunk",
+        }),
+      }),
+      expect.objectContaining({
+        type: "session.update",
+        turnId: permission.turnId,
+        update: expect.objectContaining({ sessionUpdate: "tool_call" }),
+      }),
+      permission,
+    ])
+    const active = await adapter.send(binding, {
+      requestId: "new",
+      text: "cancel",
+    })
+    if (active.status !== "accepted")
+      throw new Error("Background activity blocked the foreground")
+    await adapter.cancel(binding, active.turnId)
+    expect(
+      await adapter.respondPermission(binding, {
+        requestId: permission.requestId,
+        turnId: active.turnId,
+        optionId: "allow-late",
+      }),
+    ).toBe(false)
+    expect(
+      await adapter.respondPermission(binding, {
+        requestId: permission.requestId,
+        turnId: permission.turnId,
+        optionId: "allow-late",
+      }),
+    ).toBe(true)
+    await expect
+      .poll(() => events)
+      .toContainEqual({
+        type: "session.update",
+        turnId: permission.turnId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "late",
+          status: "completed",
+        },
+      })
+    await expect
+      .poll(() =>
+        events.some(
+          (event) =>
+            event.type === "turn.status" &&
+            event.turnId === active.turnId &&
+            event.status === "cancelled",
+        ),
+      )
+      .toBe(true)
+  })
+
+  it("routes identified background chunks across a foreground response", async () => {
+    const { adapter, binding, events } = await setup()
+    await adapter.send(binding, { requestId: "wake", text: "wake" })
+    await expect
+      .poll(() =>
+        events.some(
+          (event) =>
+            event.type === "session.update" &&
+            event.update.messageId === "scheduled-thought",
+        ),
+      )
+      .toBe(true)
+    const background = events.find((event) => event.type === "turn.background")
+    if (!background) throw new Error("Missing background turn")
+    const next = await adapter.send(binding, {
+      requestId: "overlap",
+      text: "overlap",
+    })
+    if (next.status !== "accepted") throw new Error("Missing foreground turn")
+    await expect
+      .poll(() =>
+        events.some(
+          (event) =>
+            event.type === "turn.status" &&
+            event.turnId === next.turnId &&
+            event.status === "completed",
+        ),
+      )
+      .toBe(true)
+    const chunks = events.flatMap((event) =>
+      event.type === "session.update" &&
+      (event.update.sessionUpdate === "agent_message_chunk" ||
+        event.update.sessionUpdate === "agent_thought_chunk")
+        ? [[event.turnId, event.update.content]]
+        : [],
+    )
+    expect(chunks).toEqual([
+      [background.turnId, { type: "text", text: "Morning" }],
+      [background.turnId, { type: "text", text: "Considering" }],
+      [next.turnId, { type: "text", text: "Here" }],
+      [background.turnId, { type: "text", text: " update" }],
+      [background.turnId, { type: "text", text: " details" }],
+      [next.turnId, { type: "text", text: " you go" }],
+    ])
+  })
+
+  it("reaps a failed session/new and releases its app binding for a retry", async () => {
+    let stderr = ""
+    const adapter = createAcpEngine({
+      id: "fixture",
+      command: process.execPath,
+      args: [fixture, "rejected-new"],
+      onStderr: (chunk) => {
+        stderr += chunk
+      },
+    })
+    engines.push(adapter)
+    await expect(
+      adapter.bind({ appSessionId: "retry", cwd: "/tmp" }),
+    ).rejects.toThrow("no session ID")
+    const child = /child (\d+)\n/.exec(stderr)
+    if (!child) throw new Error("Missing failed process ID")
+    expect(() => process.kill(Number(child[1]), 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    )
+    await expect(
+      adapter.bind({
+        appSessionId: "retry",
+        engineSessionId: "existing",
+        cwd: "/tmp",
+      }),
+    ).resolves.toMatchObject({
+      appSessionId: "retry",
+      engineSessionId: "existing",
+    })
+  })
+
+  it("closes pending background permissions when their connection disappears", async () => {
+    const { adapter, binding, events } = await setup()
+    await adapter.send(binding, { requestId: "original", text: "background" })
+    await expect
+      .poll(() => events.some((event) => event.type === "permission.requested"))
+      .toBe(true)
+    const permission = events.find(
+      (event) => event.type === "permission.requested",
+    )
+    if (!permission) throw new Error("Missing background permission")
+    await adapter.send(binding, { requestId: "disconnect", text: "die" })
+    await expect
+      .poll(() => events)
+      .toContainEqual(
+        expect.objectContaining({
+          type: "turn.status",
+          turnId: permission.turnId,
+          status: "disconnected",
+        }),
+      )
+    expect(
+      await adapter.respondPermission(binding, {
+        requestId: permission.requestId,
+        optionId: "allow-late",
+      }),
+    ).toBe(false)
   })
 
   it("spells configuration changes with the advertised ID and waits for the agent state", async () => {
@@ -289,6 +611,150 @@ describe("external ACP v1 process boundary", () => {
       .toBe(true)
   })
 
+  it("browses engine-owned history by cwd and opaque continuation without opening a conversation", async () => {
+    const adapter = engine("history")
+    const cwd = await realpath(process.cwd())
+    const first = await adapter.listSessions({ cwd })
+    expect(first).toEqual({
+      historyAccess: "load",
+      sessions: [
+        {
+          engineSessionId: "fixture:history/first",
+          cwd,
+          title: "History notes",
+          updatedAt: "2026-11-29T10:00:00Z",
+        },
+      ],
+      nextCursor: "page:2/+==",
+    })
+    const cursor = first.nextCursor
+    if (cursor === undefined) throw new Error("Expected another history page")
+    expect(await adapter.listSessions({ cwd, cursor })).toEqual({
+      historyAccess: "load",
+      sessions: [
+        {
+          engineSessionId: "fixture:history/second",
+          cwd,
+          title: "Older history",
+        },
+      ],
+    })
+    expect(await adapter.listSessions({ cwd: join(cwd, "another") })).toEqual({
+      historyAccess: "load",
+      sessions: [],
+    })
+    await expect(adapter.listSessions({ cursor: "expired" })).rejects.toThrow(
+      "Unknown history cursor",
+    )
+  })
+
+  it("reports unavailable history discovery and malformed catalog rows", async () => {
+    await expect(engine("none").listSessions({})).rejects.toThrow(
+      "does not support session/list",
+    )
+    await expect(engine("catalog-malformed").listSessions({})).rejects.toThrow(
+      "absolute cwd",
+    )
+  })
+
+  it.each([
+    "history",
+    "resume",
+  ])("takes over an existing %s conversation and sends to its original remote identity", async (mode) => {
+    const adapter = engine(mode)
+    const input = {
+      appSessionId: "imported",
+      engineSessionId: "fixture:history/first",
+      cwd: "/tmp",
+    }
+    const binding = await adapter.attachSession(input)
+    expect(binding).toEqual({ ...input, engineId: "fixture" })
+    const events: EngineEvent[] = []
+    adapter.subscribe(binding, (event) => events.push(event))
+    const replayed = events.filter(
+      (event) => event.type === "session.update" && event.replayed,
+    )
+    if (mode === "history") {
+      expect(replayed).toMatchObject([
+        {
+          update: {
+            sessionUpdate: "user_message_chunk",
+            content: { text: "Earlier historical question" },
+          },
+        },
+        {
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { text: "Saved history reply" },
+          },
+        },
+      ])
+    } else expect(replayed).toEqual([])
+    expect(
+      await adapter.send(binding, {
+        requestId: "followup",
+        text: "continue history",
+      }),
+    ).toMatchObject({ status: "accepted" })
+    await expect
+      .poll(() => events)
+      .toContainEqual(
+        expect.objectContaining({
+          type: "session.update",
+          update: expect.objectContaining({
+            content: { type: "text", text: "Continued original history" },
+          }),
+        }),
+      )
+    // Once local observation exists, reconnection prefers a lightweight resume.
+    await adapter.releaseBinding(binding)
+    const reopened = await adapter.bind(input)
+    const reconnect: EngineEvent[] = []
+    adapter.subscribe(reopened, (event) => reconnect.push(event))
+    expect(
+      reconnect.filter(
+        (event) => event.type === "session.update" && event.replayed,
+      ),
+    ).toEqual([])
+  })
+
+  it("rejects missing and unknown remote identities without creating a replacement conversation", async () => {
+    const adapter = engine("history")
+    const input = { appSessionId: "local", cwd: "/tmp" }
+    await expect(
+      adapter.attachSession({ ...input, engineSessionId: "" }),
+    ).rejects.toThrow("Missing external session ID")
+    await expect(
+      adapter.attachSession({ ...input, engineSessionId: "missing" }),
+    ).rejects.toThrow("Unknown historical session")
+    const valid = await adapter.attachSession({
+      ...input,
+      engineSessionId: "fixture:history/first",
+    })
+    expect(valid.engineSessionId).toBe("fixture:history/first")
+  })
+
+  it("settles a pending catalog read and releases its child during shutdown", async () => {
+    const pending = Promise.withResolvers<number>()
+    const adapter = createAcpEngine({
+      id: "fixture",
+      command: process.execPath,
+      args: [fixture, "catalog-hang"],
+      onStderr: (text) => {
+        const match = /catalog pending (\d+)/u.exec(text)
+        if (match) pending.resolve(Number(match[1]))
+      },
+    })
+    engines.push(adapter)
+    const rejected = expect(adapter.listSessions({})).rejects.toThrow(
+      "ACP connection closed",
+    )
+    const pid = await pending.promise
+    await adapter.close()
+    await rejected
+    expect(() => process.kill(pid, 0)).toThrow()
+  })
+
   it("rejects unsupported reconnection and incompatible protocol versions", async () => {
     const adapter = engine("none")
     await expect(
@@ -386,7 +852,7 @@ describe("external ACP v1 process boundary", () => {
         },
       })
       engines.push(adapter)
-      await adapter.connect()
+      await adapter.bind({ appSessionId: "owned-group", cwd: "/tmp" })
       await expect.poll(() => childPid).toBeTypeOf("number")
       if (childPid === undefined) throw new Error("Missing child process ID")
       const pid = childPid
@@ -422,6 +888,47 @@ describe("external ACP v1 process boundary", () => {
           expect(error).toMatchObject({ code: "ESRCH" })
         }
         await adapter.close()
+      }
+    },
+  )
+
+  it.skipIf(process.platform === "win32").each(["SIGTERM", "SIGKILL"])(
+    "releases inherited pipes and stops signaling when delivery of %s is denied",
+    async (denied) => {
+      const ready = Promise.withResolvers<number>()
+      const connection = new AcpStdioConnection(
+        {
+          command: process.execPath,
+          args: [
+            "-e",
+            'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); process.stderr.write(String(process.pid));',
+          ],
+        },
+        {
+          notification() {},
+          request: async () => ({}),
+          disconnected() {},
+          stderr: (text) => ready.resolve(Number(text)),
+        },
+      )
+      const pid = await ready.promise
+      const kill = process.kill
+      let deniedSignals = 0
+      const mock = vi
+        .spyOn(process, "kill")
+        .mockImplementation((target, signal) => {
+          if (target === -pid && signal === denied) {
+            deniedSignals++
+            throw Object.assign(new Error("kill EPERM"), { code: "EPERM" })
+          }
+          return kill(target, signal)
+        })
+      try {
+        await Promise.all([connection.close(), connection.close()])
+        expect(deniedSignals).toBe(1)
+      } finally {
+        mock.mockRestore()
+        kill(pid, "SIGKILL")
       }
     },
   )

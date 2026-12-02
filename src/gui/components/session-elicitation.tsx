@@ -15,9 +15,13 @@ import { Button } from "./ui/button.tsx"
 import { Field, FieldGroup, FieldLabel, Input } from "./ui/field.tsx"
 import { Select } from "./ui/select.tsx"
 
-export function SessionElicitation() {
+export function SessionElicitation({
+  sessionId: requestedSessionId,
+}: Readonly<{ sessionId?: string }>) {
   const apiBase = useSessionStore((state) => state.apiBase)
-  const sessionId = useSessionStore((state) => state.selectedSession?.id)
+  const sessionId = useSessionStore(
+    (state) => requestedSessionId ?? state.selectedSession?.id,
+  )
   return sessionId === undefined ? null : (
     <SessionRequests
       key={`${apiBase}:${sessionId}`}
@@ -58,7 +62,7 @@ function SessionRequests({
           setError(
             error instanceof Error
               ? error.message
-              : translate("Could not load MCP requests."),
+              : translate("Could not load input requests."),
           )
       } finally {
         if (current) timer = setTimeout(() => void refresh(), delay)
@@ -73,7 +77,10 @@ function SessionRequests({
 
   if (!requests.length && error === undefined) return null
   return (
-    <section aria-label={t("MCP requests")} className="flex flex-col gap-3">
+    <section
+      aria-label={t("Requests for input")}
+      className="flex flex-col gap-3"
+    >
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -171,6 +178,13 @@ function ElicitationCard({
       <h3 id={`${id}-title`} className="text-sm font-medium">
         {request.serverName} {t("needs your input")}
       </h3>
+      {request.turn && (
+        <p className="text-xs text-muted-foreground">
+          {request.turn.background
+            ? t("Background activity")
+            : t("Current turn")}
+        </p>
+      )}
       <p className="mt-2 whitespace-pre-wrap text-sm">{params.message}</p>
       <form
         className="mt-4 flex flex-col gap-4"

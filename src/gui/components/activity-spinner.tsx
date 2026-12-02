@@ -5,7 +5,9 @@ import { useEffect, useState } from "react"
 const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const
 const FRAME_INTERVAL_MS = 100
 
-export function ActivitySpinner() {
+export function ActivitySpinner({
+  label = "Working",
+}: Readonly<{ label?: string }> = {}) {
   const [frame, setFrame] = useState(0)
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
@@ -16,11 +18,7 @@ export function ActivitySpinner() {
     return () => window.clearInterval(timer)
   }, [])
   return (
-    <span
-      className="session-activity-spinner"
-      role="status"
-      aria-label="Working"
-    >
+    <span className="session-activity-spinner" role="status" aria-label={label}>
       {FRAMES[frame]}
     </span>
   )

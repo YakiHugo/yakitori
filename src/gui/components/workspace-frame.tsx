@@ -103,20 +103,14 @@ export function WorkspaceFrame({
       state.sessions.find((session) => session.id === state.sessionId)
         ?.projectId,
   )
+  const draftProjectId = useEngineStore((state) => state.draftProjectId)
+  const draftCwd = useEngineStore((state) => state.draftCwd)
   const acceptsMainExcerpts = useEngineStore(
     (state) =>
       !state.engineId ||
-      !!state.engines.find((engine) => engine.id === state.engineId)
-        ?.capabilities.prompt?.embeddedContext ||
-      !!state.snapshot?.events.some(
-        ({ event }) =>
-          event.type === "session.update" &&
-          event.update.sessionUpdate === "session_initialized" &&
-          typeof event.update.promptCapabilities === "object" &&
-          event.update.promptCapabilities !== null &&
-          "embeddedContext" in event.update.promptCapabilities &&
-          event.update.promptCapabilities.embeddedContext === true,
-      ),
+      (state.view?.chrome.prompt?.embeddedContext ??
+        state.engines.find((engine) => engine.id === state.engineId)
+          ?.capabilities.prompt?.embeddedContext) === true,
   )
   const external = externalEngine !== undefined
   const settingsOpen = useUiOverlayStore(
@@ -131,13 +125,15 @@ export function WorkspaceFrame({
       : selectedSession?.id === nativeSessionId
         ? selectedSession.projectId
         : undefined
-  const projectId =
-    external && externalSessionId !== undefined
-      ? externalProjectId
-      : nativeProject
+  const projectId = external
+    ? externalSessionId === undefined
+      ? draftProjectId
+      : externalProjectId
+    : nativeProject
   const projectName = projects.find((project) => project.id === projectId)?.name
   const sessionId = external
-    ? (externalSessionId ?? `engine-draft:${externalEngine}`)
+    ? (externalSessionId ??
+      `engine-draft:${externalEngine}:${draftProjectId ?? ""}`)
     : nativeSessionId
   const workspaceSessionId = external ? sessionId : nativeThreadId
   const visibleTabs = tabs.filter(
@@ -213,7 +209,7 @@ export function WorkspaceFrame({
         : undefined
   const cwd = external
     ? externalSessionId === undefined
-      ? nativeCwd
+      ? draftCwd
       : externalCwd
     : nativeCwd
   const sourceSessionId = external ? externalSessionId : nativeSessionId

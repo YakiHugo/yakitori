@@ -21,9 +21,20 @@ vi.mock("../../src/gui/components/session-search.tsx", () => ({
 vi.mock("../../src/gui/lib/rpc-client.ts", async (original) => ({
   ...(await original<typeof import("../../src/gui/lib/rpc-client.ts")>()),
   getAppRpcClient: () => ({
+    subscribeToEngineSummaries: () => () => {},
     subscribeToEngineSessionChanges: () => () => {},
     request: async (method: string) => {
-      if (method === "engine/list") return { engines: [] }
+      if (method === "engine/list")
+        return {
+          engines: [
+            {
+              id: "external",
+              label: "External engine",
+              available: true,
+              kind: "acp",
+            },
+          ],
+        }
       if (method === "engineSession/list") return { sessions: [] }
       throw new Error(`Unexpected request: ${method}`)
     },

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import type { ApiSessionDetail } from "../../protocol/application.ts"
 import type { EngineSessionSnapshot } from "../../protocol/engine.ts"
-import { projectEngineSession } from "../../shared/acp-execution-view.ts"
+import type { createEngineSessionProjection } from "../../shared/acp-execution-view.ts"
 import {
   appendTurnActivityPage,
   createExecutionViewState,
@@ -16,6 +16,7 @@ import {
   prependSessionTurns,
   reduceSessionExecution,
 } from "../lib/session-turn-history.ts"
+import { openEngineSessionStream } from "../store/engine-session-stream.ts"
 
 type NativeSideView = {
   session: ApiSessionDetail
@@ -34,13 +35,16 @@ export function useSideSession(
   expanded: boolean,
 ) {
   const [native, setNative] = useState<NativeSideView>()
-  const [external, setExternal] = useState<EngineSessionSnapshot>()
+  const [externalView, setExternalView] = useState<{
+    external: EngineSessionSnapshot
+    engine: ReturnType<ReturnType<typeof createEngineSessionProjection>["view"]>
+  }>()
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
     setNative(undefined)
-    setExternal(undefined)
+    setExternalView(undefined)
     setError(undefined)
     if (!id) return
     let current = true
@@ -49,36 +53,25 @@ export function useSideSession(
         setError(cause instanceof Error ? cause.message : String(cause))
     }
     if (engineId) {
-      let revision = 0
-      let reading = false
-      const refresh = async () => {
-        revision++
-        if (reading) return
-        reading = true
-        try {
-          for (;;) {
-            const captured = revision
-            const snapshot = await client.request("engineSession/read", {
-              sessionId: id,
-            })
-            if (!current) return
-            setExternal(snapshot)
-            setError(undefined)
-            if (captured === revision) return
-          }
-        } catch (cause) {
-          fail(cause)
-        } finally {
-          reading = false
-        }
-      }
+      const stream = openEngineSessionStream(
+        client,
+        id,
+        (external, engine) => {
+          if (!current) return
+          setExternalView({ external, engine })
+          setError(undefined)
+        },
+        fail,
+      )
       const unsubscribe = client.subscribeToEngineSessionChanges((changed) => {
-        if (!changed || changed === id) void refresh()
+        if (!changed || changed === id)
+          void stream.refresh(changed === undefined)
       })
-      void refresh()
+      void stream.refresh()
       return () => {
         current = false
         unsubscribe()
+        stream.close()
       }
     }
     const stream = client.openSessionStream(id, 0, {
@@ -225,10 +218,7 @@ export function useSideSession(
     }
   }
 
-  const engine = useMemo(
-    () => external && projectEngineSession(external),
-    [external],
-  )
+  const { external, engine } = externalView ?? {}
   const view = useMemo(
     () =>
       native

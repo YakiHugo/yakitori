@@ -1,25 +1,45 @@
+import {
+  AntigravityLogin,
+  supportsAntigravityLogin,
+} from "./engines/acp/antigravity-login.ts"
+import { EngineSessionStateError } from "./engines/engine.ts"
+import { EngineHistory } from "./engine-history.ts"
+import type { ElicitationBroker } from "./user-interactions.ts"
+import { externalSessionCatalog } from "./external-session-catalog.ts"
+import { realpath, stat } from "node:fs/promises"
+import {
+  isGeneratedProjectId,
+  type ProjectStore,
+} from "./sqlite-project-store.ts"
+import { unwatchFile, watchFile } from "node:fs"
+import { isDeepStrictEqual } from "node:util"
 import type { DatabaseSync } from "node:sqlite"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { UserAttachment } from "../protocol/asset-types.ts"
 import type {
+  AcpEngineSettings,
+  EngineSessionChange,
   EngineDescriptor,
   EngineRpcParams,
-  EngineSessionSearchResult,
   EngineSessionSnapshot,
   EngineSessionSummary,
 } from "../protocol/engine.ts"
-import { projectEngineSession } from "../shared/acp-execution-view.ts"
+import type { UserShellEnv } from "../runtime/user-shell-env.ts"
+import { AcpRpcError, AcpStdioConnection } from "./engines/acp/stdio.ts"
+import { probeAcpConnection } from "./engines/acp/probe.ts"
+import { ConfigurationError } from "./config-errors.ts"
 import type { AcpEngineConfiguration } from "./engine-configuration.ts"
-import { createAcpEngine } from "./engines/acp/adapter.ts"
+import {
+  createAcpEngine,
+  type AcpEngineOptions,
+} from "./engines/acp/adapter.ts"
 import type { EngineAdapter } from "./engines/engine.ts"
 import {
   createExternalSessionService,
   type ExternalSessionService,
-} from "./external-session-service.ts"
-import {
-  externalSessionSummary,
   listStoredExternalEngineIds,
-} from "./external-session-journal.ts"
+} from "./external-session-service.ts"
+import type { SessionCompletedNotification } from "../protocol/rpc-methods.ts"
 
 export class EngineRegistryError extends Error {}
 
@@ -33,77 +53,182 @@ const unavailableCapabilities = {
   subagents: false,
 }
 
-export class EngineRegistry {
-  readonly #entries = new Map<
-    string,
-    {
-      label: string
-      adapter: EngineAdapter
-      service: ExternalSessionService
-      available: boolean
-    }
-  >()
-  readonly #workspace: string
+type RegistryOptions = Readonly<{
+  elicitations: ElicitationBroker
+  overrides: readonly AcpEngineConfiguration[]
+  configPath: string
+  openSessionMcp: NonNullable<AcpEngineOptions["openSessionMcp"]>
+  readSettings: () => Promise<
+    Readonly<Record<string, AcpEngineSettings>> | undefined
+  >
+  database: DatabaseSync
+  workspace: string
+  projectStore: ProjectStore
+  shellEnv: UserShellEnv
+  sessionRemoved?: (id: string) => void
+  summaryChanged?: (summary: EngineSessionSummary) => void
+  changed: (sessionId?: string, listChanged?: true) => void
+  completed?: (event: SessionCompletedNotification) => void
+  reportReloadError: (cause: unknown) => void
+  discardAssets?: (id: string) => Promise<void>
+  rolloutAssets?: () => RolloutAssets
+}>
 
-  constructor(options: {
-    configurations: readonly AcpEngineConfiguration[]
-    database: DatabaseSync
-    workspace: string
-    changed: (sessionId: string, listChanged?: true) => void
-    rolloutAssets?: () => RolloutAssets
-    discardAssets?: (id: string) => Promise<void>
-    completed?: (event: {
-      sessionId: string
-      turnId: string
-      engineId: string
-      parentSessionId: string
-      title?: string
-    }) => void
-  }) {
-    this.#workspace = options.workspace
-    try {
-      for (const config of options.configurations) {
-        const assets = options.rolloutAssets
-        const adapter = createAcpEngine({
-          id: config.id,
-          command: config.command,
-          ...(config.args === undefined ? {} : { args: [...config.args] }),
-          ...(assets === undefined
-            ? {}
-            : { readAttachment: (source) => assets().read(source) }),
-        })
-        this.#entries.set(config.id, {
-          label: config.label,
-          adapter,
-          available: true,
-          service: createExternalSessionService({
-            engine: adapter,
-            database: options.database,
-            changed: options.changed,
-            ...(options.discardAssets
-              ? { discardAssets: options.discardAssets }
-              : {}),
-            ...(options.completed ? { completed: options.completed } : {}),
-            ...(assets === undefined
-              ? {}
-              : {
-                  prepareAttachments: (
-                    id: string,
-                    requestId: string,
-                    attachments: readonly UserAttachment[],
-                  ) => assets().copyAttachments(id, requestId, attachments),
-                }),
-          }),
-        })
-      }
-      for (const id of listStoredExternalEngineIds(options.database)) {
-        if (this.#entries.has(id)) continue
-        const unavailable = async (): Promise<never> => {
-          throw new EngineRegistryError(
-            `Engine ${id} is not configured. Its observed history is still available.`,
-          )
+type RegisteredEngine = {
+  settings: AcpEngineSettings | undefined
+  adapter: EngineAdapter
+  service: ExternalSessionService
+  history: EngineHistory
+  login?: { owner: number; id: string; flow: AntigravityLogin }
+  available: boolean
+}
+
+export class EngineRegistry {
+  readonly #streamListeners = new Map<
+    string,
+    Set<(change: EngineSessionChange) => void>
+  >()
+  readonly #entries = new Map<string, RegisteredEngine>()
+  readonly #options: RegistryOptions
+  readonly #overrides: ReadonlyMap<string, AcpEngineSettings>
+  readonly #probes = new Set<AcpStdioConnection>()
+  #reloading = Promise.resolve()
+  #closed = false
+  #invalidFile = false
+
+  constructor(options: RegistryOptions) {
+    this.#options = options
+    this.#overrides = new Map(
+      options.overrides.map(({ id, ...settings }) => [id, settings]),
+    )
+    // Watch the pathname across atomic saves, removal and recreation, even
+    // when the parent of a first-run configuration has not been created yet.
+    watchFile(
+      options.configPath,
+      { persistent: false, interval: 500 },
+      this.#fileChanged,
+    )
+  }
+
+  #fileChanged = () => {
+    void this.reload().catch((cause: unknown) => {
+      if (
+        !(cause instanceof ConfigurationError) &&
+        !(
+          cause instanceof Error &&
+          "code" in cause &&
+          ["EACCES", "EISDIR", "ENOTDIR", "EPERM"].includes(String(cause.code))
+        )
+      )
+        throw cause
+      this.#invalidFile = true
+      this.#options.reportReloadError(cause)
+      this.#options.changed()
+    })
+  }
+
+  reload(): Promise<void> {
+    const apply = async () => {
+      if (this.#closed) return
+      const settings = new Map(
+        Object.entries((await this.#options.readSettings()) ?? {}),
+      )
+      if (this.#closed) return
+      for (const [id, override] of this.#overrides) settings.set(id, override)
+      const stored = new Set(
+        listStoredExternalEngineIds(this.#options.database),
+      )
+      let changed = this.#invalidFile
+      this.#invalidFile = false
+      for (const id of new Set([
+        ...settings.keys(),
+        ...stored,
+        ...this.#entries.keys(),
+      ])) {
+        const config = settings.get(id)
+        const entry = this.#entries.get(id)
+        if (entry && isDeepStrictEqual(config, entry.settings)) continue
+        changed = true
+        // A label edit only changes presentation and keeps running sessions alive.
+        if (
+          entry?.settings &&
+          config &&
+          entry.settings.command === config.command &&
+          (entry.settings.enabled !== false) === (config.enabled !== false) &&
+          isDeepStrictEqual(entry.settings.args ?? [], config.args ?? []) &&
+          isDeepStrictEqual(entry.settings.env ?? {}, config.env ?? {})
+        ) {
+          entry.settings = config
+          continue
         }
-        const adapter: EngineAdapter = {
+        // Another engine may have created its first session while a previous
+        // entry was shutting down. Check again before fencing this service.
+        const keepHistory =
+          stored.has(id) || (!config && !!entry?.service.list().length)
+        if (entry) {
+          entry.available = false
+          await entry.login?.flow.cancel()
+          await entry.service.close()
+          this.#entries.delete(id)
+        }
+        if (config || keepHistory)
+          this.#entries.set(id, this.#register(id, config))
+      }
+      if (changed) this.#options.changed()
+    }
+    this.#reloading = this.#reloading.then(apply, apply)
+    return this.#reloading
+  }
+
+  async #environment(
+    cwd: string,
+    settings: AcpEngineSettings,
+  ): Promise<NodeJS.ProcessEnv> {
+    const shell = this.#options.shellEnv
+    await shell.probe()
+    const { env } = await shell.commandEnvironment(cwd)
+    return { ...env, ...settings.env }
+  }
+
+  #register(
+    id: string,
+    settings: AcpEngineSettings | undefined,
+  ): RegisteredEngine {
+    const options = this.#options
+    const assets = options.rolloutAssets
+    const available = settings !== undefined && settings.enabled !== false
+    const unavailable = async (): Promise<never> => {
+      throw new EngineRegistryError(
+        `Engine ${id} is not configured or enabled. Its observed history is still available.`,
+      )
+    }
+    const adapter: EngineAdapter = available
+      ? createAcpEngine({
+          id,
+          elicit: (sessionId, params, signal, turn, serverName) =>
+            options.elicitations.request(
+              sessionId,
+              serverName ?? settings.label,
+              params,
+              signal,
+              turn,
+            ),
+          command: settings.command,
+          ...(supportsAntigravityLogin(settings)
+            ? {
+                authenticationRequiredHint:
+                  "Open Settings → Engines and choose Sign in with Google for this Antigravity engine.",
+              }
+            : {}),
+          cwd: options.workspace,
+          ...(settings.args ? { args: [...settings.args] } : {}),
+          resolveEnvironment: (cwd) => this.#environment(cwd, settings),
+          openSessionMcp: options.openSessionMcp,
+          ...(assets
+            ? { readAttachment: (source) => assets().read(source) }
+            : {}),
+        })
+      : {
           id,
           capabilities: unavailableCapabilities,
           connect: unavailable,
@@ -114,25 +239,133 @@ export class EngineRegistry {
           subscribe: () => () => {},
           close: async () => {},
         }
-        this.#entries.set(id, {
-          label: id,
-          adapter,
-          available: false,
-          service: createExternalSessionService({
-            engine: adapter,
-            database: options.database,
-            changed: options.changed,
-            ...(options.discardAssets
-              ? { discardAssets: options.discardAssets }
-              : {}),
-          }),
-        })
-      }
-    } catch (error) {
-      // Construction never starts a subprocess. Release already-open stores.
-      for (const entry of this.#entries.values()) void entry.service.close()
-      throw error
+    const service = createExternalSessionService({
+      database: options.database,
+      engine: adapter,
+      ...(options.discardAssets
+        ? { discardAssets: options.discardAssets }
+        : {}),
+      publish: (change) => {
+        for (const listener of this.#streamListeners.get(change.sessionId) ??
+          [])
+          listener(change)
+        if (change.session && options.summaryChanged) {
+          const [summary] = externalSessionCatalog(
+            options.database,
+            change.sessionId,
+          )
+          if (summary) options.summaryChanged(summary)
+        }
+      },
+      changed: options.changed,
+      ...(options.completed ? { completed: options.completed } : {}),
+      removed: (binding) => {
+        this.#streamListeners.delete(binding.appSessionId)
+        this.#entries.get(id)?.history.forget(binding.engineSessionId)
+        options.sessionRemoved?.(binding.appSessionId)
+      },
+      ...(assets
+        ? {
+            prepareAttachments: (
+              id: string,
+              requestId: string,
+              attachments: readonly UserAttachment[],
+            ) => assets().copyAttachments(id, requestId, attachments),
+          }
+        : {}),
+    })
+    return {
+      adapter,
+      available,
+      service,
+      history: new EngineHistory(adapter, service),
+      settings,
     }
+  }
+
+  async probe(settings: AcpEngineSettings, signal?: AbortSignal) {
+    const cwd = this.#options.workspace
+    const env = await this.#environment(cwd, settings)
+    if (this.#closed)
+      throw new EngineRegistryError("Engine registry is closed.")
+    signal?.throwIfAborted()
+    const connection = new AcpStdioConnection(
+      {
+        command: settings.command,
+        ...(settings.args ? { args: [...settings.args] } : {}),
+        cwd,
+        env,
+      },
+      {
+        notification: () => {},
+        request: async () => {
+          throw new AcpRpcError(
+            -32601,
+            "No client methods available during probe",
+          )
+        },
+        disconnected: () => {},
+      },
+    )
+    const abort = () => {
+      void connection.close()
+    }
+    signal?.addEventListener("abort", abort, { once: true })
+    this.#probes.add(connection)
+    try {
+      return await probeAcpConnection(connection)
+    } finally {
+      signal?.removeEventListener("abort", abort)
+      this.#probes.delete(connection)
+    }
+  }
+
+  startLogin(
+    engineId: string,
+    loginId: string,
+    owner: number,
+  ): AntigravityLogin {
+    const entry = this.#availableEngine(engineId)
+    const settings = entry.settings
+    if (!settings || !supportsAntigravityLogin(settings))
+      throw new EngineRegistryError(
+        "Google sign-in requires a configured Antigravity ACP command.",
+      )
+    if (entry.login?.owner === owner && entry.login.id === loginId)
+      return entry.login.flow
+    if (entry.login?.flow.active)
+      throw new EngineRegistryError(
+        "A sign-in is already in progress for this engine.",
+      )
+    const flow = new AntigravityLogin(async (signal) => {
+      const probe = await this.probe(settings, signal)
+      if (
+        !probe.ok ||
+        probe.agentInfo?.name !== "Antigravity ACP Server" ||
+        !probe.authMethods.some((method) => method.id === "oauth-personal")
+      )
+        throw new EngineSessionStateError(
+          "The configured engine did not advertise Antigravity Google sign-in. Test the connection in Settings.",
+        )
+      const cwd = this.#options.workspace
+      return {
+        command: settings.command,
+        args: [...(settings.args ?? [])],
+        cwd,
+        env: await this.#environment(cwd, settings),
+      }
+    })
+    entry.login = { owner, id: loginId, flow }
+    return flow
+  }
+
+  login(engineId: string, loginId: string, owner: number): AntigravityLogin {
+    const login = this.#entries.get(engineId)?.login
+    if (!login || login.owner !== owner || login.id !== loginId)
+      throw new EngineRegistryError(
+        "Sign-in is no longer available. Start sign-in again.",
+      )
+    return login.flow
   }
 
   engines(): readonly EngineDescriptor[] {
@@ -154,9 +387,13 @@ export class EngineRegistry {
       },
       ...[...this.#entries].map(([id, entry]) => ({
         id,
-        label: entry.label,
+        label: entry.settings?.label ?? id,
+        ...(this.#overrides.has(id) ? { source: "environment" as const } : {}),
         kind: "acp" as const,
         available: entry.available,
+        ...(supportsAntigravityLogin(entry.settings)
+          ? { googleSignIn: true as const }
+          : {}),
         capabilities: entry.adapter.capabilities,
       })),
     ]
@@ -165,40 +402,79 @@ export class EngineRegistry {
   async create(
     input: EngineRpcParams["engineSession/create"],
   ): Promise<EngineSessionSnapshot> {
-    const entry = this.#entries.get(input.engineId)
-    if (!entry?.available)
-      throw new EngineRegistryError(
-        `External engine is not configured: ${input.engineId}`,
+    if (input.projectId !== undefined && !isGeneratedProjectId(input.projectId))
+      throw new EngineRegistryError("projectId must name an existing project.")
+    const project =
+      input.projectId === undefined
+        ? undefined
+        : await this.#options.projectStore.readProject(input.projectId)
+    if (input.projectId !== undefined && !project)
+      throw new EngineRegistryError("projectId must name an existing project.")
+    let cwd: string
+    try {
+      cwd = await realpath(
+        input.cwd ?? project?.roots[0] ?? this.#options.workspace,
       )
+      if (!(await stat(cwd)).isDirectory())
+        throw new EngineRegistryError("Working directory must be a directory.")
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        (error.code === "ENOENT" || error.code === "ENOTDIR")
+      )
+        throw new EngineRegistryError("Working directory does not exist.")
+      throw error
+    }
+    const entry = this.#availableEngine(input.engineId)
     const session = await entry.service.create({
-      cwd: input.cwd ?? this.#workspace,
-      ...(input.requestId ? { requestId: input.requestId } : {}),
+      cwd,
+      ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     })
     return this.read(session.id)
   }
 
-  async inspect(engineId: string): Promise<EngineDescriptor> {
+  listHistory(engineId: string, cursor?: string) {
+    return this.#availableEngine(engineId).history.list(cursor)
+  }
+
+  async openHistory(
+    engineId: string,
+    historyId: string,
+  ): Promise<EngineSessionSummary> {
+    const id = await this.#availableEngine(engineId).history.open(historyId)
+    const row = externalSessionCatalog(this.#options.database, id)[0]
+    if (!row)
+      throw new EngineRegistryError(
+        "This conversation is no longer available in the workbench.",
+      )
+    return row
+  }
+
+  #availableEngine(engineId: string) {
     const entry = this.#entries.get(engineId)
     if (!entry?.available)
       throw new EngineRegistryError(
         `External engine is not configured: ${engineId}`,
       )
+    return entry
+  }
+
+  async inspect(engineId: string): Promise<EngineDescriptor> {
+    const entry = this.#availableEngine(engineId)
     await entry.adapter.connect()
     return {
       id: engineId,
-      label: entry.label,
+      label: entry.settings?.label ?? engineId,
+      ...(this.#overrides.has(engineId)
+        ? { source: "environment" as const }
+        : {}),
       kind: "acp",
       available: true,
       capabilities: entry.adapter.capabilities,
     }
-  }
-
-  assetOwners(): readonly string[] {
-    return [...this.#entries.values()].flatMap(({ service }) =>
-      service.list().map(({ id }) => id),
-    )
   }
 
   async createSideChat({
@@ -215,9 +491,8 @@ export class EngineRegistry {
   }
 
   listSideChats(parentSessionId: string): readonly EngineSessionSummary[] {
-    return this.#service(parentSessionId)
-      .list(parentSessionId)
-      .map(externalSessionSummary)
+    const service = this.#service(parentSessionId)
+    return service.list(parentSessionId).map(({ id }) => service.summary(id))
   }
 
   promote(id: string): EngineSessionSnapshot {
@@ -226,66 +501,20 @@ export class EngineRegistry {
   }
 
   async delete(id: string): Promise<{ deleted: boolean }> {
-    const deleted = this.hasSession(id) && (await this.#service(id).delete(id))
-    return { deleted }
+    return {
+      deleted: this.hasSession(id) && (await this.#service(id).delete(id)),
+    }
   }
 
   list(): readonly EngineSessionSummary[] {
-    return [...this.#entries.values()]
-      .flatMap(({ service }) => {
-        const rows = service.list()
-        const byParent = new Map<
-          string,
-          NonNullable<EngineSessionSummary["sideActivity"]>[]
-        >()
-        for (const row of rows) {
-          if (!row.parentSessionId || !row.sideActivity) continue
-          const sides = byParent.get(row.parentSessionId) ?? []
-          sides.push(row.sideActivity)
-          byParent.set(row.parentSessionId, sides)
-        }
-        return rows
-          .filter((row) => !row.placement)
-          .map((row) => {
-            const sideChats = byParent.get(row.id)
-            const metadata = externalSessionSummary(row)
-            return sideChats ? { ...metadata, sideChats } : metadata
-          })
-      })
-      .sort((a, b) => b.updatedAt - a.updatedAt)
+    return externalSessionCatalog(this.#options.database)
   }
 
-  search(term: string, offset = 0): EngineSessionSearchResult {
-    const needle = term.toLowerCase()
-    const sessions = this.list()
-    const matches: EngineSessionSearchResult["matches"][number][] = []
-    // Bound the number of full transcript projections per foreground search page.
-    const end = Math.min(sessions.length, offset + 25)
-    for (const engineSession of sessions.slice(offset, end)) {
-      const title = engineSession.title ?? ""
-      let match = title.toLowerCase().includes(needle) ? title : undefined
-      if (match === undefined) {
-        const snapshot = this.read(engineSession.id)
-        const { entries } = projectEngineSession(snapshot).executionView
-        for (const entry of entries) {
-          if (entry.kind !== "assistant" && entry.kind !== "user_input")
-            continue
-          if (!entry.text.toLowerCase().includes(needle)) continue
-          match = entry.text
-          break
-        }
-      }
-      if (match !== undefined) {
-        const location = match.toLowerCase().indexOf(needle)
-        const start = Math.max(0, location - 48)
-        const stop = Math.min(match.length, location + term.length + 72)
-        matches.push({
-          engineSession,
-          snippet: `${start === 0 ? "" : "…"}${match.slice(start, stop)}${stop === match.length ? "" : "…"}`,
-        })
-      }
-    }
-    return { matches, ...(end < sessions.length ? { nextOffset: end } : {}) }
+  assetOwners(): readonly string[] {
+    return this.#options.database
+      .prepare("SELECT id FROM external_sessions")
+      .all()
+      .map((row) => String(row.id))
   }
 
   hasSession(id: string): boolean {
@@ -294,19 +523,38 @@ export class EngineRegistry {
     )
   }
 
+  catalogChanged(id: string): void {
+    this.#service(id).catalogChanged(id)
+  }
+  changes(id: string, afterSeq: number) {
+    return this.#service(id).changes(id, afterSeq)
+  }
+  subscribe(id: string, listener: (change: EngineSessionChange) => void) {
+    const cursor = this.#service(id).cursor(id)
+    const listeners = this.#streamListeners.get(id) ?? new Set()
+    listeners.add(listener)
+    this.#streamListeners.set(id, listeners)
+    return {
+      cursor,
+      close: () => {
+        listeners.delete(listener)
+        if (!listeners.size) this.#streamListeners.delete(id)
+      },
+    }
+  }
+
   read(id: string): EngineSessionSnapshot {
-    const snapshot = this.#service(id).read(id)
+    const service = this.#service(id)
+    const snapshot = service.read(id)
     if (!snapshot)
       throw new EngineRegistryError(`External session was not found: ${id}`)
-    const session = externalSessionSummary(snapshot.session)
-    const sideChats = session.placement
-      ? []
-      : this.listSideChats(id).flatMap((row) =>
-          row.sideActivity ? [row.sideActivity] : [],
-        )
+    const { inheritedContext } = snapshot.session
     return {
       ...snapshot,
-      session: sideChats.length ? { ...session, sideChats } : session,
+      session: {
+        ...service.summary(id),
+        ...(inheritedContext === undefined ? {} : { inheritedContext }),
+      },
     }
   }
 
@@ -345,9 +593,16 @@ export class EngineRegistry {
   }
 
   async close(): Promise<void> {
-    const results = await Promise.allSettled(
-      [...this.#entries.values()].map(({ service }) => service.close()),
-    )
+    this.#closed = true
+    unwatchFile(this.#options.configPath, this.#fileChanged)
+    await this.#reloading.catch(() => {}) // a previously reported configuration error cannot prevent cleanup
+    const results = await Promise.allSettled([
+      ...[...this.#entries.values()].flatMap(({ login }) =>
+        login ? [login.flow.cancel()] : [],
+      ),
+      ...[...this.#entries.values()].map(({ service }) => service.close()),
+      ...[...this.#probes].map((connection) => connection.close()),
+    ])
     const errors = results
       .filter(
         (result): result is PromiseRejectedResult =>

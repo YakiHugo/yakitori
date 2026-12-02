@@ -1,3 +1,7 @@
+import type {
+  EngineSessionChange,
+  EngineSessionSummary,
+} from "../../protocol/engine.ts"
 import packageJson from "../../../package.json" with { type: "json" }
 import type { ApiErrorCode } from "../../protocol/application.ts"
 import type { ComputerUseStatus } from "../../protocol/connections.ts"
@@ -84,6 +88,12 @@ type AppMethod = Exclude<
 >
 
 export type AppRpcClient = {
+  subscribeToEngineEvents(
+    listener: (change: EngineSessionChange) => void,
+  ): () => void
+  subscribeToEngineSummaries(
+    listener: (session: EngineSessionSummary) => void,
+  ): () => void
   subscribeToEngineSessionChanges(
     listener: (sessionId: string | undefined, listChanged?: boolean) => void,
   ): () => void
@@ -197,6 +207,8 @@ export function createAppRpcClient(options: {
     number,
     { resolve(value: unknown): void; reject(reason: unknown): void }
   >()
+  const engineEvents = new Set<(change: EngineSessionChange) => void>()
+  const engineSummaries = new Set<(summary: EngineSessionSummary) => void>()
   const streams = new Map<string, StreamRecord>()
   // Answer channels for server→client permission requests, keyed by
   // permissionRequestId; ids are process-global on the server, so a responder
@@ -469,9 +481,19 @@ export function createAppRpcClient(options: {
       for (const listener of completionListeners) listener(params)
       return
     }
+    if (message.method === "engineSession/event") {
+      for (const listener of engineEvents)
+        listener(message.params as EngineSessionChange)
+      return
+    }
+    if (message.method === "engineSession/summaryChanged") {
+      const { session } = message.params as { session: EngineSessionSummary }
+      for (const listener of engineSummaries) listener(session)
+      return
+    }
     if (message.method === "engineSession/changed") {
       const params = message.params as {
-        sessionId: string
+        sessionId?: string
         listChanged?: boolean
       }
       for (const listener of engineSessionListeners)
@@ -774,6 +796,18 @@ export function createAppRpcClient(options: {
     subscribeToSessionHistoryChanges(listener) {
       sessionHistoryListeners.add(listener)
       return () => sessionHistoryListeners.delete(listener)
+    },
+    subscribeToEngineEvents(listener) {
+      engineEvents.add(listener)
+      return () => {
+        engineEvents.delete(listener)
+      }
+    },
+    subscribeToEngineSummaries(listener) {
+      engineSummaries.add(listener)
+      return () => {
+        engineSummaries.delete(listener)
+      }
     },
     subscribeToEngineSessionChanges(listener) {
       engineSessionListeners.add(listener)

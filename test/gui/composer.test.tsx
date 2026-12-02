@@ -1020,7 +1020,7 @@ describe("composer", () => {
           },
         }
       }
-      if (method === "session/list") return { sessions: [] }
+      if (method === "workbench/list") return { sessions: [] }
       throw new ApiRequestError("not found", "not_found")
     }
     setTestRendererState({
@@ -1509,7 +1509,7 @@ function respondWithSessionCreate() {
         }),
       }
     }
-    if (method === "session/list") return { sessions: [] }
+    if (method === "workbench/list") return { sessions: [] }
     if (method === "session/skills") return { skills: [] }
     throw new ApiRequestError("not found", "not_found")
   }
@@ -2224,7 +2224,7 @@ describe("skill mention popup", () => {
           }),
         }
       }
-      if (method === "session/list") {
+      if (method === "workbench/list") {
         return { sessions: [] }
       }
       throw new ApiRequestError("not found", "not_found")
@@ -3089,7 +3089,7 @@ describe("PDF attachment composer", () => {
     })
     fakeRef.current.respond = (method) => {
       if (method === "session/input") return admission
-      if (method === "session/list") return { sessions: [] }
+      if (method === "workbench/list") return { sessions: [] }
       throw new ApiRequestError("not found", "not_found")
     }
     render(<Composer />)

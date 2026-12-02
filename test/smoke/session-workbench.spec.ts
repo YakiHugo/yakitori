@@ -1,0 +1,220 @@
+import { mkdir } from "node:fs/promises"
+import { join, resolve } from "node:path"
+import { expect, test } from "@playwright/test"
+import {
+  spawnServerProcess,
+  type ServerProcess,
+} from "../../src/desktop/server-process.ts"
+import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
+import { createSmokeEnvironment } from "./fixtures.ts"
+
+test("keeps project drafts, opens mixed project rows and searches an archived ACP conversation", async ({
+  page,
+}) => {
+  const env = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  let client: ReturnType<typeof createAppRpcClient> | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: env.root,
+      env: { ...env.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    client = createAppRpcClient({ apiBase: server.url })
+    const workspace = (await client.request("project/list", {})).projects[0]
+    if (!workspace) throw new Error("Missing smoke workspace")
+    const other = join(env.root, "other")
+    await mkdir(other)
+    await client.request("project/create", {
+      name: "Other project",
+      roots: [other],
+    })
+    await page.goto(server.url)
+    const firstProject = page.getByRole("button", {
+      name: "New session in workspace",
+      exact: true,
+    })
+    const secondProject = page.getByRole("button", {
+      name: "New session in Other project",
+      exact: true,
+    })
+    const picker = page.getByRole("combobox", { name: "New session engine" })
+    const editor = page.getByRole("textbox", { name: "Message the Mate" })
+    await firstProject.click()
+    await picker.click()
+    await page.getByRole("option", { name: "Smoke ACP", exact: true }).click()
+    await editor.fill("structured")
+    await secondProject.click()
+    await expect(picker).toHaveText("Yakitori")
+    await picker.click()
+    await page.getByRole("option", { name: "Smoke ACP", exact: true }).click()
+    await expect(editor).toBeEmpty()
+    await editor.fill("Other project draft")
+    await firstProject.click()
+    await expect(editor).toHaveText("structured")
+    await expect(picker).toHaveText("Smoke ACP")
+    await page.getByRole("button", { name: "Send", exact: true }).click()
+    await expect(
+      page.getByText("The ACP fixture is ready.", { exact: true }),
+    ).toBeVisible()
+    const { sessions } = await client.request("workbench/list", {
+      projectId: workspace.id,
+    })
+    const external = sessions.find((row) => "engineId" in row)
+    expect(external?.workingDirectory).toBe(workspace.roots[0])
+    if (!external) throw new Error("Missing ACP row")
+    const row = page
+      .locator('[data-sidebar-drag="session"]')
+      .filter({ hasText: "Smoke ACP" })
+    await expect(row).toHaveCount(1)
+    await row.click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Rename", exact: true }).click()
+    const rename = page.getByRole("dialog")
+    await rename
+      .getByRole("textbox", { name: "Name" })
+      .fill("Archived ACP example")
+    await rename.getByRole("button", { name: "Save", exact: true }).click()
+    await expect(
+      page.getByRole("heading", { name: "Archived ACP example" }),
+    ).toBeVisible()
+
+    await firstProject.click()
+    await picker.click()
+    await page.getByRole("option", { name: "Yakitori", exact: true }).click()
+    await editor.fill("Native example")
+    await page.getByRole("button", { name: "Send", exact: true }).click()
+    await expect(
+      page.getByText("Hello from faux.", { exact: true }),
+    ).toBeVisible()
+    await row.click()
+    await expect(
+      page.getByText("The ACP fixture is ready.", { exact: true }),
+    ).toBeVisible()
+    await row.click({ button: "right" })
+    await page
+      .getByRole("menuitem", { name: "Archive conversation", exact: true })
+      .click()
+    await expect(row).toHaveCount(0)
+    await expect(
+      page.getByText("This conversation is archived.", { exact: true }),
+    ).toBeVisible()
+    await page
+      .getByRole("button", { name: "Search sessions", exact: true })
+      .click()
+    const search = page.getByRole("dialog", { name: "Search sessions" })
+    await search.getByRole("textbox").fill("Archived ACP example")
+    await expect(search.getByText("No matching sessions")).toBeVisible()
+    await search.getByRole("checkbox").check()
+    await search.getByRole("button", { name: /Archived ACP example/ }).click()
+    await page
+      .getByRole("button", { name: "Restore conversation", exact: true })
+      .click()
+    await expect(row).toHaveCount(1)
+    await page.reload()
+    await expect(
+      page.getByRole("heading", { name: "Archived ACP example" }),
+    ).toBeVisible()
+    // The independent client deletes the session while this window is viewing it.
+    await client.request("engineSession/delete", { sessionId: external.id })
+    await expect(
+      page.getByRole("heading", { name: "Archived ACP example" }),
+    ).toHaveCount(0)
+    await expect(row).toHaveCount(0)
+    await secondProject.click()
+    await expect(picker).toHaveText("Smoke ACP")
+  } finally {
+    client?.close()
+    await server?.stop()
+    await env.cleanup()
+  }
+})
+
+test("updates a visible ACP parent when a side chat completes and promotes the child into the project", async ({
+  page,
+}) => {
+  const env = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  let client: ReturnType<typeof createAppRpcClient> | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: env.root,
+      env: { ...env.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    client = createAppRpcClient({ apiBase: server.url })
+    const [project] = (await client.request("project/list", {})).projects
+    if (!project) throw new Error("Missing smoke project")
+    const { session: parent } = await client.request("engineSession/create", {
+      engineId: "smoke-acp",
+      projectId: project.id,
+      title: "ACP parent",
+    })
+    await page.goto(server.url)
+    const parentRow = page.getByRole("button", {
+      name: "ACP parent",
+      exact: true,
+    })
+    await parentRow.click()
+    const parentHeading = page.getByRole("heading", { name: "ACP parent" })
+    await expect(parentHeading).toBeVisible()
+    await page
+      .getByRole("button", { name: "Show workspace", exact: true })
+      .click()
+    const sideHistory = page.getByRole("region", { name: "Side chat history" })
+
+    const { session: child } = await client.request(
+      "engineSession/createSideChat",
+      {
+        parentSessionId: parent.id,
+        requestId: "workbench-side-chat",
+      },
+    )
+    await client.request("engineSession/send", {
+      sessionId: child.id,
+      requestId: "workbench-side-reply",
+      text: "structured",
+    })
+    await expect(parentHeading).toBeVisible()
+    await expect(
+      parentRow.getByRole("status", { name: "Unread result" }),
+    ).toBeVisible()
+    await expect(
+      sideHistory.getByRole("status", { name: "Unread result" }),
+    ).toBeVisible()
+    const childRow = page.locator('[data-sidebar-drag="session"]').filter({
+      has: page.getByText("structured", { exact: true }),
+    })
+    await expect(childRow).toHaveCount(0)
+
+    await sideHistory
+      .getByRole("button", { name: "structured", exact: true })
+      .click()
+    const side = page.locator("[data-side-chat-id]")
+    await expect(side.getByText("The ACP fixture is ready.")).toBeVisible()
+    await expect(
+      parentRow.getByRole("status", { name: "Unread result" }),
+    ).toHaveCount(0)
+    await page.getByRole("button", { name: "Side chat actions" }).click()
+    await page
+      .getByRole("button", { name: "Move to main conversations" })
+      .click()
+
+    await expect(childRow).toHaveCount(1)
+    await expect(
+      page.getByRole("main").getByText("The ACP fixture is ready."),
+    ).toBeVisible()
+    expect(
+      (
+        await client.request("workbench/list", { projectId: project.id })
+      ).sessions
+        .map((session) => session.id)
+        .sort(),
+    ).toEqual([parent.id, child.id].sort())
+  } finally {
+    client?.close()
+    await server?.stop()
+    await env.cleanup()
+  }
+})

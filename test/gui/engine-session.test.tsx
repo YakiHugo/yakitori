@@ -6,20 +6,21 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  EngineConversation,
-  EngineSelector,
-  EngineSessionItems,
-} from "../../src/gui/components/engine-session.tsx"
+import { EngineConversation } from "../../src/gui/components/engine-session.tsx"
+import { EngineSelector } from "../../src/gui/components/new-session-welcome.tsx"
+import { SessionStatus } from "../../src/gui/components/session-status.tsx"
 import { useSessionRead } from "../../src/gui/hooks/use-session-read.ts"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
 import {
   cancelEngineTurn,
+  clearEngineSelection,
   chooseNewEngine,
   initialEngineState,
+  initializeEngineSessions,
   selectEngineSession,
   sendEngineInput,
   startNewEngineSession,
@@ -33,12 +34,34 @@ import type {
   EngineEvent,
   EngineSessionSnapshot,
 } from "../../src/protocol/engine.ts"
-import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
+import { externalWorkbenchSession } from "../../src/protocol/workbench.ts"
+import {
+  createEngineSessionProjection,
+  projectEngineSession,
+} from "../../src/shared/acp-execution-view.ts"
+import { sidePromptPrefix } from "../../src/shared/acp-side-chat.ts"
 
 const request = vi.hoisted(() => vi.fn())
+const subscribeToEngineSessionChanges = vi.hoisted(() =>
+  vi.fn<(listener: (sessionId?: string) => void) => void>(),
+)
 vi.mock("../../src/gui/lib/rpc-client.ts", async (original) => ({
   ...(await original<object>()),
-  getAppRpcClient: () => ({ request }),
+  getAppRpcClient: () => ({
+    request: (method: string, params: unknown) => {
+      if (method === "session/elicitation/list")
+        return Promise.resolve({ requests: [] })
+      if (method === "engineSession/subscribe")
+        return Promise.resolve({ cursor: 0 })
+      if (method === "engineSession/unsubscribe") return Promise.resolve({})
+      if (method === "engineSession/changes")
+        return Promise.resolve({ changes: [], watermark: 0 })
+      return request(method, params)
+    },
+    subscribeToEngineSessionChanges,
+    subscribeToEngineEvents: () => () => {},
+    subscribeToEngineSummaries: () => () => {},
+  }),
 }))
 const engine: EngineDescriptor = {
   id: "external",
@@ -73,6 +96,21 @@ function snapshot(events: EngineEvent[] = []): EngineSessionSnapshot {
     history: "observed",
   }
 }
+// Rendering between deliveries must produce the same timeline as opening
+// the observed transcript at that watermark, including changes to older turns.
+function renderAtEachWatermark(history: EngineSessionSnapshot) {
+  const projection = createEngineSessionProjection()
+  for (const [index, event] of history.events.entries()) {
+    projection.append([event])
+    expect(projection.view(history)).toEqual(
+      projectEngineSession({
+        ...history,
+        events: history.events.slice(0, index + 1),
+      }),
+    )
+  }
+  return projection.view(history)
+}
 const permission: EngineEvent = {
   type: "permission.requested",
   requestId: "permission",
@@ -85,8 +123,10 @@ const permission: EngineEvent = {
   ],
 }
 beforeEach(() => {
+  clearEngineSelection()
   request.mockReset()
   localStorage.clear()
+  sessionStorage.clear()
   useEngineStore.setState({ ...initialEngineState, engines: [engine] }, true)
 })
 afterEach(cleanup)
@@ -119,7 +159,14 @@ describe("external engine workspace", () => {
         snapshot: { ...completed, session: other },
       })
       useSessionReadStore.setState({ readSeqs: {} })
-      render(<EngineSessionItems />)
+      render(
+        [current, other].map((entry) => (
+          <button key={entry.id} type="button">
+            <SessionStatus session={externalWorkbenchSession(entry)} />
+            {entry.title}
+          </button>
+        )),
+      )
       renderHook(() => useSessionRead())
       focus.mockReturnValue(true)
       act(() => window.dispatchEvent(new Event("focus")))
@@ -253,6 +300,66 @@ describe("external engine workspace", () => {
     expect(useEngineStore.getState().draft.text).toBe("")
   })
 
+  it.each([
+    { available: false, placeholder: "Choose another model" },
+    { available: true, placeholder: "Current model" },
+  ])("can choose the engine default and keep a rejected draft when restoring the selected model failed (listed: $available)", async ({
+    available,
+    placeholder,
+  }) => {
+    const user = userEvent.setup()
+    const current = snapshot([
+      {
+        type: "session.update",
+        update: {
+          sessionUpdate: "session_initialized",
+          configOptions: [
+            {
+              id: "model",
+              type: "select",
+              name: "Model",
+              currentValue: "default",
+              options: [
+                { value: "default", name: "Current model" },
+                ...(available
+                  ? [{ value: "previous", name: "Previous model" }]
+                  : []),
+              ],
+            },
+          ],
+        },
+      },
+    ])
+    const resumed = {
+      ...current,
+      session: { ...current.session, selectedModel: "previous" },
+    }
+    request.mockImplementation(async (method) => {
+      if (method === "engineSession/send")
+        return {
+          status: "rejected",
+          reason: "Could not restore the selected model.",
+        }
+      if (method === "engineSession/configure") return true
+      return resumed
+    })
+    await selectEngineSession(resumed.session)
+    useEngineStore.setState({ draft: textInputDraft("Keep this prompt") })
+    render(<EngineConversation />)
+    await user.click(screen.getByRole("button", { name: "Send" }))
+    await screen.findByText(/Could not restore the selected model/)
+    expect(useEngineStore.getState().draft.text).toBe("Keep this prompt")
+    const model = screen.getByRole("combobox", { name: "Model" })
+    expect(model.textContent).toContain(placeholder)
+    await user.click(model)
+    await user.click(screen.getByRole("option", { name: "Current model" }))
+    expect(request).toHaveBeenCalledWith("engineSession/configure", {
+      sessionId: resumed.session.id,
+      configId: "model",
+      value: "default",
+    })
+  })
+
   it("projects the admission before an earlier observed answer without duplicating persisted chunks", () => {
     const view = projectEngineSession(
       snapshot([
@@ -330,6 +437,140 @@ describe("external engine workspace", () => {
     expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull()
   })
 
+  it("keeps independent foreground and background approvals pending until each engine reply", async () => {
+    const current = snapshot([
+      { type: "turn.status", turnId: "turn", status: "running" },
+      permission,
+      { type: "turn.background", turnId: "job" },
+      {
+        ...permission,
+        turnId: "job",
+        requestId: "job-approval",
+        description: "Write report",
+        options: [{ id: "report:only-this-file", label: "Write once" }],
+      },
+    ])
+    useEngineStore.setState({
+      engineId: engine.id,
+      sessionId: current.session.id,
+      snapshot: current,
+    })
+    const foreground = Promise.withResolvers<boolean>()
+    const background = Promise.withResolvers<boolean>()
+    request.mockImplementation((method, params) =>
+      method === "engineSession/respondPermission"
+        ? params.requestId === "job-approval"
+          ? background.promise
+          : foreground.promise
+        : Promise.resolve(current),
+    )
+    render(<EngineConversation />)
+    const fg = screen.getByRole("group", { name: "Permission · Run command" })
+    const bg = screen.getByRole("group", { name: "Permission · Write report" })
+    expect(within(fg).getByText("Current turn")).toBeTruthy()
+    expect(within(bg).getByText("Background activity")).toBeTruthy()
+    const first = within(fg).getByRole("button", { name: "Allow once" })
+    const second = within(bg).getByRole("button", { name: "Write once" })
+    fireEvent.click(first)
+    fireEvent.click(second)
+    fireEvent.click(first)
+    expect(
+      request.mock.calls
+        .filter(([method]) => method === "engineSession/respondPermission")
+        .map(([, params]) => params),
+    ).toEqual([
+      {
+        sessionId: current.session.id,
+        turnId: "turn",
+        requestId: "permission",
+        optionId: "allow",
+      },
+      {
+        sessionId: current.session.id,
+        turnId: "job",
+        requestId: "job-approval",
+        optionId: "report:only-this-file",
+      },
+    ])
+    await act(async () => {
+      background.resolve(false)
+      await background.promise
+    })
+    expect(first.hasAttribute("disabled")).toBe(true)
+    expect(second.hasAttribute("disabled")).toBe(false)
+    await act(async () => {
+      foreground.resolve(false)
+      await foreground.promise
+    })
+  })
+
+  it("renders background messages and approvals after a prompt ends while admitting the next prompt", () => {
+    const view = renderAtEachWatermark(
+      snapshot([
+        { type: "turn.status", turnId: "first", status: "completed" },
+        { type: "turn.background", turnId: "background" },
+        {
+          type: "session.update",
+          turnId: "background",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Job ready" },
+          },
+        },
+        { ...permission, turnId: "background" },
+      ]),
+    )
+    expect(view.activeTurnId).toBeUndefined()
+    expect(view.permissions).toMatchObject([
+      { turnId: "background", requestId: "permission" },
+    ])
+    expect(view.executionView.entries).toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        turnId: "background",
+        text: "Job ready",
+        status: "completed",
+      }),
+    )
+  })
+
+  it("projects Antigravity command output and file paths from raw tool payloads", () => {
+    const tools = [
+      {
+        toolCallId: "shell",
+        kind: "execute",
+        title: "Run command",
+        rawInput: { CommandLine: "pwd" },
+        rawOutput: { output: "/project\n" },
+      },
+      {
+        toolCallId: "read",
+        kind: "read",
+        rawInput: { Path: "/project/README.md" },
+      },
+    ]
+    const view = projectEngineSession(
+      snapshot(
+        tools.map((tool) => ({
+          type: "session.update",
+          turnId: "turn",
+          update: { sessionUpdate: "tool_call", status: "completed", ...tool },
+        })),
+      ),
+    )
+    expect(view.executionView.entries).toMatchObject([
+      {
+        kind: "tool",
+        execution: { type: "command_execution", command: "pwd" },
+        resultText: "/project\n",
+      },
+      {
+        kind: "tool",
+        execution: { type: "file_read", path: "/project/README.md" },
+      },
+    ])
+  })
+
   it("keeps ACP text, tools, reasoning, and plans in order while a late tool update follows the next turn", () => {
     const update = (
       fields: Record<string, unknown>,
@@ -341,7 +582,7 @@ describe("external engine workspace", () => {
     })
     const chunk = (channel: string, text: string) =>
       update({ sessionUpdate: channel, content: { type: "text", text } })
-    const view = projectEngineSession(
+    const view = renderAtEachWatermark(
       snapshot([
         {
           type: "input.submitted",
@@ -538,7 +779,7 @@ describe("external engine workspace", () => {
         kind: "read",
       },
     }
-    const { executionView } = projectEngineSession(
+    const { executionView } = renderAtEachWatermark(
       snapshot([
         {
           type: "input.submitted",
@@ -635,6 +876,60 @@ describe("external engine workspace", () => {
         .filter((entry) => entry.kind === "user_input")
         .map(({ inputId }) => inputId),
     ).toEqual(["observed", expect.stringMatching(/^acp:replay:/u)])
+  })
+
+  it("reconciles split side prompt replay when its authored receipt arrives later", () => {
+    const requestId = "promoted-side-turn"
+    const text = "Which file is relevant?"
+    const prefix = sidePromptPrefix(
+      requestId,
+      {
+        sourceSessionId: "parent",
+        throughSeq: 3,
+        summary: "Parent-only content",
+      },
+      [],
+    )
+    const history = snapshot([
+      { type: "input.submitted", requestId, turnId: "observed", text },
+      { type: "turn.status", turnId: "observed", status: "completed" },
+      ...[prefix.slice(0, 12), prefix.slice(12), text].map(
+        (chunk): EngineEvent => ({
+          type: "session.update",
+          replayed: true,
+          update: {
+            sessionUpdate: "user_message_chunk",
+            content: { type: "text", text: chunk },
+          },
+        }),
+      ),
+      {
+        type: "session.update",
+        replayed: true,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "The replay has a different answer" },
+        },
+      },
+    ])
+    const projection = createEngineSessionProjection()
+    projection.append(history.events)
+    expect(
+      projection
+        .view(history)
+        .executionView.entries.filter((entry) => entry.kind === "user_input"),
+    ).toHaveLength(2)
+
+    const effective = {
+      ...history,
+      requests: [
+        { requestId, input: { text, requestId }, status: "terminal" as const },
+      ],
+    }
+    expect(projection.view(effective).executionView.entries).toMatchObject([
+      { kind: "user_input", inputId: requestId, text },
+    ])
+    expect(projectEngineSession(effective)).toEqual(projection.view(effective))
   })
 
   it("adds missing loaded history and keeps the already observed turns once", () => {
@@ -898,6 +1193,42 @@ describe("external engine workspace", () => {
     ).toBeNull()
   })
 
+  it("reuses an uncertain project draft creation across reload and retires it after binding or explicitly starting over", async () => {
+    const creations: string[] = []
+    let loseResponse = true
+    request.mockImplementation(async (method, params) => {
+      if (method === "engine/inspect") return engine
+      if (method === "engineSession/create") {
+        creations.push(params.requestId)
+        if (loseResponse) throw new Error("Connection closed after create")
+        return snapshot()
+      }
+      if (method === "engineSession/send")
+        return { status: "accepted", turnId: "turn" }
+      if (method === "engine/list") return { engines: [engine] }
+      return snapshot()
+    })
+    const project = { projectId: "project_a" }
+    chooseNewEngine(engine.id, project)
+    await sendEngineInput("once")
+    expect(useEngineStore.getState().error).toMatch(/closed after create/)
+    // A reload loses renderer memory but keeps this window's session storage.
+    useEngineStore.setState({ ...initialEngineState, engines: [engine] }, true)
+    chooseNewEngine(engine.id, project)
+    loseResponse = false
+    await sendEngineInput("once")
+    expect(useEngineStore.getState().sessionId).toBe(snapshot().session.id)
+    expect(creations[0]).toMatch(/^request_/)
+    expect(creations[1]).toBe(creations[0])
+    loseResponse = true
+    startNewEngineSession(project)
+    await sendEngineInput("next")
+    expect(creations[2]).not.toBe(creations[0])
+    startNewEngineSession(project)
+    await sendEngineInput("fresh")
+    expect(creations[3]).not.toBe(creations[2])
+  })
+
   it("does not send after an asynchronous create returns to an abandoned draft", async () => {
     let complete: ((value: EngineSessionSnapshot) => void) | undefined
     request.mockImplementation((method) =>
@@ -919,6 +1250,92 @@ describe("external engine workspace", () => {
     expect(useEngineStore.getState().engineId).toBeUndefined()
   })
 
+  it("allows a fresh prompt after restoring an admitted turn whose completion was lost", async () => {
+    const interrupted = {
+      ...snapshot([
+        { type: "turn.status", turnId: "previous", status: "disconnected" },
+      ]),
+      requests: [
+        {
+          requestId: "old",
+          input: { requestId: "old", text: "First task" },
+          status: "unknown",
+          turnId: "previous",
+        },
+      ],
+    } satisfies EngineSessionSnapshot
+    useEngineStore.setState({
+      engineId: engine.id,
+      sessionId: interrupted.session.id,
+      draft: textInputDraft("First task"),
+    })
+    localStorage.setItem("yakitori.enginePending:external_session", "old")
+    request.mockImplementation(async (method) => {
+      if (method === "engineSession/send")
+        return { status: "accepted", turnId: "next" }
+      if (method === "engine/list") return { engines: [engine] }
+      return interrupted
+    })
+    await selectEngineSession(interrupted.session)
+    expect(
+      localStorage.getItem("yakitori.enginePending:external_session"),
+    ).toBeNull()
+    expect(useEngineStore.getState().draft.text).toBe("")
+    render(<EngineConversation />)
+    const user = userEvent.setup()
+    await user.type(screen.getByRole("textbox"), "New task")
+    await user.click(screen.getByRole("button", { name: "Send" }))
+    await waitFor(() => expect(useEngineStore.getState().draft.text).toBe(""))
+    expect(
+      request.mock.calls.filter(([method]) => method === "engineSession/send"),
+    ).toEqual([
+      [
+        "engineSession/send",
+        {
+          sessionId: interrupted.session.id,
+          requestId: expect.stringMatching(/^request_/),
+          text: "New task",
+        },
+      ],
+    ])
+    expect(
+      screen.getByText(
+        "The engine accepted this input. Its final outcome is unknown.",
+      ),
+    ).toBeTruthy()
+  })
+
+  it.each([
+    "pending",
+    "unknown",
+  ] as const)("blocks duplicate input from another client while delivery is %s", async (status) => {
+    const observed = {
+      ...snapshot(),
+      requests: [
+        {
+          requestId: "old",
+          input: { requestId: "old", text: "First task" },
+          status,
+        },
+      ],
+    }
+    useEngineStore.setState({
+      engineId: engine.id,
+      sessionId: observed.session.id,
+      snapshot: observed,
+      draft: textInputDraft("First task"),
+    })
+    render(<EngineConversation />)
+    await sendEngineInput("First task")
+    expect(
+      request.mock.calls.filter(([method]) => method === "engineSession/send"),
+    ).toHaveLength(0)
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+      "disabled",
+      true,
+    )
+  })
+
   it("retains an unknown send receipt and refuses an accidental duplicate", async () => {
     useEngineStore.setState({
       engineId: engine.id,
@@ -938,5 +1355,66 @@ describe("external engine workspace", () => {
     expect(
       localStorage.getItem("yakitori.enginePending:external_session"),
     ).toMatch(/^request_/)
+  })
+  it("restores the saved external session ahead of a different first workbench row", async () => {
+    const saved = snapshot()
+    const first = { ...saved.session, id: "most_recent" }
+    localStorage.setItem("yakitori.engineSession", saved.session.id)
+    request.mockImplementation(async (method) => {
+      if (method === "engineSession/list")
+        return { sessions: [first, saved.session] }
+      if (method === "engine/list") return { engines: [engine] }
+      return saved
+    })
+    await initializeEngineSessions(first)
+    expect(useEngineStore.getState().sessionId).toBe(saved.session.id)
+    expect(
+      request.mock.calls.filter(([method]) => method === "engineSession/read"),
+    ).toEqual([["engineSession/read", { sessionId: saved.session.id }]])
+  })
+
+  it("preserves the refreshed catalog when older startup and post-send reads finish", async () => {
+    const initial = Promise.withResolvers<{ engines: EngineDescriptor[] }>()
+    const afterSend = Promise.withResolvers<{ engines: EngineDescriptor[] }>()
+    const history = snapshot()
+    let listing = initial.promise
+    request.mockImplementation(async (method) => {
+      if (method === "engine/list") return listing
+      if (method === "engineSession/list")
+        return { sessions: [history.session] }
+      if (method === "engineSession/read") return history
+      if (method === "engineSession/send")
+        return { status: "accepted", turnId: "next" }
+      throw new Error(`Unexpected ${method}`)
+    })
+    localStorage.setItem("yakitori.engineSession", history.session.id)
+    const boot = initializeEngineSessions()
+    const changed = subscribeToEngineSessionChanges.mock.lastCall?.[0]
+    if (!changed) throw new Error("Missing catalog subscription")
+    listing = Promise.resolve({
+      engines: [{ ...engine, label: "Updated engine" }],
+    })
+    changed()
+    await vi.waitFor(() =>
+      expect(useEngineStore.getState().sessionId).toBe(history.session.id),
+    )
+    initial.resolve({ engines: [engine] })
+    await boot
+    expect(useEngineStore.getState().engines[0]?.label).toBe("Updated engine")
+
+    listing = afterSend.promise
+    const send = sendEngineInput("next")
+    await vi.waitFor(() =>
+      expect(request.mock.lastCall?.[0]).toBe("engine/list"),
+    )
+    listing = Promise.resolve({ engines: [{ ...engine, available: false }] })
+    changed()
+    await vi.waitFor(() =>
+      expect(useEngineStore.getState().engines[0]?.available).toBe(false),
+    )
+    afterSend.resolve({ engines: [engine] })
+    await send
+    expect(useEngineStore.getState().engines[0]?.available).toBe(false)
+    expect(useEngineStore.getState().sessionId).toBe(history.session.id)
   })
 })

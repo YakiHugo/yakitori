@@ -171,8 +171,7 @@ export function useNavigationHistory() {
               : { projectId: target.projectId }),
           })
         } else {
-          app.clearSessionSelection({ projectId: target.projectId })
-          chooseNewEngine(target.engineId)
+          chooseNewEngine(target.engineId, { projectId: target.projectId })
         }
       } else {
         clearEngineSelection()

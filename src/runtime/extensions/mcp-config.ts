@@ -34,3 +34,13 @@ export type McpServerConfig = McpServerOptions &
         }>
       }>
   )
+
+export function isMcpToolEnabled(
+  config: McpServerConfig,
+  name: string,
+): boolean {
+  return (
+    !config.disabledTools?.includes(name) &&
+    (config.enabledTools === undefined || config.enabledTools.includes(name))
+  )
+}

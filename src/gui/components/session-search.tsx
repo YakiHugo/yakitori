@@ -1,7 +1,6 @@
 import { Search } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
-import type { ApiSearchSessionsResponse } from "../../protocol/application.ts"
-import type { EngineSessionSearchResult } from "../../protocol/engine.ts"
+import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
@@ -14,11 +13,9 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
   const selectSession = useSessionStore((state) => state.selectSession)
   const projects = useSidebarStore((state) => state.projects)
   const engines = useEngineStore((state) => state.engines)
-  const observedAvailable = useEngineStore((state) => state.sessions.length > 0)
   const [query, setQuery] = useState("")
   const [archived, setArchived] = useState(false)
-  const [result, setResult] = useState<ApiSearchSessionsResponse>()
-  const [observed, setObserved] = useState<EngineSessionSearchResult>()
+  const [result, setResult] = useState<RpcMethodResponses["workbench/search"]>()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string>()
   const [active, setActive] = useState(0)
@@ -26,60 +23,33 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
   const list = useRef<HTMLElement>(null)
   const term = query.trim()
   const fetchPage = useCallback(
-    async (
-      requestRevision: number,
-      page?: { native?: string; observed?: number },
-    ) => {
+    async (requestRevision: number, cursor?: string) => {
       setLoading(true)
       setError(undefined)
       try {
-        const rpc = getAppRpcClient(apiBase)
-        const [response, engineResponse] = await Promise.all([
-          page === undefined || page.native !== undefined
-            ? rpc.request("session/search", {
-                searchTerm: term,
-                archived,
-                ...(page?.native === undefined ? {} : { cursor: page.native }),
-              })
-            : undefined,
-          observedAvailable &&
-          !archived &&
-          (page === undefined || page.observed !== undefined)
-            ? rpc.request("engineSession/search", {
-                term,
-                ...(page?.observed === undefined
-                  ? {}
-                  : { offset: page.observed }),
-              })
-            : undefined,
-        ])
+        const response = await getAppRpcClient(apiBase).request(
+          "workbench/search",
+          {
+            searchTerm: term,
+            archived,
+            ...(cursor === undefined ? {} : { cursor }),
+          },
+        )
         if (revision.current !== requestRevision) return
-        if (page === undefined) setActive(0)
-        if (response !== undefined)
-          setResult((previous) => ({
-            ...response,
-            data:
-              page === undefined
-                ? response.data
-                : [...(previous?.data ?? []), ...response.data],
-          }))
-        if (engineResponse !== undefined)
-          setObserved((previous) => ({
-            ...engineResponse,
-            matches:
-              page === undefined
-                ? engineResponse.matches
-                : [
-                    ...(previous?.matches ?? []),
-                    ...engineResponse.matches.filter(
-                      (match) =>
-                        !previous?.matches.some(
-                          (prior) =>
-                            prior.engineSession.id === match.engineSession.id,
-                        ),
+        if (cursor === undefined) setActive(0)
+        setResult((previous) => ({
+          ...response,
+          data:
+            cursor === undefined
+              ? response.data
+              : [
+                  ...new Map(
+                    [...(previous?.data ?? []), ...response.data].map(
+                      (match) => [match.session.id, match],
                     ),
-                  ],
-          }))
+                  ).values(),
+                ],
+        }))
       } catch (cause) {
         if (revision.current === requestRevision)
           setError(
@@ -91,12 +61,11 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
         if (revision.current === requestRevision) setLoading(false)
       }
     },
-    [apiBase, term, archived, observedAvailable],
+    [apiBase, term, archived],
   )
   useEffect(() => {
     const requestRevision = ++revision.current
     setResult(undefined)
-    setObserved(undefined)
     setActive(0)
     setError(undefined)
     setLoading(term !== "")
@@ -107,13 +76,13 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
       revision.current += 1
     }
   }, [term, fetchPage])
-  const results = [...(result?.data ?? []), ...(observed?.matches ?? [])]
+  const results = result?.data ?? []
   const open = (index: number) => {
     const match = results[index]
     if (!match) return
-    if ("engineSession" in match) {
+    if ("engineId" in match.session) {
       onClose()
-      void selectEngineSession(match.engineSession)
+      void selectEngineSession(match.session)
       return
     }
     const { session, location } = match
@@ -183,8 +152,7 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
         aria-label={t("Search results")}
       >
         {results.map((match, index) => {
-          const session =
-            "engineSession" in match ? match.engineSession : match.session
+          const session = match.session
           return (
             <button
               type="button"
@@ -201,13 +169,10 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
                 {match.snippet}
               </span>
               <span className="mt-1 block text-[11px] text-muted-foreground">
-                {"engineSession" in match
-                  ? (engines.find(
-                      (engine) => engine.id === match.engineSession.engineId,
-                    )?.label ?? t("External engine"))
-                  : (projects.find(
-                      (project) => project.id === session.projectId,
-                    )?.name ?? t("No project"))}
+                {projects.find((project) => project.id === session.projectId)
+                  ?.name ?? t("No project")}
+                {"engineId" in session &&
+                  ` · ${engines.find((engine) => engine.id === session.engineId)?.label ?? session.engineId}`}
               </span>
             </button>
           )
@@ -222,9 +187,7 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
                   "Find a session by its title or a phrase from the conversation.",
                 )
               : results.length === 0
-                ? observed?.nextOffset === undefined
-                  ? t("No matching sessions")
-                  : t("Search more sessions")
+                ? t("No matching sessions")
                 : t("↑ ↓ to navigate · Enter to open")))}
       </p>
       {result?.unavailableSessionCount ? (
@@ -248,21 +211,12 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
           {t("Retry search")}
         </button>
       )}
-      {(result?.nextCursor || observed?.nextOffset !== undefined) && (
+      {result?.nextCursor && (
         <button
           type="button"
           disabled={loading}
           className="sidebar-row mt-2"
-          onClick={() =>
-            void fetchPage(revision.current, {
-              ...(result?.nextCursor === undefined
-                ? {}
-                : { native: result.nextCursor }),
-              ...(observed?.nextOffset === undefined
-                ? {}
-                : { observed: observed.nextOffset }),
-            })
-          }
+          onClick={() => void fetchPage(revision.current, result.nextCursor)}
         >
           {t("Show more results")}
         </button>
