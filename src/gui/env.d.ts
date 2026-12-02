@@ -2,6 +2,7 @@
 
 type YakitoriDesktopBridge = {
   platform: string
+  voice?: import("../protocol/voice-dictation.ts").VoiceDictationBridge
   updates: import("../protocol/desktop-update.ts").DesktopUpdateBridge
   focusWindow(): Promise<void>
   notifications: import("../protocol/completion-notifications.ts").CompletionNotificationBridge

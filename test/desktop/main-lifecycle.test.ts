@@ -53,6 +53,9 @@ vi.mock("../../src/desktop/clipboard-writer.ts", () => ({
 vi.mock("../../src/desktop/window-focus.ts", () => ({
   registerWindowFocus: vi.fn(),
 }))
+vi.mock("../../src/desktop/voice-dictation.ts", () => ({
+  registerVoiceDictation: vi.fn(),
+}))
 vi.mock("../../src/desktop/completion-notifications.ts", () => ({
   registerCompletionNotifications: vi.fn(),
 }))

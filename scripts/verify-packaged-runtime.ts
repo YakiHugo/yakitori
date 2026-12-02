@@ -51,6 +51,34 @@ await access(
   ),
 )
 
+// An immediate EOF exercises LaunchServices startup and shutdown without opening the microphone.
+const speechStatus: unknown = JSON.parse(
+  execFileSync(
+    join(
+      resourcesDirectory,
+      "speech",
+      "Yakitori Speech.app",
+      "Contents/MacOS/yakitori-speech",
+    ),
+    ["--stdio"],
+    {
+      input: '{"type":"status"}\n',
+      encoding: "utf8",
+      timeout: 15_000,
+      killSignal: "SIGKILL",
+    },
+  ),
+)
+if (
+  !speechStatus ||
+  typeof speechStatus !== "object" ||
+  !("type" in speechStatus) ||
+  speechStatus.type !== "state" ||
+  !("state" in speechStatus) ||
+  speechStatus.state !== "idle"
+)
+  throw new Error("Packaged dictation helper did not report an idle state.")
+
 // Check the icon selected by the actual bundle, not just builder configuration.
 const iconName = execFileSync(
   "/usr/bin/plutil",

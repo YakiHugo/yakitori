@@ -49,6 +49,7 @@ import {
   pickAttachments as selectAttachments,
   validateAttachmentFiles,
 } from "../composer-attachments.ts"
+import { useDictation } from "../hooks/use-dictation.ts"
 import type { Message } from "../i18n/messages.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
@@ -64,6 +65,7 @@ import {
   ComposerSuggestions,
 } from "./composer-suggestions.tsx"
 import { ContextExcerpts } from "./context-excerpts.tsx"
+import { DictationBar, DictationButton } from "./dictation-bar.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
 import { openPdfAttachment, PdfAttachmentCard } from "./pdf-attachment.tsx"
 import {
@@ -163,6 +165,7 @@ export function ComposerSurface({
   activeTurnId,
   supportsImages = true,
   historyParts,
+  isCurrentDraft,
   setPromptDraft,
   removePromptExcerpt,
   updatePromptExcerpt,
@@ -203,6 +206,7 @@ export function ComposerSurface({
   activeTurnId?: string | undefined
   supportsImages?: boolean
   historyParts: readonly InputDraft[]
+  isCurrentDraft(expected: InputDraft): boolean
   setPromptDraft(parts: InputDraft): void
   removePromptExcerpt(id: string): void
   updatePromptExcerpt(excerpt: ContextExcerpt): void
@@ -246,6 +250,10 @@ export function ComposerSurface({
   const importTail = useRef(Promise.resolve())
   const importCount = useRef(0)
   const [importsPending, setImportsPending] = useState(false)
+  const surfaceRef = useRef<HTMLElement>(null)
+  const dictationDisabled = sending || importsPending || readingAttachments
+  const dictation = useDictation(editorRef, surfaceRef, dictationDisabled)
+  const dictating = dictation.phase !== undefined
   const contextPanelRef = useRef<HTMLDivElement>(null)
   const addContextRef = useRef<HTMLButtonElement>(null)
   const menuSession = useRef(sessionId)
@@ -428,6 +436,7 @@ export function ComposerSurface({
           ...matchingSkills,
         ]
   const menuOpen =
+    !dictating &&
     token !== null &&
     !hasSelection &&
     dismissedQuery !== queryKey &&
@@ -493,6 +502,7 @@ export function ComposerSurface({
     (attachments.length > 0 || excerpts.length > 0)
   const canSend =
     containsInput &&
+    !dictating &&
     !busy &&
     !sending &&
     !readingAttachments &&
@@ -534,7 +544,7 @@ export function ComposerSurface({
   }
 
   const addFiles = (files: readonly File[]) => {
-    if (files.length === 0) return
+    if (!files.length || dictating) return
     enqueueAttachments(
       async () => ({
         collect: (importSessionId) =>
@@ -661,6 +671,7 @@ export function ComposerSurface({
 
   const handleDraftKeyDown = (event: globalThis.KeyboardEvent): boolean => {
     if (event.isComposing || event.keyCode === 229) return false
+    if (dictating) return false
     if (event.key === "Escape" && !isUnmodifiedEscape(event)) return false
     if (addMenuOpen) {
       if (event.key === "Escape") {
@@ -767,7 +778,13 @@ export function ComposerSurface({
   }
 
   return (
-    <footer className={className} data-composer-surface="">
+    <footer
+      ref={surfaceRef}
+      className={className}
+      data-composer-surface=""
+      data-dictation-surface=""
+      data-dictating={dictating ? "" : undefined}
+    >
       <form
         className="conversation-composer mx-auto w-full"
         onSubmit={(event) => {
@@ -786,9 +803,11 @@ export function ComposerSurface({
         <div className="composer-card relative overflow-visible rounded-[18px] border bg-card shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_7%,transparent),0_8px_24px_-10px_color-mix(in_oklab,var(--foreground)_14%,transparent)] transition-shadow focus-within:shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_8%,transparent),0_10px_30px_-10px_color-mix(in_oklab,var(--foreground)_20%,transparent)]">
           <div
             ref={contextPanelRef}
-            hidden={!addMenuOpen && !menuOpen && !commandPanel}
-            aria-hidden={!addMenuOpen && !menuOpen && !commandPanel}
-            inert={!addMenuOpen && !menuOpen && !commandPanel}
+            hidden={dictating || (!addMenuOpen && !menuOpen && !commandPanel)}
+            aria-hidden={
+              dictating || (!addMenuOpen && !menuOpen && !commandPanel)
+            }
+            inert={dictating || (!addMenuOpen && !menuOpen && !commandPanel)}
             className="composer-suggestion-panel absolute bottom-full left-0 z-20 mb-1.5 w-full overflow-hidden rounded-[20px] border bg-popover shadow-[0_12px_32px_-16px_color-mix(in_oklab,var(--foreground)_15%,transparent),0_2px_8px_-4px_color-mix(in_oklab,var(--foreground)_10%,transparent)]"
           >
             {addMenuOpen ? (
@@ -869,129 +888,164 @@ export function ComposerSurface({
               commandPanel
             )}
           </div>
-          <ContextExcerpts
-            key={excerptOwnerId}
-            ownerId={excerptOwnerId}
-            excerpts={excerpts}
-            onRemove={removePromptExcerpt}
-            onChange={updatePromptExcerpt}
-          />
-          {attachments.length > 0 ? (
-            <div className="flex gap-2 overflow-x-auto px-4 pt-3">
-              {attachments.map((attachment, index) => (
-                <div
-                  // biome-ignore lint/suspicious/noArrayIndexKey: Part slots distinguish repeated references to the same asset.
-                  key={`${index}:${assetSourceKey(attachment.file)}`}
-                  className={
-                    attachment.mediaType === "application/pdf"
-                      ? "relative shrink-0 max-w-72"
-                      : "group/image relative size-14 shrink-0 rounded-xl border bg-muted shadow-sm"
-                  }
-                >
-                  {attachment.mediaType === "application/pdf" ? (
-                    <PdfAttachmentCard
-                      attachment={attachment}
-                      apiBase={apiBase}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      aria-label={t("Preview {0}", attachment.name)}
-                      onClick={() => setPreviewIndex(index)}
-                      className="block size-full cursor-zoom-in overflow-hidden rounded-[calc(var(--radius-xl)-1px)]"
+          <div
+            className="composer-draft-slot"
+            inert={dictating}
+            aria-hidden={dictating || undefined}
+          >
+            <div className="composer-draft-content">
+              <ContextExcerpts
+                key={excerptOwnerId}
+                ownerId={excerptOwnerId}
+                excerpts={excerpts}
+                onRemove={removePromptExcerpt}
+                onChange={updatePromptExcerpt}
+              />
+              {attachments.length > 0 ? (
+                <div className="flex gap-2 overflow-x-auto px-4 pt-3">
+                  {attachments.map((attachment, index) => (
+                    <div
+                      // biome-ignore lint/suspicious/noArrayIndexKey: Part slots distinguish repeated references to the same asset.
+                      key={`${index}:${assetSourceKey(attachment.file)}`}
+                      className={
+                        attachment.mediaType === "application/pdf"
+                          ? "relative shrink-0 max-w-72"
+                          : "group/image relative size-14 shrink-0 rounded-xl border bg-muted shadow-sm"
+                      }
                     >
-                      <img
-                        src={attachmentUrl(attachment, apiBase)}
-                        alt={attachment.name}
-                        className="size-full object-cover"
-                      />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={sending}
-                    aria-label={t("Remove {0}", attachment.name)}
-                    onClick={() => editorRef.current?.removeAttachment(index)}
-                    className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border border-white/80 bg-black/75 text-white shadow-sm transition-[transform,background-color] hover:scale-105 hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <X className="size-3" />
-                  </button>
+                      {attachment.mediaType === "application/pdf" ? (
+                        <PdfAttachmentCard
+                          attachment={attachment}
+                          apiBase={apiBase}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label={t("Preview {0}", attachment.name)}
+                          onClick={() => setPreviewIndex(index)}
+                          className="block size-full cursor-zoom-in overflow-hidden rounded-[calc(var(--radius-xl)-1px)]"
+                        >
+                          <img
+                            src={attachmentUrl(attachment, apiBase)}
+                            alt={attachment.name}
+                            className="size-full object-cover"
+                          />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={sending || dictating}
+                        aria-label={t("Remove {0}", attachment.name)}
+                        onClick={() =>
+                          editorRef.current?.removeAttachment(index)
+                        }
+                        className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border border-white/80 bg-black/75 text-white shadow-sm transition-[transform,background-color] hover:scale-105 hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          ) : null}
-          {attachments.some(
-            (attachment) => attachment.mediaType !== "application/pdf",
-          ) && !supportsImages ? (
-            <p className="px-3 pt-2 text-xs text-amber-700 dark:text-amber-300">
-              {submissionBlocked
-                ? t(
-                    "No connected account supports these images with the current model options. Change the model options or remove the images.",
+              ) : null}
+              {attachments.some(
+                (attachment) => attachment.mediaType !== "application/pdf",
+              ) && !supportsImages ? (
+                <p className="px-3 pt-2 text-xs text-amber-700 dark:text-amber-300">
+                  {submissionBlocked
+                    ? t(
+                        "No connected account supports these images with the current model options. Change the model options or remove the images.",
+                      )
+                    : t(
+                        "The selected model does not support images. Attachments will be omitted and the model will receive a notice.",
+                      )}
+                </p>
+              ) : null}
+
+              <PromptEditor
+                key={composerScopeId}
+                scopeKey={composerScopeId}
+                ref={editorRef}
+                label={label ?? t("Message the Mate")}
+                value={parts}
+                isCurrentDraft={isCurrentDraft}
+                parkedParts={historyNavigation?.savedDraft}
+                apiBase={apiBase}
+                placeholder={placeholder ?? t("Ask anything")}
+                disabled={sending}
+                readOnly={dictating}
+                onChange={(text, provisional) => {
+                  if (!provisional) {
+                    dismissCommandPanel?.()
+                    setAddMenuOpen(false)
+                    setDismissedQuery(undefined)
+                    setHistoryNavigation(undefined)
+                  }
+                  setPromptDraft(text)
+                }}
+                onSelection={(from, to) => {
+                  setSelection({ from, to })
+                }}
+                menuOpen={menuOpen && !addMenuOpen}
+                suggestionsId={suggestionsId}
+                activeSuggestion={
+                  menuOpen && !addMenuOpen && suggestions.length > 0
+                    ? `${suggestionsId}-${activeHighlight}`
+                    : undefined
+                }
+                onBlur={() => setDismissedQuery(queryKey)}
+                onFocus={() => {
+                  setDismissedQuery(undefined)
+                  setAddMenuOpen(false)
+                }}
+                onOpenDocument={(document) => {
+                  void openPdfAttachment(document, apiBase).catch(
+                    (error: unknown) =>
+                      onAttachmentError(
+                        error instanceof Error
+                          ? error.message
+                          : t("Could not open PDF."),
+                      ),
                   )
-                : t(
-                    "The selected model does not support images. Attachments will be omitted and the model will receive a notice.",
-                  )}
-            </p>
-          ) : null}
-
-          <PromptEditor
-            key={editorKey ?? sessionId}
-            scopeKey={composerScopeId}
-            ref={editorRef}
-            label={label ?? t("Message the Mate")}
-            value={parts}
-            parkedParts={historyNavigation?.savedDraft}
-            apiBase={apiBase}
-            placeholder={placeholder ?? t("Ask anything")}
-            disabled={sending}
-            onChange={(text) => {
-              dismissCommandPanel?.()
-              setAddMenuOpen(false)
-              setDismissedQuery(undefined)
-              setHistoryNavigation(undefined)
-              setPromptDraft(text)
-            }}
-            onSelection={(from, to) => {
-              setSelection({ from, to })
-            }}
-            menuOpen={menuOpen && !addMenuOpen}
-            suggestionsId={suggestionsId}
-            activeSuggestion={
-              menuOpen && !addMenuOpen && suggestions.length > 0
-                ? `${suggestionsId}-${activeHighlight}`
-                : undefined
-            }
-            onBlur={() => setDismissedQuery(queryKey)}
-            onFocus={() => {
-              setDismissedQuery(undefined)
-              setAddMenuOpen(false)
-            }}
-            onOpenDocument={(document) => {
-              void openPdfAttachment(document, apiBase).catch(
-                (error: unknown) =>
-                  onAttachmentError(
-                    error instanceof Error
-                      ? error.message
-                      : t("Could not open PDF."),
-                  ),
-              )
-            }}
-            onPasteAttachments={(images) => void addFiles(images)}
-            onDiscardAttachments={(images) => {
-              void discardDraftAttachments(images, apiBase).catch(
-                (error: unknown) =>
-                  onAttachmentError(
-                    error instanceof Error
-                      ? error.message
-                      : t("Unused attachments could not be released."),
-                  ),
-              )
-            }}
-            onKeyDown={handleDraftKeyDown}
-          />
-
-          <div className="flex min-h-12 items-center justify-between gap-3 px-2.5 pb-2.5">
-            <div className="relative flex shrink-0 items-center gap-1">
+                }}
+                onPasteAttachments={(images) => void addFiles(images)}
+                onDiscardAttachments={(images) => {
+                  void discardDraftAttachments(images, apiBase).catch(
+                    (error: unknown) =>
+                      onAttachmentError(
+                        error instanceof Error
+                          ? error.message
+                          : t("Unused attachments could not be released."),
+                      ),
+                  )
+                }}
+                onKeyDown={handleDraftKeyDown}
+              />
+            </div>
+          </div>
+          <div className="composer-toolbar flex min-h-12 items-center justify-between gap-3 px-2.5 pb-2.5">
+            {dictation.phase ? (
+              <>
+                <DictationBar
+                  phase={dictation.phase}
+                  meter={dictation.meter}
+                  cancel={() => dictation.cancel()}
+                  finish={dictation.finish}
+                />
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  disabled
+                  aria-label={sendLabel ?? t("Send")}
+                  className="size-7 rounded-full"
+                >
+                  <ArrowUp />
+                </Button>
+              </>
+            ) : null}
+            <div
+              hidden={dictating}
+              className="relative flex shrink-0 items-center gap-1"
+            >
               {allowAttachments && (
                 <Button
                   ref={addContextRef}
@@ -1023,8 +1077,14 @@ export function ComposerSurface({
               )}
             </div>
 
-            <div className="flex min-w-0 items-center gap-1">
+            <div hidden={dictating} className="flex min-w-0 items-center gap-1">
               {modelControls}
+              {dictation.available && (
+                <DictationButton
+                  disabled={dictationDisabled}
+                  onClick={dictation.start}
+                />
+              )}
               {canResume ? (
                 <Button
                   type="button"
@@ -1097,6 +1157,20 @@ export function ComposerSurface({
           </div>
         </div>
 
+        {dictation.error && (
+          <p role="alert" className="mt-1.5 px-3 text-xs text-destructive">
+            {dictation.error.message}{" "}
+            {dictation.error.pane && (
+              <button
+                type="button"
+                className="underline"
+                onClick={dictation.openSettings}
+              >
+                {t("Open System Settings")}
+              </button>
+            )}
+          </p>
+        )}
         {attachmentError === undefined ? null : (
           <p role="alert" className="mt-1.5 px-3 text-xs text-destructive">
             {attachmentError}

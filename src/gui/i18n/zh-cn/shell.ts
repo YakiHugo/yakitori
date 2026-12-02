@@ -8,6 +8,22 @@ export const zhCNShell = {
   Add: "添加",
   "Add a folder Yakitori can read and edit":
     "添加 Yakitori 可以读取和编辑的文件夹",
+  "Starting dictation…": "正在启动听写…",
+  "Finishing dictation…": "正在完成听写…",
+  Listening: "正在聆听",
+  Dictate: "听写",
+  Dictation: "听写",
+  "Start dictation": "开始听写",
+  "Cancel dictation": "取消听写",
+  "Finish dictation": "完成听写",
+  "Stop dictation": "停止听写",
+  "Allow Yakitori Speech to use the microphone in System Settings.":
+    "请在系统设置中允许 Yakitori Speech 使用麦克风。",
+  "Allow speech recognition for Yakitori Speech in System Settings.":
+    "请在系统设置中允许 Yakitori Speech 使用语音识别。",
+  "On-device dictation is unavailable for this language.":
+    "此语言的本机听写不可用。",
+  "Open System Settings": "打开系统设置",
   "Add context": "添加上下文",
   "Add folder": "添加文件夹",
   "Add folder (absolute path)": "添加文件夹（绝对路径）",

@@ -212,6 +212,10 @@ test("packaged desktop boots its GUI and bridge, then stops its sidecar on quit"
     const desktop = window.yakitoriDesktop
     if (desktop === undefined)
       throw new Error("Desktop preload bridge is missing.")
+    if (!desktop.voice) throw new Error("Desktop dictation bridge is missing.")
+    // Cross the packaged preload and main-process IPC boundary without
+    // prompting a CI runner for microphone or speech authorization.
+    await desktop.voice.cancel("inactive-recording")
     if (!background) await desktop.focusWindow()
     return {
       platform: desktop.platform,

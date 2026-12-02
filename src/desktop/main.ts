@@ -14,6 +14,7 @@ import { registerCompletionNotifications } from "./completion-notifications.ts"
 import { registerProjectPicker } from "./project-picker.ts"
 import { registerResourceOpener } from "./resource-opener.ts"
 import { type ServerProcess, spawnServerProcess } from "./server-process.ts"
+import { registerVoiceDictation } from "./voice-dictation.ts"
 import { registerWindowFocus } from "./window-focus.ts"
 import { registerWorkspaceBrowser } from "./workspace-browser.ts"
 
@@ -288,6 +289,23 @@ async function openMainWindow(
   registerClipboardWriter(window)
   registerWindowFocus(window)
   registerCompletionNotifications(window)
+  const allowedOrigin = new URL(targetUrl).origin
+  if (process.platform === "darwin") {
+    const speechDirectory = app.isPackaged
+      ? path.join(process.resourcesPath, "speech")
+      : path.join(appRoot, "dist", "native")
+    registerVoiceDictation(
+      window,
+      path.join(
+        speechDirectory,
+        "Yakitori Speech.app",
+        "Contents",
+        "MacOS",
+        "yakitori-speech",
+      ),
+      allowedOrigin,
+    )
+  }
   registerAttachmentImporter(server, window)
   appUpdates = await registerAppUpdates(window, () => {
     // A build finishing during graceful shutdown must not become the second
@@ -324,7 +342,6 @@ async function openMainWindow(
       callback(false)
     },
   )
-  const allowedOrigin = new URL(targetUrl).origin
   window.webContents.on("will-navigate", (event, url) => {
     if (new URL(url).origin !== allowedOrigin) event.preventDefault()
   })

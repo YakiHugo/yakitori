@@ -1,3 +1,31 @@
+.composer-draft-slot {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 150ms ease-out,
+    opacity 120ms ease-out;
+}
+.composer-draft-content {
+  min-height: 0;
+  overflow: clip;
+}
+[data-composer-surface][data-dictating] .composer-draft-slot {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+[data-composer-surface][data-dictating] .composer-card {
+  border-radius: 999px;
+}
+[data-composer-surface][data-dictating] .composer-toolbar {
+  min-height: 44px;
+  gap: 8px;
+  padding: 6px 8px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-draft-slot {
+    transition: none;
+  }
+}
 .prompt-editor .ProseMirror {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

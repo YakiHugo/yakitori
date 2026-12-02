@@ -7,6 +7,7 @@ import { useModelRoutePreview } from "../hooks/use-model-route-preview.ts"
 import { useSideChatSubmission } from "../hooks/use-side-chat-submission.ts"
 import { useSideSession } from "../hooks/use-side-session.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { sameInputDraft } from "../input-draft.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useEngineStore } from "../store/engine-store.ts"
 import { useProvidersStore, useSessionStore } from "../store/renderer-stores.ts"
@@ -161,7 +162,12 @@ export function SideChatPanel({
     },
     [apiBase, tab.id],
   )
-  const updateDraft = useWorkspaceStore((state) => state.updateChatDraft)
+  const currentChat = () => {
+    const current = useWorkspaceStore
+      .getState()
+      .tabs.find((entry) => entry.id === tab.id)
+    return current?.kind === "chat" ? current : undefined
+  }
   const hasMessages = (view?.entries.length ?? 0) > 0
   useEffect(() => {
     if (!sessionId) return
@@ -474,7 +480,21 @@ export function SideChatPanel({
             entry.kind === "user_input" ? [entry.content] : [],
           ) ?? []
         }
-        setPromptDraft={(draft) => updateDraft(tab.id, draft, tab.excerpts)}
+        isCurrentDraft={(expected) => {
+          const current = currentChat()
+          return (
+            !!current &&
+            useSessionStore.getState().apiBase === apiBase &&
+            sameInputDraft(current.draft, expected)
+          )
+        }}
+        setPromptDraft={(draft) => {
+          const current = currentChat()
+          if (current)
+            useWorkspaceStore
+              .getState()
+              .updateChatDraft(current.id, draft, current.excerpts)
+        }}
         removePromptExcerpt={(id) =>
           useWorkspaceStore.getState().removeChatExcerpt(tab.id, id)
         }

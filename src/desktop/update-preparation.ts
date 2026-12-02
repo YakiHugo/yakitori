@@ -20,11 +20,10 @@ import {
 } from "node:path"
 import { promisify } from "node:util"
 import type { DesktopBuildInfo } from "../protocol/desktop-update.ts"
-import { signDesktopApplication } from "./app-signing.ts"
+import { nativeHelperBundles, signDesktopApplication } from "./app-signing.ts"
 import { removeUpdateDirectory } from "./update-filesystem.ts"
 
 const exec = promisify(execFile)
-const nativeHelper = "Contents/Resources/computer/Yakitori Computer.app"
 
 async function run(command: string, args: string[]) {
   try {
@@ -261,7 +260,7 @@ export async function prepareDesktopUpdate({
   const work = join(stage, "prepared-update")
   await mkdir(work, { mode: 0o700 })
   try {
-    const helper = join(installed, nativeHelper)
+    const helper = join(installed, nativeHelperBundles.computer)
     const requirementOutput = await run("/usr/bin/codesign", [
       "-d",
       "-r-",
@@ -351,30 +350,32 @@ export async function prepareDesktopUpdate({
       throw new Error(
         "Prepared app build metadata does not match the expected release.",
       )
-    const stagedHelper = join(appPath, nativeHelper)
-    await run("/usr/bin/codesign", [
-      "--force",
-      "--sign",
-      fingerprint,
-      "--timestamp=none",
-      "--identifier",
-      "com.yakitori.computer",
-      stagedHelper,
-    ])
-    await run("/usr/bin/codesign", [
-      "--verify",
-      "--strict",
-      "-R",
-      `=${requirement}`,
-      stagedHelper,
-    ])
+    // Both TCC identities use the local development certificate with distinct
+    // bundle identifiers, including the first install of the speech helper.
+    for (const [kind, path] of Object.entries(nativeHelperBundles))
+      await run("/usr/bin/codesign", [
+        "--force",
+        "--sign",
+        fingerprint,
+        "--timestamp=none",
+        "--identifier",
+        `com.yakitori.${kind}`,
+        join(appPath, path),
+      ])
     await signDesktopApplication(appPath)
     await run("/usr/bin/codesign", [
       "--verify",
       "--strict",
       "-R",
       `=${requirement}`,
-      stagedHelper,
+      join(appPath, nativeHelperBundles.computer),
+    ])
+    await run("/usr/bin/codesign", [
+      "--verify",
+      "--strict",
+      "-R",
+      `=identifier "com.yakitori.speech" and certificate leaf = H"${fingerprint}"`,
+      join(appPath, nativeHelperBundles.speech),
     ])
     return { appPath }
   } catch (error) {
