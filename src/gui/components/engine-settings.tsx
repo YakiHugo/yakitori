@@ -5,6 +5,7 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useEngineStore } from "../store/engine-store.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
+import { AntigravityLogin } from "./antigravity-login.tsx"
 import { EngineEditor } from "./engine-editor.tsx"
 import { Button } from "./ui/button.tsx"
 
@@ -156,6 +157,9 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
                   {id} · <code>{configuration.command}</code>
                 </p>
               </div>
+              {catalog.find((engine) => engine.id === id)?.googleSignIn && (
+                <AntigravityLogin apiBase={apiBase} engineId={id} />
+              )}
               <Button
                 type="button"
                 variant="ghost"
@@ -200,6 +204,9 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
                   {engine.id} · {t("Managed by environment")}
                 </p>
               </div>
+              {engine.googleSignIn && (
+                <AntigravityLogin apiBase={apiBase} engineId={engine.id} />
+              )}
             </li>
           ))}
         </ul>

@@ -35,11 +35,17 @@ export type AcpProbeResult =
     }>
   | Readonly<{ ok: false; error: string; stderr: string }>
 
+export type EngineLoginState =
+  | Readonly<{ phase: "starting" | "verifying" | "signed_in" | "cancelled" }>
+  | Readonly<{ phase: "waiting"; authorizationUrl: string }>
+  | Readonly<{ phase: "failed"; message: string }>
+
 export type EngineDescriptor = Readonly<{
   id: string
   label: string
   kind: "native" | "acp"
   source?: "environment"
+  googleSignIn?: true
   available: boolean
   capabilities: EngineCapabilities
 }>
@@ -177,6 +183,10 @@ export type EngineRpcParams = {
   "engine/list": Record<string, never>
   "engine/inspect": { engineId: string }
   "engine/probe": { id: string; configuration: AcpEngineSettings }
+  "engineLogin/start": { engineId: string; loginId: string }
+  "engineLogin/read": { engineId: string; loginId: string }
+  "engineLogin/submit": { engineId: string; loginId: string; code: string }
+  "engineLogin/cancel": { engineId: string; loginId: string }
   "engineSession/delete": { sessionId: string }
   "engineSession/create": {
     engineId: string
@@ -216,6 +226,10 @@ export type EngineRpcResponses = {
   "engine/list": { engines: readonly EngineDescriptor[] }
   "engine/inspect": EngineDescriptor
   "engine/probe": AcpProbeResult
+  "engineLogin/start": EngineLoginState
+  "engineLogin/read": EngineLoginState
+  "engineLogin/submit": EngineLoginState
+  "engineLogin/cancel": Record<string, never>
   "engineSession/delete": { deleted: boolean }
   "engineSession/create": EngineSessionSnapshot
   "engineSession/list": { sessions: readonly EngineSessionSummary[] }

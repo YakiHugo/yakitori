@@ -1,11 +1,7 @@
-import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process"
+import type { ChildProcessWithoutNullStreams } from "node:child_process"
+import { AcpChildProcess, type AcpCommand } from "./child-process.ts"
 
-export type AcpCommand = {
-  command: string
-  args?: string[]
-  cwd?: string
-  env?: NodeJS.ProcessEnv
-}
+export type { AcpCommand } from "./child-process.ts"
 
 export class AcpRpcError extends Error {
   code: number
@@ -39,30 +35,20 @@ export class AcpStdioConnection {
   private stderrTail = ""
   private failure: Error | undefined
   private exitReason: Error | undefined
-  private completion = Promise.withResolvers<void>()
+  private child: AcpChildProcess
   private termination: Promise<void> | undefined
-  private groupReleased = false
-  private closed = false
   private handlers: {
     notification: (method: string, params: unknown) => void
     request: (method: string, params: unknown) => Promise<unknown>
     disconnected: (error: Error) => void
     stderr?: (text: string) => void
+    authenticationRequiredHint?: string
   }
 
   constructor(command: AcpCommand, handlers: AcpStdioConnection["handlers"]) {
     this.handlers = handlers
-    this.process = spawn(command.command, command.args ?? [], {
-      ...(command.cwd ? { cwd: command.cwd } : {}),
-      ...(command.env ? { env: command.env } : {}),
-      stdio: "pipe",
-      shell: false,
-      detached: process.platform !== "win32",
-    })
-    this.process.once("close", () => {
-      this.closed = true
-      this.completion.resolve()
-    })
+    this.child = new AcpChildProcess(command)
+    this.process = this.child.process
     this.process.stdout.setEncoding("utf8")
     this.process.stderr.setEncoding("utf8")
     this.process.stderr.on("data", (text: string) => {
@@ -81,7 +67,7 @@ export class AcpStdioConnection {
       this.exitReason = new Error(`ACP process exited (${signal ?? code})`)
       // A surviving process group may hold pipes indefinitely. Signal the
       // disconnect immediately in that case; otherwise drain final diagnostics.
-      if (this.signal(0)) this.fail(this.exitReason)
+      if (this.child.hasGroup()) this.fail(this.exitReason)
     })
     this.process.on("close", (code, signal) => {
       this.exitReason ??= new Error(`ACP process closed (${signal ?? code})`)
@@ -127,7 +113,7 @@ export class AcpStdioConnection {
         throw new Error(
           "ACP frame exceeds the 16 MiB transport safety boundary",
         )
-      if (this.closed && this.exitReason) this.fail(this.exitReason)
+      if (this.child.closed && this.exitReason) this.fail(this.exitReason)
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)))
     }
@@ -149,7 +135,7 @@ export class AcpStdioConnection {
 
   async close(reason = new Error("ACP connection closed")): Promise<void> {
     this.fail(reason)
-    await Promise.all([this.completion.promise, this.termination])
+    await this.termination
   }
 
   private write(message: unknown): void {
@@ -192,14 +178,11 @@ export class AcpStdioConnection {
     if (message.error !== undefined) {
       const error = object(message.error)
       this.pending.delete(message.id)
-      pending.reject(
-        new AcpRpcError(
-          typeof error.code === "number" ? error.code : -32603,
-          typeof error.message === "string"
-            ? error.message
-            : "ACP request failed",
-        ),
-      )
+      const code = typeof error.code === "number" ? error.code : -32603
+      const detail =
+        typeof error.message === "string" ? error.message : "ACP request failed"
+      const hint = code === -32000 && this.handlers.authenticationRequiredHint
+      pending.reject(new AcpRpcError(code, hint ? `${detail} ${hint}` : detail))
     } else if ("result" in message) {
       this.pending.delete(message.id)
       pending.resolve(message.result)
@@ -207,77 +190,6 @@ export class AcpStdioConnection {
       this.pending.delete(message.id)
       pending.reject(new Error("ACP response has neither result nor error"))
     }
-  }
-
-  private signal(signal: NodeJS.Signals | 0): boolean {
-    const pid = this.process.pid
-    if (!pid || pid <= 1 || this.groupReleased) return false
-    if (process.platform === "win32") {
-      if (signal === 0)
-        return (
-          this.process.exitCode === null && this.process.signalCode === null
-        )
-      return this.process.kill(signal)
-    }
-    if (this.exitReason) {
-      // libuv reaped the original leader. An orphaned group retains its ID
-      // while descendants exist, but a live leader with that PID is new.
-      try {
-        process.kill(pid, 0)
-        this.groupReleased = true
-        return false
-      } catch (error) {
-        if (!(error instanceof Error && "code" in error)) throw error
-        if (error.code === "EPERM") {
-          this.groupReleased = true
-          return false
-        }
-        if (error.code !== "ESRCH") throw error
-      }
-    }
-    try {
-      process.kill(-pid, signal)
-      return true
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error)) throw error
-      // A denied probe can still denote an owned group. A denied delivery
-      // means no member is signalable (e.g. a zombie-only group on Darwin).
-      if (error.code === "EPERM" && signal === 0) return true
-      if (error.code !== "ESRCH" && error.code !== "EPERM") throw error
-      this.groupReleased = true
-      return false
-    }
-  }
-
-  private releasePipes(): void {
-    // A process we can no longer signal may still hold inherited pipes open.
-    this.process.stdout.destroy()
-    this.process.stderr.destroy()
-    this.process.unref()
-    this.completion.resolve()
-  }
-
-  private terminateGroup(): Promise<void> {
-    // The leader can exit while descendants retain pipes, or descendants can
-    // close their pipes and keep running. Neither exitCode nor pipe closure is
-    // proof that the owned process group has finished.
-    if (!this.signal("SIGTERM") || !this.signal(0)) {
-      this.releasePipes()
-      return Promise.resolve()
-    }
-    return new Promise((resolve) => {
-      const kill = setTimeout(() => {
-        if (!this.signal("SIGKILL")) this.releasePipes()
-        resolve()
-      }, 1000)
-      const finishIfEmpty = () => {
-        if (this.signal(0)) return
-        clearTimeout(kill)
-        resolve()
-      }
-      if (this.closed) finishIfEmpty()
-      else this.process.once("close", finishIfEmpty)
-    })
   }
 
   private fail(error: Error): void {
@@ -288,8 +200,7 @@ export class AcpStdioConnection {
       : error
     for (const pending of this.pending.values()) pending.reject(this.failure)
     this.pending.clear()
-    this.process.stdin.destroy()
-    this.termination ??= this.terminateGroup()
+    this.termination = this.child.close()
     this.handlers.disconnected(this.failure)
   }
 }

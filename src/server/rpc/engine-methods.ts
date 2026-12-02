@@ -3,6 +3,7 @@ import { inputContentText, isInputContent } from "../../protocol/user-input.ts"
 import { type EngineRegistry, EngineRegistryError } from "../engine-registry.ts"
 import { parseAcpEngineSettings } from "../engine-configuration.ts"
 import { ConfigurationError } from "../config-errors.ts"
+import { AcpRpcError } from "../engines/acp/stdio.ts"
 import { EngineSessionStateError } from "../engines/engine.ts"
 import { INVALID_PARAMS, METHOD_NOT_FOUND } from "./messages.ts"
 import {
@@ -63,6 +64,7 @@ function entry(
         }
       } catch (error) {
         if (
+          (error instanceof AcpRpcError && error.code === -32000) ||
           error instanceof EngineRegistryError ||
           error instanceof EngineSessionStateError ||
           error instanceof ConfigurationError
@@ -93,6 +95,46 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
       parseAcpEngineSettings(string(params, "id"), params.configuration),
     ),
   ),
+  entry("engineLogin/start", (registry, params, context) => {
+    const id = string(params, "engineId")
+    const flow = registry.startLogin(
+      id,
+      string(params, "loginId"),
+      context.connectionId,
+    )
+    context.engineSubscriptions.set(`login:${id}`, () => {
+      void flow.cancel()
+    })
+    return flow.state
+  }),
+  entry(
+    "engineLogin/read",
+    (registry, params, context) =>
+      registry.login(
+        string(params, "engineId"),
+        string(params, "loginId"),
+        context.connectionId,
+      ).state,
+  ),
+  entry("engineLogin/submit", (registry, params, context) =>
+    registry
+      .login(
+        string(params, "engineId"),
+        string(params, "loginId"),
+        context.connectionId,
+      )
+      .submit(string(params, "code")),
+  ),
+  entry("engineLogin/cancel", async (registry, params, context) => {
+    const id = string(params, "engineId")
+    const flow = registry.login(
+      id,
+      string(params, "loginId"),
+      context.connectionId,
+    )
+    await flow.cancel()
+    return {}
+  }),
   entry("engine/inspect", (registry, params) =>
     registry.inspect(string(params, "engineId")),
   ),

@@ -1,3 +1,8 @@
+import {
+  AntigravityLogin,
+  supportsAntigravityLogin,
+} from "./engines/acp/antigravity-login.ts"
+import { EngineSessionStateError } from "./engines/engine.ts"
 import { EngineHistory } from "./engine-history.ts"
 import type { ElicitationBroker } from "./user-interactions.ts"
 import { externalSessionCatalog } from "./external-session-catalog.ts"
@@ -68,6 +73,7 @@ type RegisteredEngine = {
   adapter: EngineAdapter
   service: ExternalSessionService
   history: EngineHistory
+  login?: { owner: number; id: string; flow: AntigravityLogin }
   available: boolean
 }
 
@@ -155,6 +161,7 @@ export class EngineRegistry {
           stored.has(id) || (!config && !!entry?.service.list().length)
         if (entry) {
           entry.available = false
+          await entry.login?.flow.cancel()
           await entry.service.close()
           this.#entries.delete(id)
         }
@@ -201,6 +208,12 @@ export class EngineRegistry {
               turn,
             ),
           command: settings.command,
+          ...(supportsAntigravityLogin(settings)
+            ? {
+                authenticationRequiredHint:
+                  "Open Settings → Engines and choose Sign in with Google for this Antigravity engine.",
+              }
+            : {}),
           cwd: options.workspace,
           ...(settings.args ? { args: [...settings.args] } : {}),
           resolveEnvironment: (cwd) => this.#environment(cwd, settings),
@@ -262,11 +275,12 @@ export class EngineRegistry {
     }
   }
 
-  async probe(settings: AcpEngineSettings) {
+  async probe(settings: AcpEngineSettings, signal?: AbortSignal) {
     const cwd = this.#options.workspace
     const env = await this.#environment(cwd, settings)
     if (this.#closed)
       throw new EngineRegistryError("Engine registry is closed.")
+    signal?.throwIfAborted()
     const connection = new AcpStdioConnection(
       {
         command: settings.command,
@@ -285,12 +299,65 @@ export class EngineRegistry {
         disconnected: () => {},
       },
     )
+    const abort = () => {
+      void connection.close()
+    }
+    signal?.addEventListener("abort", abort, { once: true })
     this.#probes.add(connection)
     try {
       return await probeAcpConnection(connection)
     } finally {
+      signal?.removeEventListener("abort", abort)
       this.#probes.delete(connection)
     }
+  }
+
+  startLogin(
+    engineId: string,
+    loginId: string,
+    owner: number,
+  ): AntigravityLogin {
+    const entry = this.#availableEngine(engineId)
+    const settings = entry.settings
+    if (!settings || !supportsAntigravityLogin(settings))
+      throw new EngineRegistryError(
+        "Google sign-in requires a configured Antigravity ACP command.",
+      )
+    if (entry.login?.owner === owner && entry.login.id === loginId)
+      return entry.login.flow
+    if (entry.login?.flow.active)
+      throw new EngineRegistryError(
+        "A sign-in is already in progress for this engine.",
+      )
+    const flow = new AntigravityLogin(async (signal) => {
+      const probe = await this.probe(settings, signal)
+      if (
+        !probe.ok ||
+        probe.agentInfo?.name !== "Antigravity ACP Server" ||
+        !probe.authMethods.some((method) => method.id === "oauth-personal")
+      )
+        throw new EngineSessionStateError(
+          "The configured engine did not advertise Antigravity Google sign-in. Test the connection in Settings.",
+        )
+      const cwd = this.#options.workspace
+      return {
+        command: settings.command,
+        args: [...(settings.args ?? [])],
+        cwd,
+        env: await this.#environment(cwd, settings),
+      }
+    })
+    entry.login = { owner, id: loginId, flow }
+    return flow
+  }
+
+  login(engineId: string, loginId: string, owner: number): AntigravityLogin {
+    const login = this.#entries.get(engineId)?.login
+    if (!login || login.owner !== owner || login.id !== loginId)
+      throw new EngineRegistryError(
+        "Sign-in is no longer available. Start sign-in again.",
+      )
+    return login.flow
   }
 
   engines(): readonly EngineDescriptor[] {
@@ -316,6 +383,9 @@ export class EngineRegistry {
         ...(this.#overrides.has(id) ? { source: "environment" as const } : {}),
         kind: "acp" as const,
         available: entry.available,
+        ...(supportsAntigravityLogin(entry.settings)
+          ? { googleSignIn: true as const }
+          : {}),
         capabilities: entry.adapter.capabilities,
       })),
     ]
@@ -488,6 +558,9 @@ export class EngineRegistry {
     unwatchFile(this.#options.configPath, this.#fileChanged)
     await this.#reloading.catch(() => {}) // a previously reported configuration error cannot prevent cleanup
     const results = await Promise.allSettled([
+      ...[...this.#entries.values()].flatMap(({ login }) =>
+        login ? [login.flow.cancel()] : [],
+      ),
       ...[...this.#entries.values()].map(({ service }) => service.close()),
       ...[...this.#probes].map((connection) => connection.close()),
     ])

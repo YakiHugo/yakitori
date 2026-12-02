@@ -61,6 +61,7 @@ export type AcpEngineOptions = AcpCommand & {
   id: string
   elicit?: AcpElicitor
   resolveEnvironment?: (cwd: string) => Promise<NodeJS.ProcessEnv>
+  authenticationRequiredHint?: string
   onStderr?: (text: string) => void
   initializeTimeoutMs?: number
   readAttachment?: (source: AssetSource) => Promise<Buffer>
@@ -203,6 +204,12 @@ export class AcpEngine implements EngineAdapter {
             .close()
             .finally(() => this.connections.delete(connection))
         },
+        ...(this.options.authenticationRequiredHint
+          ? {
+              authenticationRequiredHint:
+                this.options.authenticationRequiredHint,
+            }
+          : {}),
         ...(this.options.onStderr ? { stderr: this.options.onStderr } : {}),
       },
     )
