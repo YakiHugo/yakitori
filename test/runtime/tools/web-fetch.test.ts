@@ -314,7 +314,7 @@ describe("web_fetch contract", () => {
     expect(result.content).toContain("exceeded 1024 bytes")
   })
 
-  it("rejects binary content types", async () => {
+  it("points image fetches to the browser screenshot tool", async () => {
     const base = await serve(({ response }) => {
       response.writeHead(200, { "content-type": "image/png" })
       response.end(Buffer.from([0x89, 0x50, 0x4e, 0x47]))
@@ -324,6 +324,19 @@ describe("web_fetch contract", () => {
       ok: false,
       code: "unsupported_content_type",
       message: expect.stringContaining("image/png"),
+      content: expect.stringContaining("browser_inspect screenshot"),
+    })
+  })
+
+  it("points a script-rendered HTML shell to a browser read", async () => {
+    const base = await serve(({ response }) => {
+      response.writeHead(200, { "content-type": "text/html" })
+      response.end('<main></main><script src="/app.js"></script>')
+    })
+    expect(await fetchUrl(base)).toMatchObject({
+      ok: true,
+      output: { characters: 0, status: 200 },
+      content: expect.stringContaining("browser_inspect read"),
     })
   })
 
