@@ -1,9 +1,7 @@
-import { expect, type Page, test } from "@playwright/test"
-import {
-  selectBrowserOptions,
-  verifyBrowserSelection,
-} from "../../src/desktop/browser-select.ts"
+import { expect, type Page } from "@playwright/test"
+import { selectBrowserOptions } from "../../src/desktop/browser-select.ts"
 import type { BrowserSelectRequest } from "../../src/protocol/desktop-browser.ts"
+import { test } from "./browser-connection-fixture.ts"
 
 test.beforeEach(async ({ page }) => {
   await page.setContent(
@@ -72,7 +70,9 @@ for (const option of [{ value: "g" }, { label: "Green" }, { index: 1 }])
     expect(await choose(page, [option])).toEqual({
       ok: true,
       applied: true,
+      changed: true,
       values: ["g"],
+      indices: [1],
     })
     expect(await state(page)).toEqual({
       value: "g",
@@ -94,11 +94,19 @@ test("native multiple select preserves DOM order, deduplicates identical options
   })
   expect(
     await choose(page, [{ index: 2 }, { value: "r" }, { label: "Red" }]),
-  ).toEqual({ ok: true, applied: true, values: ["r", "b"] })
+  ).toEqual({
+    ok: true,
+    applied: true,
+    changed: true,
+    values: ["r", "b"],
+    indices: [0, 2],
+  })
   expect(await choose(page, [])).toEqual({
     ok: true,
     applied: true,
+    changed: true,
     values: [],
+    indices: [],
   })
   expect(await state(page)).toEqual({
     value: "",
@@ -134,7 +142,9 @@ test("native single select refuses missing, ambiguous and multiple options witho
   expect(await choose(page, [])).toEqual({
     ok: true,
     applied: true,
+    changed: true,
     values: [],
+    indices: [],
   })
   expect((await state(page)).index).toBe(-1)
 })
@@ -208,37 +218,48 @@ test("native select supports focus within a closed shadow root", async ({
   expect(await choose(page, [{ index: 1 }])).toEqual({
     ok: true,
     applied: true,
+    changed: true,
     values: ["g"],
+    indices: [1],
   })
 })
 
-test("native selection verification detects a deferred value rollback after the select function returns", async ({
+test("selection verification detects a deferred rollback to another equal-valued option", async ({
   page,
+  connection,
 }) => {
   await page.evaluate(() => {
     const select = Reflect.get(
       globalThis,
       "selectFixtureControl",
     ) as HTMLSelectElement
+    select.setAttribute("aria-label", "Colour")
+    select.add(new Option("Another red", "r"))
     select.addEventListener("input", () => {
       queueMicrotask(() => {
-        select.value = "r"
+        select.selectedIndex = 0
       })
     })
   })
-  expect(await choose(page, [{ value: "g" }])).toMatchObject({
-    ok: true,
-    values: ["g"],
-  })
-  expect(
-    await page.evaluate((source) => {
-      const verify = new Function(
-        `return (${source})`,
-      )() as typeof verifyBrowserSelection
-      return verify.call(
-        Reflect.get(globalThis, "selectFixtureControl") as HTMLSelectElement,
-        ["g"],
-      )
-    }, verifyBrowserSelection.toString()),
-  ).toBe(false)
+  const signal = new AbortController().signal
+  const observed = await connection.observe(signal)
+  const nodes = observed.nodes as { name: string; ref?: string }[]
+  const reference = nodes.find((node) => node.name === "Colour")?.ref
+  if (!reference) throw new Error("Missing select reference")
+  await expect(
+    connection.selectOptions(
+      {
+        action: "select",
+        target: {
+          tabId: "form",
+          webContentsId: 1,
+          instanceId: "browser_target_00000000-0000-4000-8000-000000000001",
+        },
+        reference,
+        options: [{ index: 3 }],
+      },
+      signal,
+    ),
+  ).rejects.toMatchObject({ code: "browser_input_unconfirmed" })
+  expect(await state(page)).toMatchObject({ value: "r", index: 0 })
 })

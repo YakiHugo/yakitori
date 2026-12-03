@@ -131,6 +131,11 @@ export class BrowserFrames {
     this.#cached = undefined
   }
 
+  observedNavigation(previous: BrowserDocumentIdentity): boolean {
+    const current = this.#cached?.frames.get(previous.frameId)?.document
+    return current !== undefined && !sameDocument(previous, current)
+  }
+
   async #snapshot(command: BrowserProtocolCommand): Promise<FrameSnapshot> {
     await this.#sessions.configure(command)
     if (this.#cached) return this.#cached

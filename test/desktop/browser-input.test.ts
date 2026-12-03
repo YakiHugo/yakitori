@@ -58,6 +58,8 @@ function fixture(
     navigateAfterRelease?: boolean
     blockFocusReadAt?: number
     blockKeyUp?: boolean
+    changeUrlDuringEffect?: boolean
+    stallEffectAfterRelease?: boolean
     failFocusRestore?: boolean
     viewReady?: (signal: AbortSignal) => Promise<void>
   } = {},
@@ -80,6 +82,8 @@ function fixture(
     releases = 0,
     moves = 0,
     focusReads = 0
+  let effectSamples = 0,
+    pageUrl = "https://owned.test/"
   let attached = false,
     documentId = "original",
     value = "first",
@@ -91,7 +95,7 @@ function fixture(
     isDestroyed: () => destroyed,
     isLoadingMainFrame: () => false,
     isDevToolsOpened: () => false,
-    getURL: () => "https://owned.test/",
+    getURL: () => pageUrl,
     debugger: {
       on: events.on.bind(events),
       off: events.off.bind(events),
@@ -104,13 +108,27 @@ function fixture(
         events.emit("detach", {}, "closed")
       },
       async sendCommand(method: string, params: Record<string, unknown>) {
+        if (
+          (method === "Runtime.evaluate" ||
+            method === "Runtime.callFunctionOn") &&
+          String(params.expression ?? params.functionDeclaration).includes(
+            "createTreeWalker",
+          )
+        ) {
+          effectSamples++
+          if (options.changeUrlDuringEffect)
+            pageUrl = "https://owned.test/replacement"
+          if (options.stallEffectAfterRelease && releases)
+            return new Promise(() => {})
+          return { result: { value: 1 } }
+        }
         if (method === "Page.getFrameTree")
           return {
             frameTree: {
               frame: {
                 id: "main",
                 loaderId: documentId,
-                url: "https://owned.test/",
+                url: pageUrl,
               },
             },
           }
@@ -244,6 +262,7 @@ function fixture(
     keyDowns: () => keyDowns,
     keyUps: () => keyUps,
     presses: () => presses,
+    effectSamples: () => effectSamples,
     releases: () => releases,
     moves: () => moves,
     mouseEvents,
@@ -1149,6 +1168,39 @@ it.each([
     expect(f.focusEvents).toEqual([])
     expect(f.presses()).toBe(0)
     expect(f.releases()).toBe(0)
+  } finally {
+    await f.connection.close()
+  }
+})
+
+it("a stalled effect sample preserves acknowledged clicks and bounds outstanding diagnostics", async () => {
+  const f = fixture({ pointer: true, stallEffectAfterRelease: true })
+  try {
+    for (let i = 0; i < 2; i++) {
+      const receipt = await f.connection.inputPointer(
+        await f.clickRequest(),
+        new AbortController().signal,
+      )
+      expect(receipt.delivered).toBe(true)
+      expect(receipt).not.toHaveProperty("effect")
+    }
+    expect(f.presses()).toBe(2)
+    expect(f.effectSamples()).toBe(2)
+  } finally {
+    await f.connection.close()
+  }
+})
+
+it("refuses pointer delivery when the document route changes during its initial effect sample", async () => {
+  const f = fixture({ pointer: true, changeUrlDuringEffect: true })
+  try {
+    await expect(
+      f.connection.inputPointer(
+        await f.clickRequest(),
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ code: "browser_target_changed" })
+    expect(f.mouseEvents).toEqual([])
   } finally {
     await f.connection.close()
   }
