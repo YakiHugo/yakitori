@@ -262,7 +262,12 @@ async function main() {
     const contents = webContents.fromId(second.webContentsId)
     assert.equal(contents.isFocused(), false)
     const form = await browser.request(
-      { action: "observe", target: second, interactiveOnly: true },
+      {
+        action: "observe",
+        target: second,
+        interactiveOnly: true,
+        waitForContent: true,
+      },
       other,
     )
     assert.match(form.outline, /\[e[0-9]+\].*Email/)
