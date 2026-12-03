@@ -284,7 +284,6 @@ async function main() {
       ["Day", "date", "2026-11-24"],
       ["Notes", "editable", "First"],
       ["Notes", "editable", "Second"],
-      ["Short code", undefined, "A"],
     ]
     for (const [label, id, value] of fields) {
       const edited = await browser.request(
@@ -308,12 +307,19 @@ async function main() {
       other,
     )
     assert.equal(typed.textVerified, true)
+    assert.equal(typed.effect, "changed")
+    const shortCode = ref("Short code")
+    const initialCode = await browser.request(
+      { action: "fill", target: second, reference: shortCode, text: "A" },
+      other,
+    )
+    assert.equal(initialCode.textVerified, true)
     await assert.rejects(
       browser.request(
         {
           action: "type",
           target: second,
-          reference: ref("Short code"),
+          reference: shortCode,
           text: "BCDE",
         },
         other,
