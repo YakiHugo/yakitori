@@ -36,6 +36,10 @@ import { BrowserDrag } from "./browser-drag.ts"
 import { clearBrowserFiles, inspectBrowserFiles } from "./browser-files.ts"
 import { BrowserPageFocus } from "./browser-focus.ts"
 import { BrowserFrames } from "./browser-frames.ts"
+import {
+  BrowserInteractionEffects,
+  type BrowserObservedInteraction,
+} from "./browser-interaction-effect.ts"
 import { browserKeyStroke } from "./browser-key.ts"
 import { BrowserPendingMutations } from "./browser-mutations.ts"
 import { BrowserFramePointer, BrowserPointerTarget } from "./browser-pointer.ts"
@@ -78,6 +82,7 @@ export class BrowserDocumentConnection {
   readonly #debug: WebContents["debugger"]
   readonly #sessions: BrowserFrameSessions
   readonly #dialogs: BrowserDialogs
+  readonly #effects = new BrowserInteractionEffects()
   readonly #drag: BrowserDrag
   readonly #pointerFocus = new BrowserPageFocus()
   #preparedDrag: { id: string; reference: BrowserControlReference } | undefined
@@ -1437,20 +1442,93 @@ export class BrowserDocumentConnection {
     return frame
   }
 
-  async #documentChanged(
+  async #documentChange(
     reference: Pick<BrowserControlReference, "document" | "frame">,
     signal: AbortSignal,
-  ): Promise<boolean> {
+  ): Promise<"navigated" | "stale" | undefined> {
     try {
       await this.#verifyDocument(reference, signal)
-      return false
     } catch (cause) {
-      if (
-        cause instanceof BrowserControlError &&
-        ["browser_target_changed", "browser_frame_stale"].includes(cause.code)
-      )
-        return true
+      if (cause instanceof BrowserControlError) {
+        if (cause.code === "browser_target_changed")
+          return this.#contents.isDestroyed() ? "stale" : "navigated"
+        if (cause.code === "browser_frame_stale")
+          return this.#frameCatalog.observedNavigation(reference.document)
+            ? "navigated"
+            : "stale"
+      }
       throw cause
+    }
+  }
+
+  async #interactionReceipt(
+    action: BrowserObservedInteraction,
+    address: Pick<BrowserControlReference, "document" | "frame">,
+    signal: AbortSignal,
+    objectId?: string,
+    point?: { x: number; y: number },
+  ) {
+    const dialog = this.#dialogs.inspect()
+    const compare = await this.#effects.begin(
+      async (method, params = {}, sessionId) => {
+        signal.throwIfAborted()
+        if (this.closed || !this.#debug.isAttached()) return
+        const send: BrowserProtocolCommand = (name, args, session) =>
+          this.#debug.sendCommand(name, args, session)
+        try {
+          return sessionId === undefined
+            ? await send(method, params)
+            : await this.#sessions.readInSession(
+                send,
+                method,
+                params,
+                sessionId,
+              )
+        } catch (cause) {
+          // Navigation, frame teardown and DevTools can retire a diagnostic world
+          // between dispatch and its receipt. The owning action still checks its document.
+          if (
+            this.closed ||
+            (cause instanceof BrowserControlError &&
+              ["browser_frame_stale", "browser_unavailable"].includes(
+                cause.code,
+              )) ||
+            (cause instanceof Error &&
+              /(?:execution context was destroyed|cannot find context|cannot find object|could not find object|no frame with given id|session with given id not found|target (?:navigated|closed)|not attached)/i.test(
+                cause.message,
+              ))
+          )
+            return undefined
+          throw cause
+        }
+      },
+      {
+        frameId: address.document.frameId,
+        ...(address.frame?.sessionId
+          ? { sessionId: address.frame.sessionId }
+          : {}),
+        ...(objectId ? { objectId } : {}),
+        ...point,
+      },
+      action,
+    )
+    return async (): Promise<JsonObject> => {
+      const after = this.#dialogs.inspect()
+      const openedDialog =
+        after.dialog !== undefined &&
+        (dialog.dialog === undefined || after.state !== dialog.state)
+      // Chromium acknowledges a wheel event before its compositor applies scroll offsets.
+      if (action === "scroll") await delay(50, undefined, { signal })
+      const effect = openedDialog ? "changed" : await compare()
+      const change = await this.#documentChange(address, signal)
+      return {
+        documentChanged: change !== undefined,
+        ...(change === "navigated"
+          ? { effect: change }
+          : change !== "stale" && effect
+            ? { effect }
+            : {}),
+      }
     }
   }
 
@@ -1679,6 +1757,7 @@ export class BrowserDocumentConnection {
       result = {
         delivered: true,
         textVerified: true,
+        effect: before.value === after.value ? "none" : "changed",
         bytes: Buffer.byteLength(input.text),
         valueLength: after.value.length,
       }
@@ -1940,8 +2019,14 @@ export class BrowserDocumentConnection {
             : "The select did not confirm the requested options.",
         )
       if (
+        typeof selection.changed !== "boolean" ||
         !Array.isArray(selection.values) ||
-        !selection.values.every((value) => typeof value === "string")
+        !selection.values.every((value) => typeof value === "string") ||
+        !Array.isArray(selection.indices) ||
+        selection.indices.length !== selection.values.length ||
+        !selection.indices.every(
+          (index) => Number.isSafeInteger(index) && index >= 0,
+        )
       )
         throw new Error("Chromium returned invalid selected values.")
       await this.#verifyDocument(reference, signal)
@@ -1952,7 +2037,10 @@ export class BrowserDocumentConnection {
             objectId,
             returnByValue: true,
             functionDeclaration: verifyBrowserSelection.toString(),
-            arguments: [{ value: selection.values }],
+            arguments: [
+              { value: selection.values },
+              { value: selection.indices },
+            ],
           },
           signal,
           reference.frame?.sessionId,
@@ -1967,6 +2055,7 @@ export class BrowserDocumentConnection {
         delivered: true,
         action: "select",
         selectionVerified: true,
+        effect: selection.changed === true ? "changed" : "none",
         values: selection.values,
         events: "synthetic",
       }
@@ -2002,6 +2091,12 @@ export class BrowserDocumentConnection {
     try {
       const objectId = await this.#resolveReference(reference, group, signal)
       await command("DOM.focus", { backendNodeId: reference.backendNodeId })
+      const receipt = await this.#interactionReceipt(
+        "press",
+        reference,
+        signal,
+        objectId,
+      )
       const ensureFocused = async () => {
         await this.#verifyDocument(reference, signal)
         const response = object(
@@ -2073,13 +2168,12 @@ export class BrowserDocumentConnection {
         )
       }
       await this.#releaseInput()
-      const documentChanged = await this.#documentChanged(reference, signal)
       result = {
         delivered: true,
         action: "press",
         key: input.key,
         modifiers,
-        documentChanged,
+        ...(await receipt()),
       }
     } catch (cause) {
       failure =
@@ -2182,6 +2276,13 @@ export class BrowserDocumentConnection {
       await this.#viewReady(signal)
       const objectId = await this.#resolveReference(source, group, signal),
         destinationId = await this.#resolveReference(destination, group, signal)
+      const receipt = await this.#interactionReceipt(
+        "drag_drop",
+        destination,
+        signal,
+        destinationId,
+      )
+      await verify()
       from = await this.#pointerTarget(source, objectId, group, signal)
       to = await this.#pointerTarget(destination, destinationId, group, signal)
       await to.prepareFrames()
@@ -2323,7 +2424,7 @@ export class BrowserDocumentConnection {
         delivered: true,
         native,
         point: destinationPoint,
-        documentChanged: await this.#documentChanged(destination, signal),
+        ...(await receipt()),
       }
     } catch (cause) {
       failure =
@@ -2388,28 +2489,36 @@ export class BrowserDocumentConnection {
           throw new Error("Missing viewport input world.")
         await verifyDocument()
         dispatched = true
-        await this.#inputCommand(
-          "Runtime.evaluate",
-          {
-            contextId: world.executionContextId,
-            returnByValue: true,
-            expression: `window.scrollBy({left:${input.deltaX},top:${input.deltaY},behavior:'instant'})`,
-          },
-          signal,
+        const scroll = object(
+          await this.#inputCommand(
+            "Runtime.evaluate",
+            {
+              contextId: world.executionContextId,
+              returnByValue: true,
+              expression: `(() => { const {scrollX:x,scrollY:y}=window; window.scrollBy({left:${input.deltaX},top:${input.deltaY},behavior:'instant'}); return window.scrollX !== x || window.scrollY !== y; })()`,
+            },
+            signal,
+          ),
         )
+        const change = await this.#documentChange(address, signal)
+        const changed = object(scroll.result).value
+        if (typeof changed !== "boolean")
+          throw new Error(
+            "Chromium returned an invalid viewport scroll receipt.",
+          )
         result = {
           delivered: true,
           action: "scroll",
           route: "viewport",
-          documentChanged: await this.#documentChanged(address, signal),
+          documentChanged: change !== undefined,
+          ...(change === "stale"
+            ? {}
+            : { effect: change ?? (changed ? "changed" : "none") }),
         }
       } else {
+        let objectId: string | undefined
         if (reference) {
-          const objectId = await this.#resolveReference(
-            reference,
-            group,
-            signal,
-          )
+          objectId = await this.#resolveReference(reference, group, signal)
           pointer = await this.#pointerTarget(
             reference,
             objectId,
@@ -2453,7 +2562,14 @@ export class BrowserDocumentConnection {
           input.x !== undefined && input.y !== undefined
             ? { x: input.x, y: input.y }
             : undefined
-        if (!pointer) await verifyDocument()
+        const receipt = await this.#interactionReceipt(
+          input.action,
+          address,
+          signal,
+          objectId,
+          requested,
+        )
+        await verifyDocument()
         const point = pointer
           ? await pointer.scrollIntoView(scrollIntoView)
           : await viewportPoint(requested)
@@ -2554,12 +2670,11 @@ export class BrowserDocumentConnection {
             signal,
           )
         }
-        const documentChanged = await this.#documentChanged(address, signal)
         result = {
           delivered: true,
           action: input.action,
           point,
-          documentChanged,
+          ...(await receipt()),
         }
       }
     } catch (cause) {

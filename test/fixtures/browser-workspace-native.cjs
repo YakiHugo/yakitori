@@ -44,7 +44,9 @@ async function main() {
               <script>
                 const host = document.getElementById('shadow'), outer=host.attachShadow({mode:'open'});
                 const nested = outer.appendChild(document.createElement('div'));
-                nested.attachShadow({mode:'open'}).innerHTML='<button onclick="window.shadowClicked=true" style="width:120px;height:40px">Nested shadow</button>';
+                const controls = nested.attachShadow({mode:'closed'});
+                controls.innerHTML='<button onclick="window.shadowClicked=true" style="width:120px;height:40px">Nested shadow</button><input aria-label="Short code" maxlength="3">';
+                controls.querySelector('input').oninput = event => { host.dataset.code = event.target.value };
               </script>`
             : `<title>${request.url}</title><p>Owned fixture</p>`,
       )
@@ -256,11 +258,16 @@ async function main() {
       },
       other,
     )
-    await window.webContents.executeJavaScript(
-      "yakitoriDesktop.browser.viewport({tabId:'fixture_b',visible:true,x:0,y:0,width:550,height:460})",
-    )
+    phase = "background editing"
+    const contents = webContents.fromId(second.webContentsId)
+    assert.equal(contents.isFocused(), false)
     const form = await browser.request(
-      { action: "observe", target: second, interactiveOnly: true },
+      {
+        action: "observe",
+        target: second,
+        interactiveOnly: true,
+        waitForContent: true,
+      },
       other,
     )
     assert.match(form.outline, /\[e[0-9]+\].*Email/)
@@ -300,6 +307,40 @@ async function main() {
       other,
     )
     assert.equal(typed.textVerified, true)
+    assert.equal(typed.effect, "changed")
+    const shortCode = ref("Short code")
+    const initialCode = await browser.request(
+      { action: "fill", target: second, reference: shortCode, text: "A" },
+      other,
+    )
+    assert.equal(initialCode.textVerified, true)
+    await assert.rejects(
+      browser.request(
+        {
+          action: "type",
+          target: second,
+          reference: shortCode,
+          text: "BCDE",
+        },
+        other,
+      ),
+      { code: "browser_input_unconfirmed" },
+    )
+    assert.equal(
+      await contents.executeJavaScript(
+        "document.getElementById('shadow').dataset.code",
+      ),
+      "ABC",
+    )
+    assert.equal(contents.isFocused(), false)
+    assert.equal(
+      (await list()).find((row) => row.active)?.target.tabId,
+      first.tabId,
+    )
+    phase = "click observed controls"
+    await window.webContents.executeJavaScript(
+      "yakitoriDesktop.browser.viewport({tabId:'fixture_b',visible:true,x:0,y:0,width:550,height:460})",
+    )
     await browser.request(
       {
         action: "click",
@@ -312,7 +353,6 @@ async function main() {
       { action: "click", target: second, reference: ref("Nested shadow") },
       other,
     )
-    const contents = webContents.fromId(second.webContentsId)
     assert.deepEqual(
       await contents.executeJavaScript(`[
       document.getElementById('email').value, document.getElementById('number').value, document.getElementById('date').value,

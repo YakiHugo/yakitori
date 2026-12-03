@@ -197,7 +197,11 @@ export function browserAccessibility(
         ),
       )
       const editable =
-        supplemental?.editable === true || editableRoles.has(role)
+        supplemental?.editable === true ||
+        editableRoles.has(role) ||
+        (properties.focusable === true &&
+          (properties.editable === "richtext" ||
+            properties.editable === "plaintext"))
       const interactive =
         editable ||
         supplemental !== undefined ||

@@ -96,7 +96,15 @@ it.each([
           if (Array.isArray(values) && typeof values[0] === "object") {
             mutations++
             return {
-              result: { value: { ok: true, applied: true, values: ["g"] } },
+              result: {
+                value: {
+                  ok: true,
+                  applied: true,
+                  changed: true,
+                  values: ["g"],
+                  indices: [1],
+                },
+              },
             }
           }
           return { result: { value: confirmed } }

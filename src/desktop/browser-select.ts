@@ -3,6 +3,7 @@ import type { BrowserSelectRequest } from "../protocol/desktop-browser.ts"
 export function verifyBrowserSelection(
   this: Element,
   values: string[],
+  indices: number[],
 ): boolean {
   if (
     !(this instanceof HTMLSelectElement) ||
@@ -12,7 +13,8 @@ export function verifyBrowserSelection(
   )
     return false
   return Array.from(this.selectedOptions).every(
-    (option, index) => option.value === values[index],
+    (option, index) =>
+      option.index === indices[index] && option.value === values[index],
   )
 }
 
@@ -21,7 +23,14 @@ export function verifyBrowserSelection(
 export function selectBrowserOptions(
   this: Element,
   requested: BrowserSelectRequest["options"],
-): { ok: boolean; applied: boolean; reason?: string; values?: string[] } {
+): {
+  ok: boolean
+  applied: boolean
+  reason?: string
+  values?: string[]
+  indices?: number[]
+  changed?: boolean
+} {
   const root = this.getRootNode()
   if (
     !(this instanceof HTMLSelectElement) ||
@@ -78,6 +87,9 @@ export function selectBrowserOptions(
       reason:
         "Selected values exceed the 64KiB per-action result safety bound.",
     }
+  const changed =
+    this.selectedOptions.length !== chosen.length ||
+    chosen.some((option) => !option.selected)
   this.selectedIndex = -1
   for (const option of chosen) option.selected = true
   EventTarget.prototype.dispatchEvent.call(
@@ -113,6 +125,8 @@ export function selectBrowserOptions(
   return {
     ok: true,
     applied: true,
-    values: Array.from(this.selectedOptions, (option) => option.value),
+    changed,
+    values: after.map((option) => option.value),
+    indices: after.map((option) => option.index),
   }
 }

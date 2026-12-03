@@ -21,6 +21,8 @@ export default defineConfig({
         "input-submission.spec.ts",
         "dictation.spec.ts",
         "browser-read.spec.ts",
+        "browser-effect.spec.ts",
+        "browser-input.spec.ts",
         "browser-select.spec.ts",
         "browser-files.spec.ts",
         "browser-directory.spec.ts",

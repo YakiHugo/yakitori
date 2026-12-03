@@ -78,6 +78,7 @@ function fixture(
     covered?: boolean
     coverAfterHover?: boolean
     failCapture?: boolean
+    blockEffectAfterDispatch?: boolean
     blockFocusReadAt?: number
     blockAX?: boolean
     blockFocusMutation?: boolean
@@ -188,6 +189,27 @@ function fixture(
             attachRemote(`${remoteSession}_leaf`, "remote_local", remoteSession)
         }
         return {}
+      }
+      if (
+        (method === "Runtime.evaluate" ||
+          method === "Runtime.callFunctionOn") &&
+        String(params.expression ?? params.functionDeclaration).includes(
+          "createTreeWalker",
+        )
+      ) {
+        if (
+          options.blockEffectAfterDispatch &&
+          sessionId &&
+          calls.some(
+            (call) =>
+              call.method === "Input.dispatchMouseEvent" &&
+              call.params.type === "mouseReleased",
+          )
+        ) {
+          focusReadStarted.resolve()
+          await focusReadReply.promise
+        }
+        return { result: { value: 1 } }
       }
       if (method === "Page.getFrameTree") {
         if (!sessionId)
@@ -1061,6 +1083,32 @@ it.each([
       ),
     ).toBe(false)
   } finally {
+    await f.connection.close()
+  }
+})
+
+it("retiring a child renderer releases its pending effect sample and preserves acknowledged input", async () => {
+  const f = fixture({ pointer: true, blockEffectAfterDispatch: true })
+  try {
+    const child = await f.control("remote")
+    const click = f.connection.inputPointer(
+      { action: "click", target, reference: child.ref },
+      signal(),
+    )
+    await f.focusReadStarted.promise
+    f.change("renderer")
+    const result = await click
+    expect(result).toMatchObject({ delivered: true, documentChanged: true })
+    expect(result).not.toHaveProperty("effect")
+    const next = await f.control("local")
+    expect(
+      await f.connection.inputPointer(
+        { action: "click", target, reference: next.ref },
+        signal(),
+      ),
+    ).toMatchObject({ effect: "none" })
+  } finally {
+    f.focusReadReply.resolve()
     await f.connection.close()
   }
 })
