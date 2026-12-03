@@ -25,13 +25,14 @@ private func clipboardImage(_ data: Data, pngOnly: Bool = false) throws -> CGIma
     return source
 }
 
-@MainActor func clipboardAccess(_ args: [String: Any], board: NSPasteboard = .general) async throws -> [String: Any] {
+@MainActor func clipboardAccess(_ args: [String: Any], board: NSPasteboard = .general, screenLocked: () -> Bool?) async throws -> [String: Any] {
     guard let action = args["clipboard_action"] as? String, ["read", "write", "clear"].contains(action) else {
         throw ComputerFailure("invalid_arguments", "clipboard requires clipboard_action=read/write/clear.")
     }
     let resource = try await NativeResources.acquire(["clipboard"])
     defer { withExtendedLifetime(resource) {} }
     try Task.checkCancellation()
+    try requireUnlockedScreen(screenLocked())
     if action == "read" {
         let formats = args["clipboard_formats"] as? [String] ?? ["text"]
         guard args["clipboard_formats"] == nil || args["clipboard_formats"] is [String],
@@ -146,6 +147,7 @@ private func clipboardImage(_ data: Data, pngOnly: Bool = false) throws -> CGIma
         }
     }
     try Task.checkCancellation()
+    try requireUnlockedScreen(screenLocked())
     board.clearContents()
     guard objects.isEmpty || board.writeObjects(objects) else { throw ComputerFailure("clipboard_failed", "Clipboard publication failed after clearing it; inspect before continuing.") }
     return ["structuredContent": ["clipboard_revision": board.changeCount, "effect": action == "clear" ? "clipboard_cleared" : "clipboard_written"],

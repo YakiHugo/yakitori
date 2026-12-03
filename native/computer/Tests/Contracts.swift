@@ -15,6 +15,9 @@ import Foundation
     }
 
     static func main() async throws {
+        try await verifyForegroundInput()
+        try await verifyHotkeyContracts()
+        try await permissionContracts()
         try await verifyClipboardAccess()
         let born = processLaunchDate(getpid())
         precondition(born != nil && born == processLaunchDate(getpid()))
@@ -294,6 +297,11 @@ import Foundation
             try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
         }
         let first = root.appendingPathComponent("one/Utilities/Editor.app")
+        precondition(applicationInputHint(bundleID: "com.apple.iphonesimulator", url: first, webHandlers: [])?.contains("Simulator") == true)
+        precondition(applicationInputHint(bundleID: nil, url: first, webHandlers: [first])?.contains("browser_inspect") == true)
+        precondition(applicationInputHint(bundleID: nil, url: first, webHandlers: []) == nil)
+        try FileManager.default.createDirectory(at: first.appendingPathComponent("Contents/Frameworks/Electron Framework.framework"), withIntermediateDirectories: true)
+        precondition(applicationInputHint(bundleID: nil, url: first, webHandlers: [])?.contains("set_value") == true)
         let found = try applicationURL(.name("editor"), roots: [root.appendingPathComponent("one")], running: [])
         precondition(found == first.standardizedFileURL)
         let direct = try applicationURL(ApplicationTarget(["app_path": first.path]), roots: [], running: [])

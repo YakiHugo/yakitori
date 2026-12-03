@@ -2,6 +2,19 @@ import AppKit
 import ApplicationServices
 import Darwin
 
+func sessionScreenLocked(_ session: CFDictionary? = CGSessionCopyCurrentDictionary()) -> Bool? {
+    guard let session else { return nil }
+    // WindowServer omits the lock flag on an ordinary unlocked desktop.
+    guard let flag = (session as NSDictionary)["CGSSessionScreenIsLocked"] else { return false }
+    return flag as? Bool
+}
+
+func requireUnlockedScreen(_ locked: Bool?) throws {
+    if locked == true {
+        throw ComputerFailure("screen_locked", "The macOS session is locked. Unlock it before observing or controlling the desktop.")
+    }
+}
+
 @MainActor public final class Computer {
     var snapshot: Snapshot?
     var lastObservation: Snapshot?
@@ -9,7 +22,17 @@ import Darwin
     var hovered: HoveredAlternate?
     var accessibilityProviders: [Int32: Date] = [:]
 
-    public init() {}
+    let screenLocked: () -> Bool?
+    let hardwareIdleSeconds: () -> TimeInterval
+
+    public convenience init() {
+        self.init(screenLocked: { sessionScreenLocked() })
+    }
+
+    init(screenLocked: @escaping () -> Bool?, hardwareIdleSeconds: @escaping () -> TimeInterval = hardwareInputIdleSeconds) {
+        self.screenLocked = screenLocked
+        self.hardwareIdleSeconds = hardwareIdleSeconds
+    }
 
     public func reset(releaseDisplay: Bool = false) async throws {
         snapshot = nil; lastObservation = nil
@@ -33,6 +56,9 @@ import Darwin
         guard let action = args["action"] as? String else {
             throw ComputerFailure("invalid_arguments", "An action is required.")
         }
+        let locked = screenLocked()
+        let isolationRecovery = action == "isolation" && ["status", "reveal"].contains(args["isolation_action"] as? String ?? "")
+        if action != "status" && !isolationRecovery { try requireUnlockedScreen(locked) }
         switch action {
         case "status", "permissions":
             if action == "permissions" {
@@ -41,6 +67,7 @@ import Darwin
             }
             let point = CGEvent(source: nil)?.location
             return try result(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "process_id": getpid(),
+                "screenLocked": locked.map { $0 as Any } ?? NSNull(),
                 "frontmost_pid": NSWorkspace.shared.frontmostApplication.map { $0.processIdentifier as Any } ?? NSNull(),
                 "pointer": point.map { ["x": $0.x, "y": $0.y] as Any } ?? NSNull()])
         case "list":
@@ -50,14 +77,23 @@ import Darwin
             let titles = titleRows.reduce(into: [UInt32: String]()) { titles, row in
                 if let id = row[kCGWindowNumber as String] as? UInt32, let title = row[kCGWindowName as String] as? String { titles[id] = title }
             }
-            return try result(["apps": NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated }
-                .map { ApplicationInstance($0).data }, "windows": try windows(includeHidden: args["include_hidden"] as? Bool == true).map { window in
+            let webHandlers = Set(NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!)
+                .map { $0.resolvingSymlinksInPath().standardizedFileURL })
+            let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated }.map { app in
+                let instance = ApplicationInstance(app)
+                var data = instance.data
+                if let hint = applicationInputHint(bundleID: instance.bundleID, url: instance.url, webHandlers: webHandlers) {
+                    data["input_hint"] = hint
+                }
+                return data
+            }
+            return try result(["apps": apps, "windows": try windows(includeHidden: args["include_hidden"] as? Bool == true).map { window in
                 ["pid": window.pid, "window_id": window.windowID, "title": titles[window.windowID] ?? "", "frame": frameData(window.frame), "launch_time": window.launched.map { $0.timeIntervalSince1970 as Any } ?? NSNull()] as [String: Any]
             }, "displays": try displays().map { ["display_id": $0.id, "frame": frameData($0.frame), "main": $0.id == CGMainDisplayID()] as [String: Any] }])
         case "launch":
             return try await launch(args)
         case "clipboard":
-            return try await clipboardAccess(args)
+            return try await clipboardAccess(args, screenLocked: screenLocked)
         case "observe":
             return try await observe(args)
         case "preview":
@@ -98,6 +134,7 @@ import Darwin
     }
 
     func windows(includeHidden: Bool = false) throws -> [WindowIdentity] {
+        try requireUnlockedScreen(screenLocked())
         guard let rows = CGWindowListCopyWindowInfo(includeHidden ? .optionAll : .optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else {
             throw ComputerFailure("window_list_failed", "macOS could not list windows.")
         }

@@ -71,7 +71,9 @@ func holdInput(_ duration: TimeInterval, checkpoint: () throws -> Void) async th
     }
 }
 
-func keyChord(_ value: String?) throws -> (CGKeyCode?, CGEventFlags) {
+typealias KeyChord = (code: CGKeyCode?, flags: CGEventFlags)
+
+func keyChord(_ value: String?, modifiers: CGEventFlags = []) throws -> KeyChord {
     guard let value else { throw ComputerFailure("invalid_arguments", "key requires a chord such as CMD+A or ENTER.") }
     let chord = value.uppercased()
     let normalized = chord == "+" ? "PLUS" : chord.hasSuffix("++") ? String(chord.dropLast()) + "PLUS" : chord
@@ -80,16 +82,31 @@ func keyChord(_ value: String?) throws -> (CGKeyCode?, CGEventFlags) {
     keys.merge(["RETURN": 36, "ESCAPE": 53, "CAPSLOCK": 57, "F1": 122, "F2": 120, "F3": 99, "F4": 118, "F5": 96, "F6": 97, "F7": 98, "F8": 100, "F9": 101, "F10": 109, "F11": 103, "F12": 111, "F13": 105, "F14": 107, "F15": 113, "F16": 106, "F17": 64, "F18": 79, "F19": 80, "F20": 90,
         ",": 43, ".": 47, "/": 44, ";": 41, "'": 39, "[": 33, "]": 30, "-": 27, "=": 24, "PLUS": 24, "`": 50, "\\": 42, "NUMPADPLUS": 69,
         "NUMPAD0": 82, "NUMPAD1": 83, "NUMPAD2": 84, "NUMPAD3": 85, "NUMPAD4": 86, "NUMPAD5": 87, "NUMPAD6": 88, "NUMPAD7": 89, "NUMPAD8": 91, "NUMPAD9": 92, "NUMPADENTER": 76]) { _, value in value }
-    let modifierNames: [String: CGEventFlags] = ["CMD": .maskCommand, "COMMAND": .maskCommand, "SUPER": .maskCommand, "CTRL": .maskControl, "CONTROL": .maskControl, "ALT": .maskAlternate, "OPTION": .maskAlternate, "SHIFT": .maskShift, "FN": .maskSecondaryFn, "FUNCTION": .maskSecondaryFn]
+    let modifierNames: [String: CGEventFlags] = ["CMD": .maskCommand, "COMMAND": .maskCommand, "SUPER": .maskCommand, "CTRL": .maskControl, "CONTROL": .maskControl, "ALT": .maskAlternate, "OPT": .maskAlternate, "OPTION": .maskAlternate, "SHIFT": .maskShift, "FN": .maskSecondaryFn, "FUNCTION": .maskSecondaryFn]
     guard let key = parts.popLast() else { throw ComputerFailure("invalid_arguments", "key requires a supported key or chord.") }
-    var flags: CGEventFlags = key == "PLUS" ? .maskShift : []
+    var flags = modifiers
+    if key == "PLUS" { flags.insert(.maskShift) }
+    for part in parts {
+        guard let modifier = modifierNames[part] else { throw ComputerFailure("invalid_arguments", "Unsupported key modifier: \(part).") }
+        flags.formUnion(modifier)
+    }
+
+    // Classify the effective chord before focus, held modifiers, or any earlier
+    // sequence step. Power and Media Eject have no synthetic key-code mapping.
+    // Adding Fn must not make the same system chord available on another keyboard.
+    let shortcut = flags.subtracting(.maskSecondaryFn)
+    let logoutOrLock = key == "Q" && (shortcut == [.maskControl, .maskCommand] ||
+        shortcut == [.maskShift, .maskCommand] || shortcut == [.maskAlternate, .maskShift, .maskCommand])
+    let powerKey = ["POWER", "POWERBUTTON", "POWER BUTTON"].contains(key)
+    let ejectPowerAction = ["EJECT", "MEDIAEJECT", "MEDIA EJECT"].contains(key) &&
+        (shortcut == [.maskControl] || shortcut == [.maskControl, .maskShift] || shortcut == [.maskAlternate, .maskCommand] ||
+         shortcut == [.maskControl, .maskCommand] || shortcut == [.maskControl, .maskAlternate, .maskCommand])
+    if logoutOrLock || powerKey || ejectPowerAction {
+        throw ComputerFailure("hotkey_blocked", "This system shortcut can lock the session, log out, sleep, restart, or shut down the Mac. Choose an application-level action.")
+    }
     let code = keys[key]
     if code == nil {
         guard let modifier = modifierNames[key] else { throw ComputerFailure("invalid_arguments", "Unsupported key chord.") }
-        flags.formUnion(modifier)
-    }
-    for part in parts {
-        guard let modifier = modifierNames[part] else { throw ComputerFailure("invalid_arguments", "Unsupported key modifier: \(part).") }
         flags.formUnion(modifier)
     }
     return (code, flags)

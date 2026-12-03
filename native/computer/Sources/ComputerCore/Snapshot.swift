@@ -204,10 +204,8 @@ func elementFrame(_ element: AXUIElement) -> CGRect? {
     return CGRect(origin: origin, size: dimensions)
 }
 
-func windowElement(_ window: WindowIdentity, deadline: Date = Date().addingTimeInterval(1)) -> AXUIElement? {
-    let app = AXUIElementCreateApplication(window.pid)
-    AXUIElementSetMessagingTimeout(app, 0.5)
-    let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+func windowElement(_ window: WindowIdentity, in windows: [AXUIElement]? = nil, deadline: Date = Date().addingTimeInterval(1)) throws -> AXUIElement? {
+    let windows = try windows ?? applicationAXWindows(window.pid)
     // The exact native ID joins AX to WindowServer. Their geometry can differ
     // by system-drawn borders, so frame equality is only an identity fallback
     // when the ID bridge is unavailable. Snapshot validation separately checks

@@ -49,9 +49,9 @@ await run("swiftc", [
   ...(await readdir(core))
     .filter((name) => name.endsWith(".swift"))
     .map((name) => join(core, name)),
-  "native/computer/Tests/Contracts.swift",
-  "native/computer/Tests/ClipboardContracts.swift",
-  "native/computer/Tests/SnapshotContracts.swift",
+  ...(await readdir("native/computer/Tests"))
+    .filter((name) => name.endsWith("Contracts.swift"))
+    .map((name) => join("native/computer/Tests", name)),
   "-o",
   executable,
 ])
@@ -131,7 +131,9 @@ try {
   if (
     result.isError ||
     typeof result.structuredContent?.accessibility !== "boolean" ||
-    typeof result.structuredContent.screenRecording !== "boolean"
+    typeof result.structuredContent.screenRecording !== "boolean" ||
+    (result.structuredContent.screenLocked !== null &&
+      typeof result.structuredContent.screenLocked !== "boolean")
   )
     throw new Error("Native permission status is invalid.")
   const pid = result.structuredContent.process_id
@@ -139,6 +141,10 @@ try {
     throw new Error("The native helper did not identify its process.")
   helperPid = pid
   console.log("Native MCP app permission status:", result.structuredContent)
+  // A fresh helper has no input ticket. Guarded chords must fail in preflight.
+  const blockedChord = await call({ action: "key", key: "CTRL+CMD+Q" })
+  assert.equal(blockedChord.isError, true)
+  assert.equal(blockedChord.structuredContent?.code, "hotkey_blocked")
   const invalidClipboardImage = await call({
     action: "clipboard",
     clipboard_action: "write",
