@@ -14,6 +14,7 @@ import {
   BrowserControlError,
   browserMaxActiveRequests,
   browserRequestMutates,
+  parseBrowserWaitPattern,
   type BrowserOwner,
   type DesktopBrowser,
 } from "../protocol/desktop-browser.ts"
@@ -996,26 +997,7 @@ export function registerWorkspaceBrowser(
         const deadline = performance.now() + (input.timeoutMs ?? 5000)
         const contents = tab.view.webContents
         const value = input.value ?? ""
-        let pattern: RegExp | undefined
-        if (input.regex) {
-          const unescaped = value.replace(/\\[.*+?^${}()[\]|/\\-]/g, "x")
-          if (
-            /[()[\]{}|\\]/.test(unescaped) ||
-            (unescaped.match(/[*+?]/g)?.length ?? 0) > 1
-          )
-            throw new BrowserControlError(
-              "invalid_arguments",
-              "URL wait regex accepts anchors, literals, escaped punctuation, dots and one quantifier.",
-            )
-          try {
-            pattern = new RegExp(value)
-          } catch {
-            throw new BrowserControlError(
-              "invalid_arguments",
-              "Invalid URL wait regex.",
-            )
-          }
-        }
+        const pattern = input.regex ? parseBrowserWaitPattern(value) : undefined
         do {
           signal.throwIfAborted()
           if (tabs.get(target.tabId) !== tab || contents.isDestroyed())
@@ -1241,17 +1223,20 @@ export function registerWorkspaceBrowser(
           "browser_reference_stale",
           "Observe this target in the current turn before typing.",
         )
+      const waitForContent =
+        input.action === "read_page" ||
+        ((input.action === "observe" || input.action === "text") &&
+          input.waitForContent === true)
       if (!entry) {
         entry = claimConnection(key, tab, owner, exclusive, {
           allowBlank: input.action === "network",
-          waitForContent:
-            input.action === "read_page" ||
-            (input.action === "observe" && input.waitForContent === true),
+          waitForContent,
         })
       }
       entry.busy = true
       let observation: JsonObject
       try {
+        if (waitForContent) await entry.connection.waitForPageContent(signal)
         switch (input.action) {
           case "drag_prepare":
           case "drag_drop":
@@ -1290,7 +1275,6 @@ export function registerWorkspaceBrowser(
             observation = await entry.connection.text(input, signal)
             break
           case "read_page":
-            await entry.connection.waitForPageContent(signal)
             observation = await entry.connection.readPage(input, signal)
             break
           case "network":
@@ -1327,8 +1311,6 @@ export function registerWorkspaceBrowser(
             observation = await entry.connection.capture(input, signal)
             break
           case "observe":
-            if (input.waitForContent)
-              await entry.connection.waitForPageContent(signal)
             observation = await entry.connection.observe(
               signal,
               input.frameReference,
