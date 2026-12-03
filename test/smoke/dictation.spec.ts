@@ -85,9 +85,17 @@ test("dictation updates the draft at the caret, can be discarded, and needs a se
           new CustomEvent("speech-fixture", { detail: value }),
         )
       }, event)
+    await expect(editor).toContainText("here")
     await editor.focus()
-    await page.keyboard.press("End")
-    for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowLeft")
+    await editor.evaluate((node) => {
+      const tail = node.querySelector("p")?.lastChild
+      if (!(tail instanceof Text) || !tail.data.endsWith("here"))
+        throw new Error("The draft is missing its trailing text.")
+      const selection = window.getSelection()
+      if (!selection) throw new Error("The editor has no selection.")
+      selection.collapse(tail, tail.data.length - "here".length)
+      document.dispatchEvent(new Event("selectionchange"))
+    })
     const expandedHeight = (await card.boundingBox())?.height ?? 0
     await page.keyboard.press("Meta+Shift+M")
     const finish = page.getByRole("button", { name: "Finish dictation" })
