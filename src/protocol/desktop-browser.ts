@@ -25,6 +25,7 @@ export type BrowserObservationRequest =
   | Readonly<{
       action: "text"
       target: BrowserTarget
+      waitForContent?: true
       frameReference?: string
       offset?: number
       limit?: number
@@ -446,6 +447,27 @@ function parseBrowserReadOptions(
   }
 }
 
+export function parseBrowserWaitPattern(value: string): RegExp {
+  const unescaped = value.replace(/\\[.*+?^${}()[\]|/\\-]/g, "x")
+  if (
+    /[()[\]{}|\\]/.test(unescaped) ||
+    (unescaped.match(/[*+?]/g)?.length ?? 0) > 1
+  )
+    throw new BrowserControlError(
+      "invalid_arguments",
+      "URL wait regex accepts anchors, literals, escaped punctuation, dots and one quantifier.",
+    )
+  try {
+    return new RegExp(value)
+  } catch (cause) {
+    if (!(cause instanceof SyntaxError)) throw cause
+    throw new BrowserControlError(
+      "invalid_arguments",
+      "Invalid URL wait regex.",
+    )
+  }
+}
+
 function parseWorkspaceRequest(value: JsonObject): BrowserWorkspaceRequest {
   const validTab =
     typeof value.tabId === "string" &&
@@ -570,7 +592,9 @@ function parseWorkspaceRequest(value: JsonObject): BrowserWorkspaceRequest {
           Number.isInteger(value.timeoutMs) &&
           value.timeoutMs >= 100 &&
           value.timeoutMs <= 30_000))
-    )
+    ) {
+      if (value.regex === true && typeof value.value === "string")
+        parseBrowserWaitPattern(value.value)
       return {
         action: value.action,
         target,
@@ -581,6 +605,7 @@ function parseWorkspaceRequest(value: JsonObject): BrowserWorkspaceRequest {
           ? { timeoutMs: value.timeoutMs }
           : {}),
       }
+    }
   }
   throw new BrowserControlError(
     "invalid_arguments",
@@ -608,7 +633,8 @@ export function parseBrowserNavigationRequest(
     if (
       (url.protocol === "http:" || url.protocol === "https:") &&
       !url.username &&
-      !url.password
+      !url.password &&
+      url.href.length <= 8192
     ) {
       const observed = parseBrowserObservationRequest({
         action: "observe",
@@ -1373,8 +1399,16 @@ export function parseBrowserObservationRequest(
   if (
     input.action === "text" &&
     Object.keys(input).every((key) =>
-      ["action", "target", "offset", "limit", "frameReference"].includes(key),
+      [
+        "action",
+        "target",
+        "offset",
+        "limit",
+        "frameReference",
+        "waitForContent",
+      ].includes(key),
     ) &&
+    (input.waitForContent === undefined || input.waitForContent === true) &&
     (input.offset === undefined ||
       (typeof input.offset === "number" &&
         Number.isSafeInteger(input.offset) &&
@@ -1395,6 +1429,7 @@ export function parseBrowserObservationRequest(
     return {
       action: "text",
       target: observed.target,
+      ...(input.waitForContent === true ? { waitForContent: true } : {}),
       ...(observed.frameReference
         ? { frameReference: observed.frameReference }
         : {}),

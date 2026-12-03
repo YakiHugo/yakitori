@@ -10,11 +10,18 @@ import {
 } from "../protocol/desktop-browser.ts"
 import type { JsonObject, JsonValue } from "../protocol/events.ts"
 import { isJsonObject } from "../protocol/json.ts"
+import { isBrowserNavigation } from "../protocol/workspace-browser-url.ts"
 import { plainToolName } from "../runtime/tools/tool-name.ts"
 import type {
   RuntimeTool,
   ToolExecutionResult,
 } from "../runtime/tools/types.ts"
+import { browserBatchSchema, runBrowserBatch } from "./browser-batch.ts"
+import {
+  browserInputActions,
+  browserInputFields,
+  browserInputRequest,
+} from "./browser-input-step.ts"
 import { createBrowserDownload } from "./browser-download.ts"
 import {
   browserDataText,
@@ -23,46 +30,6 @@ import {
   browserToolFailure,
 } from "./browser-tool-target.ts"
 import { createBrowserUpload } from "./browser-upload.ts"
-
-const pointerActions = [
-  "click",
-  "hover",
-  "type",
-  "fill",
-  "select",
-  "press",
-  "scroll",
-]
-const pointerFields = {
-  ref: { type: "string" },
-  x: { type: "number" },
-  y: { type: "number" },
-  deltaX: { type: "number" },
-  deltaY: { type: "number" },
-  button: { type: "string", enum: ["left", "middle", "right"] },
-  clickCount: { type: "integer", enum: [1, 2] },
-  text: { type: "string" },
-  key: { type: "string" },
-  modifiers: {
-    type: "array",
-    items: { type: "string", enum: ["Alt", "Control", "Meta", "Shift"] },
-  },
-  options: {
-    type: "array",
-    maxItems: 256,
-    items: {
-      type: "object",
-      additionalProperties: false,
-      minProperties: 1,
-      maxProperties: 1,
-      properties: {
-        value: { type: "string" },
-        label: { type: "string" },
-        index: { type: "integer", minimum: 0 },
-      },
-    },
-  },
-} satisfies JsonObject
 
 const downloadOperations = ["arm", "status", "wait", "cancel", "collect"]
 const operations = [
@@ -74,7 +41,7 @@ const operations = [
   "forward",
   "reload",
   "stop",
-  ...pointerActions,
+  ...browserInputActions,
   "drag",
   "upload",
   "dialog",
@@ -82,32 +49,13 @@ const operations = [
   "batch",
 ]
 
-function stepRequest(step: JsonObject, target: BrowserTarget) {
-  const { ref, ...input } = step
-  if (
-    !pointerActions.includes(String(input.action)) ||
-    ["target", "reference", "tabId", "returnSnapshot"].some((key) =>
-      Object.hasOwn(input, key),
-    )
-  )
-    throw new BrowserControlError(
-      "invalid_arguments",
-      "Batch steps must be input actions in the same tab.",
-    )
-  return parseBrowserRequest({
-    ...input,
-    target,
-    ...(ref === undefined ? {} : { reference: ref }),
-  })
-}
-
 export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
   const upload = createBrowserUpload(browser)
   const download = createBrowserDownload(browser)
   return {
     toolName: plainToolName("browser_act"),
     description:
-      "Operate a managed desktop browser tab with approval. Use new_tab, close_tab, select_tab, navigate, back, forward, reload, stop, click, hover, type, fill, select, press, scroll, drag, upload, dialog, download or batch. New tabs are selected unless background is true. tabId defaults to the active tab; uploads require the tabId that issued the ref. Pin a source URL with expectedUrl. Coordinates are viewport CSS pixels. Batch runs 1–32 fixed input steps in one tab and stops at the first failure. Use returnSnapshot for follow-up state; do not replay an unconfirmed action.",
+      "Operate a managed browser tab with approval. Use browser_inspect read for text and multiple URLs. Take a snapshot for input refs. tabId defaults to the active tab. Uploads require an explicit tabId. New tabs are selected unless background is true. Pin navigation with expectedUrl. Coordinates use viewport CSS pixels. Batch runs up to 32 navigation, wait and input steps on one tab and can finish with text or snapshot. It stops at the first failure. returnSnapshot adds follow-up refs. Input effect describes an immediate observation in the addressed document or control. none means the samples showed no change. The field is omitted when unavailable. Check browser_inspect tabs and snapshot before replaying an action. A link may have opened another tab.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -118,7 +66,7 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
         url: { type: "string" },
         expectedUrl: { type: "string" },
         background: { type: "boolean" },
-        ...pointerFields,
+        ...browserInputFields,
         fromRef: { type: "string" },
         toRef: { type: "string" },
         paths: { type: "array", items: { type: "string" }, maxItems: 256 },
@@ -151,20 +99,7 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
         },
         downloadId: { type: "string" },
         timeoutMs: { type: "integer", minimum: 100, maximum: 30000 },
-        steps: {
-          type: "array",
-          minItems: 1,
-          maxItems: 32,
-          items: {
-            type: "object",
-            required: ["action"],
-            additionalProperties: false,
-            properties: {
-              action: { type: "string", enum: pointerActions },
-              ...pointerFields,
-            },
-          },
-        },
+        steps: browserBatchSchema,
         returnSnapshot: { type: "boolean" },
       },
     },
@@ -200,6 +135,24 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
                 : [],
             )
           : []
+        const destinations =
+          isJsonObject(input) &&
+          input.action === "batch" &&
+          Array.isArray(input.steps) &&
+          input.steps.length <= browserBatchSchema.maxItems
+            ? input.steps.flatMap((step) => {
+                if (
+                  !isJsonObject(step) ||
+                  step.action !== "navigate" ||
+                  typeof step.url !== "string" ||
+                  step.url.length > 8192 ||
+                  !isBrowserNavigation(step.url)
+                )
+                  return []
+                const href = new URL(step.url).href
+                return href.length <= 8192 ? [href] : []
+              })
+            : []
         return {
           kind: "approval",
           action: "browser_action",
@@ -207,6 +160,11 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
             `Browser: ${isJsonObject(input) ? String(input.action) : "operate"}`,
             ...target,
           ].join(" "),
+          ...(destinations.length
+            ? {
+                reason: `Batch navigation destinations: ${destinations.join(", ")}`,
+              }
+            : {}),
         }
       }
       return {
@@ -303,58 +261,21 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
               ? await client.resolveDownload(fields.downloadId, tabId)
               : await client.resolve(tabId))
           if (action === "batch") {
-            if (
-              Object.keys(fields).length !== 1 ||
-              !Array.isArray(fields.steps) ||
-              fields.steps.length < 1 ||
-              fields.steps.length > 32
+            const batch = await runBrowserBatch(
+              fields,
+              { target, url },
+              returnSnapshot === true,
+              client,
+              context.signal,
             )
-              throw new BrowserControlError(
-                "invalid_arguments",
-                "Batch requires 1–32 fixed input steps.",
-              )
-            const steps = fields.steps.map((value) => {
-              if (!isJsonObject(value))
-                throw new BrowserControlError(
-                  "invalid_arguments",
-                  "Each batch step is an input object.",
-                )
-              return stepRequest(value, target)
-            })
-            const completed: JsonObject[] = []
-            for (const step of steps) {
-              try {
-                completed.push(browserModelResult(await client.request(step)))
-              } catch (cause) {
-                const failure = browserToolFailure(cause)
-                return {
-                  ...failure,
-                  content: browserDataText(
-                    "browser-action-result",
-                    JSON.stringify({
-                      tabId: target.tabId,
-                      completedSteps: completed.length,
-                      steps: completed,
-                      code: failure.code,
-                      message: failure.message,
-                    }),
-                  ),
-                  output: {
-                    tabId: target.tabId,
-                    completedSteps: completed.length,
-                    steps: completed,
-                  },
-                }
-              }
-            }
-            result = {
-              target,
-              completedSteps: completed.length,
-              steps: completed,
-            }
-          } else if (pointerActions.includes(String(action))) {
+            if (!batch.ok) return batch
+            result = batch.output
+          } else if (browserInputActions.includes(String(action))) {
             result = await client.request(
-              stepRequest({ action: String(action), ...fields }, target),
+              browserInputRequest(
+                { action: String(action), ...fields },
+                target,
+              ),
             )
           } else if (
             [
@@ -499,7 +420,7 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
               receipt = await withChooserCleanup(
                 async () => {
                   await client.request(
-                    stepRequest({ action: "click", ref }, target),
+                    browserInputRequest({ action: "click", ref }, target),
                   )
                   const deadline = performance.now() + 750
                   for (;;) {
@@ -534,7 +455,7 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
             const trigger =
               ref === undefined
                 ? undefined
-                : stepRequest({ action: "click", ref }, target)
+                : browserInputRequest({ action: "click", ref }, target)
             const receipt = await download.execute(
               {
                 ...parameters,
@@ -578,8 +499,15 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
         const output: Record<string, JsonValue> = {
           ...browserModelResult({ target, ...result }),
         }
-        if (result.dispatched === false) output.noEffect = true
-        if (returnSnapshot && action !== "close_tab") {
+        if (result.dispatched === false) {
+          output.noEffect = true
+          output.effect ??= "none"
+        }
+        if (
+          returnSnapshot &&
+          action !== "close_tab" &&
+          !(action === "batch" && result.snapshot)
+        ) {
           try {
             const observed = browserModelResult(
               await client.request({

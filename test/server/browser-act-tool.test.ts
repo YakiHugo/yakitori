@@ -176,6 +176,31 @@ it("waits for content only when a navigation or batch needs a follow-up snapshot
   }
 })
 
+it("reports an unavailable history action as having no effect and preserves observed input navigation", async () => {
+  const tool = createBrowserActTool({
+    async request(request) {
+      if (request.action === "target")
+        return { target, url: "https://page.test/" }
+      if (request.action === "back") return { target, dispatched: false }
+      if (request.action === "click")
+        return { target, delivered: true, effect: "navigated" }
+      throw new Error("Unexpected browser action.")
+    },
+    async finishTurn() {},
+    async closeSession() {},
+  })
+  expect(await tool.execute({ action: "back" }, context)).toMatchObject({
+    ok: true,
+    output: { dispatched: false, noEffect: true, effect: "none" },
+  })
+  expect(
+    await tool.execute({ action: "click", ref: "e1" }, context),
+  ).toMatchObject({
+    ok: true,
+    output: { delivered: true, effect: "navigated" },
+  })
+})
+
 it("names local-file disclosures in browser approval and refuses a context-dependent upload target", async () => {
   const tool = createBrowserActTool({
     async request() {

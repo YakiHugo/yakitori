@@ -21,6 +21,8 @@ const MAX_REDIRECTS = 5
 const MAX_BODY_BYTES = 5 * 1024 * 1024
 const MAX_TEXT_CHARACTERS = 100_000
 const DEFAULT_TIMEOUT_MS = 30_000
+const renderedPageHint =
+  "If the desktop browser is available, use browser_inspect read with the URL for rendered page text."
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const TEXTUAL_APPLICATION_TYPES = new Set([
@@ -144,12 +146,12 @@ export function createWebFetchTool(
         if (timeout.signal.aborted) {
           return failure(
             "fetch_timeout",
-            `web_fetch timed out after ${Math.round(limits.timeoutMs / 1_000)}s waiting for ${current.href}.`,
+            `web_fetch timed out after ${Math.round(limits.timeoutMs / 1_000)}s waiting for ${current.href}. ${renderedPageHint}`,
           )
         }
         return failure(
           "network_error",
-          `web_fetch failed to fetch ${current.href}: ${error instanceof Error ? error.message : String(error)}`,
+          `web_fetch failed to fetch ${current.href}: ${error instanceof Error ? error.message : String(error)}. ${renderedPageHint}`,
         )
       } finally {
         clearTimeout(timer)
@@ -213,9 +215,12 @@ async function buildResult(
   const kind = classifyContentType(contentType)
   if (kind === "binary") {
     await response.body?.cancel()
+    const hint = contentType?.trimStart().toLowerCase().startsWith("image/")
+      ? " To view the image with the desktop browser and an image-capable model, use browser_act new_tab with background:true, then browser_inspect screenshot with the returned tabId."
+      : ""
     return failure(
       "unsupported_content_type",
-      `web_fetch cannot return "${contentType ?? "unknown"}" content from ${url.href}. Only textual content (HTML, text/*, JSON, XML) is supported.`,
+      `web_fetch cannot return "${contentType ?? "unknown"}" content from ${url.href}. Only textual content (HTML, text/*, JSON, XML) is supported.${hint}`,
     )
   }
 
@@ -242,6 +247,9 @@ async function buildResult(
     : rendered
   const statusLine = `HTTP ${response.status}${response.statusText === "" ? "" : ` ${response.statusText}`}`
   const markers = [
+    ...(kind === "html" && response.ok && decoded.trim() && !rendered.trim()
+      ? [renderedPageHint]
+      : []),
     ...(body.truncated
       ? [
           `(Response body exceeded ${limits.maxBodyBytes} bytes; content truncated.)`,
