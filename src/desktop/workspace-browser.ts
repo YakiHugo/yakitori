@@ -12,6 +12,7 @@ import {
 } from "electron"
 import {
   BrowserControlError,
+  browserMaxActiveRequests,
   browserRequestMutates,
   type BrowserOwner,
   type DesktopBrowser,
@@ -51,6 +52,8 @@ export function registerWorkspaceBrowser(
   window: BrowserWindow,
 ): DesktopBrowser {
   const tabs = new Map<string, BrowserTab>()
+  // Reads enter the workspace catalog only when a successful caller keeps them.
+  const reading = new Map<string, { tab: BrowserTab; owner: BrowserOwner }>()
   const loads = new Set<string>()
   const viewRequests = new BrowserViewRequests(window)
   let showing = false
@@ -95,7 +98,7 @@ export function registerWorkspaceBrowser(
     tab: BrowserTab,
     owner: BrowserOwner,
     exclusive: boolean,
-    allowBlank = false,
+    options: { allowBlank?: boolean; waitForContent?: boolean } = {},
   ) => {
     const contents = tab.view.webContents
     const entry = {
@@ -105,7 +108,7 @@ export function registerWorkspaceBrowser(
       connection: new BrowserDocumentConnection(
         contents,
         (signal) => waitForView(tabId, tab, signal),
-        { telemetry: tab.telemetry, allowBlank },
+        { telemetry: tab.telemetry, ...options },
       ),
       busy: false,
       exclusive,
@@ -122,9 +125,28 @@ export function registerWorkspaceBrowser(
     if (failures.length)
       throw new BrowserControlError(
         "browser_cleanup_failed",
-        "Owned browser input or download cleanup could not be confirmed.",
+        "Owned browser resource cleanup could not be confirmed.",
         { cause: new AggregateError(failures) },
       )
+  }
+  async function disposeRead(tab: BrowserTab) {
+    const contents = tab.view.webContents
+    if (contents.isDestroyed()) return
+    const destroyed = Promise.withResolvers<void>()
+    contents.once("destroyed", destroyed.resolve)
+    // Report a stalled native close within the IPC cancellation grace period.
+    // The owning turn keeps the view until Electron confirms its destruction.
+    const timer = setTimeout(
+      () => destroyed.reject(new Error("Read tab is still live.")),
+      3_000,
+    )
+    try {
+      contents.close({ waitForBeforeUnload: false })
+      await destroyed.promise
+    } finally {
+      clearTimeout(timer)
+      contents.off("destroyed", destroyed.resolve)
+    }
   }
   const finishTurn = async (owner: BrowserOwner) => {
     const owned = [...connections].filter(([, entry]) =>
@@ -137,6 +159,9 @@ export function registerWorkspaceBrowser(
       await confirmCleanup([
         Promise.resolve().then(() => viewRequests.finishTurn(owner)),
         ...owned.map(([key, entry]) => closeConnection(key, entry)),
+        ...[...reading.values()]
+          .filter((read) => sameOwner(read.owner, owner))
+          .map((read) => disposeRead(read.tab)),
         downloads.finishTurn(owner),
       ])
     } finally {
@@ -180,6 +205,17 @@ export function registerWorkspaceBrowser(
     callback(false),
   )
   profile.setPermissionCheckHandler(() => false)
+  const preventReadDownload = (
+    event: Electron.Event,
+    _item: Electron.DownloadItem,
+    contents: WebContents,
+  ) => {
+    if (
+      [...reading.values()].some(({ tab }) => tab.view.webContents === contents)
+    )
+      event.preventDefault()
+  }
+  profile.on("will-download", preventReadDownload)
   const downloads = new BrowserDownloads(profile)
 
   function state(tabId: string, tab: BrowserTab): WorkspaceBrowserState {
@@ -253,9 +289,15 @@ export function registerWorkspaceBrowser(
   function create(
     tabId: string,
     url?: string,
-    popup?: { openerTabId: string; options: BrowserWindowConstructorOptions },
-    ownerSessionId?: string,
+    options: {
+      popup?: { openerTabId: string; options: BrowserWindowConstructorOptions }
+      ownerSessionId?: string
+      read?: { owner: BrowserOwner; keep: boolean }
+    } = {},
   ): BrowserTab {
+    const { popup, ownerSessionId } = options
+    if (reading.has(tabId))
+      throw new BrowserControlError("browser_busy", "A read owns this tab ID.")
     const existing = tabs.get(tabId)
     if (existing) return existing
     const initialUrl = url ? normalizeBrowserUrl(url) : undefined
@@ -268,6 +310,7 @@ export function registerWorkspaceBrowser(
         contextIsolation: true,
         nodeIntegration: false,
         webSecurity: true,
+        ...(options.read && !options.read.keep ? { disableDialogs: true } : {}),
       },
     })
     const tab: BrowserTab = {
@@ -279,7 +322,8 @@ export function registerWorkspaceBrowser(
       ...(popup ? { openerTabId: popup.openerTabId } : {}),
       ...(ownerSessionId === undefined ? {} : { ownerSessionId }),
     }
-    tabs.set(tabId, tab)
+    if (options.read) reading.set(tabId, { tab, owner: options.read.owner })
+    else tabs.set(tabId, tab)
     view.setVisible(false)
     const initialBounds = window.getContentBounds()
     view.setBounds({
@@ -337,15 +381,18 @@ export function registerWorkspaceBrowser(
     })
     contents.setWindowOpenHandler(({ url: target }) => {
       // Bound renderer allocations from untrusted pages, regardless of origin.
-      if (!isBrowserNavigation(target) || tabs.size >= 32)
+      if (
+        reading.has(tabId) ||
+        !isBrowserNavigation(target) ||
+        tabs.size + reading.size >= 32
+      )
         return { action: "deny" }
       return {
         action: "allow",
         createWindow(options) {
           const id = `popup_${randomUUID()}`
           const child = create(id, undefined, {
-            openerTabId: tabId,
-            options,
+            popup: { openerTabId: tabId, options },
           })
           publish(id, child)
           return child.view.webContents
@@ -353,11 +400,12 @@ export function registerWorkspaceBrowser(
       }
     })
     contents.once("destroyed", () => {
-      if (tabs.get(tabId) === tab) {
-        tabs.delete(tabId)
+      if (reading.get(tabId)?.tab === tab || tabs.get(tabId) === tab) {
+        const wasPublished = tabs.delete(tabId)
+        reading.delete(tabId)
         if (activeTabId === tabId) activeTabId = undefined
         if (!window.isDestroyed()) window.contentView.removeChildView(tab.view)
-        notifyClosed(tabId)
+        if (wasPublished) notifyClosed(tabId)
       }
     })
     contents.on(
@@ -632,17 +680,19 @@ export function registerWorkspaceBrowser(
         closed: true,
       } satisfies WorkspaceBrowserState)
   }
+  function closeWorkspaceTabs() {
+    for (const [tabId, tab] of tabs) closeTab(tabId, tab)
+    for (const { tab } of reading.values())
+      if (!tab.view.webContents.isDestroyed())
+        tab.view.webContents.close({ waitForBeforeUnload: false })
+  }
   window.webContents.on(
     "did-start-navigation",
     (_event, _url, inPlace, mainFrame) => {
-      if (mainFrame && !inPlace) {
-        for (const [tabId, tab] of tabs) closeTab(tabId, tab)
-      }
+      if (mainFrame && !inPlace) closeWorkspaceTabs()
     },
   )
-  window.webContents.on("render-process-gone", () => {
-    for (const [tabId, tab] of tabs) closeTab(tabId, tab)
-  })
+  window.webContents.on("render-process-gone", closeWorkspaceTabs)
   for (const [name, handler] of Object.entries(handlers)) {
     ipcMain.handle(`yakitori:browser-${name}`, (event, input: unknown) => {
       requireTrustedSender(event.sender, event.senderFrame, window)
@@ -653,6 +703,7 @@ export function registerWorkspaceBrowser(
   }
   window.on("closed", () => {
     viewRequests.close()
+    profile.off("will-download", preventReadDownload)
     void downloads
       .close()
       .catch((cause: unknown) =>
@@ -660,11 +711,15 @@ export function registerWorkspaceBrowser(
       )
     for (const name of Object.keys(handlers))
       ipcMain.removeHandler(`yakitori:browser-${name}`)
-    for (const tab of tabs.values()) {
+    for (const tab of [
+      ...tabs.values(),
+      ...[...reading.values()].map((read) => read.tab),
+    ]) {
       if (!tab.view.webContents.isDestroyed())
         tab.view.webContents.close({ waitForBeforeUnload: false })
     }
     tabs.clear()
+    reading.clear()
   })
   return {
     async request(input, owner, signal = new AbortController().signal) {
@@ -691,13 +746,98 @@ export function registerWorkspaceBrowser(
           active: tabId === activeTabId,
         }
       }
+      if (input.action === "read_url") {
+        const { tabId, url } = input
+        // Failed native closes still consume a renderer until the owning turn drains them.
+        if (reading.size >= browserMaxActiveRequests)
+          throw new BrowserControlError(
+            "browser_busy",
+            "The background read views are busy or awaiting cleanup.",
+          )
+        if (tabs.has(tabId) || connections.has(tabId))
+          throw new BrowserControlError(
+            "browser_target_changed",
+            "The requested read tab already exists.",
+          )
+        if (!isBrowserNavigation(url))
+          throw new BrowserControlError(
+            "invalid_arguments",
+            "Use an HTTP(S) address without credentials.",
+          )
+        const tab = create(tabId, undefined, {
+          read: { owner, keep: input.keep === true },
+          ownerSessionId: owner.sessionId,
+        })
+        let entry: OwnedConnection | undefined,
+          retained = false
+        const loadFailed = new AbortController()
+        try {
+          entry = claimConnection(tabId, tab, owner, true, {
+            waitForContent: true,
+          })
+          entry.busy = true
+          const contents = tab.view.webContents
+          // A usable document can precede did-finish-load (e.g. a stalled image).
+          // The hidden view owns this navigation until disposal or publication.
+          void contents.loadURL(url).catch((cause: unknown) => {
+            loadFailed.abort(
+              cause instanceof Error && "errno" in cause
+                ? new BrowserControlError(
+                    "browser_navigation_unconfirmed",
+                    cause.message,
+                    { cause },
+                  )
+                : cause,
+            )
+          })
+          const readSignal = AbortSignal.any([signal, loadFailed.signal])
+          await entry.connection.waitForPageContent(readSignal)
+          const page = await entry.connection.readPage(input, readSignal)
+          readSignal.throwIfAborted()
+          if (reading.get(tabId)?.tab !== tab || contents.isDestroyed())
+            throw new BrowserControlError(
+              "browser_target_changed",
+              "The read tab closed during observation.",
+            )
+          const { target, title } = item(tabId, tab)
+          if (input.keep) {
+            tabs.set(tabId, tab)
+            publish(tabId, tab)
+            reading.delete(tabId)
+            retained = true
+          }
+          return {
+            title,
+            ...page,
+            ...(retained ? { target } : {}),
+          }
+        } catch (cause) {
+          if (
+            !(
+              cause instanceof BrowserControlError &&
+              cause.code === "browser_cleanup_failed"
+            )
+          )
+            loadFailed.signal.throwIfAborted()
+          throw cause
+        } finally {
+          if (entry) entry.busy = false
+          if (!retained)
+            await confirmCleanup([
+              disposeRead(tab),
+              ...(entry ? [closeConnection(tabId, entry)] : []),
+            ])
+        }
+      }
       if (input.action === "new_tab") {
         if (tabs.has(input.tabId))
           throw new BrowserControlError(
             "browser_target_changed",
             "The requested new tab already exists.",
           )
-        const tab = create(input.tabId, input.url, undefined, owner.sessionId)
+        const tab = create(input.tabId, input.url, {
+          ownerSessionId: owner.sessionId,
+        })
         publish(input.tabId, tab)
         return item(input.tabId, tab)
       }
@@ -1000,7 +1140,9 @@ export function registerWorkspaceBrowser(
         const navigationEntry =
           current ??
           (tab.ownerSessionId && isBrowserNavigation(contents.getURL())
-            ? claimConnection(target.tabId, tab, owner, true, true)
+            ? claimConnection(target.tabId, tab, owner, true, {
+                allowBlank: true,
+              })
             : undefined)
         if (navigationEntry) {
           navigationEntry.busy = true
@@ -1088,6 +1230,7 @@ export function registerWorkspaceBrowser(
       if (
         !entry &&
         input.action !== "observe" &&
+        input.action !== "read_page" &&
         input.action !== "capture" &&
         input.action !== "text" &&
         input.action !== "wait" &&
@@ -1099,13 +1242,12 @@ export function registerWorkspaceBrowser(
           "Observe this target in the current turn before typing.",
         )
       if (!entry) {
-        entry = claimConnection(
-          key,
-          tab,
-          owner,
-          exclusive,
-          input.action === "network",
-        )
+        entry = claimConnection(key, tab, owner, exclusive, {
+          allowBlank: input.action === "network",
+          waitForContent:
+            input.action === "read_page" ||
+            (input.action === "observe" && input.waitForContent === true),
+        })
       }
       entry.busy = true
       let observation: JsonObject
@@ -1147,6 +1289,10 @@ export function registerWorkspaceBrowser(
           case "text":
             observation = await entry.connection.text(input, signal)
             break
+          case "read_page":
+            await entry.connection.waitForPageContent(signal)
+            observation = await entry.connection.readPage(input, signal)
+            break
           case "network":
             observation = await entry.connection.network(
               input.offset,
@@ -1181,6 +1327,8 @@ export function registerWorkspaceBrowser(
             observation = await entry.connection.capture(input, signal)
             break
           case "observe":
+            if (input.waitForContent)
+              await entry.connection.waitForPageContent(signal)
             observation = await entry.connection.observe(
               signal,
               input.frameReference,
@@ -1232,6 +1380,9 @@ export function registerWorkspaceBrowser(
             }
           }),
         downloads.finishSession(sessionId),
+        ...[...reading.values()]
+          .filter((read) => read.owner.sessionId === sessionId)
+          .map((read) => disposeRead(read.tab)),
       ])
     },
   }

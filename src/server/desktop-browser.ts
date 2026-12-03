@@ -112,7 +112,8 @@ export function createDesktopBrowserClient(
       const action: string | undefined =
         operation.operation === "request" ? operation.input.action : undefined
       const operationDeadline =
-        action && ["navigate", "wait", "download_wait"].includes(action)
+        action &&
+        ["navigate", "read_url", "wait", "download_wait"].includes(action)
           ? 45_000
           : 15_000
       let grace: ReturnType<typeof setTimeout> | undefined

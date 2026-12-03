@@ -22,6 +22,8 @@ function fixture(
     blocked?: boolean
     nodes?: unknown[]
     devTools?: boolean
+    url?: string
+    stalledText?: boolean
     failDetach?: boolean
   } = {},
 ) {
@@ -34,7 +36,7 @@ function fixture(
     isDestroyed: () => false,
     isLoadingMainFrame: () => false,
     isDevToolsOpened: () => options.devTools ?? false,
-    getURL: () => "https://owned.test/",
+    getURL: () => options.url ?? "https://owned.test/",
     debugger: {
       on: events.on.bind(events),
       off: events.off.bind(events),
@@ -60,6 +62,10 @@ function fixture(
               },
             },
           }
+        if (options.stalledText && method === "Page.createIsolatedWorld")
+          return { executionContextId: 1 }
+        if (options.stalledText && method === "Runtime.evaluate")
+          return new Promise(() => {})
         if (method === "Accessibility.getFullAXTree") {
           started.resolve()
           if (options.blocked) return new Promise(() => {})
@@ -251,4 +257,25 @@ it("offers input references only for text controls, including when a label has t
     ref: expect.stringMatching(/^e[1-9][0-9]*$/),
     role: "textbox",
   })
+})
+
+it("releases a provisional blank tab when its content wait is cancelled", async () => {
+  const f = fixture({ url: "about:blank" })
+  const controller = new AbortController()
+  const connection = new BrowserDocumentConnection(f.contents, undefined, {
+    waitForContent: true,
+  })
+  const wait = connection.waitForPageContent(controller.signal)
+  controller.abort()
+  await expect(wait).rejects.toThrow()
+  expect(f.attached()).toBe(false)
+})
+
+it("releases a stalled renderer probe at the content-readiness deadline", async () => {
+  const f = fixture({ stalledText: true })
+  const connection = new BrowserDocumentConnection(f.contents)
+  await expect(
+    connection.waitForPageContent(new AbortController().signal),
+  ).rejects.toMatchObject({ code: "browser_unready" })
+  expect(f.attached()).toBe(false)
 })

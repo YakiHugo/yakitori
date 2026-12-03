@@ -342,7 +342,20 @@ it("waits for parent cancellation acknowledgement and discards a late successful
   }
 })
 
-it("drains pending requests before acknowledging the owning turn cleanup", async () => {
+it.each([
+  { input: { action: "list" }, code: "browser_cancelled" },
+  {
+    input: {
+      action: "read_url",
+      tabId: "agent_tab_pending",
+      url: "https://fixture.test/",
+    },
+    code: "browser_navigation_unconfirmed",
+  },
+])("drains $input.action before acknowledging the owning turn cleanup", async ({
+  input,
+  code,
+}) => {
   const started = Promise.withResolvers<void>(),
     aborted = Promise.withResolvers<void>(),
     releaseRead = Promise.withResolvers<void>(),
@@ -370,7 +383,7 @@ it("drains pending requests before acknowledging the owning turn cleanup", async
   })
   try {
     const read = f.nextResult()
-    f.server.child.send({ type: "test/request", input: { action: "list" } })
+    f.server.child.send({ type: "test/request", input })
     await started.promise
     let finished = false
     const cleanup = f.nextResult("test/finish").then((result) => {
@@ -381,7 +394,7 @@ it("drains pending requests before acknowledging the owning turn cleanup", async
     await aborted.promise
     expect(finished).toBe(false)
     releaseRead.resolve()
-    expect(await read).toMatchObject({ ok: false, code: "browser_cancelled" })
+    expect(await read).toMatchObject({ ok: false, code })
     await cleaning.promise
     expect(finished).toBe(false)
     releaseCleanup.resolve()

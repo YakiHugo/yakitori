@@ -27,19 +27,18 @@ function fixture() {
 
 afterEach(() => vi.useRealTimers())
 
-it("allows navigation past the ordinary deadline and bounds missing cancellation acknowledgement", async () => {
+it.each([
+  { action: "navigate", target, fromUrl: "", url: "https://fixture.test/" },
+  {
+    action: "read_url",
+    tabId: "agent_tab_fixture",
+    url: "https://fixture.test/",
+  },
+] as const)("allows $action past the ordinary deadline and bounds missing cancellation acknowledgement", async (request) => {
   const { client, messages } = fixture()
   try {
     const rejected = expect(
-      client.request(
-        {
-          action: "navigate",
-          target,
-          fromUrl: "",
-          url: "https://fixture.test/",
-        },
-        owner,
-      ),
+      client.request(request, owner),
     ).rejects.toMatchObject({ code: "browser_timeout" })
     await vi.advanceTimersByTimeAsync(15_000)
     expect(messages.map(({ type }) => type)).toEqual([

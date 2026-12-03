@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process"
 import {
   BrowserControlError,
+  browserMaxActiveRequests,
   type BrowserOwner,
   browserRequestMutates,
   type DesktopBrowser,
@@ -129,11 +130,11 @@ export function bindDesktopBrowserRequests(
     const parsedOwner = () =>
       parseBrowserOwner("owner" in value ? value.owner : undefined)
     if ("operation" in value && value.operation === "request") {
-      if (active.size >= 4) {
+      if (active.size >= browserMaxActiveRequests) {
         void reply(requestId, async () => {
           throw new BrowserControlError(
             "browser_busy",
-            "The desktop browser safety bound is four active requests.",
+            `The desktop browser safety bound is ${browserMaxActiveRequests} active requests.`,
           )
         })
         return
@@ -167,7 +168,7 @@ export function bindDesktopBrowserRequests(
               )
                 throw new BrowserControlError(
                   "browser_busy",
-                  "Browser cleanup is in progress or the four-request safety bound was reached.",
+                  "Browser cleanup is in progress.",
                 )
               attempted = true
               return browser.request(input, owner, cancellation.signal)
@@ -175,7 +176,7 @@ export function bindDesktopBrowserRequests(
             cancellation.signal,
             () =>
               attempted && browserRequestMutates(input)
-                ? input.action === "navigate"
+                ? input.action === "navigate" || input.action === "read_url"
                   ? "navigate"
                   : "input"
                 : undefined,

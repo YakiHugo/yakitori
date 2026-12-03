@@ -6,6 +6,7 @@ import {
   type DesktopBrowser,
 } from "../protocol/desktop-browser.ts"
 import type { JsonObject } from "../protocol/events.ts"
+import { isJsonObject } from "../protocol/json.ts"
 
 type BrowserTurn = {
   owner: BrowserOwner
@@ -62,7 +63,8 @@ export class BrowserControl implements DesktopBrowser {
       input.action === "download_target"
     )
       return this.#browser.request(input, owner, signal)
-    const tabId = input.action === "new_tab" ? input.tabId : input.target.tabId
+    const createsTab = input.action === "new_tab" || input.action === "read_url"
+    const tabId = createsTab ? input.tabId : input.target.tabId
     const previous = this.#tabs.get(tabId)
     let lease = previous
     if (lease?.cleanupPending)
@@ -86,7 +88,7 @@ export class BrowserControl implements DesktopBrowser {
       lease = { turn, active: 0, exclusive: false, cleanupPending: false }
       this.#tabs.set(tabId, lease)
     }
-    if (input.action !== "new_tab") {
+    if (!createsTab) {
       if (lease.instanceId && lease.instanceId !== input.target.instanceId)
         throw new BrowserControlError(
           "browser_target_changed",
@@ -98,7 +100,18 @@ export class BrowserControl implements DesktopBrowser {
     if (browserRequestMutates(input)) lease.exclusive = true
     lease.active++
     try {
-      return await this.#browser.request(input, owner, signal)
+      const result = await this.#browser.request(input, owner, signal)
+      if (input.action === "read_url" && input.keep) {
+        const target = result.target
+        if (
+          !isJsonObject(target) ||
+          target.tabId !== tabId ||
+          typeof target.instanceId !== "string"
+        )
+          throw new Error("The desktop did not identify the retained read tab.")
+        lease.instanceId = target.instanceId
+      }
+      return result
     } catch (cause) {
       if (
         cause instanceof BrowserControlError &&

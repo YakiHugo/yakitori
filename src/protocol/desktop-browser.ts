@@ -1,5 +1,16 @@
 import type { JsonObject } from "./events.ts"
 import { isJsonObject } from "./json.ts"
+import { isBrowserNavigation } from "./workspace-browser-url.ts"
+
+// Bound concurrent desktop requests. A multi-page read can occupy one such wave.
+export const browserMaxActiveRequests = 4
+// One page fits the existing 64 KiB text budget even with four-byte Unicode characters.
+export const browserReadMaxChars = 16_384
+export type BrowserReadOptions = Readonly<{
+  selector?: string
+  offset?: number
+  maxChars?: number
+}>
 
 export type BrowserTarget = Readonly<{
   tabId: string
@@ -9,6 +20,8 @@ export type BrowserTarget = Readonly<{
 export type BrowserObservationRequest =
   | Readonly<{ action: "list"; offset?: number }>
   | Readonly<{ action: "frames"; target: BrowserTarget; offset?: number }>
+  | (Readonly<{ action: "read_page"; target: BrowserTarget }> &
+      BrowserReadOptions)
   | Readonly<{
       action: "text"
       target: BrowserTarget
@@ -19,6 +32,7 @@ export type BrowserObservationRequest =
   | Readonly<{
       action: "observe"
       target: BrowserTarget
+      waitForContent?: true
       frameReference?: string
       interactiveOnly?: boolean
       scopeRef?: string
@@ -369,6 +383,13 @@ type BrowserWorkspaceRequest =
   | Readonly<{ action: "target"; tabId?: string }>
   | Readonly<{ action: "download_target"; downloadId: string }>
   | Readonly<{ action: "new_tab"; tabId: string; url?: string }>
+  | (Readonly<{
+      action: "read_url"
+      tabId: string
+      url: string
+      keep?: boolean
+    }> &
+      BrowserReadOptions)
   | Readonly<{
       action: "back" | "forward" | "reload" | "stop"
       target: BrowserTarget
@@ -394,6 +415,37 @@ type BrowserWorkspaceRequest =
       timeoutMs?: number
     }>
 
+function parseBrowserReadOptions(
+  value: Record<string, unknown>,
+): BrowserReadOptions {
+  const { selector, offset, maxChars } = value
+  if (
+    // Bound the CSS expression evaluated in the page's isolated world.
+    (selector !== undefined &&
+      (typeof selector !== "string" ||
+        !selector.trim() ||
+        selector.length > 4096)) ||
+    (offset !== undefined &&
+      (typeof offset !== "number" ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0)) ||
+    (maxChars !== undefined &&
+      (typeof maxChars !== "number" ||
+        !Number.isInteger(maxChars) ||
+        maxChars < 1 ||
+        maxChars > browserReadMaxChars))
+  )
+    throw new BrowserControlError(
+      "invalid_arguments",
+      `Read accepts a nonempty CSS selector (up to 4096 characters), a nonnegative character offset and maxChars from 1 to ${browserReadMaxChars}.`,
+    )
+  return {
+    ...(selector === undefined ? {} : { selector }),
+    ...(offset === undefined ? {} : { offset }),
+    ...(maxChars === undefined ? {} : { maxChars }),
+  }
+}
+
 function parseWorkspaceRequest(value: JsonObject): BrowserWorkspaceRequest {
   const validTab =
     typeof value.tabId === "string" &&
@@ -417,27 +469,36 @@ function parseWorkspaceRequest(value: JsonObject): BrowserWorkspaceRequest {
   )
     return { action: "download_target", downloadId: value.downloadId }
   if (
-    value.action === "new_tab" &&
-    only("tabId", "url") &&
+    (value.action === "new_tab" || value.action === "read_url") &&
     validTab &&
     String(value.tabId).startsWith("agent_tab_")
   ) {
-    let url: string | undefined
-    if (
-      value.url !== undefined &&
+    const url =
       typeof value.url === "string" &&
       value.url.length <= 8192 &&
-      URL.canParse(value.url)
-    ) {
-      const candidate = new URL(value.url)
+      isBrowserNavigation(value.url)
+        ? new URL(value.url).href
+        : undefined
+    if (value.action === "read_url") {
       if (
-        ["http:", "https:"].includes(candidate.protocol) &&
-        !candidate.username &&
-        !candidate.password
+        !only("tabId", "url", "selector", "offset", "maxChars", "keep") ||
+        !url ||
+        url.length > 8192 ||
+        (value.keep !== undefined && typeof value.keep !== "boolean")
       )
-        url = candidate.href
+        throw new BrowserControlError(
+          "invalid_arguments",
+          "URL reads accept an absolute HTTP(S) URL without credentials, optional selector, offset, maxChars and boolean keep.",
+        )
+      return {
+        action: "read_url",
+        tabId: String(value.tabId),
+        url,
+        ...(value.keep === undefined ? {} : { keep: value.keep }),
+        ...parseBrowserReadOptions(value),
+      }
     }
-    if (value.url === undefined || url)
+    if (only("tabId", "url") && (value.url === undefined || url))
       return {
         action: "new_tab",
         tabId: String(value.tabId),
@@ -1150,6 +1211,8 @@ const requestMutates: Record<BrowserRequest["action"], boolean> = {
   target: false,
   download_target: false,
   new_tab: true,
+  read_url: true,
+  read_page: false,
   back: true,
   forward: true,
   reload: true,
@@ -1203,6 +1266,7 @@ export function parseBrowserRequest(value: unknown): BrowserRequest {
       "target",
       "download_target",
       "new_tab",
+      "read_url",
       "back",
       "forward",
       "reload",
@@ -1288,6 +1352,25 @@ export function parseBrowserObservationRequest(
       "Browser action must be an own field.",
     )
   if (
+    input.action === "read_page" &&
+    Object.hasOwn(input, "target") &&
+    Object.keys(input).every((key) =>
+      ["action", "target", "selector", "offset", "maxChars"].includes(key),
+    )
+  ) {
+    const observed = parseBrowserObservationRequest({
+      action: "observe",
+      target: input.target,
+    })
+    if (observed.action !== "observe")
+      throw new Error("Invalid browser target parser result.")
+    return {
+      action: "read_page",
+      target: observed.target,
+      ...parseBrowserReadOptions(input),
+    }
+  }
+  if (
     input.action === "text" &&
     Object.keys(input).every((key) =>
       ["action", "target", "offset", "limit", "frameReference"].includes(key),
@@ -1364,8 +1447,10 @@ export function parseBrowserObservationRequest(
         "frameReference",
         "interactiveOnly",
         "scopeRef",
+        "waitForContent",
       ].includes(key),
     ) &&
+    (input.waitForContent === undefined || input.waitForContent === true) &&
     (input.frameReference === undefined ||
       (typeof input.frameReference === "string" &&
         /^browser_frame_[a-f0-9-]{36}$/.test(input.frameReference))) &&
@@ -1394,6 +1479,7 @@ export function parseBrowserObservationRequest(
     )
       return {
         action: "observe",
+        ...(input.waitForContent === true ? { waitForContent: true } : {}),
         target: {
           tabId: target.tabId,
           webContentsId: target.webContentsId,
