@@ -1,8 +1,12 @@
 import { basename } from "node:path"
+import {
+  type HereDocumentInput,
+  isDesktopInputCommand,
+} from "./desktop-input-command.ts"
 
-export type CatastrophicCommandMatch = {
-  readonly rule: "rm_root" | "wipe_disk" | "halt" | "fork_bomb"
-}
+type BlockedCommand = Readonly<{
+  rule: "rm_root" | "wipe_disk" | "halt" | "fork_bomb" | "desktop_input"
+}>
 
 const ROOT_CHILDREN = new Set([
   "/usr",
@@ -21,19 +25,34 @@ const ROOT_CHILDREN = new Set([
 ])
 
 const HALT_COMMANDS = new Set(["shutdown", "reboot", "halt", "poweroff"])
+// Bound repeated scanning of nested wrapper arguments and shell program text.
+const MAX_COMMAND_WRAPPERS = 4
 
 /**
- * A deliberately small last-chance fuse for commands that would destroy the
- * host. This is not a parser or a sandbox: uncertain shell syntax fails open.
+ * Recognize explicit host-destructive and desktop-input invocations. The shell
+ * still executes arbitrary programs; uncertain syntax follows normal approval.
  */
-export function matchCatastrophicCommand(
+export function matchBlockedCommand(
   command: string,
-): CatastrophicCommandMatch | undefined {
+): BlockedCommand | undefined {
+  return inspectCommand(command, 0)
+}
+
+function inspectCommand(
+  command: string,
+  shellDepth: number,
+): BlockedCommand | undefined {
   if (command.replace(/[\t\n\r ]+/g, "") === ":(){:|:&};:") {
     return { rule: "fork_bomb" }
   }
 
-  const heredocs = stripHeredocBodies(command)
+  const heredocs = command.includes("<<")
+    ? stripHeredocBodies(command)
+    : {
+        executable: command,
+        substitutions: [],
+        stdinSources: new Map<string, CommandSource[]>(),
+      }
   if (heredocs === undefined) return undefined
   const sources = executableSources(heredocs.executable)
   if (sources === undefined) return undefined
@@ -42,12 +61,24 @@ export function matchCatastrophicCommand(
     if (nested === undefined) return undefined
     sources.push(...nested)
   }
-  const segments = sources.flatMap(
-    (source) => splitExecutableSegments(source) ?? [],
-  )
-  for (const segment of segments) {
-    const words = tokenizeSegment(segment)
-    if (words === undefined) continue
+  const invocations: CommandSource[] = []
+  for (const source of sources) {
+    for (const segment of splitExecutableSegments(source) ?? []) {
+      // Consume the actual body once, including repeated invocations with the
+      // same delimiter. An explicit stdin reader with no body is opaque.
+      const reader =
+        source === heredocs.executable
+          ? heredocs.stdinSources.get(segment)?.shift()
+          : undefined
+      if (reader) {
+        invocations.push(reader)
+        continue
+      }
+      const words = tokenizeSegment(segment)
+      if (words) invocations.push({ words })
+    }
+  }
+  for (const { words, stdin } of invocations) {
     const invocation = unwrapCommand(words)
     if (invocation === undefined || invocation.length === 0) continue
     const commandWord = invocation[0]
@@ -63,50 +94,104 @@ export function matchCatastrophicCommand(
     }
     if (isDiskWipe(name, operands)) return { rule: "wipe_disk" }
     if (isHaltCommand(commandWord, name)) return { rule: "halt" }
+    if (isDesktopInputCommand(name, operands, stdin)) {
+      return { rule: "desktop_input" }
+    }
+    // Bound re-parsing of explicit shell command strings just like wrapper
+    // unwrapping below. Arguments following a script name are ordinary data.
+    if (
+      shellDepth < MAX_COMMAND_WRAPPERS &&
+      ["sh", "bash", "zsh", "dash", "ksh"].includes(name)
+    ) {
+      const options = operands.findIndex(
+        (word) => word !== "--noprofile" && word !== "--norc",
+      )
+      const script = /^-[eilfx]*c$/.test(operands[options] ?? "")
+        ? operands[options + 1]
+        : undefined
+      if (script) {
+        const match = inspectCommand(script, shellDepth + 1)
+        if (match) return match
+      }
+    }
   }
   return undefined
 }
 
-type HeredocSpec = {
-  readonly delimiter: string
-  readonly stripTabs: boolean
-  readonly quoted: boolean
-}
+type CommandSource = { words: readonly string[]; stdin?: HereDocumentInput }
+
+type HeredocSpec = Readonly<{
+  delimiter: string
+  stripTabs: boolean
+  quoted: boolean
+  start: number
+  end: number
+}>
 
 function stripHeredocBodies(command: string):
-  | {
-      readonly executable: string
-      readonly substitutions: readonly string[]
-    }
+  | Readonly<{
+      executable: string
+      substitutions: readonly string[]
+      stdinSources: Map<string, CommandSource[]>
+    }>
   | undefined {
   const kept: string[] = []
-  const pending: HeredocSpec[] = []
+  const pending: (HeredocSpec & {
+    reader?: { segment: string; words: readonly string[] }
+  })[] = []
   const substitutions: string[] = []
+  const stdinSources = new Map<string, CommandSource[]>()
   let bodyLines: string[] = []
   for (const line of command.split("\n")) {
     const current = pending[0]
     if (current !== undefined) {
       const candidate = current.stripTabs ? line.replace(/^\t+/, "") : line
       if (candidate === current.delimiter) {
+        const body = bodyLines.join("\n")
+        if (current.reader) {
+          const { segment, words } = current.reader
+          const inputs = stdinSources.get(segment) ?? []
+          inputs.push({ words, stdin: { text: body, quoted: current.quoted } })
+          stdinSources.set(segment, inputs)
+        }
         if (!current.quoted) {
-          const found = findHeredocSubstitutions(bodyLines.join("\n"))
+          const found = findHeredocSubstitutions(body)
           if (found === undefined) return undefined
           substitutions.push(...found)
         }
         pending.shift()
         bodyLines = []
-      } else if (!current.quoted) {
-        bodyLines.push(line)
+      } else {
+        bodyLines.push(candidate)
       }
       continue
     }
     kept.push(line)
     const found = findHeredocs(line)
     if (found === undefined) return undefined
-    pending.push(...found)
+    for (const spec of found) {
+      // Attribute standard input to its command. The body of cat, a file
+      // descriptor redirect or a script's data argument is not executable code.
+      const before = line.slice(0, spec.start)
+      const after = line.slice(spec.end).trimStart()
+      const segment =
+        found.length === 1 &&
+        !/(?:^|\s)[1-9]\d*$/.test(before) &&
+        (!after || /^[;|&#]/.test(after))
+          ? splitExecutableSegments(line.slice(0, spec.end))?.at(-1)
+          : undefined
+      const header = segment
+        ?.slice(0, -(spec.end - spec.start))
+        .replace(/(?:^|\s)0$/, "")
+      const words = header ? tokenizeSegment(header) : undefined
+      pending.push({
+        ...spec,
+        ...(segment && words ? { reader: { segment, words } } : {}),
+      })
+    }
   }
   return pending.length === 0
-    ? { executable: kept.join("\n"), substitutions }
+    ? { executable: kept.join("\n"), substitutions, stdinSources }
     : undefined
 }
 
@@ -171,6 +256,7 @@ function findHeredocs(line: string): HeredocSpec[] | undefined {
       continue
     }
 
+    const start = index
     index += 2
     const stripTabs = line[index] === "-"
     if (stripTabs) index += 1
@@ -181,6 +267,8 @@ function findHeredocs(line: string): HeredocSpec[] | undefined {
       delimiter: parsed.delimiter,
       stripTabs,
       quoted: parsed.quoted,
+      start,
+      end: parsed.end,
     })
     index = parsed.end - 1
   }
@@ -466,7 +554,11 @@ function unwrapCommand(
     invocation = invocation.slice(1)
   }
 
-  for (let wrapperCount = 0; wrapperCount < 4; wrapperCount += 1) {
+  for (
+    let wrapperCount = 0;
+    wrapperCount < MAX_COMMAND_WRAPPERS;
+    wrapperCount += 1
+  ) {
     const word = invocation[0]
     if (word === undefined) return []
     const name = basename(word)
