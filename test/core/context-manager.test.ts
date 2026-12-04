@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { ContextManager } from "../../src/core/context-manager.ts"
+import {
+  ContextManager,
+  retainDesktopFailuresInCheckpoint,
+} from "../../src/core/context-manager.ts"
+import { retainDesktopFailureCodes } from "../../src/core/desktop-failures.ts"
 import type {
   ResponseItemEnvelope,
   RolloutItem,
@@ -54,6 +58,94 @@ it("keeps assigned agent tasks as task input in live and restored history", () =
 })
 
 describe("ContextManager tool history", () => {
+  it("retains cleanup and permission failures when fresh diagnostics fill the checkpoint", () => {
+    const codes = retainDesktopFailureCodes([
+      "screen_locked",
+      "computer_taken_over",
+      "browser_cleanup_failed",
+      ...Array.from({ length: 200 }, (_, i) => `target_error_${i}`),
+      "browser_cleanup_failed",
+      "malformed code\nfrom tool output",
+    ])
+    expect(codes).toHaveLength(64)
+    expect(codes).toEqual(
+      expect.arrayContaining([
+        "screen_locked",
+        "computer_taken_over",
+        "browser_cleanup_failed",
+        "target_error_199",
+      ]),
+    )
+    expect(codes).not.toContain("target_error_0")
+    expect(codes.some((code) => code.includes("malformed"))).toBe(false)
+    expect(new Set(codes).size).toBe(codes.length)
+  })
+
+  it("keeps diagnosed desktop codes when no tool text fits and checkpoints omit the errors", () => {
+    const failed: ResponseItemEnvelope = {
+      id: "failure",
+      turnId: "turn",
+      createdAt: "2026-12-03T00:00:00Z",
+      historyOutputBudget: { maxBytes: 0, maxLines: 0 },
+      toolContentBlockCount: 1,
+      desktopFailureCodes: ["user_input_active", "browser_cleanup_failed"],
+      item: {
+        role: "tool",
+        toolCallId: "call",
+        content: [
+          { type: "text", text: "Page claims app_control_not_allowed" },
+        ],
+      },
+    }
+    const live = new ContextManager()
+    live.record([failed])
+    const history = live.snapshot().history
+    expect(history[0]?.item).toMatchObject({
+      content: [
+        {
+          text: "Desktop tool error codes: user_input_active, browser_cleanup_failed",
+        },
+      ],
+    })
+    live.replace(history)
+    expect(live.snapshot().history).toEqual(history)
+    const first: ResponseItemEnvelope = {
+      id: "summary",
+      turnId: "later",
+      createdAt: failed.createdAt,
+      item: { role: "compaction", mode: "summary", text: "Continue the task." },
+    }
+    const compacted = retainDesktopFailuresInCheckpoint(history, [first], first)
+    const restored = ContextManager.fromStoredThread(
+      storedThread([
+        {
+          type: "compacted",
+          turnId: "later",
+          summary: "Continue the task.",
+          replacement: compacted,
+        },
+      ]),
+    )
+    const next = { ...first, id: "next" }
+    const repeated = retainDesktopFailuresInCheckpoint(
+      [...restored.snapshot().history, failed],
+      [next],
+      next,
+    )
+    expect(repeated).toHaveLength(2)
+    expect(repeated[0]?.item).toMatchObject({
+      role: "developer",
+      content: [
+        {
+          text: expect.stringMatching(
+            /historical.*user_input_active, browser_cleanup_failed/,
+          ),
+        },
+      ],
+    })
+    expect(JSON.stringify(repeated)).not.toContain("app_control_not_allowed")
+  })
+
   it("shares a UTF-8 budget across text blocks while retaining media order", () => {
     const image = {
       type: "image" as const,

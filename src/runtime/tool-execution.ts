@@ -1,4 +1,5 @@
 import type { RolloutAssets } from "../core/rollout-assets.ts"
+import { retainDesktopFailureCodes } from "../core/desktop-failures.ts"
 import { TaskCleanupError } from "../core/session-task.ts"
 import type {
   CompletedExecutionItem,
@@ -375,7 +376,17 @@ async function executeComposedTool(
   const result = parent[0]
   if (result?.status !== "fulfilled")
     throw new Error("Missing composed tool result.")
-  return result.value
+  const codes = retainDesktopFailureCodes([
+    ...(result.value.desktopFailureCodes ?? []),
+    ...settled.flatMap((child) =>
+      child.status === "fulfilled"
+        ? (child.value.result.desktopFailureCodes ?? [])
+        : [],
+    ),
+  ])
+  return codes.length
+    ? { ...result.value, desktopFailureCodes: codes }
+    : result.value
 }
 
 export async function completeToolItem(

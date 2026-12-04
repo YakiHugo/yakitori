@@ -1,4 +1,5 @@
 import { clippedFileObservations } from "../core/context-manager.ts"
+import { retainDesktopFailureCodes } from "../core/desktop-failures.ts"
 import { ToolResultBatch } from "./tool-result-batch.ts"
 import { isDeepStrictEqual } from "node:util"
 import type { ResponseItemEnvelope, TurnContextItem } from "../core/rollout.ts"
@@ -1329,6 +1330,9 @@ async function executeTurnModelLoop(
                     }
                   : {}),
               })
+              const desktopFailureCodes = retainDesktopFailureCodes(
+                result.desktopFailureCodes ?? [],
+              )
               const project = async (budget: typeof historyOutputBudget) => {
                 const {
                   toolContentTruncated,
@@ -1359,6 +1363,9 @@ async function executeTurnModelLoop(
                     ),
                   envelope: {
                     ...original,
+                    ...(desktopFailureCodes.length
+                      ? { desktopFailureCodes }
+                      : {}),
                     item: {
                       ...original.item,
                       role: "tool" as const,

@@ -12,6 +12,7 @@ import {
 import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
+import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { opaqueCheckpoint } from "../fixtures/model-history.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 
@@ -33,6 +34,94 @@ function nativeItems(request: ModelRequest) {
 }
 
 describe("provider-native compaction history", () => {
+  it.each([
+    "checkpoint_only",
+    "native_window",
+  ] as const)("retains the desktop refusal on the required side of a %s checkpoint", async (replacement) => {
+    let calls = 0
+    const stream: StreamFn = async function* (request) {
+      if (request.compaction === "provider") {
+        yield {
+          type: "response",
+          response: {
+            stopReason: ModelStopReason.EndTurn,
+            content: [],
+            checkpoint,
+            providerResponseId: "resp_compact",
+          },
+        }
+      } else if (++calls === 1) {
+        yield {
+          type: "response",
+          response: {
+            stopReason: ModelStopReason.ToolUse,
+            content: [
+              {
+                type: "tool_call",
+                id: "input",
+                name: "desktop_fixture",
+                input: {},
+              },
+            ],
+          },
+        }
+      } else {
+        yield {
+          type: "response",
+          response: {
+            stopReason: ModelStopReason.EndTurn,
+            content: [{ type: "text", text: "done" }],
+          },
+        }
+      }
+    }
+    const harness = await setup(
+      stream,
+      replacement,
+      createToolRegistry([
+        {
+          toolName: { name: "desktop_fixture" },
+          description: "Owned desktop fixture",
+          inputSchema: { type: "object" },
+          effect: "observe",
+          supportsParallelToolCalls: true,
+          approvalRequirement: { kind: "none" },
+          async execute() {
+            return {
+              ok: false,
+              code: "screen_locked",
+              message: "Locked",
+              content: "Locked",
+              desktopFailureCodes: ["screen_locked"],
+            }
+          },
+        },
+      ]),
+    )
+    const thread = await harness
+      .manager()
+      .createThread({
+        workingDirectory: harness.root,
+        mateId: "mate",
+        mateRevisionId: "rev",
+      })
+    await thread.startIfIdle({
+      content: inputFixture([{ type: "text", text: "Observe the fixture" }]),
+    })
+    await expect.poll(() => thread.agentStatus).toEqual({ completed: "done" })
+    await thread.compact("checkpoint")
+    await expect.poll(() => thread.agentStatus).toEqual({ completed: null })
+    const history = thread.snapshot().context.history
+    const index = history.findIndex(({ desktopFailureCodes }) =>
+      desktopFailureCodes?.includes("screen_locked"),
+    )
+    expect(index).toBeGreaterThanOrEqual(0)
+    expect(history[index]?.item.role).toBe("developer")
+    expect(
+      history[index + (replacement === "native_window" ? -1 : 1)]?.item,
+    ).toMatchObject({ role: "compaction", mode: "opaque" })
+  })
+
   it.each([
     "server_error",
     "length",
@@ -371,7 +460,11 @@ describe("provider-native compaction history", () => {
   })
 })
 
-async function setup(stream: StreamFn) {
+async function setup(
+  stream: StreamFn,
+  replacement: "native_window" | "checkpoint_only" = "checkpoint_only",
+  tools?: ReturnType<typeof createToolRegistry>,
+) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-native-compact-"))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const store = await openTestSqliteThreadStore(root)
@@ -387,7 +480,7 @@ async function setup(stream: StreamFn) {
               ...(id === "codex"
                 ? {
                     compactionStrategy: {
-                      replacement: "checkpoint_only" as const,
+                      replacement,
                       maxAttempts: 3,
                     },
                   }
@@ -410,6 +503,7 @@ async function setup(stream: StreamFn) {
         createTurnProcessor: () =>
           createTurnProcessor({
             modelClient: registry.createClient(),
+            ...(tools ? { toolRegistry: tools } : {}),
             provider: "codex",
             model: "gpt-5.6-sol",
             modelContextWindowTokens: 60_000,

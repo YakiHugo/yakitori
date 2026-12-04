@@ -5,6 +5,7 @@ import type {
   ModelUserContentBlock,
 } from "../kernel/events.ts"
 import { applyJsonMergePatch } from "../kernel/json-equality.ts"
+import { retainDesktopFailureCodes } from "./desktop-failures.ts"
 import type {
   HistoryOutputBudget,
   ModelContextSettings,
@@ -358,44 +359,62 @@ function projectHistoryItem(
       item: { ...copied.item, context: { type: "agent_message" } },
     }
   const budget = copied.historyOutputBudget
-  if (copied.item.role !== "tool" || budget === undefined) return copied
+  if (copied.item.role !== "tool") return copied
+  const codes = copied.desktopFailureCodes
+  if (budget === undefined && !codes?.length) return copied
+  const status = codes?.length
+    ? `Desktop tool error codes: ${codes.join(", ")}`
+    : undefined
+  const first = copied.item.content[0]
+  const hasStatus =
+    status !== undefined && first?.type === "text" && first.text === status
+  // Status is a bounded control field, like an indivisible recovery address.
+  // Rebudget only the original body when projecting already-restored history.
+  const body = hasStatus ? copied.item.content.slice(1) : copied.item.content
   const toolContentBlockCount =
-    copied.toolContentBlockCount ?? copied.item.content.length
-  let remainingBytes = budget.maxBytes
-  let remainingLines = budget.maxLines
+    copied.toolContentBlockCount === undefined
+      ? body.length
+      : copied.toolContentBlockCount - Number(hasStatus)
+  let remainingBytes = budget?.maxBytes ?? Infinity
+  let remainingLines = budget?.maxLines ?? Infinity
   let toolContentTruncated = false
   let retainedToolText = false
   let textBlockCount = 0
   let retainedToolContentBlockCount = 0
-  const content = copied.item.content.flatMap<ModelToolContentBlock>(
-    (block, index) => {
-      const isToolContent = index < toolContentBlockCount
-      if (block.type !== "text") {
-        if (isToolContent) retainedToolContentBlockCount++
-        return [block]
-      }
-      const separatorBytes = textBlockCount > 0 ? 1 : 0
-      const text = truncateHistoryText(block.text, {
-        maxBytes: Math.max(0, remainingBytes - separatorBytes),
-        maxLines: remainingLines,
-      })
-      if (isToolContent) {
-        toolContentTruncated ||= text !== block.text
-        retainedToolText ||=
-          text !== "" &&
-          (text === block.text || text !== HISTORY_TRUNCATION_MARKER)
-      }
-      if (text === "") return []
+  const content = body.flatMap<ModelToolContentBlock>((block, index) => {
+    const isToolContent = index < toolContentBlockCount
+    if (block.type !== "text") {
       if (isToolContent) retainedToolContentBlockCount++
-      textBlockCount++
-      remainingBytes = Math.max(
-        0,
-        remainingBytes - Buffer.byteLength(text) - separatorBytes,
-      )
-      remainingLines = Math.max(0, remainingLines - text.split("\n").length)
-      return [{ ...block, text }]
-    },
-  )
+      return [block]
+    }
+    const separatorBytes = textBlockCount > 0 ? 1 : 0
+    const text =
+      budget === undefined
+        ? block.text
+        : truncateHistoryText(block.text, {
+            maxBytes: Math.max(0, remainingBytes - separatorBytes),
+            maxLines: remainingLines,
+          })
+    if (isToolContent) {
+      toolContentTruncated ||= text !== block.text
+      retainedToolText ||=
+        text !== "" &&
+        (text === block.text || text !== HISTORY_TRUNCATION_MARKER)
+    }
+    if (text === "") return []
+    if (isToolContent) retainedToolContentBlockCount++
+    textBlockCount++
+    remainingBytes = Math.max(
+      0,
+      remainingBytes - Buffer.byteLength(text) - separatorBytes,
+    )
+    remainingLines = Math.max(0, remainingLines - text.split("\n").length)
+    return [{ ...block, text }]
+  })
+  if (status) {
+    content.unshift({ type: "text", text: status })
+    retainedToolContentBlockCount++
+  }
   const item = { ...copied.item, content }
   if (toolContentTruncated && item.fileObservations !== undefined) {
     // A clipped read can still establish the revision of the bytes it showed.
@@ -414,6 +433,47 @@ function projectHistoryItem(
       ? {}
       : { toolContentBlockCount: retainedToolContentBlockCount }),
   }
+}
+
+// Local summaries, provider-owned checkpoints and speculative compaction all
+// retain these host-reported codes independently of what the summarizer wrote.
+export function retainDesktopFailuresInCheckpoint(
+  source: readonly ResponseItemEnvelope[],
+  replacement: readonly ResponseItemEnvelope[],
+  checkpoint: ResponseItemEnvelope,
+  nativeWindow = false,
+): ResponseItemEnvelope[] {
+  const codes = retainDesktopFailureCodes(
+    source.flatMap((entry) => entry.desktopFailureCodes ?? []),
+  )
+  if (!codes.length) return [...replacement]
+  const result = replacement.filter(
+    (entry) =>
+      !(entry.item.role === "developer" && entry.desktopFailureCodes?.length),
+  )
+  const checkpointIndex = result.findIndex(
+    (entry) => entry.id === checkpoint.id,
+  )
+  if (checkpointIndex < 0)
+    throw new Error("Missing desktop diagnostic checkpoint.")
+  // The native window starts with its checkpoint; checkpoint-only providers
+  // keep theirs last, including when they also use encrypted content.
+  result.splice(checkpointIndex + Number(nativeWindow), 0, {
+    id: `${checkpoint.id}_desktop_failures`,
+    turnId: checkpoint.turnId,
+    createdAt: checkpoint.createdAt,
+    desktopFailureCodes: codes,
+    item: {
+      role: "developer",
+      content: [
+        {
+          type: "text",
+          text: `Previously reported desktop tool error codes (historical): ${codes.join(", ")}.`,
+        },
+      ],
+    },
+  })
+  return result
 }
 
 // A retained fragment identifies a version but no longer witnesses the full
