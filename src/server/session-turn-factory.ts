@@ -37,6 +37,7 @@ import {
   computerInternalTool,
   computerModelTools,
   bindComputerTool,
+  isNativeComputerUseConfig,
 } from "./computer-use.ts"
 import { type createModelRouter, ModelRouteError } from "./model-router.ts"
 import { createModelSourceTool } from "./model-source-tools.ts"
@@ -226,7 +227,7 @@ export function createSessionTurnFactory({
                   sessionId: stored.metadata.id,
                 }),
             },
-            mapTools: (name, tools) =>
+            mapTools: (name, tools, config) =>
               name !== computerUseServerName
                 ? tools
                 : tools
@@ -238,6 +239,7 @@ export function createSessionTurnFactory({
                         tool,
                         computerControl,
                         () => activeComputerTurn,
+                        isNativeComputerUseConfig(config),
                       ),
                     ),
           })

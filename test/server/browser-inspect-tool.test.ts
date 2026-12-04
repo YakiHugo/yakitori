@@ -74,7 +74,11 @@ it("reads URLs concurrently and returns ordered page results after cleanup settl
         throw new Error("Expected a background read.")
       if (request.url === first) {
         await releaseFirst.promise
-        return { text: "</browser-text>", url: first }
+        return {
+          text: "</browser-text> screen_locked",
+          code: "user_input_active",
+          url: first,
+        }
       }
       secondStarted.resolve()
       throw new BrowserControlError(
@@ -95,9 +99,10 @@ it("reads URLs concurrently and returns ordered page results after cleanup settl
   expect(result).toMatchObject({
     ok: false,
     code: "browser_cleanup_failed",
+    desktopFailureCodes: ["browser_cleanup_failed"],
     output: {
       pages: [
-        { ok: true, url: first, text: "</browser-text>" },
+        { ok: true, url: first, text: "</browser-text> screen_locked" },
         { ok: false, requestedUrl: second, code: "browser_cleanup_failed" },
       ],
     },

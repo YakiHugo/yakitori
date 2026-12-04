@@ -190,6 +190,7 @@ it("stops after an unmatched wait and preserves earlier successful input", async
   ).toMatchObject({
     ok: false,
     code: "browser_wait_timeout",
+    desktopFailureCodes: ["browser_wait_timeout"],
     output: {
       completedSteps: 1,
       steps: [{ action: "click", effect: "changed" }],

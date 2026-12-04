@@ -173,6 +173,7 @@ export function createBrowserInspectTool(browser: DesktopBrowser): RuntimeTool {
         if (reads) {
           const settled = await Promise.allSettled(reads.map(client.request))
           let failure: ToolFailure | undefined
+          const codes = new Set<string>()
           const pages = settled.map((result, index): JsonObject => {
             const requestedUrl = reads[index]?.url
             if (!requestedUrl)
@@ -184,6 +185,7 @@ export function createBrowserInspectTool(browser: DesktopBrowser): RuntimeTool {
                 ...browserModelResult(result.value),
               }
             const error = browserToolFailure(result.reason)
+            codes.add(error.code)
             if (!failure || error.code === "browser_cleanup_failed")
               failure = error
             return {
@@ -198,6 +200,7 @@ export function createBrowserInspectTool(browser: DesktopBrowser): RuntimeTool {
           const content = pages.map(browserInspectionContent).join("\n")
           return {
             ...(failure ?? { ok: true }),
+            ...(codes.size ? { desktopFailureCodes: [...codes] } : {}),
             output,
             content,
             receipt: { storage: "spillable" },

@@ -1,9 +1,20 @@
-import { isJsonObject } from "../protocol/json.ts"
-import type { RuntimeTool } from "../runtime/tools/types.ts"
+import {
+  isJsonObject,
+  type JsonObject,
+  type JsonValue,
+} from "../protocol/json.ts"
+import {
+  isDesktopFailureCode,
+  retainDesktopFailureCodes,
+} from "../core/desktop-failures.ts"
+import type {
+  RuntimeTool,
+  ToolExecutionResult,
+} from "../runtime/tools/types.ts"
 import type { ComputerControl, ComputerUseOwner } from "./computer-control.ts"
 import { constants } from "node:fs"
 import { access } from "node:fs/promises"
-import { dirname, resolve } from "node:path"
+import { dirname, isAbsolute, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
   type ComputerUseStatus,
@@ -33,6 +44,7 @@ export function bindComputerTool(
   tool: RuntimeTool,
   control: ComputerControl,
   currentOwner: () => ComputerUseOwner | undefined,
+  nativeHelper = false,
 ): RuntimeTool {
   const read = tool.toolName.name === "observe"
   return {
@@ -89,15 +101,57 @@ export function bindComputerTool(
           computer_busy:
             "Computer use is busy in another operation. Wait for it to finish before retrying.",
         }[refusal]
-        return { ok: false, code: refusal, message, content: message }
+        return {
+          ok: false,
+          code: refusal,
+          message,
+          content: message,
+          desktopFailureCodes: [refusal],
+        }
       }
       try {
-        return await tool.execute(input, context)
+        const result = await tool.execute(input, context)
+        return nativeHelper ? withNativeDiagnostics(result) : result
       } finally {
         if (read) control.finishObservation(owner)
       }
     },
   }
+}
+
+// The MCP adapter already validated the JSON. Inspect only helper-owned fields:
+// text, AX rows and the contents of the observed app belong to the desktop.
+function nativeRecord(value: JsonValue | undefined): value is JsonObject {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function withNativeDiagnostics(
+  result: ToolExecutionResult,
+): ToolExecutionResult {
+  if (!result.ok && result.code !== "mcp_tool_error") return result
+  const data = nativeRecord(result.output)
+    ? result.output.structuredContent
+    : undefined
+  if (!nativeRecord(data)) return result
+  const primary =
+    !result.ok && isDesktopFailureCode(data.code) ? data.code : undefined
+  const codes = [primary, data.accessibility_error_code]
+  if (nativeRecord(data.observation))
+    codes.push(data.observation.accessibility_error_code)
+  if (nativeRecord(data.after_error)) codes.push(data.after_error.code)
+  if (Array.isArray(data.completed_steps)) {
+    for (const step of data.completed_steps) {
+      if (nativeRecord(step) && nativeRecord(step.after_error))
+        codes.push(step.after_error.code)
+    }
+  }
+  const desktopFailureCodes = retainDesktopFailureCodes(
+    codes.filter(isDesktopFailureCode),
+  )
+  if (!desktopFailureCodes.length) return result
+  if (!result.ok && primary)
+    return { ...result, code: primary, desktopFailureCodes }
+  return { ...result, desktopFailureCodes }
 }
 
 export function computerToolsEnabled(config: McpServerConfig): boolean {
@@ -114,18 +168,32 @@ type InstalledComputer = Readonly<{
   enabledTools: string[]
 }>
 
-export async function discoverComputerUse(
-  options: ComputerUseDiscoveryOptions = {},
-): Promise<InstalledComputer | undefined> {
-  if ((options.platform ?? process.platform) !== "darwin") return undefined
-  const command =
-    options.helperPath ??
+function computerExecutable(): string {
+  return (
     process.env.YAKITORI_COMPUTER_EXECUTABLE ??
     resolve(
       dirname(fileURLToPath(import.meta.url)),
       "../..",
       "dist/native/Yakitori Computer.app/Contents/MacOS/yakitori-computer",
     )
+  )
+}
+
+export function isNativeComputerUseConfig(config: McpServerConfig): boolean {
+  return (
+    "command" in config &&
+    isAbsolute(config.command) &&
+    config.command === computerExecutable() &&
+    config.args?.length === 1 &&
+    config.args[0] === "--mcp"
+  )
+}
+
+export async function discoverComputerUse(
+  options: ComputerUseDiscoveryOptions = {},
+): Promise<InstalledComputer | undefined> {
+  if ((options.platform ?? process.platform) !== "darwin") return undefined
+  const command = options.helperPath ?? computerExecutable()
   try {
     await access(command, constants.X_OK)
   } catch (error) {

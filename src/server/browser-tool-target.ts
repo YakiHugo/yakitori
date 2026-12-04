@@ -74,11 +74,14 @@ export function browserModelResult(result: JsonObject): JsonObject {
   }
 }
 
-export function browserToolFailure(cause: unknown): ToolFailure {
+export function browserToolFailure(
+  cause: unknown,
+): ToolFailure & { desktopFailureCodes: readonly string[] } {
   if (!(cause instanceof BrowserControlError)) throw cause
   return {
     ok: false,
     code: cause.code,
+    desktopFailureCodes: [cause.code],
     message: cause.message,
     content: cause.message,
   }
