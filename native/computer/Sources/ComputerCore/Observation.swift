@@ -157,7 +157,12 @@ extension Computer {
         switch request.scope {
         case .window, .app:
             selected = currentWindows.filter { $0.pid == request.pid && (request.scope == .app || $0.windowID == request.windowID) }
-            guard !selected.isEmpty else { throw ComputerFailure("window_not_found", "No matching visible windows exist on the current desktop.") }
+            guard !selected.isEmpty else {
+                if request.mode != .vision, let pid = request.pid {
+                    try await runAccessibilityWork { _ in try checkMissingAXTarget(pid, expectedLaunch: expectedLaunch, mode: request.mode) }
+                }
+                throw ComputerFailure("window_not_found", "No matching visible windows exist on the current desktop.")
+            }
             if let expectedLaunch, !selected.allSatisfy({ $0.launched?.timeIntervalSince1970 == expectedLaunch }) {
                 throw ComputerFailure(readOnly ? "stale_target" : "stale_snapshot", "The requested observation process incarnation changed; list targets again.")
             }
@@ -209,8 +214,13 @@ extension Computer {
                 // reverse order so memory does not grow with the window count.
                 for target in selected.reversed() {
                     try Task.checkCancellation()
-                    guard let source = shareable.windows.first(where: { $0.windowID == target.windowID && $0.owningApplication?.processID == target.pid }),
-                          source.frame == target.frame else {
+                    let source = shareable.windows.first(where: { $0.windowID == target.windowID && $0.owningApplication?.processID == target.pid })
+                    if source == nil, request.mode == .both {
+                        try await runAccessibilityWork { _ in
+                            try checkMissingAXTarget(target.pid, expectedLaunch: target.launched?.timeIntervalSince1970, mode: request.mode)
+                        }
+                    }
+                    guard let source, source.frame == target.frame else {
                         throw ComputerFailure("stale_snapshot", "A target window changed during capture; observe again.")
                     }
                     let layer = try await capture(SCContentFilter(desktopIndependentWindow: source),
@@ -227,6 +237,7 @@ extension Computer {
         var elements: [ObservedElement] = []
         var incompleteRoots = false
         var accessibilityError: String?
+        var accessibilityErrorCode: String?
         if request.mode != .vision {
             if AXIsProcessTrusted() {
                 let targets = selected
@@ -244,20 +255,29 @@ extension Computer {
                     var incomplete = false
                     if let rootElement {
                         guard targets.contains(rootElement.window) else { throw ComputerFailure("invalid_arguments", "The subtree must belong to the observation target.") }
+                        _ = try applicationAXWindows(rootElement.window.pid)
                         if rootElement.applicationUI { applicationRoots = [(rootElement.window, rootElement.value)] }
                         else { roots = [(rootElement.window, rootElement.value)] }
                     } else {
+                        var deniedPIDs = Set<pid_t>()
                         for window in targets {
                             try cancellation.check()
+                            if deniedPIDs.contains(window.pid) { continue }
                             if Date() >= axDeadline { incomplete = true; break }
                             let newlyEnabled: Bool
-                            do { newlyEnabled = try prepareAccessibility(window, providers: &providers) }
-                            catch let failure as ComputerFailure where (request.mode == .both || request.scope == .screen) && failure.evidence["ax_error"] as? Int32 == AXError.cannotComplete.rawValue {
+                            let root: AXUIElement?
+                            do {
+                                newlyEnabled = try prepareAccessibility(window, providers: &providers)
+                                root = try windowElement(window, deadline: axDeadline)
+                            } catch let failure as ComputerFailure where
+                                (request.scope == .screen && failure.code == "app_control_not_allowed") ||
+                                ((request.mode == .both || request.scope == .screen) && failure.evidence["ax_error"] as? Int32 == AXError.cannotComplete.rawValue) {
                                 incomplete = true
-                                rootFailure = failure
+                                if rootFailure?.code != "app_control_not_allowed" { rootFailure = failure }
+                                if failure.code == "app_control_not_allowed" { deniedPIDs.insert(window.pid) }
                                 continue
                             }
-                            if let root = windowElement(window, deadline: axDeadline) {
+                            if let root {
                                 if newlyEnabled {
                                     let warmupDeadline = min(axDeadline, Date().addingTimeInterval(0.2))
                                     while Date() < warmupDeadline {
@@ -282,9 +302,9 @@ extension Computer {
                     }
                     if request.mode == .ax, roots.isEmpty, applicationRoots.isEmpty, let rootFailure { throw rootFailure }
                     let tree = try accessibilityTree(roots, applicationRoots: applicationRoots, deadline: axDeadline, cancellation: cancellation)
-                    return (tree.rows, tree.elements, incomplete || tree.incompleteRoots, rootFailure?.message, providers)
+                    return (tree.rows, tree.elements, incomplete || tree.incompleteRoots, rootFailure?.message, rootFailure?.code, providers)
                 }
-                (rows, elements, incompleteRoots, accessibilityError, accessibilityProviders) = projection
+                (rows, elements, incompleteRoots, accessibilityError, accessibilityErrorCode, accessibilityProviders) = projection
             } else {
                 incompleteRoots = true
                 accessibilityError = "Accessibility permission is unavailable; only the visual observation is available."
@@ -303,6 +323,7 @@ extension Computer {
             "frame": frameData(frame), "windows": selected.map { ["pid": $0.pid, "window_id": $0.windowID, "launch_time": $0.launched.map { $0.timeIntervalSince1970 as Any } ?? NSNull(), "frame": frameData($0.frame)] as [String: Any] },
             "elements": rows, "tree_truncated": next.truncated, "accessibility": AXIsProcessTrusted()]
         if let accessibilityError { data["accessibility_error"] = accessibilityError }
+        if let accessibilityErrorCode { data["accessibility_error_code"] = accessibilityErrorCode }
         if let pid = request.pid {
             data["pid"] = pid
             data["launch_time"] = selected.first?.launched.map { $0.timeIntervalSince1970 as Any } ?? NSNull()

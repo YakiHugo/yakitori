@@ -70,8 +70,9 @@ import DisplayBridge
         while true {
             try Task.checkCancellation()
             let windows = try computer.windows().filter { $0.pid == pid && $0.layer == 0 }
+            let axWindows = try applicationAXWindows(pid)
             guard !windows.isEmpty else { throw ComputerFailure("window_not_found", "There are no visible document windows to conceal.") }
-            resolved = windows.compactMap { window in windowElement(window).map { (window, $0) } }
+            resolved = try windows.compactMap { window in try windowElement(window, in: axWindows).map { (window, $0) } }
             if resolved.count == windows.count { break }
             guard ProcessInfo.processInfo.systemUptime < deadline else { throw ComputerFailure("isolation_failed", "The app's visible window identities did not settle after display creation; no windows were moved.") }
             try await Task.sleep(nanoseconds: 50_000_000)

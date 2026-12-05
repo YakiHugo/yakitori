@@ -3,14 +3,24 @@ import ApplicationServices
 
 extension Computer {
     func input(_ action: String, _ args: [String: Any], compareChanges: Bool = true) async throws -> [String: Any] {
-        try validateInput(action, args)
+        let (duration, modifiers, chords) = try validateInput(action, args)
+        let foreground = args["delivery"] as? String == "foreground"
+        try requireIdleForeground(foreground)
         guard AXIsProcessTrusted() else {
             throw ComputerFailure("permission_required", "Enable Accessibility for Yakitori Computer in System Settings.")
         }
         guard let ticket = snapshot else {
             throw ComputerFailure("stale_snapshot", "Observe the target window before each input action.")
         }
-        try ticket.validate(id: args["snapshot_id"] as? String, windows: windows(), displays: displays())
+        func validateTicket(_ id: String?, windows: [WindowIdentity]) throws {
+            if id == ticket.id, ticket.scope != .screen, let anchor = ticket.windows.first,
+               let launched = anchor.launched, !windows.contains(where: { $0.pid == anchor.pid && $0.windowID == anchor.windowID }),
+               processLaunchDate(anchor.pid) == launched {
+                _ = try applicationAXWindows(anchor.pid)
+            }
+            try ticket.validate(id: id, windows: windows, displays: displays())
+        }
+        try validateTicket(args["snapshot_id"] as? String, windows: windows())
         let target = try ticket.target(args)
         let window = target.window, element = target.element
         guard window == nil || window?.launched != nil else {
@@ -28,29 +38,10 @@ extension Computer {
             }
         }
         if ticket.scope == .screen { try checkScreenTarget(in: windows()) }
-        // WindowServer can briefly retain a closed window while AppKit still
-        // accepts AXPress on its retained controls. Confirm it is still exposed
-        // by the application's current AX window list before using an element.
-        if element != nil, !target.applicationUI, let window, windowElement(window) == nil {
-            throw ComputerFailure("stale_snapshot", "The element's window is no longer accessible; observe again.")
-        }
-        let foreground = args["delivery"] as? String == "foreground"
-        if let delivery = args["delivery"], !["foreground", "background"].contains(delivery as? String ?? "") {
-            throw ComputerFailure("invalid_arguments", "delivery must be background or foreground.")
-        }
         if ticket.scope == .screen && !foreground && !["press", "perform_action", "set_value", "select_text"].contains(action) {
             throw ComputerFailure("foreground_required", "Screen input requires delivery=foreground; use window/app scope for background input.")
         }
-        let duration = try inputDuration(args)
-        let modifiers = try inputModifiers(args["modifiers"])
-        let chord = action == "key" || (["click", "drag"].contains(action) && args["key"] != nil) ? try keyChord(args["key"] as? String) : nil
-        var chords: [(CGKeyCode?, CGEventFlags)] = []
-        if action == "keys" {
-            guard let keys = args["keys"] as? [String], !keys.isEmpty, keys.count <= 64 else {
-                throw ComputerFailure("invalid_arguments", "keys requires 1...64 chords within the native sequence safety boundary.")
-            }
-            chords = try keys.map { try keyChord($0) }
-        }
+        let chord = action == "keys" ? nil : chords.first
         let paste = action == "paste" ? try pasteboardItem(args) : nil
         let text = args["text"] as? String
         if action == "type", text == nil { throw ComputerFailure("invalid_arguments", "type requires text.") }
@@ -91,7 +82,7 @@ extension Computer {
         let resources = try await NativeResources.acquire(appResources + (foreground ? ["foreground"] : []))
         defer { withExtendedLifetime(resources) {} }
         let currentWindows = try windows()
-        try ticket.validate(id: ticket.id, windows: currentWindows, displays: displays())
+        try validateTicket(ticket.id, windows: currentWindows)
         try checkScreenTarget(in: currentWindows)
         if let window, !currentWindows.contains(window) {
             throw ComputerFailure("stale_snapshot", "The addressed window changed while waiting for input ownership; observe again.")
@@ -99,6 +90,13 @@ extension Computer {
         if let screenKeyboardPID, NSWorkspace.shared.frontmostApplication?.processIdentifier != screenKeyboardPID {
             throw ComputerFailure("focus_changed", "The screen keyboard target changed while waiting for input ownership.")
         }
+        // Recheck the addressed app even for a cached element or a vision-only
+        // ticket. WindowServer can retain a closed window after its AX root is gone.
+        let axWindows = try resourcePID.map { try applicationAXWindows($0) } ?? []
+        if element != nil, !target.applicationUI, let window, try windowElement(window, in: axWindows) == nil {
+            throw ComputerFailure("stale_snapshot", "The element's window is no longer accessible; observe again.")
+        }
+        try requireIdleForeground(foreground)
         for resourcePID in resourcePIDs {
             if isolation?.owns(resourcePID) == true { try isolation?.advanceRevision(resourcePID) }
             else { try resources.advanceRevision(resourcePID) }
@@ -148,11 +146,15 @@ extension Computer {
             guard let app = NSRunningApplication(processIdentifier: window.pid) else {
                 throw ComputerFailure("window_not_found", "The target application exited.")
             }
+            try requireIdleForeground(true)
             let activationError = requestApplicationActivation(app)
+            try checkApplicationAccessibility(activationError, pid: window.pid)
             guard activationError == .success else {
                 throw ComputerFailure("action_refused", "Application activation was refused (\(activationError.rawValue)); no input was sent.")
             }
-            if let axWindow = windowElement(window) { AXUIElementPerformAction(axWindow, kAXRaiseAction as CFString) }
+            if let axWindow = try windowElement(window) {
+                try checkApplicationAccessibility(AXUIElementPerformAction(axWindow, kAXRaiseAction as CFString), pid: window.pid)
+            }
             let axApplication = AXUIElementCreateApplication(window.pid)
             // Bound the focus transition, rather than assuming every app has
             // activated after a fixed delay. This is a local OS-wait boundary.
@@ -178,13 +180,19 @@ extension Computer {
         if ticket.scope != .screen || element != nil { foregroundWindowID = window?.windowID }
         else if let foregroundPID { foregroundWindowID = focusedWindowID(foregroundPID, current: try windows(), fallbackLayer: 0) }
         else { foregroundWindowID = nil }
+        try requireIdleForeground(foreground)
+        func checkMenuDispatch() throws {
+            try Task.checkCancellation()
+            try requireUnlockedScreen(screenLocked())
+            try requireIdleForeground(foreground)
+        }
         var screenTargetFocused = false
         var evidence: [String: Any] = [:]
         if action == "hover", alternateHover {
             evidence["hover_route"] = "accessibility"
         } else if action == "invoke_menu" {
             guard let window, ticket.scope != .screen else { throw ComputerFailure("invalid_arguments", "invoke_menu requires an observed application window.") }
-            evidence = try await invokeMenu(menuPath(args["path"]), window: window)
+            evidence = try await invokeMenu(menuPath(args["path"]), window: window, beforeDispatch: checkMenuDispatch)
         } else if addressedText, let element, let text, let window {
             evidence = try await insertTextValue(text, element: element, replace: args["replace"] as? Bool == true) {
                 try Task.checkCancellation()
@@ -192,14 +200,15 @@ extension Computer {
                     throw ComputerFailure("stale_snapshot", "The target changed during text insertion; observe before another action.")
                 }
             }
-        } else if axAction, let element {
-            evidence = try await accessibilityInput(action, args: args, element: element)
+        } else if axAction, let element, let window {
+            evidence = try await accessibilityInput(action, args: args, element: element, pid: window.pid)
         } else {
             if ["type", "key", "keys", "paste"].contains(action) {
                 if let element {
                     guard let window else { throw ComputerFailure("invalid_element", "The element has no target window.") }
                     let app = AXUIElementCreateApplication(window.pid)
                     let focusError = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                    try checkApplicationAccessibility(focusError, pid: window.pid)
                     // Cross-process web providers publish focus asynchronously.
                     // Submit focus once and poll readback; never replay a click,
                     // activate the app, or send a key to discover whether it took.
@@ -226,8 +235,11 @@ extension Computer {
                 }
             }
             let source = CGEventSource(stateID: .privateState)
+            if foreground, source == nil {
+                throw ComputerFailure("input_failed", "macOS could not create the foreground action's private event source.")
+            }
             source?.localEventsSuppressionInterval = 0
-            let pointerFrame = window.flatMap { windowElement($0).flatMap(elementFrame) }
+            let pointerFrame = try window.flatMap { try windowElement($0).flatMap(elementFrame) }
             func checkKeyboardFocus() throws {
                 if keyboard, let element, let window, !keyboardFocusMatches(element, window: window, windowBound: !foreground) {
                     throw ComputerFailure("focus_changed", "Keyboard input stopped because the addressed element lost focus.")
@@ -235,6 +247,7 @@ extension Computer {
             }
             func checkpoint() throws {
                 try Task.checkCancellation()
+                try requireIdleForeground(foreground)
                 let currentWindows = try windows()
                 try checkScreenTarget(in: currentWindows)
                 if let window, !currentWindows.contains(window) {
@@ -275,7 +288,7 @@ extension Computer {
                 guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else {
                     throw ComputerFailure("input_failed", "macOS could not create a mouse event.")
                 }
-                event.flags = modifiers.union(chord?.1 ?? [])
+                event.flags = chord?.flags ?? modifiers
                 // A drag is one held click. Web views reject a zero-click-count
                 // down even though custom AppKit mouse handlers may accept it.
                 if action == "drag" { event.setIntegerValueField(.mouseEventClickState, value: 1) }
@@ -284,7 +297,7 @@ extension Computer {
                 return try windowPointerEvent(event, window: window, windowFrame: pointerFrame)
             }
             func sendKey(_ code: CGKeyCode?, flags: CGEventFlags) async throws {
-                try await withHeldChord(code, flags: flags.union(modifiers), duration: duration, source: source, prepare: keyboardEvent, post: post,
+                try await withHeldChord(code, flags: flags, duration: duration, source: source, prepare: keyboardEvent, post: post,
                     release: { deliver($0, window: window, foreground: foreground) }, checkpoint: checkpoint) {}
             }
             func pasteContent(_ content: NSPasteboardItem) async throws {
@@ -300,17 +313,18 @@ extension Computer {
                               attribute(item, kAXEnabledAttribute) as? Bool == true else {
                             throw ComputerFailure("menu_structure_changed", "The native paste command changed; no paste was issued.")
                         }
+                        try checkMenuDispatch()
                         let error = AXUIElementPerformAction(item, kAXPressAction as CFString)
                         guard error == .success else { throw ComputerFailure("paste_refused", "The native paste command was refused (\(error.rawValue)); observe before retrying.") }
                         evidence["paste_route"] = "accessibility_menu"
                     } else {
                         evidence["paste_route"] = "keyboard"
-                        try await sendKey(9, flags: .maskCommand)
+                        try await sendKey(9, flags: modifiers.union(.maskCommand))
                     }
                 }
             }
-            try await withHeldChord(["click", "drag"].contains(action) ? chord?.0 : nil,
-                flags: ["click", "scroll", "drag"].contains(action) ? modifiers.union(chord?.1 ?? []) : [],
+            try await withHeldChord(["click", "drag"].contains(action) ? chord?.code : nil,
+                flags: ["click", "scroll", "drag"].contains(action) ? chord?.flags ?? modifiers : [],
                 source: source, prepare: keyboardEvent, post: post, release: { deliver($0, window: window, foreground: foreground) }, checkpoint: checkpoint) {
                 if let point, action == "hover" {
                     try post(mouse(.mouseMoved, point))
@@ -356,9 +370,9 @@ extension Computer {
                 } else if let paste {
                     try await pasteContent(paste)
                 } else if let chord {
-                    try await sendKey(chord.0, flags: chord.1)
+                    try await sendKey(chord.code, flags: chord.flags)
                 } else if action == "keys" {
-                    for chord in chords { try await sendKey(chord.0, flags: chord.1) }
+                    for chord in chords { try await sendKey(chord.code, flags: chord.flags) }
                 } else if let text {
                     if args["replace"] as? Bool == true, let element {
                         // Background apps can ignore CMD+A while accepting text.
@@ -384,7 +398,7 @@ extension Computer {
                     for (index, scalar) in text.unicodeScalars.enumerated() {
                         try Task.checkCancellation()
                         if index % 16 == 0 || scalar == "\n" || scalar == "\r" { try checkpoint() }
-                        else { try checkKeyboardFocus() }
+                        else { try requireIdleForeground(foreground); try checkKeyboardFocus() }
                         let units = Array(String(scalar).utf16)
                         guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                               let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else {

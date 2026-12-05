@@ -87,6 +87,20 @@ struct ApplicationInstance {
     }
 }
 
+func applicationInputHint(bundleID: String?, url: URL?, webHandlers: Set<URL>) -> String? {
+    if bundleID?.lowercased() == "com.apple.iphonesimulator" {
+        return "Simulator can limit synthetic input to the simulated device. Verify the result on the device."
+    }
+    guard let url else { return nil }
+    if webHandlers.contains(url) {
+        return "For a URL in Yakitori's workspace browser, use browser_inspect or browser_act. For this app's editable fields, try set_value."
+    }
+    if FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) {
+        return "For editable controls in this Electron app, try set_value and check value_matches."
+    }
+    return nil
+}
+
 func installedApplicationData(_ url: URL) -> [String: Any] {
     let bundle = Bundle(url: url)
     return ["app_path": url.path, "bundle_id": bundle?.bundleIdentifier ?? "",
@@ -223,6 +237,7 @@ extension Computer {
             let affected = existing.map { [$0.application.processIdentifier] } ?? []
             let resources = try await NativeResources.acquire(affected.filter { isolation?.owns($0) != true }.map { "app-\($0)" } + (options.foreground ? ["foreground"] : []))
             defer { withExtendedLifetime(resources) {} }
+            try requireUnlockedScreen(screenLocked())
             if let existing {
                 guard existing.isCurrent else {
                     throw ComputerFailure("stale_target", "The selected process exited or its identity is unavailable; list targets again.",
@@ -239,6 +254,7 @@ extension Computer {
                 return try result(existing.data.merging(["instance_status": "existing", "mutation_dispatched": false,
                     "effect": "none", "opened_url_count": 0, "delivery": "background"]) { _, value in value })
             }
+            try requireIdleForeground(options.foreground)
             snapshot = nil
             for pid in affected {
                 if isolation?.owns(pid) == true { try isolation?.advanceRevision(pid) }
@@ -250,6 +266,7 @@ extension Computer {
                 dispatched = true
                 let error = requestApplicationActivation(existing.application)
                 returned = existing.data
+                try checkApplicationAccessibility(error, pid: existing.application.processIdentifier)
                 guard error == .success else { throw ComputerFailure("activation_unconfirmed", "macOS did not confirm the activation request (\(error.rawValue)); inspect the target before retrying.") }
                 instance = existing
             } else {

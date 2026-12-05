@@ -30,12 +30,14 @@ extension Computer {
         let resource = try await NativeResources.acquire(["app-\(pid)"] + (action == "activate" ? ["foreground"] : []))
         defer { withExtendedLifetime(resource) {} }
         guard !app.isTerminated, processLaunchDate(app.processIdentifier)?.timeIntervalSince1970 == launch else { throw ComputerFailure("stale_snapshot", "The target application exited.") }
+        try requireUnlockedScreen(screenLocked())
+        let axWindows = try applicationAXWindows(pid)
         let window: AXUIElement?
         if ["activate", "hide", "show"].contains(action) { window = nil }
         else {
             guard let id = args["window_id"] as? UInt32,
                   let identity = try windows(includeHidden: true).first(where: { $0.pid == pid && $0.windowID == id }),
-                  let element = windowElement(identity) else {
+                  let element = try windowElement(identity, in: axWindows) else {
                 throw ComputerFailure("window_not_found", "The exact window is no longer accessible; list with include_hidden=true for minimized windows.")
             }
             window = element
@@ -56,6 +58,7 @@ extension Computer {
             change = (kAXSizeAttribute, encoded)
         default: break
         }
+        try requireIdleForeground(action == "activate")
         snapshot = nil
         try resource.advanceRevision(pid)
         let error: AXError
@@ -77,6 +80,7 @@ extension Computer {
             default: preconditionFailure("Window action was validated")
             }
         }
+        try checkApplicationAccessibility(error, pid: pid)
         guard error == .success else { throw ComputerFailure("action_refused", "Window operation was refused (\(error.rawValue)); observe before another action.") }
         return try result(["effect": "unverified", "pid": pid, "launch_time": launch, "window_action": action])
     }

@@ -8,7 +8,7 @@ private final class MissingClipboardFlavor: NSObject, NSPasteboardItemDataProvid
     let board = NSPasteboard(name: .init("yakitori-clipboard-access-" + UUID().uuidString))
     defer { board.releaseGlobally() }
     func call(_ args: [String: Any]) async throws -> [String: Any] {
-        try await clipboardAccess(args, board: board)
+        try await clipboardAccess(args, board: board, screenLocked: { false })
     }
     func rows(_ result: [String: Any]) -> [[String: Any]] {
         (result["structuredContent"] as! [String: Any])["items"] as! [[String: Any]]
@@ -44,6 +44,15 @@ private final class MissingClipboardFlavor: NSObject, NSPasteboardItemDataProvid
     precondition(files.compactMap { $0["file_url"] as? String } == paths.map(\.absoluteString))
     _ = try await call(["clipboard_action": "write", "text": "preserve on refusal"])
     let revision = board.changeCount
+    var locked = false
+    do {
+        _ = try await clipboardAccess(["clipboard_action": "clear"], board: board) {
+            defer { locked = true }
+            return locked
+        }
+        preconditionFailure("A session that locked before dispatch allowed a clipboard clear")
+    } catch let failure as ComputerFailure { precondition(failure.code == "screen_locked") }
+    precondition(board.changeCount == revision && board.string(forType: .string) == "preserve on refusal")
     for args: [String: Any] in [
         ["clipboard_action": "write", "format": "image", "png_base64": Data("not PNG".utf8).base64EncodedString()],
         ["clipboard_action": "write", "format": "image", "png_base64": Data(png.prefix(33)).base64EncodedString()],

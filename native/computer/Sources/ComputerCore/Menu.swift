@@ -54,7 +54,7 @@ func pasteMenuItem(_ window: WindowIdentity, cancellation: AccessibilityCancella
     return item
 }
 
-@MainActor func invokeMenu(_ path: [String], window: WindowIdentity) async throws -> [String: Any] {
+@MainActor func invokeMenu(_ path: [String], window: WindowIdentity, beforeDispatch: @MainActor () throws -> Void) async throws -> [String: Any] {
     let application = AXUIElementCreateApplication(window.pid)
     let deadline = ProcessInfo.processInfo.systemUptime + 2
     var expanded: [String] = []
@@ -130,6 +130,7 @@ func pasteMenuItem(_ window: WindowIdentity, cancellation: AccessibilityCancella
             let actions = accessibilityActions(item)
             let action = index < path.count - 1 && actions.contains(kAXShowMenuAction) ? kAXShowMenuAction : kAXPressAction
             guard actions.contains(action) else { throw ComputerFailure("action_refused", "The menu item does not expose the requested native action.") }
+            try beforeDispatch()
             let error = AXUIElementPerformAction(item, action as CFString)
             guard error == .success else { throw ComputerFailure("action_refused", "The menu action was refused (\(error.rawValue)).") }
             if index < path.count - 1 {

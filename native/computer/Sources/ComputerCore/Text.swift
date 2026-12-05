@@ -111,7 +111,7 @@ func textDeliveryReceipt(route: String, expected: String?, element: AXUIElement?
     }
 }
 
-func accessibilityInput(_ action: String, args: [String: Any], element: AXUIElement) async throws -> [String: Any] {
+func accessibilityInput(_ action: String, args: [String: Any], element: AXUIElement, pid: pid_t) async throws -> [String: Any] {
     switch action {
     case "press", "perform_action":
         let name: String
@@ -121,16 +121,20 @@ func accessibilityInput(_ action: String, args: [String: Any], element: AXUIElem
             name = requested
         }
         var available: CFArray?
-        guard AXUIElementCopyActionNames(element, &available) == .success,
+        let namesError = AXUIElementCopyActionNames(element, &available)
+        try checkApplicationAccessibility(namesError, pid: pid)
+        guard namesError == .success,
               (available as? [String] ?? []).contains(name) else {
             throw ComputerFailure("action_refused", "The target does not currently expose \(name).")
         }
         let error = AXUIElementPerformAction(element, name as CFString)
+        try checkApplicationAccessibility(error, pid: pid)
         guard error == .success else { throw ComputerFailure("action_refused", "\(name) failed (\(error.rawValue)); observe before another input.") }
         return [:]
     case "set_value":
         guard let value = args["value"], value is String || value is NSNumber else { throw ComputerFailure("invalid_arguments", "set_value requires a string, number, or boolean value.") }
         let error = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFTypeRef)
+        try checkApplicationAccessibility(error, pid: pid)
         guard error == .success else { throw ComputerFailure("action_refused", "AXValue was refused (\(error.rawValue)); the app may not support direct value changes.") }
         let actual = attribute(element, kAXValueAttribute)
         return ["value_matches": actual.map { CFEqual($0, value as CFTypeRef) } ?? false]

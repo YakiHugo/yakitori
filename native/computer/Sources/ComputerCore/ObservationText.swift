@@ -8,7 +8,7 @@ func renderObservationText(_ data: inout [String: Any], bodyLimit: Int? = nil) t
     let snapshotID = data["snapshot_id"] as? String
     guard data["diff"] != nil || (snapshotID != nil && data["elements"] != nil) else { return nil }
     let fields = ["scope", "mode", "pid", "launch_time", "window_id", "display_id", "image_width", "image_height", "frame",
-                  "tree_truncated", "accessibility_error", "input_available", "total_matches", "next_offset", "matched", "changed", "timed_out"]
+                  "tree_truncated", "accessibility_error", "accessibility_error_code", "input_available", "total_matches", "next_offset", "matched", "changed", "timed_out"]
     let diff = data["diff"] as? [String: Any]
     let start = diff == nil ? "<ax-tree data-only=\"true\">" : "<ax-diff data-only=\"true\">"
     let end = diff == nil ? "</ax-tree>" : "</ax-diff>"
