@@ -11,6 +11,10 @@ import {
 } from "../kernel/events.ts"
 import { isStorageKey } from "../kernel/ids.ts"
 import { isThreadMessageProvenance } from "../protocol/input-queue.ts"
+import {
+  isDesktopFailureCode,
+  maxDesktopFailureCodes,
+} from "./desktop-failures.ts"
 import type {
   HistoryPosition,
   SideChatOrigin,
@@ -485,12 +489,19 @@ function isResponseItem(value: unknown): value is ResponseItemEnvelope {
       "providerMetadata",
       "submissionMetadata",
       "historyOutputBudget",
+      "desktopFailureCodes",
       "toolContentBlockCount",
     ]) &&
     typeof value.id === "string" &&
     typeof value.turnId === "string" &&
     typeof value.createdAt === "string" &&
     isModelMessage(value.item) &&
+    (value.desktopFailureCodes === undefined ||
+      ((value.item.role === "tool" || value.item.role === "developer") &&
+        Array.isArray(value.desktopFailureCodes) &&
+        value.desktopFailureCodes.length > 0 &&
+        value.desktopFailureCodes.length <= maxDesktopFailureCodes &&
+        value.desktopFailureCodes.every(isDesktopFailureCode))) &&
     (value.toolContentBlockCount === undefined ||
       (typeof value.toolContentBlockCount === "number" &&
         Number.isSafeInteger(value.toolContentBlockCount) &&

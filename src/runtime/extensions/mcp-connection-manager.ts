@@ -68,6 +68,7 @@ export function createMcpConnectionManager(
     mapTools?: (
       name: string,
       tools: readonly RuntimeTool[],
+      config: McpServerConfig,
     ) => readonly RuntimeTool[]
     installTools?: (name: string, tools: readonly RuntimeTool[]) => void
     turnEndTools?: Readonly<
@@ -280,7 +281,7 @@ export function createMcpConnectionManager(
         names,
         markUsed,
       )
-      const mapped = options.mapTools?.(name, available) ?? available
+      const mapped = options.mapTools?.(name, available, config) ?? available
       // Only successfully installed tools own a reference. A mapper can omit
       // or wrap a tool; an active registry snapshot can outlive this catalog.
       const tools = mapped.map((tool) => ({

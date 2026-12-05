@@ -14,7 +14,7 @@ import {
   wrapWithShellSnapshot,
 } from "../user-shell-env.ts"
 import { commandApprovalRequirement } from "./approval-requirements.ts"
-import { matchCatastrophicCommand } from "./command-fuse.ts"
+import { matchBlockedCommand } from "./command-fuse.ts"
 import { commandExecution } from "./execution-descriptors.ts"
 import { resolveCommandCwd } from "./path-policy.ts"
 import { fitText, headTailPreview } from "./result-output.ts"
@@ -130,7 +130,7 @@ export function createUnifiedExecTools(
       "Run a shell command in plain pipes or a PTY. Commands that finish within the yield interval return their exit code; longer commands return a session_id for write_stdin. Runs with the host user's full filesystem, process, environment, and network authority and is not sandboxed.",
     async approvalRequirement(rawInput, context) {
       const parsed = parseExecInput(rawInput, maxCommandBytes)
-      if (!parsed.ok || matchCatastrophicCommand(parsed.value.cmd)) {
+      if (!parsed.ok || matchBlockedCommand(parsed.value.cmd)) {
         return { kind: "none" }
       }
       const cwd = await resolveCommandCwd(
@@ -194,11 +194,13 @@ export function createUnifiedExecTools(
         parsed.value.workdir,
       )
       if (!cwd.ok) return failure("invalid_cwd", cwd.error.message)
-      const blocked = matchCatastrophicCommand(parsed.value.cmd)
+      const blocked = matchBlockedCommand(parsed.value.cmd)
       if (blocked !== undefined) {
         return failure(
           "command_blocked",
-          `Command blocked by catastrophic-command fuse (${blocked.rule}). No process was started.`,
+          blocked.rule === "desktop_input"
+            ? "Use the computer tool for macOS mouse or keyboard input. Connect Computer Use if it is disconnected."
+            : `Command blocked by catastrophic-command fuse (${blocked.rule}). No process was started.`,
           { blocked },
         )
       }

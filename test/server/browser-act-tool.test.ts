@@ -294,6 +294,10 @@ it("preserves the failed chooser operation and reports its cleanup failure", asy
   ).toMatchObject({
     ok: false,
     code: "browser_input_unconfirmed",
+    desktopFailureCodes: [
+      "browser_input_unconfirmed",
+      "browser_cleanup_failed",
+    ],
     content: expect.stringMatching(
       /Click acknowledgement lost.*Chooser still armed/,
     ),

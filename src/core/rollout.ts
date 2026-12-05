@@ -80,6 +80,7 @@ export type ResponseItemEnvelope = Readonly<{
   turnId: string
   createdAt: string
   item: ModelMessage
+  desktopFailureCodes?: readonly string[]
   historyOutputBudget?: HistoryOutputBudget
   // Hook context follows these blocks and does not establish file observations.
   toolContentBlockCount?: number

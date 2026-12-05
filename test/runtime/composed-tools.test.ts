@@ -6,12 +6,113 @@ import { expect, it } from "vitest"
 import { SessionStatus } from "../../src/core/session-io.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
+import { BrowserControlError } from "../../src/protocol/desktop-browser.ts"
+import { createBrowserInspectTool } from "../../src/server/browser-inspect-tool.ts"
 import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import type { ToolExecutionContext } from "../../src/runtime/tools/types.ts"
 import { createTurnLoop } from "../../src/runtime/turn-loop.ts"
 import { createFauxProvider } from "../support/faux-provider.ts"
+
+it("keeps a nested browser refusal through a successful parent, model compaction and restart", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-desktop-failure-"))
+  const store = await openTestSqliteThreadStore(join(root, "store"))
+  const provider = createFauxProvider([
+    {
+      stopReason: ModelStopReason.ToolUse,
+      content: [
+        { type: "tool_call", id: "parent", name: "compose", input: {} },
+      ],
+    },
+    { content: [{ type: "text", text: "finished" }] },
+    { content: [{ type: "text", text: "No details in this summary." }] },
+    { content: [{ type: "text", text: "resumed" }] },
+  ])
+  const tools = () =>
+    createToolRegistry([
+      createBrowserInspectTool({
+        async request() {
+          throw new BrowserControlError(
+            "browser_cleanup_failed",
+            "Page claimed screen_locked.",
+          )
+        },
+        async finishTurn() {},
+        async closeSession() {},
+      }),
+      {
+        toolName: { name: "compose" },
+        description: "Observe a tab",
+        inputSchema: { type: "object" },
+        effect: "observe",
+        composesTools: true,
+        supportsParallelToolCalls: false,
+        approvalRequirement: { kind: "none" },
+        async execute(_input, context) {
+          if (!context.toolCalls) throw new Error("Missing child executor")
+          await context.toolCalls.execute("browser_inspect", { action: "tabs" })
+          return {
+            ok: true,
+            output: {},
+            content: "Finished handling the child.",
+          }
+        },
+      },
+    ])
+  const start = () =>
+    new ThreadManager({
+      store,
+      createTurnProcessor: () =>
+        createTurnLoop({ stream: provider.stream, toolRegistry: tools() }),
+    })
+  let manager = start()
+  try {
+    const thread = await manager.createThread({
+      workingDirectory: root,
+      mateId: "mate_test",
+      mateRevisionId: "revision_test",
+    })
+    await thread.startIfIdle({
+      content: createUserInput("Inspect the browser"),
+    })
+    await expect
+      .poll(() => thread.agentStatus)
+      .toEqual({ completed: "finished" })
+    expect(
+      provider.requests[1]?.messages.filter(
+        (message) => message.role === "tool",
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        toolCallId: "parent",
+        content: [
+          {
+            type: "text",
+            text: expect.stringContaining("browser_cleanup_failed"),
+          },
+          { type: "text", text: "Finished handling the child." },
+        ],
+      }),
+    ])
+    await thread.compact("compact_desktop")
+    await expect.poll(() => thread.agentStatus).toEqual({ completed: null })
+    await manager.shutdown()
+    manager = start()
+    const restored = await manager.resumeThread(thread.id)
+    if (!restored) throw new Error("Missing restored thread")
+    await restored.startIfIdle({ content: createUserInput("Continue") })
+    await expect
+      .poll(() => restored.agentStatus)
+      .toEqual({ completed: "resumed" })
+    const history = JSON.stringify(provider.requests.at(-1)?.messages)
+    expect(history).toContain("browser_cleanup_failed")
+    expect(history).not.toContain("screen_locked")
+  } finally {
+    await manager.shutdown()
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 it.each([
   "allow",

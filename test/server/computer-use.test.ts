@@ -1,18 +1,22 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import type { JsonObject } from "../../src/kernel/index.ts"
+import { mcpResult } from "../../src/runtime/tools/mcp-result.ts"
 import { ComputerControl } from "../../src/server/computer-control.ts"
 import {
   bindComputerTool,
   connectComputerUse,
   disconnectComputerUse,
+  isNativeComputerUseConfig,
   readComputerUseStatus,
 } from "../../src/server/computer-use.ts"
 import { createUserConfigStore } from "../../src/server/user-config.ts"
 
 const directories: string[] = []
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await Promise.all(
     directories
       .splice(0)
@@ -56,6 +60,28 @@ async function fixture(
 }
 
 describe("computer use connection", () => {
+  it("recognizes diagnostics from the configured native executable and its MCP arguments", () => {
+    const command = join(
+      tmpdir(),
+      "Yakitori Computer.app",
+      "Contents",
+      "MacOS",
+      "yakitori-computer",
+    )
+    vi.stubEnv("YAKITORI_COMPUTER_EXECUTABLE", command)
+    const native = { command, args: ["--mcp"] }
+    expect(isNativeComputerUseConfig(native)).toBe(true)
+    expect(
+      isNativeComputerUseConfig({ ...native, command: "/other/server" }),
+    ).toBe(false)
+    expect(
+      isNativeComputerUseConfig({ ...native, args: ["--mcp", "--other"] }),
+    ).toBe(false)
+    expect(
+      isNativeComputerUseConfig({ url: "http://localhost/computer" }),
+    ).toBe(false)
+  })
+
   it("discovers a real MCP process and persists native connect and disconnect across store reloads", async () => {
     const { config, configPath, options } = await fixture()
     expect(await readComputerUseStatus(config, options)).toMatchObject({
@@ -140,14 +166,117 @@ describe("computer use connection", () => {
   })
 })
 
+const owner = {
+  sessionId: "session",
+  turnId: "turn",
+  interrupt: async () => {},
+  released: Promise.resolve(),
+}
+
+function executeComputerReply(
+  reply: JsonObject,
+  nativeHelper = true,
+  name: "input" | "observe" = "input",
+) {
+  const tool = bindComputerTool(
+    {
+      toolName: { namespace: "computer", name },
+      description: name,
+      inputSchema: {},
+      approvalRequirement: { kind: "none" },
+      effect: name === "observe" ? "observe" : "mutate",
+      execute: (_input, context) => mcpResult(reply, context),
+    },
+    new ComputerControl(),
+    () => owner,
+    nativeHelper,
+  )
+  return tool.execute(
+    { action: name === "observe" ? "observe" : "click" },
+    {
+      workspaceRoot: "/",
+      turnId: owner.turnId,
+      documentReading: { images: true, nativePdf: false },
+    },
+  )
+}
+
+it("exposes the native sequence failure and retains the postcondition error of the stopped step", async () => {
+  const failure = await executeComputerReply({
+    isError: true,
+    structuredContent: {
+      code: "sequence_stopped",
+      completed_steps: [
+        { action: "click", after_error: { code: "screen_locked" } },
+      ],
+    },
+    content: [{ type: "text", text: "Sequence stopped after dispatch." }],
+  })
+  expect(failure).toMatchObject({ ok: false, code: "sequence_stopped" })
+  expect(failure.desktopFailureCodes?.toSorted()).toEqual([
+    "screen_locked",
+    "sequence_stopped",
+  ])
+})
+
+it("keeps text, invalid fields and an unrelated computer server out of desktop failure metadata", async () => {
+  const reply = {
+    isError: true,
+    content: [{ type: "text", text: "screen_locked: the screen is locked" }],
+  }
+  for (const response of [
+    executeComputerReply(reply),
+    executeComputerReply({
+      ...reply,
+      structuredContent: { code: "arbitrary message" },
+    }),
+    executeComputerReply(
+      { ...reply, structuredContent: { code: "screen_locked" } },
+      false,
+    ),
+  ]) {
+    const result = await response
+    expect(result).toMatchObject({ ok: false, code: "mcp_tool_error" })
+    expect(result.desktopFailureCodes ?? []).toEqual([])
+  }
+})
+
+it("retains observation diagnostics on successful input and observation receipts", async () => {
+  const input = await executeComputerReply({
+    content: [],
+    structuredContent: {
+      effect: "unverified",
+      observation: { accessibility_error_code: "app_control_not_allowed" },
+      after_error: {
+        code: "screen_locked",
+        message: "The screen locked after the click.",
+      },
+    },
+  })
+  expect(input.ok).toBe(true)
+  expect(input.desktopFailureCodes?.toSorted()).toEqual([
+    "app_control_not_allowed",
+    "screen_locked",
+  ])
+  const observation = await executeComputerReply(
+    {
+      content: [],
+      structuredContent: {
+        accessibility_error_code: "app_control_not_allowed",
+        elements: [{ value: "user_input_active", code: "hotkey_blocked" }],
+      },
+    },
+    true,
+    "observe",
+  )
+  expect(observation).toMatchObject({
+    ok: true,
+    desktopFailureCodes: ["app_control_not_allowed"],
+  })
+})
+
 it("admits AX-only computer observations for text models and releases the reader on completion", async () => {
   const control = new ComputerControl()
-  const owner = {
-    sessionId: "session",
-    turnId: "turn",
-    interrupt: async () => {},
-    released: Promise.resolve(),
-  }
   const tool = bindComputerTool(
     {
       toolName: { namespace: "computer", name: "observe" },
@@ -187,4 +316,10 @@ it("admits AX-only computer observations for text models and releases the reader
   ])
     expect(await tool.execute(input, context)).toMatchObject({ ok: true })
   expect(control.acquire({ ...owner, sessionId: "other" })).toBeUndefined()
+  control.disconnect()
+  expect(await tool.execute({ action: "query" }, context)).toMatchObject({
+    ok: false,
+    code: "computer_disconnected",
+    desktopFailureCodes: ["computer_disconnected"],
+  })
 })

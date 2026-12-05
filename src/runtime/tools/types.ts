@@ -120,6 +120,8 @@ export type ToolFailure = Readonly<{
 
 export type ToolExecutionResult = (ToolSuccess | ToolFailure) &
   Readonly<{
+    // Diagnosed by the workspace browser or managed native computer helper.
+    desktopFailureCodes?: readonly string[]
     // A large opaque output can live in a rollout asset when the UI uses the
     // model preview. Scripts may receive a separate, public structured value.
     receipt?: Readonly<{ storage: "spillable"; scriptOutput?: JsonValue }>

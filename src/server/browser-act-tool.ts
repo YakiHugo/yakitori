@@ -503,6 +503,7 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
           output.noEffect = true
           output.effect ??= "none"
         }
+        let snapshotFailureCode: string | undefined
         if (
           returnSnapshot &&
           action !== "close_tab" &&
@@ -528,6 +529,7 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
             }
           } catch (cause) {
             const failure = browserToolFailure(cause)
+            snapshotFailureCode = failure.code
             output.snapshotError = {
               code: failure.code,
               message: failure.message,
@@ -537,6 +539,9 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
         return {
           ok: true,
           output,
+          ...(snapshotFailureCode
+            ? { desktopFailureCodes: [snapshotFailureCode] }
+            : {}),
           ...(action === "download" &&
           (fields.operation === "status" || fields.operation === "wait")
             ? {
@@ -602,12 +607,15 @@ async function withChooserCleanup(
       if (
         cause instanceof BrowserControlError &&
         cleanup instanceof BrowserControlError
-      )
-        throw new BrowserControlError(
-          cause.code,
-          `${cause.message} Chooser cleanup failed: ${cleanup.message}`,
-          { cause: new AggregateError([cause, cleanup]) },
-        )
+      ) {
+        const message = `${cause.message} Chooser cleanup failed: ${cleanup.message}`
+        return {
+          ...browserToolFailure(cause),
+          message,
+          content: message,
+          desktopFailureCodes: [...new Set([cause.code, cleanup.code])],
+        }
+      }
       throw new AggregateError(
         [cause, cleanup],
         "Upload and chooser cleanup failed.",
@@ -623,6 +631,9 @@ async function withChooserCleanup(
     const content = `${receipt.content}\nChooser cleanup failed: ${cleanup.message}`
     return {
       ...(receipt.ok ? cleanup : receipt),
+      desktopFailureCodes: [
+        ...new Set([...(receipt.desktopFailureCodes ?? []), cleanup.code]),
+      ],
       ...(receipt.ok ? { output: receipt.output } : {}),
       content,
     }

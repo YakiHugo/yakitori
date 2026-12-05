@@ -1,3 +1,4 @@
+import { retainDesktopFailuresInCheckpoint } from "../core/context-manager.ts"
 import type {
   ModelContextSettings,
   ResponseItemEnvelope,
@@ -490,7 +491,12 @@ export async function compactLiveHistory(
         : []),
     ]
     await input.session.checkpointHistory(input.execution, {
-      replacement,
+      replacement: retainDesktopFailuresInCheckpoint(
+        input.history,
+        replacement,
+        summaryItem,
+        input.strategy?.replacement === "native_window",
+      ),
       summary: result.summary,
       baseHistoryLength: input.baseHistoryLength ?? input.history.length,
       ...(input.injectWorldState === false

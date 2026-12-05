@@ -813,6 +813,44 @@ describe("unified exec tools", () => {
     }
   })
 
+  it("blocks desktop input before approval and launch in pipes and PTYs", async () => {
+    const [command] = createUnifiedExecTools()
+    if (typeof command?.approvalRequirement !== "function")
+      throw new Error("Missing exec approval policy.")
+    const root = await mkdtemp(join(tmpdir(), "yakitori-exec-desktop-"))
+    try {
+      // A harmless stand-in also lets us exercise the read-only invocation.
+      await writeFile(
+        join(root, "cliclick"),
+        "#!/bin/sh\nprintf invoked > marker\nprintf '10,10'\n",
+        { mode: 0o755 },
+      )
+      for (const tty of [false, true]) {
+        const input = { cmd: "./cliclick c:10,10", tty }
+        const context = { workspaceRoot: root }
+        expect(await command.approvalRequirement(input, context)).toEqual({
+          kind: "none",
+        })
+        expect(await command.execute(input, context)).toMatchObject({
+          ok: false,
+          code: "command_blocked",
+          output: { blocked: { rule: "desktop_input" } },
+          message: expect.stringContaining("computer tool"),
+        })
+      }
+      expect(existsSync(join(root, "marker"))).toBe(false)
+      expect(
+        await command.execute({ cmd: "./cliclick p" }, { workspaceRoot: root }),
+      ).toMatchObject({
+        ok: true,
+        output: { exit_code: 0, output: "10,10" },
+      })
+    } finally {
+      await command.dispose?.()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it("fails closed on invalid input and the catastrophic-command fuse", async () => {
     const [execCommand, writeStdin] = createUnifiedExecTools()
     if (execCommand === undefined || writeStdin === undefined) {

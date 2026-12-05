@@ -1,4 +1,5 @@
 import type { ResponseItemEnvelope } from "../core/rollout.ts"
+import { retainDesktopFailuresInCheckpoint } from "../core/context-manager.ts"
 import { estimateHistoryTokens } from "./models/model-request-budget.ts"
 
 export type BackgroundCompaction = Readonly<{
@@ -42,12 +43,16 @@ export function createBackgroundCompaction(
 ): BackgroundCompaction | undefined {
   // Unlike foreground emergency compaction, speculative work never truncates
   // user constraints or developer instructions to obtain a smaller checkpoint.
-  const replacement = [
-    ...input.prefix.filter(
-      ({ item }) => item.role === "user" || item.role === "developer",
-    ),
+  const replacement = retainDesktopFailuresInCheckpoint(
+    input.prefix,
+    [
+      ...input.prefix.filter(
+        ({ item }) => item.role === "user" || item.role === "developer",
+      ),
+      input.checkpoint,
+    ],
     input.checkpoint,
-  ]
+  )
   if (
     estimateHistoryTokens(replacement.map(({ item }) => item)) >=
     estimateHistoryTokens(input.prefix.map(({ item }) => item))
