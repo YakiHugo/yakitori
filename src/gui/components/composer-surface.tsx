@@ -144,6 +144,10 @@ export type ComposerAttachmentImport = (
   validate?: () => void,
 ) => Promise<readonly UserAttachment[] | undefined>
 
+const WORKBENCH_SLASH_COMMANDS = SLASH_COMMANDS.filter(({ name }) =>
+  ["/rename", "/pin", "/archive", "/usage", "/side"].includes(name),
+)
+
 // Session creation and submission belong to the caller. Editor behavior and
 // presentation are shared by the main conversation and temporary chats.
 export function ComposerSurface({
@@ -161,6 +165,7 @@ export function ComposerSurface({
   busy = false,
   submissionBlocked = false,
   sending = false,
+  editableWhileSending = false,
   stopping = false,
   activeTurnId,
   supportsImages = true,
@@ -182,7 +187,7 @@ export function ComposerSurface({
   label,
   placeholder,
   className = "conversation-composer-footer pt-3 pb-3",
-  allowCommands = true,
+  commandScope = "native",
   engineCommands = [],
   allowAttachments = true,
   sendLabel,
@@ -202,6 +207,7 @@ export function ComposerSurface({
   busy?: boolean
   submissionBlocked?: boolean
   sending?: boolean
+  editableWhileSending?: boolean
   stopping?: boolean
   activeTurnId?: string | undefined
   supportsImages?: boolean
@@ -232,7 +238,7 @@ export function ComposerSurface({
   label?: string
   placeholder?: string
   className?: string
-  allowCommands?: boolean
+  commandScope?: "native" | "workbench" | "none"
   engineCommands?:
     | readonly Readonly<{ name: string; description: string }>[]
     | undefined
@@ -241,6 +247,12 @@ export function ComposerSurface({
   stopLabel?: string
 }>) {
   const { t } = useTranslation()
+  const slashCommands =
+    commandScope === "native"
+      ? SLASH_COMMANDS
+      : commandScope === "workbench"
+        ? WORKBENCH_SLASH_COMMANDS
+        : []
   const suggestionsId = useId()
   const sendShortcut = usePreferencesStore((state) => state.sendShortcut)
   const draft = promptPartsText(parts)
@@ -417,16 +429,27 @@ export function ComposerSurface({
           ...(trigger === "/" &&
           tokenStart === 0 &&
           draft.slice(tokenEnd).replaceAll("\uFFFC", "").trim().length === 0
-            ? (allowCommands
-                ? SLASH_COMMANDS.map((command) => ({
-                    ...command,
-                    kind: "command" as const,
-                  }))
-                : engineCommands.map((command) => ({
+            ? [
+                ...slashCommands
+                  .filter(
+                    ({ name }) =>
+                      commandScope === "native" ||
+                      sessionId !== undefined ||
+                      (name !== "/rename" &&
+                        name !== "/pin" &&
+                        name !== "/archive"),
+                  )
+                  .map((command) => ({ ...command, kind: "command" as const })),
+                ...engineCommands
+                  .filter(
+                    ({ name }) =>
+                      !slashCommands.some((command) => command.name === name),
+                  )
+                  .map((command) => ({
                     ...command,
                     kind: "engine_command" as const,
-                  }))
-              ).filter((command) =>
+                  })),
+              ].filter((command) =>
                 command.name
                   .slice(1)
                   .toLowerCase()
@@ -440,7 +463,9 @@ export function ComposerSurface({
     token !== null &&
     !hasSelection &&
     dismissedQuery !== queryKey &&
-    (trigger !== "/" || allowCommands || engineCommands.length > 0) &&
+    (trigger !== "/" ||
+      slashCommands.length > 0 ||
+      engineCommands.length > 0) &&
     (trigger !== "@" || searchFiles !== undefined)
   const activeHighlight =
     highlight?.query === queryKey
@@ -497,7 +522,7 @@ export function ComposerSurface({
   const containsInput =
     text.length > 0 || attachments.length > 0 || excerpts.length > 0
   const compactBlocked =
-    allowCommands &&
+    commandScope === "native" &&
     text === COMPACT_DIRECTIVE &&
     (attachments.length > 0 || excerpts.length > 0)
   const canSend =
@@ -616,14 +641,12 @@ export function ComposerSurface({
   // mid-restore, busy, or compact with staged images, which the compact lane
   // rejects — the selection only completes the text so nothing is lost.
   const runSlashCommand = (command: SlashCommand): void => {
-    // /goal always takes an argument, so completing the text is the whole
-    // interaction; the submit path in Composer interprets the directive.
-    if (command.name === GOAL_DIRECTIVE) {
-      editorRef.current?.replaceRange(
-        tokenStart,
-        tokenEnd,
-        `${GOAL_DIRECTIVE} `,
-      )
+    // Let users supply a goal or continue typing the engine side-chat question.
+    if (
+      command.name === GOAL_DIRECTIVE ||
+      (commandScope === "workbench" && command.name === "/side")
+    ) {
+      editorRef.current?.replaceRange(tokenStart, tokenEnd, `${command.name} `)
       editorRef.current?.focus()
       return
     }
@@ -682,7 +705,9 @@ export function ComposerSurface({
       }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault()
-        setAddHighlight(searchFiles ? (addHighlight === 0 ? 1 : 0) : 1)
+        setAddHighlight(
+          searchFiles ? (allowAttachments && addHighlight === 0 ? 1 : 0) : 1,
+        )
         return true
       }
       if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
@@ -844,19 +869,21 @@ export function ComposerSurface({
                     </span>
                   ) : null}
                 </button>
-                <button
-                  type="button"
-                  role="option"
-                  aria-label={t("Add images or PDFs")}
-                  aria-selected={addHighlight === 1}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onMouseEnter={() => setAddHighlight(1)}
-                  onClick={() => pickAddAction("image")}
-                  className={`flex w-full items-center gap-2 rounded-xl px-2 py-1 text-left text-[14px] leading-5 transition-colors ${addHighlight === 1 ? "bg-accent text-foreground" : "text-foreground/80 hover:bg-accent/60"}`}
-                >
-                  <ImagePlus className="size-4 shrink-0 text-muted-foreground" />
-                  <span>{t("Images or PDFs")}</span>
-                </button>
+                {allowAttachments && (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-label={t("Add images or PDFs")}
+                    aria-selected={addHighlight === 1}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseEnter={() => setAddHighlight(1)}
+                    onClick={() => pickAddAction("image")}
+                    className={`flex w-full items-center gap-2 rounded-xl px-2 py-1 text-left text-[14px] leading-5 transition-colors ${addHighlight === 1 ? "bg-accent text-foreground" : "text-foreground/80 hover:bg-accent/60"}`}
+                  >
+                    <ImagePlus className="size-4 shrink-0 text-muted-foreground" />
+                    <span>{t("Images or PDFs")}</span>
+                  </button>
+                )}
               </div>
             ) : menuOpen ? (
               <ComposerSuggestions
@@ -971,7 +998,7 @@ export function ComposerSurface({
                 parkedParts={historyNavigation?.savedDraft}
                 apiBase={apiBase}
                 placeholder={placeholder ?? t("Ask anything")}
-                disabled={sending}
+                disabled={sending && !editableWhileSending}
                 readOnly={dictating}
                 onChange={(text, provisional) => {
                   if (!provisional) {
@@ -1046,7 +1073,7 @@ export function ComposerSurface({
               hidden={dictating}
               className="relative flex shrink-0 items-center gap-1"
             >
-              {allowAttachments && (
+              {(allowAttachments || searchFiles) && (
                 <Button
                   ref={addContextRef}
                   type="button"

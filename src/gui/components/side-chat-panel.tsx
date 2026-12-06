@@ -512,7 +512,7 @@ export function SideChatPanel({
         sendLabel="Send side chat message"
         stopLabel="Stop side chat"
         className="side-chat-composer"
-        allowCommands={false}
+        commandScope="none"
         modelControls={
           engineId ? null : (
             <ModelSelector

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useRef, useState } from "react"
+import { useContext, useState } from "react"
 import { GOAL_DIRECTIVE } from "../../protocol/directives.ts"
 import { canResumeTurn } from "../../protocol/turn-recovery.ts"
 import {
@@ -11,6 +11,7 @@ import {
   type ComposerRoute,
   useComposerRoute,
 } from "../hooks/use-composer-route.ts"
+import { useWorkspaceFileSearch } from "../hooks/use-workspace-file-search.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import {
   attachmentInputDraft,
@@ -18,7 +19,6 @@ import {
   textInputDraft,
   trimInputDraft,
 } from "../input-draft.ts"
-import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { usePreferencesStore } from "../store/preferences-store.ts"
 import {
   useExecutionView,
@@ -100,57 +100,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
         ?.roots[0],
   )
   const fileSearchCwd = workingDirectory ?? projectRoot
-  // The @-mention picker fetches the workspace index once per directory and
-  // filters it locally; rescanning ripgrep per keystroke is slow enough on
-  // large repos that the picker could return nothing at all.
-  const fileIndexes = useRef(new Map<string, Promise<readonly string[]>>())
-  const contextIndexes = useRef(
-    new WeakMap<
-      readonly string[],
-      { paths: readonly string[]; directories: ReadonlySet<string> }
-    >(),
-  )
-  const getFileIndex = useCallback(async () => {
-    if (fileSearchCwd === undefined) return []
-    const key = `${apiBase}${fileSearchCwd}`
-    let index = fileIndexes.current.get(key)
-    if (index === undefined) {
-      index = getAppRpcClient(apiBase)
-        .request("workspace/findFiles", {
-          cwd: fileSearchCwd,
-          query: "",
-          limit: 20_000,
-        })
-        .then((response) => response.paths)
-      fileIndexes.current.set(key, index)
-      index.catch(() => fileIndexes.current.delete(key))
-    }
-    return index
-  }, [fileSearchCwd, apiBase])
-  const searchFiles = useCallback(
-    async (query: string) => {
-      const index = await getFileIndex()
-      let contextIndex = contextIndexes.current.get(index)
-      if (!contextIndex) {
-        const directories = new Set<string>()
-        for (const path of index) {
-          const parts = path.split("/")
-          for (let end = 1; end < parts.length; end++)
-            directories.add(parts.slice(0, end).join("/"))
-        }
-        contextIndex = { paths: [...directories, ...index], directories }
-        contextIndexes.current.set(index, contextIndex)
-      }
-      return rankFileMatches(contextIndex.paths, query, 20).map((path) => ({
-        name: path.split("/").at(-1) ?? path,
-        path,
-        kind: (contextIndex.directories.has(path) ? "folder" : "file") as
-          | "folder"
-          | "file",
-      }))
-    },
-    [getFileIndex],
-  )
+  const searchFiles = useWorkspaceFileSearch(apiBase, fileSearchCwd)
   const routeError =
     preview?.available === false
       ? (preview.rejections[0]?.message ??
@@ -466,7 +416,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       submissionBlocked={routeError !== undefined}
       attachmentError={attachmentError ?? routeError}
       onAttachmentError={setAttachmentError}
-      searchFiles={fileSearchCwd ? searchFiles : undefined}
+      searchFiles={searchFiles}
       fileSearchRoot={fileSearchCwd}
       placeholder={
         sessionId === undefined
@@ -479,27 +429,4 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       }
     />
   )
-}
-
-function rankFileMatches(
-  index: readonly string[],
-  query: string,
-  limit: number,
-): string[] {
-  const needle = query.toLowerCase()
-  return index
-    .flatMap((path) => {
-      if (needle.length === 0) return [{ path, rank: 1 }]
-      const name = path.split("/").at(-1) ?? path
-      if (name.toLowerCase().includes(needle)) return [{ path, rank: 0 }]
-      return path.toLowerCase().includes(needle) ? [{ path, rank: 1 }] : []
-    })
-    .sort(
-      (left, right) =>
-        left.rank - right.rank ||
-        left.path.length - right.path.length ||
-        left.path.localeCompare(right.path),
-    )
-    .slice(0, limit)
-    .map((entry) => entry.path)
 }

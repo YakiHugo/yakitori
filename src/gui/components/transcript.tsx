@@ -1,4 +1,3 @@
-import { ArrowDown } from "lucide-react"
 import {
   type ReactNode,
   useCallback,
@@ -9,23 +8,17 @@ import {
 } from "react"
 import type { ExecutionEntry } from "../execution-view.ts"
 import { executionEntries } from "../execution-view.ts"
-import { ConversationScrollContext } from "../hooks/conversation-scroll-context.ts"
 import { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
-import { useTranslation } from "../i18n/use-translation.ts"
-import { cn } from "../lib/utils.ts"
 import { useExecutionView, useSessionStore } from "../store/renderer-stores.ts"
 import { selectCurrentThreadId } from "../store/session-state.ts"
 import { ConversationFind } from "./conversation-find.tsx"
-import { ConversationNavigation } from "./conversation-navigation.tsx"
 import {
   type ContextSourceNavigation,
   findContextSource,
   revealContextSourceEvent,
 } from "./excerpt-source.tsx"
 import { SessionElicitation } from "./session-elicitation.tsx"
-import { ScrollArea } from "./ui/scroll-area.tsx"
-import "./activity-timeline.css"
-import { ConversationMessages } from "./conversation-messages.tsx"
+import { TranscriptSurface } from "./transcript-surface.tsx"
 
 function containsMessageSource(
   entries: readonly ExecutionEntry[],
@@ -49,7 +42,6 @@ export function Transcript({
   emptyState?: ReactNode
   loading?: boolean
 }>) {
-  const { t } = useTranslation()
   const view = useExecutionView()
   const sessionId = useSessionStore((state) => state.selection.sessionId)
   const historyRevision = useSessionStore((state) =>
@@ -75,12 +67,6 @@ export function Transcript({
   )
   const threadId = useSessionStore(selectCurrentThreadId)
   const scroll = usePinnedScroll(threadId, historyRevision)
-  const surfaceRef = useRef<HTMLDivElement>(null)
-  const dockRef = useRef<HTMLDivElement>(null)
-  const anchors = useRef(new Map<string, HTMLDivElement>())
-  const [visibleInputs, setVisibleInputs] = useState<ReadonlySet<string>>(
-    new Set(),
-  )
   const selectionRevision = useSessionStore(
     (state) => state.sessionSelectionIntentRevision,
   )
@@ -115,12 +101,6 @@ export function Transcript({
       }>
     | undefined
   >(undefined)
-  const inputs = view.entries
-    .filter(
-      (entry) => entry.kind === "user_input" || entry.kind === "agent_input",
-    )
-    .filter((entry) => !entry.steered)
-  const inputIds = inputs.map((entry) => entry.inputId).join("\0")
   useEffect(() => {
     const revealSource = (event: Event) => {
       const navigation = (event as CustomEvent<ContextSourceNavigation>).detail
@@ -208,31 +188,6 @@ export function Transcript({
     historyBefore,
     loadHistoryThrough,
   ])
-  // A message counts as in view while its turn segment — from its own bubble
-  // to the next bubble — intersects the viewport, like codex's rail. Only
-  // those markers take the active color; there is no default selection.
-  const updateVisibleInputs = useCallback(() => {
-    const viewport = scroll.viewportRef.current
-    if (!viewport) return
-    const { top, bottom } = viewport.getBoundingClientRect()
-    const tops = (inputIds === "" ? [] : inputIds.split("\0")).map(
-      (inputId) => ({
-        inputId,
-        top: anchors.current.get(inputId)?.getBoundingClientRect().top,
-      }),
-    )
-    const next = new Set<string>()
-    tops.forEach((entry, index) => {
-      if (entry.top === undefined) return
-      const end = tops[index + 1]?.top ?? Number.POSITIVE_INFINITY
-      if (entry.top < bottom && end > top) next.add(entry.inputId)
-    })
-    setVisibleInputs((previous) =>
-      previous.size === next.size && [...next].every((id) => previous.has(id))
-        ? previous
-        : next,
-    )
-  }, [inputIds, scroll.viewportRef])
   const prefetchNearEarlierHistory = useCallback(() => {
     const viewport = scroll.viewportRef.current
     if (
@@ -318,8 +273,6 @@ export function Transcript({
     ],
   )
   const updateScroll = () => {
-    scroll.onScroll()
-    updateVisibleInputs()
     prefetchNearEarlierHistory()
     const viewport = scroll.viewportRef.current
     if (!viewport) return
@@ -369,15 +322,11 @@ export function Transcript({
       previousTouchY.current = undefined
     }
   }, [sessionId, selectionRevision, historyRevision, scroll.viewportRef])
-  // Streaming text changes entries but does not move input anchors. Measure
-  // those only when the set of visible input anchors changes or on scroll.
-  useLayoutEffect(updateVisibleInputs, [updateVisibleInputs])
   useLayoutEffect(() => {
     const content = scroll.contentRef.current
     const viewport = scroll.viewportRef.current
     if (!content || !viewport) return
     const updateLayout = () => {
-      updateVisibleInputs()
       prefetchNearEarlierHistory()
       if (
         viewport.clientHeight > 0 &&
@@ -393,143 +342,65 @@ export function Transcript({
   }, [
     scroll.contentRef,
     scroll.viewportRef,
-    updateVisibleInputs,
     prefetchNearEarlierHistory,
     requestEarlierHistory,
   ])
-  useLayoutEffect(() => {
-    const surface = surfaceRef.current
-    const dock = dockRef.current
-    if (!surface || !dock) return
-    const updateDockHeight = () => {
-      surface.style.setProperty(
-        "--conversation-dock-height",
-        `${Math.ceil(dock.getBoundingClientRect().height)}px`,
-      )
-      scroll.onLayoutChange()
-    }
-    updateDockHeight()
-    const observer = new ResizeObserver(updateDockHeight)
-    observer.observe(dock)
-    return () => {
-      observer.disconnect()
-      surface.style.removeProperty("--conversation-dock-height")
-    }
-  }, [scroll.onLayoutChange])
-
   return (
-    <ConversationScrollContext.Provider value={scroll}>
-      <div
-        ref={surfaceRef}
-        className="conversation-surface relative flex min-h-0 flex-1"
-        data-empty={emptyState !== undefined || undefined}
-      >
-        {sessionId && !loading ? (
+    <TranscriptSurface
+      scroll={scroll}
+      view={view}
+      historyRevision={historyRevision}
+      loading={loading}
+      emptyState={emptyState}
+      overlay={
+        sessionId && !loading ? (
           <ConversationFind
             key={sessionId}
             sessionId={sessionId}
             contentRef={scroll.contentRef}
             onJump={scroll.jumpToFindMatch}
           />
-        ) : null}
-        <ScrollArea
-          className={cn(
-            "min-h-0 min-w-0 flex-1",
-            emptyState !== undefined && "hidden",
-          )}
-          viewportClassName="conversation-transcript-viewport"
-          viewportRef={scroll.viewportRef}
-          onScroll={updateScroll}
-          onWheel={(event) => {
-            if (event.deltaY < 0) requestEarlierHistory()
-          }}
-          onTouchStart={(event) => {
-            previousTouchY.current = event.touches[0]?.clientY
-          }}
-          onTouchMove={(event) => {
-            const y = event.touches[0]?.clientY
-            if (
-              y !== undefined &&
-              previousTouchY.current !== undefined &&
-              y > previousTouchY.current
-            )
-              requestEarlierHistory()
-            previousTouchY.current = y
-          }}
-          onKeyDown={(event) => {
-            if (
-              event.defaultPrevented ||
-              (event.target instanceof HTMLElement &&
-                (event.target.isContentEditable ||
-                  event.target.closest("input, textarea, select")))
-            )
-              return
-            if (["ArrowUp", "PageUp", "Home"].includes(event.key))
-              requestEarlierHistory()
-          }}
-        >
-          <div
-            ref={scroll.contentRef}
-            className="conversation-content mx-auto flex w-full flex-col"
-          >
-            {loading ? (
-              <p
-                role="status"
-                className="py-12 text-center text-sm text-muted-foreground"
-              >
-                {t("Loading conversation…")}
-              </p>
-            ) : view.entries.length === 0 && view.activeTurnId === undefined ? (
-              <p className="py-12 text-center text-sm text-muted-foreground">
-                {t("Conversation will appear here")}
-              </p>
-            ) : (
-              <ConversationMessages
-                view={view}
-                historyRevision={historyRevision}
-                onInputRef={(inputId, node) => {
-                  if (node) anchors.current.set(inputId, node)
-                  else anchors.current.delete(inputId)
-                }}
-              />
-            )}
+        ) : null
+      }
+      scrollEvents={{
+        onScroll: updateScroll,
+        onWheel: (event) => {
+          if (event.deltaY < 0) requestEarlierHistory()
+        },
+        onTouchStart: (event) => {
+          previousTouchY.current = event.touches[0]?.clientY
+        },
+        onTouchMove: (event) => {
+          const y = event.touches[0]?.clientY
+          if (
+            y !== undefined &&
+            previousTouchY.current !== undefined &&
+            y > previousTouchY.current
+          )
+            requestEarlierHistory()
+          previousTouchY.current = y
+        },
+        onKeyDown: (event) => {
+          if (
+            event.defaultPrevented ||
+            (event.target instanceof HTMLElement &&
+              (event.target.isContentEditable ||
+                event.target.closest("input, textarea, select")))
+          )
+            return
+          if (["ArrowUp", "PageUp", "Home"].includes(event.key))
+            requestEarlierHistory()
+        },
+      }}
+    >
+      {children === undefined ? null : (
+        <>
+          <div className="conversation-dock-notices max-h-[45vh] overflow-y-auto">
+            {loading ? null : <SessionElicitation />}
           </div>
-        </ScrollArea>
-        {loading ? null : (
-          <ConversationNavigation
-            entries={view.entries}
-            visibleInputs={visibleInputs}
-            viewportRef={scroll.viewportRef}
-            contentRef={scroll.contentRef}
-            onJump={(inputId) => {
-              const node = anchors.current.get(inputId)
-              if (node) scroll.jumpToElement(node)
-            }}
-          />
-        )}
-        {
-          <button
-            type="button"
-            aria-label={t("Jump to latest output")}
-            onClick={scroll.jumpToBottom}
-            data-visible={!scroll.atBottom}
-            tabIndex={scroll.atBottom ? -1 : 0}
-            aria-hidden={scroll.atBottom}
-            className="conversation-jump"
-          >
-            <ArrowDown className="size-5" />
-          </button>
-        }
-        {children === undefined ? null : (
-          <div ref={dockRef} className="conversation-dock">
-            {emptyState}
-            <div className="max-h-[45vh] overflow-y-auto">
-              {loading ? null : <SessionElicitation />}
-            </div>
-            {children}
-          </div>
-        )}
-      </div>
-    </ConversationScrollContext.Provider>
+          {children}
+        </>
+      )}
+    </TranscriptSurface>
   )
 }

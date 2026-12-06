@@ -40,8 +40,10 @@ import {
   projectEngineSession,
 } from "../../src/shared/acp-execution-view.ts"
 import { sidePromptPrefix } from "../../src/shared/acp-side-chat.ts"
+import { pastePrompt, selectPrompt } from "./prompt-editor-helpers.ts"
 
 const request = vi.hoisted(() => vi.fn())
+const readEngineChanges = vi.hoisted(() => vi.fn())
 const subscribeToEngineSessionChanges = vi.hoisted(() =>
   vi.fn<(listener: (sessionId?: string) => void) => void>(),
 )
@@ -55,7 +57,9 @@ vi.mock("../../src/gui/lib/rpc-client.ts", async (original) => ({
         return Promise.resolve({ cursor: 0 })
       if (method === "engineSession/unsubscribe") return Promise.resolve({})
       if (method === "engineSession/changes")
-        return Promise.resolve({ changes: [], watermark: 0 })
+        return Promise.resolve(
+          readEngineChanges(params) ?? { changes: [], watermark: 0 },
+        )
       return request(method, params)
     },
     subscribeToEngineSessionChanges,
@@ -125,6 +129,7 @@ const permission: EngineEvent = {
 beforeEach(() => {
   clearEngineSelection()
   request.mockReset()
+  readEngineChanges.mockReset()
   localStorage.clear()
   sessionStorage.clear()
   useEngineStore.setState({ ...initialEngineState, engines: [engine] }, true)
@@ -132,6 +137,245 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe("external engine workspace", () => {
+  it("keeps the focused editor mounted when the first input binds the draft to a session", async () => {
+    const created = Promise.withResolvers<EngineSessionSnapshot>()
+    const accepted = Promise.withResolvers<{
+      status: "accepted"
+      turnId: string
+    }>()
+    request.mockImplementation(async (method) => {
+      if (method === "engineSession/create") return created.promise
+      if (method === "engineSession/send") return accepted.promise
+      if (method === "engineSession/read") return snapshot()
+      if (method === "engine/list") return { engines: [engine] }
+      if (method === "engine/inspect") return engine
+      return {}
+    })
+    chooseNewEngine(engine.id)
+    render(<EngineConversation />)
+    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
+    expect(document.activeElement === editor).toBe(true)
+    expect(
+      editor.closest(".conversation-surface")?.hasAttribute("data-empty"),
+    ).toBe(true)
+    await pastePrompt(editor, "First engine prompt")
+    fireEvent.keyDown(editor, { key: "Enter" })
+    await act(async () => created.resolve(snapshot()))
+    expect(
+      screen.getByRole("textbox", { name: "Message the Mate" }) === editor,
+    ).toBe(true)
+    expect(document.activeElement === editor).toBe(true)
+    expect(
+      editor.closest(".conversation-surface")?.hasAttribute("data-empty"),
+    ).toBe(false)
+    await act(async () =>
+      accepted.resolve({ status: "accepted", turnId: "first" }),
+    )
+    expect(editor.textContent).toBe("")
+    expect(document.activeElement === editor).toBe(true)
+  })
+
+  it.each([
+    "@",
+    "Add context",
+  ])("inserts a workspace file mention via %s", async (entryPoint) => {
+    const user = userEvent.setup()
+    const current = snapshot()
+    request.mockImplementation(async (method, params) =>
+      method === "workspace/findFiles" && params.cwd === current.session.cwd
+        ? { paths: ["src/engine.ts"], truncated: false }
+        : current,
+    )
+    await selectEngineSession(current.session)
+    render(<EngineConversation />)
+    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
+    if (entryPoint === "@") {
+      await pastePrompt(editor, "@")
+    } else {
+      await user.click(screen.getByRole("button", { name: "Add context" }))
+      expect(
+        screen.queryByRole("option", { name: "Add images or PDFs" }),
+      ).toBeNull()
+      await user.click(
+        screen.getByRole("option", { name: "Files and folders" }),
+      )
+    }
+    await pastePrompt(editor, "engine")
+    await screen.findByRole("option", { name: /engine\.ts/ })
+    await user.keyboard("{Enter}")
+    expect(
+      editor.querySelector('[data-file-path="src/engine.ts"]'),
+    ).not.toBeNull()
+  })
+
+  it("recalls observed user prompts with arrow keys and restores the unsent draft", async () => {
+    const user = userEvent.setup()
+    const current = snapshot(
+      ["First question", "Second question"].flatMap(
+        (text, index): EngineEvent[] => [
+          {
+            type: "input.submitted",
+            requestId: `request-${index}`,
+            turnId: `turn-${index}`,
+            text,
+          },
+          { type: "turn.status", turnId: `turn-${index}`, status: "completed" },
+        ],
+      ),
+    )
+    request.mockResolvedValue(current)
+    await selectEngineSession(current.session)
+    render(<EngineConversation />)
+    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
+    await pastePrompt(editor, "Unsent draft")
+    await user.click(editor)
+    await selectPrompt(editor, 0)
+    for (const [key, expected] of [
+      ["ArrowUp", "Second question"],
+      ["ArrowUp", "First question"],
+      ["ArrowDown", "Second question"],
+      ["ArrowDown", "Unsent draft"],
+    ]) {
+      await user.keyboard(`{${key}}`)
+      expect(editor.textContent).toBe(expected)
+    }
+  })
+
+  it("merges workbench and reported slash commands without forwarding a workbench action", async () => {
+    const user = userEvent.setup()
+    const current = snapshot([
+      {
+        type: "session.update",
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [
+            { name: "rename", description: "Engine rename" },
+            { name: "review", description: "Review code" },
+          ],
+        },
+      },
+    ])
+    request.mockResolvedValue(current)
+    await selectEngineSession(current.session)
+    render(<EngineConversation />)
+    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
+    await pastePrompt(editor, "/")
+    const commands = within(
+      screen.getByRole("listbox", { name: "Slash commands" }),
+    )
+    expect(commands.getAllByRole("option", { name: /rename/i })).toHaveLength(1)
+    await user.click(
+      commands.getByRole("option", { name: "/review Review code" }),
+    )
+    expect(editor.textContent?.trim()).toBe("/review")
+    await pastePrompt(editor, "/rename", true)
+    await user.keyboard("{Enter}")
+    expect(
+      screen.getByRole("dialog", { name: "Rename conversation" }),
+    ).toBeDefined()
+    expect(request).not.toHaveBeenCalledWith(
+      "engineSession/send",
+      expect.anything(),
+    )
+  })
+
+  it("shows usage and applies arbitrary ACP settings from the composer toolbar", async () => {
+    const user = userEvent.setup()
+    const controls = [
+      {
+        id: "profile",
+        name: "Model",
+        currentValue: "fast",
+        options: [{ value: "fast", name: "Fast" }],
+      },
+      {
+        id: "mode",
+        name: "Mode",
+        currentValue: "ask",
+        options: [{ value: "ask", name: "Ask" }],
+      },
+      {
+        id: "think",
+        name: "Reasoning",
+        currentValue: "low",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "high", name: "High" },
+        ],
+      },
+    ]
+    const configEvent = (): EngineEvent => ({
+      type: "session.update",
+      update: {
+        sessionUpdate: "config_option_update",
+        configOptions: controls.map((option) => ({
+          ...option,
+          type: "select",
+        })),
+      },
+    })
+    const current = {
+      ...snapshot([
+        configEvent(),
+        {
+          type: "session.update",
+          update: { sessionUpdate: "usage_update", used: 256, size: 1024 },
+        },
+      ]),
+      cursor: 2,
+    }
+    request.mockImplementation(async (method, params) => {
+      if (method === "engineSession/configure") {
+        const option = controls.find(({ id }) => id === params.configId)
+        if (!option?.options.some(({ value }) => value === params.value))
+          return false
+        option.currentValue = params.value
+        readEngineChanges.mockReturnValue({
+          watermark: 3,
+          changes: [
+            {
+              sessionId: current.session.id,
+              seq: 3,
+              event: { seq: 3, event: configEvent(), createdAt: 2 },
+            },
+          ],
+        })
+        return true
+      }
+      return current
+    })
+    await selectEngineSession(current.session)
+    render(<EngineConversation />)
+    const send = screen.getByRole("button", { name: "Send" })
+    const toolbar = send.closest(".composer-toolbar")
+    if (!(toolbar instanceof HTMLElement))
+      throw new Error("Expected composer toolbar")
+    expect(
+      within(toolbar).getByRole("button", {
+        name: "Context window: 25% used, 75% remaining",
+      }),
+    ).toBeDefined()
+    await user.click(
+      within(toolbar).getByRole("button", { name: "Engine settings" }),
+    )
+    const settings = within(
+      screen.getByRole("group", { name: "Engine settings" }),
+    )
+    expect(
+      settings.getByRole("combobox", { name: "Model" }).textContent,
+    ).toContain("Fast")
+    expect(
+      settings.getByRole("combobox", { name: "Mode" }).textContent,
+    ).toContain("Ask")
+    await user.click(settings.getByRole("combobox", { name: "Reasoning" }))
+    await user.click(screen.getByRole("option", { name: "High" }))
+    await waitFor(() =>
+      expect(
+        settings.getByRole("combobox", { name: "Reasoning" }).textContent,
+      ).toContain("High"),
+    )
+  })
+
   it("keeps completed replies unread until their own external transcript is displayed in a focused window", () => {
     const workspace = useWorkspaceStore.getState()
     const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false)
@@ -426,7 +670,7 @@ describe("external engine workspace", () => {
     expect(
       screen.queryByRole("button", { name: "Select model and effort" }),
     ).toBeNull()
-    expect(screen.queryByRole("button", { name: "Add context" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Engine settings" })).toBeNull()
     await user.click(screen.getByRole("button", { name: "Allow once" }))
     expect(request).toHaveBeenCalledWith("engineSession/respondPermission", {
       sessionId: "external_session",

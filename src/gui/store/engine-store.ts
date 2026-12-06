@@ -17,6 +17,7 @@ import {
 } from "../input-draft.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useSessionStore, useSidebarStore } from "./renderer-stores.ts"
+import { createDraftThreadId } from "./session-state.ts"
 import { removeThreadScope } from "./thread-scope-store.ts"
 import { useWorkspaceStore } from "./workspace-store.ts"
 
@@ -29,6 +30,9 @@ type EngineState = {
   draftProjectId?: string | undefined
   draftCwd?: string | undefined
   sessionId?: string | undefined
+  threadId?: string | undefined
+  sessionThreadIds: Record<string, string>
+  composerFocusRevision: number
   view?: ReturnType<typeof projectEngineSession> | undefined
   snapshot?: EngineSessionSnapshot | undefined
   pendingRequestId?: string | undefined
@@ -45,6 +49,8 @@ export const initialEngineState: EngineState = {
   sessions: [],
   draft: textInputDraft(""),
   drafts: {},
+  sessionThreadIds: {},
+  composerFocusRevision: 0,
   loading: false,
   sending: false,
   stopping: false,
@@ -113,6 +119,7 @@ export function clearEngineSelection() {
     draftProjectId: undefined,
     draftCwd: undefined,
     sessionId: undefined,
+    threadId: undefined,
     snapshot: undefined,
     view: undefined,
     pendingRequestId: undefined,
@@ -151,6 +158,8 @@ export function chooseNewEngine(
     .projects.find((entry) => entry.id === projectId)?.roots[0]
   useEngineStore.setState((state) => ({
     engineId,
+    threadId: createDraftThreadId(),
+    composerFocusRevision: state.composerFocusRevision + 1,
     draftProjectId: projectId,
     draftCwd: cwd,
     draft:
@@ -225,16 +234,17 @@ export async function selectEngineSession(
   useSessionStore
     .getState()
     .clearSessionSelection({ projectId: session.projectId })
-  useEngineStore.setState({
+  useEngineStore.setState((state) => ({
     engineId: session.engineId,
     sessionId: session.id,
+    threadId: state.sessionThreadIds[session.id] ?? session.id,
+    composerFocusRevision: state.composerFocusRevision + 1,
     pendingRequestId: localStorage.getItem(pendingKey(session.id)) ?? undefined,
     loading: true,
     draft:
-      useEngineStore.getState().drafts[
-        draftKey(session.engineId, session.id)
-      ] ?? textInputDraft(""),
-  })
+      state.drafts[draftKey(session.engineId, session.id)] ??
+      textInputDraft(""),
+  }))
   localStorage.setItem(selectionKey, session.id)
   await refreshEngineSelection()
 }
@@ -246,15 +256,19 @@ export function forgetEngineSession(
   localStorage.removeItem(pendingKey(session.id))
   useEngineStore.setState((state) => {
     const drafts = { ...state.drafts }
+    const sessionThreadIds = { ...state.sessionThreadIds }
+    const threadId = sessionThreadIds[session.id] ?? session.id
     delete drafts[draftKey(session.engineId, session.id)]
+    delete sessionThreadIds[session.id]
+    removeThreadScope(threadId)
+    removeThreadScope(`${useSessionStore.getState().apiBase}:${threadId}`)
     return {
       drafts,
+      sessionThreadIds,
       sessions: state.sessions.filter((entry) => entry.id !== session.id),
     }
   })
   useWorkspaceStore.getState().removeSession(session.id)
-  removeThreadScope(session.id)
-  removeThreadScope(`${useSessionStore.getState().apiBase}:${session.id}`)
 }
 
 async function refreshEngineSelection(reconnect = false) {
@@ -460,7 +474,15 @@ export async function sendEngineInput(text: string, content?: InputContent) {
       useEngineStore.setState((current) => {
         const drafts = { ...current.drafts }
         delete drafts[draftKey(engineId, undefined, currentProject, cwd)]
-        return { sessionId, snapshot: created, drafts }
+        return {
+          sessionId,
+          snapshot: created,
+          drafts,
+          sessionThreadIds: {
+            ...current.sessionThreadIds,
+            [session.id]: state.threadId ?? session.id,
+          },
+        }
       })
     }
     const requestId = `request_${crypto.randomUUID()}`
