@@ -88,6 +88,7 @@ export function WorkspaceFrame({
   const sessionThreadIds = useSessionStore((state) => state.sessionThreadIds)
   const externalEngine = useEngineStore((state) => state.engineId)
   const externalSessionId = useEngineStore((state) => state.sessionId)
+  const externalThreadId = useEngineStore((state) => state.threadId)
   const externalCwd = useEngineStore(
     (state) =>
       (state.snapshot?.session.id === state.sessionId
@@ -953,7 +954,7 @@ export function WorkspaceFrame({
               ownerId: sideChatId
                 ? `side:${sideChatId}`
                 : external
-                  ? `engine:${externalSessionId ?? externalEngine}`
+                  ? `engine:${externalThreadId ?? externalSessionId}`
                   : `main:${nativeThreadId}`,
               excerptId: excerpt.id,
               creating: true,

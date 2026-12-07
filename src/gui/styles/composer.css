@@ -52,6 +52,27 @@
 .conversation-surface[data-empty] .prompt-editor .ProseMirror {
   min-height: 56px;
 }
+.composer-toolbar:has(.engine-controls) {
+  container-type: inline-size;
+  container-name: engine-toolbar;
+}
+.engine-controls-inline {
+  display: flex;
+}
+.engine-controls-inline .ui-select-trigger {
+  max-width: min(100%, 10rem);
+}
+.engine-controls[data-control-count="2"] .engine-controls-menu {
+  display: none;
+}
+@container engine-toolbar (width < 30rem) {
+  .engine-controls[data-control-count="2"] .engine-controls-inline {
+    display: none;
+  }
+  .engine-controls[data-control-count="2"] .engine-controls-menu {
+    display: block;
+  }
+}
 .prompt-editor .ProseMirror p {
   margin: 0;
 }

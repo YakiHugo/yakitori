@@ -1,6 +1,7 @@
-import { GitFork, LoaderCircle, Square } from "lucide-react"
+import { GitFork } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { ApprovalBar } from "./components/approval-bar.tsx"
+import { ArchivedConversationBar } from "./components/archived-conversation-bar.tsx"
 import { Composer } from "./components/composer.tsx"
 import {
   EngineConversation,
@@ -39,7 +40,7 @@ export function App() {
   const { t } = useTranslation()
   useSessionRead()
   const externalSession = useEngineStore((state) => state.engineId)
-  const externalSessionId = useEngineStore((state) => state.sessionId)
+  const externalThreadId = useEngineStore((state) => state.threadId)
   const taskMessage = useSessionStore((state) => state.message)
   const providersError = useProvidersStore((state) => state.providersError)
   const message = taskMessage || providersError
@@ -161,7 +162,7 @@ export function App() {
           {settingsOpen ? (
             <SettingsPage />
           ) : externalSession !== undefined ? (
-            <EngineConversation key={externalSessionId ?? externalSession} />
+            <EngineConversation key={externalThreadId} />
           ) : (
             <div className="flex min-h-0 flex-1">
               <div className="flex min-w-0 flex-1 flex-col">
@@ -185,7 +186,6 @@ export function App() {
 }
 
 function SessionComposer({ route }: Readonly<{ route: ComposerRoute }>) {
-  const { t } = useTranslation()
   const session = useSessionStore((state) => state.selectedSession)
   const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const cancelTurn = useSessionStore((state) => state.cancelTurn)
@@ -204,41 +204,22 @@ function SessionComposer({ route }: Readonly<{ route: ComposerRoute }>) {
   const stopping =
     activeTurnId !== undefined && inFlightActions.has(`cancel:${activeTurnId}`)
   return (
-    <div className="mx-auto mb-5 flex max-w-3xl items-center justify-between gap-4 rounded-xl border bg-muted/40 px-4 py-3 text-sm">
-      <span>{t("This conversation is archived.")}</span>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {activeTurnId !== undefined && (
-          <button
-            type="button"
-            className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5"
-            disabled={stopping}
-            title={t("Interrupt (Esc)")}
-            onClick={() => void cancelTurn(activeTurnId)}
-          >
-            {stopping ? (
-              <LoaderCircle className="size-4 animate-spin" />
-            ) : (
-              <Square className="size-4" />
-            )}
-            {stopping ? t("Stopping…") : t("Interrupt")}
-          </button>
-        )}
-        <button
-          type="button"
-          className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground"
-          disabled={pending}
-          onClick={() =>
-            void changeSidebar({
-              type: "session",
-              sessionId: session.id,
-              archived: false,
-            })
-          }
-        >
-          {t("Restore conversation")}
-        </button>
-      </div>
-    </div>
+    <ArchivedConversationBar
+      restoring={pending}
+      stopping={stopping}
+      onInterrupt={
+        activeTurnId === undefined
+          ? undefined
+          : () => void cancelTurn(activeTurnId)
+      }
+      onRestore={() =>
+        void changeSidebar({
+          type: "session",
+          sessionId: session.id,
+          archived: false,
+        })
+      }
+    />
   )
 }
 

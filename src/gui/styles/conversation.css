@@ -124,6 +124,18 @@
 .conversation-dock > * {
   pointer-events: auto;
 }
+.conversation-dock-notices {
+  display: grid;
+  width: 100%;
+  max-width: var(--conversation-width);
+  gap: 8px;
+  margin-inline: auto;
+  padding-inline: 16px;
+}
+.conversation-dock-notices:empty,
+.conversation-dock-notices > div:empty {
+  display: none;
+}
 /* Goal controls share the overlay dock with the composer. Back the entire
    dock so scrolling output cannot show through the card or their gap. */
 .conversation-dock:has(> .conversation-goal) {
@@ -364,8 +376,4 @@
   [data-slot="collapsible-content"][data-state] {
     animation: none;
   }
-}
-
-.engine-transcript {
-  padding-inline-end: 20px;
 }

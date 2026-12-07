@@ -53,11 +53,16 @@ test("shows ACP images and resources live and after reopening", async ({
     await page.goto(server.url)
     await page.getByRole("combobox", { name: "New session engine" }).click()
     await page.getByRole("option", { name: "Smoke ACP", exact: true }).click()
-    await page
-      .getByRole("textbox", { name: "Message the Mate" })
-      .fill("output-media")
-    await page.getByRole("button", { name: "Send", exact: true }).click()
+    const editor = page.getByRole("textbox", { name: "Message the Mate" })
+    await expect(editor).toBeFocused()
+    const initialEditor = await editor.elementHandle()
+    await editor.fill("output-media")
+    await editor.press("Enter")
     await checkImage(live)
+    await expect(editor).toBeFocused()
+    expect(
+      await initialEditor.evaluate((node) => node === document.activeElement),
+    ).toBe(true)
     await live.getByRole("button", { name: "1 tool call", exact: true }).click()
     await expect(
       live.getByRole("button", { name: /^Thought for / }),
@@ -127,14 +132,15 @@ test("restores distinct ACP user messages and their media from session/load", as
       page.getByText("The ACP fixture is ready.", { exact: true }),
     ).toBeVisible()
     await send("follow up")
+    const transcript = page.locator(".conversation-content")
     await expect(
-      page.getByText("First historical message", { exact: true }),
+      transcript.getByText("First historical message", { exact: true }),
     ).toBeVisible()
     await expect(
-      page.getByText("Second historical message", { exact: true }),
+      transcript.getByText("Second historical message", { exact: true }),
     ).toBeVisible()
     await expect(
-      page.getByText("Replayed reply", { exact: true }),
+      transcript.getByText("Replayed reply", { exact: true }),
     ).toBeVisible()
     await page.getByRole("button", { name: "Activity", exact: true }).click()
     await expect(
