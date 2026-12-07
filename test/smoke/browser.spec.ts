@@ -1771,7 +1771,8 @@ test("ACP negotiates image and quote input, configuration and available commands
       page.getByRole("button", { name: "Preview smoke.png", exact: true }),
     ).toBeVisible()
     await page.getByRole("button", { name: "Send", exact: true }).click()
-    const imageReply = page.getByText("Engine received the image.", {
+    const transcript = page.getByRole("region", { name: "Engine conversation" })
+    const imageReply = transcript.getByText("Engine received the image.", {
       exact: true,
     })
     await expect(imageReply).toBeVisible()
@@ -1786,9 +1787,10 @@ test("ACP negotiates image and quote input, configuration and available commands
     await composer.fill("Use the quote")
     await page.getByRole("button", { name: "Send", exact: true }).click()
     const quoted = page.getByRole("region", { name: "Message sources" })
-    await expect(
-      page.getByText("Engine received the quote.", { exact: true }),
-    ).toBeVisible()
+    const quoteReply = transcript.getByText("Engine received the quote.", {
+      exact: true,
+    })
+    await expect(quoteReply).toBeVisible()
     await quoted.getByRole("button", { name: "1 annotation" }).click()
     await expect(
       page.getByRole("dialog", { name: "Annotations" }),
@@ -1811,9 +1813,7 @@ test("ACP negotiates image and quote input, configuration and available commands
     await server.stop()
     server = await start(port)
     await page.reload()
-    await expect(
-      page.getByText("Engine received the quote.", { exact: true }),
-    ).toBeVisible()
+    await expect(quoteReply).toBeVisible()
     await quoted.getByRole("button", { name: "1 annotation" }).click()
     await expect(
       page.getByRole("dialog", { name: "Annotations" }),
