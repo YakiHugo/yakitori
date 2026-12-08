@@ -1795,16 +1795,17 @@ test("ACP negotiates image and quote input, configuration and available commands
     await expect(
       page.getByRole("dialog", { name: "Annotations" }),
     ).toContainText("Engine received the image.")
-    const control = page.getByRole("combobox", {
-      name: "Reasoning level",
+    const control = page.getByRole("button", {
+      name: "Engine settings",
       exact: true,
     })
     await control.click()
-    await expect(
-      page.getByText("Reasoning modes", { exact: true }),
-    ).toBeVisible()
-    await page.getByRole("option", { name: "Deep", exact: true }).click()
+    const effort = page.getByRole("slider", { name: "Reasoning effort" })
+    await expect(effort).toHaveAttribute("aria-valuetext", "Fast")
+    await effort.press("ArrowRight")
     await expect(control).toContainText("Deep")
+    await effort.press("Escape")
+    await expect(effort).toBeHidden()
     await composer.fill("/")
     await expect(
       page.getByRole("option", { name: /Show engine status/ }),
