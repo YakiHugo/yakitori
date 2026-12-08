@@ -19,6 +19,14 @@ test("shows ACP images and resources live and after reopening", async ({
         ...environment.env,
         PORT: port,
         YAKITORI_GUI_DIR: resolve("dist/gui"),
+        YAKITORI_ACP_ENGINES: JSON.stringify([
+          {
+            id: "smoke-acp",
+            label: "Smoke ACP",
+            command: process.execPath,
+            args: [resolve("test/fixtures/acp/agent.mjs"), "config"],
+          },
+        ]),
       },
     })
   const live = page.getByRole("region", {
@@ -69,6 +77,60 @@ test("shows ACP images and resources live and after reopening", async ({
     ).toBeVisible()
     await checkImage(history)
     await checkSources()
+    await page.getByRole("button", { name: "Session context" }).click()
+    const context = page.getByRole("dialog", { name: "Session context" })
+    await expect(
+      context.getByRole("heading", { name: "Environment" }),
+    ).toBeVisible()
+    await context.press("Escape")
+    await page.keyboard.press("Control+f")
+    const find = page.getByRole("searchbox", { name: "Find in conversation" })
+    await expect(find).toBeFocused()
+    await find.fill("ACP resource is ready")
+    await expect(page.getByRole("search").getByRole("status")).toHaveText(
+      "1 of 1",
+    )
+    await expect(history.locator("[data-find-current]")).toBeVisible()
+    await find.press("Escape")
+    const sourceText = history.getByText("The ACP resource is ready.", {
+      exact: true,
+    })
+    await sourceText.evaluate((node) => {
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+      node.dispatchEvent(
+        new KeyboardEvent("keyup", { bubbles: true, key: "Shift" }),
+      )
+    })
+    await page.getByRole("button", { name: "Add to chat" }).click()
+    const draftMarker = page.getByRole("button", {
+      name: "Open excerpt 1 in engine conversation",
+    })
+    await expect(draftMarker).toBeVisible()
+    await editor.fill("Use the output quote")
+    await editor.press("Enter")
+    await expect(
+      page
+        .getByRole("region", { name: "Engine conversation" })
+        .getByText("Engine received the quote.", { exact: true }),
+    ).toBeVisible()
+    await expect(draftMarker).toHaveCount(0)
+    await page
+      .getByRole("button", { name: "1 annotation", exact: true })
+      .click()
+    await page
+      .getByRole("button", { name: "Go to source for excerpt 1" })
+      .click()
+    await page
+      .getByRole("button", { name: "Open excerpt 1 in Annotations" })
+      .click()
+    await expect(
+      page.getByRole("dialog", { name: "Annotations" }),
+    ).toBeVisible()
+    await page.keyboard.press("Escape")
     const port = new URL(server.url).port
     await server.stop()
     server = await start(port)

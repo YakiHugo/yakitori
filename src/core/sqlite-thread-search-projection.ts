@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { answerTextParts } from "../protocol/model-output.ts"
 import { parseSessionPlan } from "../protocol/user-interaction.ts"
+import { markdownVisibleText } from "../shared/markdown-visible-text.ts"
 import type { StoredRolloutItem, ThreadStatusProjection } from "./rollout.ts"
 import {
   projectedThreadSummary,
@@ -8,7 +9,6 @@ import {
 } from "./sqlite-rollout-projection.ts"
 import {
   literalMatches,
-  markdownVisibleText,
   parseThreadCursor,
   snippetForMatch,
   type ThreadSearchOccurrence,

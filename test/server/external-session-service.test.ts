@@ -980,7 +980,7 @@ it("releases a reconnect completed during deletion without sending its waiting c
     await service.close()
   }
 })
-it("keeps failed and uncertain execution out of inherited context, bounds UTF-8 and retains the family if cancellation cannot be confirmed", async () => {
+it("inherits finished turns intact and retains the family if cancellation cannot be confirmed", async () => {
   const external = testEngine()
   const file = await databasePath()
   let service = createExternalSessionService({
@@ -989,7 +989,7 @@ it("keeps failed and uncertain execution out of inherited context, bounds UTF-8 
   })
   try {
     const parent = await service.create({ cwd: "/project" })
-    await service.send(parent.id, { requestId: "bad", text: "failed secret" })
+    await service.send(parent.id, { requestId: "bad", text: "failed input" })
     external.emit({ type: "turn.status", turnId: "turn-bad", status: "failed" })
     await service.send(parent.id, { requestId: "completed", text: "Question" })
     external.emit({
@@ -1009,8 +1009,14 @@ it("keeps failed and uncertain execution out of inherited context, bounds UTF-8 
     })
     const child = await service.createSideChat(parent.id, "child")
     const seed = child.inheritedContext?.summary ?? ""
-    expect(seed).toMatch(/^assistant: 烧+$/u)
-    expect(Buffer.byteLength(seed)).toBeLessThanOrEqual(18 * 1024)
+    expect(seed).toBe(
+      [
+        "user: failed input",
+        "failed: The engine reported an error.",
+        "user: Question",
+        `assistant: ${"烧".repeat(8000)}`,
+      ].join("\n\n"),
+    )
     await service.close()
     service = createExternalSessionService({
       engine: testEngine().engine,
@@ -1166,8 +1172,8 @@ it("inherits the answered prefix of sealed ACP history immediately after takeove
     const child = await service.createSideChat(parent.id, "receipt")
     expect(child.inheritedContext).toEqual({
       sourceSessionId: parent.id,
-      throughSeq: 4,
-      summary: "user: Remember the code.\nassistant: The code is COPPER.",
+      throughSeq: 5,
+      summary: "user: Remember the code.\n\nassistant: The code is COPPER.",
     })
   } finally {
     await service.close()

@@ -27,7 +27,8 @@ import {
   type ConversationCapabilities,
   ConversationScopeContext,
 } from "./conversation-scope.tsx"
-import { ExcerptSourceLayer } from "./excerpt-source.tsx"
+import { ConversationFind } from "./conversation-find.tsx"
+import { EngineModeControls } from "./engine-mode-controls.tsx"
 import { ModelSelector } from "./model-selector.tsx"
 import { SessionElicitation } from "./session-elicitation.tsx"
 import { SessionStatus } from "./session-status.tsx"
@@ -115,6 +116,16 @@ export function EngineConversation() {
   const awaitingAcknowledgement =
     view?.awaitingAcknowledgement || state.pendingRequestId !== undefined
   const activeTurnId = view?.activeTurnId
+  const configurationDisabled =
+    state.loading ||
+    state.sending ||
+    configuring ||
+    awaitingAcknowledgement ||
+    activeTurnId !== undefined
+  const configure = (id: string, value: string) => {
+    setConfiguring(true)
+    void configureEngineSession(id, value).finally(() => setConfiguring(false))
+  }
   const inheritedSummary = summary?.inheritedContext?.summary
   const interrupt = useChatInterrupt({
     sessionId: state.sessionId,
@@ -149,6 +160,17 @@ export function EngineConversation() {
           view={view?.executionView}
           label={t("Engine conversation")}
           loading={state.loading}
+          overlay={
+            state.sessionId && view && !state.loading ? (
+              <ConversationFind
+                key={state.sessionId}
+                sessionId={state.sessionId}
+                contentRef={scroll.contentRef}
+                onJump={scroll.jumpToFindMatch}
+                observedEntries={view.executionView.entries}
+              />
+            ) : null
+          }
           emptyState={
             state.sessionId === undefined ? <NewSessionWelcome /> : undefined
           }
@@ -246,17 +268,6 @@ export function EngineConversation() {
               </ApprovalPrompt>
             ))}
           </div>
-          {capabilities.supportsContextExcerpts &&
-          state.sessionId !== undefined ? (
-            <ExcerptSourceLayer
-              items={excerpts.map((excerpt, index) => ({
-                excerpt,
-                number: index + 1,
-                ownerId: excerptOwnerId,
-                conversation: t("engine conversation"),
-              }))}
-            />
-          ) : null}
           {archived && state.sessionId ? (
             <ArchivedConversationBar
               restoring={sidebarPending || workbenchSession === undefined}
@@ -397,6 +408,15 @@ export function EngineConversation() {
                 descriptor?.bypassPermissions ||
                 (bypass !== undefined && bypass.control.value === bypass.value)
               }
+              modeControls={
+                view && (
+                  <EngineModeControls
+                    controls={view.chrome.controls}
+                    disabled={configurationDisabled}
+                    onConfigure={configure}
+                  />
+                )
+              }
               modelControls={
                 <>
                   {view?.chrome.usage && (
@@ -410,18 +430,8 @@ export function EngineConversation() {
                       engine={{
                         controls: view.chrome.controls,
                         selectedModel: summary?.selectedModel,
-                        disabled:
-                          state.loading ||
-                          state.sending ||
-                          configuring ||
-                          awaitingAcknowledgement ||
-                          activeTurnId !== undefined,
-                        onConfigure: (id, value) => {
-                          setConfiguring(true)
-                          void configureEngineSession(id, value).finally(() =>
-                            setConfiguring(false),
-                          )
-                        },
+                        disabled: configurationDisabled,
+                        onConfigure: configure,
                       }}
                     />
                   ) : null}

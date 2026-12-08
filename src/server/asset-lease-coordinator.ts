@@ -4,6 +4,7 @@ import {
   type RolloutAssetStore,
 } from "../core/rollout-assets.ts"
 import { readPdf } from "../runtime/tools/read-pdf.ts"
+import type { ThreadStore } from "../core/thread-store.ts"
 import {
   type AttachmentUploads,
   createAttachmentUploads,
@@ -11,7 +12,7 @@ import {
 import type { EngineRegistry } from "./engine-registry.ts"
 
 export async function createAssetLeaseCoordinator(
-  threadStore: RolloutAssetStore,
+  threadStore: RolloutAssetStore & Pick<ThreadStore, "readThread">,
   engineRegistry: EngineRegistry,
   sessionStoreRoot: string,
   allowedOrigins: readonly string[] | undefined,
@@ -74,6 +75,10 @@ export async function createAssetLeaseCoordinator(
     rolloutAssets,
     releaseDraftRolloutAssets,
     attachmentUploads,
+    async resolveSessionRolloutId(sessionId: string) {
+      if (engineRegistry.hasSession(sessionId)) return sessionId
+      return (await threadStore.readThread(sessionId))?.metadata.rolloutId
+    },
     async discardEngineAssets(id: string) {
       const release = engineAssetOwners.get(id)
       if (!release) return

@@ -359,6 +359,18 @@ it("shows engine context and configures the bound side chat only while idle", as
           { value: "smart", name: "Smart" },
         ],
       },
+      {
+        type: "select",
+        id: "mode",
+        category: "mode",
+        name: "Execution mode",
+        currentValue: "ask",
+        options: [
+          { value: "ask", name: "Ask" },
+          { value: "plan", name: "Plan" },
+          { value: "execute", name: "Execute" },
+        ],
+      },
     ],
   })
   const snapshot: EngineSessionSnapshot = {
@@ -389,10 +401,11 @@ it("shows engine context and configures the bound side chat only while idle", as
     history: "observed",
   }
   const configure = Promise.withResolvers<boolean>()
-  rpc.request.mockImplementation(async (method) => {
+  rpc.request.mockImplementation(async (method, params) => {
     if (method === "engineSession/subscribe") return { cursor: 2 }
     if (method === "engineSession/read") return snapshot
-    if (method === "engineSession/configure") return configure.promise
+    if (method === "engineSession/configure")
+      return params.configId === "model" ? configure.promise : true
     if (method === "session/elicitation/list") return { requests: [] }
     return {}
   })
@@ -408,9 +421,20 @@ it("shows engine context and configures the bound side chat only while idle", as
     }),
   ).toBeTruthy()
   const user = userEvent.setup()
+  const mode = screen.getByRole<HTMLButtonElement>("combobox", {
+    name: "Execution mode",
+  })
+  mode.focus()
+  await user.keyboard("{Enter}")
+  expect(screen.queryByRole("option", { name: "Plan" })).toBeNull()
+  await user.keyboard("{End}{Enter}")
+  expect(calls("engineSession/configure")).toEqual([
+    { sessionId, configId: "mode", value: "execute" },
+  ])
   await user.click(picker)
   await user.click(screen.getByRole("button", { name: "Smart" }))
   expect(calls("engineSession/configure")).toEqual([
+    { sessionId, configId: "mode", value: "execute" },
     { sessionId, configId: "model", value: "smart" },
   ])
   expect(picker.disabled).toBe(true)
@@ -435,7 +459,8 @@ it("shows engine context and configures the bound side chat only while idle", as
   )
   expect(picker.disabled).toBe(true)
   const smart = screen.getByRole<HTMLButtonElement>("button", { name: "Smart" })
+  expect(mode.disabled).toBe(true)
   expect(smart.disabled).toBe(true)
   await user.click(smart)
-  expect(calls("engineSession/configure")).toHaveLength(1)
+  expect(calls("engineSession/configure")).toHaveLength(2)
 })

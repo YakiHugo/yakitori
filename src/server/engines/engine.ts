@@ -4,6 +4,7 @@ import type {
   EnginePromptCapabilities,
 } from "../../protocol/engine.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
+import type { UserAttachment } from "../../protocol/asset-types.ts"
 
 // An engine owns the complete agent loop and its context. Model providers are
 // internal to an engine; changing a provider does not change this binding.
@@ -12,6 +13,7 @@ export type EngineBinding = Readonly<{
   appSessionId: string
   engineSessionId: string
   cwd: string
+  forked?: true
 }>
 
 export type EngineHistorySession = Readonly<{
@@ -19,6 +21,17 @@ export type EngineHistorySession = Readonly<{
   cwd: string
   title?: string
   updatedAt?: string
+}>
+
+export type EngineParentHistory = Readonly<{
+  readItem(itemId: string | undefined, offset: number): string
+  readAttachment(
+    attachmentId: string,
+    maxBytes: number,
+  ): Promise<
+    | { mediaType: UserAttachment["mediaType"]; bytes: Buffer }
+    | { error: string }
+  >
 }>
 
 export type EngineHistoryPage = Readonly<{
@@ -127,6 +140,10 @@ export interface EngineAdapter {
       projectId?: string
       selectedModel?: string
       recordIntent?: () => void
+      openParentHistory?: (
+        nativeFork: boolean,
+      ) => EngineParentHistory | undefined
+      forkSource?: () => string | undefined
       appSessionId: string
       engineSessionId?: string
       cwd: string
@@ -135,6 +152,7 @@ export interface EngineAdapter {
   promptCapabilities?(
     binding: EngineBinding,
   ): EnginePromptCapabilities | undefined
+  hasParentHistoryTool?(binding: EngineBinding): boolean
   // Acceptance is not completion. Reconnect must never replay an unknown send.
   send(binding: EngineBinding, input: EngineInput): Promise<EngineSendResult>
   cancel(

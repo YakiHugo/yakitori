@@ -28,6 +28,7 @@ import {
 import { ContextWindowIndicator } from "./context-window-indicator.tsx"
 import { ConversationMessages } from "./conversation-messages.tsx"
 import { ConversationScopeContext } from "./conversation-scope.tsx"
+import { EngineModeControls } from "./engine-mode-controls.tsx"
 import { ModelSelector } from "./model-selector.tsx"
 import { SessionElicitation } from "./session-elicitation.tsx"
 
@@ -543,6 +544,15 @@ export function SideChatPanel({
         fullAccess={
           bypassPermissions ||
           (bypass !== undefined && bypass.control.value === bypass.value)
+        }
+        modeControls={
+          sessionId && external?.session.id === sessionId && engine ? (
+            <EngineModeControls
+              controls={engine.chrome.controls}
+              disabled={configurationDisabled}
+              onConfigure={(configId, value) => void configure(configId, value)}
+            />
+          ) : null
         }
         modelControls={
           engineId ? (
