@@ -1,23 +1,10 @@
 import {
-  Archive,
   ArrowUp,
-  BookOpen,
-  ChartPie,
-  FilePlus2,
   FolderSearch,
-  Gauge,
   ImagePlus,
   LoaderCircle,
-  type LucideIcon,
-  MessageSquarePlus,
-  Minimize2,
-  Pencil,
-  Pin,
   Plus,
-  Server,
-  SlidersHorizontal,
   Square,
-  Target,
   X,
 } from "lucide-react"
 import {
@@ -32,7 +19,6 @@ import {
 import type { ApiSkillSummary } from "../../protocol/application.ts"
 import type { UserAttachment } from "../../protocol/asset-types.ts"
 import { assetSourceKey } from "../../protocol/asset-types.ts"
-import { COMPACT_DIRECTIVE, GOAL_DIRECTIVE } from "../../protocol/directives.ts"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
 import type { InputDraft } from "../../protocol/user-input.ts"
 import {
@@ -50,7 +36,7 @@ import {
   validateAttachmentFiles,
 } from "../composer-attachments.ts"
 import { useDictation } from "../hooks/use-dictation.ts"
-import type { Message } from "../i18n/messages.ts"
+import { useWorkspaceFileSearch } from "../hooks/use-workspace-file-search.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
 import { textInputDraft, trimInputDraft } from "../input-draft.ts"
@@ -61,6 +47,7 @@ import {
   useThreadScopeState,
 } from "../store/thread-scope-store.ts"
 import {
+  type ComposerCommand,
   type ComposerSuggestion,
   ComposerSuggestions,
 } from "./composer-suggestions.tsx"
@@ -76,62 +63,7 @@ import {
 import { PromptEditor, type PromptEditorHandle } from "./prompt-editor.tsx"
 import { Button } from "./ui/button.tsx"
 
-type SlashCommand = Readonly<{
-  name: string
-  description: Message
-  icon: LucideIcon
-}>
-
-const SLASH_COMMANDS: readonly SlashCommand[] = [
-  {
-    name: "/status",
-    description: "Show conversation context and usage limits",
-    icon: Gauge,
-  },
-  { name: "/mcp", description: "Show MCP server status", icon: Server },
-  {
-    name: "/model",
-    description: "Choose a model and reasoning effort",
-    icon: SlidersHorizontal,
-  },
-  { name: "/usage", description: "Open usage and billing", icon: ChartPie },
-  {
-    name: "/side",
-    description: "Start a side chat",
-    icon: MessageSquarePlus,
-  },
-  {
-    name: "/archive",
-    description: "Archive this conversation",
-    icon: Archive,
-  },
-  { name: "/pin", description: "Pin or unpin this conversation", icon: Pin },
-  {
-    name: "/rename",
-    description: "Rename this conversation",
-    icon: Pencil,
-  },
-  {
-    name: "/skills",
-    description: "Browse skills in the composer",
-    icon: BookOpen,
-  },
-  {
-    name: "/init",
-    description: "Ask the agent to create project instructions",
-    icon: FilePlus2,
-  },
-  {
-    name: COMPACT_DIRECTIVE,
-    description: "Compact the conversation context",
-    icon: Minimize2,
-  },
-  {
-    name: GOAL_DIRECTIVE,
-    description: "Set or edit the session goal",
-    icon: Target,
-  },
-]
+const NO_COMMANDS: readonly ComposerCommand[] = []
 
 export type ComposerAttachmentImport = (
   prepare: () => Promise<
@@ -143,10 +75,6 @@ export type ComposerAttachmentImport = (
   >,
   validate?: () => void,
 ) => Promise<readonly UserAttachment[] | undefined>
-
-const WORKBENCH_SLASH_COMMANDS = SLASH_COMMANDS.filter(({ name }) =>
-  ["/rename", "/pin", "/archive", "/usage", "/side"].includes(name),
-)
 
 // Session creation and submission belong to the caller. Editor behavior and
 // presentation are shared by the main conversation and temporary chats.
@@ -183,13 +111,11 @@ export function ComposerSurface({
   readingAttachments,
   attachmentError,
   onAttachmentError,
-  searchFiles,
   fileSearchRoot,
   label,
   placeholder,
   className = "conversation-composer-footer pt-3 pb-3",
-  commandScope = "native",
-  engineCommands = [],
+  commands = NO_COMMANDS,
   allowAttachments = true,
   sendLabel,
   stopLabel,
@@ -226,35 +152,17 @@ export function ComposerSurface({
   readingAttachments: boolean
   attachmentError?: string | undefined
   onAttachmentError(error: string | undefined): void
-  // Powers the @-mention file picker; without it the @ trigger stays inert.
-  searchFiles?:
-    | ((query: string) => Promise<
-        readonly Readonly<{
-          name: string
-          path: string
-          kind?: "file" | "folder"
-        }>[]
-      >)
-    | undefined
   fileSearchRoot?: string | undefined
   label?: string
   placeholder?: string
   className?: string
-  commandScope?: "native" | "workbench" | "none"
-  engineCommands?:
-    | readonly Readonly<{ name: string; description: string }>[]
-    | undefined
+  commands?: readonly ComposerCommand[]
   allowAttachments?: boolean
   sendLabel?: string
   stopLabel?: string
 }>) {
   const { t } = useTranslation()
-  const slashCommands =
-    commandScope === "native"
-      ? SLASH_COMMANDS
-      : commandScope === "workbench"
-        ? WORKBENCH_SLASH_COMMANDS
-        : []
+  const searchFiles = useWorkspaceFileSearch(apiBase, fileSearchRoot)
   const suggestionsId = useId()
   const sendShortcut = usePreferencesStore((state) => state.sendShortcut)
   const draft = promptPartsText(parts)
@@ -431,32 +339,11 @@ export function ComposerSurface({
           ...(trigger === "/" &&
           tokenStart === 0 &&
           draft.slice(tokenEnd).replaceAll("\uFFFC", "").trim().length === 0
-            ? [
-                ...slashCommands
-                  .filter(
-                    ({ name }) =>
-                      commandScope === "native" ||
-                      sessionId !== undefined ||
-                      (name !== "/rename" &&
-                        name !== "/pin" &&
-                        name !== "/archive"),
-                  )
-                  .map((command) => ({ ...command, kind: "command" as const })),
-                ...engineCommands
-                  .filter(
-                    ({ name }) =>
-                      !slashCommands.some((command) => command.name === name),
-                  )
-                  .map((command) => ({
-                    ...command,
-                    kind: "engine_command" as const,
-                  })),
-              ].filter((command) =>
-                command.name
-                  .slice(1)
-                  .toLowerCase()
-                  .startsWith(query.toLowerCase()),
-              )
+            ? commands
+                .filter(({ name }) =>
+                  name.slice(1).toLowerCase().startsWith(query.toLowerCase()),
+                )
+                .map((command) => ({ ...command, kind: "command" as const }))
             : []),
           ...matchingSkills,
         ]
@@ -465,9 +352,7 @@ export function ComposerSurface({
     token !== null &&
     !hasSelection &&
     dismissedQuery !== queryKey &&
-    (trigger !== "/" ||
-      slashCommands.length > 0 ||
-      engineCommands.length > 0) &&
+    (trigger !== "/" || commands.length > 0) &&
     (trigger !== "@" || searchFiles !== undefined)
   const activeHighlight =
     highlight?.query === queryKey
@@ -523,10 +408,10 @@ export function ComposerSurface({
     previewIndex === undefined ? undefined : attachments[previewIndex]
   const containsInput =
     text.length > 0 || attachments.length > 0 || excerpts.length > 0
-  const compactBlocked =
-    commandScope === "native" &&
-    text === COMPACT_DIRECTIVE &&
-    (attachments.length > 0 || excerpts.length > 0)
+  const attachmentBlockReason =
+    attachments.length > 0 || excerpts.length > 0
+      ? commands.find(({ name }) => name === text)?.blocksAttachments
+      : undefined
   const canSend =
     containsInput &&
     !dictating &&
@@ -534,7 +419,7 @@ export function ComposerSurface({
     !sending &&
     !readingAttachments &&
     !importsPending &&
-    !compactBlocked &&
+    attachmentBlockReason === undefined &&
     !submissionBlocked
   const canResume =
     !containsInput && onResume !== undefined && activeTurnId === undefined
@@ -638,47 +523,36 @@ export function ComposerSurface({
     onSubmit(trimInputDraft(parts), mode)
   }
 
-  // Selecting a command dispatches it right away, like codex: the draft
-  // clears and the command runs. When execution is currently blocked —
-  // mid-restore, busy, or compact with staged images, which the compact lane
-  // rejects — the selection only completes the text so nothing is lost.
-  const runSlashCommand = (command: SlashCommand): void => {
-    // Let users supply a goal or continue typing the engine side-chat question.
-    if (
-      command.name === GOAL_DIRECTIVE ||
-      (commandScope === "workbench" && command.name === "/side")
-    ) {
+  const pickCommand = (command: ComposerCommand): void => {
+    if (command.completeOnly) {
       editorRef.current?.replaceRange(tokenStart, tokenEnd, `${command.name} `)
-      editorRef.current?.focus()
       return
     }
-    const blocked =
+    // Complete in place if executing would replace an attachment or the
+    // command is temporarily unavailable.
+    if (
       attachments.length > 0 ||
-      (command.name === COMPACT_DIRECTIVE && sessionId === undefined) ||
-      (command.name !== "/status" &&
-        command.name !== "/mcp" &&
-        (busy || sending)) ||
-      (command.name === COMPACT_DIRECTIVE && excerpts.length > 0)
-    if (blocked) {
+      (command.requiresSession && sessionId === undefined) ||
+      (!command.allowWhileBusy && (busy || sending)) ||
+      (command.blocksAttachments !== undefined && excerpts.length > 0)
+    ) {
       editorRef.current?.replaceRange(tokenStart, tokenEnd, command.name)
-      editorRef.current?.focus()
       return
     }
     setDismissedQuery(
       `${sessionId}:${fileSearchRoot}:0:/:${command.name.slice(1)}`,
     )
     // The caller clears the draft after the action succeeds. This preserves
-    // the command when an asynchronous operation (notably /compact) fails.
-    setPromptDraft(textInputDraft(command.name))
-    onSubmit(textInputDraft(command.name))
+    // the command when an asynchronous operation fails.
+    const commandDraft = textInputDraft(command.name)
+    setPromptDraft(commandDraft)
+    onSubmit(commandDraft)
   }
 
   const pickSuggestion = (item: ComposerSuggestion): void => {
     setDismissedQuery(queryKey)
     setHighlight(undefined)
-    if (item.kind === "command") runSlashCommand(item)
-    else if (item.kind === "engine_command")
-      editorRef.current?.replaceRange(tokenStart, tokenEnd, `${item.name} `)
+    if (item.kind === "command") pickCommand(item)
     else if (item.kind === "file")
       editorRef.current?.replaceRange(
         tokenStart,
@@ -1147,9 +1021,7 @@ export function ComposerSurface({
                   title={
                     sending
                       ? t("Sending…")
-                      : compactBlocked
-                        ? t("Remove attachments and excerpts before compacting")
-                        : t("Send message")
+                      : (attachmentBlockReason ?? t("Send message"))
                   }
                   className="rounded-full"
                 >

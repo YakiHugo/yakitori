@@ -241,7 +241,7 @@ describe("external engine workspace", () => {
     }
   })
 
-  it("merges workbench and reported slash commands without forwarding a workbench action", async () => {
+  it("deduplicates reported commands and completes them before submission", async () => {
     const user = userEvent.setup()
     const current = snapshot([
       {
@@ -250,12 +250,19 @@ describe("external engine workspace", () => {
           sessionUpdate: "available_commands_update",
           availableCommands: [
             { name: "rename", description: "Engine rename" },
+            { name: "RENAME", description: "Another engine rename" },
             { name: "review", description: "Review code" },
+            { name: "REVIEW", description: "Duplicate review" },
           ],
         },
       },
     ])
-    request.mockResolvedValue(current)
+    request.mockImplementation(async (method) => {
+      if (method === "engineSession/send")
+        return { status: "accepted", turnId: "review-turn" }
+      if (method === "engine/list") return { engines: [engine] }
+      return current
+    })
     await selectEngineSession(current.session)
     render(<EngineConversation />)
     const editor = screen.getByRole("textbox", { name: "Message the Mate" })
@@ -264,10 +271,40 @@ describe("external engine workspace", () => {
       screen.getByRole("listbox", { name: "Slash commands" }),
     )
     expect(commands.getAllByRole("option", { name: /rename/i })).toHaveLength(1)
+    expect(commands.getAllByRole("option", { name: /review/i })).toHaveLength(1)
     await user.click(
       commands.getByRole("option", { name: "/review Review code" }),
     )
-    expect(editor.textContent?.trim()).toBe("/review")
+    expect(editor.textContent).toBe("/review ")
+    expect(request).not.toHaveBeenCalledWith(
+      "engineSession/send",
+      expect.anything(),
+    )
+    await user.keyboard("{Enter}")
+    expect(request).toHaveBeenCalledWith(
+      "engineSession/send",
+      expect.objectContaining({
+        sessionId: current.session.id,
+        text: "/review",
+      }),
+    )
+  })
+
+  it("dispatches a reported name shared by the workbench as a local action", async () => {
+    const user = userEvent.setup()
+    const current = snapshot([
+      {
+        type: "session.update",
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "rename", description: "Engine rename" }],
+        },
+      },
+    ])
+    request.mockResolvedValue(current)
+    await selectEngineSession(current.session)
+    render(<EngineConversation />)
+    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
     await pastePrompt(editor, "/rename", true)
     await user.keyboard("{Enter}")
     expect(

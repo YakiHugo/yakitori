@@ -17,6 +17,7 @@ import type {
 import { inputFixture } from "../fixtures/user-input.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
+import { pastePrompt } from "./prompt-editor-helpers.ts"
 
 const rpc = vi.hoisted(() => ({
   request:
@@ -105,6 +106,26 @@ beforeEach(() => {
   store.updateChatDraft(id, inputParts("Explain"), [])
 })
 afterEach(cleanup)
+
+it("treats slash commands and file mentions as plain text in the side composer", async () => {
+  render(<Panel />)
+  const editor = screen.getByRole("textbox", { name: "Message side chat" })
+  await pastePrompt(editor, "/rename", true)
+  expect(editor.textContent).toBe("/rename")
+  expect(screen.queryByRole("listbox", { name: "Slash commands" })).toBeNull()
+
+  await pastePrompt(editor, "@src", true)
+  expect(editor.textContent).toBe("@src")
+  expect(
+    screen.queryByRole("listbox", { name: "Files and folders" }),
+  ).toBeNull()
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "Add context" }))
+  expect(
+    screen.getByRole("option", { name: "Files and folders" }),
+  ).toHaveProperty("disabled", true)
+})
 
 it("forks from the opening anchor only on send and addresses the child after the main selection changes", async () => {
   const mounted = render(

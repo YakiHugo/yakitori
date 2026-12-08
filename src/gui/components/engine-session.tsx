@@ -6,7 +6,6 @@ import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
 import { useChatInterrupt } from "../hooks/use-chat-interrupt.ts"
 import { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
-import { useWorkspaceFileSearch } from "../hooks/use-workspace-file-search.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { sameInputDraft, textInputDraft } from "../input-draft.ts"
 import {
@@ -16,12 +15,7 @@ import {
   sendEngineInput,
   useEngineStore,
 } from "../store/engine-store.ts"
-import {
-  useSessionStore,
-  useSidebarStore,
-  useUiOverlayStore,
-} from "../store/renderer-stores.ts"
-import { useWorkspaceStore } from "../store/workspace-store.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { presentTool } from "../tool-presentation.ts"
 import { ApprovalPrompt } from "./approval-prompt.tsx"
 import { ArchivedConversationBar } from "./archived-conversation-bar.tsx"
@@ -39,6 +33,10 @@ import { SessionElicitation } from "./session-elicitation.tsx"
 import { SessionStatus } from "./session-status.tsx"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
 import { TranscriptSurface } from "./transcript-surface.tsx"
+import {
+  submitWorkbenchCommand,
+  workbenchCommands,
+} from "./workbench-commands.ts"
 
 export function EngineSessionHeading() {
   const { t } = useTranslation()
@@ -89,7 +87,6 @@ export function EngineConversation() {
     state.sessions.find((session) => session.id === state.sessionId)
   const workbenchSession = summary && externalWorkbenchSession(summary)
   const cwd = summary?.cwd ?? state.draftCwd
-  const searchFiles = useWorkspaceFileSearch(apiBase, cwd)
   const descriptor = state.engines.find(
     (engine) => engine.id === state.engineId,
   )
@@ -328,86 +325,57 @@ export function EngineConversation() {
                 }))
               }
               onSubmit={(draft) => {
-                const text = inputContentText(draft)
-                if (!draft.attachments.length && !excerpts.length) {
-                  if (text === "/usage") {
-                    useUiOverlayStore.getState().openSettings("subscriptions")
-                    useEngineStore.setState({ draft: textInputDraft("") })
-                    return
-                  }
-                  if (
-                    text === "/rename" ||
-                    text === "/pin" ||
-                    text === "/archive"
-                  ) {
-                    if (!workbenchSession) {
+                const submitted = useEngineStore.getState().draft
+                const parent =
+                  state.snapshot?.session.id === state.sessionId
+                    ? state.snapshot
+                    : undefined
+                const sideProjectId =
+                  parent?.session.projectId ?? state.draftProjectId
+                const sideCwd = parent?.session.cwd ?? state.draftCwd
+                if (
+                  submitWorkbenchCommand(draft, {
+                    hasExcerpts: excerpts.length > 0,
+                    sessionId: workbenchSession?.id,
+                    sectionId: sidebarEntry?.sectionId,
+                    rename: () => setRenaming(true),
+                    changeSidebar: workbenchSession
+                      ? (change) =>
+                          useSidebarStore
+                            .getState()
+                            .changeSidebar(change, workbenchSession)
+                      : undefined,
+                    sideChat: state.engineId
+                      ? {
+                          sourceSessionId: state.sessionId,
+                          origin: {
+                            engineId: state.engineId,
+                            ...(parent
+                              ? { throughSeq: parent.events.at(-1)?.seq ?? 0 }
+                              : {}),
+                            ...(sideCwd ? { cwd: sideCwd } : {}),
+                            ...(sideProjectId
+                              ? { projectId: sideProjectId }
+                              : {}),
+                          },
+                        }
+                      : undefined,
+                    clearDraft: () =>
+                      useEngineStore.setState({ draft: textInputDraft("") }),
+                    isCurrentDraft: () => {
+                      const current = useEngineStore.getState()
+                      return (
+                        current.sessionId === workbenchSession?.id &&
+                        current.draft === submitted
+                      )
+                    },
+                    onMissingSession: () =>
                       useEngineStore.setState({
                         error: t("Start a conversation first."),
-                      })
-                      return
-                    }
-                    if (text === "/rename") {
-                      setRenaming(true)
-                      useEngineStore.setState({ draft: textInputDraft("") })
-                      return
-                    }
-                    const submitted = useEngineStore.getState().draft
-                    void useSidebarStore
-                      .getState()
-                      .changeSidebar(
-                        {
-                          type: "session",
-                          sessionId: workbenchSession.id,
-                          ...(text === "/archive"
-                            ? { archived: true }
-                            : {
-                                sectionId:
-                                  sidebarEntry?.sectionId === "pinned"
-                                    ? null
-                                    : "pinned",
-                              }),
-                        },
-                        workbenchSession,
-                      )
-                      .then((changed) => {
-                        const current = useEngineStore.getState()
-                        if (
-                          changed &&
-                          current.sessionId === workbenchSession.id &&
-                          current.draft === submitted
-                        )
-                          useEngineStore.setState({ draft: textInputDraft("") })
-                      })
-                    return
-                  }
-                }
-                if (
-                  state.engineId &&
-                  !draft.attachments.length &&
-                  !excerpts.length &&
-                  /^\/side(?:\s|$)/.test(text)
-                ) {
-                  const question = text.slice(5).trim()
-                  const snapshot = state.snapshot
-                  const parent =
-                    snapshot?.session.id === state.sessionId
-                      ? snapshot
-                      : undefined
-                  const projectId =
-                    parent?.session.projectId ?? state.draftProjectId
-                  const cwd = parent?.session.cwd ?? state.draftCwd
-                  useWorkspaceStore.getState().addTab("chat", state.sessionId, {
-                    engineId: state.engineId,
-                    ...(parent
-                      ? { throughSeq: parent.events.at(-1)?.seq ?? 0 }
-                      : {}),
-                    ...(cwd ? { cwd } : {}),
-                    ...(projectId ? { projectId } : {}),
-                    ...(question ? { question } : {}),
+                      }),
                   })
-                  useEngineStore.setState({ draft: textInputDraft("") })
+                )
                   return
-                }
                 if (!view?.activeTurnId && !awaitingAcknowledgement) {
                   scroll.jumpToBottom()
                   const content = inputContent(
@@ -501,9 +469,14 @@ export function EngineConversation() {
               }}
               readingAttachments={readingAttachments}
               onAttachmentError={(error) => useEngineStore.setState({ error })}
-              commandScope="workbench"
-              engineCommands={view?.chrome.commands}
-              searchFiles={searchFiles}
+              commands={workbenchCommands(t, {
+                hideSessionCommands: state.sessionId === undefined,
+                completeSide: true,
+                reportedCommands: view?.chrome.commands.map((command) => ({
+                  ...command,
+                  completeOnly: true,
+                })),
+              })}
               fileSearchRoot={cwd}
               placeholder={
                 state.sessionId === undefined
