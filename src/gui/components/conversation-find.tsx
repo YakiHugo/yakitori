@@ -7,10 +7,10 @@ import {
   useMemo,
   useRef,
 } from "react"
-import { markdownVisibleText } from "../../core/thread-search.ts"
 import type { ApiSearchSessionOccurrencesResponse } from "../../protocol/application.ts"
 import type { ExecutionEntry } from "../../protocol/execution-view.ts"
 import { literalMatches } from "../../shared/literal-matches.ts"
+import { markdownVisibleText } from "../../shared/markdown-visible-text.ts"
 import { executionEntries } from "../execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"

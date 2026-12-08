@@ -1,9 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
-import { markdownVisibleText } from "../core/thread-search.ts"
 import type { EngineSessionSnapshot } from "../protocol/engine.ts"
 import { acpRecord, acpString } from "../shared/acp-message-content.ts"
 import { sidePromptReceipt } from "../shared/acp-side-chat.ts"
 import { literalMatches } from "../shared/literal-matches.ts"
+import { markdownVisibleText } from "../shared/markdown-visible-text.ts"
 
 type Envelope = EngineSessionSnapshot["events"][number]
 

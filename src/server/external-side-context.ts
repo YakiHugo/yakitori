@@ -35,7 +35,7 @@ function externalSideEntries(snapshot: EngineSessionSnapshot, end: number) {
       replayPending = false
     }
   }
-  return projectEngineSession({
+  const { entries, turnTimings } = projectEngineSession({
     ...snapshot,
     requests: snapshot.requests.filter(
       ({ turnId }) => turnId !== undefined && finished.has(turnId),
@@ -52,7 +52,25 @@ function externalSideEntries(snapshot: EngineSessionSnapshot, end: number) {
           event.turnId !== undefined &&
           finished.has(event.turnId)),
     ),
-  }).executionView.entries
+  }).executionView
+  const answered = new Set(
+    entries.flatMap((entry) =>
+      entry.kind === "tool" || (entry.kind === "assistant" && entry.text.trim())
+        ? [entry.turnId]
+        : [],
+    ),
+  )
+  const unansweredInputs = new Set(
+    Object.entries(turnTimings).flatMap(([turnId, { inputId }]) =>
+      inputId !== undefined && !finished.has(turnId) && !answered.has(turnId)
+        ? [inputId]
+        : [],
+    ),
+  )
+  return entries.filter(
+    (entry) =>
+      entry.kind !== "user_input" || !unansweredInputs.has(entry.inputId),
+  )
 }
 
 function attachmentId(inputId: string, index: number) {

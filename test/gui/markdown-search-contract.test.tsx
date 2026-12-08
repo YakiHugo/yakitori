@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { cleanup, render } from "@testing-library/react"
 import { afterEach, expect, it } from "vitest"
-import { markdownVisibleText } from "../../src/core/thread-search.ts"
 import { conversationFindRanges } from "../../src/gui/components/conversation-find-text.ts"
 import { MarkdownView } from "../../src/gui/components/markdown.tsx"
+import { markdownVisibleText } from "../../src/shared/markdown-visible-text.ts"
 
 afterEach(cleanup)
 
