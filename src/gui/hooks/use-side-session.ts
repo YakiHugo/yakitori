@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ApiSessionDetail } from "../../protocol/application.ts"
 import type { EngineSessionSnapshot } from "../../protocol/engine.ts"
 import type { createEngineSessionProjection } from "../../shared/acp-execution-view.ts"
@@ -12,6 +12,7 @@ import {
 } from "../../shared/execution-view.ts"
 import type { AppRpcClient } from "../lib/rpc-client.ts"
 import {
+  applyDurableSessionDetail,
   hydrateSessionExecution,
   prependSessionTurns,
   reduceSessionExecution,
@@ -23,7 +24,6 @@ type NativeSideView = {
   own: ExecutionViewState
   inherited: ExecutionViewState
   before: number | undefined
-  completionSeq: number | undefined
 }
 
 // Each pane subscribes to its own session. Selecting a side chat must never
@@ -33,6 +33,7 @@ export function useSideSession(
   id: string | undefined,
   engineId: string | undefined,
   expanded: boolean,
+  revealInherited: () => void,
 ) {
   const [native, setNative] = useState<NativeSideView>()
   const [externalView, setExternalView] = useState<{
@@ -41,6 +42,9 @@ export function useSideSession(
   }>()
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(false)
+  const currentNative = useRef(native)
+  currentNative.current = native
+  const reading = useRef(false)
 
   useEffect(() => {
     setNative(undefined)
@@ -94,10 +98,6 @@ export function useSideSession(
             ),
           ),
           before: snapshot.historyBefore,
-          completionSeq:
-            (session.latestCompletionSeq ?? 0) > boundary
-              ? session.latestCompletionSeq
-              : undefined,
         })
         setError(undefined)
       },
@@ -107,15 +107,11 @@ export function useSideSession(
           (state) =>
             state && {
               ...state,
+              session: applyDurableSessionDetail(state.session, event),
               own: reduceSessionExecution(state.own, {
                 type: "durable",
                 event,
               }),
-              completionSeq:
-                event.type === "turn.completed" &&
-                event.data.outcome.status === "completed"
-                  ? event.seq
-                  : state.completionSeq,
             },
         )
       },
@@ -147,43 +143,58 @@ export function useSideSession(
     }
   }, [client, id, engineId])
 
-  const loadEarlier = async () => {
-    if (loading || !native || native.before === undefined || !id) return
-    const { before, session } = native
-    setLoading(true)
-    try {
-      const page = await client.request("session/turns/list", {
-        sessionId: id,
-        rolloutId: session.rolloutId,
-        view: "summary",
-        before,
-      })
-      if (page.view !== "summary")
-        throw new Error("Expected a session summary page.")
-      const boundary = session.inheritedThroughSeq ?? 0
-      setNative((state) =>
-        state?.session.rolloutId === session.rolloutId &&
-        state.before === before
-          ? {
-              ...state,
-              before: page.nextBefore,
-              own: prependSessionTurns(
-                state.own,
-                page.turns.filter((turn) => turn.completionSeq > boundary),
-              ),
-              inherited: prependSessionTurns(
-                state.inherited,
-                page.turns.filter((turn) => turn.completionSeq <= boundary),
-              ),
-            }
-          : state,
-      )
-    } catch (cause) {
-      setError(String(cause))
-    } finally {
-      setLoading(false)
-    }
-  }
+  const loadEarlier = useCallback(
+    async (options?: { beforePrepend(): void }) => {
+      const current = currentNative.current
+      if (reading.current || !current || current.before === undefined || !id)
+        return false
+      const { before, session } = current
+      reading.current = true
+      setLoading(true)
+      try {
+        const page = await client.request("session/turns/list", {
+          sessionId: id,
+          rolloutId: session.rolloutId,
+          view: "summary",
+          before,
+        })
+        if (page.view !== "summary")
+          throw new Error("Expected a session summary page.")
+        if (
+          currentNative.current?.session.rolloutId !== session.rolloutId ||
+          currentNative.current.before !== before
+        )
+          return false
+        const boundary = session.inheritedThroughSeq ?? 0
+        options?.beforePrepend()
+        setNative((state) =>
+          state?.session.rolloutId === session.rolloutId &&
+          state.before === before
+            ? {
+                ...state,
+                before: page.nextBefore,
+                own: prependSessionTurns(
+                  state.own,
+                  page.turns.filter((turn) => turn.completionSeq > boundary),
+                ),
+                inherited: prependSessionTurns(
+                  state.inherited,
+                  page.turns.filter((turn) => turn.completionSeq <= boundary),
+                ),
+              }
+            : state,
+        )
+        return true
+      } catch (cause) {
+        setError(String(cause))
+        return false
+      } finally {
+        reading.current = false
+        setLoading(false)
+      }
+    },
+    [client, id],
+  )
 
   const loadTurnActivity = async (turnId: string) => {
     if (!id || !native) return
@@ -230,14 +241,42 @@ export function useSideSession(
         : engine?.executionView,
     [native, expanded, engine],
   )
+  const inheritedBoundary = native?.session.inheritedThroughSeq ?? 0
+  const latestCompletionSeq = native?.session.latestCompletionSeq
+  const history = native && {
+    historyBefore:
+      native.before !== undefined &&
+      (expanded || native.before > inheritedBoundary)
+        ? native.before
+        : undefined,
+    historyLoading: loading,
+    loadEarlierHistory: loadEarlier,
+    findHistory: {
+      rolloutId: native.session.rolloutId,
+      inputCount: native.session.counts.inputs,
+      activeTurnId: view?.activeTurnId,
+      completionSeq: latestCompletionSeq,
+      before: native.before,
+      loading,
+      onHistoricalMatch: ({ turnId }: { turnId: string }) => {
+        if (!expanded && native.inherited.turnTimings[turnId]) revealInherited()
+        else if (native.before !== undefined) void loadEarlier()
+      },
+    },
+  }
   return {
-    native,
+    native: native?.session,
     external,
     engine,
     view,
     error,
-    loadEarlier,
+    history,
     loadTurnActivity,
-    loading,
+    hasInheritedHistory: inheritedBoundary > 0,
+    completionSeq:
+      latestCompletionSeq !== undefined &&
+      latestCompletionSeq > inheritedBoundary
+        ? latestCompletionSeq
+        : undefined,
   }
 }

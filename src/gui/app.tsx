@@ -1,6 +1,5 @@
 import { GitFork } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { ApprovalBar } from "./components/approval-bar.tsx"
 import { ArchivedConversationBar } from "./components/archived-conversation-bar.tsx"
 import { Composer } from "./components/composer.tsx"
 import {
@@ -179,7 +178,6 @@ export function App() {
                   loading={hydrating}
                   emptyState={emptySession ? <NewSessionWelcome /> : undefined}
                 >
-                  {hydrating ? null : <ApprovalBar />}
                   {hydrating ? null : <QueuedInputs />}
                   {hydrating ? null : <GoalBar />}
                   <SessionComposer route={route} />

@@ -24,6 +24,61 @@ export type SessionStreamSnapshot = Readonly<{
   contextTokens?: ContextTokens
 }>
 
+export function applyDurableSessionDetail(
+  session: ApiSessionDetail,
+  event: AppSessionEventEnvelope,
+): ApiSessionDetail
+export function applyDurableSessionDetail(
+  session: ApiSessionDetail | undefined,
+  event: AppSessionEventEnvelope,
+): ApiSessionDetail | undefined
+export function applyDurableSessionDetail(
+  session: ApiSessionDetail | undefined,
+  event: AppSessionEventEnvelope,
+): ApiSessionDetail | undefined {
+  if (
+    session === undefined ||
+    event.sessionId !== session.id ||
+    event.seq <= session.seq ||
+    event.type === "session.cursor"
+  ) {
+    return session
+  }
+
+  const next: ApiSessionDetail = {
+    ...session,
+    seq: event.seq,
+    updatedAt: event.createdAt,
+  }
+  switch (event.type) {
+    case "input.admitted":
+      return {
+        ...next,
+        counts: { ...session.counts, inputs: session.counts.inputs + 1 },
+      }
+    case "turn.started":
+      return {
+        ...next,
+        active: true,
+        status: "working",
+        activeTurnId: event.data.turnId,
+      }
+    case "turn.completed": {
+      const { activeTurnId: _, ...withoutActiveTurn } = next
+      return {
+        ...withoutActiveTurn,
+        active: false,
+        status: event.data.outcome.status === "failed" ? "failed" : "idle",
+        ...(event.data.outcome.status === "completed"
+          ? { latestCompletionSeq: event.seq }
+          : {}),
+      }
+    }
+    default:
+      return next
+  }
+}
+
 export function* sessionDisplayEvents(
   snapshot: SessionStreamSnapshot,
 ): IterableIterator<AppSessionEventEnvelope> {

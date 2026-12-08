@@ -7,15 +7,12 @@ import {
   SlidersHorizontal,
   Target,
 } from "lucide-react"
-import { useContext, useState } from "react"
 import { COMPACT_DIRECTIVE, GOAL_DIRECTIVE } from "../../protocol/directives.ts"
 import { canResumeTurn } from "../../protocol/turn-recovery.ts"
 import {
   inputContentAttachments,
   inputContentText,
 } from "../../protocol/user-input.ts"
-import { discardDraftAttachments } from "../composer-attachments.ts"
-import { ConversationScrollContext } from "../hooks/conversation-scroll-context.ts"
 import {
   type ComposerRoute,
   useComposerRoute,
@@ -31,7 +28,6 @@ import {
 import { usePreferencesStore } from "../store/preferences-store.ts"
 import {
   useExecutionView,
-  useProvidersStore,
   useSessionStore,
   useSidebarStore,
   useUiOverlayStore,
@@ -39,12 +35,7 @@ import {
 import { selectCurrentThreadId } from "../store/session-state.ts"
 import { useThreadScopeState } from "../store/thread-scope-store.ts"
 import type { ComposerCommand } from "./composer-suggestions.tsx"
-import {
-  type ComposerAttachmentImport,
-  ComposerSurface,
-} from "./composer-surface.tsx"
-import { ContextWindowIndicator } from "./context-window-indicator.tsx"
-import { ModelSelector } from "./model-selector.tsx"
+import { NativeComposer } from "./native-conversation-pane.tsx"
 import { SessionCommandPanel } from "./session-command-panel.tsx"
 import {
   submitWorkbenchCommand,
@@ -108,7 +99,6 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const { t } = useTranslation()
   const ownRoute = useComposerRoute(route === undefined)
   const { effectiveModel, preview } = route ?? ownRoute
-  const conversationScroll = useContext(ConversationScrollContext)
   const draft =
     useSessionStore((state) => state.promptDraft) ?? textInputDraft("")
   const excerpts = useSessionStore((state) => state.promptExcerpts)
@@ -132,7 +122,6 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const restoringModelSelectionFor = useSessionStore(
     (state) => state.restoringModelSelectionFor,
   )
-  const providers = useProvidersStore((state) => state.providers)
   const inFlightActions = useSessionStore((state) => state.inFlightActions)
   const sendShortcut = usePreferencesStore((state) => state.sendShortcut)
   const sessionId = useSessionStore((state) => state.selection.sessionId)
@@ -156,7 +145,6 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const [attachmentError, setAttachmentError] = useThreadScopeState<
     string | undefined
   >(`${apiBase}:${threadId}`, "composer.attachment-error", undefined)
-  const [readingAttachments, setReadingAttachments] = useState(false)
   const workingDirectory = useSessionStore(
     (state) => state.selectedSession?.workingDirectory,
   )
@@ -166,97 +154,21 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
         ?.roots[0],
   )
   const fileSearchCwd = workingDirectory ?? projectRoot
-  const routeError =
-    preview?.available === false
-      ? (preview.rejections[0]?.message ??
-        t("No connected account can run this model selection."))
-      : undefined
-  const modelEntry = providers
-    .find((provider) => provider.name === effectiveModel?.provider)
-    ?.models.find((model) => model.id === effectiveModel?.model)
-  const supportsImages =
-    modelEntry === undefined
-      ? true
-      : ((preview?.inputModalities ?? modelEntry.inputModalities)?.includes(
-          "image",
-        ) ?? false)
-  const contextTokens = view.contextTokens
-  // The snapshot pairs tokens with the window of the model that produced
-  // them. Records written before capacity was persisted fall back to the
-  // selected model's catalog window only when the model still matches.
-  const contextCapacity =
-    contextTokens?.capacityTokens ??
-    (contextTokens !== undefined &&
-    effectiveModel !== undefined &&
-    contextTokens.provider === effectiveModel.provider &&
-    contextTokens.model === effectiveModel.model
-      ? modelEntry?.effectiveContextWindowTokens
-      : undefined)
-
-  const importAttachments: ComposerAttachmentImport = async (
-    prepare,
-    validate,
-  ) => {
-    setReadingAttachments(true)
-    let importSessionId = sessionId
-    const importIntentRevision =
-      useSessionStore.getState().sessionSelectionIntentRevision
-    let cleanup: (() => Promise<void>) | undefined
-    try {
-      // Reject unusable files before a lazy createSession can litter an
-      // empty session.
-      validate?.()
-      const prepared = await prepare()
-      if (prepared === undefined) return
-      cleanup = prepared.cleanup
-      const currentSessionId = useSessionStore.getState().selection.sessionId
-      if (importSessionId === undefined) importSessionId = currentSessionId
-      const next = await prepared.collect(importSessionId)
-      const current = useSessionStore.getState()
-      if (
-        current.sessionSelectionIntentRevision !== importIntentRevision ||
-        (current.selection.sessionId !== currentSessionId &&
-          !(
-            sessionId === undefined &&
-            currentSessionId === undefined &&
-            current.selection.sessionId !== undefined
-          ))
-      ) {
-        await discardDraftAttachments(next, apiBase)
-        return
-      }
-      return next
-    } catch (error) {
-      const current = useSessionStore.getState()
-      const stillSelected =
-        current.selection.sessionId === sessionId &&
-        current.sessionSelectionIntentRevision === importIntentRevision
-      if (stillSelected) {
-        setAttachmentError(
-          error instanceof Error
-            ? error.message
-            : t("Images could not be attached."),
-        )
-      }
-    } finally {
-      if (cleanup !== undefined) {
-        try {
-          await cleanup()
-        } catch (error) {
-          setAttachmentError(
-            error instanceof Error
-              ? error.message
-              : t("Image selection could not be released."),
-          )
-        }
-      }
-      setReadingAttachments(false)
-    }
-  }
-
   const activeTurnId = view.activeTurnId
   return (
-    <ComposerSurface
+    <NativeComposer
+      view={view}
+      model={effectiveModel}
+      preview={preview}
+      attachmentTarget={() => {
+        const current = useSessionStore.getState()
+        if (
+          current.apiBase === apiBase &&
+          selectCurrentThreadId(current) === threadId &&
+          current.sessionSelectionIntentRevision === selectionRevision
+        )
+          return current.selection
+      }}
       sessionId={sessionId}
       editorKey={threadId}
       excerptOwnerId={`main:${threadId}`}
@@ -286,11 +198,6 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
         activeTurnId !== undefined &&
         inFlightActions.has(`cancel:${activeTurnId}`)
       }
-      activeTurnId={activeTurnId}
-      supportsImages={supportsImages}
-      historyParts={view.entries.flatMap((entry) =>
-        entry.kind === "user_input" ? [entry.content] : [],
-      )}
       isCurrentDraft={(expected) => {
         const current = useSessionStore.getState()
         return (
@@ -317,7 +224,6 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       onSubmit={(parts, mode) => {
         const text = inputContentText(parts)
         const images = inputContentAttachments(parts)
-        conversationScroll?.jumpToBottom()
         const selected = useSessionStore.getState().selectedSession
         const projectId =
           selected?.projectId ?? useSidebarStore.getState().currentProject
@@ -427,25 +333,10 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
         sessionId !== undefined &&
         lastTurn !== undefined &&
         canResumeTurn(lastTurn[1].outcome)
-          ? () => {
-              conversationScroll?.jumpToBottom()
-              void resumeTurn(lastTurn[0], effectiveModel)
-            }
+          ? () => void resumeTurn(lastTurn[0], effectiveModel)
           : undefined
       }
-      modelControls={
-        <>
-          <ContextWindowIndicator
-            usedTokens={contextTokens?.activeContextTokens}
-            capacity={contextCapacity}
-          />
-          <ModelSelector routePreview={{ value: preview }} />
-        </>
-      }
-      importAttachments={importAttachments}
-      readingAttachments={readingAttachments}
-      submissionBlocked={routeError !== undefined}
-      attachmentError={attachmentError ?? routeError}
+      attachmentError={attachmentError}
       onAttachmentError={setAttachmentError}
       fileSearchRoot={fileSearchCwd}
       commands={nativeComposerCommands(t)}

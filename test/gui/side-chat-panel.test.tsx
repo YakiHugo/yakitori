@@ -1,5 +1,12 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { StrictMode } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -75,6 +82,8 @@ beforeEach(() => {
   localStorage.clear()
   rpc.request.mockReset().mockImplementation(async (method, params) => {
     if (method === "session/sideAnchor") return anchor
+    if (method === "workspace/findFiles") return { paths: ["src/main.ts"] }
+    if (method === "session/elicitation/list") return { requests: [] }
     if (method === "session/forkSide") return { sessionId: child }
     if (method === "session/input")
       return {
@@ -90,6 +99,7 @@ beforeEach(() => {
   rpc.answerPermission.mockClear()
   setTestRendererState({
     ...createInitialSessionState(),
+    apiBase: "http://api.test",
     selection: { sessionId: "parent" },
     promptDraft: inputParts("main alone"),
     providers: [],
@@ -107,24 +117,23 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-it("treats slash commands and file mentions as plain text in the side composer", async () => {
+it("searches the side conversation's workspace without offering main workbench commands", async () => {
   render(<Panel />)
   const editor = screen.getByRole("textbox", { name: "Message side chat" })
   await pastePrompt(editor, "/rename", true)
   expect(editor.textContent).toBe("/rename")
   expect(screen.queryByRole("listbox", { name: "Slash commands" })).toBeNull()
 
-  await pastePrompt(editor, "@src", true)
-  expect(editor.textContent).toBe("@src")
-  expect(
-    screen.queryByRole("listbox", { name: "Files and folders" }),
-  ).toBeNull()
-  await userEvent
-    .setup()
-    .click(screen.getByRole("button", { name: "Add context" }))
-  expect(
-    screen.getByRole("option", { name: "Files and folders" }),
-  ).toHaveProperty("disabled", true)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole("button", { name: "Add context" }))
+  await user.click(screen.getByRole("option", { name: "Files and folders" }))
+  await pastePrompt(editor, "main")
+  await waitFor(() =>
+    expect(
+      screen.getByRole("listbox", { name: "Files and folders" }).textContent,
+    ).toContain("main.ts"),
+  )
+  expect(calls("workspace/findFiles")).toMatchObject([{ cwd: "/repo" }])
 })
 
 it("forks from the opening anchor only on send and addresses the child after the main selection changes", async () => {
@@ -286,6 +295,145 @@ it("answers and interrupts the side turn while the main conversation stays selec
     { sessionId: child, turnId: "own" },
   ])
   expect(useSessionStore.getState().selection.sessionId).toBe("parent")
+})
+
+it("loads a native side chat's historical search match into that pane", async () => {
+  const tab = useWorkspaceStore.getState().tabs[0]
+  if (!tab) throw new Error("Missing tab")
+  useWorkspaceStore.getState().bindSideChat(tab.id, child)
+  const input = createEventEnvelope({
+    sessionId: child,
+    seq: 1,
+    event: {
+      type: "input.admitted",
+      data: {
+        requestId: "side-history-request",
+        inputId: "side-history-input",
+        role: "user",
+        content: inputFixture(inputParts("Earlier side message")),
+      },
+    },
+  })
+  rpc.request.mockImplementation(async (method) => {
+    if (method === "session/elicitation/list") return { requests: [] }
+    if (method === "session/searchOccurrences")
+      return {
+        data: [
+          {
+            turnId: "side-history-turn",
+            itemId: "side-history-input",
+            snippet: "Earlier side message",
+            snippetMatchRange: { start: 0, end: 7 },
+          },
+        ],
+      }
+    if (method === "session/turns/list")
+      return {
+        view: "summary",
+        rolloutId: detail.rolloutId,
+        seq: 3,
+        turns: [
+          {
+            turnId: "side-history-turn",
+            completionSeq: 2,
+            completedAt: "2026-11-01",
+            outcome: "completed",
+            activityCount: 0,
+            events: [input],
+          },
+        ],
+      }
+    throw new Error(`Unexpected request ${method}`)
+  })
+  render(<Panel />)
+  const handlers = rpc.openSessionStream.mock.calls.at(-1)?.[2]
+  act(() =>
+    handlers?.onSnapshot({
+      session: detail,
+      completedTurns: [],
+      historyBefore: 3,
+    }),
+  )
+  const editor = screen.getByRole("textbox", { name: "Message side chat" })
+  editor.focus()
+  fireEvent.keyDown(editor, { key: "f", metaKey: true })
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "Earlier" },
+  })
+  await waitFor(() =>
+    expect(document.querySelector("[data-find-current]")?.textContent).toBe(
+      "Earlier side message",
+    ),
+  )
+  expect(calls("session/searchOccurrences")).toMatchObject([
+    { sessionId: child },
+  ])
+  expect(calls("session/turns/list")).toMatchObject([
+    {
+      sessionId: child,
+      rolloutId: detail.rolloutId,
+      before: 3,
+    },
+  ])
+  expect(useSessionStore.getState().selection.sessionId).toBe("parent")
+})
+
+it("refreshes an open native side search when a new input is admitted", async () => {
+  const tab = useWorkspaceStore.getState().tabs[0]
+  if (!tab) throw new Error("Missing tab")
+  useWorkspaceStore.getState().bindSideChat(tab.id, child)
+  let indexed = false
+  rpc.request.mockImplementation(async (method) => {
+    if (method === "session/elicitation/list") return { requests: [] }
+    if (method === "session/searchOccurrences")
+      return {
+        data: indexed
+          ? [
+              {
+                turnId: "new-turn",
+                itemId: "new-input",
+                snippet: "Searchable input",
+                snippetMatchRange: { start: 0, end: 10 },
+              },
+            ]
+          : [],
+      }
+    throw new Error(`Unexpected request ${method}`)
+  })
+  render(<Panel />)
+  const handlers = rpc.openSessionStream.mock.calls.at(-1)?.[2]
+  if (!handlers) throw new Error("Missing session stream")
+  act(() => handlers.onSnapshot({ session: detail, completedTurns: [] }))
+  const editor = screen.getByRole("textbox", { name: "Message side chat" })
+  editor.focus()
+  fireEvent.keyDown(editor, { key: "f", metaKey: true })
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "Searchable" },
+  })
+  await screen.findByText("No results")
+
+  indexed = true
+  act(() =>
+    handlers.onEvent(
+      createEventEnvelope({
+        sessionId: child,
+        seq: 1,
+        event: {
+          type: "input.admitted",
+          data: {
+            requestId: "new-request",
+            inputId: "new-input",
+            role: "user",
+            content: inputFixture(inputParts("Searchable input")),
+          },
+        },
+      }),
+    ),
+  )
+  await screen.findByText("1 of 1")
+  expect(document.querySelector("[data-find-current]")?.textContent).toBe(
+    "Searchable input",
+  )
 })
 
 it("uses the external parent's frozen observation cursor and its own send route", async () => {

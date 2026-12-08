@@ -1308,15 +1308,21 @@ it("Escape dismisses conversation find before a narrow workspace", () => {
     configurable: true,
     value: 1000,
   })
+  const containerRef = createRef<HTMLDivElement>()
   const contentRef = createRef<HTMLDivElement>()
   render(
     <WorkspaceFrame>
-      <ConversationFind
-        sessionId="session"
-        contentRef={contentRef}
-        onJump={() => {}}
-      />
-      <div ref={contentRef}>Conversation</div>
+      <div ref={containerRef}>
+        <ConversationFind
+          sessionId="session"
+          apiBase="http://api.test"
+          scopeId="session"
+          containerRef={containerRef}
+          contentRef={contentRef}
+          onJump={() => {}}
+        />
+        <div ref={contentRef}>Conversation</div>
+      </div>
     </WorkspaceFrame>,
   )
   fireEvent.keyDown(document, { key: "f", ctrlKey: true })

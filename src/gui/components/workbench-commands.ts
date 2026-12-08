@@ -50,14 +50,12 @@ export function workbenchCommands(
   {
     hideSessionCommands = false,
     completeSide = false,
-    reportedCommands = [],
   }: {
     hideSessionCommands?: boolean
     completeSide?: boolean
-    reportedCommands?: readonly ComposerCommand[] | undefined
   } = {},
 ): ComposerCommand[] {
-  const commands: ComposerCommand[] = WORKBENCH_COMMANDS.flatMap((command) => {
+  return WORKBENCH_COMMANDS.flatMap((command) => {
     if (hideSessionCommands && "requiresSession" in command) return []
     return [
       {
@@ -69,16 +67,6 @@ export function workbenchCommands(
       },
     ]
   })
-  // Workbench names stay reserved even when hidden. Among engine commands,
-  // keep the first reported spelling and description for each name.
-  const reserved = new Set<string>(WORKBENCH_COMMANDS.map(({ name }) => name))
-  for (const command of reportedCommands) {
-    const name = command.name.toLowerCase()
-    if (reserved.has(name)) continue
-    reserved.add(name)
-    commands.push(command)
-  }
-  return commands
 }
 
 export function submitWorkbenchCommand(

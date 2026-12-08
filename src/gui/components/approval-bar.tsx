@@ -2,28 +2,7 @@ import { destructiveMcpToolReason } from "../../protocol/permissions.ts"
 import type { ExecutionEntry } from "../execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { permissionPresentation } from "../permission-presentation.ts"
-import { useExecutionView, useSessionStore } from "../store/renderer-stores.ts"
 import { ApprovalPrompt } from "./approval-prompt.tsx"
-
-export function ApprovalBar() {
-  const view = useExecutionView()
-  const inFlightActions = useSessionStore((state) => state.inFlightActions)
-  const resolvePermission = useSessionStore((state) => state.resolvePermission)
-
-  const pending = view.entries.filter(
-    (entry): entry is Extract<ExecutionEntry, { kind: "permission" }> =>
-      entry.kind === "permission" && entry.state === "requested",
-  )
-  return (
-    <ApprovalRequests
-      pending={pending}
-      isResolving={(id) => inFlightActions.has(`permission:${id}`)}
-      onResolve={(turnId, id, behavior) =>
-        void resolvePermission(turnId, id, behavior)
-      }
-    />
-  )
-}
 
 export function ApprovalRequests({
   pending,

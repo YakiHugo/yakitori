@@ -17,8 +17,9 @@ import { Select } from "./ui/select.tsx"
 
 export function SessionElicitation({
   sessionId: requestedSessionId,
-}: Readonly<{ sessionId?: string }>) {
-  const apiBase = useSessionStore((state) => state.apiBase)
+  apiBase: requestedApiBase,
+}: Readonly<{ sessionId?: string; apiBase?: string }>) {
+  const apiBase = useSessionStore((state) => requestedApiBase ?? state.apiBase)
   const sessionId = useSessionStore(
     (state) => requestedSessionId ?? state.selectedSession?.id,
   )

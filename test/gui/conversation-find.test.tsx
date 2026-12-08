@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ConversationFind } from "../../src/gui/components/conversation-find.tsx"
 import { conversationFindRanges } from "../../src/gui/components/conversation-find-text.ts"
 import { HistoryMatchDialog } from "../../src/gui/components/history-match-dialog.tsx"
+import { Transcript } from "../../src/gui/components/transcript.tsx"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { clearThreadScopes } from "../../src/gui/store/thread-scope-store.ts"
@@ -58,10 +59,20 @@ function openFind() {
   fireEvent.keyDown(window, { key: "f", metaKey: true })
 }
 
-function Fixture({ sessionId = "session" }: Readonly<{ sessionId?: string }>) {
+function Fixture({
+  sessionId = "session",
+  side = false,
+  enabled = true,
+}: Readonly<{ sessionId?: string; side?: boolean; enabled?: boolean }>) {
+  const containerRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   return (
-    <>
+    <section
+      ref={containerRef}
+      data-conversation-pane=""
+      hidden={!enabled}
+      aria-label={side ? "Side pane" : "Main pane"}
+    >
       <input aria-label="Composer" />
       <div className="cm-editor">
         <input aria-label="File editor" />
@@ -69,8 +80,14 @@ function Fixture({ sessionId = "session" }: Readonly<{ sessionId?: string }>) {
       <ConversationFind
         key={sessionId}
         sessionId={sessionId}
+        apiBase="http://api.test"
+        scopeId={side ? `side:${sessionId}` : sessionId}
+        containerRef={containerRef}
         contentRef={contentRef}
         onJump={jump}
+        history={{}}
+        side={side}
+        enabled={enabled}
       />
       <div ref={contentRef}>
         <div data-context-kind="message" data-context-message-id="prompt">
@@ -91,7 +108,7 @@ function Fixture({ sessionId = "session" }: Readonly<{ sessionId?: string }>) {
           </div>
         </details>
       </div>
-    </>
+    </section>
   )
 }
 
@@ -140,6 +157,46 @@ it("leaves the file editor shortcut and already-handled shortcuts alone", () => 
   handled.preventDefault()
   fireEvent(window, handled)
   expect(screen.queryByRole("search")).toBeNull()
+})
+
+it("routes find by focused pane and keeps each pane's matches when the other is hidden", async () => {
+  request.mockImplementation(async (_method, { sessionId }) => ({
+    data: sessionId === "side" ? hits.slice(2) : hits.slice(0, 2),
+  }))
+  function Workbench({ sideVisible }: { sideVisible: boolean }) {
+    return (
+      <>
+        <button type="button">Workbench control</button>
+        <Fixture />
+        <Fixture sessionId="side" side enabled={sideVisible} />
+      </>
+    )
+  }
+  const { rerender } = render(<Workbench sideVisible />)
+  const main = within(screen.getByRole("region", { name: "Main pane" }))
+  const side = within(screen.getByRole("region", { name: "Side pane" }))
+  side.getByRole("textbox", { name: "Composer" }).focus()
+  openFind()
+  expect(main.queryByRole("searchbox")).toBeNull()
+  const sideFind = side.getByRole("searchbox")
+  expect(document.activeElement).toBe(sideFind)
+  fireEvent.change(sideFind, { target: { value: "needle" } })
+  await side.findByText("1 of 1")
+
+  screen.getByRole("button", { name: "Workbench control" }).focus()
+  openFind()
+  const mainFind = main.getByRole("searchbox")
+  expect(document.activeElement).toBe(mainFind)
+  fireEvent.change(mainFind, { target: { value: "needle" } })
+  await main.findByText("1 of 2")
+  expect(highlights.get("conversation-find")?.size).toBe(3)
+
+  rerender(<Workbench sideVisible={false} />)
+  expect(screen.getAllByRole("searchbox")).toEqual([mainFind])
+  expect(highlights.get("conversation-find")?.size).toBe(2)
+  rerender(<Workbench sideVisible />)
+  expect(side.getByRole("searchbox")).toHaveProperty("value", "needle")
+  expect(document.activeElement).toBe(mainFind)
 })
 
 it("loads every persisted occurrence page and navigates individual matches in both directions", async () => {
@@ -258,7 +315,7 @@ it("opens an unloaded search target in its history dialog", async () => {
   })
   render(
     <>
-      <Fixture />
+      <Transcript />
       <HistoryMatchDialog />
     </>,
   )
