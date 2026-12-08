@@ -8,8 +8,8 @@ import {
   useState,
 } from "react"
 import {
-  acpBypassMode,
   type AcpConfigControl,
+  isAcpModeControl,
 } from "../../protocol/acp-config.ts"
 import type { ApiProviderModel } from "../../protocol/application.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
@@ -379,7 +379,6 @@ function EngineModelSelector({
 }: EngineModelControls) {
   const { t } = useTranslation()
   const [menu, setMenu] = useState<PickerMenu>()
-  const bypass = acpBypassMode(controls)
   const model = controls.find(
     (control) =>
       control.category === "model" ||
@@ -396,10 +395,9 @@ function EngineModelSelector({
   )
   const extraControls = controls.filter(
     (control) =>
-      control !== model && control !== effort && control !== bypass?.control,
+      control !== model && control !== effort && !isAcpModeControl(control),
   )
-  const firstControl =
-    model ?? controls.find((control) => control !== bypass?.control)
+  const firstControl = model ?? effort ?? extraControls[0]
   if (!firstControl) return null
 
   const currentModelLabel = firstControl.options.find(

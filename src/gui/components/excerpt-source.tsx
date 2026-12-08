@@ -11,6 +11,7 @@ export const revealContextSourceEvent = "yakitori:reveal-context-source"
 export type ContextSourceNavigation = Readonly<{
   source: ContextSource
   options: ScrollIntoViewOptions
+  backlink?: ExcerptHighlight | undefined
 }>
 export type ExcerptEditRequest = Readonly<{
   ownerId: string
@@ -51,13 +52,14 @@ export function findContextSource(
 export function scrollToContextSource(
   source: ContextSource,
   options: ScrollIntoViewOptions,
+  backlink?: ExcerptHighlight,
 ) {
   const element = findContextSource(source)
   if (element) element.scrollIntoView(options)
   else
     window.dispatchEvent(
       new CustomEvent<ContextSourceNavigation>(revealContextSourceEvent, {
-        detail: { source, options },
+        detail: { source, options, backlink },
       }),
     )
 }
@@ -143,7 +145,12 @@ export type ExcerptHighlight = Readonly<{
   ownerId: string
   number: number
   conversation: string
+  onActivate?: () => void
 }>
+
+export function messageExcerptOwner(sessionId: string, messageId: string) {
+  return `message:${JSON.stringify([sessionId, messageId])}`
+}
 
 export function ExcerptSourceLayer({
   items,
@@ -282,22 +289,25 @@ export function ExcerptSourceLayer({
             ),
           }}
         >
-          {items.map(({ excerpt, ownerId, number, conversation }) => (
-            <button
-              key={`${ownerId}:${excerpt.id}`}
-              type="button"
-              className="excerpt-marker"
-              aria-label={`Open excerpt ${number} in ${conversation}`}
-              title={[conversation, excerpt.comment]
-                .filter(Boolean)
-                .join(" · ")}
-              onClick={() =>
-                requestExcerptEdit({ ownerId, excerptId: excerpt.id })
-              }
-            >
-              {number}
-            </button>
-          ))}
+          {items.map(
+            ({ excerpt, ownerId, number, conversation, onActivate }) => (
+              <button
+                key={`${ownerId}:${excerpt.id}`}
+                type="button"
+                className="excerpt-marker"
+                aria-label={`Open excerpt ${number} in ${conversation}`}
+                title={[conversation, excerpt.comment]
+                  .filter(Boolean)
+                  .join(" · ")}
+                onClick={
+                  onActivate ??
+                  (() => requestExcerptEdit({ ownerId, excerptId: excerpt.id }))
+                }
+              >
+                {number}
+              </button>
+            ),
+          )}
         </div>
       ))}
     </div>,

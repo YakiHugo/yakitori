@@ -22,6 +22,7 @@ import { useThreadScopeState } from "../../store/thread-scope-store.ts"
 import { useWorkspaceStore } from "../../store/workspace-store.ts"
 import { ContextExcerpts } from "../context-excerpts.tsx"
 import { useConversationScope } from "../conversation-scope.tsx"
+import { messageExcerptOwner } from "../excerpt-source.tsx"
 import { ImageLightbox } from "../image-lightbox.tsx"
 import { openCitationLink } from "../markdown-citation.tsx"
 import { openPdfAttachment, PdfAttachmentCard } from "../pdf-attachment.tsx"
@@ -129,7 +130,14 @@ export function UserMessageCell({
               className="message-attachments"
               aria-label={t("Message sources")}
             >
-              <ContextExcerpts excerpts={contextAttachments} />
+              <ContextExcerpts
+                excerpts={contextAttachments}
+                ownerId={
+                  sessionId
+                    ? messageExcerptOwner(sessionId, entry.inputId)
+                    : undefined
+                }
+              />
             </section>
           ) : null}
           {displayParts.map((part, index) => {

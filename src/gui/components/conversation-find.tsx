@@ -4,9 +4,13 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
 } from "react"
+import { markdownVisibleText } from "../../core/thread-search.ts"
 import type { ApiSearchSessionOccurrencesResponse } from "../../protocol/application.ts"
+import type { ExecutionEntry } from "../../protocol/execution-view.ts"
+import { literalMatches } from "../../shared/literal-matches.ts"
 import { executionEntries } from "../execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
@@ -30,10 +34,12 @@ export function ConversationFind({
   sessionId,
   contentRef,
   onJump,
+  observedEntries,
 }: Readonly<{
   sessionId: string
   contentRef: RefObject<HTMLDivElement | null>
   onJump(range: Range | HTMLElement): void
+  observedEntries?: readonly ExecutionEntry[] | undefined
 }>) {
   const { t } = useTranslation()
   const apiBase = useSessionStore((state) => state.apiBase)
@@ -76,6 +82,29 @@ export function ConversationFind({
   const completedRequest = useRef<string | undefined>(undefined)
   const historyRequest = useRef<string | undefined>(undefined)
   const term = query.trim()
+  const observedMatches = useMemo(() => {
+    if (!observedEntries || !open || !term) return emptyMatches
+    return observedEntries.flatMap((entry): Occurrence[] => {
+      if (entry.kind !== "assistant" && entry.kind !== "user_input") return []
+      const itemId = entry.kind === "assistant" ? entry.itemId : entry.inputId
+      const text = (
+        entry.kind === "assistant"
+          ? markdownVisibleText(entry.text)
+          : entry.text
+      )
+        .replace(/\s+/gu, " ")
+        .trim()
+      return literalMatches(text, term).map(({ start, end }) => {
+        const left = Math.max(0, start - 48)
+        return {
+          itemId,
+          turnId: entry.kind === "assistant" ? entry.turnId : itemId,
+          snippet: text.slice(left, end + 48),
+          snippetMatchRange: { start: start - left, end: end - left },
+        }
+      })
+    })
+  }, [observedEntries, open, term])
   const requestKey = JSON.stringify([
     open,
     term,
@@ -86,8 +115,9 @@ export function ConversationFind({
     activeTurnId,
     revision,
   ])
-  const current = result?.term === term ? result : undefined
-  const matches = current?.data ?? emptyMatches
+  const observed = observedEntries !== undefined
+  const current = !observed && result?.term === term ? result : undefined
+  const matches = observed ? observedMatches : (current?.data ?? emptyMatches)
   const index = Math.min(active, Math.max(0, matches.length - 1))
   const selected = matches[index]
   const occurrenceIndex =
@@ -159,7 +189,7 @@ export function ConversationFind({
   // history outside the viewport. Its logical scope is prompts and final answers.
   // biome-ignore lint/correctness/useExhaustiveDependencies: admissions, turn boundaries and Retry refresh the persisted search projection.
   useEffect(() => {
-    if (!open || term === "") return
+    if (observed || !open || term === "") return
     if (completedRequest.current === requestKey) return
     if (
       completedRequest.current === undefined &&
@@ -222,13 +252,14 @@ export function ConversationFind({
     inputCount,
     activeTurnId,
     revision,
+    observed,
   ])
 
   const selectedItemId = selected?.itemId
   const selectedTurnId = selected?.turnId
   const selectedRolloutId = current?.rolloutId
   useEffect(() => {
-    if (!open || selectedItemId === undefined) {
+    if (observed || !open || selectedItemId === undefined) {
       historyRequest.current = undefined
       return
     }
@@ -272,6 +303,7 @@ export function ConversationFind({
     historyBefore,
     loadingHistory,
     loadHistoryThrough,
+    observed,
   ])
 
   useLayoutEffect(() => {
@@ -431,7 +463,7 @@ export function ConversationFind({
               ? t("Search failed")
               : matches.length > 0
                 ? `${index + 1} of ${matches.length}${current?.loading ? "+" : ""}`
-                : current?.loading || current === undefined
+                : !observed && (current?.loading || current === undefined)
                   ? t("Searching…")
                   : t("No results")}
         </span>

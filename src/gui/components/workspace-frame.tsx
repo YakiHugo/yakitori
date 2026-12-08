@@ -24,7 +24,7 @@ import { useSideChatHistory } from "../hooks/use-side-chat-history.ts"
 import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
-import { useEngineStore } from "../store/engine-store.ts"
+import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
 import {
   useSessionStore,
   useSidebarStore,
@@ -40,8 +40,10 @@ import { BrowserPanel } from "./browser-panel.tsx"
 import { ComputerPanel } from "./computer-panel.tsx"
 import {
   type ContextSourceNavigation,
+  type ExcerptHighlight,
   ExcerptSourceLayer,
   findContextSource,
+  messageExcerptOwner,
   requestExcerptEdit,
   revealContextSourceEvent,
 } from "./excerpt-source.tsx"
@@ -89,6 +91,13 @@ export function WorkspaceFrame({
   const externalEngine = useEngineStore((state) => state.engineId)
   const externalSessionId = useEngineStore((state) => state.sessionId)
   const externalThreadId = useEngineStore((state) => state.threadId)
+  const externalDraftExcerpts = useEngineStore(
+    (state) => state.draft.references,
+  )
+  const externalEntries = useEngineStore(
+    (state) => state.view?.executionView.entries,
+  )
+  const [returnExcerpt, setReturnExcerpt] = useState<ExcerptHighlight>()
   const externalCwd = useEngineStore(
     (state) =>
       (state.snapshot?.session.id === state.sessionId
@@ -300,9 +309,10 @@ export function WorkspaceFrame({
   ) : null
 
   useEffect(() => {
-    if (external) return
     const reveal = (event: Event) => {
-      const { source } = (event as CustomEvent<ContextSourceNavigation>).detail
+      const { source, options, backlink } = (
+        event as CustomEvent<ContextSourceNavigation>
+      ).detail
       const workspace = useWorkspaceStore.getState()
       if (source.kind === "file")
         workspace.openFile(
@@ -320,9 +330,35 @@ export function WorkspaceFrame({
         )
         if (tab) {
           workspace.activate(tab.id)
-          requestAnimationFrame(() =>
-            element?.scrollIntoView({ block: "center", behavior: "smooth" }),
-          )
+          requestAnimationFrame(() => element?.scrollIntoView(options))
+        } else if (external) {
+          const state = useEngineStore.getState()
+          const origin = state.snapshot?.session
+          const target =
+            state.sessions.find(({ id }) => id === source.sessionId) ??
+            (origin?.parentSessionId === source.sessionId
+              ? { ...origin, id: source.sessionId }
+              : undefined)
+          if (!origin || !target || target.id === origin.id) return
+          if (backlink)
+            setReturnExcerpt({
+              ...backlink,
+              onActivate: () => {
+                void selectEngineSession(origin).then(() => {
+                  requestAnimationFrame(() =>
+                    requestExcerptEdit({
+                      ownerId: backlink.ownerId,
+                      excerptId: backlink.excerpt.id,
+                    }),
+                  )
+                })
+              },
+            })
+          void selectEngineSession(target).then(() => {
+            requestAnimationFrame(() =>
+              findContextSource(source)?.scrollIntoView(options),
+            )
+          })
         }
       }
     }
@@ -916,12 +952,43 @@ export function WorkspaceFrame({
         ) : null}
         <ExcerptSourceLayer
           items={[
-            ...(external ? [] : excerpts).map((excerpt, index) => ({
+            ...(external
+              ? acceptsMainExcerpts
+                ? (externalDraftExcerpts ?? [])
+                : []
+              : excerpts
+            ).map((excerpt, index) => ({
               excerpt,
               number: index + 1,
-              ownerId: `main:${nativeThreadId}`,
-              conversation: t("main conversation"),
+              ownerId: external
+                ? `engine:${externalThreadId ?? externalSessionId}`
+                : `main:${nativeThreadId}`,
+              conversation: external
+                ? t("engine conversation")
+                : t("main conversation"),
             })),
+            ...(external && externalSessionId
+              ? (externalEntries?.flatMap((entry) =>
+                  entry.kind === "user_input"
+                    ? (entry.contextAttachments ?? []).map(
+                        (excerpt, index) => ({
+                          excerpt,
+                          number: index + 1,
+                          ownerId: messageExcerptOwner(
+                            externalSessionId,
+                            entry.inputId,
+                          ),
+                          conversation: t("Annotations"),
+                        }),
+                      )
+                    : [],
+                ) ?? [])
+              : []),
+            ...(external &&
+            returnExcerpt?.excerpt.source.kind === "message" &&
+            returnExcerpt.excerpt.source.sessionId === externalSessionId
+              ? [returnExcerpt]
+              : []),
             ...visibleTabs.flatMap((tab) =>
               tab.kind === "chat" && open && tab.id === activeId
                 ? tab.excerpts.map((excerpt, index) => ({

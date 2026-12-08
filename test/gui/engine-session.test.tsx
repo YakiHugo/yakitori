@@ -316,7 +316,7 @@ describe("external engine workspace", () => {
     )
   })
 
-  it("keeps the current model visible while configuring effort and extra ACP controls", async () => {
+  it("keeps the model visible and offers execution modes separately from effort", async () => {
     const user = userEvent.setup()
     const configuring = Promise.withResolvers<void>()
     const controls = [
@@ -334,6 +334,7 @@ describe("external engine workspace", () => {
         options: [
           { value: "ask", name: "Ask" },
           { value: "plan", name: "Plan" },
+          { value: "execute", name: "Execute" },
         ],
       },
       {
@@ -434,13 +435,14 @@ describe("external engine workspace", () => {
     ).toBe("true")
     await user.click(screen.getByRole("button", { name: "Back to effort" }))
     expect(document.activeElement).toBe(screen.getByRole("slider"))
-    const mode = within(screen.getByRole("group", { name: "Mode" }))
-    await user.click(mode.getByRole("button", { name: "Plan" }))
-    await waitFor(() =>
-      expect(
-        mode.getByRole("button", { name: "Plan" }).getAttribute("aria-pressed"),
-      ).toBe("true"),
-    )
+    expect(screen.queryByRole("group", { name: "Mode" })).toBeNull()
+    await user.keyboard("{Escape}")
+    const mode = within(toolbar).getByRole("combobox", { name: "Mode" })
+    mode.focus()
+    await user.keyboard("{Enter}")
+    expect(screen.queryByRole("option", { name: "Plan" })).toBeNull()
+    await user.keyboard("{End}{Enter}")
+    await waitFor(() => expect(mode.textContent).toBe("Execute"))
     expect(picker.textContent).toBe("FastHigh")
   })
 

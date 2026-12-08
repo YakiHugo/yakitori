@@ -106,6 +106,7 @@ export function ComposerSurface({
   onCancel,
   onResume,
   modelControls,
+  modeControls,
   fullAccess = false,
   importAttachments,
   readingAttachments,
@@ -147,6 +148,7 @@ export function ComposerSurface({
   onCancel(): void
   onResume?: (() => void) | undefined
   modelControls: ReactNode
+  modeControls?: ReactNode
   fullAccess?: boolean | undefined
   importAttachments: ComposerAttachmentImport
   readingAttachments: boolean
@@ -983,6 +985,7 @@ export function ComposerSurface({
                   {t("Full access")}
                 </span>
               ) : null}
+              {modeControls}
             </div>
 
             <div hidden={dictating} className="flex min-w-0 items-center gap-1">

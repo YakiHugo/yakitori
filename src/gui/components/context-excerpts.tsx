@@ -40,6 +40,7 @@ export function ContextExcerpts({
   }>()
   const [position, setPosition] = useState({ top: 0, left: 0 })
   const container = useRef<HTMLDivElement>(null)
+  const editable = onChange !== undefined
   const trigger = useRef<HTMLButtonElement>(null)
   const popover = useRef<HTMLDivElement>(null)
   const cancelDictation = useRef<(() => void) | null>(null)
@@ -90,11 +91,16 @@ export function ContextExcerpts({
       const excerpt = current.current.excerpts.find(
         (item) => item.id === request.excerptId,
       )
-      if (excerpt) edit(excerpt, request.creating === true)
+      if (!excerpt) return
+      if (editable) edit(excerpt, request.creating === true)
+      else {
+        trigger.current?.scrollIntoView({ block: "center", behavior: "smooth" })
+        setSummary({ pinned: true })
+      }
     }
     window.addEventListener(editExcerptEvent, receive)
     return () => window.removeEventListener(editExcerptEvent, receive)
-  }, [ownerId, edit])
+  }, [ownerId, edit, editable])
   useEffect(() => () => clearTimeout(hoverTimer.current), [])
   useEffect(() => {
     if (editing && !active) setEditing(undefined)
@@ -305,10 +311,21 @@ export function ContextExcerpts({
                                   : excerpt.source.label
                             }
                             onClick={() => {
-                              scrollToContextSource(excerpt.source, {
-                                block: "center",
-                                behavior: "smooth",
-                              })
+                              scrollToContextSource(
+                                excerpt.source,
+                                {
+                                  block: "center",
+                                  behavior: "smooth",
+                                },
+                                ownerId === undefined
+                                  ? undefined
+                                  : {
+                                      excerpt,
+                                      ownerId,
+                                      number: index + 1,
+                                      conversation: t("Annotations"),
+                                    },
+                              )
                               setSummary(undefined)
                             }}
                           >

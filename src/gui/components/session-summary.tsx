@@ -13,6 +13,7 @@ import { createPortal } from "react-dom"
 import type { UserAttachment } from "../../protocol/asset-types.ts"
 import { assetSourceKey } from "../../protocol/asset-types.ts"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
+import type { ExecutionEntry } from "../../protocol/execution-view.ts"
 import type { SessionCacheExpiry } from "../../protocol/session-cache-expiry.ts"
 import type { GitPullRequestsResponse } from "../../protocol/workspace.ts"
 import { attachmentUrl } from "../composer-attachments.ts"
@@ -23,6 +24,7 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
+import { useEngineStore } from "../store/engine-store.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { PdfAttachmentCard } from "./pdf-attachment.tsx"
@@ -41,6 +43,7 @@ export function SessionSummary() {
   )
   const apiBase = useSessionStore((state) => state.apiBase)
   const selectedSession = useSessionStore((state) => state.selectedSession)
+  const entries = useSessionStore((state) => executionEntries(state.execution))
   if (!sessionId || selectedSession?.id !== sessionId) return null
   return (
     <SummaryPopover
@@ -49,6 +52,32 @@ export function SessionSummary() {
       apiBase={apiBase}
       gitInfo={selectedSession.gitInfo}
       cacheExpiry={selectedSession.cacheExpiry}
+      entries={entries}
+      nativeSessionId={sessionId}
+    />
+  )
+}
+
+const emptyEntries: readonly ExecutionEntry[] = []
+
+export function EngineSessionSummary() {
+  const sessionId = useEngineStore((state) => state.sessionId)
+  const cwd = useEngineStore(
+    (state) =>
+      state.snapshot?.session.cwd ??
+      state.sessions.find(({ id }) => id === state.sessionId)?.cwd,
+  )
+  const entries = useEngineStore(
+    (state) => state.view?.executionView.entries ?? emptyEntries,
+  )
+  const apiBase = useSessionStore((state) => state.apiBase)
+  if (!sessionId) return null
+  return (
+    <SummaryPopover
+      key={`${apiBase}:${sessionId}`}
+      cwd={cwd}
+      apiBase={apiBase}
+      entries={entries}
     />
   )
 }
@@ -58,11 +87,15 @@ function SummaryPopover({
   apiBase,
   gitInfo,
   cacheExpiry,
+  entries,
+  nativeSessionId: sessionId,
 }: Readonly<{
   cwd: string | undefined
   apiBase: string
-  gitInfo: import("../../protocol/session-metadata.ts").GitInfo | undefined
-  cacheExpiry: SessionCacheExpiry | undefined
+  gitInfo?: import("../../protocol/session-metadata.ts").GitInfo | undefined
+  cacheExpiry?: SessionCacheExpiry | undefined
+  entries: readonly ExecutionEntry[]
+  nativeSessionId?: string
 }>) {
   const { locale, t } = useTranslation()
   const id = useId()
@@ -77,14 +110,12 @@ function SummaryPopover({
   const completedTurns = useSessionStore(
     (state) => state.execution.telemetry.turns,
   )
-  const entries = useSessionStore((state) => executionEntries(state.execution))
   const open = anchor !== undefined
   const { status, loading, error, refresh, revision } = useWorkspaceGitStatus({
     cwd,
     apiBase,
     active: open,
   })
-  const sessionId = useSessionStore((state) => state.selectedSession?.id)
   const rolloutId = useSessionStore((state) => state.selectedSession?.rolloutId)
   const agents = useSessionAgents(apiBase, sessionId, open)
   const completedAgents = agents.agents.filter(
@@ -267,58 +298,62 @@ function SummaryPopover({
                 maxHeight: `calc(100dvh - ${anchor.top + 12}px)`,
               }}
             >
-              <section className="session-summary-section">
-                <TelemetryRail />
-              </section>
-              <section className="session-summary-section">
-                <h3>{t("KV cache")}</h3>
-                {cacheReadFailed ? (
-                  <p className="session-summary-empty">
-                    {t("Could not refresh cache status.")}
-                  </p>
-                ) : latestCacheExpiry ? (
-                  <div className="session-summary-cache">
-                    <Timer size={16} aria-hidden="true" />
-                    <div>
-                      <strong>
-                        {expiresAt === undefined
-                          ? t("Expiry unknown")
-                          : latestCacheExpiry.status === "minimum"
-                            ? expired
-                              ? t("Retention uncertain")
-                              : t("Within estimated retention window")
-                            : expired
-                              ? t("Likely expired")
-                              : t("Possibly cached")}
-                      </strong>
-                      <span>
-                        {t("Last turn:")} {latestCacheExpiry.provider} ·{" "}
-                        {new Date(
-                          latestCacheExpiry.lastTurnCompletedAt,
-                        ).toLocaleString(locale)}
-                      </span>
-                      {latestCacheExpiry.lastRequestStartedAt ? (
-                        <span>
-                          {t("Last model request started:")}{" "}
-                          {new Date(
-                            latestCacheExpiry.lastRequestStartedAt,
-                          ).toLocaleString(locale)}
-                        </span>
-                      ) : null}
-                      <span>
-                        {latestCacheExpiry.ttlDescription}
-                        {expiresAt === undefined
-                          ? ""
-                          : ` · ${latestCacheExpiry.status === "minimum" ? "Estimated earliest expiry" : "Estimated expiry"} ${new Date(expiresAt).toLocaleString(locale)}`}
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="session-summary-empty">
-                    {t("No completed provider turn in this session yet.")}
-                  </p>
-                )}
-              </section>
+              {sessionId && (
+                <>
+                  <section className="session-summary-section">
+                    <TelemetryRail />
+                  </section>
+                  <section className="session-summary-section">
+                    <h3>{t("KV cache")}</h3>
+                    {cacheReadFailed ? (
+                      <p className="session-summary-empty">
+                        {t("Could not refresh cache status.")}
+                      </p>
+                    ) : latestCacheExpiry ? (
+                      <div className="session-summary-cache">
+                        <Timer size={16} aria-hidden="true" />
+                        <div>
+                          <strong>
+                            {expiresAt === undefined
+                              ? t("Expiry unknown")
+                              : latestCacheExpiry.status === "minimum"
+                                ? expired
+                                  ? t("Retention uncertain")
+                                  : t("Within estimated retention window")
+                                : expired
+                                  ? t("Likely expired")
+                                  : t("Possibly cached")}
+                          </strong>
+                          <span>
+                            {t("Last turn:")} {latestCacheExpiry.provider} ·{" "}
+                            {new Date(
+                              latestCacheExpiry.lastTurnCompletedAt,
+                            ).toLocaleString(locale)}
+                          </span>
+                          {latestCacheExpiry.lastRequestStartedAt ? (
+                            <span>
+                              {t("Last model request started:")}{" "}
+                              {new Date(
+                                latestCacheExpiry.lastRequestStartedAt,
+                              ).toLocaleString(locale)}
+                            </span>
+                          ) : null}
+                          <span>
+                            {latestCacheExpiry.ttlDescription}
+                            {expiresAt === undefined
+                              ? ""
+                              : ` · ${latestCacheExpiry.status === "minimum" ? "Estimated earliest expiry" : "Estimated expiry"} ${new Date(expiresAt).toLocaleString(locale)}`}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="session-summary-empty">
+                        {t("No completed provider turn in this session yet.")}
+                      </p>
+                    )}
+                  </section>
+                </>
+              )}
               <section className="session-summary-section">
                 <h3>{t("Environment")}</h3>
                 <div className="session-summary-environment">
@@ -441,37 +476,38 @@ function SummaryPopover({
                   </p>
                 )}
               </section>
-              <section className="session-summary-section">
-                <h3>{t("Subagents")}</h3>
-                <button
-                  type="button"
-                  className="session-summary-changes"
-                  onClick={() => {
-                    if (sessionId)
+              {sessionId && (
+                <section className="session-summary-section">
+                  <h3>{t("Subagents")}</h3>
+                  <button
+                    type="button"
+                    className="session-summary-changes"
+                    onClick={() => {
                       useWorkspaceStore.getState().openAgents(sessionId)
-                    setAnchor(undefined)
-                    trigger.current?.focus()
-                  }}
-                >
-                  <Users size={16} />
-                  <span>
-                    {agents.loading && agents.agents.length === 0
-                      ? t("Loading subagents…")
-                      : agents.error
-                        ? t("View subagents")
-                        : agents.agents.length === 0
-                          ? t("No subagents yet")
-                          : `${agents.agents.length} ${agents.agents.length === 1 ? "subagent" : "subagents"}`}
-                    {agents.agents.length > 0 && (
-                      <small>
-                        {runningAgents} {t("working ·")} {completedAgents}{" "}
-                        completed
-                      </small>
-                    )}
-                  </span>
-                  <span className="session-summary-view">{t("View")}</span>
-                </button>
-              </section>
+                      setAnchor(undefined)
+                      trigger.current?.focus()
+                    }}
+                  >
+                    <Users size={16} />
+                    <span>
+                      {agents.loading && agents.agents.length === 0
+                        ? t("Loading subagents…")
+                        : agents.error
+                          ? t("View subagents")
+                          : agents.agents.length === 0
+                            ? t("No subagents yet")
+                            : `${agents.agents.length} ${agents.agents.length === 1 ? "subagent" : "subagents"}`}
+                      {agents.agents.length > 0 && (
+                        <small>
+                          {runningAgents} {t("working ·")} {completedAgents}{" "}
+                          completed
+                        </small>
+                      )}
+                    </span>
+                    <span className="session-summary-view">{t("View")}</span>
+                  </button>
+                </section>
+              )}
               <section className="session-summary-section">
                 <h3>
                   {t("Sources")} <span>{sourceCount}</span>
