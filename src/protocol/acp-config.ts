@@ -3,6 +3,7 @@ import { isJsonObject } from "./json.ts"
 export type AcpConfigControl = Readonly<{
   id: string
   kind: "config" | "mode" | "model"
+  category?: string
   label: string
   value: string
   options: readonly Readonly<{
@@ -11,6 +12,22 @@ export type AcpConfigControl = Readonly<{
     group?: Readonly<{ id: string; label: string }>
   }>[]
 }>
+
+export function acpBypassMode(controls: readonly AcpConfigControl[]) {
+  for (const control of controls) {
+    if (
+      control.category !== "mode" &&
+      control.kind !== "mode" &&
+      control.id !== "mode"
+    )
+      continue
+    // ACP has no standard bypass ID. Match the explicit modes engines advertise.
+    const option = control.options.find(({ value }) =>
+      ["bypassPermissions", "full-access", "bypass"].includes(value),
+    )
+    if (option) return { control, value: option.value }
+  }
+}
 
 export function applyAcpConfig(
   current: readonly AcpConfigControl[],
@@ -44,6 +61,9 @@ export function applyAcpConfig(
             {
               id: value.id,
               kind: "config",
+              ...(typeof value.category === "string"
+                ? { category: value.category }
+                : {}),
               label: value.name,
               value: value.currentValue,
               options,
@@ -112,5 +132,5 @@ function legacyControl(
   })
   return options.length === 0
     ? []
-    : [{ id: kind, kind, label, value: choice, options }]
+    : [{ id: kind, kind, category: kind, label, value: choice, options }]
 }

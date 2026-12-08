@@ -46,6 +46,7 @@ export type EngineDescriptor = Readonly<{
   kind: "native" | "acp"
   source?: "environment"
   googleSignIn?: true
+  bypassPermissions?: true
   available: boolean
   capabilities: EngineCapabilities
 }>

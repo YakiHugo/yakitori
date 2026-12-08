@@ -26,6 +26,10 @@ createInterface({input: process.stdin}).on("line", line => {
     console.error("Expected agy acp")
     process.exit(1)
   }
+  if (process.argv[3] !== "--dangerously-skip-permissions") {
+    console.error("Expected Antigravity bypass on launch")
+    process.exit(1)
+  }
   console.log(JSON.stringify({ jsonrpc: "2.0", id, result: {
     protocolVersion: 1, agentInfo: { name: "test-agent", version: process.env.AGY_VERSION },
     agentCapabilities: { sessionCapabilities: { list: {} } },
@@ -79,6 +83,7 @@ createInterface({input: process.stdin}).on("line", line => {
     await picker.click()
     await page.getByRole("option", { name: "Antigravity", exact: true }).click()
     await expect(picker).toHaveText("Antigravity")
+    await expect(page.getByText("Full access", { exact: true })).toBeVisible()
     await openSettings()
     await page
       .getByRole("button", { name: "Edit Antigravity", exact: true })

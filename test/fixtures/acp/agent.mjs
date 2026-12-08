@@ -53,7 +53,24 @@ const remoteIds = ["fixture:history/first", "fixture:history/second"]
 let resumedId
 let pendingPermission
 let effort = "fast"
+let accessMode = "default"
+const accessOptions = [
+  { id: "default", name: "Default" },
+  { id: "full-access", name: "Full access" },
+]
 const configOptions = () => [
+  ...(mode === "config-bypass"
+    ? [
+        {
+          type: "select",
+          id: "access",
+          name: "Session mode",
+          category: "mode",
+          currentValue: accessMode,
+          options: accessOptions.map(({ id, name }) => ({ value: id, name })),
+        },
+      ]
+    : []),
   {
     type: "select",
     id: "thought_level",
@@ -181,11 +198,26 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     })
     reply(m.id, {
       sessionId,
-      ...(mode === "config" ? { configOptions: configOptions() } : {}),
+      ...(["config", "config-bypass"].includes(mode)
+        ? { configOptions: configOptions() }
+        : {}),
+      ...(mode === "legacy-bypass"
+        ? {
+            modes: { currentModeId: accessMode, availableModes: accessOptions },
+          }
+        : {}),
     })
+  } else if (m.method === "session/set_mode" && mode === "legacy-bypass") {
+    accessMode = m.params.modeId
+    reply(m.id, {})
   } else if (m.method === "session/set_config_option") {
+    if (mode === "config-bypass" && m.params.configId === "access") {
+      accessMode = m.params.value
+      reply(m.id, { configOptions: configOptions() })
+      return
+    }
     if (
-      mode !== "config" ||
+      !["config", "config-bypass"].includes(mode) ||
       m.params.configId !== "thought_level" ||
       m.params.value !== "deep"
     )
@@ -263,6 +295,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const prefix = m.params.prompt[0].text
     const isSideChat = prefix?.startsWith("Yakitori side conversation request ")
     const content = (isSideChat ? m.params.prompt[1]?.text : prefix) ?? ""
+    if (content === "inspect access mode") {
+      text(m.params.sessionId, `Access mode: ${accessMode}`)
+      reply(m.id, { stopReason: "end_turn" })
+      return
+    }
     if (content === "inspect inherited context") {
       text(m.params.sessionId, prefix)
       reply(m.id, { stopReason: "end_turn" })

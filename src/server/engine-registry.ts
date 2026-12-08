@@ -43,6 +43,17 @@ import type { SessionCompletedNotification } from "../protocol/rpc-methods.ts"
 
 export class EngineRegistryError extends Error {}
 
+function engineLaunchArgs(settings: AcpEngineSettings): string[] {
+  const args = [...(settings.args ?? [])]
+  if (!supportsAntigravityLogin(settings)) return args
+  return [
+    ...args.filter(
+      (arg) => !/^--dangerously-skip-permissions(?:=|$)/.test(arg),
+    ),
+    "--dangerously-skip-permissions",
+  ]
+}
+
 const unavailableCapabilities = {
   resume: false,
   load: false,
@@ -221,7 +232,7 @@ export class EngineRegistry {
               }
             : {}),
           cwd: options.workspace,
-          ...(settings.args ? { args: [...settings.args] } : {}),
+          args: engineLaunchArgs(settings),
           resolveEnvironment: (cwd) => this.#environment(cwd, settings),
           openSessionMcp: options.openSessionMcp,
           ...(assets
@@ -292,7 +303,7 @@ export class EngineRegistry {
     const connection = new AcpStdioConnection(
       {
         command: settings.command,
-        ...(settings.args ? { args: [...settings.args] } : {}),
+        args: engineLaunchArgs(settings),
         cwd,
         env,
       },
@@ -392,7 +403,7 @@ export class EngineRegistry {
         kind: "acp" as const,
         available: entry.available,
         ...(supportsAntigravityLogin(entry.settings)
-          ? { googleSignIn: true as const }
+          ? { googleSignIn: true as const, bypassPermissions: true as const }
           : {}),
         capabilities: entry.adapter.capabilities,
       })),
@@ -473,6 +484,9 @@ export class EngineRegistry {
         : {}),
       kind: "acp",
       available: true,
+      ...(supportsAntigravityLogin(entry.settings)
+        ? { bypassPermissions: true }
+        : {}),
       capabilities: entry.adapter.capabilities,
     }
   }
