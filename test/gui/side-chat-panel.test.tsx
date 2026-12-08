@@ -10,6 +10,10 @@ import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import { createEventEnvelope } from "../../src/kernel/events.ts"
 import type { ApiSessionDetail } from "../../src/protocol/application.ts"
+import type {
+  EngineSessionChange,
+  EngineSessionSnapshot,
+} from "../../src/protocol/engine.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
@@ -26,7 +30,9 @@ const rpc = vi.hoisted(() => ({
   ),
   answerPermission: vi.fn(),
   subscribeToEngineSessionChanges: vi.fn(() => () => {}),
-  subscribeToEngineEvents: vi.fn(() => () => {}),
+  subscribeToEngineEvents: vi.fn(
+    (_listener: (change: EngineSessionChange) => void) => () => {},
+  ),
 }))
 vi.mock("../../src/gui/lib/rpc-client.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/gui/lib/rpc-client.ts")>()),
@@ -79,6 +85,7 @@ beforeEach(() => {
     return {}
   })
   rpc.openSessionStream.mockClear()
+  rpc.subscribeToEngineEvents.mockClear()
   rpc.answerPermission.mockClear()
   setTestRendererState({
     ...createInitialSessionState(),
@@ -308,4 +315,106 @@ it("uses the external parent's frozen observation cursor and its own send route"
     useWorkspaceStore.getState().tabs.find((tab) => tab.id === id),
   ).toMatchObject({ sessionId: "engine-side" })
   expect(calls("session/forkSide")).toEqual([])
+})
+
+it("shows engine context and configures the bound side chat only while idle", async () => {
+  const store = useWorkspaceStore.getState()
+  const existing = store.tabs[0]
+  if (existing) store.closeTab(existing.id)
+  const id = store.addTab("chat", "engine-parent", { engineId: "external" })
+  const sessionId = "engine-side"
+  store.bindSideChat(id, sessionId)
+
+  const modelUpdate = (value: string) => ({
+    sessionUpdate: "config_option_update",
+    configOptions: [
+      {
+        type: "select",
+        id: "model",
+        name: "Model",
+        currentValue: value,
+        options: [
+          { value: "fast", name: "Fast" },
+          { value: "smart", name: "Smart" },
+        ],
+      },
+    ],
+  })
+  const snapshot: EngineSessionSnapshot = {
+    session: {
+      id: sessionId,
+      engineId: "external",
+      cwd: "/repo",
+      createdAt: 0,
+      updatedAt: 0,
+    },
+    events: [
+      {
+        seq: 1,
+        createdAt: 0,
+        event: { type: "session.update", update: modelUpdate("fast") },
+      },
+      {
+        seq: 2,
+        createdAt: 0,
+        event: {
+          type: "session.update",
+          update: { sessionUpdate: "usage_update", used: 25, size: 100 },
+        },
+      },
+    ],
+    cursor: 2,
+    requests: [],
+    history: "observed",
+  }
+  const configure = Promise.withResolvers<boolean>()
+  rpc.request.mockImplementation(async (method) => {
+    if (method === "engineSession/subscribe") return { cursor: 2 }
+    if (method === "engineSession/read") return snapshot
+    if (method === "engineSession/configure") return configure.promise
+    if (method === "session/elicitation/list") return { requests: [] }
+    return {}
+  })
+  render(<Panel />)
+
+  const picker = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "Select model and effort",
+  })
+  expect(picker.textContent).toBe("Fast")
+  expect(
+    screen.getByRole("button", {
+      name: "Context window: 25% used, 75% remaining",
+    }),
+  ).toBeTruthy()
+  const user = userEvent.setup()
+  await user.click(picker)
+  await user.click(screen.getByRole("button", { name: "Smart" }))
+  expect(calls("engineSession/configure")).toEqual([
+    { sessionId, configId: "model", value: "smart" },
+  ])
+  expect(picker.disabled).toBe(true)
+  configure.resolve(false)
+  await screen.findByText(/The engine did not accept this setting/)
+  expect(picker.disabled).toBe(false)
+
+  // A new turn may start while this pane's model list is open.
+  await user.click(picker)
+  const sendChange = rpc.subscribeToEngineEvents.mock.lastCall?.[0]
+  if (!sendChange) throw new Error("Expected side chat engine subscription")
+  act(() =>
+    sendChange({
+      sessionId,
+      seq: 3,
+      event: {
+        seq: 3,
+        createdAt: 1,
+        event: { type: "turn.status", turnId: "running", status: "running" },
+      },
+    }),
+  )
+  expect(picker.disabled).toBe(true)
+  const smart = screen.getByRole<HTMLButtonElement>("button", { name: "Smart" })
+  expect(smart.disabled).toBe(true)
+  await user.click(smart)
+  expect(calls("engineSession/configure")).toHaveLength(1)
 })

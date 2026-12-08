@@ -1,5 +1,6 @@
 import { MessageCirclePlus } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { acpBypassMode } from "../../protocol/acp-config.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
 import { useChatInterrupt } from "../hooks/use-chat-interrupt.ts"
@@ -24,6 +25,7 @@ import {
   type ComposerAttachmentImport,
   ComposerSurface,
 } from "./composer-surface.tsx"
+import { ContextWindowIndicator } from "./context-window-indicator.tsx"
 import { ConversationMessages } from "./conversation-messages.tsx"
 import { ConversationScopeContext } from "./conversation-scope.tsx"
 import { ModelSelector } from "./model-selector.tsx"
@@ -94,6 +96,7 @@ export function SideChatPanel({
     position.expanded,
   )
   const [error, setError] = useState<string>()
+  const [configuring, setConfiguring] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string>()
   const [reading, setReading] = useState(false)
   const [stopping, setStopping] = useState<string>()
@@ -131,6 +134,11 @@ export function SideChatPanel({
     (state) =>
       state.engines.find((entry) => entry.id === engineId)?.capabilities.prompt,
   )
+  const bypassPermissions = useEngineStore(
+    (state) =>
+      state.engines.find((entry) => entry.id === engineId)?.bypassPermissions,
+  )
+  const bypass = acpBypassMode(engine?.chrome.controls ?? [])
   const prompt = engine?.chrome.prompt ?? engineCapabilities
   const model = providers
     .find((provider) => provider.name === selectedModel?.provider)
@@ -215,6 +223,25 @@ export function SideChatPanel({
         .getState()
         .setChatRunning(tab.id, pending || !!activeTurnId)
   }, [pending, shown, sessionId, tab.id, activeTurnId])
+  const configurationDisabled =
+    !!activeTurnId || configuring || loading || pending
+  const configure = async (configId: string, value: string) => {
+    if (!sessionId || configurationDisabled) return
+    setConfiguring(true)
+    setError(undefined)
+    try {
+      const accepted = await client.request("engineSession/configure", {
+        sessionId,
+        configId,
+        value,
+      })
+      if (!accepted) throw new Error("The engine did not accept this setting.")
+    } catch (cause) {
+      setError(String(cause))
+    } finally {
+      setConfiguring(false)
+    }
+  }
   const cancel = async () => {
     if (!sessionId || !activeTurnId || stopping === activeTurnId) return
     setStopping(activeTurnId)
@@ -503,6 +530,7 @@ export function SideChatPanel({
         submissionBlocked={
           anchorFailed ||
           !!routeError ||
+          configuring ||
           !!engine?.uncertain.length ||
           (!!tab.sourceSessionId && !!sessionId && !view)
         }
@@ -513,8 +541,34 @@ export function SideChatPanel({
         stopLabel="Stop side chat"
         className="side-chat-composer"
         commandScope="none"
+        fullAccess={
+          bypassPermissions ||
+          (bypass !== undefined && bypass.control.value === bypass.value)
+        }
         modelControls={
-          engineId ? null : (
+          engineId ? (
+            <>
+              {engine?.chrome.usage && (
+                <ContextWindowIndicator
+                  usedTokens={engine.chrome.usage.used}
+                  capacity={engine.chrome.usage.size}
+                />
+              )}
+              {sessionId &&
+              external?.session.id === sessionId &&
+              engine?.chrome.controls.length ? (
+                <ModelSelector
+                  engine={{
+                    controls: engine.chrome.controls,
+                    selectedModel: external.session.selectedModel,
+                    disabled: configurationDisabled,
+                    onConfigure: (configId, value) =>
+                      void configure(configId, value),
+                  }}
+                />
+              ) : null}
+            </>
+          ) : (
             <ModelSelector
               selection={selectedModel}
               routePreview={{ value: route?.preview }}

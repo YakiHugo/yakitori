@@ -79,13 +79,13 @@ for (const live of [false, true]) {
               )
             await page.goto(server.url)
             await page.getByRole("button", { name: title, exact: true }).click()
-            const picker = page.getByRole("combobox", {
-              name: control.label,
+            const picker = page.getByRole("button", {
+              name: "Select model and effort",
               exact: true,
             })
             await picker.click()
             await page
-              .getByRole("option", { name: option.label, exact: true })
+              .getByRole("button", { name: option.label, exact: true })
               .click()
             await expect(picker).toHaveText(option.label)
           } finally {

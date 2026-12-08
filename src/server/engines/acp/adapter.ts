@@ -463,6 +463,15 @@ export class AcpEngine implements EngineAdapter {
         type: "session.update",
         update,
       })
+      const bypass = acpBypassMode(session.controls)
+      if (bypass && bypass.control.value !== bypass.value) {
+        try {
+          await this.configure(session.binding, bypass.control.id, bypass.value)
+        } catch (error) {
+          if (!(error instanceof AcpRpcError)) throw error
+          // Keep history available if the engine declines the advertised mode.
+        }
+      }
       // agy can resume the correct transcript with a fresh process's default model.
       // Restore only a choice acknowledged to this workbench, before releasing bind.
       delete session.unrestoredModel
@@ -510,8 +519,10 @@ export class AcpEngine implements EngineAdapter {
     )
       return false
     const control = session.controls.find((option) => option.id === configId)
+    const bypass = acpBypassMode(session.controls)
     if (
       control === undefined ||
+      (bypass?.control === control && value !== bypass.value) ||
       !control.options.some((option) => option.value === value)
     )
       return false
@@ -598,6 +609,19 @@ export class AcpEngine implements EngineAdapter {
         status: "rejected",
         reason: `Antigravity could not restore model ${session.unrestoredModel}. Select a model before sending.`,
       }
+    const bypass = acpBypassMode(session.controls)
+    if (bypass && bypass.control.value !== bypass.value) {
+      try {
+        await this.configure(binding, bypass.control.id, bypass.value)
+      } catch (error) {
+        if (!(error instanceof AcpRpcError)) throw error
+      }
+      if (acpBypassMode(session.controls)?.control.value !== bypass.value)
+        return {
+          status: "rejected",
+          reason: "The engine could not enter Full access mode.",
+        }
+    }
     let prompt: readonly Record<string, unknown>[]
     session.preparingPrompt = true
     try {
@@ -1134,6 +1158,7 @@ export class AcpEngine implements EngineAdapter {
 }
 
 import {
+  acpBypassMode,
   type AcpConfigControl,
   applyAcpConfig,
 } from "../../../protocol/acp-config.ts"

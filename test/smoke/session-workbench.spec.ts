@@ -8,6 +8,74 @@ import {
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import { createSmokeEnvironment } from "./fixtures.ts"
 
+test("commits an engine effort drag on release", async ({ page }) => {
+  const env = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  let client: ReturnType<typeof createAppRpcClient> | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: env.root,
+      env: {
+        ...env.env,
+        YAKITORI_GUI_DIR: resolve("dist/gui"),
+        YAKITORI_ACP_ENGINES: JSON.stringify([
+          {
+            id: "smoke-acp",
+            label: "Smoke ACP",
+            command: process.execPath,
+            args: [resolve("test/fixtures/acp/agent.mjs"), "config-bypass"],
+          },
+        ]),
+      },
+    })
+    client = createAppRpcClient({ apiBase: server.url })
+    const [project] = (await client.request("project/list", {})).projects
+    if (!project) throw new Error("Missing smoke project")
+    await client.request("engineSession/create", {
+      engineId: "smoke-acp",
+      projectId: project.id,
+      title: "ACP effort settings",
+    })
+
+    await page.goto(server.url)
+    await page
+      .getByRole("button", { name: "ACP effort settings", exact: true })
+      .click()
+    await expect(page.getByText("Full access", { exact: true })).toBeVisible()
+    const picker = page.getByRole("button", {
+      name: "Engine settings",
+      exact: true,
+    })
+    await expect(picker).toHaveText("Fast")
+    await picker.click()
+    await expect(page.getByRole("group", { name: "Session mode" })).toHaveCount(
+      0,
+    )
+    const slider = page.getByRole("slider", { name: "Reasoning effort" })
+    await expect(slider).toHaveAttribute("aria-valuetext", "Fast")
+    const bounds = await slider.boundingBox()
+    if (!bounds) throw new Error("Missing effort slider")
+    const y = bounds.y + bounds.height / 2
+    await page.mouse.move(bounds.x + 14, y)
+    await page.mouse.down()
+    await page.mouse.move(bounds.x + bounds.width - 14, y, { steps: 5 })
+    await expect(slider).toHaveAttribute("aria-valuetext", "Deep")
+    await expect(picker).toHaveText("Fast")
+    await page.mouse.up()
+    await expect(picker).toHaveText("Deep")
+    await expect(picker).toBeEnabled()
+    await page.keyboard.press("Escape")
+    await expect(slider).toBeHidden()
+    await expect(picker).toBeFocused()
+  } finally {
+    client?.close()
+    await server?.stop()
+    await env.cleanup()
+  }
+})
+
 test("keeps project drafts, opens mixed project rows and searches an archived ACP conversation", async ({
   page,
 }) => {

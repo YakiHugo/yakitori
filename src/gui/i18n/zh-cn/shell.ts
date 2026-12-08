@@ -1,4 +1,5 @@
 export const zhCNShell = {
+  "Full access": "完全访问",
   "Waiting for approval": "等待审批",
   "Waiting for you": "等待你处理",
   "Unread result": "未读结果",

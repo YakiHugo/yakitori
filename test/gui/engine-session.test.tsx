@@ -279,11 +279,13 @@ describe("external engine workspace", () => {
     )
   })
 
-  it("shows usage and applies arbitrary ACP settings from the composer toolbar", async () => {
+  it("keeps the current model visible while configuring effort and extra ACP controls", async () => {
     const user = userEvent.setup()
+    const configuring = Promise.withResolvers<void>()
     const controls = [
       {
         id: "profile",
+        category: "model",
         name: "Model",
         currentValue: "fast",
         options: [{ value: "fast", name: "Fast" }],
@@ -292,10 +294,14 @@ describe("external engine workspace", () => {
         id: "mode",
         name: "Mode",
         currentValue: "ask",
-        options: [{ value: "ask", name: "Ask" }],
+        options: [
+          { value: "ask", name: "Ask" },
+          { value: "plan", name: "Plan" },
+        ],
       },
       {
         id: "think",
+        category: "thought_level",
         name: "Reasoning",
         currentValue: "low",
         options: [
@@ -324,19 +330,22 @@ describe("external engine workspace", () => {
       ]),
       cursor: 2,
     }
+    let seq = current.cursor
     request.mockImplementation(async (method, params) => {
       if (method === "engineSession/configure") {
         const option = controls.find(({ id }) => id === params.configId)
         if (!option?.options.some(({ value }) => value === params.value))
           return false
+        if (option.id === "think") await configuring.promise
         option.currentValue = params.value
+        seq += 1
         readEngineChanges.mockReturnValue({
-          watermark: 3,
+          watermark: seq,
           changes: [
             {
               sessionId: current.session.id,
-              seq: 3,
-              event: { seq: 3, event: configEvent(), createdAt: 2 },
+              seq,
+              event: { seq, event: configEvent(), createdAt: 2 },
             },
           ],
         })
@@ -355,25 +364,99 @@ describe("external engine workspace", () => {
         name: "Context window: 25% used, 75% remaining",
       }),
     ).toBeDefined()
-    await user.click(
-      within(toolbar).getByRole("button", { name: "Engine settings" }),
-    )
-    const settings = within(
-      screen.getByRole("group", { name: "Engine settings" }),
-    )
+    const picker = within(toolbar).getByRole<HTMLButtonElement>("button", {
+      name: "Select model and effort",
+    })
+    expect(picker.textContent).toBe("FastLow")
+    await user.click(picker)
+    const slider = screen.getByRole("slider", { name: "Reasoning effort" })
+    slider.focus()
+    await user.keyboard("{ArrowRight}")
+    expect(request).toHaveBeenCalledWith("engineSession/configure", {
+      sessionId: current.session.id,
+      configId: "think",
+      value: "high",
+    })
+    expect(picker.disabled).toBe(true)
+    expect(slider.getAttribute("aria-disabled")).toBe("true")
+    await user.keyboard("{ArrowLeft}")
     expect(
-      settings.getByRole("combobox", { name: "Model" }).textContent,
-    ).toContain("Fast")
+      request.mock.calls.filter(
+        ([method]) => method === "engineSession/configure",
+      ),
+    ).toHaveLength(1)
+    configuring.resolve()
+    await waitFor(() => expect(picker.textContent).toBe("FastHigh"))
+    const changeModel = screen.getByRole("button", {
+      name: "Select model",
+    })
+    expect(changeModel.textContent).toBe("HighFast")
+    await user.click(changeModel)
     expect(
-      settings.getByRole("combobox", { name: "Mode" }).textContent,
-    ).toContain("Ask")
-    await user.click(settings.getByRole("combobox", { name: "Reasoning" }))
-    await user.click(screen.getByRole("option", { name: "High" }))
+      screen.getByRole("button", { name: "Fast" }).getAttribute("aria-pressed"),
+    ).toBe("true")
+    await user.click(screen.getByRole("button", { name: "Back to effort" }))
+    expect(document.activeElement).toBe(screen.getByRole("slider"))
+    const mode = within(screen.getByRole("group", { name: "Mode" }))
+    await user.click(mode.getByRole("button", { name: "Plan" }))
     await waitFor(() =>
       expect(
-        settings.getByRole("combobox", { name: "Reasoning" }).textContent,
-      ).toContain("High"),
+        mode.getByRole("button", { name: "Plan" }).getAttribute("aria-pressed"),
+      ).toBe("true"),
     )
+    expect(picker.textContent).toBe("FastHigh")
+  })
+
+  it("opens grouped models directly when the engine offers only a model control", async () => {
+    const user = userEvent.setup()
+    const current = snapshot([
+      {
+        type: "session.update",
+        update: {
+          sessionUpdate: "session_initialized",
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              currentValue: "flash",
+              options: [
+                { value: "flash", name: "Flash" },
+                {
+                  group: "premium",
+                  name: "Premium",
+                  options: [{ value: "pro", name: "Pro" }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ])
+    request.mockImplementation(async (method) =>
+      method === "engineSession/configure" ? true : current,
+    )
+    await selectEngineSession(current.session)
+    render(<EngineConversation />)
+
+    const picker = screen.getByRole("button", {
+      name: "Select model and effort",
+    })
+    expect(picker.textContent).toBe("Flash")
+    await user.click(picker)
+    expect(screen.queryByRole("slider")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Back to effort" })).toBeNull()
+    await user.click(
+      within(screen.getByRole("group", { name: "Premium" })).getByRole(
+        "button",
+        { name: "Pro" },
+      ),
+    )
+    expect(request).toHaveBeenCalledWith("engineSession/configure", {
+      sessionId: current.session.id,
+      configId: "model",
+      value: "pro",
+    })
   })
 
   it("keeps completed replies unread until their own external transcript is displayed in a focused window", () => {
@@ -593,10 +676,14 @@ describe("external engine workspace", () => {
     await user.click(screen.getByRole("button", { name: "Send" }))
     await screen.findByText(/Could not restore the selected model/)
     expect(useEngineStore.getState().draft.text).toBe("Keep this prompt")
-    const model = screen.getByRole("combobox", { name: "Model" })
+    const model = screen.getByRole("button", {
+      name: "Select model and effort",
+    })
     expect(model.textContent).toContain(placeholder)
     await user.click(model)
-    await user.click(screen.getByRole("option", { name: "Current model" }))
+    const defaultModel = screen.getByRole("button", { name: "Current model" })
+    expect(defaultModel.getAttribute("aria-pressed")).toBe("false")
+    await user.click(defaultModel)
     expect(request).toHaveBeenCalledWith("engineSession/configure", {
       sessionId: resumed.session.id,
       configId: "model",

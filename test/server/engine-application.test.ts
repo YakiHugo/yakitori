@@ -587,6 +587,40 @@ it("browses engine history without creating local rows and reopens the original 
   ).not.toBe(sessionId)
 }, 20_000)
 
+it.each([
+  ["legacy-bypass", "mode"],
+  ["config-bypass", "access"],
+])("enters and keeps the advertised full access mode (%s)", async (fixtureMode, configId) => {
+  const rpc = await start(true, false, undefined, fixtureMode)
+  const created = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const sessionId = created.session.id
+  expect(projectEngineSession(created).chrome.controls).toContainEqual(
+    expect.objectContaining({ id: configId, value: "full-access" }),
+  )
+  expect(
+    await rpc.call("engineSession/configure", {
+      sessionId,
+      configId,
+      value: "default",
+    }),
+  ).toBe(false)
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "check-access",
+    text: "inspect access mode",
+  })
+  await vi.waitFor(async () => {
+    const { events } = await rpc.call("engineSession/read", { sessionId })
+    expect(
+      events.some(({ event }) =>
+        observedText(event, "Access mode: full-access"),
+      ),
+    ).toBe(true)
+  })
+})
+
 it("routes permission replies and cancellation without claiming an immediate stop", async () => {
   const rpc = await start()
   const { session } = await rpc.call("engineSession/create", {

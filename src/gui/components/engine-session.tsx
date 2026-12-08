@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react"
+import { acpBypassMode } from "../../protocol/acp-config.ts"
 import { externalWorkbenchSession } from "../../protocol/workbench.ts"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
@@ -33,7 +34,7 @@ import {
   ConversationScopeContext,
 } from "./conversation-scope.tsx"
 import { ExcerptSourceLayer } from "./excerpt-source.tsx"
-import { EngineControls } from "./engine-controls.tsx"
+import { ModelSelector } from "./model-selector.tsx"
 import { SessionElicitation } from "./session-elicitation.tsx"
 import { SessionStatus } from "./session-status.tsx"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
@@ -100,6 +101,7 @@ export function EngineConversation() {
     [state.snapshot, state.view],
   )
   const [configuring, setConfiguring] = useState(false)
+  const bypass = acpBypassMode(view?.chrome.controls ?? [])
   const [readingAttachments, setReadingAttachments] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const promptCapabilities =
@@ -423,6 +425,10 @@ export function EngineConversation() {
               onCancel={() => {
                 if (view?.activeTurnId) void cancelEngineTurn(view.activeTurnId)
               }}
+              fullAccess={
+                descriptor?.bypassPermissions ||
+                (bypass !== undefined && bypass.control.value === bypass.value)
+              }
               modelControls={
                 <>
                   {view?.chrome.usage && (
@@ -432,21 +438,22 @@ export function EngineConversation() {
                     />
                   )}
                   {view?.chrome.controls.length ? (
-                    <EngineControls
-                      controls={view.chrome.controls}
-                      selectedModel={summary?.selectedModel}
-                      disabled={
-                        state.loading ||
-                        state.sending ||
-                        configuring ||
-                        awaitingAcknowledgement ||
-                        activeTurnId !== undefined
-                      }
-                      onConfigure={(id, value) => {
-                        setConfiguring(true)
-                        void configureEngineSession(id, value).finally(() =>
-                          setConfiguring(false),
-                        )
+                    <ModelSelector
+                      engine={{
+                        controls: view.chrome.controls,
+                        selectedModel: summary?.selectedModel,
+                        disabled:
+                          state.loading ||
+                          state.sending ||
+                          configuring ||
+                          awaitingAcknowledgement ||
+                          activeTurnId !== undefined,
+                        onConfigure: (id, value) => {
+                          setConfiguring(true)
+                          void configureEngineSession(id, value).finally(() =>
+                            setConfiguring(false),
+                          )
+                        },
                       }}
                     />
                   ) : null}
