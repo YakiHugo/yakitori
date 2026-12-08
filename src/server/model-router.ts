@@ -359,79 +359,49 @@ export function createModelRouter(input: {
     return undefined
   }
 
-  // An account-local title model wins when configured. Otherwise title traffic
-  // stays on the main request's account without inheriting its reasoning or
-  // speed controls. Forced high reasoning alone is not a suitable fallback.
+  // Use the account's explicit title model or reuse the session model at low
+  // effort. The catalog's effort and speed controls cannot rank models by
+  // cost or latency.
   function routeTitle(selection: ModelSelection): ModelSelection | undefined {
-    const current = evaluate(selection).find(
-      (result) => result.model !== undefined,
-    )
-    if (current === undefined) {
-      route(selection)
-      return undefined
-    }
-    const accountId = current.target.provider
+    const current = route(selection)
+    const accountId = current.provider
     const account = accounts.find((entry) => entry.name === accountId)
     if (account === undefined) return undefined
-    const rows = account.models.flatMap((model) => {
-      const identity = selectionFor(accountId, model.id)
-      if (identity === undefined) return []
+
+    const routeCandidate = (id: string, mode: "configured" | "fallback") => {
+      const model = account.models.find((model) => model.id === id)
+      const identity = selectionFor(accountId, id)
+      if (model === undefined || identity === undefined) return undefined
       const effort = ["off", "none", "minimal", "low"].find((effort) =>
         model.efforts?.includes(effort),
       )
-      const noReasoning =
-        model.effortStyle === "none" || model.efforts?.length === 0
-      return [
-        {
-          model,
-          selection: {
-            ...identity,
-            ...(effort === undefined ? {} : { effort }),
-          },
-          noReasoning,
-          disablesReasoning: effort === "off" || effort === "none",
-        },
-      ]
-    })
-    const routeSameAccount = (candidate: ModelSelection) =>
-      evaluate(candidate, { preferredAccount: accountId }).find(
+      if (mode === "fallback" && effort === undefined) {
+        const noReasoning =
+          model.effortStyle === "none" || model.efforts?.length === 0
+        // Custom deployments may omit reasoning metadata. Let those use
+        // their default, while skipping models known to require higher effort.
+        const unknownReasoning =
+          model.effortStyle === undefined && model.efforts === undefined
+        if (!noReasoning && !unknownReasoning) return undefined
+      }
+      return evaluate(
+        { ...identity, ...(effort === undefined ? {} : { effort }) },
+        { preferredAccount: accountId },
+      ).find(
         (result) =>
-          result.model !== undefined && result.target.provider === accountId,
+          result.model !== undefined &&
+          result.target.provider === accountId &&
+          result.target.model === id,
       )?.target
-    const configuredRow = rows.find(
-      (row) => row.model.id === titleModels.get(accountId),
+    }
+
+    const configured = titleModels.get(accountId)
+    return (
+      (configured === undefined
+        ? undefined
+        : routeCandidate(configured, "configured")) ??
+      routeCandidate(current.model, "fallback")
     )
-    if (configuredRow !== undefined) {
-      const routed = routeSameAccount(configuredRow.selection)
-      if (routed !== undefined) return routed
-    }
-    const currentRow = rows.find((row) => row.model.id === current.target.model)
-    const candidates = [
-      ...(currentRow !== undefined &&
-      (currentRow.noReasoning || currentRow.disablesReasoning)
-        ? [currentRow.selection]
-        : []),
-      ...rows.filter((row) => row.noReasoning).map((row) => row.selection),
-      ...rows
-        .filter((row) => row.disablesReasoning)
-        .map((row) => row.selection),
-    ]
-    for (const candidate of candidates) {
-      const routed = routeSameAccount(candidate)
-      if (routed !== undefined) return routed
-    }
-    const fallbackEffort = currentRow?.selection.effort
-    // Catalogs may omit reasoning metadata for custom deployments. Preserve
-    // their default behavior without treating them as known high-only models.
-    const unknownReasoning =
-      currentRow?.model.effortStyle === undefined &&
-      currentRow?.model.efforts === undefined
-    return currentRow !== undefined &&
-      (fallbackEffort === "minimal" ||
-        fallbackEffort === "low" ||
-        unknownReasoning)
-      ? routeSameAccount(currentRow.selection)
-      : undefined
   }
 
   return {

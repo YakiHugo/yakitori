@@ -425,7 +425,7 @@ describe("account model routing", () => {
     }
   })
 
-  it("uses the configured account title model with minimal reasoning", async () => {
+  it("uses the exact configured title model and its lowest effort when deployments share an identity", async () => {
     const registry = createProviderRegistry({
       personal: account("personal", [
         {
@@ -441,6 +441,9 @@ describe("account model routing", () => {
       readAccounts: async () => [
         source("personal", "openai", "gpt-6-sol", {
           titleModel: "gpt-6-luna",
+          identities: {
+            "gpt-6-luna": { namespace: "openai", model: "gpt-6-sol" },
+          },
           summary: {
             name: "personal",
             availability: "available",
@@ -473,57 +476,6 @@ describe("account model routing", () => {
           effort: "high",
         }),
       ).toEqual({ provider: "personal", model: "gpt-6-luna", effort: "low" })
-    } finally {
-      await registry.close()
-    }
-  })
-
-  it("routes titles to a no-reasoning model in the current account", async () => {
-    const registry = createProviderRegistry({
-      personal: account("personal", [
-        {
-          id: "model-x",
-          efforts: ["low", "high", "max"],
-          defaultEffort: "high",
-        },
-        { id: "title-model", efforts: [] },
-      ]),
-    })
-    const router = createModelRouter({
-      registry,
-      readAccounts: async () => [
-        source("personal", "vendor", "model-x", {
-          summary: {
-            name: "personal",
-            availability: "available",
-            models: [
-              {
-                id: "model-x",
-                instructionProfileId: "default",
-                effortStyle: "levels",
-                efforts: ["low", "high", "max"],
-                defaultEffort: "high",
-              },
-              {
-                id: "title-model",
-                instructionProfileId: "default",
-                effortStyle: "none",
-                efforts: [],
-              },
-            ],
-          },
-        }),
-      ],
-    })
-    try {
-      await router.refresh()
-      expect(
-        router.routeTitle({
-          provider: "vendor",
-          model: "model-x",
-          effort: "high",
-        }),
-      ).toEqual({ provider: "personal", model: "title-model" })
     } finally {
       await registry.close()
     }
@@ -580,13 +532,14 @@ describe("account model routing", () => {
   it.each([
     { efforts: ["low", "high", "max"], expected: "low" },
     { efforts: ["high", "max"], expected: undefined },
-  ])("bounds title reasoning instead of inheriting high effort: $efforts", async ({
+  ])("uses low effort on the session model or skips naming even if another model has no reasoning: $efforts", async ({
     efforts,
     expected,
   }) => {
     const registry = createProviderRegistry({
       personal: account("personal", [
         { id: "model-x", efforts, defaultEffort: "high" },
+        { id: "non-reasoning-model", efforts: [] },
       ]),
     })
     const router = createModelRouter({
@@ -603,6 +556,12 @@ describe("account model routing", () => {
                 effortStyle: "levels",
                 efforts,
                 defaultEffort: "high",
+              },
+              {
+                id: "non-reasoning-model",
+                instructionProfileId: "default",
+                effortStyle: "none",
+                efforts: [],
               },
             ],
           },
