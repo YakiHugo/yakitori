@@ -1,5 +1,14 @@
+import {
+  BookOpen,
+  FilePlus2,
+  Gauge,
+  Minimize2,
+  Server,
+  SlidersHorizontal,
+  Target,
+} from "lucide-react"
 import { useContext, useState } from "react"
-import { GOAL_DIRECTIVE } from "../../protocol/directives.ts"
+import { COMPACT_DIRECTIVE, GOAL_DIRECTIVE } from "../../protocol/directives.ts"
 import { canResumeTurn } from "../../protocol/turn-recovery.ts"
 import {
   inputContentAttachments,
@@ -11,7 +20,7 @@ import {
   type ComposerRoute,
   useComposerRoute,
 } from "../hooks/use-composer-route.ts"
-import { useWorkspaceFileSearch } from "../hooks/use-workspace-file-search.ts"
+import type { Translate } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import {
   attachmentInputDraft,
@@ -29,7 +38,7 @@ import {
 } from "../store/renderer-stores.ts"
 import { selectCurrentThreadId } from "../store/session-state.ts"
 import { useThreadScopeState } from "../store/thread-scope-store.ts"
-import { useWorkspaceStore } from "../store/workspace-store.ts"
+import type { ComposerCommand } from "./composer-suggestions.tsx"
 import {
   type ComposerAttachmentImport,
   ComposerSurface,
@@ -37,6 +46,63 @@ import {
 import { ContextWindowIndicator } from "./context-window-indicator.tsx"
 import { ModelSelector } from "./model-selector.tsx"
 import { SessionCommandPanel } from "./session-command-panel.tsx"
+import {
+  submitWorkbenchCommand,
+  workbenchCommands,
+} from "./workbench-commands.ts"
+
+function nativeComposerCommands(t: Translate): ComposerCommand[] {
+  return [
+    {
+      name: "/status",
+      label: "Status",
+      description: t("Show conversation context and usage limits"),
+      icon: Gauge,
+      allowWhileBusy: true,
+    },
+    {
+      name: "/mcp",
+      label: "MCP",
+      description: t("Show MCP server status"),
+      icon: Server,
+      allowWhileBusy: true,
+    },
+    {
+      name: "/model",
+      label: "Model",
+      description: t("Choose a model and reasoning effort"),
+      icon: SlidersHorizontal,
+    },
+    ...workbenchCommands(t),
+    {
+      name: "/skills",
+      label: "Skills",
+      description: t("Browse skills in the composer"),
+      icon: BookOpen,
+    },
+    {
+      name: "/init",
+      label: "Init",
+      description: t("Ask the agent to create project instructions"),
+      icon: FilePlus2,
+    },
+    {
+      name: COMPACT_DIRECTIVE,
+      label: "Compact",
+      description: t("Compact the conversation context"),
+      icon: Minimize2,
+      requiresSession: true,
+      blocksAttachments: t("Remove attachments and excerpts before compacting"),
+    },
+    {
+      name: GOAL_DIRECTIVE,
+      label: "Goal",
+      description: t("Set or edit the session goal"),
+      icon: Target,
+      completeOnly: true,
+    },
+  ]
+}
 
 export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const { t } = useTranslation()
@@ -100,7 +166,6 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
         ?.roots[0],
   )
   const fileSearchCwd = workingDirectory ?? projectRoot
-  const searchFiles = useWorkspaceFileSearch(apiBase, fileSearchCwd)
   const routeError =
     preview?.available === false
       ? (preview.rejections[0]?.message ??
@@ -253,11 +318,43 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
         const text = inputContentText(parts)
         const images = inputContentAttachments(parts)
         conversationScroll?.jumpToBottom()
+        const selected = useSessionStore.getState().selectedSession
+        const projectId =
+          selected?.projectId ?? useSidebarStore.getState().currentProject
+        if (
+          submitWorkbenchCommand(parts, {
+            sessionId,
+            hasExcerpts: excerpts.length > 0,
+            sectionId: selected?.sectionId,
+            rename: () => useUiOverlayStore.getState().openRenameDialog(),
+            changeSidebar: selected ? changeSidebar : undefined,
+            sideChat: {
+              sourceSessionId: sessionId,
+              origin: {
+                ...(fileSearchCwd ? { cwd: fileSearchCwd } : {}),
+                ...(projectId ? { projectId } : {}),
+              },
+            },
+            clearDraft: () => setPromptDraft(textInputDraft("")),
+            isCurrentDraft: () => {
+              const current = useSessionStore.getState()
+              return (
+                current.selection.sessionId === sessionId &&
+                current.sessionSelectionIntentRevision === selectionRevision &&
+                sameInputDraft(
+                  trimInputDraft(current.promptDraft ?? textInputDraft("")),
+                  parts,
+                )
+              )
+            },
+          })
+        )
+          return
         if (images.length === 0 && excerpts.length === 0) {
           if (text === "/status" || text === "/mcp") {
             useUiOverlayStore
               .getState()
-              .openCommandPanel(text.slice(1) as "status" | "mcp")
+              .openCommandPanel(text === "/status" ? "status" : "mcp")
             setPromptDraft(textInputDraft(""))
             return
           }
@@ -270,74 +367,8 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
             setPromptDraft(textInputDraft("$"))
             return
           }
-          if (text === "/rename" && sessionId) {
-            useUiOverlayStore.getState().openRenameDialog()
-            setPromptDraft(textInputDraft(""))
-            return
-          }
-          if (text === "/usage") {
-            useUiOverlayStore.getState().openSettings("subscriptions")
-            setPromptDraft(textInputDraft(""))
-            return
-          }
-          if (/^\/side(?:\s|$)/.test(text)) {
-            const question = text.slice(5).trim()
-            const project = useSidebarStore.getState()
-            const parent = useSessionStore.getState().selectedSession
-            const cwd =
-              parent?.workingDirectory ??
-              project.projects.find(
-                (item) => item.id === project.currentProject,
-              )?.roots[0]
-            const projectId = parent?.projectId ?? project.currentProject
-            useWorkspaceStore.getState().addTab("chat", sessionId, {
-              ...(question ? { question } : {}),
-              ...(cwd ? { cwd } : {}),
-              ...(projectId ? { projectId } : {}),
-            })
-            setPromptDraft(textInputDraft(""))
-            return
-          }
-          if (sessionId && (text === "/archive" || text === "/pin")) {
-            const selected = useSessionStore.getState().selectedSession
-            if (!selected) return
-            void changeSidebar({
-              type: "session",
-              sessionId,
-              ...(text === "/archive"
-                ? { archived: true }
-                : {
-                    sectionId:
-                      selected.sectionId === "pinned" ? null : "pinned",
-                  }),
-            }).then((changed) => {
-              if (
-                changed &&
-                useSessionStore.getState().selection.sessionId === sessionId &&
-                useSessionStore.getState().sessionSelectionIntentRevision ===
-                  selectionRevision &&
-                sameInputDraft(
-                  trimInputDraft(
-                    useSessionStore.getState().promptDraft ??
-                      textInputDraft(""),
-                  ),
-                  parts,
-                )
-              )
-                setPromptDraft(textInputDraft(""))
-            })
-            return
-          }
           if (text === "/init") {
-            const cwd =
-              useSessionStore.getState().selectedSession?.workingDirectory ??
-              useSidebarStore
-                .getState()
-                .projects.find(
-                  (project) =>
-                    project.id === useSidebarStore.getState().currentProject,
-                )?.roots[0]
-            if (!cwd) {
+            if (!fileSearchCwd) {
               useSessionStore.setState({
                 message: t("Select a project before creating AGENTS.md."),
               })
@@ -416,8 +447,8 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       submissionBlocked={routeError !== undefined}
       attachmentError={attachmentError ?? routeError}
       onAttachmentError={setAttachmentError}
-      searchFiles={searchFiles}
       fileSearchRoot={fileSearchCwd}
+      commands={nativeComposerCommands(t)}
       placeholder={
         sessionId === undefined
           ? t("Describe what you want to work on")

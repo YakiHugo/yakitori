@@ -6,18 +6,22 @@ import {
   Package,
   Terminal,
 } from "lucide-react"
-import { useLayoutEffect, useRef } from "react"
+import { createElement, useLayoutEffect, useRef } from "react"
 import type { ApiSkillSummary } from "../../protocol/application.ts"
-import type { Message } from "../i18n/messages.ts"
+
+export type ComposerCommand = Readonly<{
+  name: string
+  description: string
+  label?: string
+  icon?: LucideIcon
+  completeOnly?: boolean
+  requiresSession?: boolean
+  allowWhileBusy?: boolean
+  blocksAttachments?: string
+}>
 
 export type ComposerSuggestion =
-  | Readonly<{
-      kind: "command"
-      name: string
-      description: Message
-      icon: LucideIcon
-    }>
-  | Readonly<{ kind: "engine_command"; name: string; description: string }>
+  | (ComposerCommand & { kind: "command" })
   | Readonly<{
       kind: "skill"
       name: string
@@ -123,9 +127,7 @@ export function ComposerSuggestions({
                 ? `${item.description}\n${item.skill.path}`
                 : item.kind === "file"
                   ? item.file.path
-                  : item.kind === "command"
-                    ? t(item.description)
-                    : item.description
+                  : item.description
             }
             className={`flex w-full items-center gap-2 rounded-xl px-2 py-1 text-left transition-colors ${index === activeIndex ? "bg-foreground/[0.055] text-foreground" : "text-foreground/70"}`}
           >
@@ -139,10 +141,10 @@ export function ComposerSuggestions({
                 <Folder className="size-[14px]" />
               ) : item.kind === "file" ? (
                 <FileText className="size-[14px]" />
-              ) : item.kind === "engine_command" ? (
-                <Terminal className="size-[14px]" />
               ) : (
-                <item.icon className="size-[14px]" />
+                createElement(item.icon ?? Terminal, {
+                  className: "size-[14px]",
+                })
               )}
             </span>
             <span className="flex min-w-0 flex-1 items-baseline gap-2">
@@ -150,17 +152,13 @@ export function ComposerSuggestions({
                 className={`composer-suggestion-label max-w-[75%] shrink-0 truncate leading-5 ${index === activeIndex ? "font-medium" : ""}`}
               >
                 {item.kind === "command"
-                  ? item.name === "/mcp"
-                    ? "MCP"
-                    : item.name.slice(1, 2).toUpperCase() + item.name.slice(2)
+                  ? (item.label ?? item.name)
                   : item.kind === "skill"
                     ? skillDisplayName(item.name)
                     : item.name}
               </span>
               <span className="composer-suggestion-description min-w-0 flex-1 truncate leading-5 text-muted-foreground/65">
-                {item.kind === "command"
-                  ? t(item.description)
-                  : item.description}
+                {item.description}
               </span>
             </span>
             {item.kind === "skill" ? (

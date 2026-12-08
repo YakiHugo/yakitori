@@ -1884,6 +1884,10 @@ describe("slash command menu", () => {
     expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("/compact ", [draftImage("high")]),
     )
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+      "disabled",
+      true,
+    )
     // The exact match stays listed, but executing again is still blocked.
     expect(screen.getByRole("listbox")).toBeDefined()
     await user.keyboard("{Enter}")

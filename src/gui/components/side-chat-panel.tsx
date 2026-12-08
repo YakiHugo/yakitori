@@ -540,7 +540,6 @@ export function SideChatPanel({
         sendLabel="Send side chat message"
         stopLabel="Stop side chat"
         className="side-chat-composer"
-        commandScope="none"
         fullAccess={
           bypassPermissions ||
           (bypass !== undefined && bypass.control.value === bypass.value)
