@@ -2,6 +2,7 @@ import { ArrowDown } from "lucide-react"
 import {
   type ComponentProps,
   type ReactNode,
+  type RefObject,
   useCallback,
   useLayoutEffect,
   useRef,
@@ -23,6 +24,10 @@ export function TranscriptSurface({
   historyRevision = 0,
   loading,
   emptyState,
+  emptyTranscript,
+  hasNavigation = true,
+  active = true,
+  containerRef,
   overlay,
   beforeMessages,
   scrollEvents,
@@ -34,6 +39,10 @@ export function TranscriptSurface({
   historyRevision?: number
   loading?: boolean
   emptyState?: ReactNode
+  emptyTranscript?: ReactNode
+  hasNavigation?: boolean
+  active?: boolean
+  containerRef?: RefObject<HTMLDivElement | null>
   overlay?: ReactNode
   beforeMessages?: ReactNode
   scrollEvents?: Pick<
@@ -43,14 +52,15 @@ export function TranscriptSurface({
   children?: ReactNode
 }>) {
   const { t } = useTranslation()
-  const surfaceRef = useRef<HTMLDivElement>(null)
+  const localSurfaceRef = useRef<HTMLDivElement>(null)
+  const surfaceRef = containerRef ?? localSurfaceRef
   const dockRef = useRef<HTMLDivElement>(null)
   const anchors = useRef(new Map<string, HTMLDivElement>())
   const [visibleInputs, setVisibleInputs] = useState<ReadonlySet<string>>(
     new Set(),
   )
   const entries = view?.entries
-  const inputIds = entries
+  const inputIds = (hasNavigation ? entries : undefined)
     ?.flatMap((entry) =>
       (entry.kind === "user_input" || entry.kind === "agent_input") &&
       !entry.steered
@@ -90,18 +100,24 @@ export function TranscriptSurface({
   useLayoutEffect(() => {
     const content = scroll.contentRef.current
     const viewport = scroll.viewportRef.current
-    if (!content || !viewport) return
+    if (!active || !hasNavigation || !content || !viewport) return
     updateVisibleInputs()
     const observer = new ResizeObserver(updateVisibleInputs)
     observer.observe(content)
     observer.observe(viewport)
     return () => observer.disconnect()
-  }, [scroll.contentRef, scroll.viewportRef, updateVisibleInputs])
+  }, [
+    active,
+    hasNavigation,
+    scroll.contentRef,
+    scroll.viewportRef,
+    updateVisibleInputs,
+  ])
 
   useLayoutEffect(() => {
     const surface = surfaceRef.current
     const dock = dockRef.current
-    if (!surface || !dock) return
+    if (!active || !surface || !dock) return
     const updateDockHeight = () => {
       surface.style.setProperty(
         "--conversation-dock-height",
@@ -116,13 +132,14 @@ export function TranscriptSurface({
       observer.disconnect()
       surface.style.removeProperty("--conversation-dock-height")
     }
-  }, [scroll.onLayoutChange])
+  }, [active, scroll.onLayoutChange, surfaceRef])
 
   return (
     <ConversationScrollContext.Provider value={scroll}>
       <div
         ref={surfaceRef}
         className="conversation-surface relative flex min-h-0 flex-1"
+        data-conversation-pane=""
         data-empty={emptyState !== undefined || undefined}
       >
         {overlay}
@@ -137,8 +154,9 @@ export function TranscriptSurface({
           viewportClassName="conversation-transcript-viewport"
           viewportRef={scroll.viewportRef}
           onScroll={(event) => {
+            if (!active) return
             scroll.onScroll()
-            updateVisibleInputs()
+            if (hasNavigation) updateVisibleInputs()
             scrollEvents?.onScroll?.(event)
           }}
         >
@@ -156,19 +174,21 @@ export function TranscriptSurface({
               </p>
             ) : view === undefined ||
               (view.entries.length === 0 && view.activeTurnId === undefined) ? (
-              <p className="py-12 text-center text-sm text-muted-foreground">
-                {t("Conversation will appear here")}
-              </p>
+              (emptyTranscript ?? (
+                <p className="py-12 text-center text-sm text-muted-foreground">
+                  {t("Conversation will appear here")}
+                </p>
+              ))
             ) : (
               <ConversationMessages
                 view={view}
                 historyRevision={historyRevision}
-                onInputRef={onInputRef}
+                {...(hasNavigation && { onInputRef })}
               />
             )}
           </div>
         </ScrollArea>
-        {loading || !entries ? null : (
+        {!hasNavigation || loading || !entries ? null : (
           <ConversationNavigation
             entries={entries}
             visibleInputs={visibleInputs}

@@ -4,10 +4,8 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { PermissionCell } from "../../src/gui/components/cells/permission-cell.tsx"
 import { usePreferencesStore } from "../../src/gui/store/preferences-store.ts"
-import {
-  ApprovalBar,
-  ApprovalRequests,
-} from "../../src/gui/components/approval-bar.tsx"
+import { ApprovalRequests } from "../../src/gui/components/approval-bar.tsx"
+import { Transcript } from "../../src/gui/components/transcript.tsx"
 import {
   createExecutionViewState,
   reduceExecutionView,
@@ -135,7 +133,7 @@ describe("approval bar", () => {
       ]),
       resolvePermission,
     })
-    render(<ApprovalBar />)
+    render(<Transcript>Composer content</Transcript>)
 
     expect(
       screen.getByText(
@@ -169,7 +167,7 @@ describe("approval bar", () => {
       createdAt: "2026-08-25T00:00:00.000Z",
     }
     useSessionStore.setState({ execution: seedExecution([requested]) })
-    const { container } = render(<ApprovalBar />)
+    render(<Transcript>Composer content</Transcript>)
 
     expect(screen.getByRole("button", { name: "Allow" })).not.toBeNull()
 
@@ -190,7 +188,6 @@ describe("approval bar", () => {
     })
 
     expect(screen.queryByRole("button", { name: "Allow" })).toBeNull()
-    expect(container.firstChild).toBeNull()
   })
 
   it("disables actions while the permission resolution is in flight", () => {
@@ -208,7 +205,7 @@ describe("approval bar", () => {
       ]),
       inFlightActions: new Set(["permission:permission_1"]),
     })
-    render(<ApprovalBar />)
+    render(<Transcript>Composer content</Transcript>)
 
     expect(screen.getByRole("button", { name: "Allow" })).toHaveProperty(
       "disabled",
@@ -254,7 +251,7 @@ describe("approval bar", () => {
       ]),
       resolvePermission,
     })
-    render(<ApprovalBar />)
+    render(<Transcript>Composer content</Transcript>)
 
     const secondRow = screen.getByRole("group", {
       name: "Permission · read_file: /tmp/second.log",

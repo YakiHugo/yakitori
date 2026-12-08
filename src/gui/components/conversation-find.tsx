@@ -3,19 +3,21 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
 } from "react"
-import type { ApiSearchSessionOccurrencesResponse } from "../../protocol/application.ts"
+import type {
+  ApiSearchSessionOccurrencesResponse,
+  HistoryLocation,
+} from "../../protocol/application.ts"
 import type { ExecutionEntry } from "../../protocol/execution-view.ts"
 import { literalMatches } from "../../shared/literal-matches.ts"
 import { markdownVisibleText } from "../../shared/markdown-visible-text.ts"
-import { executionEntries } from "../execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useSessionStore } from "../store/renderer-stores.ts"
 import { useThreadScopeState } from "../store/thread-scope-store.ts"
 import { conversationFindRanges } from "./conversation-find-text.ts"
 import "./conversation-find.css"
@@ -29,36 +31,132 @@ type FindResult = Readonly<{
   error?: string
 }>
 const emptyMatches: readonly Occurrence[] = []
+const emptyEntries: readonly ExecutionEntry[] = []
+
+type FindShortcutScope = Readonly<{
+  containerRef: RefObject<HTMLDivElement | null>
+  side: boolean
+  show(): void
+  dismiss(): boolean
+}>
+const shortcutScopes = new Set<FindShortcutScope>()
+
+function focusedFindScope(): FindShortcutScope | undefined {
+  const focused = document.activeElement
+  const pane = focused?.closest("[data-conversation-pane]")
+  let main: FindShortcutScope | undefined
+  for (const scope of shortcutScopes) {
+    const container = scope.containerRef.current
+    if (!container || container.closest("[hidden]")) continue
+    if (container.contains(focused)) return scope
+    if (!scope.side) main = scope
+  }
+  if (!pane) return main
+}
+
+function findShortcut(event: KeyboardEvent) {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    document.querySelector("dialog[open]") ||
+    (event.target instanceof Element && event.target.closest(".cm-editor")) ||
+    document.activeElement?.closest(".cm-editor") ||
+    !(event.metaKey || event.ctrlKey) ||
+    event.altKey ||
+    event.shiftKey ||
+    event.key.toLowerCase() !== "f"
+  )
+    return
+  const scope = focusedFindScope()
+  if (!scope) return
+  event.preventDefault()
+  scope.show()
+}
+
+function dismissFind(event: KeyboardEvent) {
+  if (
+    !isUnmodifiedEscape(event) ||
+    document.querySelector("dialog[open]") ||
+    (event.target instanceof Element && event.target.closest(".cm-editor")) ||
+    !focusedFindScope()?.dismiss()
+  )
+    return
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+// The CSS Highlight registry is document-wide. A pane owns its ranges and
+// closing it must leave the other visible pane's matches intact.
+const paneHighlights = new Map<
+  HTMLElement,
+  { matches: Range[]; current: Range[] }
+>()
+function updateHighlights() {
+  if (paneHighlights.size === 0) {
+    CSS.highlights.delete("conversation-find")
+    CSS.highlights.delete("conversation-find-current")
+    return
+  }
+  const matches = new Highlight()
+  const current = new Highlight()
+  for (const ranges of paneHighlights.values()) {
+    for (const range of ranges.matches) matches.add(range)
+    for (const range of ranges.current) current.add(range)
+  }
+  CSS.highlights.set("conversation-find", matches)
+  CSS.highlights.set("conversation-find-current", current)
+}
+
+export type ConversationFindHistory = Readonly<{
+  rolloutId?: string | undefined
+  inputCount?: number | undefined
+  activeTurnId?: string | undefined
+  completionSeq?: number | undefined
+  before?: number | undefined
+  loading?: boolean | undefined
+  onLoadHistoryThrough?:
+    | ((itemId: string, signal: AbortSignal) => Promise<boolean>)
+    | undefined
+  onHistoricalMatch?: ((location: HistoryLocation) => void) | undefined
+}>
 
 export function ConversationFind({
   sessionId,
+  apiBase,
+  scopeId,
+  containerRef,
   contentRef,
   onJump,
-  observedEntries,
+  entries = emptyEntries,
+  history,
+  side = false,
+  enabled = true,
 }: Readonly<{
   sessionId: string
+  apiBase: string
+  scopeId: string
+  containerRef: RefObject<HTMLDivElement | null>
   contentRef: RefObject<HTMLDivElement | null>
   onJump(range: Range | HTMLElement): void
-  observedEntries?: readonly ExecutionEntry[] | undefined
+  entries?: readonly ExecutionEntry[] | undefined
+  history?: ConversationFindHistory | undefined
+  side?: boolean
+  enabled?: boolean
 }>) {
   const { t } = useTranslation()
-  const apiBase = useSessionStore((state) => state.apiBase)
-  const inputCount = useSessionStore(
-    (state) => state.selectedSession?.counts.inputs,
-  )
-  const rolloutId = useSessionStore((state) => state.selectedSession?.rolloutId)
-  const title = useSessionStore((state) => state.selectedSession?.title)
-  const entries = useSessionStore((state) => executionEntries(state.execution))
-  const activeTurnId = useSessionStore((state) => state.execution.activeTurnId)
-  const historyBefore = useSessionStore((state) => state.historyBefore)
-  const loadingHistory = useSessionStore((state) =>
-    state.inFlightActions.has(`history:${sessionId}`),
-  )
-  const loadHistoryThrough = useSessionStore(
-    (state) => state.loadHistoryThrough,
-  )
-  const scopeId = `${apiBase}:${sessionId}`
-  const [open, setOpen] = useThreadScopeState(scopeId, "find.open", false)
+  const {
+    inputCount,
+    rolloutId,
+    activeTurnId,
+    completionSeq,
+    before: historyBefore,
+    loading: loadingHistory,
+    onLoadHistoryThrough,
+    onHistoricalMatch,
+  } = history ?? {}
+  const observed = history === undefined
+  const [storedOpen, setOpen] = useThreadScopeState(scopeId, "find.open", false)
+  const open = enabled && storedOpen
   const [query, setQuery] = useThreadScopeState(scopeId, "find.query", "")
   const [active, setActive] = useThreadScopeState(scopeId, "find.active", 0)
   const [revision, setRevision] = useThreadScopeState(
@@ -83,8 +181,8 @@ export function ConversationFind({
   const historyRequest = useRef<string | undefined>(undefined)
   const term = query.trim()
   const observedMatches = useMemo(() => {
-    if (!observedEntries || !open || !term) return emptyMatches
-    return observedEntries.flatMap((entry): Occurrence[] => {
+    if (!observed || !open || !term) return emptyMatches
+    return entries.flatMap((entry): Occurrence[] => {
       if (entry.kind !== "assistant" && entry.kind !== "user_input") return []
       const itemId = entry.kind === "assistant" ? entry.itemId : entry.inputId
       const text = (
@@ -104,7 +202,7 @@ export function ConversationFind({
         }
       })
     })
-  }, [observedEntries, open, term])
+  }, [entries, observed, open, term])
   const requestKey = JSON.stringify([
     open,
     term,
@@ -113,10 +211,13 @@ export function ConversationFind({
     rolloutId,
     inputCount,
     activeTurnId,
+    completionSeq,
     revision,
   ])
-  const observed = observedEntries !== undefined
-  const current = !observed && result?.term === term ? result : undefined
+  const current =
+    !observed && result?.term === term && result.rolloutId === rolloutId
+      ? result
+      : undefined
   const matches = observed ? observedMatches : (current?.data ?? emptyMatches)
   const index = Math.min(active, Math.max(0, matches.length - 1))
   const selected = matches[index]
@@ -131,77 +232,76 @@ export function ConversationFind({
     setOpen(false)
     if (restoreFocus.current?.isConnected) restoreFocus.current.focus()
   }, [setOpen])
+  const show = useEffectEvent(() => {
+    if (!open)
+      restoreFocus.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null
+    setOpen(true)
+    inputRef.current?.focus()
+    inputRef.current?.select()
+  })
+  const dismiss = useEffectEvent(() => {
+    if (!open) return false
+    close()
+    return true
+  })
   useEffect(() => {
-    const show = () => {
-      if (!open)
-        restoreFocus.current =
-          document.activeElement instanceof HTMLElement
-            ? document.activeElement
-            : null
-      setOpen(true)
-      inputRef.current?.focus()
-      inputRef.current?.select()
+    if (!enabled) return
+    const scope = {
+      containerRef,
+      side,
+      show: () => show(),
+      dismiss: () => dismiss(),
     }
-    const keydown = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.isComposing ||
-        (event.target instanceof Element && event.target.closest(".cm-editor"))
-      )
-        return
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "f"
-      ) {
-        event.preventDefault()
-        show()
+    if (shortcutScopes.size === 0) {
+      window.addEventListener("keydown", findShortcut)
+      document.addEventListener("keydown", dismissFind)
+    }
+    shortcutScopes.add(scope)
+    return () => {
+      shortcutScopes.delete(scope)
+      if (shortcutScopes.size === 0) {
+        window.removeEventListener("keydown", findShortcut)
+        document.removeEventListener("keydown", dismissFind)
       }
     }
-    const dismissEscape = (event: KeyboardEvent) => {
-      if (
-        !open ||
-        !isUnmodifiedEscape(event) ||
-        document.querySelector("dialog[open]") ||
-        (event.target instanceof Element && event.target.closest(".cm-editor"))
-      )
-        return
-      event.preventDefault()
-      event.stopPropagation()
-      close()
-    }
-    window.addEventListener("keydown", keydown)
-    document.addEventListener("keydown", dismissEscape)
-    return () => {
-      window.removeEventListener("keydown", keydown)
-      document.removeEventListener("keydown", dismissEscape)
-    }
-  }, [open, close, setOpen])
+  }, [containerRef, enabled, side])
   useLayoutEffect(() => {
-    if (open) {
+    if (!enabled) {
+      restoreFocus.current = null
+      return
+    }
+    if (
+      open &&
+      (!side ||
+        containerRef.current?.contains(document.activeElement) ||
+        restoreFocus.current)
+    ) {
       inputRef.current?.focus()
       inputRef.current?.select()
     }
-  }, [open])
+  }, [open, side, enabled, containerRef])
 
   // Server search follows the complete persisted conversation, including
   // history outside the viewport. Its logical scope is prompts and final answers.
   // biome-ignore lint/correctness/useExhaustiveDependencies: admissions, turn boundaries and Retry refresh the persisted search projection.
   useEffect(() => {
     if (observed || !open || term === "") return
-    if (completedRequest.current === requestKey) return
     if (
-      completedRequest.current === undefined &&
+      (completedRequest.current === undefined ||
+        completedRequest.current === requestKey) &&
       result?.term === term &&
+      result.rolloutId === rolloutId &&
       !result.loading
     ) {
       completedRequest.current = requestKey
       return
     }
-    completedRequest.current = requestKey
     let disposed = false
-    setResult({ term, data: [], loading: true })
+    const scope = { term, ...(rolloutId === undefined ? {} : { rolloutId }) }
+    setResult({ ...scope, data: [], loading: true })
     const timer = window.setTimeout(async () => {
       const data: Occurrence[] = []
       let cursor: string | undefined
@@ -220,16 +320,17 @@ export function ConversationFind({
           data.push(...page.data)
           cursor = page.nextCursor
           setResult({
-            term,
-            ...(rolloutId === undefined ? {} : { rolloutId }),
+            ...scope,
             data: [...data],
             loading: cursor !== undefined,
           })
         } while (cursor !== undefined)
+        completedRequest.current = requestKey
       } catch (cause) {
-        if (!disposed)
+        if (!disposed) {
+          completedRequest.current = requestKey
           setResult({
-            term,
+            ...scope,
             data,
             loading: false,
             error:
@@ -237,6 +338,7 @@ export function ConversationFind({
                 ? cause.message
                 : t("Could not search this conversation."),
           })
+        }
       }
     }, 160)
     return () => {
@@ -252,6 +354,7 @@ export function ConversationFind({
     inputCount,
     activeTurnId,
     revision,
+    completionSeq,
     observed,
   ])
 
@@ -263,34 +366,34 @@ export function ConversationFind({
       historyRequest.current = undefined
       return
     }
-    if (historyBefore === undefined || loadingHistory) return
-    const key = JSON.stringify([sessionId, selectedItemId, historyBefore])
+    if (loadingHistory) return
+    const loaded = entries.some((entry) =>
+      entry.kind === "user_input" || entry.kind === "agent_input"
+        ? entry.inputId === selectedItemId
+        : entry.kind === "assistant" &&
+          (entry.itemId === selectedItemId ||
+            entry.source?.itemId === selectedItemId),
+    )
+    if (loaded) return
+    const key = JSON.stringify([
+      sessionId,
+      selectedRolloutId,
+      selectedItemId,
+      historyBefore,
+    ])
     if (historyRequest.current === key) return
     historyRequest.current = key
-    if (selectedRolloutId && selectedTurnId) {
-      const loaded = entries.some((entry) =>
-        entry.kind === "user_input" || entry.kind === "agent_input"
-          ? entry.inputId === selectedItemId
-          : entry.kind === "assistant" &&
-            (entry.itemId === selectedItemId ||
-              entry.source?.itemId === selectedItemId),
-      )
-      if (!loaded)
-        useSessionStore.setState({
-          historyMatch: {
-            sessionId,
-            ...(title === undefined ? {} : { title }),
-            location: {
-              rolloutId: selectedRolloutId,
-              turnId: selectedTurnId,
-              itemId: selectedItemId,
-            },
-          },
-        })
+    if (selectedRolloutId && selectedTurnId && onHistoricalMatch) {
+      onHistoricalMatch({
+        rolloutId: selectedRolloutId,
+        turnId: selectedTurnId,
+        itemId: selectedItemId,
+      })
       return
     }
+    if (historyBefore === undefined || !onLoadHistoryThrough) return
     const controller = new AbortController()
-    void loadHistoryThrough(selectedItemId, controller.signal)
+    void onLoadHistoryThrough(selectedItemId, controller.signal)
     return () => controller.abort()
   }, [
     open,
@@ -298,11 +401,11 @@ export function ConversationFind({
     selectedItemId,
     selectedTurnId,
     selectedRolloutId,
-    title,
     entries,
     historyBefore,
     loadingHistory,
-    loadHistoryThrough,
+    onLoadHistoryThrough,
+    onHistoricalMatch,
     observed,
   ])
 
@@ -331,8 +434,10 @@ export function ConversationFind({
           ),
         ].map((node) => [node.dataset.contextMessageId, node]),
       )
-      const highlight = supported ? new Highlight() : undefined
-      const activeHighlight = supported ? new Highlight() : undefined
+      const rangesForPane: { matches: Range[]; current: Range[] } = {
+        matches: [],
+        current: [],
+      }
       let activeRange: Range | undefined
       const counts = new Map<string, number>()
       for (const match of matches)
@@ -345,16 +450,17 @@ export function ConversationFind({
         // indexes its visible text. Avoid selecting a different occurrence
         // from a link URL or hidden syntax; show its logical snippet instead.
         const exact = ranges.length === count
-        if (exact) for (const range of ranges) highlight?.add(range)
+        if (exact && supported)
+          for (const range of ranges) rangesForPane.matches.push(range)
         if (id === selected?.itemId) {
           activeMessage = message
           activeRange = exact ? ranges[occurrenceIndex] : undefined
-          if (activeRange) activeHighlight?.add(activeRange)
+          if (activeRange && supported) rangesForPane.current.push(activeRange)
         }
       }
-      if (highlight && activeHighlight) {
-        CSS.highlights.set("conversation-find", highlight)
-        CSS.highlights.set("conversation-find-current", activeHighlight)
+      if (supported) {
+        paneHighlights.set(content, rangesForPane)
+        updateHighlights()
       }
       activeMessage?.setAttribute("data-find-current", "")
       activeMessage?.toggleAttribute(
@@ -405,10 +511,7 @@ export function ConversationFind({
       if (frame !== undefined) cancelAnimationFrame(frame)
       activeMessage?.removeAttribute("data-find-current")
       activeMessage?.removeAttribute("data-find-fallback")
-      if (supported) {
-        CSS.highlights.delete("conversation-find")
-        CSS.highlights.delete("conversation-find-current")
-      }
+      if (supported && paneHighlights.delete(content)) updateHighlights()
     }
   }, [
     open,

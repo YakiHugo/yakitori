@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { usePinnedScroll } from "../../src/gui/hooks/use-pinned-scroll.ts"
+import {
+  type ScrollPosition,
+  usePinnedScroll,
+} from "../../src/gui/hooks/use-pinned-scroll.ts"
 import {
   clearThreadScopes,
   readThreadScopeValue,
@@ -15,11 +18,18 @@ let nextFrame: number
 function Fixture({
   sessionId = "one",
   historyRevision = 0,
+  active = true,
+  onPositionChange,
 }: {
   sessionId?: string
   historyRevision?: number
+  active?: boolean
+  onPositionChange?: (position: ScrollPosition) => void
 }) {
-  scroll = usePinnedScroll(sessionId, historyRevision)
+  scroll = usePinnedScroll(sessionId, historyRevision, {
+    active,
+    onPositionChange,
+  })
   return (
     <div ref={scroll.viewportRef} onScroll={scroll.onScroll}>
       <div ref={scroll.contentRef} />
@@ -75,8 +85,38 @@ function geometry() {
     scrollHeight: { value: 1200, configurable: true },
     clientHeight: { value: 400, configurable: true },
   })
+  act(() => resize())
   return viewport
 }
+it.each([
+  true,
+  false,
+])("restores a hidden tab without saving zero-height geometry (following: %s)", (follow) => {
+  const save = vi.fn()
+  const { rerender } = render(<Fixture onPositionChange={save} />)
+  const viewport = geometry()
+  act(() => resize())
+  if (!follow) {
+    fireEvent.wheel(viewport, { deltaY: -20 })
+    viewport.scrollTop = 300
+  }
+  fireEvent.scroll(viewport)
+  expect(save).toHaveBeenLastCalledWith({ top: follow ? 800 : 300, follow })
+  save.mockClear()
+
+  Object.defineProperty(viewport, "clientHeight", { value: 0 })
+  Object.defineProperty(viewport, "scrollHeight", { value: 0 })
+  viewport.scrollTop = 0
+  rerender(<Fixture active={false} onPositionChange={save} />)
+  fireEvent.scroll(viewport)
+  act(() => resize())
+  expect(save).not.toHaveBeenCalled()
+
+  Object.defineProperty(viewport, "clientHeight", { value: 400 })
+  Object.defineProperty(viewport, "scrollHeight", { value: 1400 })
+  rerender(<Fixture onPositionChange={save} />)
+  expect(viewport.scrollTop).toBe(follow ? 1000 : 300)
+})
 it("restores each thread's scroll position without animating and keeps layout growth pinned", () => {
   const { rerender } = render(<Fixture />)
   const viewport = geometry()

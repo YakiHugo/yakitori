@@ -1,3 +1,6 @@
+import type { ModelSelection } from "../../protocol/events.ts"
+import type { ModelRoutePreview } from "../../protocol/model-routing.ts"
+import type { Translate } from "../i18n/messages.ts"
 import { useProvidersStore, useSessionStore } from "../store/renderer-stores.ts"
 import { resolveEffectiveModel } from "../store/session-state.ts"
 import { useModelRoutePreview } from "./use-model-route-preview.ts"
@@ -26,10 +29,34 @@ export function useComposerRoute(enabled = true) {
     defaultProvider,
     defaultModel,
   })
-  const result = useModelRoutePreview(
+  const preview = useInputRoutePreview(
     enabled ? effectiveModel : undefined,
-    requiresImages ? { inputModalities: ["image"] } : {},
+    requiresImages,
     sessionId,
   )
-  return { effectiveModel, preview: result?.preview }
+  return { effectiveModel, preview }
+}
+
+export function useInputRoutePreview(
+  model: ModelSelection | undefined,
+  requiresImages: boolean,
+  sessionId: string | undefined,
+  completionSeq?: number,
+) {
+  return useModelRoutePreview(
+    model,
+    requiresImages ? { inputModalities: ["image"] } : {},
+    sessionId,
+    completionSeq,
+  )?.preview
+}
+
+export function nativeRouteError(
+  preview: ModelRoutePreview | undefined,
+  t: Translate,
+) {
+  return preview?.available === false
+    ? (preview.rejections[0]?.message ??
+        t("No connected account can run this model selection."))
+    : undefined
 }

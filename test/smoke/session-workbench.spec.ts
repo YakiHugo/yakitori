@@ -219,6 +219,13 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
       projectId: project.id,
       title: "ACP parent",
     })
+    const quote = "Parent text for the side conversation."
+    const source = await client.request("engineSession/send", {
+      sessionId: parent.id,
+      requestId: "workbench-parent-quote",
+      text: quote,
+    })
+    if (source.status !== "accepted") throw new Error(source.reason)
     await page.goto(server.url)
     const parentRow = page.getByRole("button", {
       name: "ACP parent",
@@ -227,6 +234,15 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
     await parentRow.click()
     const parentHeading = page.getByRole("heading", { name: "ACP parent" })
     await expect(parentHeading).toBeVisible()
+    const main = page.getByRole("main")
+    const sourceMessage = main
+      .locator("[data-context-message-id]")
+      .filter({ hasText: quote })
+    await expect(sourceMessage).toBeVisible()
+    const sourceMessageId = await sourceMessage.getAttribute(
+      "data-context-message-id",
+    )
+    if (!sourceMessageId) throw new Error("Missing parent excerpt source")
     await page
       .getByRole("button", { name: "Show workspace", exact: true })
       .click()
@@ -243,6 +259,25 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
       sessionId: child.id,
       requestId: "workbench-side-reply",
       text: "structured",
+      content: {
+        kind: "input",
+        text: "structured",
+        elements: [],
+        attachments: [],
+        references: [
+          {
+            id: "workbench-excerpt-reply",
+            text: quote,
+            anchor: { startOffset: 0, endOffset: quote.length },
+            source: {
+              kind: "message",
+              label: "User message",
+              sessionId: parent.id,
+              messageId: sourceMessageId,
+            },
+          },
+        ],
+      },
     })
     await expect(parentHeading).toBeVisible()
     await expect(
@@ -261,6 +296,33 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
       .click()
     const side = page.locator("[data-side-chat-id]")
     await expect(side.getByText("The ACP fixture is ready.")).toBeVisible()
+    await expect(
+      side.getByRole("navigation", { name: "Conversation messages" }),
+    ).toHaveCount(0)
+    await side
+      .getByRole("textbox", { name: "Message side chat" })
+      .press("ControlOrMeta+f")
+    const sideFind = side.getByRole("searchbox", {
+      name: "Find in conversation",
+    })
+    await expect(sideFind).toBeFocused()
+    await expect(main.getByRole("searchbox")).toHaveCount(0)
+    await sideFind.fill("structured")
+    await expect(side.getByText("1 of 1")).toBeVisible()
+    await main.getByRole("textbox").press("ControlOrMeta+f")
+    const mainFind = main.getByRole("searchbox", {
+      name: "Find in conversation",
+    })
+    await mainFind.fill("Parent text")
+    await expect(main.getByText("1 of 1")).toBeVisible()
+    await side.getByRole("button", { name: "Close find" }).click()
+    await expect(mainFind).toHaveValue("Parent text")
+    await mainFind.press("Escape")
+    await page.getByRole("button", { name: /^Open excerpt 1 in / }).click()
+    await expect(
+      page.getByRole("dialog", { name: "Annotations" }).getByText(quote),
+    ).toBeVisible()
+    await side.getByRole("textbox", { name: "Message side chat" }).click()
     await expect(
       parentRow.getByRole("status", { name: "Unread result" }),
     ).toHaveCount(0)

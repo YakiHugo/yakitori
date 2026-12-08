@@ -1,11 +1,7 @@
 import { useMemo, useState } from "react"
-import { acpBypassMode } from "../../protocol/acp-config.ts"
 import { externalWorkbenchSession } from "../../protocol/workbench.ts"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
-import { discardDraftAttachments } from "../composer-attachments.ts"
-import { useChatInterrupt } from "../hooks/use-chat-interrupt.ts"
-import { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { sameInputDraft, textInputDraft } from "../input-draft.ts"
 import {
@@ -16,24 +12,11 @@ import {
   useEngineStore,
 } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
-import { presentTool } from "../tool-presentation.ts"
-import { ApprovalPrompt } from "./approval-prompt.tsx"
 import { ArchivedConversationBar } from "./archived-conversation-bar.tsx"
-import { ToolDetailView, ToolFileLocations } from "./cells/tool-detail.tsx"
+import { EngineConversationPane } from "./engine-conversation-pane.tsx"
 import { NewSessionWelcome } from "./new-session-welcome.tsx"
-import { ComposerSurface } from "./composer-surface.tsx"
-import { ContextWindowIndicator } from "./context-window-indicator.tsx"
-import {
-  type ConversationCapabilities,
-  ConversationScopeContext,
-} from "./conversation-scope.tsx"
-import { ConversationFind } from "./conversation-find.tsx"
-import { EngineModeControls } from "./engine-mode-controls.tsx"
-import { ModelSelector } from "./model-selector.tsx"
-import { SessionElicitation } from "./session-elicitation.tsx"
 import { SessionStatus } from "./session-status.tsx"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
-import { TranscriptSurface } from "./transcript-surface.tsx"
 import {
   submitWorkbenchCommand,
   workbenchCommands,
@@ -73,19 +56,17 @@ export function EngineSessionHeading() {
 export function EngineConversation() {
   const { t } = useTranslation()
   const state = useEngineStore()
+  const { sessionId, snapshot } = state
   const apiBase = useSessionStore((app) => app.apiBase)
   const sidebarEntry = useSidebarStore((sidebar) =>
-    state.sessionId === undefined
-      ? undefined
-      : sidebar.sidebar.entries[state.sessionId],
+    sessionId === undefined ? undefined : sidebar.sidebar.entries[sessionId],
   )
   const sidebarPending = useSessionStore((app) =>
     app.inFlightActions.has("sidebar-update"),
   )
-  const archived = sidebarEntry?.archived === true
   const summary =
-    state.snapshot?.session ??
-    state.sessions.find((session) => session.id === state.sessionId)
+    snapshot?.session ??
+    state.sessions.find((session) => session.id === sessionId)
   const workbenchSession = summary && externalWorkbenchSession(summary)
   const cwd = summary?.cwd ?? state.draftCwd
   const descriptor = state.engines.find(
@@ -93,428 +74,179 @@ export function EngineConversation() {
   )
   const view = useMemo(
     () =>
-      state.snapshot === undefined
+      snapshot === undefined
         ? undefined
-        : (state.view ?? projectEngineSession(state.snapshot)),
-    [state.snapshot, state.view],
+        : (state.view ?? projectEngineSession(snapshot)),
+    [snapshot, state.view],
   )
-  const [configuring, setConfiguring] = useState(false)
-  const bypass = acpBypassMode(view?.chrome.controls ?? [])
-  const [readingAttachments, setReadingAttachments] = useState(false)
   const [renaming, setRenaming] = useState(false)
-  const promptCapabilities =
-    view?.chrome.prompt ?? descriptor?.capabilities.prompt
-  const capabilities: ConversationCapabilities = {
-    editable: false,
-    supportsContextExcerpts: promptCapabilities?.embeddedContext === true,
-    historyOwnership: "observed",
-  }
+  const threadId = state.threadId ?? sessionId
   const excerpts = state.draft.references ?? []
-  const threadId = state.threadId ?? state.sessionId
-  const excerptOwnerId = `engine:${threadId}`
-  const scroll = usePinnedScroll(threadId)
-  const awaitingAcknowledgement =
-    view?.awaitingAcknowledgement || state.pendingRequestId !== undefined
-  const activeTurnId = view?.activeTurnId
-  const configurationDisabled =
-    state.loading ||
-    state.sending ||
-    configuring ||
-    awaitingAcknowledgement ||
-    activeTurnId !== undefined
-  const configure = (id: string, value: string) => {
-    setConfiguring(true)
-    void configureEngineSession(id, value).finally(() => setConfiguring(false))
-  }
   const inheritedSummary = summary?.inheritedContext?.summary
-  const interrupt = useChatInterrupt({
-    sessionId: state.sessionId,
-    turnId: view?.activeTurnId,
-    stopping: state.stopping,
-    onInterrupt: () => {
-      if (
-        useEngineStore.getState().sessionId === state.sessionId &&
-        view?.activeTurnId
-      )
-        void cancelEngineTurn(view.activeTurnId)
-    },
-  })
+  const currentThread = () => {
+    const current = useEngineStore.getState()
+    if (
+      useSessionStore.getState().apiBase === apiBase &&
+      (current.threadId ?? current.sessionId) === threadId
+    )
+      return current
+  }
+  const cancel = (turnId: string) => {
+    if (useEngineStore.getState().sessionId === sessionId)
+      void cancelEngineTurn(turnId)
+  }
+  const activeTurn = view?.activeTurnId
+
   return (
-    <div
-      {...interrupt}
-      className="engine-conversation flex min-h-0 flex-1 flex-col"
-    >
-      <ConversationScopeContext.Provider
-        value={{
-          sessionId: state.sessionId,
-          engineId: state.engineId,
-          threadId: threadId ?? "",
-          apiBase,
-          workspaceRoot: cwd,
-          capabilities,
-          interactiveQuestions: false,
-        }}
-      >
-        <TranscriptSurface
-          scroll={scroll}
-          view={view?.executionView}
-          label={t("Engine conversation")}
-          loading={state.loading}
-          overlay={
-            state.sessionId && view && !state.loading ? (
-              <ConversationFind
-                key={state.sessionId}
-                sessionId={state.sessionId}
-                contentRef={scroll.contentRef}
-                onJump={scroll.jumpToFindMatch}
-                observedEntries={view.executionView.entries}
-              />
-            ) : null
-          }
-          emptyState={
-            state.sessionId === undefined ? <NewSessionWelcome /> : undefined
-          }
-          beforeMessages={
-            inheritedSummary && (
-              <details>
-                <summary>{t("Show inherited conversation")}</summary>
-                <p className="whitespace-pre-wrap">{inheritedSummary}</p>
-              </details>
+    <>
+      <EngineConversationPane
+        apiBase={apiBase}
+        engineId={state.engineId}
+        sessionId={sessionId}
+        threadId={threadId}
+        session={summary}
+        descriptor={descriptor}
+        view={view}
+        cwd={cwd}
+        loading={state.loading}
+        sending={state.sending}
+        stopping={state.stopping}
+        pendingRequestId={state.pendingRequestId}
+        error={state.error}
+        attachmentTarget={() => currentThread()}
+        composer={{
+          draft: state.draft,
+          excerpts,
+          excerptOwnerId: `engine:${threadId}`,
+          focusRevision: state.composerFocusRevision,
+          isCurrentDraft: (expected) => {
+            const current = currentThread()
+            return (
+              current !== undefined && sameInputDraft(current.draft, expected)
             )
-          }
-        >
-          <div className="conversation-dock-notices">
-            {view?.uncertain.map((request) => (
-              <div
-                key={request.requestId}
-                role="alert"
-                className="rounded-xl border border-amber-300 bg-background p-3 text-sm"
-              >
-                <p className="whitespace-pre-wrap">{request.input.text}</p>
-                <p>
-                  {request.status === "pending"
-                    ? t("Waiting for the engine to acknowledge this input.")
-                    : request.turnId !== undefined
-                      ? t(
-                          "The engine accepted this input. Its final outcome is unknown.",
-                        )
-                      : t(
-                          "The engine's outcome is unknown. This input will not be sent again automatically.",
-                        )}
-                </p>
-              </div>
-            ))}
-            {state.pendingRequestId !== undefined &&
-              !view?.uncertain.some(
-                (request) => request.requestId === state.pendingRequestId,
-              ) && (
-                <p
-                  role="status"
-                  className="rounded-xl border bg-background p-3 text-sm"
-                >
-                  {t(
-                    "Input acknowledgement is pending. It will not be sent again automatically.",
-                  )}
-                </p>
-              )}
-            {state.error && (
-              <p
-                role="alert"
-                className="rounded-xl border bg-background p-3 text-sm text-destructive"
-              >
-                {state.error}
-              </p>
-            )}
-            {state.sessionId && (
-              <div className="max-h-[45vh] overflow-y-auto">
-                <SessionElicitation sessionId={state.sessionId} />
-              </div>
-            )}
-            {view?.permissions.map((permission) => (
-              <ApprovalPrompt
-                key={JSON.stringify([state.sessionId, permission.requestId])}
-                label={t("Permission · {0}", permission.description)}
-                title={t("Permission · {0}", permission.description)}
-                options={permission.options.map((option) => ({
-                  ...option,
-                  secondary: option.kind?.startsWith("reject") ?? false,
-                }))}
-                onChoose={(option) => {
-                  if (useEngineStore.getState().sessionId === state.sessionId)
-                    return answerEnginePermission(
-                      permission.turnId,
-                      permission.requestId,
-                      option,
-                    )
-                }}
-              >
-                <p className="text-xs text-muted-foreground">
-                  {permission.background
-                    ? t("Background activity")
-                    : t("Current turn")}
-                </p>
-                {permission.tool === undefined ? null : (
-                  <>
-                    <ToolFileLocations
-                      locations={permission.tool.locations}
-                      workspaceRoot={state.snapshot?.session.cwd}
-                    />
-                    <ToolDetailView
-                      detail={presentTool(permission.tool).detail}
-                      workspaceRoot={state.snapshot?.session.cwd}
-                    />
-                  </>
-                )}
-              </ApprovalPrompt>
-            ))}
-          </div>
-          {archived && state.sessionId ? (
+          },
+          setPromptDraft: (draft) =>
+            useEngineStore.setState((current) => ({
+              draft: inputContent(draft, current.draft.references),
+            })),
+          removePromptExcerpt: (id) =>
+            useEngineStore.setState(({ draft }) => ({
+              draft: inputContent(
+                draft,
+                draft.references?.filter((excerpt) => excerpt.id !== id),
+              ),
+            })),
+          updatePromptExcerpt: (excerpt) =>
+            useEngineStore.setState(({ draft }) => ({
+              draft: inputContent(
+                draft,
+                draft.references?.map((current) =>
+                  current.id === excerpt.id ? excerpt : current,
+                ),
+              ),
+            })),
+        }}
+        onSubmit={(draft) => {
+          const submitted = useEngineStore.getState().draft
+          const parent =
+            snapshot?.session.id === sessionId ? snapshot : undefined
+          const sideProjectId =
+            parent?.session.projectId ?? state.draftProjectId
+          const sideCwd = parent?.session.cwd ?? state.draftCwd
+          if (
+            submitWorkbenchCommand(draft, {
+              hasExcerpts: excerpts.length > 0,
+              sessionId: workbenchSession?.id,
+              sectionId: sidebarEntry?.sectionId,
+              rename: () => setRenaming(true),
+              changeSidebar: workbenchSession
+                ? (change) =>
+                    useSidebarStore
+                      .getState()
+                      .changeSidebar(change, workbenchSession)
+                : undefined,
+              sideChat: state.engineId
+                ? {
+                    sourceSessionId: sessionId,
+                    origin: {
+                      engineId: state.engineId,
+                      ...(parent
+                        ? { throughSeq: parent.events.at(-1)?.seq ?? 0 }
+                        : {}),
+                      ...(sideCwd ? { cwd: sideCwd } : {}),
+                      ...(sideProjectId ? { projectId: sideProjectId } : {}),
+                    },
+                  }
+                : undefined,
+              clearDraft: () =>
+                useEngineStore.setState({ draft: textInputDraft("") }),
+              isCurrentDraft: () => {
+                const current = useEngineStore.getState()
+                return (
+                  current.sessionId === workbenchSession?.id &&
+                  current.draft === submitted
+                )
+              },
+              onMissingSession: () =>
+                useEngineStore.setState({
+                  error: t("Start a conversation first."),
+                }),
+            })
+          )
+            return
+          const content = inputContent(
+            draft,
+            excerpts.length ? excerpts : undefined,
+          )
+          void sendEngineInput(
+            inputContentText(content),
+            content.attachments.length || excerpts.length ? content : undefined,
+          )
+        }}
+        onCancel={cancel}
+        onConfigure={configureEngineSession}
+        onRespondPermission={(turnId, requestId, option) => {
+          if (useEngineStore.getState().sessionId === sessionId)
+            return answerEnginePermission(turnId, requestId, option)
+        }}
+        extraCommands={workbenchCommands(t, {
+          hideSessionCommands: sessionId === undefined,
+          completeSide: true,
+        })}
+        emptyState={sessionId === undefined ? <NewSessionWelcome /> : undefined}
+        beforeMessages={
+          inheritedSummary && (
+            <details>
+              <summary>{t("Show inherited conversation")}</summary>
+              <p className="whitespace-pre-wrap">{inheritedSummary}</p>
+            </details>
+          )
+        }
+        composerReplacement={
+          sidebarEntry?.archived && sessionId ? (
             <ArchivedConversationBar
               restoring={sidebarPending || workbenchSession === undefined}
               stopping={state.stopping}
               onRestore={() =>
                 workbenchSession &&
-                void useSidebarStore.getState().changeSidebar(
-                  {
-                    type: "session",
-                    sessionId: workbenchSession.id,
-                    archived: false,
-                  },
-                  workbenchSession,
-                )
+                void useSidebarStore
+                  .getState()
+                  .changeSidebar(
+                    {
+                      type: "session",
+                      sessionId: workbenchSession.id,
+                      archived: false,
+                    },
+                    workbenchSession,
+                  )
               }
               onInterrupt={
-                activeTurnId === undefined
-                  ? undefined
-                  : () => void cancelEngineTurn(activeTurnId)
+                activeTurn === undefined ? undefined : () => cancel(activeTurn)
               }
             />
-          ) : (
-            <ComposerSurface
-              sessionId={state.sessionId}
-              editorKey={threadId}
-              draft={state.draft}
-              excerptOwnerId={excerptOwnerId}
-              excerpts={excerpts}
-              sessionSkills={[]}
-              apiBase={apiBase}
-              focusRevision={state.composerFocusRevision}
-              historyParts={
-                view?.executionView.entries.flatMap((entry) =>
-                  entry.kind === "user_input" ? [entry.content] : [],
-                ) ?? []
-              }
-              isCurrentDraft={(expected) => {
-                const current = useEngineStore.getState()
-                return (
-                  useSessionStore.getState().apiBase === apiBase &&
-                  (current.threadId ?? current.sessionId) === threadId &&
-                  sameInputDraft(current.draft, expected)
-                )
-              }}
-              setPromptDraft={(draft) =>
-                useEngineStore.setState((current) => ({
-                  draft: inputContent(draft, current.draft.references),
-                }))
-              }
-              removePromptExcerpt={(id) =>
-                useEngineStore.setState(({ draft }) => ({
-                  draft: inputContent(
-                    draft,
-                    draft.references?.filter((excerpt) => excerpt.id !== id),
-                  ),
-                }))
-              }
-              updatePromptExcerpt={(excerpt) =>
-                useEngineStore.setState(({ draft }) => ({
-                  draft: inputContent(
-                    draft,
-                    draft.references?.map((current) =>
-                      current.id === excerpt.id ? excerpt : current,
-                    ),
-                  ),
-                }))
-              }
-              onSubmit={(draft) => {
-                const submitted = useEngineStore.getState().draft
-                const parent =
-                  state.snapshot?.session.id === state.sessionId
-                    ? state.snapshot
-                    : undefined
-                const sideProjectId =
-                  parent?.session.projectId ?? state.draftProjectId
-                const sideCwd = parent?.session.cwd ?? state.draftCwd
-                if (
-                  submitWorkbenchCommand(draft, {
-                    hasExcerpts: excerpts.length > 0,
-                    sessionId: workbenchSession?.id,
-                    sectionId: sidebarEntry?.sectionId,
-                    rename: () => setRenaming(true),
-                    changeSidebar: workbenchSession
-                      ? (change) =>
-                          useSidebarStore
-                            .getState()
-                            .changeSidebar(change, workbenchSession)
-                      : undefined,
-                    sideChat: state.engineId
-                      ? {
-                          sourceSessionId: state.sessionId,
-                          origin: {
-                            engineId: state.engineId,
-                            ...(parent
-                              ? { throughSeq: parent.events.at(-1)?.seq ?? 0 }
-                              : {}),
-                            ...(sideCwd ? { cwd: sideCwd } : {}),
-                            ...(sideProjectId
-                              ? { projectId: sideProjectId }
-                              : {}),
-                          },
-                        }
-                      : undefined,
-                    clearDraft: () =>
-                      useEngineStore.setState({ draft: textInputDraft("") }),
-                    isCurrentDraft: () => {
-                      const current = useEngineStore.getState()
-                      return (
-                        current.sessionId === workbenchSession?.id &&
-                        current.draft === submitted
-                      )
-                    },
-                    onMissingSession: () =>
-                      useEngineStore.setState({
-                        error: t("Start a conversation first."),
-                      }),
-                  })
-                )
-                  return
-                if (!view?.activeTurnId && !awaitingAcknowledgement) {
-                  scroll.jumpToBottom()
-                  const content = inputContent(
-                    draft,
-                    excerpts.length > 0 ? excerpts : undefined,
-                  )
-                  void sendEngineInput(
-                    inputContentText(content),
-                    content.attachments.length > 0 || excerpts.length > 0
-                      ? content
-                      : undefined,
-                  )
-                }
-              }}
-              onCancel={() => {
-                if (view?.activeTurnId) void cancelEngineTurn(view.activeTurnId)
-              }}
-              fullAccess={
-                descriptor?.bypassPermissions ||
-                (bypass !== undefined && bypass.control.value === bypass.value)
-              }
-              modeControls={
-                view && (
-                  <EngineModeControls
-                    controls={view.chrome.controls}
-                    disabled={configurationDisabled}
-                    onConfigure={configure}
-                  />
-                )
-              }
-              modelControls={
-                <>
-                  {view?.chrome.usage && (
-                    <ContextWindowIndicator
-                      usedTokens={view.chrome.usage.used}
-                      capacity={view.chrome.usage.size}
-                    />
-                  )}
-                  {view?.chrome.controls.length ? (
-                    <ModelSelector
-                      engine={{
-                        controls: view.chrome.controls,
-                        selectedModel: summary?.selectedModel,
-                        disabled: configurationDisabled,
-                        onConfigure: configure,
-                      }}
-                    />
-                  ) : null}
-                </>
-              }
-              importAttachments={async (prepare, validate) => {
-                if (
-                  !promptCapabilities?.image &&
-                  !promptCapabilities?.embeddedContext
-                )
-                  return
-                setReadingAttachments(true)
-                try {
-                  validate?.()
-                  const prepared = await prepare()
-                  if (prepared === undefined) return
-                  try {
-                    const current = useEngineStore.getState()
-                    if (
-                      (current.threadId ?? current.sessionId) !== threadId ||
-                      useSessionStore.getState().apiBase !== apiBase
-                    )
-                      return
-                    const attachments = await prepared.collect(
-                      current.sessionId,
-                    )
-                    const unsupported = attachments.filter((attachment) =>
-                      attachment.mediaType === "application/pdf"
-                        ? !promptCapabilities.embeddedContext
-                        : !promptCapabilities.image,
-                    )
-                    if (unsupported.length > 0) {
-                      await discardDraftAttachments(attachments, apiBase)
-                      throw new Error(
-                        t("An attachment type is unavailable in this engine."),
-                      )
-                    }
-                    return attachments
-                  } finally {
-                    await prepared.cleanup?.()
-                  }
-                } finally {
-                  setReadingAttachments(false)
-                }
-              }}
-              readingAttachments={readingAttachments}
-              onAttachmentError={(error) => useEngineStore.setState({ error })}
-              commands={workbenchCommands(t, {
-                hideSessionCommands: state.sessionId === undefined,
-                completeSide: true,
-                reportedCommands: view?.chrome.commands.map((command) => ({
-                  ...command,
-                  completeOnly: true,
-                })),
-              })}
-              fileSearchRoot={cwd}
-              placeholder={
-                state.sessionId === undefined
-                  ? t("Describe what you want to work on")
-                  : activeTurnId !== undefined
-                    ? t("The engine is working…")
-                    : t("Ask anything")
-              }
-              allowAttachments={
-                promptCapabilities?.image === true ||
-                promptCapabilities?.embeddedContext === true
-              }
-              supportsImages={promptCapabilities?.image === true}
-              busy={
-                state.loading ||
-                configuring ||
-                awaitingAcknowledgement ||
-                descriptor?.available === false ||
-                view?.activeTurnId !== undefined
-              }
-              sending={state.sending}
-              editableWhileSending
-              stopping={state.stopping}
-              activeTurnId={view?.activeTurnId}
-            />
-          )}
-        </TranscriptSurface>
-      </ConversationScopeContext.Provider>
+          ) : null
+        }
+      />
       {renaming && workbenchSession && (
         <SidebarNameDialog
           title={t("Rename conversation")}
@@ -530,6 +262,6 @@ export function EngineConversation() {
           }
         />
       )}
-    </div>
+    </>
   )
 }

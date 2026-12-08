@@ -6,7 +6,21 @@ import {
 
 // Codex's thread scroll controller distinguishes layout restoration, following,
 // and a cancelable 260ms user jump. Native scroll events alone cannot tell them apart.
-export function usePinnedScroll(sessionId?: string, historyRevision = 0) {
+export type ScrollPosition = Readonly<{ top: number; follow: boolean }>
+
+export function usePinnedScroll(
+  sessionId?: string,
+  historyRevision = 0,
+  {
+    active = true,
+    initialPosition,
+    onPositionChange,
+  }: Readonly<{
+    active?: boolean
+    initialPosition?: ScrollPosition | undefined
+    onPositionChange?: ((position: ScrollPosition) => void) | undefined
+  }> = {},
+) {
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
   const following = useRef(true)
@@ -14,8 +28,21 @@ export function usePinnedScroll(sessionId?: string, historyRevision = 0) {
   const animation = useRef<number | undefined>(undefined)
   const lastScrollTop = useRef(0)
   const [atBottom, setAtBottom] = useState(true)
-  const currentScope = useRef({ sessionId, historyRevision })
-  currentScope.current = { sessionId, historyRevision }
+  const current = useRef({
+    sessionId,
+    historyRevision,
+    active,
+    initialPosition,
+    onPositionChange,
+  })
+  current.current = {
+    sessionId,
+    historyRevision,
+    active,
+    initialPosition,
+    onPositionChange,
+  }
+  const hasLayout = useRef(false)
 
   const cancelAnimation = useCallback(() => {
     if (animation.current !== undefined) cancelAnimationFrame(animation.current)
@@ -32,7 +59,8 @@ export function usePinnedScroll(sessionId?: string, historyRevision = 0) {
   )
   const onScroll = useCallback(() => {
     const viewport = viewportRef.current
-    if (!viewport) return
+    if (!viewport || !current.current.active || !viewport.clientHeight) return
+    hasLayout.current = true
     const bottom =
       viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 24
     setAtBottom(bottom)
@@ -41,13 +69,15 @@ export function usePinnedScroll(sessionId?: string, historyRevision = 0) {
     // snap back to the bottom and the two fight every frame.
     const downward = viewport.scrollTop > lastScrollTop.current
     lastScrollTop.current = viewport.scrollTop
-    if (
-      animation.current === undefined &&
-      !followingPaused.current &&
-      bottom &&
-      downward
-    )
-      following.current = true
+    if (animation.current === undefined && !followingPaused.current) {
+      if (!bottom) following.current = false
+      else if (downward) following.current = true
+    }
+    if (animation.current === undefined)
+      current.current.onPositionChange?.({
+        top: viewport.scrollTop,
+        follow: following.current,
+      })
   }, [])
   const pauseFollowing = useCallback(() => {
     cancelAnimation()
@@ -59,7 +89,8 @@ export function usePinnedScroll(sessionId?: string, historyRevision = 0) {
     (target: () => number, follow: boolean) => {
       cancelAnimation()
       const viewport = viewportRef.current
-      if (!viewport) return
+      if (!viewport || !current.current.active || !viewport.clientHeight) return
+      hasLayout.current = true
       following.current = false
       followingPaused.current = !follow
       const start = viewport.scrollTop
@@ -83,17 +114,12 @@ export function usePinnedScroll(sessionId?: string, historyRevision = 0) {
         else {
           animation.current = undefined
           following.current = follow
-          setAtBottom(
-            viewport.scrollHeight -
-              viewport.scrollTop -
-              viewport.clientHeight <=
-              24,
-          )
+          onScroll()
         }
       }
       animation.current = requestAnimationFrame(step)
     },
-    [cancelAnimation, writeScrollTop],
+    [cancelAnimation, onScroll, writeScrollTop],
   )
   const jumpToBottom = useCallback(() => {
     scrollTo(() => viewportRef.current?.scrollHeight ?? 0, true)
@@ -116,7 +142,7 @@ export function usePinnedScroll(sessionId?: string, historyRevision = 0) {
   const jumpToFindMatch = useCallback(
     (target: Range | HTMLElement) => {
       const viewport = viewportRef.current
-      if (!viewport) return
+      if (!viewport || !current.current.active || !hasLayout.current) return
       // Find navigation is immediate: syntax highlighting can replace text
       // nodes and invalidate a Range during an animated jump.
       pauseFollowing()
@@ -133,7 +159,13 @@ export function usePinnedScroll(sessionId?: string, historyRevision = 0) {
   )
   const onLayoutChange = useCallback(() => {
     const viewport = viewportRef.current
-    if (!viewport) return
+    if (!viewport || !current.current.active || viewport.clientHeight === 0)
+      return
+    if (!hasLayout.current) {
+      // Restore after display:none gives way to measurable geometry again.
+      hasLayout.current = true
+      if (!following.current) writeScrollTop(viewport, lastScrollTop.current)
+    }
     if (following.current && animation.current === undefined)
       writeScrollTop(viewport, viewport.scrollHeight)
     setAtBottom(
@@ -149,47 +181,44 @@ export function usePinnedScroll(sessionId?: string, historyRevision = 0) {
           scrollTop: number
           following: boolean
           followingPaused: boolean
-          atBottom: boolean
         }>
       | undefined
     >(scopeId, "scroll.position", undefined)
     const position =
       saved?.historyRevision === historyRevision ? saved : undefined
+    const initial =
+      historyRevision === 0 ? current.current.initialPosition : undefined
     cancelAnimation()
-    following.current = position?.following ?? true
+    hasLayout.current = false
+    following.current = position?.following ?? initial?.follow ?? true
     followingPaused.current = position?.followingPaused ?? false
-    const viewport = viewportRef.current
-    if (viewport)
-      writeScrollTop(viewport, position?.scrollTop ?? viewport.scrollHeight)
-    setAtBottom(position?.atBottom ?? true)
+    lastScrollTop.current = position?.scrollTop ?? initial?.top ?? 0
+    onLayoutChange()
     return () => {
       // A history replacement may clear the scope before React cleans up the
       // old effect. Never put that old position back into the new history.
       if (
-        currentScope.current.sessionId === sessionId &&
-        currentScope.current.historyRevision !== historyRevision
+        current.current.sessionId === sessionId &&
+        current.current.historyRevision !== historyRevision
       )
         return
       const viewport = viewportRef.current
       writeThreadScopeValue(scopeId, "scroll.position", {
         historyRevision,
-        scrollTop: viewport?.scrollTop ?? 0,
+        scrollTop:
+          current.current.active && hasLayout.current && viewport?.clientHeight
+            ? viewport.scrollTop
+            : lastScrollTop.current,
         following: following.current,
         followingPaused: followingPaused.current,
-        atBottom: viewport
-          ? viewport.scrollHeight -
-              viewport.scrollTop -
-              viewport.clientHeight <=
-            24
-          : true,
       })
     }
-  }, [sessionId, historyRevision, cancelAnimation, writeScrollTop])
+  }, [sessionId, historyRevision, cancelAnimation, onLayoutChange])
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current
     const content = contentRef.current
-    if (!viewport || !content) return
+    if (!active || !viewport || !content) return
     const interrupt = (away: boolean) => {
       cancelAnimation()
       followingPaused.current = false
@@ -282,6 +311,7 @@ export function usePinnedScroll(sessionId?: string, historyRevision = 0) {
     observer.observe(content)
     return () => {
       observer.disconnect()
+      hasLayout.current = false
       cancelAnimation()
       viewport.removeEventListener("wheel", wheelInterrupt)
       viewport.removeEventListener("touchstart", touchStart)
@@ -294,12 +324,10 @@ export function usePinnedScroll(sessionId?: string, historyRevision = 0) {
       document.removeEventListener("pointerup", pointerEnd)
       document.removeEventListener("pointercancel", pointerEnd)
     }
-  }, [pauseFollowing, cancelAnimation, onLayoutChange])
+  }, [active, pauseFollowing, cancelAnimation, onLayoutChange])
 
   useLayoutEffect(() => {
-    const viewport = viewportRef.current
-    if (viewport && following.current && animation.current === undefined)
-      writeScrollTop(viewport, viewport.scrollHeight)
+    onLayoutChange()
   })
   return {
     viewportRef,
