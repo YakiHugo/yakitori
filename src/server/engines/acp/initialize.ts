@@ -47,7 +47,10 @@ export async function initializeAcp(
         load: agent.loadSession === true,
         resume: sessions.resume != null,
         list: sessions.list != null,
-        fork: false,
+        fork:
+          sessions.fork !== null &&
+          typeof sessions.fork === "object" &&
+          !Array.isArray(sessions.fork),
         steer: false,
         queue: false,
         subagents: false,

@@ -109,6 +109,7 @@ export type YakitoriApplication = {
   readonly sidebar: SessionSidebarStore
   readonly threadStore: ThreadStore
   readonly rolloutAssets: ReturnType<typeof createRolloutAssets>
+  resolveSessionRolloutId(sessionId: string): Promise<string | undefined>
   releaseDraftRolloutAssets(rolloutIds: readonly string[]): void
   readonly sessionStoreRoot: string
   readonly workspace: string
@@ -290,18 +291,23 @@ export async function createYakitoriApplication(
         environment,
         signal,
         interaction,
+        { includeConfigured, readParentHistory },
       ) => {
         if (options.mcp === false) return undefined
-        const root = await resolveProjectConfigRoot(
-          projectStore,
-          cwd,
-          projectId,
-        )
-        const snapshot = await createSessionUserConfig(root).readSnapshot({
-          cwd,
-        })
-        const configs = resolveSessionMcpServers(snapshot, cwd)
-        if (Object.keys(configs).length === 0) return undefined
+        let configs: ReturnType<typeof resolveSessionMcpServers> = {}
+        if (includeConfigured) {
+          const root = await resolveProjectConfigRoot(
+            projectStore,
+            cwd,
+            projectId,
+          )
+          const snapshot = await createSessionUserConfig(root).readSnapshot({
+            cwd,
+          })
+          configs = resolveSessionMcpServers(snapshot, cwd)
+        }
+        if (!readParentHistory && Object.keys(configs).length === 0)
+          return undefined
         const { openAcpSessionMcp } = await import(
           "./engines/acp/session-mcp.ts"
         )
@@ -312,6 +318,7 @@ export async function createYakitoriApplication(
           mcpOAuth,
           signal,
           interaction,
+          readParentHistory,
         )
       },
       readSettings: async () => (await userConfig.readConfiguration()).engines,
@@ -382,6 +389,7 @@ export async function createYakitoriApplication(
       rolloutAssets,
       discardEngineAssets,
       releaseDraftRolloutAssets,
+      resolveSessionRolloutId,
       attachmentUploads,
     } = await createAssetLeaseCoordinator(
       threadStore,
@@ -613,6 +621,7 @@ export async function createYakitoriApplication(
       sidebar,
       rolloutAssets,
       releaseDraftRolloutAssets,
+      resolveSessionRolloutId,
       sessionStoreRoot,
       workspace,
       activeMate: {

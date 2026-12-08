@@ -61,7 +61,12 @@ export type EngineInheritedContext = Readonly<{
   sourceSessionId: string
   throughSeq: number
   summary: string
+  omittedItemIds?: readonly string[]
+  attachmentIds?: readonly string[]
+  nativeFork?: true
 }>
+
+export const parentHistoryTool = "yakitori_parent_history"
 
 export type EngineSessionSummary = Readonly<{
   id: string

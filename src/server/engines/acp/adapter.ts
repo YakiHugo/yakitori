@@ -8,6 +8,7 @@ import type {
   EngineEvent,
   EngineHistoryPage,
   EngineInput,
+  EngineParentHistory,
   EnginePermissionResponse,
   EngineSendResult,
 } from "../engine.ts"
@@ -31,6 +32,8 @@ type BindInput = Pick<EngineBinding, "cwd" | "appSessionId"> & {
   projectId?: string
   selectedModel?: string
   recordIntent?: () => void
+  openParentHistory?: (nativeFork: boolean) => EngineParentHistory | undefined
+  forkSource?: () => string | undefined
   engineSessionId?: string
 }
 
@@ -56,6 +59,7 @@ type Session = {
   permissions: Map<string, Permission>
   elicitations: Map<AbortController, string>
   antigravity: boolean
+  parentHistoryAvailable?: boolean
   active?: { turnId: string; cancelling: boolean }
   connected: boolean
   loading?: boolean
@@ -74,7 +78,11 @@ export type AcpEngineOptions = AcpCommand & {
     projectId: string | undefined,
     environment: NodeJS.ProcessEnv,
     signal: AbortSignal,
-    interaction?: AcpMcpInteraction,
+    interaction: AcpMcpInteraction | undefined,
+    configuration: Readonly<{
+      includeConfigured: boolean
+      readParentHistory?: EngineParentHistory | undefined
+    }>,
   ) => Promise<AcpSessionMcp | undefined>
   authenticationRequiredHint?: string
   onStderr?: (text: string) => void
@@ -378,16 +386,28 @@ export class AcpEngine implements EngineAdapter {
       const resources = this.connections.get(connection)
       if (!resources || resources.lifetime.signal.aborted)
         throw new Error("ACP session disconnected")
-      if (session.antigravity && this.options.openSessionMcp) {
+      const source =
+        !engineSessionId && capabilities.fork ? input.forkSource?.() : undefined
+      const readParentHistory = input.openParentHistory?.(source !== undefined)
+      if (
+        (session.antigravity || readParentHistory) &&
+        this.options.openSessionMcp
+      ) {
         resources.mcp = this.options.openSessionMcp(
           input.cwd,
           input.projectId,
           resources.environment,
           resources.lifetime.signal,
           this.mcpInteraction(session),
+          {
+            includeConfigured: session.antigravity,
+            readParentHistory,
+          },
         )
       }
       const mcp = await resources.mcp
+      session.parentHistoryAvailable =
+        mcp?.servers.some(({ name }) => name === parentHistoryTool) ?? false
       resources.lifetime.signal.throwIfAborted()
       const params = { cwd: input.cwd, mcpServers: mcp?.servers ?? [] }
       let result: Record<string, unknown>
@@ -417,10 +437,18 @@ export class AcpEngine implements EngineAdapter {
           )
       } else {
         input.recordIntent?.()
-        result = object(await connection.request("session/new", params))
+        result = object(
+          source === undefined
+            ? await connection.request("session/new", params)
+            : await connection.request("session/fork", {
+                ...params,
+                sessionId: source,
+              }),
+        )
         if (typeof result.sessionId !== "string" || !result.sessionId)
           throw new Error("ACP session/new returned no session ID")
         if (
+          result.sessionId === source ||
           [...this.sessions.values()].some(
             (entry) =>
               entry !== session &&
@@ -434,6 +462,7 @@ export class AcpEngine implements EngineAdapter {
         session.binding = {
           ...session.binding,
           engineSessionId: result.sessionId,
+          ...(source === undefined ? {} : { forked: true }),
         }
       }
       if (this.closed || session.connection !== connection)
@@ -575,6 +604,10 @@ export class AcpEngine implements EngineAdapter {
     } finally {
       delete session.configuring
     }
+  }
+
+  hasParentHistoryTool(binding: EngineBinding): boolean {
+    return this.requireSession(binding).parentHistoryAvailable === true
   }
 
   promptCapabilities(binding: EngineBinding) {
@@ -1163,4 +1196,7 @@ import {
   applyAcpConfig,
 } from "../../../protocol/acp-config.ts"
 import type { AssetSource } from "../../../protocol/asset-types.ts"
-import type { EnginePromptCapabilities } from "../../../protocol/engine.ts"
+import {
+  type EnginePromptCapabilities,
+  parentHistoryTool,
+} from "../../../protocol/engine.ts"

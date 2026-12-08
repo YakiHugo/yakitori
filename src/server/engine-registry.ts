@@ -277,6 +277,7 @@ export class EngineRegistry {
       },
       ...(assets
         ? {
+            openAttachment: (source) => assets().openRead(source),
             prepareAttachments: (
               id: string,
               requestId: string,

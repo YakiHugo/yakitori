@@ -13,7 +13,10 @@ import {
 } from "./external-session-changes.ts"
 import { sidePromptPrefix } from "../shared/acp-side-chat.ts"
 import { externalSideActivities } from "./external-session-catalog.ts"
-import { externalSideContext } from "./external-side-context.ts"
+import {
+  externalSideContext,
+  openExternalParentHistory,
+} from "./external-side-context.ts"
 import { normalizeSessionTitle } from "./session-title.ts"
 import type { ApiSideChatSummary } from "../protocol/application.ts"
 import { initializeExternalSessionTables } from "./external-session-schema.ts"
@@ -24,7 +27,10 @@ import {
 import { EngineSessionStateError } from "./engines/engine.ts"
 import type { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
-import type { PreparedAttachments } from "../core/rollout-assets.ts"
+import type {
+  PreparedAttachments,
+  RolloutAssets,
+} from "../core/rollout-assets.ts"
 import { connectStateStore } from "../kernel/sqlite.ts"
 import type { UserAttachment } from "../protocol/asset-types.ts"
 import type { InputContent } from "../protocol/user-input.ts"
@@ -93,6 +99,7 @@ type HistoryBinding = Readonly<{
 type ExternalSideChat = Readonly<{
   parentSessionId: string
   inheritedContext: EngineInheritedContext
+  forkSource: () => string | undefined
 }>
 
 type ExternalSideCompletion = Readonly<{
@@ -122,6 +129,7 @@ export class ExternalSessionService {
   readonly #closeDatabase: () => void
   readonly #database: DatabaseSync
   readonly #prepareAttachments: PrepareEngineAttachments | undefined
+  readonly #openAttachment: RolloutAssets["openRead"] | undefined
   readonly #bound = new Map<string, Promise<EngineBinding>>()
   readonly #unsubscribe = new Map<string, () => void>()
   readonly #listeners = new Map<
@@ -133,6 +141,7 @@ export class ExternalSessionService {
     { cwd: string; operation: Promise<ExternalAppSession> }
   >()
   readonly #sending = new Map<string, Promise<EngineSendResult>>()
+  readonly #forkingParents = new Set<string>()
   readonly #operations = new Set<Promise<unknown>>()
   readonly #operationsBySession = new Map<string, Set<Promise<unknown>>>()
   readonly #deleting = new Map<string, Promise<boolean>>()
@@ -150,6 +159,7 @@ export class ExternalSessionService {
     removed?: (binding: EngineBinding) => void
     completed?: (event: ExternalSideCompletion) => void
     prepareAttachments?: PrepareEngineAttachments
+    openAttachment?: RolloutAssets["openRead"]
     discardAssets?: (id: string) => Promise<void>
   }) {
     this.#removed = options.removed
@@ -158,6 +168,7 @@ export class ExternalSessionService {
     this.#changed = options.changed
     this.#engine = options.engine
     this.#prepareAttachments = options.prepareAttachments
+    this.#openAttachment = options.openAttachment
     const { database, close } = connectStateStore(
       options.database,
       initializeExternalSessionTables,
@@ -262,7 +273,7 @@ export class ExternalSessionService {
         requestId,
         JSON.stringify(throughSeq ?? null),
         (id) => this.#session(id, true),
-        (id, recordIntent) => {
+        async (id, recordIntent) => {
           const snapshot = this.read(parentSessionId)
           if (!snapshot) throw new Error("External parent session disappeared.")
           if (
@@ -272,23 +283,60 @@ export class ExternalSessionService {
             throw new EngineSessionStateError(
               "Invalid external parent history boundary.",
             )
-          const inheritedContext = externalSideContext(
+          const inheritedContext = await externalSideContext(
             {
               ...snapshot,
               session: this.summary(parentSessionId),
             },
             throughSeq,
+            this.#openAttachment,
           )
-          return this.#create(
-            id,
-            {
-              cwd: parent.binding.cwd,
-              ...(parent.projectId === undefined
-                ? {}
-                : { projectId: parent.projectId }),
-            },
-            { recordIntent, side: { parentSessionId, inheritedContext } },
-          )
+          let ownsFork = false
+          try {
+            return await this.#create(
+              id,
+              {
+                cwd: parent.binding.cwd,
+                ...(parent.projectId === undefined
+                  ? {}
+                  : { projectId: parent.projectId }),
+              },
+              {
+                recordIntent,
+                side: {
+                  parentSessionId,
+                  inheritedContext,
+                  forkSource: () => {
+                    const head = this.#database
+                      .prepare(
+                        "SELECT MAX(seq) AS seq FROM external_events WHERE session_id=?",
+                      )
+                      .get(parentSessionId)
+                    // ACP forks the current head. Recheck when the child
+                    // connection is ready and hold new parent prompts.
+                    if (
+                      this.#forkingParents.has(parentSessionId) ||
+                      Number(head?.seq ?? 0) !== inheritedContext.throughSeq ||
+                      externalSessionActivity(this.#database, parentSessionId)
+                        .status !== "idle" ||
+                      this.#requests(parentSessionId).some(
+                        ({ status }) =>
+                          status === "pending" ||
+                          status === "accepted" ||
+                          status === "unknown",
+                      )
+                    )
+                      return undefined
+                    this.#forkingParents.add(parentSessionId)
+                    ownsFork = true
+                    return parent.binding.engineSessionId
+                  },
+                },
+              },
+            )
+          } finally {
+            if (ownsFork) this.#forkingParents.delete(parentSessionId)
+          }
         },
       )
     }, parentSessionId)
@@ -375,6 +423,18 @@ export class ExternalSessionService {
       engineSessionId === undefined
         ? await this.#engine.bind({
             ...target,
+            ...(side
+              ? {
+                  forkSource: side.forkSource,
+                  openParentHistory: (nativeFork) =>
+                    this.#parentHistory(
+                      id,
+                      nativeFork
+                        ? { ...side.inheritedContext, nativeFork: true }
+                        : side.inheritedContext,
+                    ),
+                }
+              : {}),
             ...(recordIntent
               ? {
                   recordIntent: () => {
@@ -392,6 +452,11 @@ export class ExternalSessionService {
     let unsubscribe: (() => void) | undefined
     let state: "loading" | "committed" | "released" = "loading"
     try {
+      const inheritedContext =
+        side &&
+        (binding.forked
+          ? { ...side.inheritedContext, nativeFork: true as const }
+          : side.inheritedContext)
       if (
         binding.engineId !== this.#engine.id ||
         binding.appSessionId !== id ||
@@ -443,10 +508,10 @@ export class ExternalSessionService {
             "INSERT INTO external_sessions (id,engine_id,data) VALUES(?,?,?)",
           )
           .run(id, this.#engine.id, JSON.stringify(session))
-        if (side)
+        if (inheritedContext)
           this.#database
             .prepare("INSERT INTO external_side_contexts VALUES(?,?)")
-            .run(id, JSON.stringify(side.inheritedContext))
+            .run(id, JSON.stringify(inheritedContext))
         // subscribe drains load's buffered history synchronously. The first
         // visible directory row and the replay it advertises commit together.
         unsubscribe = this.#engine.subscribe(binding, (event) => {
@@ -473,7 +538,10 @@ export class ExternalSessionService {
       if (side) this.#changed?.(side.parentSessionId, true)
       const saved = this.#require(id)
       return side
-        ? { ...saved, inheritedContext: side.inheritedContext }
+        ? {
+            ...saved,
+            inheritedContext: inheritedContext ?? side.inheritedContext,
+          }
         : saved
     } finally {
       if (state !== "committed") {
@@ -501,15 +569,18 @@ export class ExternalSessionService {
     return rows.map((row) => storedSession(String(row.data)))
   }
 
-  read(id: string): ExternalSessionRead | undefined {
+  read(
+    id: string,
+    throughSeq = Number.MAX_SAFE_INTEGER,
+  ): ExternalSessionRead | undefined {
     this.#checkOpen()
     const session = this.#session(id, true)
     if (session === undefined) return undefined
     const events = this.#database
       .prepare(
-        "SELECT data FROM external_events WHERE session_id = ? ORDER BY seq",
+        "SELECT data FROM external_events WHERE session_id = ? AND seq <= ? ORDER BY seq",
       )
-      .all(id)
+      .all(id, throughSeq)
       .map((row) => JSON.parse(String(row.data)) as ObservedEngineEvent)
     return {
       session,
@@ -525,6 +596,27 @@ export class ExternalSessionService {
       .prepare("SELECT data FROM external_side_contexts WHERE session_id=?")
       .get(id)
     return row && (JSON.parse(String(row.data)) as EngineInheritedContext)
+  }
+
+  #parentHistory(id: string, context: EngineInheritedContext | undefined) {
+    if (!context) return undefined
+    const parentId = context.sourceSessionId
+    return openExternalParentHistory(
+      context,
+      () => {
+        if (
+          this.#closing ||
+          this.#closed ||
+          this.#deleting.has(id) ||
+          this.#deleting.has(parentId) ||
+          !this.#session(id)
+        )
+          return undefined
+        const snapshot = this.read(parentId, context.throughSeq)
+        return snapshot && { ...snapshot, session: this.summary(parentId) }
+      },
+      this.#openAttachment,
+    )
   }
 
   hasSession(id: string): boolean {
@@ -571,6 +663,11 @@ export class ExternalSessionService {
       return {
         status: "rejected",
         reason: "External agent already has an active prompt",
+      }
+    if (this.#forkingParents.has(id))
+      return {
+        status: "rejected",
+        reason: "An external side chat is being created.",
       }
     // Persist the intent before crossing the process boundary. Any exception
     // after this fence leaves an unknown outcome which cannot be blindly sent.
@@ -644,6 +741,7 @@ export class ExternalSessionService {
           input.requestId,
           first ? this.#inheritedContext(id) : undefined,
           references,
+          this.#engine.hasParentHistoryTool?.(binding),
         )
         if (content && references.length) {
           const { references: _references, ...authored } = content
@@ -973,6 +1071,10 @@ export class ExternalSessionService {
     const existing = this.#bound.get(id)
     if (existing !== undefined) return existing
     const pending = (async () => {
+      const readParentHistory = this.#parentHistory(
+        id,
+        this.#inheritedContext(id),
+      )
       const binding = await this.#engine.bind({
         ...(session.projectId ? { projectId: session.projectId } : {}),
         ...(session.selectedModel
@@ -981,6 +1083,9 @@ export class ExternalSessionService {
         appSessionId: id,
         engineSessionId: session.binding.engineSessionId,
         cwd: session.binding.cwd,
+        ...(readParentHistory
+          ? { openParentHistory: () => readParentHistory }
+          : {}),
       })
       if (
         binding.engineSessionId !== session.binding.engineSessionId ||

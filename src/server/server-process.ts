@@ -199,7 +199,10 @@ export async function runYakitoriServerProcess(
 }
 
 export async function handleServerControlRequest(
-  application: Pick<YakitoriApplication, "rolloutAssets" | "threadStore"> &
+  application: Pick<
+    YakitoriApplication,
+    "rolloutAssets" | "resolveSessionRolloutId"
+  > &
     Partial<Pick<YakitoriApplication, "releaseDraftRolloutAssets">>,
   request: ServerControlRequest,
 ): Promise<ServerControlResponse> {
@@ -226,11 +229,13 @@ export async function handleServerControlRequest(
       }
       if (request.sessionId === undefined)
         throw new Error("Attachment import requires a target.")
-      const thread = await application.threadStore.readThread(request.sessionId)
-      if (thread === undefined) {
+      const rolloutId = await application.resolveSessionRolloutId(
+        request.sessionId,
+      )
+      if (rolloutId === undefined) {
         throw new Error(`Session ${request.sessionId} was not found.`)
       }
-      const attachments = await importToRollout(thread.metadata.rolloutId)
+      const attachments = await importToRollout(rolloutId)
       return { requestId: request.requestId, ok: true, attachments }
     }
     await application.rolloutAssets.discardDraftAttachments(request.attachments)

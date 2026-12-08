@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { pngImageBase64 } from "../images.ts"
 
 const mode = process.argv[2] ?? "resume"
@@ -54,9 +57,12 @@ let resumedId
 let pendingPermission
 let effort = "fast"
 let accessMode = "default"
+let parentHistory
+let forkedFrom
 const accessOptions = [
   { id: "default", name: "Default" },
   { id: "full-access", name: "Full access" },
+  { id: "plan", name: "Plan" },
 ]
 const configOptions = () => [
   ...(mode === "config-bypass"
@@ -89,7 +95,7 @@ const configOptions = () => [
     ],
   },
 ]
-createInterface({ input: process.stdin }).on("line", (line) => {
+createInterface({ input: process.stdin }).on("line", async (line) => {
   const m = JSON.parse(line)
   if (m.method === "initialize") {
     if (
@@ -104,16 +110,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         ...(["history", "load", "load-media"].includes(mode)
           ? { loadSession: true }
           : {}),
-        ...(mode === "config"
+        ...(["config", "fork"].includes(mode)
           ? { promptCapabilities: { image: true, embeddedContext: true } }
           : {}),
-        sessionCapabilities: mode.startsWith("close-")
-          ? { close: {} }
-          : ["history", "resume", "config", "rejected-new"].includes(mode)
-            ? { resume: {}, list: {} }
-            : mode.startsWith("catalog-")
-              ? { list: {} }
-              : {},
+        sessionCapabilities:
+          mode === "fork"
+            ? { fork: {} }
+            : mode.startsWith("close-")
+              ? { close: {} }
+              : ["history", "resume", "config", "rejected-new"].includes(mode)
+                ? { resume: {}, list: {} }
+                : mode.startsWith("catalog-")
+                  ? { list: {} }
+                  : {},
       },
       authMethods: [],
       ...(mode === "steering"
@@ -169,7 +178,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         id: m.id,
         error: { code: -32602, message: "Unknown history cursor" },
       })
-  } else if (m.method === "session/new") {
+  } else if (
+    m.method === "session/new" ||
+    (mode === "fork" && m.method === "session/fork")
+  ) {
     if (mode === "history") {
       send({
         id: m.id,
@@ -186,6 +198,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       return
     }
     const sessionId = `external-session-${process.pid}`
+    if (m.method === "session/fork") forkedFrom = m.params.sessionId
+    parentHistory = m.params.mcpServers.find(
+      ({ name }) => name === "yakitori_parent_history",
+    )
     createdId = sessionId
     if (mode === "isolated" && realpathSync(m.params.cwd) !== process.cwd())
       process.exit(20)
@@ -301,8 +317,124 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       return
     }
     if (content === "inspect inherited context") {
-      text(m.params.sessionId, prefix)
+      text(
+        m.params.sessionId,
+        forkedFrom ? `Forked ${forkedFrom}\n${prefix}` : prefix,
+      )
       reply(m.id, { stopReason: "end_turn" })
+      return
+    }
+    if (mode === "handoff" && content === "produce long tool result") {
+      update(m.params.sessionId, {
+        sessionUpdate: "tool_call",
+        toolCallId: "notes",
+        kind: "execute",
+        title: "Read generated notes",
+        rawInput: { command: "cat notes.txt" },
+        rawOutput: {
+          output: `${"a".repeat(4095)}💡${"b".repeat(66_000)} FINAL_NOTE`,
+        },
+        status: "completed",
+      })
+      text(m.params.sessionId, "The notes were read before this turn failed.")
+      send({
+        id: m.id,
+        error: { code: -32603, message: "Fixture turn failed" },
+      })
+      return
+    }
+    const attachmentCommand = "read parent attachments "
+    if (
+      (mode === "handoff" && content === "read omitted notes") ||
+      content.startsWith(attachmentCommand)
+    ) {
+      const client = new Client({ name: "side-fixture", version: "1" })
+      try {
+        await client.connect(
+          new StdioClientTransport({
+            command: parentHistory.command,
+            args: parentHistory.args,
+            env: Object.fromEntries(
+              parentHistory.env.map(({ name, value }) => [name, value]),
+            ),
+            stderr: "ignore",
+          }),
+        )
+        const { tools } = await client.listTools()
+        const call = (arguments_) =>
+          client.callTool({ name: tools[0].name, arguments: arguments_ })
+        const read = async (arguments_) =>
+          JSON.parse((await call(arguments_)).content[0].text)
+        if (content.startsWith(attachmentCommand)) {
+          const results = []
+          for (const args of JSON.parse(
+            content.slice(attachmentCommand.length),
+          )) {
+            try {
+              const result = await call(args)
+              const block = result.content[0]
+              if (block.type === "text") {
+                results.push({
+                  text: block.text,
+                  isError: result.isError ?? false,
+                })
+                continue
+              }
+              const { mimeType } = block.resource ?? block
+              const bytes = Buffer.from(
+                block.resource?.blob ?? block.data,
+                "base64",
+              )
+              results.push({
+                type: block.type,
+                mimeType,
+                sha256: createHash("sha256").update(bytes).digest("hex"),
+              })
+            } catch (error) {
+              results.push({ code: error.code })
+            }
+          }
+          text(
+            m.params.sessionId,
+            JSON.stringify({
+              results,
+              prefix,
+              onlyText: m.params.prompt.every((block) => block.type === "text"),
+            }),
+          )
+          reply(m.id, { stopReason: "end_turn" })
+          return
+        }
+        const { itemIds } = await read({})
+        let offset
+        let full = ""
+        let pages = 0
+        do {
+          const page = await read({ itemId: itemIds[0], offset })
+          full += page.text
+          offset = page.nextOffset
+          pages++
+        } while (offset !== undefined && pages < 50)
+        const denied = await read({ itemId: "user:after-fork" })
+        text(
+          m.params.sessionId,
+          JSON.stringify({
+            itemIds,
+            readOnly: tools[0].annotations.readOnlyHint,
+            complete:
+              offset === undefined &&
+              full.includes("cat notes.txt") &&
+              full.includes("aaaa💡bbbb") &&
+              full.endsWith(" FINAL_NOTE"),
+            denied,
+          }),
+        )
+        reply(m.id, { stopReason: "end_turn" })
+      } catch (error) {
+        send({ id: m.id, error: { code: -32603, message: String(error) } })
+      } finally {
+        await client.close()
+      }
       return
     }
     if (content === "continue history") {
@@ -311,14 +443,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       reply(m.id, { stopReason: "end_turn" })
       return
     }
-    if (content === "Use the quote") {
+    if (content === "Use the quote" || content === "Use the output quote") {
       const resource = m.params.prompt.find(
         (part) => part.type === "resource",
       )?.resource
       if (
         mode !== "config" ||
         resource?.mimeType !== "text/plain" ||
-        resource.text !== "Engine received the image."
+        resource.text !==
+          (content === "Use the output quote"
+            ? "The ACP resource is ready."
+            : "Engine received the image.")
       )
         process.exit(19)
       text(m.params.sessionId, "Engine received the quote.")

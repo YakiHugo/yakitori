@@ -13,14 +13,29 @@ export type AcpConfigControl = Readonly<{
   }>[]
 }>
 
+export function isAcpModeControl(control: AcpConfigControl): boolean {
+  return (
+    control.kind === "mode" ||
+    control.category === "mode" ||
+    ["mode", "collaborationMode", "collaboration_mode"].includes(control.id)
+  )
+}
+
+function executionOptions(control: AcpConfigControl): AcpConfigControl {
+  if (!isAcpModeControl(control)) return control
+  const isPlan = /^(?:plan(?:[\s_-]*mode)?|计划(?:模式)?)$/iu
+  return {
+    ...control,
+    options: control.options.filter(
+      ({ value, label }) =>
+        !isPlan.test(value.trim()) && !isPlan.test(label.trim()),
+    ),
+  }
+}
+
 export function acpBypassMode(controls: readonly AcpConfigControl[]) {
   for (const control of controls) {
-    if (
-      control.category !== "mode" &&
-      control.kind !== "mode" &&
-      control.id !== "mode"
-    )
-      continue
+    if (!isAcpModeControl(control)) continue
     // ACP has no standard bypass ID. Match the explicit modes engines advertise.
     const option = control.options.find(({ value }) =>
       ["bypassPermissions", "full-access", "bypass"].includes(value),
@@ -34,48 +49,52 @@ export function applyAcpConfig(
   update: Record<string, unknown>,
 ): readonly AcpConfigControl[] {
   if (Array.isArray(update.configOptions)) {
-    return update.configOptions.flatMap((value): AcpConfigControl[] => {
-      if (
-        !isJsonObject(value) ||
-        value.type !== "select" ||
-        typeof value.id !== "string" ||
-        typeof value.name !== "string" ||
-        typeof value.currentValue !== "string" ||
-        !Array.isArray(value.options)
-      )
-        return []
-      const options = value.options.flatMap((option) =>
-        isJsonObject(option) &&
-        Array.isArray(option.options) &&
-        typeof option.group === "string" &&
-        typeof option.name === "string"
-          ? parseOptions(option.options, {
-              id: option.group,
-              label: option.name,
-            })
-          : parseOptions([option]),
-      )
-      return options.length === 0
-        ? []
-        : [
-            {
-              id: value.id,
-              kind: "config",
-              ...(typeof value.category === "string"
-                ? { category: value.category }
-                : {}),
-              label: value.name,
-              value: value.currentValue,
-              options,
-            },
-          ]
-    })
+    return update.configOptions
+      .flatMap((value): AcpConfigControl[] => {
+        if (
+          !isJsonObject(value) ||
+          value.type !== "select" ||
+          typeof value.id !== "string" ||
+          typeof value.name !== "string" ||
+          typeof value.currentValue !== "string" ||
+          !Array.isArray(value.options)
+        )
+          return []
+        const options = value.options.flatMap((option) =>
+          isJsonObject(option) &&
+          Array.isArray(option.options) &&
+          typeof option.group === "string" &&
+          typeof option.name === "string"
+            ? parseOptions(option.options, {
+                id: option.group,
+                label: option.name,
+              })
+            : parseOptions([option]),
+        )
+        return options.length === 0
+          ? []
+          : [
+              executionOptions({
+                id: value.id,
+                kind: "config",
+                ...(typeof value.category === "string"
+                  ? { category: value.category }
+                  : {}),
+                label: value.name,
+                value: value.currentValue,
+                options,
+              }),
+            ]
+      })
+      .filter((control) => control.options.length > 0)
   }
   if (update.sessionUpdate === "session_initialized")
     return [
       ...legacyControl("mode", "Mode", update.modes),
       ...legacyControl("model", "Model", update.models),
     ]
+      .map(executionOptions)
+      .filter((control) => control.options.length > 0)
   if (
     update.sessionUpdate === "current_mode_update" &&
     typeof update.currentModeId === "string"

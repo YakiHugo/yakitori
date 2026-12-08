@@ -1,4 +1,5 @@
 import { pngImageBytes } from "../fixtures/images.ts"
+import { createHash } from "node:crypto"
 import { inputFixture } from "../fixtures/user-input.ts"
 import { DatabaseSync } from "node:sqlite"
 import { createRequestGate } from "../../src/server/request-gate.ts"
@@ -9,6 +10,7 @@ import {
   realpath,
   rm,
   symlink,
+  truncate,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -31,6 +33,9 @@ import type {
 import type { UserShellEnv } from "../../src/runtime/user-shell-env.ts"
 import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
 import { readAcpEngineConfiguration } from "../../src/server/engine-configuration.ts"
+import { handleServerControlRequest } from "../../src/server/server-process.ts"
+import { pdfFixture } from "../runtime/tools/pdf-fixture.ts"
+import type { InputContent } from "../../src/protocol/user-input.ts"
 
 let app: YakitoriApplication | undefined
 let root: string | undefined
@@ -597,7 +602,14 @@ it.each([
   })
   const sessionId = created.session.id
   expect(projectEngineSession(created).chrome.controls).toContainEqual(
-    expect.objectContaining({ id: configId, value: "full-access" }),
+    expect.objectContaining({
+      id: configId,
+      value: "full-access",
+      options: [
+        { value: "default", label: "Default" },
+        { value: "full-access", label: "Full access" },
+      ],
+    }),
   )
   expect(
     await rpc.call("engineSession/configure", {
@@ -1207,6 +1219,261 @@ it("archives a background-only session and replays its terminal send receipt whi
   expect(view.requests.map((r) => r.requestId)).toEqual(["once"])
 })
 
+it("uses ACP native fork for the idle head and a portable handoff for earlier history", async () => {
+  const rpc = await start(true, false, undefined, "fork")
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const first = await finishEngineInput(
+    rpc,
+    session.id,
+    "earliest goal",
+    "early",
+  )
+  await finishEngineInput(rpc, session.id, "recent observation", "recent")
+  const head = await rpc.call("engineSession/createSideChat", {
+    parentSessionId: session.id,
+    requestId: "head",
+  })
+  const earlier = await rpc.call("engineSession/createSideChat", {
+    parentSessionId: session.id,
+    requestId: "earlier",
+    throughSeq: first.events.at(-1)?.seq ?? 0,
+  })
+  const headResult = await finishEngineInput(
+    rpc,
+    head.session.id,
+    "inspect inherited context",
+    "head-check",
+  )
+  const earlierResult = await finishEngineInput(
+    rpc,
+    earlier.session.id,
+    "inspect inherited context",
+    "earlier-check",
+  )
+  expect(engineAnswer(headResult)).toContain("Forked external-session-")
+  expect(engineAnswer(headResult)).not.toContain("earliest goal")
+  expect(engineAnswer(earlierResult)).toContain("earliest goal")
+  expect(engineAnswer(earlierResult)).not.toContain("recent observation")
+})
+
+it("hands off a failed turn and lets only the child page through omitted parent items over MCP", async () => {
+  const rpc = await start(true, false, undefined, "handoff")
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  await finishEngineInput(rpc, session.id, "Keep the original goal", "goal")
+  const failed = await finishEngineInput(
+    rpc,
+    session.id,
+    "produce long tool result",
+    "long",
+  )
+  const throughSeq = failed.events.at(-1)?.seq ?? 0
+  await finishEngineInput(
+    rpc,
+    session.id,
+    "Secret after the fork boundary",
+    "after-fork",
+  )
+  const side = await rpc.call("engineSession/createSideChat", {
+    parentSessionId: session.id,
+    requestId: "omitted-history",
+    throughSeq,
+  })
+  const inherited = side.session.inheritedContext
+  expect(inherited?.summary).toContain("Keep the original goal")
+  expect(inherited?.summary).toContain(
+    "The notes were read before this turn failed.",
+  )
+  expect(inherited?.summary).toContain("Fixture turn failed")
+  expect(inherited?.summary).not.toContain("cat notes.txt")
+  expect(inherited?.summary).not.toContain("Secret after the fork boundary")
+  expect(inherited?.omittedItemIds).toHaveLength(1)
+  const result = await finishEngineInput(
+    rpc,
+    side.session.id,
+    "read omitted notes",
+    "read",
+  )
+  expect(engineAnswer(result)).toContain('"complete":true')
+  expect(engineAnswer(result)).toContain('"readOnly":true')
+  expect(engineAnswer(result)).toContain("Unknown omitted item.")
+})
+
+it.each([
+  { mode: "config", nativeFork: undefined },
+  { mode: "fork", nativeFork: true },
+])("reads original parent attachments with no omitted text ($mode)", async ({
+  mode,
+  nativeFork,
+}) => {
+  const rpc = await start(true, false, undefined, mode)
+  if (!app) throw new Error("Missing application")
+  const { rolloutAssets } = app
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const imageBytes = pngImageBytes()
+  const pdfBytes = pdfFixture(["Parent PDF"])
+  const [image, pdf, oversized, missing] =
+    await rolloutAssets.importAttachmentBytes(session.id, "old-assets", [
+      { name: "screenshot.png", data: imageBytes },
+      { name: "report.pdf", data: pdfBytes },
+      { name: "oversized.png", data: imageBytes },
+      { name: "missing.png", data: imageBytes },
+    ])
+  if (!image || !pdf || !oversized || !missing)
+    throw new Error("Missing draft attachments")
+  const parent = await finishEngineInput(
+    rpc,
+    session.id,
+    "Attached files",
+    "old",
+    inputFixture([
+      { type: "text", text: "Attached files" },
+      { type: "image", ...image },
+      { type: "document", ...pdf },
+      { type: "image", ...oversized },
+      { type: "image", ...missing },
+    ]),
+  )
+  const submitted = parent.events.find(
+    ({ event }) => event.type === "input.submitted",
+  )?.event
+  if (submitted?.type !== "input.submitted" || !submitted.content)
+    throw new Error("Missing stored attachment references")
+  const [, , storedOversized, storedMissing] = submitted.content.attachments
+  if (!storedOversized || !storedMissing)
+    throw new Error("Missing stored attachments")
+  // Change the actual file size without changing the historical receipt.
+  await truncate(rolloutAssets.resolve(storedOversized.file), 7 * 1024 * 1024)
+  await rm(rolloutAssets.resolve(storedMissing.file))
+  const throughSeq = parent.events.at(-1)?.seq ?? 0
+  const side = await rpc.call("engineSession/createSideChat", {
+    parentSessionId: session.id,
+    requestId: "read-old",
+    throughSeq,
+  })
+  const inherited = side.session.inheritedContext
+  expect(inherited?.omittedItemIds).toBeUndefined()
+  expect(inherited?.nativeFork).toBe(nativeFork)
+  expect(inherited?.attachmentIds).toHaveLength(3)
+  const [imageId, pdfId, oversizedId] = inherited?.attachmentIds ?? []
+  expect(inherited?.summary).toContain(
+    `Attachment [${imageId}]: screenshot.png (image/png)`,
+  )
+  expect(inherited?.summary).toContain(
+    `Attachment [${pdfId}]: report.pdf (application/pdf)`,
+  )
+  expect(inherited?.summary).toContain("Attachment: missing.png (image/png)")
+
+  await finishEngineInput(
+    rpc,
+    session.id,
+    "New attachment",
+    "after-fork",
+    inputFixture([
+      { type: "text", text: "New attachment" },
+      { type: "image", ...image },
+    ]),
+  )
+  const newer = await rpc.call("engineSession/createSideChat", {
+    parentSessionId: session.id,
+    requestId: "read-new",
+  })
+  const afterForkId = newer.session.inheritedContext?.attachmentIds?.[3]
+  if (!afterForkId) throw new Error("Missing ID for the newer attachment")
+  const args = [
+    {},
+    { attachmentId: imageId },
+    { attachmentId: pdfId },
+    { attachmentId: oversizedId },
+    { attachmentId: afterForkId },
+    { attachmentId: "att:unknown" },
+    { attachmentId: imageId, itemId: "user:old" },
+  ]
+  const result = await finishEngineInput(
+    rpc,
+    side.session.id,
+    `read parent attachments ${JSON.stringify(args)}`,
+    "read",
+  )
+  const answer = JSON.parse(engineAnswer(result))
+  expect(answer).toMatchObject({
+    prefix: expect.stringContaining(
+      "call yakitori_parent_history with its attachmentId",
+    ),
+    onlyText: true,
+    results: [
+      { text: expect.any(String), isError: false },
+      {
+        type: "image",
+        mimeType: "image/png",
+        sha256: createHash("sha256").update(imageBytes).digest("hex"),
+      },
+      {
+        type: "resource",
+        mimeType: "application/pdf",
+        sha256: createHash("sha256").update(pdfBytes).digest("hex"),
+      },
+      {
+        text: expect.stringContaining("exceeds the MCP size limit"),
+        isError: true,
+      },
+      { text: "Unknown parent attachment.", isError: true },
+      { text: "Unknown parent attachment.", isError: true },
+      { code: -32602 },
+    ],
+  })
+  expect(JSON.parse(answer.results[0].text)).toMatchObject({
+    itemIds: [],
+    attachments: [
+      { attachmentId: imageId, name: "screenshot.png", mediaType: "image/png" },
+      { attachmentId: pdfId, name: "report.pdf", mediaType: "application/pdf" },
+      {
+        attachmentId: oversizedId,
+        name: "oversized.png",
+        mediaType: "image/png",
+      },
+    ],
+  })
+})
+
+function engineAnswer(snapshot: EngineSessionSnapshot) {
+  return projectEngineSession(snapshot)
+    .executionView.entries.flatMap((entry) =>
+      entry.kind === "assistant" ? [entry.text] : [],
+    )
+    .join("\n")
+}
+
+async function finishEngineInput(
+  rpc: Awaited<ReturnType<typeof start>>,
+  sessionId: string,
+  text: string,
+  requestId: string,
+  content?: InputContent,
+) {
+  expect(
+    await rpc.call("engineSession/send", {
+      sessionId,
+      text,
+      requestId,
+      ...(content ? { content } : {}),
+    }),
+  ).toMatchObject({ status: "accepted" })
+  return vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", { sessionId })
+    expect(
+      snapshot.requests.find((request) => request.requestId === requestId)
+        ?.status,
+    ).toBe("terminal")
+    return snapshot
+  })
+}
+
 it("forks attached ACP conversations from the selected completed prefix, promotes independently and cancels a running child on parent deletion", async () => {
   let rpc = await start(true, false, undefined, "config")
   if (!app || !root) throw new Error("Expected an in-process application")
@@ -1349,11 +1616,15 @@ it("forks attached ACP conversations from the selected completed prefix, promote
   })
   // The store owns the side session's accepted attachment after draft cleanup.
   if (!app) throw new Error("Missing application")
-  const [draft] = await app.rolloutAssets.importAttachmentBytes(
-    "draft_side_acp",
-    "original",
-    [{ name: "image.png", data: pngImageBytes() }],
-  )
+  const imported = await handleServerControlRequest(app, {
+    requestId: "side-image-import",
+    type: "import_attachment_bytes",
+    sessionId: other.session.id,
+    ownerId: "original",
+    items: [{ name: "image.png", data: pngImageBytes() }],
+  })
+  expect(imported.ok).toBe(true)
+  const draft = imported.ok ? imported.attachments?.[0] : undefined
   if (!draft) throw new Error("Missing attachment")
   const content = inputFixture([
     { type: "text", text: "Check the image" },
