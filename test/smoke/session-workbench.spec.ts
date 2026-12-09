@@ -386,7 +386,13 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
     await side.getByRole("button", { name: "Close find" }).click()
     await expect(mainFind).toHaveValue("Parent text")
     await mainFind.press("Escape")
-    await page.getByRole("button", { name: /^Open excerpt 1 in / }).click()
+    await expect(
+      page.getByRole("button", { name: /^Open excerpt 1 in / }),
+    ).toHaveCount(0)
+    await side
+      .getByRole("region", { name: "Message sources" })
+      .getByRole("button", { name: "1 annotation", exact: true })
+      .click()
     await expect(
       page.getByRole("dialog", { name: "Annotations" }).getByText(quote),
     ).toBeVisible()

@@ -10,7 +10,6 @@ import {
 import {
   type CSSProperties,
   type ReactNode,
-  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -50,7 +49,7 @@ import {
 } from "./excerpt-source.tsx"
 import { DiscardFileDialog } from "./file-editor.tsx"
 import { SelectionActions } from "./selection-actions.tsx"
-import { SideChatPanel, type SentExcerptInput } from "./side-chat-panel.tsx"
+import { SideChatPanel } from "./side-chat-panel.tsx"
 import { SidebarFrame } from "./sidebar-frame.tsx"
 import { SubagentsWorkspace } from "./subagents-workspace.tsx"
 import { WindowChrome } from "./window-chrome.tsx"
@@ -99,28 +98,6 @@ export function WorkspaceFrame({
     (state) => state.view?.executionView.entries,
   )
   const [returnExcerpt, setReturnExcerpt] = useState<ExcerptHighlight>()
-  const [sideSentExcerpts, setSideSentExcerpts] = useState<{
-    tabId: string
-    sessionId: string
-    inputs: readonly SentExcerptInput[]
-  }>()
-  const reportSideSentExcerpts = useCallback(
-    (tabId: string, sessionId: string, inputs: readonly SentExcerptInput[]) => {
-      setSideSentExcerpts((previous) =>
-        previous?.tabId === tabId &&
-        previous.sessionId === sessionId &&
-        previous.inputs.length === inputs.length &&
-        previous.inputs.every(
-          (input, index) =>
-            input.inputId === inputs[index]?.inputId &&
-            input.contextAttachments === inputs[index]?.contextAttachments,
-        )
-          ? previous
-          : { tabId, sessionId, inputs },
-      )
-    },
-    [],
-  )
   const externalCwd = useEngineStore(
     (state) =>
       (state.snapshot?.session.id === state.sessionId
@@ -792,7 +769,6 @@ export function WorkspaceFrame({
                     tab={tab}
                     apiBase={apiBase}
                     cwd={cwd}
-                    onSentExcerpts={reportSideSentExcerpts}
                     active={
                       open &&
                       tab.workspaceSessionId === workspaceSessionId &&
@@ -1013,34 +989,16 @@ export function WorkspaceFrame({
             returnExcerpt.excerpt.source.sessionId === externalSessionId
               ? [returnExcerpt]
               : []),
-            ...visibleTabs.flatMap((tab) => {
-              if (tab.kind !== "chat" || !open || tab.id !== activeId) return []
-              const conversation = workspaceTabPresentation(tab, t).label
-              return [
-                ...tab.excerpts.map((excerpt, index) => ({
-                  excerpt,
-                  number: index + 1,
-                  ownerId: `side:${tab.id}`,
-                  conversation,
-                })),
-                ...(sideSentExcerpts?.tabId === tab.id &&
-                sideSentExcerpts.sessionId === tab.sessionId
-                  ? sideSentExcerpts.inputs.flatMap((input) =>
-                      (input.contextAttachments ?? []).map(
-                        (excerpt, index) => ({
-                          excerpt,
-                          number: index + 1,
-                          ownerId: messageExcerptOwner(
-                            sideSentExcerpts.sessionId,
-                            input.inputId,
-                          ),
-                          conversation,
-                        }),
-                      ),
-                    )
-                  : []),
-              ]
-            }),
+            ...visibleTabs.flatMap((tab) =>
+              tab.kind === "chat" && open && tab.id === activeId
+                ? tab.excerpts.map((excerpt, index) => ({
+                    excerpt,
+                    number: index + 1,
+                    ownerId: `side:${tab.id}`,
+                    conversation: workspaceTabPresentation(tab, t).label,
+                  }))
+                : [],
+            ),
           ]}
         />
         <SelectionActions
