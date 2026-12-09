@@ -1,5 +1,4 @@
 import { isJsonObject } from "./json.ts"
-import type { EngineCatalog, EngineConfigChoice } from "./engine.ts"
 
 export type AcpSlashCommand = Readonly<{ name: string; description: string }>
 
@@ -61,8 +60,11 @@ export function acpModelDependencies(controls: readonly AcpConfigControl[]) {
 }
 
 export function resolveDraftControls(
-  catalog: Pick<EngineCatalog, "controls" | "modelOptions">,
-  overrides: readonly EngineConfigChoice[],
+  catalog: Readonly<{
+    controls: readonly AcpConfigControl[]
+    modelOptions: Readonly<Record<string, readonly AcpConfigControl[]>>
+  }>,
+  overrides: readonly Readonly<{ configId: string; value: string }>[],
 ): readonly AcpConfigControl[] {
   const choices = new Map(
     overrides.map(({ configId, value }) => [configId, value]),
