@@ -63,6 +63,7 @@ export function EngineHistory() {
                 key={JSON.stringify([apiBase, engine.id])}
                 apiBase={apiBase}
                 engineId={engine.id}
+                manualRefresh={engine.googleSignIn === true}
                 onOpen={() => setOpen(false)}
               />
             </>
@@ -78,10 +79,12 @@ export function EngineHistory() {
 function HistorySessions({
   apiBase,
   engineId,
+  manualRefresh,
   onOpen,
 }: Readonly<{
   apiBase: string
   engineId: string
+  manualRefresh: boolean
   onOpen(): void
 }>) {
   const { t, locale } = useTranslation()
@@ -93,7 +96,7 @@ function HistorySessions({
       repeatedCursor: boolean
     }
   >()
-  const [page, setPage] = useState<{ cursor?: string }>({})
+  const [page, setPage] = useState<{ cursor?: string; refresh?: true }>({})
   const visitedCursors = useRef(new Set<string>())
   const [loading, setLoading] = useState(true)
   const [listError, setListError] = useState<string>()
@@ -152,7 +155,10 @@ function HistorySessions({
     setListError(undefined)
     setOpenError(undefined)
     setLoading(true)
-    setPage(cursor === undefined ? {} : { cursor })
+    setPage({
+      ...(cursor === undefined ? {} : { cursor }),
+      ...(manualRefresh ? { refresh: true } : {}),
+    })
   }
   async function open(historyId: string) {
     if (openRequest.current !== undefined) return
@@ -193,7 +199,12 @@ function HistorySessions({
   )
   return (
     <>
-      {!mixedAccess && commonAccess === "list" && (
+      {result?.needsRefresh && (
+        <p role="status" className="mb-2 text-sm text-muted-foreground">
+          {t("Refresh history to fetch conversations from the engine.")}
+        </p>
+      )}
+      {!result?.needsRefresh && !mixedAccess && commonAccess === "list" && (
         <p className="mb-2 text-sm text-muted-foreground">
           {t("This engine supports browsing history only.")}
         </p>
@@ -275,6 +286,7 @@ function HistorySessions({
       )}
       {!loading &&
         !listError &&
+        !result?.needsRefresh &&
         result?.sessions.length === 0 &&
         result.nextCursor === undefined && (
           <p role="status" className="text-sm text-muted-foreground">
@@ -295,22 +307,29 @@ function HistorySessions({
         <Button variant="outline" size="sm" onClick={() => load(page.cursor)}>
           {t("Retry")}
         </Button>
-      ) : openError || result?.repeatedCursor ? (
-        <Button variant="outline" size="sm" onClick={() => load()}>
+      ) : openError || result?.repeatedCursor || (manualRefresh && !loading) ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={opening !== undefined}
+          onClick={() => load()}
+        >
           {t("Refresh history")}
         </Button>
-      ) : (
-        result?.nextCursor !== undefined &&
-        !loading && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={opening !== undefined}
-            onClick={() => load(result.nextCursor)}
-          >
-            {t("Load more conversations")}
-          </Button>
-        )
+      ) : null}
+      {!error && result?.nextCursor !== undefined && !loading && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={opening !== undefined}
+          onClick={() => load(result.nextCursor)}
+        >
+          {t(
+            manualRefresh
+              ? "Fetch more from engine"
+              : "Load more conversations",
+          )}
+        </Button>
       )}
     </>
   )

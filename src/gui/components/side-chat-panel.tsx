@@ -241,6 +241,10 @@ export function SideChatPanel({
           session={pane.session}
           descriptor={pane.descriptor}
           view={pane.view}
+          queue={pane.queue}
+          draftControls={pane.draftControls}
+          draftCommands={pane.draftCommands}
+          draftLoading={pane.draftLoading}
           cwd={workspaceRoot}
           composer={composer}
           attachmentTarget={currentChat}

@@ -1,11 +1,29 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import {
+  acpModelDependencies,
+  isAcpModelControl,
+  resolveDraftControls,
+  withClientBypassMode,
+} from "../../protocol/acp-config.ts"
+import type { EngineConfigChoice } from "../../protocol/engine.ts"
+import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
 import type { InputDraft } from "../../protocol/user-input.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useEngineStore } from "../store/engine-store.ts"
+import {
+  editDraftEngineChoices,
+  enginePreferences,
+  loadEnginePreferences,
+  mergeEngineChoices,
+  refreshDraftEngineCatalog,
+  rememberEnginePreferences,
+  removeRejectedDraftChoice,
+  useEngineStore,
+} from "../store/engine-store.ts"
 import { useProvidersStore, useSessionStore } from "../store/renderer-stores.ts"
 import { resolveEffectiveModel } from "../store/session-state.ts"
+import { useThreadScopeState } from "../store/thread-scope-store.ts"
 import type { WorkspaceTab } from "../store/workspace-store.ts"
 import { nativeRouteError, useInputRoutePreview } from "./use-composer-route.ts"
 import { useVisibleSessionRead } from "./use-session-read.ts"
@@ -70,6 +88,80 @@ export function useSideChatConversation({
   const descriptor = useEngineStore((state) =>
     state.engines.find((entry) => entry.id === engineId),
   )
+  const draftLoading = useEngineStore(
+    (state) => !!engineId && state.catalogRefreshing.has(engineId),
+  )
+  const preferences = useEngineStore((state) =>
+    engineId && !sourceSessionId
+      ? enginePreferences(engineId, state, apiBase)
+      : undefined,
+  )
+  const [overrides, setOverrides] = useThreadScopeState<
+    readonly EngineConfigChoice[]
+  >(`${apiBase}:${tab.id}`, "engine.draftConfig", [])
+  const [parentConfig, setParentConfig] = useState(() => {
+    const state = useEngineStore.getState()
+    return sourceSessionId && sourceSessionId === state.snapshot?.session.id
+      ? {
+          controls: (state.view ?? projectEngineSession(state.snapshot)).chrome
+            .controls,
+          permissionMode: state.snapshot.session.selectedPermissionMode,
+        }
+      : undefined
+  })
+  useEffect(() => {
+    if (!engineId || sessionId) return
+    loadEnginePreferences(engineId)
+    void refreshDraftEngineCatalog(engineId)
+  }, [engineId, sessionId])
+  useEffect(() => {
+    if (!engineId || sessionId || !sourceSessionId || parentConfig) return
+    let active = true
+    void client
+      .request("engineSession/read", { sessionId: sourceSessionId })
+      .then(
+        (snapshot) => {
+          if (active)
+            setParentConfig({
+              controls: projectEngineSession(snapshot).chrome.controls,
+              permissionMode: snapshot.session.selectedPermissionMode,
+            })
+        },
+        (error: unknown) => {
+          if (active) setError(String(error))
+        },
+      )
+    return () => {
+      active = false
+    }
+  }, [client, engineId, sessionId, sourceSessionId, parentConfig])
+  const catalog = descriptor?.catalog
+  const parentControls =
+    parentConfig &&
+    (descriptor?.clientPermissionModes
+      ? withClientBypassMode(parentConfig.controls, parentConfig.permissionMode)
+      : parentConfig.controls)
+  const parentModel = parentControls?.find(isAcpModelControl)
+  const draftCatalog = parentControls
+    ? {
+        controls: parentControls,
+        modelOptions: {
+          ...catalog?.modelOptions,
+          ...(parentModel
+            ? { [parentModel.value]: acpModelDependencies(parentControls) }
+            : {}),
+        },
+      }
+    : catalog
+  const defaults =
+    parentControls?.map(({ id, value }) => ({
+      configId: id,
+      value,
+      explicit: false,
+    })) ??
+    preferences ??
+    []
+  const config = mergeEngineChoices(defaults, overrides)
   const activeTurnId = view?.activeTurnId
   useVisibleSessionRead(
     apiBase,
@@ -88,6 +180,9 @@ export function useSideChatConversation({
     routeError: nativeRouteError(preview, t),
     view,
     external,
+    config,
+    onRejectedConfig: (cause) =>
+      setOverrides((choices) => removeRejectedDraftChoice(choices, cause)),
   })
   const isStopping = !!activeTurnId && activeTurnId === stopping
   const onCancel = async () => {
@@ -111,9 +206,23 @@ export function useSideChatConversation({
         session: external?.session,
         descriptor,
         view: engine,
+        queue: external?.queue,
+        draftControls:
+          draftCatalog && resolveDraftControls(draftCatalog, config),
+        draftCommands: catalog?.commands,
+        draftLoading,
         onConfigure: async (configId: string, value: string) => {
-          if (!sessionId) return
           setError(undefined)
+          if (!sessionId) {
+            const edited = editDraftEngineChoices(draftCatalog, config, {
+              configId,
+              value,
+              explicit: true,
+            })
+            setOverrides(edited.filter(({ explicit }) => explicit))
+            if (!sourceSessionId) rememberEnginePreferences(engineId, edited)
+            return
+          }
           try {
             if (
               !(await client.request("engineSession/configure", {
@@ -195,7 +304,8 @@ export function useSideChatConversation({
       submission.anchorFailed || (!!sourceSessionId && !!sessionId && !view),
     activeTurnId,
     isStopping,
-    onSubmit: (parts: InputDraft) => void submission.submit(parts),
+    onSubmit: (parts: InputDraft, mode?: "auto" | "queue") =>
+      void submission.submit(parts, mode),
     onCancel: () => void onCancel(),
   }
 }

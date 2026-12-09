@@ -60,7 +60,7 @@ export function projectEngineSession(snapshot: EngineSessionSnapshot) {
 
 export function createEngineSessionProjection() {
   let controls: readonly AcpConfigControl[] = []
-  let commands: { name: string; description: string }[] = []
+  let commands: readonly AcpSlashCommand[] = []
   let usage: { used: number; size: number } | undefined
   let prompt: EnginePromptCapabilities | undefined
   const observed = createObservedProjection()
@@ -128,22 +128,7 @@ export function createEngineSessionProjection() {
             : {}),
         }
       }
-      if (
-        update.sessionUpdate === "available_commands_update" &&
-        Array.isArray(update.availableCommands)
-      )
-        commands = update.availableCommands.flatMap((command) => {
-          const { name, description } = acpRecord(command)
-          return typeof name === "string" && /^[\p{L}\p{N}_-]+$/u.test(name)
-            ? [
-                {
-                  name: `/${name}`,
-                  description:
-                    typeof description === "string" ? description : "",
-                },
-              ]
-            : []
-        })
+      commands = applyAcpCommands(commands, update)
       if (
         update.sessionUpdate === "usage_update" &&
         typeof update.used === "number" &&
@@ -543,6 +528,7 @@ function createObservedProjection(replay = false) {
           if (turn.background) settleTurnTools(turn, "interrupted")
         continue
       }
+      if (event.type === "interaction.settled") continue
       const wireTurnId = event.turnId
       if (event.type === "session.update") {
         const { update } = event
@@ -698,17 +684,22 @@ function createObservedProjection(replay = false) {
           continue
         addText(turn, event.channel, event.text, seq, at)
       } else if (event.type === "input.submitted") {
-        turn.input = {
+        const input: UserInput = {
           kind: "user_input",
           inputId: event.requestId,
           requestId: event.requestId,
           text: event.text,
           content: event.content ?? createUserInput(event.text),
+          ...(event.steered ? { steered: true } : {}),
           ...(event.content?.references === undefined
             ? {}
             : { contextAttachments: event.content.references }),
           at,
         }
+        if (event.steered) {
+          closeText(turn, at)
+          turn.entries.push(input)
+        } else turn.input = input
       } else if (event.type === "permission.requested") {
         if (permissions.has(event.requestId)) continue
         closeText(turn, at)
@@ -789,5 +780,7 @@ function settleTool(
 
 import {
   type AcpConfigControl,
+  type AcpSlashCommand,
+  applyAcpCommands,
   applyAcpConfig,
 } from "../protocol/acp-config.ts"

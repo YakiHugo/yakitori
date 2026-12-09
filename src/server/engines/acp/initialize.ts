@@ -1,5 +1,6 @@
 import type { EngineCapabilities } from "../engine.ts"
 import { type AcpStdioConnection, object } from "./stdio.ts"
+import { isJsonObject } from "../../../protocol/json.ts"
 
 export async function initializeAcp(
   connection: AcpStdioConnection,
@@ -9,6 +10,8 @@ export async function initializeAcp(
   result: Record<string, unknown>
   capabilities: EngineCapabilities
   supportsSessionClose: boolean
+  supportsSessionDelete: boolean
+  agentInfo?: Readonly<{ name?: string; version?: string }>
 }> {
   const timeout = setTimeout(
     () => void connection.close(new Error("ACP initialization timed out")),
@@ -37,8 +40,38 @@ export async function initializeAcp(
       meta !== null && typeof meta === "object" && "steering" in meta
         ? meta.steering
         : undefined
+    const agentInfo = isJsonObject(result.agentInfo) ? result.agentInfo : {}
+    const steeringAdvertised =
+      isJsonObject(steering) && steering.supported === true
+    const version =
+      typeof agentInfo.version === "string"
+        ? /^v?(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?(?:\+[\w.-]+)?$/.exec(
+            agentInfo.version,
+          )
+        : undefined
+    const antigravitySteering =
+      agentInfo.name === "Antigravity ACP Server" &&
+      !!version &&
+      (Number(version[1]) > 1 ||
+        (Number(version[1]) === 1 &&
+          (Number(version[2]) > 5 ||
+            (Number(version[2]) === 5 &&
+              (Number(version[3]) > 0 || !version[4])))))
     return {
       result,
+      ...(isJsonObject(result.agentInfo)
+        ? {
+            agentInfo: {
+              ...(typeof result.agentInfo.name === "string"
+                ? { name: result.agentInfo.name }
+                : {}),
+              ...(typeof result.agentInfo.version === "string"
+                ? { version: result.agentInfo.version }
+                : {}),
+            },
+          }
+        : {}),
+      supportsSessionDelete: isJsonObject(sessions.delete),
       supportsSessionClose:
         sessions.close !== null &&
         typeof sessions.close === "object" &&
@@ -51,15 +84,10 @@ export async function initializeAcp(
           sessions.fork !== null &&
           typeof sessions.fork === "object" &&
           !Array.isArray(sessions.fork),
-        steer: false,
+        steer: steeringAdvertised || antigravitySteering,
         queue: false,
         subagents: false,
-        ...(steering !== null &&
-        typeof steering === "object" &&
-        "supported" in steering &&
-        steering.supported === true
-          ? { steeringAdvertised: true }
-          : {}),
+        ...(steeringAdvertised ? { steeringAdvertised: true } : {}),
         ...(prompt.image === true || prompt.embeddedContext === true
           ? {
               prompt: {

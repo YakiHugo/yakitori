@@ -15,10 +15,12 @@ import { EngineSelector } from "../../src/gui/components/new-session-welcome.tsx
 import { SessionStatus } from "../../src/gui/components/session-status.tsx"
 import { useSessionRead } from "../../src/gui/hooks/use-session-read.ts"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
+import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
   cancelEngineTurn,
   clearEngineSelection,
   chooseNewEngine,
+  configureEngineSession,
   initialEngineState,
   initializeEngineSessions,
   selectEngineSession,
@@ -26,7 +28,11 @@ import {
   startNewEngineSession,
   useEngineStore,
 } from "../../src/gui/store/engine-store.ts"
-import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import { ApiErrorCode } from "../../src/protocol/application.ts"
+import {
+  useSessionStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/renderer-stores.ts"
 import { useSessionReadStore } from "../../src/gui/store/session-read-store.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import type {
@@ -148,7 +154,7 @@ describe("external engine workspace", () => {
       if (method === "engineSession/send") return accepted.promise
       if (method === "engineSession/read") return snapshot()
       if (method === "engine/list") return { engines: [engine] }
-      if (method === "engine/inspect") return engine
+      if (method === "engine/refreshCatalog") return engine
       return {}
     })
     chooseNewEngine(engine.id)
@@ -173,6 +179,102 @@ describe("external engine workspace", () => {
     )
     expect(editor.textContent).toBe("")
     expect(document.activeElement === editor).toBe(true)
+    expect(
+      request.mock.calls.some(
+        ([method]) =>
+          method === "engineSession/read" || method === "engine/list",
+      ),
+    ).toBe(false)
+  })
+
+  it("uses cached model-dependent draft controls and keeps text when creation rejects an explicit setting", async () => {
+    const model = {
+      id: "model",
+      kind: "model" as const,
+      label: "Model",
+      value: "fast",
+      options: [
+        { value: "fast", label: "Fast" },
+        { value: "slow", label: "Slow" },
+      ],
+    }
+    const effort = {
+      id: "thought_level",
+      kind: "config" as const,
+      category: "thought_level",
+      value: "low",
+      label: "Reasoning level",
+      options: [{ value: "low", label: "Low" }],
+    }
+    const slow = {
+      ...effort,
+      value: "high",
+      options: [{ value: "high", label: "High" }],
+    }
+    const cached = {
+      ...engine,
+      catalog: {
+        status: "ready" as const,
+        updatedAt: Date.now(),
+        capabilities: engine.capabilities,
+        controls: [model, effort],
+        modelOptions: { fast: [effort], slow: [slow] },
+        commands: [],
+      },
+    }
+    useEngineStore.setState({ engines: [cached] })
+    const changed = {
+      ...cached,
+      catalog: {
+        ...cached.catalog,
+        controls: [{ ...model, options: model.options.slice(0, 1) }, effort],
+      },
+    }
+    request.mockImplementation(async (method, params) => {
+      if (method === "engine/list") return { engines: [changed] }
+      if (method === "engineSession/create" && params.config?.length)
+        throw new ApiRequestError(
+          "Choose another option.",
+          ApiErrorCode.EngineConfigUnavailable,
+          {
+            configId: "model",
+            value: "slow",
+          },
+        )
+      if (method === "engineSession/create") return snapshot()
+      if (method === "engineSession/send")
+        return { status: "accepted", turnId: "sent" }
+      throw new Error(`Unexpected ${method}`)
+    })
+    chooseNewEngine(engine.id)
+    render(<EngineConversation />)
+    const picker = screen.getByRole("button", {
+      name: "Select model and effort",
+    })
+    expect(picker.textContent).toBe("FastLow")
+    await act(async () => {
+      await configureEngineSession("thought_level", "low")
+      await configureEngineSession("model", "slow")
+    })
+    expect(picker.textContent).toBe("SlowHigh")
+    expect(request.mock.calls).toEqual([])
+    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
+    await pastePrompt(editor, "Retain this draft")
+    await act(async () => fireEvent.keyDown(editor, { key: "Enter" }))
+    await waitFor(() =>
+      expect(screen.getByText(/Choose another option/)).toBeDefined(),
+    )
+    expect(editor.textContent).toBe("Retain this draft")
+    expect(picker.textContent).toBe("FastLow")
+    await act(async () => fireEvent.keyDown(editor, { key: "Enter" }))
+    await waitFor(() => expect(editor.textContent).toBe(""))
+    const creations = request.mock.calls.filter(
+      ([method]) => method === "engineSession/create",
+    )
+    expect(creations[0]?.[1].config).toEqual([
+      { configId: "model", value: "slow", explicit: true },
+    ])
+    expect(creations[1]?.[1].requestId).not.toBe(creations[0]?.[1].requestId)
   })
 
   it.each([
@@ -437,7 +539,7 @@ describe("external engine workspace", () => {
     expect(document.activeElement).toBe(screen.getByRole("slider"))
     expect(screen.queryByRole("group", { name: "Mode" })).toBeNull()
     await user.keyboard("{Escape}")
-    const mode = within(toolbar).getByRole("combobox", { name: "Mode" })
+    const mode = within(toolbar).getByRole("combobox", { name: "Mode: Ask" })
     mode.focus()
     await user.keyboard("{Enter}")
     expect(screen.queryByRole("option", { name: "Plan" })).toBeNull()
@@ -1553,11 +1655,46 @@ describe("external engine workspace", () => {
     responses[0]?.({ status: "accepted", turnId: "first" })
     await first
     expect(
-      localStorage.getItem("yakitori.enginePending:external_session"),
-    ).toBe(receipts[1])
+      JSON.parse(
+        localStorage.getItem("yakitori.enginePending:external_session") ?? "{}",
+      ),
+    ).toMatchObject({ requestId: receipts[1], text: "twice" })
     expect(useEngineStore.getState().pendingRequestId).toBe(receipts[1])
     responses[1]?.({ status: "accepted", turnId: "second" })
     await second
+    expect(
+      localStorage.getItem("yakitori.enginePending:external_session"),
+    ).toBeNull()
+  })
+
+  it("recovers an unadmitted input after a reload and only resends on explicit submission", async () => {
+    localStorage.setItem(
+      "yakitori.enginePending:external_session",
+      JSON.stringify({
+        requestId: "not-yet-admitted",
+        text: "Recover this input",
+        mode: "queue",
+      }),
+    )
+    request.mockImplementation(async (method) => {
+      if (method === "engineSession/read") return snapshot()
+      if (method === "engineSession/send")
+        return { status: "accepted", turnId: "retried" }
+      throw new Error(`Unexpected ${method}`)
+    })
+    await selectEngineSession(snapshot().session)
+    expect(useEngineStore.getState().draft.text).toBe("Recover this input")
+    expect(useEngineStore.getState().pendingRequestId).toBeUndefined()
+    expect(
+      request.mock.calls.some(([method]) => method === "engineSession/send"),
+    ).toBe(false)
+    await sendEngineInput("Recover this input")
+    expect(request).toHaveBeenCalledWith("engineSession/send", {
+      requestId: "not-yet-admitted",
+      sessionId: "external_session",
+      text: "Recover this input",
+      mode: "queue",
+    })
     expect(
       localStorage.getItem("yakitori.enginePending:external_session"),
     ).toBeNull()
@@ -1567,7 +1704,7 @@ describe("external engine workspace", () => {
     const creations: string[] = []
     let loseResponse = true
     request.mockImplementation(async (method, params) => {
-      if (method === "engine/inspect") return engine
+      if (method === "engine/refreshCatalog") return engine
       if (method === "engineSession/create") {
         creations.push(params.requestId)
         if (loseResponse) throw new Error("Connection closed after create")
@@ -1602,7 +1739,7 @@ describe("external engine workspace", () => {
   it("does not send after an asynchronous create returns to an abandoned draft", async () => {
     let complete: ((value: EngineSessionSnapshot) => void) | undefined
     request.mockImplementation((method) =>
-      method === "engine/inspect"
+      method === "engine/refreshCatalog"
         ? Promise.resolve(engine)
         : new Promise<EngineSessionSnapshot>((resolve) => {
             complete = resolve
@@ -1614,7 +1751,7 @@ describe("external engine workspace", () => {
     complete?.(snapshot())
     await pending
     expect(request.mock.calls.map(([method]) => method)).toEqual([
-      "engine/inspect",
+      "engine/refreshCatalog",
       "engineSession/create",
     ])
     expect(useEngineStore.getState().engineId).toBeUndefined()
@@ -1712,9 +1849,17 @@ describe("external engine workspace", () => {
       sessionId: "external_session",
       snapshot: snapshot(),
     })
-    request.mockImplementation(async (method) => {
-      if (method === "engineSession/send") throw new Error("Connection lost")
-      return snapshot()
+    let admission: EngineSessionSnapshot["requests"][number] | undefined
+    request.mockImplementation(async (method, params) => {
+      if (method === "engineSession/send") {
+        admission = {
+          requestId: params.requestId,
+          input: { requestId: params.requestId, text: params.text },
+          status: "unknown",
+        }
+        throw new Error("Connection lost")
+      }
+      return { ...snapshot(), requests: admission ? [admission] : [] }
     })
     await sendEngineInput("do once")
     expect(useEngineStore.getState().pendingRequestId).toMatch(/^request_/)
@@ -1723,8 +1868,10 @@ describe("external engine workspace", () => {
       request.mock.calls.filter(([method]) => method === "engineSession/send"),
     ).toHaveLength(1)
     expect(
-      localStorage.getItem("yakitori.enginePending:external_session"),
-    ).toMatch(/^request_/)
+      JSON.parse(
+        localStorage.getItem("yakitori.enginePending:external_session") ?? "{}",
+      ),
+    ).toMatchObject({ requestId: admission?.requestId, text: "do once" })
   })
   it("restores the saved external session ahead of a different first workbench row", async () => {
     const saved = snapshot()
@@ -1743,9 +1890,8 @@ describe("external engine workspace", () => {
     ).toEqual([["engineSession/read", { sessionId: saved.session.id }]])
   })
 
-  it("preserves the refreshed catalog when older startup and post-send reads finish", async () => {
+  it("uses pushed catalog refreshes without requesting the engine list after sending", async () => {
     const initial = Promise.withResolvers<{ engines: EngineDescriptor[] }>()
-    const afterSend = Promise.withResolvers<{ engines: EngineDescriptor[] }>()
     const history = snapshot()
     let listing = initial.promise
     request.mockImplementation(async (method) => {
@@ -1772,19 +1918,91 @@ describe("external engine workspace", () => {
     await boot
     expect(useEngineStore.getState().engines[0]?.label).toBe("Updated engine")
 
-    listing = afterSend.promise
-    const send = sendEngineInput("next")
-    await vi.waitFor(() =>
-      expect(request.mock.lastCall?.[0]).toBe("engine/list"),
-    )
+    request.mockClear()
+    await sendEngineInput("next")
+    expect(request.mock.calls.map(([method]) => method)).toEqual([
+      "engineSession/send",
+    ])
     listing = Promise.resolve({ engines: [{ ...engine, available: false }] })
     changed()
     await vi.waitFor(() =>
       expect(useEngineStore.getState().engines[0]?.available).toBe(false),
     )
-    afterSend.resolve({ engines: [engine] })
-    await send
     expect(useEngineStore.getState().engines[0]?.available).toBe(false)
     expect(useEngineStore.getState().sessionId).toBe(history.session.id)
+  })
+
+  it("executes workbench commands during an active external turn while configuration stays disabled", async () => {
+    const running = snapshot([
+      {
+        type: "session.update",
+        update: {
+          sessionUpdate: "session_initialized",
+          modes: {
+            currentModeId: "ask",
+            availableModes: [
+              { id: "ask", name: "Ask" },
+              { id: "execute", name: "Execute" },
+            ],
+          },
+        },
+      },
+      { type: "turn.status", turnId: "turn", status: "running" },
+    ])
+    request.mockImplementation(async (method) => {
+      if (method === "engineSession/read") return running
+      if (method === "engineSession/warm") return {}
+      if (method === "provider/configuration/read") return { providers: [] }
+      throw new Error(`Unexpected ${method}`)
+    })
+    const workspace = useWorkspaceStore.getState()
+    try {
+      await selectEngineSession(running.session)
+      workspace.setSession(running.session.id)
+      render(<EngineConversation />)
+      expect(
+        screen.getByRole<HTMLButtonElement>("combobox", { name: "Mode: Ask" })
+          .disabled,
+      ).toBe(true)
+      const editor = screen.getByRole("textbox", { name: "Message the Mate" })
+      await pastePrompt(editor, "/usage")
+      fireEvent.keyDown(editor, { key: "Enter" })
+      expect(useUiOverlayStore.getState().settingsSection).toBe("subscriptions")
+      await pastePrompt(editor, "/side")
+      fireEvent.keyDown(editor, { key: "Enter" })
+      if (editor.textContent) fireEvent.keyDown(editor, { key: "Enter" })
+      expect(useWorkspaceStore.getState().tabs).toContainEqual(
+        expect.objectContaining({
+          kind: "chat",
+          sourceSessionId: running.session.id,
+        }),
+      )
+      expect(
+        request.mock.calls.some(([method]) => method === "engineSession/send"),
+      ).toBe(false)
+    } finally {
+      useUiOverlayStore.getState().closeSettings()
+      useWorkspaceStore.setState(workspace, true)
+    }
+  })
+
+  it("warms a selected history session once the user starts typing", async () => {
+    request.mockImplementation(async (method) => {
+      if (method === "engineSession/read") return snapshot()
+      if (method === "engineSession/warm") return {}
+      throw new Error(`Unexpected ${method}`)
+    })
+    await selectEngineSession(snapshot().session)
+    render(<EngineConversation />)
+    expect(request.mock.calls.map(([method]) => method)).toEqual([
+      "engineSession/read",
+    ])
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Message the Mate" }),
+      "next",
+    )
+    expect(
+      request.mock.calls.filter(([method]) => method === "engineSession/warm"),
+    ).toEqual([["engineSession/warm", { sessionId: snapshot().session.id }]])
   })
 })

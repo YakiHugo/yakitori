@@ -12,6 +12,7 @@ import type { GoalStatus, ThreadGoal } from "./goal.ts"
 import type { GitInfo } from "./session-metadata.ts"
 import type { InputContent } from "./user-input.ts"
 export const ApiErrorCode = {
+  EngineConfigUnavailable: "engine_config_unavailable",
   Conflict: "conflict",
   Forbidden: "forbidden",
   InternalError: "internal_error",

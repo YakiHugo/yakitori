@@ -46,10 +46,29 @@ export type EngineDescriptor = Readonly<{
   kind: "native" | "acp"
   source?: "environment"
   googleSignIn?: true
-  bypassPermissions?: true
+  clientPermissionModes?: true
   available: boolean
   capabilities: EngineCapabilities
+  catalog?: EngineCatalog
 }>
+
+export type EngineConfigChoice = Readonly<{
+  configId: string
+  value: string
+  explicit?: boolean
+}>
+
+export type EngineCatalog = Readonly<{
+  status: "ready" | "stale"
+  updatedAt: number
+  agentVersion?: string
+  capabilities: EngineCapabilities
+  controls: readonly AcpConfigControl[]
+  modelOptions: Readonly<Record<string, readonly AcpConfigControl[]>>
+  commands: readonly AcpSlashCommand[]
+}>
+
+export const catalogRefreshIntervalMs = 15 * 60_000
 
 export type EngineSessionActivity = Readonly<{
   status: "idle" | "running" | "background" | "waiting_approval"
@@ -75,6 +94,8 @@ export type EngineSessionSummary = Readonly<{
   title?: string
   projectId?: string
   selectedModel?: string
+  selectedPermissionMode?: string
+  archivePending?: true
   placement?: "side"
   parentSessionId?: string
   inheritedContext?: EngineInheritedContext
@@ -89,6 +110,7 @@ export type EngineSessionSummary = Readonly<{
 
 export type EngineEvent =
   | Readonly<{ type: "observation.ended" }>
+  | Readonly<{ type: "interaction.settled" }>
   | Readonly<{ type: "turn.background"; turnId: string }>
   | Readonly<{
       type: "turn.status"
@@ -129,6 +151,7 @@ export type EngineEvent =
       turnId: string
       text: string
       content?: InputContent
+      steered?: true
     }>
   | Readonly<{
       type: "permission.resolved"
@@ -143,8 +166,34 @@ export type EngineSendResult =
       turnId: string
       inputId?: string
       replayed?: boolean
+      steered?: true
     }>
   | Readonly<{ status: "rejected"; reason: string }>
+  | Readonly<{ status: "queued"; queueId: string }>
+
+export type EngineQueuedInput = Readonly<{
+  id: string
+  requestId: string
+  text: string
+  content?: InputContent
+  createdAt: number
+}>
+
+export type EngineSessionQueue = Readonly<{
+  items: readonly EngineQueuedInput[]
+  paused: boolean
+  failure?: Readonly<{ queueId: string; reason: string }>
+}>
+
+export type EngineQueueAction =
+  | Readonly<{
+      action: "update"
+      queueId: string
+      text: string
+      content?: InputContent
+    }>
+  | Readonly<{ action: "reorder"; queueIds: readonly string[] }>
+  | Readonly<{ action: "cancel" | "start"; queueId: string }>
 
 export type EngineSessionSnapshot = Readonly<{
   session: EngineSessionSummary
@@ -158,10 +207,18 @@ export type EngineSessionSnapshot = Readonly<{
   requests: readonly Readonly<{
     requestId: string
     input: Readonly<{ requestId: string; text: string; content?: InputContent }>
-    status: "pending" | "accepted" | "rejected" | "terminal" | "unknown"
+    status:
+      | "queued"
+      | "pending"
+      | "accepted"
+      | "rejected"
+      | "terminal"
+      | "unknown"
     turnId?: string
+    queueId?: string
     reason?: string
   }>[]
+  queue?: EngineSessionQueue
 }>
 
 // The change cursor includes catalog and admission changes. Transcript seq remains
@@ -172,6 +229,7 @@ export type EngineSessionChange = Readonly<{
   event?: EngineSessionSnapshot["events"][number]
   receipts?: EngineSessionSnapshot["requests"]
   session?: EngineSessionSummary
+  queue?: EngineSessionQueue
 }>
 export type EngineChangePage = Readonly<{
   changes: readonly EngineSessionChange[]
@@ -194,13 +252,14 @@ export type EngineHistoryPage = Readonly<{
   sessions: readonly EngineHistorySession[]
   nextCursor?: string
   historyAccess: EngineHistoryAccess
+  needsRefresh?: true
 }>
 
 export type EngineRpcParams = {
-  "engineHistory/list": { engineId: string; cursor?: string }
+  "engineHistory/list": { engineId: string; cursor?: string; refresh?: boolean }
   "engineHistory/open": { engineId: string; historyId: string }
   "engine/list": Record<string, never>
-  "engine/inspect": { engineId: string }
+  "engine/refreshCatalog": { engineId: string; force?: boolean }
   "engine/probe": { id: string; configuration: AcpEngineSettings }
   "engineLogin/start": { engineId: string; loginId: string }
   "engineLogin/read": { engineId: string; loginId: string }
@@ -213,16 +272,19 @@ export type EngineRpcParams = {
     cwd?: string
     title?: string
     projectId?: string
+    config?: readonly EngineConfigChoice[]
   }
   "engineSession/createSideChat": {
     parentSessionId: string
     requestId: string
     throughSeq?: number
+    config?: readonly EngineConfigChoice[]
   }
   "engineSession/listSideChats": { parentSessionId: string }
   "engineSession/promote": { sessionId: string }
   "engineSession/list": Record<string, never>
   "engineSession/read": { sessionId: string }
+  "engineSession/warm": { sessionId: string }
   "engineSession/changes": { sessionId: string; afterSeq: number }
   "engineSession/subscribe": { sessionId: string }
   "engineSession/unsubscribe": { sessionId: string }
@@ -231,7 +293,9 @@ export type EngineRpcParams = {
     requestId: string
     text: string
     content?: InputContent
+    mode?: "auto" | "queue"
   }
+  "engineSession/queue": { sessionId: string } & EngineQueueAction
   "engineSession/cancel": { sessionId: string; turnId: string }
   "engineSession/configure": {
     sessionId: string
@@ -250,7 +314,7 @@ export type EngineRpcResponses = {
   "engineHistory/list": EngineHistoryPage
   "engineHistory/open": EngineSessionSummary
   "engine/list": { engines: readonly EngineDescriptor[] }
-  "engine/inspect": EngineDescriptor
+  "engine/refreshCatalog": EngineDescriptor
   "engine/probe": AcpProbeResult
   "engineLogin/start": EngineLoginState
   "engineLogin/read": EngineLoginState
@@ -263,16 +327,19 @@ export type EngineRpcResponses = {
   "engineSession/promote": EngineSessionSnapshot
   "engineSession/list": { sessions: readonly EngineSessionSummary[] }
   "engineSession/read": EngineSessionSnapshot
+  "engineSession/warm": Record<string, never>
   "engineSession/changes": EngineChangePage
   "engineSession/subscribe": { cursor: number }
   "engineSession/unsubscribe": Record<string, never>
   "engineSession/send": EngineSendResult
+  "engineSession/queue": boolean
   "engineSession/cancel": { status: "requested" | "not_running" }
   "engineSession/configure": boolean
   "engineSession/respondPermission": boolean
 }
 
 import type { ApiSideChatSummary } from "./application.ts"
+import type { AcpConfigControl, AcpSlashCommand } from "./acp-config.ts"
 import type { InputContent } from "./user-input.ts"
 
 export type EnginePromptCapabilities = Readonly<{

@@ -1,10 +1,27 @@
 import type { EventMetadata, ModelSelection } from "../../protocol/events.ts"
 import type {
+  EngineCatalog,
   EngineHistoryAccess,
   EnginePromptCapabilities,
 } from "../../protocol/engine.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
 import type { UserAttachment } from "../../protocol/asset-types.ts"
+import type { AcpConfigControl } from "../../protocol/acp-config.ts"
+
+export type EngineCatalogProbeResult = Omit<
+  EngineCatalog,
+  "status" | "updatedAt" | "commands"
+> & {
+  commands?: EngineCatalog["commands"]
+}
+
+export type EngineCatalogObservation = Omit<
+  EngineCatalogProbeResult,
+  "controls"
+> & {
+  // Omitted until config arrives. An empty list explicitly clears the controls.
+  controls?: EngineCatalog["controls"]
+}
 
 // An engine owns the complete agent loop and its context. Model providers are
 // internal to an engine; changing a provider does not change this binding.
@@ -70,11 +87,13 @@ export type EngineSendResult =
       turnId: string
       inputId?: string
       replayed?: boolean
+      steered?: true
     }>
   | Readonly<{ status: "rejected"; reason: string }>
 
 export type EngineEvent =
   | Readonly<{ type: "observation.ended" }>
+  | Readonly<{ type: "interaction.settled" }>
   | Readonly<{ type: "turn.background"; turnId: string }>
   | Readonly<{
       type: "turn.status"
@@ -118,13 +137,29 @@ export type EnginePermissionResponse = Readonly<{
 }>
 
 export class EngineSessionStateError extends Error {}
+export class EngineConfigUnavailableError extends EngineSessionStateError {
+  readonly configId: string
+  readonly value: string
+
+  constructor(configId: string, value: string) {
+    super(
+      `The selected setting for ${configId} (${value}) is no longer available. Choose another option.`,
+    )
+    this.configId = configId
+    this.value = value
+  }
+}
 
 export interface EngineAdapter {
   readonly id: string
   readonly capabilities: EngineCapabilities
   connect(): Promise<void>
+  probeCatalog?(
+    options?: Readonly<{ sweepModels?: boolean; cwd?: string }>,
+  ): Promise<EngineCatalogProbeResult>
+  configControls?(binding: EngineBinding): readonly AcpConfigControl[]
   listSessions?(
-    input: Readonly<{ cwd?: string; cursor?: string }>,
+    input: Readonly<{ cwd?: string; cursor?: string; pageLimit?: number }>,
   ): Promise<EngineHistoryPage>
   // Open an existing engine-owned conversation and observe its initial history
   // when supported. Later reconnects use bind and the persisted identity.
@@ -139,6 +174,8 @@ export interface EngineAdapter {
     input: Readonly<{
       projectId?: string
       selectedModel?: string
+      selectedPermissionMode?: string
+      expectConfig?: boolean
       recordIntent?: () => void
       openParentHistory?: (
         nativeFork: boolean,
@@ -153,8 +190,18 @@ export interface EngineAdapter {
     binding: EngineBinding,
   ): EnginePromptCapabilities | undefined
   hasParentHistoryTool?(binding: EngineBinding): boolean
+  canSteer?(binding: EngineBinding): boolean
+  hasPendingInteractions?(binding: EngineBinding): boolean
+  isConnected?(binding: EngineBinding): boolean
   // Acceptance is not completion. Reconnect must never replay an unknown send.
-  send(binding: EngineBinding, input: EngineInput): Promise<EngineSendResult>
+  // A dispatch guard runs after preparation, before admitting the prompt.
+  send(
+    binding: EngineBinding,
+    input: EngineInput,
+    beforeDispatch?: () =>
+      | Extract<EngineSendResult, { status: "rejected" }>
+      | undefined,
+  ): Promise<EngineSendResult>
   cancel(
     binding: EngineBinding,
     turnId: string,
@@ -168,7 +215,10 @@ export interface EngineAdapter {
     binding: EngineBinding,
     configId: string,
     value: string,
-    onModelSelected?: (model: string) => void,
+    onSelected?: (
+      field: "selectedModel" | "selectedPermissionMode",
+      value: string,
+    ) => void,
   ): Promise<boolean>
   subscribe(
     binding: EngineBinding,
@@ -177,6 +227,6 @@ export interface EngineAdapter {
   // Close by the persisted engine session ID, even after losing the original
   // prompt connection. A true result confirms that the session has stopped.
   tryCloseSession?(binding: EngineBinding, timeoutMs: number): Promise<boolean>
-  releaseBinding?(binding: EngineBinding): Promise<void>
+  releaseBinding?(binding: EngineBinding, destroy?: boolean): Promise<void>
   close(): Promise<void>
 }

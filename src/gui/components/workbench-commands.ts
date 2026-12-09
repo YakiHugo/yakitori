@@ -64,6 +64,7 @@ export function workbenchCommands(
         icon: command.icon,
         description: t(command.description),
         completeOnly: completeSide && command.name === "/side",
+        allowWhileBusy: true,
       },
     ]
   })

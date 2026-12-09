@@ -38,12 +38,68 @@ afterEach(async () => {
 })
 
 describe("external ACP v1 process boundary", () => {
-  it("records an advertised steering extension separately from client support", async () => {
-    const adapter = engine("steering")
+  it("sweeps dependent model options in one temporary ACP session and closes and deletes it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yakitori-acp-probe-test-"))
+    const trace = join(root, "trace.jsonl")
+    const adapter = createAcpEngine({
+      id: "catalog",
+      command: process.execPath,
+      args: [
+        fileURLToPath(
+          new URL("../fixtures/acp/catalog-session.mjs", import.meta.url),
+        ),
+      ],
+      env: { ACP_CATALOG_TRACE: trace },
+      openSessionMcp: async () => {
+        throw new Error("Probe must never open user MCP.")
+      },
+    })
+    try {
+      const result = await adapter.probeCatalog({ sweepModels: true })
+      expect(result).toMatchObject({
+        agentVersion: "1.5.0",
+        controls: [
+          { id: "model", value: "fast" },
+          { id: "thought_level", value: "low" },
+        ],
+        commands: [{ name: "/status" }],
+        modelOptions: {
+          fast: [{ id: "thought_level", value: "low" }],
+          slow: [{ id: "thought_level", value: "high" }],
+        },
+      })
+      const frames = (await readFile(trace, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+      expect(frames.map(([method]) => method)).toEqual([
+        "initialize",
+        "session/new",
+        "session/set_config_option",
+        "session/close",
+        "session/delete",
+      ])
+      expect(frames[1]?.[1].mcpServers).toEqual([])
+      await expect(realpath(frames[1]?.[1].cwd)).rejects.toMatchObject({
+        code: "ENOENT",
+      })
+    } finally {
+      await adapter.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    ["steering", true],
+    ["agy-1.5.0", true],
+    ["agy-1.5.0-beta.1", false],
+    ["agy-1.4.9", false],
+  ])("negotiates native steering for %s", async (mode, steer) => {
+    const adapter = engine(mode)
     await adapter.connect()
     expect(adapter.capabilities).toMatchObject({
-      steeringAdvertised: true,
-      steer: false,
+      ...(mode === "steering" ? { steeringAdvertised: true } : {}),
+      steer,
     })
   })
 

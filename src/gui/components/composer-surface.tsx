@@ -107,7 +107,6 @@ export function ComposerSurface({
   onResume,
   modelControls,
   modeControls,
-  fullAccess = false,
   importAttachments,
   readingAttachments,
   attachmentError,
@@ -149,7 +148,6 @@ export function ComposerSurface({
   onResume?: (() => void) | undefined
   modelControls: ReactNode
   modeControls?: ReactNode
-  fullAccess?: boolean | undefined
   importAttachments: ComposerAttachmentImport
   readingAttachments: boolean
   attachmentError?: string | undefined
@@ -980,11 +978,6 @@ export function ComposerSurface({
                   )}
                 </Button>
               )}
-              {fullAccess ? (
-                <span className="px-1.5 text-xs font-medium whitespace-nowrap text-amber-800 dark:text-amber-400">
-                  {t("Full access")}
-                </span>
-              ) : null}
               {modeControls}
             </div>
 

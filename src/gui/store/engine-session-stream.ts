@@ -20,6 +20,7 @@ export function openEngineSessionStream(
     view: ReturnType<ReturnType<typeof createEngineSessionProjection>["view"]>,
   ) => void,
   fail: (error: unknown) => void,
+  initialSnapshot?: EngineSessionSnapshot,
 ) {
   const owned = owners.get(rpc) ?? new Map<string, number>()
   owners.set(rpc, owned)
@@ -39,7 +40,7 @@ export function openEngineSessionStream(
       if (change.seq > cursor) pending.set(change.seq, change)
     let next = pending.get(cursor + 1)
     if (!next) return
-    let { session, requests } = snapshot
+    let { session, requests, queue } = snapshot
     while (next) {
       pending.delete(next.seq)
       cursor = next.seq
@@ -59,6 +60,7 @@ export function openEngineSessionStream(
           updated.set(receipt.requestId, receipt)
         requests = [...updated.values()]
       }
+      if (next.queue) queue = next.queue
       next = pending.get(cursor + 1)
     }
     // The renderer consumes the projection. Materialize an immutable raw transcript
@@ -71,6 +73,7 @@ export function openEngineSessionStream(
       requests,
       cursor,
       history: "observed",
+      ...(queue === undefined ? {} : { queue }),
       get events() {
         events ??= captured.slice(0, length)
         return events
@@ -79,10 +82,7 @@ export function openEngineSessionStream(
     render(snapshot, projection.view(snapshot))
   }
 
-  async function replaceSnapshot() {
-    snapshot = undefined
-    cursor = 0
-    const initial = await rpc.request("engineSession/read", { sessionId: id })
+  function seed(initial: EngineSessionSnapshot) {
     if (closed) return
     snapshot = initial
     cursor = initial.cursor ?? 0
@@ -92,6 +92,12 @@ export function openEngineSessionStream(
     for (const seq of pending.keys()) if (seq <= cursor) pending.delete(seq)
     render(initial, projection.view(initial))
     apply([])
+  }
+
+  async function replaceSnapshot() {
+    snapshot = undefined
+    cursor = 0
+    seed(await rpc.request("engineSession/read", { sessionId: id }))
   }
 
   async function refresh(resubscribe = false): Promise<void> {
@@ -163,6 +169,7 @@ export function openEngineSessionStream(
     apply([])
     if (snapshot && pending.size) void refresh()
   })
+  if (initialSnapshot) seed(initialSnapshot)
   return {
     id,
     refresh,

@@ -4,6 +4,7 @@ import type {
   EngineSessionActivity,
   EngineSessionChange,
   EngineSessionSnapshot,
+  EngineSessionQueue,
   EngineSessionSummary,
 } from "../protocol/engine.ts"
 
@@ -16,7 +17,7 @@ export function initializeExternalSessionChanges(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS external_turn_receipts ON external_requests(session_id,json_extract(data,'$.turnId')) WHERE json_valid(data);
     CREATE TABLE IF NOT EXISTS external_changes (
       session_id TEXT NOT NULL REFERENCES external_sessions(id) ON DELETE CASCADE,
-      seq INTEGER NOT NULL, event_seq INTEGER, receipts TEXT, summary TEXT,
+      seq INTEGER NOT NULL, event_seq INTEGER, receipts TEXT, summary TEXT, queue TEXT,
       PRIMARY KEY(session_id, seq)
     );
     CREATE TABLE IF NOT EXISTS external_activity_turns (
@@ -32,6 +33,13 @@ export function initializeExternalSessionChanges(db: DatabaseSync): void {
       tool_id TEXT NOT NULL, turn_id TEXT NOT NULL, PRIMARY KEY(session_id, tool_id)
     );
   `)
+  if (
+    !db
+      .prepare("PRAGMA table_info(external_changes)")
+      .all()
+      .some(({ name }) => name === "queue")
+  )
+    db.exec("ALTER TABLE external_changes ADD COLUMN queue TEXT")
   if (
     db
       .prepare(
@@ -212,12 +220,13 @@ export function recordExternalChange(
   event?: Observed,
   receipts?: readonly Receipt[],
   session?: EngineSessionSummary,
+  queue?: EngineSessionQueue,
 ): EngineSessionChange {
   // Catalog-only changes can be written in autocommit mode. Selecting the head
   // inside INSERT serializes allocation with the trigger that advances it.
   const row = db
-    .prepare(`INSERT INTO external_changes(session_id,seq,event_seq,receipts,summary)
-      SELECT ?, next_seq, ?, ?, json_set(?, '$.revision', next_seq)
+    .prepare(`INSERT INTO external_changes(session_id,seq,event_seq,receipts,summary,queue)
+      SELECT ?, next_seq, ?, ?, json_set(?, '$.revision', next_seq), ?
       FROM (SELECT coalesce((SELECT change_seq FROM external_session_heads WHERE session_id=?),0)+1 AS next_seq)
       RETURNING seq`)
     .get(
@@ -227,6 +236,7 @@ export function recordExternalChange(
         ? JSON.stringify(receipts.map(({ input: _, ...receipt }) => receipt))
         : null,
       session ? JSON.stringify(session) : null,
+      queue === undefined ? null : JSON.stringify(queue),
       id,
     )
   if (!row) throw new Error("External change was not recorded.")
@@ -238,6 +248,7 @@ export function recordExternalChange(
     ...(event ? { event } : {}),
     ...(receipts?.length ? { receipts } : {}),
     ...(session ? { session } : {}),
+    ...(queue ? { queue } : {}),
   }
 }
 
@@ -249,7 +260,7 @@ export function readExternalChanges(
   const watermark = externalChangeCursor(db, id)
   // Bound each catch-up response so a returning client can render between pages.
   const rows = db
-    .prepare(`SELECT c.seq,c.receipts,c.summary,e.data AS event
+    .prepare(`SELECT c.seq,c.receipts,c.summary,c.queue,e.data AS event
     FROM external_changes c LEFT JOIN external_events e ON c.session_id=e.session_id AND c.event_seq=e.seq
     WHERE c.session_id=? AND c.seq>? ORDER BY c.seq LIMIT 128`)
     .all(id, afterSeq)
@@ -281,6 +292,9 @@ export function readExternalChanges(
         ? {}
         : { session: JSON.parse(String(row.summary)) as EngineSessionSummary }),
       ...(receipts ? { receipts } : {}),
+      ...(row.queue === null
+        ? {}
+        : { queue: JSON.parse(String(row.queue)) as EngineSessionQueue }),
     }
   })
   return { changes, watermark }

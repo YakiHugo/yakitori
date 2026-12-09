@@ -47,11 +47,13 @@ import type { SessionStreamSnapshot } from "./session-turn-history.ts"
 
 export class ApiRequestError extends Error {
   readonly code: ApiErrorCode | undefined
+  readonly data: unknown
 
-  constructor(message: string, code?: ApiErrorCode) {
+  constructor(message: string, code?: ApiErrorCode, data?: unknown) {
     super(message)
     this.name = "ApiRequestError"
     this.code = code
+    this.data = data
   }
 }
 
@@ -887,5 +889,5 @@ function toApiRequestError(error: unknown): ApiRequestError {
     typeof data === "object" && data !== null && "code" in data
       ? (data.code as ApiErrorCode)
       : undefined
-  return new ApiRequestError(message, code)
+  return new ApiRequestError(message, code, data)
 }

@@ -21,26 +21,80 @@ type CatalogEntry = {
   localSessionId?: string
 }
 
+// Bound one explicit refresh even when the engine has a very long history.
+const historyRefreshPageLimit = 5
+const uncached: EngineHistoryPage = {
+  sessions: [],
+  historyAccess: "list",
+  needsRefresh: true,
+}
+
 // Handles are scoped to this configured adapter. Replacing the executable or
 // account invalidates pages from the old engine before they can be opened.
 export class EngineHistory {
   readonly #engine: EngineAdapter
   readonly #service: ExternalSessionService
   readonly #catalog = new Map<string, CatalogEntry>()
+  readonly #cacheGeneration: (() => number) | undefined
+  #generation: number | undefined
+  #cached: EngineHistoryPage | undefined
+  #refreshing: Promise<EngineHistoryPage> | undefined
 
-  constructor(engine: EngineAdapter, service: ExternalSessionService) {
+  constructor(
+    engine: EngineAdapter,
+    service: ExternalSessionService,
+    cacheGeneration?: () => number,
+  ) {
     this.#engine = engine
     this.#service = service
+    this.#cacheGeneration = cacheGeneration
   }
 
-  async list(cursor?: string): Promise<EngineHistoryPage> {
+  #checkGeneration() {
+    const generation = this.#cacheGeneration?.()
+    if (generation === this.#generation) return
+    this.#generation = generation
+    this.#cached = undefined
+    this.#refreshing = undefined
+    this.#catalog.clear()
+  }
+
+  async list(cursor?: string, refresh = false): Promise<EngineHistoryPage> {
+    this.#checkGeneration()
+    if (!this.#cacheGeneration) return this.#fetch(cursor)
+    if (!refresh) return this.#cached ?? uncached
+    if (this.#refreshing) return this.#refreshing
+    const pending = this.#fetch(cursor)
+      .then((page) => {
+        if (page.needsRefresh) return this.#cached ?? page
+        const sessions = new Map(
+          (cursor === undefined ? [] : (this.#cached?.sessions ?? [])).map(
+            (row) => [row.historyId, row],
+          ),
+        )
+        for (const row of page.sessions) sessions.set(row.historyId, row)
+        this.#cached = { ...page, sessions: [...sessions.values()] }
+        return this.#cached
+      })
+      .finally(() => {
+        if (this.#refreshing === pending) this.#refreshing = undefined
+      })
+    this.#refreshing = pending
+    return pending
+  }
+
+  async #fetch(cursor?: string): Promise<EngineHistoryPage> {
     if (!this.#engine.listSessions)
       throw new EngineSessionStateError(
         "This engine does not support listing history.",
       )
-    const page = await this.#engine.listSessions(
-      cursor === undefined ? {} : { cursor },
-    )
+    const generation = this.#generation
+    const page = await this.#engine.listSessions({
+      ...(cursor === undefined ? {} : { cursor }),
+      ...(this.#cacheGeneration ? { pageLimit: historyRefreshPageLimit } : {}),
+    })
+    this.#checkGeneration()
+    if (this.#generation !== generation) return uncached
     const sessions: EngineHistorySession[] = []
     for (const row of page.sessions) {
       const bindings = this.#service.historyBindings(row.engineSessionId)
@@ -71,6 +125,7 @@ export class EngineHistory {
   }
 
   async open(historyId: string): Promise<string> {
+    this.#checkGeneration()
     const row = Array.from(this.#catalog.values()).find(
       (entry) => entry.historyId === historyId,
     )
@@ -109,6 +164,7 @@ export class EngineHistory {
           )
         throw error
       }
+      this.#checkGeneration()
       if (this.#catalog.get(row.engineSessionId)?.historyId !== historyId)
         throw new EngineSessionStateError(
           "Refresh engine history and choose the conversation again.",
@@ -116,11 +172,30 @@ export class EngineHistory {
     }
     const session = await this.#service.openHistory(row)
     const current = this.#catalog.get(row.engineSessionId)
-    if (current?.historyId === historyId) current.localSessionId = session.id
+    if (current?.historyId === historyId) {
+      current.localSessionId = session.id
+      if (this.#cached)
+        this.#cached = {
+          ...this.#cached,
+          sessions: this.#cached.sessions.map((item) =>
+            item.historyId === historyId
+              ? { ...item, localSessionId: session.id }
+              : item,
+          ),
+        }
+    }
     return session.id
   }
 
   forget(engineSessionId: string): void {
+    const row = this.#catalog.get(engineSessionId)
     this.#catalog.delete(engineSessionId)
+    if (this.#cached && row)
+      this.#cached = {
+        ...this.#cached,
+        sessions: this.#cached.sessions.filter(
+          ({ historyId }) => historyId !== row.historyId,
+        ),
+      }
   }
 }

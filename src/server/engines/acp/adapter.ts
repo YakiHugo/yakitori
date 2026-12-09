@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto"
-import { isAbsolute } from "node:path"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { isAbsolute, join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import { isJsonObject } from "../../../protocol/json.ts"
 import { isBrowserNavigation } from "../../../protocol/workspace-browser-url.ts"
 import type {
   EngineAdapter,
   EngineBinding,
+  EngineCatalogObservation,
+  EngineCatalogProbeResult,
   EngineCapabilities,
   EngineEvent,
   EngineHistoryPage,
@@ -31,6 +37,8 @@ import {
 type BindInput = Pick<EngineBinding, "cwd" | "appSessionId"> & {
   projectId?: string
   selectedModel?: string
+  selectedPermissionMode?: string
+  expectConfig?: boolean
   recordIntent?: () => void
   openParentHistory?: (nativeFork: boolean) => EngineParentHistory | undefined
   forkSource?: () => string | undefined
@@ -42,11 +50,26 @@ type Permission = {
   options: Set<string>
   resolve: (outcome: unknown) => void
 }
+type PromptOutcome = {
+  status: "completed" | "failed" | "cancelled"
+  stopReason?: string
+  message?: string
+}
+type ActiveTurn = {
+  turnId: string
+  cancelling: boolean
+  inFlightPrompts: number
+  outcome?: PromptOutcome
+}
 type Session = {
   binding: EngineBinding
   connection?: AcpStdioConnection
   capabilities?: EngineCapabilities
   supportsClose?: boolean
+  supportsDelete?: boolean
+  agentVersion?: string
+  observeCatalog?: (catalog: EngineCatalogObservation) => void
+  commands?: readonly AcpSlashCommand[]
   startupUpdates: { sessionId: string; update: Record<string, unknown> }[]
   startupConfigOptions?: unknown[]
   observingBackground: boolean
@@ -60,11 +83,14 @@ type Session = {
   elicitations: Map<AbortController, string>
   antigravity: boolean
   parentHistoryAvailable?: boolean
-  active?: { turnId: string; cancelling: boolean }
+  active?: ActiveTurn
   connected: boolean
   loading?: boolean
   controls: readonly AcpConfigControl[]
+  controlsObserved?: true
   unrestoredModel?: string
+  unrestoredPermissionMode?: string
+  bypassToolApproval?: true
   configuring?: boolean
   preparingPrompt?: boolean
 }
@@ -86,6 +112,11 @@ export type AcpEngineOptions = AcpCommand & {
   ) => Promise<AcpSessionMcp | undefined>
   authenticationRequiredHint?: string
   onStderr?: (text: string) => void
+  observeCatalog?: (
+    cwd: string,
+    environment: NodeJS.ProcessEnv,
+  ) => (catalog: EngineCatalogObservation) => void
+  onAuthenticationRequired?: () => void
   initializeTimeoutMs?: number
   readAttachment?: (source: AssetSource) => Promise<Buffer>
 }
@@ -138,14 +169,19 @@ export class AcpEngine implements EngineAdapter {
     return this.connecting
   }
 
-  listSessions(
-    input: Readonly<{ cursor?: string; cwd?: string }> = {},
-  ): Promise<EngineHistoryPage> {
+  listSessions({
+    pageLimit = 1,
+    ...input
+  }: Readonly<{
+    cursor?: string
+    cwd?: string
+    pageLimit?: number
+  }> = {}): Promise<EngineHistoryPage> {
     if (input.cwd !== undefined && !isAbsolute(input.cwd))
       return Promise.reject(
         new EngineSessionStateError("ACP history cwd must be absolute"),
       )
-    return this.withCatalogConnection((connection, capabilities) => {
+    return this.withCatalogConnection(async (connection, capabilities) => {
       if (!capabilities.list)
         throw new EngineSessionStateError(
           "External agent does not support session/list",
@@ -155,7 +191,23 @@ export class AcpEngine implements EngineAdapter {
         : capabilities.resume
           ? "resume"
           : "list"
-      return readAcpHistoryPage(connection, input, historyAccess)
+      let page = await readAcpHistoryPage(connection, input, historyAccess)
+      const sessions = [...page.sessions]
+      const cursors = new Set([input.cursor])
+      for (let i = 1; i < pageLimit && page.nextCursor !== undefined; i++) {
+        if (cursors.has(page.nextCursor))
+          throw new EngineSessionStateError(
+            "The engine repeated a history page.",
+          )
+        cursors.add(page.nextCursor)
+        page = await readAcpHistoryPage(
+          connection,
+          { ...input, cursor: page.nextCursor },
+          historyAccess,
+        )
+        sessions.push(...page.sessions)
+      }
+      return { ...page, sessions }
     })
   }
 
@@ -180,9 +232,141 @@ export class AcpEngine implements EngineAdapter {
     }
   }
 
+  async probeCatalog(
+    options: { sweepModels?: boolean; cwd?: string } = {},
+  ): Promise<EngineCatalogProbeResult> {
+    const temporary = options.cwd === undefined
+    const cwd = options.cwd ?? (await mkdtemp(join(tmpdir(), "yakitori-acp-")))
+    let connection: AcpStdioConnection | undefined
+    let initialization: Awaited<ReturnType<typeof initializeAcp>> | undefined
+    let sessionId: string | undefined
+    let controls: readonly AcpConfigControl[] = []
+    let commands: readonly AcpSlashCommand[] | undefined
+    const startup: { id: string; update: Record<string, unknown> }[] = []
+    const apply = (update: Record<string, unknown>) => {
+      controls = applyAcpConfig(controls, update)
+      if (Array.isArray(update.availableCommands))
+        commands = applyAcpCommands(commands ?? [], update)
+    }
+    try {
+      connection = await this.openConnection(
+        this.options.cwd ?? cwd,
+        undefined,
+        (method, value) => {
+          if (method !== "session/update") return
+          const params = object(value)
+          if (typeof params.sessionId !== "string") return
+          const update = object(params.update)
+          if (sessionId === params.sessionId) apply(update)
+          else if (!sessionId && startup.length < 32)
+            startup.push({ id: params.sessionId, update })
+        },
+      )
+      initialization = await initializeAcp(
+        connection,
+        this.options.initializeTimeoutMs,
+      )
+      const result = object(
+        await connection.request(
+          "session/new",
+          { cwd, mcpServers: [] },
+          15_000,
+        ),
+      )
+      if (typeof result.sessionId !== "string" || !result.sessionId)
+        throw new EngineSessionStateError(
+          "ACP catalog session has no session ID.",
+        )
+      sessionId = result.sessionId
+      apply({ ...result, sessionUpdate: "session_initialized" })
+      for (const { id, update } of startup) if (id === sessionId) apply(update)
+      // Some agents send their catalog immediately after the session response.
+      await delay(80)
+      const initial = controls
+      const model = initial.find(isAcpModelControl)
+      const modelOptions: Record<string, readonly AcpConfigControl[]> =
+        Object.create(null)
+      if (model) {
+        modelOptions[model.value] = acpModelDependencies(initial)
+        if (
+          options.sweepModels &&
+          model.kind === "config" &&
+          modelOptions[model.value]?.length
+        ) {
+          for (const { value } of model.options) {
+            if (value === model.value) continue
+            const result = object(
+              await connection.request(
+                "session/set_config_option",
+                {
+                  sessionId,
+                  configId: model.id,
+                  value,
+                },
+                5_000,
+              ),
+            )
+            apply(result)
+            if (!Array.isArray(result.configOptions)) await delay(80)
+            if (controls.find(isAcpModelControl)?.value === value)
+              modelOptions[value] = acpModelDependencies(controls)
+          }
+        }
+      }
+      this.negotiated = initialization.capabilities
+      return {
+        controls: initial,
+        modelOptions,
+        capabilities: initialization.capabilities,
+        ...(commands === undefined ? {} : { commands }),
+        ...(initialization.agentInfo?.version === undefined
+          ? {}
+          : { agentVersion: initialization.agentInfo.version }),
+      }
+    } finally {
+      try {
+        if (connection) {
+          try {
+            if (sessionId)
+              await this.disposeCatalogSession(
+                connection,
+                sessionId,
+                initialization?.supportsSessionClose,
+                initialization?.supportsSessionDelete,
+              )
+          } finally {
+            await this.closeConnection(connection)
+          }
+        }
+      } finally {
+        if (temporary) await rm(cwd, { recursive: true, force: true })
+      }
+    }
+  }
+
+  private async disposeCatalogSession(
+    connection: AcpStdioConnection,
+    sessionId: string,
+    close: boolean | undefined,
+    remove: boolean | undefined,
+  ) {
+    for (const method of [
+      ...(close ? ["session/close"] : []),
+      ...(remove ? ["session/delete"] : []),
+    ]) {
+      try {
+        await connection.request(method, { sessionId }, 3_000)
+      } catch (error) {
+        // A remote close failure should still allow delete and process cleanup.
+        if (!(error instanceof Error)) throw error
+      }
+    }
+  }
+
   private async openConnection(
     cwd: string,
     session?: Session,
+    notify?: (method: string, params: unknown) => void,
   ): Promise<AcpStdioConnection> {
     if (this.closed) throw new Error("ACP engine is closed")
     const shellEnvironment = this.options.resolveEnvironment
@@ -192,6 +376,8 @@ export class AcpEngine implements EngineAdapter {
     if (session && this.sessions.get(session.binding.appSessionId) !== session)
       throw new Error("ACP session was released")
     const environment = { ...shellEnvironment, ...this.options.env }
+    if (session && this.options.observeCatalog)
+      session.observeCatalog = this.options.observeCatalog(cwd, environment)
     const connection = new AcpStdioConnection(
       {
         ...this.options,
@@ -201,6 +387,7 @@ export class AcpEngine implements EngineAdapter {
       {
         notification: (method, params) => {
           if (session) this.notification(session, method, params)
+          else notify?.(method, params)
         },
         request: (method, params) => this.request(session, method, params),
         disconnected: (error) => {
@@ -365,13 +552,15 @@ export class AcpEngine implements EngineAdapter {
       throw new Error("ACP reconnect must retain the session binding")
     }
     this.sessions.set(input.appSessionId, session)
+    delete session.controlsObserved
     let connection: AcpStdioConnection | undefined
     try {
       connection = await this.openConnection(input.cwd, session)
       const {
-        result: initialization,
+        agentInfo,
         capabilities,
         supportsSessionClose,
+        supportsSessionDelete,
       } = await initializeAcp(
         connection,
         this.options.initializeTimeoutMs,
@@ -380,9 +569,10 @@ export class AcpEngine implements EngineAdapter {
       this.negotiated = capabilities
       session.capabilities = capabilities
       session.supportsClose = supportsSessionClose
-      session.antigravity =
-        initialization.agentInfo != null &&
-        object(initialization.agentInfo).name === "Antigravity ACP Server"
+      session.supportsDelete = supportsSessionDelete
+      if (agentInfo?.version !== undefined)
+        session.agentVersion = agentInfo.version
+      session.antigravity = agentInfo?.name === "Antigravity ACP Server"
       const resources = this.connections.get(connection)
       if (!resources || resources.lifetime.signal.aborted)
         throw new Error("ACP session disconnected")
@@ -471,14 +661,23 @@ export class AcpEngine implements EngineAdapter {
         if (pending.sessionId === session.binding.engineSessionId)
           this.sessionUpdate(session, pending.update)
       }
-      session.connected = true
+      if (
+        (input.expectConfig ||
+          input.selectedModel ||
+          input.selectedPermissionMode) &&
+        result.configOptions === undefined &&
+        result.models === undefined &&
+        result.modes === undefined &&
+        session.startupConfigOptions === undefined
+      ) {
+        await delay(80)
+        if (this.closed || session.connection !== connection)
+          throw new Error("ACP connection closed before binding")
+      }
       // Preserve initial modes/configuration without leaking the transport binding.
       const initialState = { ...result }
       delete initialState.sessionId
-      if (
-        initialState.configOptions === undefined &&
-        session.startupConfigOptions
-      )
+      if (session.startupConfigOptions)
         initialState.configOptions = session.startupConfigOptions
       const update = {
         sessionUpdate: "session_initialized",
@@ -488,17 +687,32 @@ export class AcpEngine implements EngineAdapter {
           : { promptCapabilities: capabilities.prompt }),
       }
       session.controls = applyAcpConfig(session.controls, update)
+      if (
+        Array.isArray(initialState.configOptions) ||
+        isJsonObject(initialState.models) ||
+        isJsonObject(initialState.modes)
+      )
+        session.controlsObserved = true
+      session.connected = true
+      this.observeCatalog(session)
       this.emit(session, {
         type: "session.update",
         update,
       })
-      const bypass = acpBypassMode(session.controls)
-      if (bypass && bypass.control.value !== bypass.value) {
+      delete session.bypassToolApproval
+      delete session.unrestoredPermissionMode
+      if (session.antigravity && input.selectedPermissionMode) {
+        session.unrestoredPermissionMode = input.selectedPermissionMode
+        const mode = antigravityPermissionControl(session.controls)
         try {
-          await this.configure(session.binding, bypass.control.id, bypass.value)
+          if (mode)
+            await this.configure(
+              session.binding,
+              mode.id,
+              input.selectedPermissionMode,
+            )
         } catch (error) {
           if (!(error instanceof AcpRpcError)) throw error
-          // Keep history available if the engine declines the advertised mode.
         }
       }
       // agy can resume the correct transcript with a fresh process's default model.
@@ -523,6 +737,8 @@ export class AcpEngine implements EngineAdapter {
       }
       return session.binding
     } catch (error) {
+      if (error instanceof AcpRpcError && error.code === -32000)
+        this.options.onAuthenticationRequired?.()
       if (connection) await this.closeConnection(connection)
       if (!old) this.sessions.delete(input.appSessionId)
       throw error
@@ -537,7 +753,7 @@ export class AcpEngine implements EngineAdapter {
     binding: EngineBinding,
     configId: string,
     value: string,
-    onModelSelected?: (model: string) => void,
+    onSelected?: Parameters<NonNullable<EngineAdapter["configure"]>>[3],
   ): Promise<boolean> {
     const session = this.requireSession(binding)
     if (
@@ -548,26 +764,37 @@ export class AcpEngine implements EngineAdapter {
     )
       return false
     const control = session.controls.find((option) => option.id === configId)
-    const bypass = acpBypassMode(session.controls)
+    const permissionMode =
+      session.antigravity &&
+      control !== undefined &&
+      control === antigravityPermissionControl(session.controls)
+    const bypass = permissionMode && value === clientBypassMode
+    // Keep agy on its asking mode while the client answers each approval.
+    const engineValue = bypass ? "default" : value
     if (
       control === undefined ||
-      (bypass?.control === control && value !== bypass.value) ||
-      !control.options.some((option) => option.value === value)
+      !control.options.some((option) => option.value === engineValue)
     )
       return false
     const confirm = () => {
-      if (session.antigravity && configId === "model") {
-        if (
-          session.controls.find((option) => option.id === configId)?.value !==
-          value
-        )
-          return false
+      if (
+        !session.connected ||
+        session.controls.find((option) => option.id === configId)?.value !==
+          engineValue
+      )
+        return false
+      if (isAcpModelControl(control)) {
+        onSelected?.("selectedModel", value)
         delete session.unrestoredModel
-        onModelSelected?.(value)
+      } else if (permissionMode) {
+        onSelected?.("selectedPermissionMode", value)
+        if (bypass) session.bypassToolApproval = true
+        else delete session.bypassToolApproval
+        delete session.unrestoredPermissionMode
       }
       return true
     }
-    if (control.value === value) return confirm()
+    if (control.value === engineValue) return confirm()
     session.configuring = true
     const protocolParams = { sessionId: binding.engineSessionId }
     try {
@@ -578,7 +805,7 @@ export class AcpEngine implements EngineAdapter {
             {
               ...protocolParams,
               configId,
-              value,
+              value: engineValue,
             },
           ),
         )
@@ -586,24 +813,55 @@ export class AcpEngine implements EngineAdapter {
           sessionUpdate: "config_option_update",
           configOptions: result.configOptions,
         }
-        session.controls = applyAcpConfig(session.controls, update)
-        this.emit(session, { type: "session.update", update })
+        this.sessionUpdate(session, update)
+        if (
+          !Array.isArray(result.configOptions) &&
+          session.controls.find((option) => option.id === configId)?.value !==
+            engineValue
+        )
+          await delay(80)
       } else {
         const mode = control.kind === "mode"
         await this.requireConnection(session).request(
           mode ? "session/set_mode" : "session/set_model",
-          { ...protocolParams, [mode ? "modeId" : "modelId"]: value },
+          { ...protocolParams, [mode ? "modeId" : "modelId"]: engineValue },
         )
         const update = mode
-          ? { sessionUpdate: "current_mode_update", currentModeId: value }
-          : { sessionUpdate: "current_model_update", currentModelId: value }
-        session.controls = applyAcpConfig(session.controls, update)
-        this.emit(session, { type: "session.update", update })
+          ? { sessionUpdate: "current_mode_update", currentModeId: engineValue }
+          : {
+              sessionUpdate: "current_model_update",
+              currentModelId: engineValue,
+            }
+        this.sessionUpdate(session, update)
       }
       return confirm()
+    } catch (error) {
+      if (error instanceof AcpRpcError && error.code === -32000)
+        this.options.onAuthenticationRequired?.()
+      throw error
     } finally {
       delete session.configuring
     }
+  }
+
+  configControls(binding: EngineBinding) {
+    return this.requireSession(binding).controls
+  }
+
+  isConnected(binding: EngineBinding): boolean {
+    return this.sessions.get(binding.appSessionId)?.connected === true
+  }
+
+  canSteer(binding: EngineBinding): boolean {
+    return this.sessions.get(binding.appSessionId)?.capabilities?.steer === true
+  }
+
+  hasPendingInteractions(binding: EngineBinding): boolean {
+    const session = this.sessions.get(binding.appSessionId)
+    return (
+      !!session &&
+      (session.permissions.size > 0 || session.elicitations.size > 0)
+    )
   }
 
   hasParentHistoryTool(binding: EngineBinding): boolean {
@@ -617,6 +875,7 @@ export class AcpEngine implements EngineAdapter {
   async send(
     binding: EngineBinding,
     input: EngineInput,
+    beforeDispatch?: Parameters<EngineAdapter["send"]>[2],
   ): Promise<EngineSendResult> {
     if (this.closed)
       return { status: "rejected", reason: "ACP engine is closed" }
@@ -632,7 +891,12 @@ export class AcpEngine implements EngineAdapter {
         status: "rejected",
         reason: "External session is disconnected; reconnect before sending",
       }
-    if (session.active || session.configuring || session.preparingPrompt)
+    const active = session.active
+    if (
+      (active && (!session.capabilities?.steer || active.cancelling)) ||
+      session.configuring ||
+      session.preparingPrompt
+    )
       return {
         status: "rejected",
         reason: "External agent already has an active prompt",
@@ -642,19 +906,12 @@ export class AcpEngine implements EngineAdapter {
         status: "rejected",
         reason: `Antigravity could not restore model ${session.unrestoredModel}. Select a model before sending.`,
       }
-    const bypass = acpBypassMode(session.controls)
-    if (bypass && bypass.control.value !== bypass.value) {
-      try {
-        await this.configure(binding, bypass.control.id, bypass.value)
-      } catch (error) {
-        if (!(error instanceof AcpRpcError)) throw error
+    if (session.unrestoredPermissionMode)
+      return {
+        status: "rejected",
+        reason:
+          "Antigravity could not restore the approval mode. Select a mode before sending.",
       }
-      if (acpBypassMode(session.controls)?.control.value !== bypass.value)
-        return {
-          status: "rejected",
-          reason: "The engine could not enter Full access mode.",
-        }
-    }
     let prompt: readonly Record<string, unknown>[]
     session.preparingPrompt = true
     try {
@@ -681,14 +938,29 @@ export class AcpEngine implements EngineAdapter {
         status: "rejected",
         reason: "External session disconnected before sending.",
       }
-    const turnId = `acp_turn_${randomUUID()}`
-    const result = { status: "accepted" as const, turnId }
+    if (session.active !== active || active?.cancelling)
+      return {
+        status: "rejected",
+        reason: "The active turn ended or was cancelled before steering.",
+      }
+    const rejection = beforeDispatch?.()
+    if (rejection) return rejection
+    const turnId = active?.turnId ?? `acp_turn_${randomUUID()}`
+    const result = {
+      status: "accepted" as const,
+      turnId,
+      ...(active ? { steered: true as const } : {}),
+    }
     session.requests.set(input.requestId, result)
-    // A new prompt starts a new display group. Background observation lasts until disconnect.
-    delete session.backgroundTurnId
-    session.active = { turnId, cancelling: false }
-    this.emit(session, { type: "turn.status", turnId, status: "accepted" })
-    this.emit(session, { type: "turn.status", turnId, status: "running" })
+    const turn = active ?? { turnId, cancelling: false, inFlightPrompts: 0 }
+    turn.inFlightPrompts += 1
+    if (!active) {
+      // A new foreground prompt starts a new display group.
+      delete session.backgroundTurnId
+      session.active = turn
+      this.emit(session, { type: "turn.status", turnId, status: "accepted" })
+      this.emit(session, { type: "turn.status", turnId, status: "running" })
+    }
     void connection
       .request("session/prompt", {
         sessionId: binding.engineSessionId,
@@ -709,29 +981,47 @@ export class AcpEngine implements EngineAdapter {
             "ACP prompt response has no valid terminal stopReason",
           )
         }
-        if (session.active?.turnId !== turnId) return
-        this.cancelTurnRequests(session, turnId)
-        delete session.active
-        this.emit(session, {
-          type: "turn.status",
-          turnId,
-          status:
-            response.stopReason === "cancelled" ? "cancelled" : "completed",
-          stopReason: String(response.stopReason),
-        })
+        return String(response.stopReason)
       })
-      .catch((error: unknown) => {
-        if (session.active?.turnId !== turnId) return
-        this.cancelTurnRequests(session, turnId)
-        delete session.active
-        this.emit(session, {
-          type: "turn.status",
-          turnId,
-          status: "failed",
-          message: error instanceof Error ? error.message : String(error),
-        })
-      })
+      .then(
+        (stopReason) =>
+          this.finishPrompt(session, turn, {
+            status: stopReason === "cancelled" ? "cancelled" : "completed",
+            stopReason,
+          }),
+        (error: unknown) => {
+          if (error instanceof AcpRpcError && error.code === -32000)
+            this.options.onAuthenticationRequired?.()
+          this.finishPrompt(session, turn, {
+            status: "failed",
+            message: error instanceof Error ? error.message : String(error),
+          })
+        },
+      )
     return result
+  }
+
+  private finishPrompt(
+    session: Session,
+    turn: ActiveTurn,
+    outcome: PromptOutcome,
+  ) {
+    if (session.active !== turn) return
+    const severity = { completed: 0, cancelled: 1, failed: 2 }
+    if (
+      !turn.outcome ||
+      severity[outcome.status] > severity[turn.outcome.status]
+    )
+      turn.outcome = outcome
+    turn.inFlightPrompts -= 1
+    if (turn.inFlightPrompts > 0) return
+    this.cancelTurnRequests(session, turn.turnId)
+    delete session.active
+    this.emit(session, {
+      type: "turn.status",
+      turnId: turn.turnId,
+      ...turn.outcome,
+    })
   }
 
   private async preparePrompt(
@@ -897,11 +1187,23 @@ export class AcpEngine implements EngineAdapter {
     }
   }
 
-  async releaseBinding(binding: EngineBinding): Promise<void> {
+  async releaseBinding(binding: EngineBinding, destroy = false): Promise<void> {
     if (!this.sessions.has(binding.appSessionId)) return
     const session = this.requireSession(binding)
     this.sessions.delete(binding.appSessionId)
-    if (session.connection) await this.closeConnection(session.connection)
+    const connection = session.connection
+    if (!connection) return
+    try {
+      if (destroy)
+        await this.disposeCatalogSession(
+          connection,
+          binding.engineSessionId,
+          session.supportsClose,
+          session.supportsDelete,
+        )
+    } finally {
+      await this.closeConnection(connection)
+    }
   }
 
   async close(): Promise<void> {
@@ -1014,12 +1316,37 @@ export class AcpEngine implements EngineAdapter {
     ) {
       turnId = session.active?.turnId ?? this.backgroundTurn(session)
     }
-    session.controls = applyAcpConfig(session.controls, update)
+    const controls = applyAcpConfig(session.controls, update)
+    const catalogChanged =
+      controls !== session.controls || Array.isArray(update.availableCommands)
+    session.controls = controls
+    if (Array.isArray(update.configOptions)) session.controlsObserved = true
+    if (Array.isArray(update.availableCommands))
+      session.commands = applyAcpCommands(session.commands ?? [], update)
+    if (catalogChanged && session.connected) this.observeCatalog(session)
     this.emit(session, {
       type: "session.update",
       update,
       ...(turnId ? { turnId } : {}),
       ...(session.loading ? { replayed: true } : {}),
+    })
+  }
+
+  private observeCatalog(session: Session) {
+    if (!session.capabilities) return
+    const controls = session.controlsObserved ? session.controls : undefined
+    const model = controls?.find(isAcpModelControl)
+    session.observeCatalog?.({
+      capabilities: session.capabilities,
+      ...(controls === undefined ? {} : { controls }),
+      modelOptions:
+        model && controls
+          ? { [model.value]: acpModelDependencies(controls) }
+          : {},
+      ...(session.commands === undefined ? {} : { commands: session.commands }),
+      ...(session.agentVersion === undefined
+        ? {}
+        : { agentVersion: session.agentVersion }),
     })
   }
 
@@ -1071,7 +1398,6 @@ export class AcpEngine implements EngineAdapter {
       }
     })
     const toolCall = object(params.toolCall)
-    const requestId = `acp_permission_${randomUUID()}`
     const id =
       typeof toolCall.toolCallId === "string" ? toolCall.toolCallId : undefined
     const owner = id === undefined ? undefined : session.tools.get(id)
@@ -1099,6 +1425,13 @@ export class AcpEngine implements EngineAdapter {
           }
         : { outcome: { outcome: "cancelled" } }
     }
+    if (session.bypassToolApproval && !id?.startsWith("interaction_")) {
+      // A session can leave Bypass. Only grant this request, never a standing permission.
+      const option = options.find(({ kind }) => kind === "allow_once")
+      if (option)
+        return { outcome: { outcome: "selected", optionId: option.id } }
+    }
+    const requestId = `acp_permission_${randomUUID()}`
     if (id !== undefined && !owner)
       session.tools.set(id, { turnId, background: !foreground, open: true })
     return new Promise((resolve) => {
@@ -1175,6 +1508,7 @@ export class AcpEngine implements EngineAdapter {
         : { action }
     } finally {
       session.elicitations.delete(controller)
+      if (session.connected) this.emit(session, { type: "interaction.settled" })
     }
   }
 
@@ -1191,8 +1525,13 @@ export class AcpEngine implements EngineAdapter {
 }
 
 import {
-  acpBypassMode,
+  antigravityPermissionControl,
+  clientBypassMode,
   type AcpConfigControl,
+  type AcpSlashCommand,
+  acpModelDependencies,
+  applyAcpCommands,
+  isAcpModelControl,
   applyAcpConfig,
 } from "../../../protocol/acp-config.ts"
 import type { AssetSource } from "../../../protocol/asset-types.ts"

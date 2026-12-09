@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { EngineSessionStateError } from "./engines/engine.ts"
+import type { EngineConfigChoice } from "../protocol/engine.ts"
 
 // ACP session/new has no idempotency key. Persist the intent immediately before
 // binding. A failed connection or local validation can still be retried.
@@ -9,6 +10,7 @@ export type ExternalSessionCreate = Readonly<{
   projectId?: string
   title?: string
   requestId?: string
+  config?: readonly EngineConfigChoice[]
 }>
 
 export class ExternalSessionCreation<Session> {
@@ -22,6 +24,14 @@ export class ExternalSessionCreation<Session> {
   constructor(database: DatabaseSync, engineId: string) {
     this.#database = database
     this.#engineId = engineId
+  }
+
+  clearRejectedIntent(sessionId: string) {
+    this.#database
+      .prepare(
+        "DELETE FROM external_creations WHERE engine_id=? AND session_id=?",
+      )
+      .run(this.#engineId, sessionId)
   }
 
   create(

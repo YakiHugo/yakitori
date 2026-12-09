@@ -15,7 +15,7 @@ import {
   Viewport,
 } from "@radix-ui/react-select"
 import { Check, ChevronDown, ChevronUp } from "lucide-react"
-import { type ComponentProps, useState } from "react"
+import { type ComponentProps, type ReactNode, useState } from "react"
 import { cn } from "../../lib/utils.ts"
 import "./select.css"
 
@@ -37,6 +37,11 @@ type SelectProps<T extends string | number> = Omit<
   required?: boolean
   size?: "default" | "sm"
   variant?: "outline" | "ghost"
+  triggerContent?: ReactNode
+  optionDetails?: (option: SelectOption<T>) => Readonly<{
+    icon: ReactNode
+    description?: string
+  }>
 }
 
 export function Select<T extends string | number>({
@@ -50,6 +55,8 @@ export function Select<T extends string | number>({
   className,
   size = "default",
   variant = "outline",
+  triggerContent,
+  optionDetails,
   ...props
 }: SelectProps<T>) {
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null)
@@ -69,19 +76,38 @@ export function Select<T extends string | number>({
         options: [option],
       })
   }
-  const renderOption = (option: SelectOption<T>) => (
-    <Item
-      key={option.value}
-      value={`value:${option.value}`}
-      disabled={option.disabled}
-      className="ui-select-item"
-    >
-      <ItemText>{option.label}</ItemText>
-      <ItemIndicator className="ui-select-indicator">
-        <Check size={14} />
-      </ItemIndicator>
-    </Item>
-  )
+  const renderOption = (option: SelectOption<T>) => {
+    const details = optionDetails?.(option)
+    return (
+      <Item
+        key={option.value}
+        value={`value:${option.value}`}
+        disabled={option.disabled}
+        aria-description={details?.description}
+        data-detailed={details ? "" : undefined}
+        className="ui-select-item"
+      >
+        {details ? (
+          <>
+            <span className="ui-select-item-icon">{details.icon}</span>
+            <span className="ui-select-item-copy">
+              <ItemText>{option.label}</ItemText>
+              {details.description ? (
+                <span aria-hidden="true" className="ui-select-item-description">
+                  {details.description}
+                </span>
+              ) : null}
+            </span>
+          </>
+        ) : (
+          <ItemText>{option.label}</ItemText>
+        )}
+        <ItemIndicator className="ui-select-indicator">
+          <Check size={14} />
+        </ItemIndicator>
+      </Item>
+    )
+  }
   return (
     <Root
       value={selected ? `value:${selected.value}` : ""}
@@ -101,20 +127,26 @@ export function Select<T extends string | number>({
         className={cn("ui-select-trigger", className)}
         {...props}
       >
-        <Value placeholder={placeholder} />
-        <Icon asChild>
-          <ChevronDown
-            aria-hidden="true"
-            size={14}
-            className="ui-select-chevron"
-          />
-        </Icon>
+        {triggerContent ?? (
+          <>
+            <Value placeholder={placeholder} />
+            <Icon asChild>
+              <ChevronDown
+                aria-hidden="true"
+                size={14}
+                className="ui-select-chevron"
+              />
+            </Icon>
+          </>
+        )}
       </Trigger>
       {/* Keep the popup inside a native dialog's top layer when used in one. */}
       <Portal container={trigger?.closest("dialog") ?? undefined}>
         <Content
           className="ui-select-content"
+          data-detailed={optionDetails ? "" : undefined}
           position="popper"
+          align={optionDetails ? "start" : undefined}
           sideOffset={6}
           collisionPadding={8}
           onEscapeKeyDown={(event) => event.stopPropagation()}

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react"
+import { resolveDraftControls } from "../../protocol/acp-config.ts"
 import { externalWorkbenchSession } from "../../protocol/workbench.ts"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
@@ -8,6 +9,7 @@ import {
   answerEnginePermission,
   cancelEngineTurn,
   configureEngineSession,
+  currentDraftEngineChoices,
   sendEngineInput,
   useEngineStore,
 } from "../store/engine-store.ts"
@@ -146,7 +148,7 @@ export function EngineConversation() {
               ),
             })),
         }}
-        onSubmit={(draft) => {
+        onSubmit={(draft, mode) => {
           const submitted = useEngineStore.getState().draft
           const parent =
             snapshot?.session.id === sessionId ? snapshot : undefined
@@ -201,10 +203,24 @@ export function EngineConversation() {
           void sendEngineInput(
             inputContentText(content),
             content.attachments.length || excerpts.length ? content : undefined,
+            mode,
           )
         }}
         onCancel={cancel}
         onConfigure={configureEngineSession}
+        queue={snapshot?.queue}
+        draftControls={
+          !sessionId && descriptor?.catalog
+            ? resolveDraftControls(
+                descriptor.catalog,
+                currentDraftEngineChoices(state),
+              )
+            : undefined
+        }
+        draftCommands={descriptor?.catalog?.commands}
+        draftLoading={
+          !!state.engineId && state.catalogRefreshing.has(state.engineId)
+        }
         onRespondPermission={(turnId, requestId, option) => {
           if (useEngineStore.getState().sessionId === sessionId)
             return answerEnginePermission(turnId, requestId, option)
@@ -222,6 +238,15 @@ export function EngineConversation() {
             </details>
           )
         }
+        footerNotice={
+          summary?.archivePending ? (
+            <p role="status" className="px-4 text-sm text-muted-foreground">
+              {t(
+                "This conversation will be archived when the active reply finishes.",
+              )}
+            </p>
+          ) : undefined
+        }
         composerReplacement={
           sidebarEntry?.archived && sessionId ? (
             <ArchivedConversationBar
@@ -229,16 +254,14 @@ export function EngineConversation() {
               stopping={state.stopping}
               onRestore={() =>
                 workbenchSession &&
-                void useSidebarStore
-                  .getState()
-                  .changeSidebar(
-                    {
-                      type: "session",
-                      sessionId: workbenchSession.id,
-                      archived: false,
-                    },
-                    workbenchSession,
-                  )
+                void useSidebarStore.getState().changeSidebar(
+                  {
+                    type: "session",
+                    sessionId: workbenchSession.id,
+                    archived: false,
+                  },
+                  workbenchSession,
+                )
               }
               onInterrupt={
                 activeTurn === undefined ? undefined : () => cancel(activeTurn)

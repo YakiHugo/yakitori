@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronLeft, Zap } from "lucide-react"
+import { Check, ChevronLeft, Zap } from "lucide-react"
 import {
   type CSSProperties,
   type ReactNode,
@@ -753,10 +753,6 @@ function ModelPicker({
             </span>
           </>
         )}
-        <ChevronDown
-          aria-hidden="true"
-          className="ui-select-chevron size-3.5"
-        />
       </button>
       {menu !== undefined ? (
         <div

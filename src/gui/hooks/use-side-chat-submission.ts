@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
-import type { EngineSessionSnapshot } from "../../protocol/engine.ts"
+import type {
+  EngineConfigChoice,
+  EngineSessionSnapshot,
+} from "../../protocol/engine.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
 import type { ExecutionView } from "../../protocol/execution-view.ts"
 import {
@@ -19,7 +22,11 @@ import {
   type PendingAdmission,
 } from "../input-recovery-memory.ts"
 import type { AppRpcClient } from "../lib/rpc-client.ts"
-import { selectEngineSession } from "../store/engine-store.ts"
+import {
+  isRejectedDraftConfig,
+  reloadEngineDescriptors,
+  selectEngineSession,
+} from "../store/engine-store.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 import {
   selectWorkspacePresentation,
@@ -39,6 +46,8 @@ export function useSideChatSubmission({
   routeError,
   view,
   external,
+  config,
+  onRejectedConfig,
 }: {
   tab: ChatTab
   cwd: string | undefined
@@ -49,6 +58,8 @@ export function useSideChatSubmission({
   routeError: string | undefined
   view: ExecutionView | undefined
   external: EngineSessionSnapshot | undefined
+  config?: readonly EngineConfigChoice[]
+  onRejectedConfig?: (error: unknown) => void
 }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()
@@ -137,7 +148,8 @@ export function useSideChatSubmission({
     if (
       accepted?.kind === "user_input" ||
       receipt?.status === "accepted" ||
-      receipt?.status === "terminal"
+      receipt?.status === "terminal" ||
+      receipt?.status === "queued"
     ) {
       if (!engineId && accepted?.kind === "user_input")
         inputAttachmentOwnership.promote(
@@ -152,10 +164,10 @@ export function useSideChatSubmission({
   useEffect(() => {
     if (view || external) reconcile()
   }, [view, external])
-  const submit = async (parts: InputDraft) => {
+  const submit = async (parts: InputDraft, mode?: "auto" | "queue") => {
     if (
       submitting.current ||
-      activeTurnId ||
+      (!engineId && activeTurnId) ||
       routeError ||
       (!hasInputDraft(parts) && !tab.excerpts.length)
     )
@@ -194,16 +206,19 @@ export function useSideChatSubmission({
         }
         if (source.engineId) {
           const throughSeq = source.throughSeq ?? (await observedAnchor.current)
+          const choices = config?.length ? { config } : {}
           const result = source.source
             ? await client.request("engineSession/createSideChat", {
                 parentSessionId: source.source,
                 requestId: draftId.current,
                 ...(throughSeq === undefined ? {} : { throughSeq }),
+                ...choices,
               })
             : await client.request("engineSession/create", {
                 engineId: source.engineId,
                 requestId: draftId.current,
                 ...location,
+                ...choices,
               })
           id = result.session.id
         } else {
@@ -224,6 +239,7 @@ export function useSideChatSubmission({
           requestId: request.requestId,
           text: inputContentText(content),
           content,
+          ...(mode === undefined ? {} : { mode }),
         })
         if (result.status === "rejected") {
           inputRecoveryMemory.acknowledgeAdmission(request)
@@ -265,6 +281,10 @@ export function useSideChatSubmission({
         }
       }
     } catch (cause) {
+      if (isRejectedDraftConfig(cause)) {
+        onRejectedConfig?.(cause)
+        void reloadEngineDescriptors().catch(console.error)
+      }
       if (attempt.current === request && mounted.current)
         setError(String(cause))
     } finally {
