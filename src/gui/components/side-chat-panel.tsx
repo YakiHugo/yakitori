@@ -1,6 +1,5 @@
 import { MessageCirclePlus } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
-import type { ExecutionEntry } from "../../protocol/execution-view.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
 import { useChatInterrupt } from "../hooks/use-chat-interrupt.ts"
 import type { ScrollPosition } from "../hooks/use-pinned-scroll.ts"
@@ -21,7 +20,6 @@ import {
 
 type ChatTab = Extract<WorkspaceTab, { kind: "chat" }>
 type ReadingPosition = ScrollPosition & { expanded: boolean }
-export type SentExcerptInput = Extract<ExecutionEntry, { kind: "user_input" }>
 
 function readPosition(key: string): ReadingPosition {
   const saved = localStorage.getItem(key)
@@ -55,17 +53,11 @@ export function SideChatPanel({
   cwd,
   apiBase,
   active,
-  onSentExcerpts,
 }: Readonly<{
   tab: ChatTab
   cwd?: string | undefined
   apiBase: string
   active: boolean
-  onSentExcerpts?(
-    tabId: string,
-    sessionId: string,
-    inputs: readonly SentExcerptInput[],
-  ): void
 }>) {
   const { t } = useTranslation()
   const { id: tabId, sessionId } = tab
@@ -117,18 +109,6 @@ export function SideChatPanel({
     expanded,
     revealInherited: () => changeExpanded(true),
   })
-  const entries = view?.entries
-  useEffect(() => {
-    if (active && sessionId && onSentExcerpts)
-      onSentExcerpts(
-        tabId,
-        sessionId,
-        entries?.filter(
-          (entry): entry is SentExcerptInput =>
-            entry.kind === "user_input" && !!entry.contextAttachments?.length,
-        ) ?? [],
-      )
-  }, [active, sessionId, onSentExcerpts, tabId, entries])
   const lastDraft = useRef(tab.draft)
   lastDraft.current = tab.draft
   useEffect(

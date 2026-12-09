@@ -1884,6 +1884,57 @@ test("an ACP side command sends to its own conversation and reopens from its par
   }
 })
 
+test("sending a side chat quote clears its source marker and keeps the sent annotation", async ({
+  page,
+}) => {
+  const environment = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: environment.root,
+      env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    await page.goto(server.url)
+    await runFauxTurn(page)
+    const source = page
+      .getByRole("main")
+      .getByText("Hello from faux.", { exact: true })
+    await source.evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      window.getSelection()?.removeAllRanges()
+      window.getSelection()?.addRange(range)
+      element.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))
+    })
+    await page.getByRole("button", { name: "Ask in side chat" }).click()
+
+    const marker = page.getByRole("button", { name: /^Open excerpt 1 in / })
+    await expect(marker).toBeVisible()
+    const side = page.locator("[data-side-chat-id]")
+    await side
+      .getByRole("textbox", { name: "Message side chat" })
+      .fill("Explain the quoted passage")
+    await side.getByRole("button", { name: "Send side chat message" }).click()
+    await expect(
+      side.getByText("Hello from faux.", { exact: true }),
+    ).toBeVisible()
+    const sources = side.getByRole("region", { name: "Message sources" })
+    await sources.getByRole("button", { name: "1 annotation" }).click()
+    await expect(
+      page.getByRole("dialog", { name: "Annotations" }),
+    ).toContainText("Hello from faux.")
+    await expect(marker).toHaveCount(0)
+  } finally {
+    try {
+      await server?.stop()
+    } finally {
+      await environment.cleanup()
+    }
+  }
+})
+
 test("side chat history survives closing, reopening and promotion", async ({
   page,
 }, testInfo) => {
