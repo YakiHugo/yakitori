@@ -470,6 +470,20 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
         ? sessionScope(params)
         : { kind: "global", name: "sidebar" },
     async invoke(params, context) {
+      if (
+        isRecord(params) &&
+        params.type === "session" &&
+        typeof params.sessionId === "string" &&
+        params.archived === true &&
+        params.title === undefined &&
+        params.sectionId === undefined &&
+        context.engines?.hasSession(params.sessionId)
+      ) {
+        context.engines.requestArchive(params.sessionId)
+        return {
+          result: adaptHandlerResult(await context.handlers.readSidebar()),
+        }
+      }
       const result = adaptHandlerResult(
         await context.handlers.updateSidebar(params),
       )

@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto"
-import { existsSync, realpathSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  realpathSync,
+  unwatchFile,
+  watchFile,
+  writeFileSync,
+} from "node:fs"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { setTimeout as delay } from "node:timers/promises"
@@ -8,6 +14,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { pngImageBase64 } from "../images.ts"
 
 const mode = process.argv[2] ?? "resume"
+const permissionFixture = mode === "agy-permissions"
 const send = (message) =>
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
 const reply = (id, result) => send({ id, result })
@@ -56,8 +63,10 @@ const historyCwd = process.env.ACP_HISTORY_CWD ?? process.cwd()
 const remoteIds = ["fixture:history/first", "fixture:history/second"]
 let resumedId
 let pendingPermission
+let steeringPrompt
 let effort = "fast"
 let accessMode = "default"
+let executionMode = "auto"
 let parentHistory
 let forkedFrom
 const accessOptions = [
@@ -75,6 +84,22 @@ const configOptions = () => [
           category: "mode",
           currentValue: accessMode,
           options: accessOptions.map(({ id, name }) => ({ value: id, name })),
+        },
+      ]
+    : []),
+  ...(mode === "config-bypass" || permissionFixture
+    ? [
+        {
+          type: "select",
+          id: permissionFixture ? "mode" : "collaboration_mode",
+          name: "Execution mode",
+          category: "mode",
+          currentValue: executionMode,
+          options: [
+            { value: "default", name: "Default" },
+            { value: "accept-edits", name: "Accept edits" },
+            { value: "auto", name: "Auto" },
+          ],
         },
       ]
     : []),
@@ -100,6 +125,11 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   const m = JSON.parse(line)
   if (m.method === "initialize") {
     if (
+      permissionFixture &&
+      process.argv.includes("--dangerously-skip-permissions")
+    )
+      process.exit(23)
+    if (
       m.params.protocolVersion !== 1 ||
       m.params.clientCapabilities.terminal !== false ||
       m.params.clientCapabilities.fs.readTextFile !== false
@@ -119,13 +149,22 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
             ? { fork: {} }
             : mode.startsWith("close-")
               ? { close: {} }
-              : ["history", "resume", "config", "rejected-new"].includes(mode)
+              : permissionFixture ||
+                  ["history", "resume", "config", "rejected-new"].includes(mode)
                 ? { resume: {}, list: {} }
                 : mode.startsWith("catalog-")
                   ? { list: {} }
                   : {},
       },
       authMethods: [],
+      ...(mode.startsWith("agy-")
+        ? {
+            agentInfo: {
+              name: "Antigravity ACP Server",
+              version: permissionFixture ? "1.5.25" : mode.slice(4),
+            },
+          }
+        : {}),
       ...(mode === "steering"
         ? { _meta: { steering: { supported: true } } }
         : {}),
@@ -141,7 +180,10 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       })
       return
     }
-    if (["resume", "config", "rejected-new"].includes(mode)) {
+    if (
+      permissionFixture ||
+      ["resume", "config", "rejected-new"].includes(mode)
+    ) {
       reply(m.id, { sessions: [] })
       return
     }
@@ -215,7 +257,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     })
     reply(m.id, {
       sessionId,
-      ...(["config", "config-bypass"].includes(mode)
+      ...(permissionFixture || ["config", "config-bypass"].includes(mode)
         ? { configOptions: configOptions() }
         : {}),
       ...(mode === "legacy-bypass"
@@ -234,7 +276,18 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       return
     }
     if (
-      !["config", "config-bypass"].includes(mode) ||
+      (mode === "config-bypass" &&
+        m.params.configId === "collaboration_mode") ||
+      (permissionFixture && m.params.configId === "mode")
+    ) {
+      if (!["default", "accept-edits", "auto"].includes(m.params.value))
+        process.exit(24)
+      executionMode = m.params.value
+      reply(m.id, { configOptions: configOptions() })
+      return
+    }
+    if (
+      (!permissionFixture && !["config", "config-bypass"].includes(mode)) ||
       m.params.configId !== "thought_level" ||
       m.params.value !== "deep"
     )
@@ -269,7 +322,10 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     }
     resumedId = m.params.sessionId
     if (m.method === "session/resume") {
-      if (!["history", "resume", "config", "rejected-new"].includes(mode))
+      if (
+        !permissionFixture &&
+        !["history", "resume", "config", "rejected-new"].includes(mode)
+      )
         process.exit(13)
     } else if (mode === "history") {
       update(resumedId, {
@@ -306,12 +362,38 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       })
       text(m.params.sessionId, "Replayed reply")
     } else process.exit(14)
-    reply(m.id, {})
+    reply(m.id, permissionFixture ? { configOptions: configOptions() } : {})
   } else if (m.method === "session/prompt") {
     prompt = m
     const prefix = m.params.prompt[0].text
     const isSideChat = prefix?.startsWith("Yakitori side conversation request ")
     const content = (isSideChat ? m.params.prompt[1]?.text : prefix) ?? ""
+    if (content === "hold for steer") {
+      steeringPrompt = m
+      text(m.params.sessionId, "Original prompt is running.")
+      return
+    }
+    if (content === "steer with permission" && steeringPrompt) {
+      reply(steeringPrompt.id, { stopReason: "end_turn" })
+      steeringPrompt = undefined
+      pendingPermission = m
+      send({
+        id: "permission:opaque",
+        method: "session/request_permission",
+        params: {
+          sessionId: m.params.sessionId,
+          toolCall: { toolCallId: "tool1", title: "Finish steering" },
+          options: [
+            {
+              optionId: "opaque:allow/once",
+              name: "Allow this",
+              kind: "allow_once",
+            },
+          ],
+        },
+      })
+      return
+    }
     if (content === "inspect access mode") {
       text(m.params.sessionId, `Access mode: ${accessMode}`)
       reply(m.id, { stopReason: "end_turn" })
@@ -597,7 +679,20 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       return
     }
     text(m.params.sessionId, "first")
-    if (content === "permission" || content === "cancel-permission") {
+    if (permissionFixture && content === "inspect mode and process") {
+      text(
+        m.params.sessionId,
+        `Mode: ${executionMode}; process: ${process.pid}`,
+      )
+      reply(m.id, { stopReason: "end_turn" })
+    } else if (
+      [
+        "permission",
+        "cancel-permission",
+        "fail after permission",
+        "disconnect after permission",
+      ].includes(content)
+    ) {
       pendingPermission = m
       send({
         id: "permission:opaque",
@@ -610,6 +705,15 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
             rawInput: { command: "echo fixture" },
           },
           options: [
+            ...(permissionFixture
+              ? [
+                  {
+                    optionId: "opaque:allow/always",
+                    name: "Allow forever",
+                    kind: "allow_always",
+                  },
+                ]
+              : []),
             {
               optionId: "opaque:allow/once",
               name: "Allow this",
@@ -685,10 +789,35 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
         m.result.outcome.optionId === "allow-late" ? "completed" : "failed",
     })
   } else if (m.id === "permission:opaque") {
-    if (pendingPermission.params.prompt[0].text === "cancel-permission") {
+    const pendingText = pendingPermission.params.prompt[0].text
+    if (pendingText === "disconnect after permission") process.exit(3)
+    if (pendingText === "fail after permission") reply(prompt.id, {})
+    else if (pendingText === "cancel-permission") {
       if (m.result.outcome.outcome !== "cancelled") process.exit(15)
     } else {
-      text(prompt.params.sessionId, m.result.outcome.optionId)
+      const sessionId = prompt.params.sessionId
+      text(sessionId, m.result.outcome.optionId)
+      const trigger = process.env.ACP_BACKGROUND_PERMISSION_TRIGGER
+      if (trigger)
+        watchFile(trigger, { interval: 20 }, (file) => {
+          if (file.size === 0) return
+          unwatchFile(trigger)
+          send({
+            id: "late-request",
+            method: "session/request_permission",
+            params: {
+              sessionId,
+              toolCall: { toolCallId: "late", title: "Approve scheduled tool" },
+              options: [
+                {
+                  optionId: "allow-late",
+                  name: "Allow once",
+                  kind: "allow_once",
+                },
+              ],
+            },
+          })
+        })
       reply(prompt.id, { stopReason: "end_turn" })
     }
   } else if (m.id === "unsupported") {

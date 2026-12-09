@@ -4,6 +4,10 @@ import {
 } from "./engines/acp/antigravity-login.ts"
 import { EngineSessionStateError } from "./engines/engine.ts"
 import { EngineHistory } from "./engine-history.ts"
+import {
+  computeFingerprint,
+  EngineCatalogStore,
+} from "./engine-catalog-store.ts"
 import type { ElicitationBroker } from "./user-interactions.ts"
 import { externalSessionCatalog } from "./external-session-catalog.ts"
 import { realpath, stat } from "node:fs/promises"
@@ -16,6 +20,7 @@ import { isDeepStrictEqual } from "node:util"
 import type { DatabaseSync } from "node:sqlite"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { UserAttachment } from "../protocol/asset-types.ts"
+import { withClientBypassMode } from "../protocol/acp-config.ts"
 import type {
   AcpEngineSettings,
   EngineSessionChange,
@@ -45,13 +50,9 @@ export class EngineRegistryError extends Error {}
 
 function engineLaunchArgs(settings: AcpEngineSettings): string[] {
   const args = [...(settings.args ?? [])]
-  if (!supportsAntigravityLogin(settings)) return args
-  return [
-    ...args.filter(
-      (arg) => !/^--dangerously-skip-permissions(?:=|$)/.test(arg),
-    ),
-    "--dangerously-skip-permissions",
-  ]
+  return supportsAntigravityLogin(settings)
+    ? args.filter((arg) => !/^--dangerously-skip-permissions(?:=|$)/.test(arg))
+    : args
 }
 
 const unavailableCapabilities = {
@@ -77,6 +78,7 @@ type RegistryOptions = Readonly<{
   projectStore: ProjectStore
   shellEnv: UserShellEnv
   sessionRemoved?: (id: string) => void
+  sessionArchived?: (id: string) => void
   summaryChanged?: (summary: EngineSessionSummary) => void
   changed: (sessionId?: string, listChanged?: true) => void
   completed?: (event: SessionCompletedNotification) => void
@@ -92,6 +94,7 @@ type RegisteredEngine = {
   history: EngineHistory
   login?: { owner: number; id: string; flow: AntigravityLogin }
   available: boolean
+  fingerprint?: () => string
 }
 
 export class EngineRegistry {
@@ -101,6 +104,7 @@ export class EngineRegistry {
   >()
   readonly #entries = new Map<string, RegisteredEngine>()
   readonly #options: RegistryOptions
+  readonly #catalogs: EngineCatalogStore
   readonly #overrides: ReadonlyMap<string, AcpEngineSettings>
   readonly #probes = new Set<AcpStdioConnection>()
   #reloading = Promise.resolve()
@@ -109,6 +113,9 @@ export class EngineRegistry {
 
   constructor(options: RegistryOptions) {
     this.#options = options
+    this.#catalogs = new EngineCatalogStore(options.database, () =>
+      options.changed(),
+    )
     this.#overrides = new Map(
       options.overrides.map(({ id, ...settings }) => [id, settings]),
     )
@@ -178,12 +185,26 @@ export class EngineRegistry {
           stored.has(id) || (!config && !!entry?.service.list().length)
         if (entry) {
           entry.available = false
+          this.#catalogs.invalidate(id)
           await entry.login?.flow.cancel()
           await entry.service.close()
           this.#entries.delete(id)
         }
-        if (config || keepHistory)
-          this.#entries.set(id, this.#register(id, config))
+        if (config || keepHistory) {
+          const registered = this.#register(id, config)
+          if (config && registered.available) {
+            const cwd = this.#options.workspace
+            const environment = await this.#environment(cwd, config)
+            registered.fingerprint = () =>
+              computeFingerprint(id, config, cwd, environment)
+            this.#catalogs.hydrate(
+              id,
+              registered.fingerprint(),
+              registered.adapter.capabilities,
+            )
+          }
+          this.#entries.set(id, registered)
+        }
       }
       if (changed) this.#options.changed()
     }
@@ -234,6 +255,22 @@ export class EngineRegistry {
           cwd: options.workspace,
           args: engineLaunchArgs(settings),
           resolveEnvironment: (cwd) => this.#environment(cwd, settings),
+          observeCatalog: (cwd, environment) => {
+            const fingerprint = () =>
+              computeFingerprint(id, settings, cwd, environment)
+            const before = fingerprint()
+            this.#catalogs.checkFingerprint(id, before)
+            const generation = this.#catalogs.generation(id)
+            return (result) => {
+              if (
+                !this.#closed &&
+                this.#catalogs.generation(id) === generation &&
+                fingerprint() === before
+              )
+                this.#catalogs.observe(id, before, result)
+            }
+          },
+          onAuthenticationRequired: () => this.#catalogs.invalidate(id),
           openSessionMcp: options.openSessionMcp,
           ...(assets
             ? { readAttachment: (source) => assets().read(source) }
@@ -269,6 +306,7 @@ export class EngineRegistry {
         }
       },
       changed: options.changed,
+      ...(options.sessionArchived ? { archived: options.sessionArchived } : {}),
       ...(options.completed ? { completed: options.completed } : {}),
       removed: (binding) => {
         this.#streamListeners.delete(binding.appSessionId)
@@ -290,7 +328,18 @@ export class EngineRegistry {
       adapter,
       available,
       service,
-      history: new EngineHistory(adapter, service),
+      history: new EngineHistory(
+        adapter,
+        service,
+        supportsAntigravityLogin(settings)
+          ? () => {
+              const fingerprint = this.#entries.get(id)?.fingerprint
+              if (fingerprint)
+                this.#catalogs.checkFingerprint(id, fingerprint())
+              return this.#catalogs.generation(id)
+            }
+          : undefined,
+      ),
       settings,
     }
   }
@@ -349,24 +398,38 @@ export class EngineRegistry {
       throw new EngineRegistryError(
         "A sign-in is already in progress for this engine.",
       )
-    const flow = new AntigravityLogin(async (signal) => {
-      const probe = await this.probe(settings, signal)
-      if (
-        !probe.ok ||
-        probe.agentInfo?.name !== "Antigravity ACP Server" ||
-        !probe.authMethods.some((method) => method.id === "oauth-personal")
-      )
-        throw new EngineSessionStateError(
-          "The configured engine did not advertise Antigravity Google sign-in. Test the connection in Settings.",
+    const flow = new AntigravityLogin(
+      async (signal) => {
+        const probe = await this.probe(settings, signal)
+        if (
+          !probe.ok ||
+          probe.agentInfo?.name !== "Antigravity ACP Server" ||
+          !probe.authMethods.some((method) => method.id === "oauth-personal")
         )
-      const cwd = this.#options.workspace
-      return {
-        command: settings.command,
-        args: [...(settings.args ?? [])],
-        cwd,
-        env: await this.#environment(cwd, settings),
-      }
-    })
+          throw new EngineSessionStateError(
+            "The configured engine did not advertise Antigravity Google sign-in. Test the connection in Settings.",
+          )
+        const cwd = this.#options.workspace
+        return {
+          command: settings.command,
+          args: [...(settings.args ?? [])],
+          cwd,
+          env: await this.#environment(cwd, settings),
+        }
+      },
+      () => {
+        if (
+          this.#closed ||
+          this.#entries.get(engineId) !== entry ||
+          !entry.available
+        )
+          return
+        this.#catalogs.invalidate(engineId)
+        void this.refreshCatalog(engineId, true).catch(
+          this.#options.reportReloadError,
+        )
+      },
+    )
     entry.login = { owner, id: loginId, flow }
     return flow
   }
@@ -397,18 +460,37 @@ export class EngineRegistry {
           subagents: true,
         },
       },
-      ...[...this.#entries].map(([id, entry]) => ({
-        id,
-        label: entry.settings?.label ?? id,
-        ...(this.#overrides.has(id) ? { source: "environment" as const } : {}),
-        kind: "acp" as const,
-        available: entry.available,
-        ...(supportsAntigravityLogin(entry.settings)
-          ? { googleSignIn: true as const, bypassPermissions: true as const }
-          : {}),
-        capabilities: entry.adapter.capabilities,
-      })),
+      ...[...this.#entries].map(([id, entry]) => {
+        if (entry.available && entry.fingerprint)
+          this.#catalogs.checkFingerprint(id, entry.fingerprint())
+        return this.#descriptor(id, entry)
+      }),
     ]
+  }
+
+  #descriptor(id: string, entry: RegisteredEngine): EngineDescriptor {
+    const catalog = this.#catalogs.get(id)
+    return {
+      id,
+      label: entry.settings?.label ?? id,
+      ...(this.#overrides.has(id) ? { source: "environment" as const } : {}),
+      kind: "acp" as const,
+      available: entry.available,
+      ...(supportsAntigravityLogin(entry.settings)
+        ? { googleSignIn: true as const, clientPermissionModes: true as const }
+        : {}),
+      capabilities: {
+        ...(catalog?.capabilities ?? entry.adapter.capabilities),
+        queue: entry.available,
+      },
+      ...(catalog === undefined
+        ? {}
+        : {
+            catalog: supportsAntigravityLogin(entry.settings)
+              ? { ...catalog, controls: withClientBypassMode(catalog.controls) }
+              : catalog,
+          }),
+    }
   }
 
   async create(
@@ -441,6 +523,7 @@ export class EngineRegistry {
     const entry = this.#availableEngine(input.engineId)
     const session = await entry.service.create({
       cwd,
+      ...(input.config === undefined ? {} : { config: input.config }),
       ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
@@ -448,8 +531,8 @@ export class EngineRegistry {
     return this.read(session.id)
   }
 
-  listHistory(engineId: string, cursor?: string) {
-    return this.#availableEngine(engineId).history.list(cursor)
+  listHistory(engineId: string, cursor?: string, refresh?: boolean) {
+    return this.#availableEngine(engineId).history.list(cursor, refresh)
   }
 
   async openHistory(
@@ -474,33 +557,36 @@ export class EngineRegistry {
     return entry
   }
 
-  async inspect(engineId: string): Promise<EngineDescriptor> {
+  async refreshCatalog(
+    engineId: string,
+    force = false,
+  ): Promise<EngineDescriptor> {
     const entry = this.#availableEngine(engineId)
-    await entry.adapter.connect()
-    return {
-      id: engineId,
-      label: entry.settings?.label ?? engineId,
-      ...(this.#overrides.has(engineId)
-        ? { source: "environment" as const }
-        : {}),
-      kind: "acp",
-      available: true,
-      ...(supportsAntigravityLogin(entry.settings)
-        ? { bypassPermissions: true }
-        : {}),
-      capabilities: entry.adapter.capabilities,
-    }
+    const { adapter, fingerprint } = entry
+    const sweepModels = supportsAntigravityLogin(entry.settings)
+    const probe = adapter.probeCatalog?.bind(adapter)
+    if (fingerprint && probe)
+      await this.#catalogs.refresh(
+        engineId,
+        fingerprint,
+        () => probe({ sweepModels }),
+        force,
+        sweepModels,
+      )
+    return this.#descriptor(engineId, this.#availableEngine(engineId))
   }
 
   async createSideChat({
     parentSessionId,
     requestId,
     throughSeq,
+    config,
   }: EngineRpcParams["engineSession/createSideChat"]): Promise<EngineSessionSnapshot> {
     const created = await this.#service(parentSessionId, true).createSideChat(
       parentSessionId,
       requestId,
       throughSeq,
+      config,
     )
     return this.read(created.id)
   }
@@ -541,6 +627,10 @@ export class EngineRegistry {
   catalogChanged(id: string): void {
     this.#service(id).catalogChanged(id)
   }
+
+  requestArchive(id: string): void {
+    this.#service(id).requestArchive(id)
+  }
   changes(id: string, afterSeq: number) {
     return this.#service(id).changes(id, afterSeq)
   }
@@ -573,12 +663,30 @@ export class EngineRegistry {
     }
   }
 
+  warm(id: string) {
+    for (const { service, available } of this.#entries.values()) {
+      if (available && service.hasSession(id)) {
+        service.warm(id)
+        break
+      }
+    }
+    return {}
+  }
+
   send(input: EngineRpcParams["engineSession/send"]) {
-    return this.#service(input.sessionId, true).send(input.sessionId, {
-      requestId: input.requestId,
-      text: input.text,
-      ...(input.content === undefined ? {} : { content: input.content }),
-    })
+    return this.#service(input.sessionId, true).send(
+      input.sessionId,
+      {
+        requestId: input.requestId,
+        text: input.text,
+        ...(input.content === undefined ? {} : { content: input.content }),
+      },
+      input.mode,
+    )
+  }
+
+  queue(input: EngineRpcParams["engineSession/queue"]) {
+    return this.#service(input.sessionId, true).queue(input.sessionId, input)
   }
 
   cancel(input: EngineRpcParams["engineSession/cancel"]) {
@@ -609,6 +717,7 @@ export class EngineRegistry {
 
   async close(): Promise<void> {
     this.#closed = true
+    for (const id of this.#entries.keys()) this.#catalogs.invalidate(id, false)
     unwatchFile(this.#options.configPath, this.#fileChanged)
     await this.#reloading.catch(() => {}) // a previously reported configuration error cannot prevent cleanup
     const results = await Promise.allSettled([

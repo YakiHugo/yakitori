@@ -4,7 +4,13 @@ import { type EngineRegistry, EngineRegistryError } from "../engine-registry.ts"
 import { parseAcpEngineSettings } from "../engine-configuration.ts"
 import { ConfigurationError } from "../config-errors.ts"
 import { AcpRpcError } from "../engines/acp/stdio.ts"
-import { EngineSessionStateError } from "../engines/engine.ts"
+import {
+  EngineConfigUnavailableError,
+  EngineSessionStateError,
+} from "../engines/engine.ts"
+import { ApiErrorCode } from "../../protocol/application.ts"
+import { isJsonObject } from "../../protocol/json.ts"
+import type { EngineConfigChoice } from "../../protocol/engine.ts"
 import { INVALID_PARAMS, METHOD_NOT_FOUND } from "./messages.ts"
 import {
   type RpcMethodContext,
@@ -24,6 +30,43 @@ function optional(
   key: string,
 ): string | undefined {
   return params[key] === undefined ? undefined : string(params, key)
+}
+
+function configParams(value: unknown): {
+  config?: readonly EngineConfigChoice[]
+} {
+  if (value === undefined) return {}
+  if (!Array.isArray(value))
+    throw new EngineRegistryError("config must be an array.")
+  return {
+    config: value.map((choice) => {
+      if (
+        !isJsonObject(choice) ||
+        (choice.explicit !== undefined && typeof choice.explicit !== "boolean")
+      )
+        throw new EngineRegistryError("Invalid engine configuration choice.")
+      return {
+        configId: string(choice, "configId"),
+        value: string(choice, "value"),
+        ...(choice.explicit === undefined ? {} : { explicit: choice.explicit }),
+      }
+    }),
+  }
+}
+
+function prompt(params: Record<string, unknown>) {
+  const content = params.content
+  if (content !== undefined && !isInputContent(content))
+    throw new EngineRegistryError("Invalid engine prompt content.")
+  if (
+    typeof params.text !== "string" ||
+    (content !== undefined && inputContentText(content) !== params.text) ||
+    (params.text.trim().length === 0 &&
+      !content?.attachments.length &&
+      !content?.references?.length)
+  )
+    throw new EngineRegistryError("Invalid engine prompt text.")
+  return { text: params.text, ...(content === undefined ? {} : { content }) }
 }
 
 function entry(
@@ -63,6 +106,12 @@ function entry(
           ),
         }
       } catch (error) {
+        if (error instanceof EngineConfigUnavailableError)
+          throw new RpcMethodError(INVALID_PARAMS, error.message, {
+            code: ApiErrorCode.EngineConfigUnavailable,
+            configId: error.configId,
+            value: error.value,
+          })
         if (
           (error instanceof AcpRpcError && error.code === -32000) ||
           error instanceof EngineRegistryError ||
@@ -81,7 +130,13 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
     const cursor = params.cursor
     if (cursor !== undefined && typeof cursor !== "string")
       throw new EngineRegistryError("cursor must be a string.")
-    return registry.listHistory(string(params, "engineId"), cursor)
+    if (params.refresh !== undefined && typeof params.refresh !== "boolean")
+      throw new EngineRegistryError("refresh must be a boolean.")
+    return registry.listHistory(
+      string(params, "engineId"),
+      cursor,
+      params.refresh,
+    )
   }),
   entry("engineHistory/open", (registry, params) =>
     registry.openHistory(
@@ -135,9 +190,11 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
     await flow.cancel()
     return {}
   }),
-  entry("engine/inspect", (registry, params) =>
-    registry.inspect(string(params, "engineId")),
-  ),
+  entry("engine/refreshCatalog", (registry, params) => {
+    if (params.force !== undefined && typeof params.force !== "boolean")
+      throw new EngineRegistryError("force must be a boolean.")
+    return registry.refreshCatalog(string(params, "engineId"), params.force)
+  }),
   entry("engineSession/delete", (registry, params) =>
     registry.delete(string(params, "sessionId")),
   ),
@@ -155,6 +212,7 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
       parentSessionId: string(params, "parentSessionId"),
       requestId: string(params, "requestId"),
       ...(throughSeq === undefined ? {} : { throughSeq }),
+      ...configParams(params.config),
     })
   }),
   entry("engineSession/listSideChats", (registry, params) => ({
@@ -170,6 +228,7 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
     const projectId = optional(params, "projectId")
     return registry.create({
       engineId: string(params, "engineId"),
+      ...configParams(params.config),
       ...(requestId === undefined ? {} : { requestId }),
       ...(cwd === undefined ? {} : { cwd }),
       ...(title === undefined ? {} : { title }),
@@ -200,24 +259,51 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
   entry("engineSession/read", (registry, params) =>
     registry.read(string(params, "sessionId")),
   ),
+  entry("engineSession/warm", (registry, params) =>
+    registry.warm(string(params, "sessionId")),
+  ),
   entry("engineSession/send", (registry, params) => {
-    const content = params.content
-    if (content !== undefined && !isInputContent(content))
-      throw new EngineRegistryError("Invalid engine prompt content.")
-    if (
-      typeof params.text !== "string" ||
-      (content !== undefined && inputContentText(content) !== params.text) ||
-      (params.text.trim().length === 0 &&
-        !content?.attachments.length &&
-        !content?.references?.length)
-    )
-      throw new EngineRegistryError("Invalid engine prompt text.")
+    const mode = params.mode
+    if (mode !== undefined && mode !== "auto" && mode !== "queue")
+      throw new EngineRegistryError("Invalid engine input mode.")
     return registry.send({
       sessionId: string(params, "sessionId"),
       requestId: string(params, "requestId"),
-      text: params.text,
-      ...(content === undefined ? {} : { content }),
+      ...prompt(params),
+      ...(mode === undefined ? {} : { mode }),
     })
+  }),
+  entry("engineSession/queue", (registry, params) => {
+    const sessionId = string(params, "sessionId")
+    switch (params.action) {
+      case "update":
+        return registry.queue({
+          sessionId,
+          action: "update",
+          queueId: string(params, "queueId"),
+          ...prompt(params),
+        })
+      case "cancel":
+      case "start":
+        return registry.queue({
+          sessionId,
+          action: params.action,
+          queueId: string(params, "queueId"),
+        })
+      case "reorder":
+        if (
+          !Array.isArray(params.queueIds) ||
+          params.queueIds.some((id) => typeof id !== "string" || !id.trim())
+        )
+          throw new EngineRegistryError("Invalid engine queue order.")
+        return registry.queue({
+          sessionId,
+          action: "reorder",
+          queueIds: params.queueIds,
+        })
+      default:
+        throw new EngineRegistryError("Invalid engine queue action.")
+    }
   }),
   entry("engineSession/cancel", (registry, params) =>
     registry.cancel({

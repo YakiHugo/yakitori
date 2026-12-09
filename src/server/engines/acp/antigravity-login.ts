@@ -30,8 +30,13 @@ export class AntigravityLogin {
   #controller = new AbortController()
   #setup: Promise<void>
   #timer: NodeJS.Timeout
+  #onSignedIn: (() => void) | undefined
 
-  constructor(readCommand: (signal: AbortSignal) => Promise<AcpCommand>) {
+  constructor(
+    readCommand: (signal: AbortSignal) => Promise<AcpCommand>,
+    onSignedIn?: () => void,
+  ) {
+    this.#onSignedIn = onSignedIn
     this.#timer = setTimeout(
       () =>
         this.#finish({
@@ -174,6 +179,7 @@ export class AntigravityLogin {
     clearTimeout(this.#timer)
     this.#controller.abort()
     void this.#child?.close()
+    if (state.phase === "signed_in") this.#onSignedIn?.()
   }
 
   async cancel(): Promise<void> {

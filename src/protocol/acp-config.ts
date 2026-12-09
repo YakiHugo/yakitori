@@ -1,4 +1,29 @@
 import { isJsonObject } from "./json.ts"
+import type { EngineCatalog, EngineConfigChoice } from "./engine.ts"
+
+export type AcpSlashCommand = Readonly<{ name: string; description: string }>
+
+export function applyAcpCommands(
+  current: readonly AcpSlashCommand[],
+  update: Record<string, unknown>,
+): readonly AcpSlashCommand[] {
+  if (!Array.isArray(update.availableCommands)) return current
+  return update.availableCommands.flatMap((command) =>
+    isJsonObject(command) &&
+    typeof command.name === "string" &&
+    /^[\p{L}\p{N}_-]+$/u.test(command.name)
+      ? [
+          {
+            name: `/${command.name}`,
+            description:
+              typeof command.description === "string"
+                ? command.description
+                : "",
+          },
+        ]
+      : [],
+  )
+}
 
 export type AcpConfigControl = Readonly<{
   id: string
@@ -21,6 +46,52 @@ export function isAcpModeControl(control: AcpConfigControl): boolean {
   )
 }
 
+export function isAcpModelControl(control: AcpConfigControl): boolean {
+  return (
+    control.kind === "model" ||
+    control.category === "model" ||
+    control.id === "model"
+  )
+}
+
+export function acpModelDependencies(controls: readonly AcpConfigControl[]) {
+  return controls.filter(
+    (control) => !isAcpModelControl(control) && !isAcpModeControl(control),
+  )
+}
+
+export function resolveDraftControls(
+  catalog: Pick<EngineCatalog, "controls" | "modelOptions">,
+  overrides: readonly EngineConfigChoice[],
+): readonly AcpConfigControl[] {
+  const choices = new Map(
+    overrides.map(({ configId, value }) => [configId, value]),
+  )
+  const apply = (control: AcpConfigControl) => {
+    const value = choices.get(control.id)
+    return value !== undefined &&
+      control.options.some((option) => option.value === value)
+      ? { ...control, value }
+      : control
+  }
+  const model = catalog.controls.find(isAcpModelControl)
+  const dependencies =
+    model && Object.hasOwn(catalog.modelOptions, apply(model).value)
+      ? catalog.modelOptions[apply(model).value]
+      : undefined
+  const controls =
+    dependencies === undefined
+      ? catalog.controls
+      : [
+          ...catalog.controls.filter(
+            (control) =>
+              isAcpModelControl(control) || isAcpModeControl(control),
+          ),
+          ...dependencies,
+        ]
+  return controls.map(apply)
+}
+
 function executionOptions(control: AcpConfigControl): AcpConfigControl {
   if (!isAcpModeControl(control)) return control
   const isPlan = /^(?:plan(?:[\s_-]*mode)?|计划(?:模式)?)$/iu
@@ -33,15 +104,46 @@ function executionOptions(control: AcpConfigControl): AcpConfigControl {
   }
 }
 
-export function acpBypassMode(controls: readonly AcpConfigControl[]) {
-  for (const control of controls) {
-    if (!isAcpModeControl(control)) continue
-    // ACP has no standard bypass ID. Match the explicit modes engines advertise.
-    const option = control.options.find(({ value }) =>
-      ["bypassPermissions", "full-access", "bypass"].includes(value),
-    )
-    if (option) return { control, value: option.value }
-  }
+export const clientBypassMode = "yakitori:bypass"
+
+export function isAcpBypassOption(value: string): boolean {
+  return [
+    clientBypassMode,
+    "bypassPermissions",
+    "full-access",
+    "bypass",
+  ].includes(value)
+}
+
+export function antigravityPermissionControl(
+  controls: readonly AcpConfigControl[],
+) {
+  return controls.find(
+    (control) =>
+      control.id === "mode" &&
+      isAcpModeControl(control) &&
+      control.options.some(({ value }) => value === "default"),
+  )
+}
+
+export function withClientBypassMode(
+  controls: readonly AcpConfigControl[],
+  selected?: string,
+): readonly AcpConfigControl[] {
+  const mode = antigravityPermissionControl(controls)
+  if (!mode) return controls
+  return controls.map((control) =>
+    control === mode
+      ? {
+          ...mode,
+          value: selected === clientBypassMode ? clientBypassMode : mode.value,
+          options: [
+            ...mode.options,
+            { value: clientBypassMode, label: "Bypass" },
+          ],
+        }
+      : control,
+  )
 }
 
 export function applyAcpConfig(

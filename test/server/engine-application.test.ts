@@ -60,17 +60,25 @@ async function start(
   userShellEnv?: UserShellEnv,
   fixtureMode = "resume",
   fixtureScript = "agent.mjs",
+  fixtureEnv?: Record<string, string>,
+  agyFixture = false,
 ) {
   root ??= await realpath(await mkdtemp(join(tmpdir(), "yakitori-engine-rpc-")))
+  const command = agyFixture ? join(root, "agy") : process.execPath
+  if (agyFixture) await symlink(process.execPath, command)
   vi.stubEnv("CODEX_HOME", join(root, "no-codex"))
   const acpEngines = configured
     ? [
         {
           id: "fixture",
           label: "Fixture ACP",
-          command: process.execPath,
-          args: [resolve("test/fixtures/acp", fixtureScript), fixtureMode],
-          env: { ACP_HISTORY_CWD: root },
+          command,
+          args: [
+            resolve("test/fixtures/acp", fixtureScript),
+            fixtureMode,
+            ...(agyFixture ? ["acp"] : []),
+          ],
+          env: { ACP_HISTORY_CWD: root, ...fixtureEnv },
         },
       ]
     : []
@@ -174,6 +182,681 @@ async function start(
     ) => callRaw(method, params) as Promise<EngineRpcResponses[M]>,
   }
 }
+
+it("refreshes and persists a catalog, and allows the same create receipt after explicit config rejection", async () => {
+  const rpc = await start(true, false, undefined, "config")
+  const { catalog } = await rpc.call("engine/refreshCatalog", {
+    engineId: "fixture",
+  })
+  expect(catalog).toMatchObject({
+    status: "ready",
+    commands: [{ name: "/status" }],
+    controls: [{ id: "thought_level", value: "fast" }],
+  })
+  const create = { engineId: "fixture", requestId: "draft-receipt" }
+  await expect(
+    rpc.call("engineSession/create", {
+      ...create,
+      config: [{ configId: "thought_level", value: "removed", explicit: true }],
+    }),
+  ).rejects.toThrow("no longer available")
+  expect(await rpc.call("engineSession/list", {})).toEqual({ sessions: [] })
+  const created = await rpc.call("engineSession/create", {
+    ...create,
+    config: [{ configId: "thought_level", value: "removed" }],
+  })
+  expect(projectEngineSession(created).chrome.controls[0]?.value).toBe("fast")
+  const side = {
+    parentSessionId: created.session.id,
+    requestId: "side-receipt",
+  }
+  await expect(
+    rpc.call("engineSession/createSideChat", {
+      ...side,
+      config: [{ configId: "thought_level", value: "removed", explicit: true }],
+    }),
+  ).rejects.toThrow("no longer available")
+  const child = await rpc.call("engineSession/createSideChat", {
+    ...side,
+    config: [{ configId: "thought_level", value: "deep", explicit: true }],
+  })
+  expect(projectEngineSession(child).chrome.controls[0]?.value).toBe("deep")
+  socket?.terminate()
+  await stopServer?.()
+  await app?.close()
+  const restarted = await start(true, false, undefined, "config")
+  expect(
+    (await restarted.call("engine/list", {})).engines.find(
+      ({ id }) => id === "fixture",
+    )?.catalog,
+  ).toMatchObject({
+    status: "ready",
+    controls: [{ id: "thought_level", value: "deep" }],
+  })
+})
+
+it("retains Antigravity's discovered model settings when a new session reports config asynchronously", async () => {
+  const rpc = await start(
+    true,
+    false,
+    undefined,
+    "catalog",
+    "catalog-session.mjs",
+    undefined,
+    true,
+  )
+  const { catalog } = await rpc.call("engine/refreshCatalog", {
+    engineId: "fixture",
+    force: true,
+  })
+  const expected = {
+    fast: [{ id: "thought_level", value: "low" }],
+    slow: [{ id: "thought_level", value: "high" }],
+  }
+  expect(catalog?.modelOptions).toMatchObject(expected)
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  await vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", {
+      sessionId: session.id,
+    })
+    expect(projectEngineSession(snapshot).chrome.controls).toMatchObject([
+      { id: "model", value: "fast" },
+      { id: "thought_level", value: "low" },
+    ])
+  })
+  const { engines } = await rpc.call("engine/list", {})
+  expect(
+    engines.find(({ id }) => id === "fixture")?.catalog?.modelOptions,
+  ).toMatchObject(expected)
+})
+
+it.each([
+  "steering",
+  "agy-1.5.0",
+])("keeps the turn active while a steered prompt is still awaiting permission (%s)", async (mode) => {
+  const rpc = await start(true, false, undefined, mode)
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const sessionId = session.id
+  const original = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "original",
+    text: "hold for steer",
+  })
+  if (original.status !== "accepted")
+    throw new Error("Original prompt was not accepted.")
+  expect(
+    await rpc.call("engineSession/send", {
+      sessionId,
+      requestId: "steered",
+      text: "steer with permission",
+    }),
+  ).toMatchObject({
+    status: "accepted",
+    steered: true,
+    turnId: original.turnId,
+  })
+  let requestId: string | undefined
+  await vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", { sessionId })
+    const view = projectEngineSession(snapshot)
+    requestId = view.permissions[0]?.requestId
+    expect(requestId).toBeDefined()
+    expect(view.activeTurnId).toBe(original.turnId)
+    expect(
+      view.executionView.entries.flatMap((entry) =>
+        entry.kind === "user_input" ? [entry.text] : [],
+      ),
+    ).toEqual(["hold for steer", "steer with permission"])
+  })
+  if (!requestId) throw new Error("Missing steering permission.")
+  expect(
+    await rpc.call("engineSession/respondPermission", {
+      sessionId,
+      requestId,
+      turnId: original.turnId,
+      optionId: "opaque:allow/once",
+    }),
+  ).toBe(true)
+  await vi.waitFor(async () => {
+    const { events } = await rpc.call("engineSession/read", { sessionId })
+    expect(
+      events
+        .filter(({ event }) => event.type === "turn.status")
+        .map(({ event }) => event),
+    ).toEqual(
+      ["accepted", "running", "completed"].map((status) =>
+        expect.objectContaining({
+          type: "turn.status",
+          turnId: original.turnId,
+          status,
+        }),
+      ),
+    )
+  })
+})
+
+it("edits and reorders durable follow-ups, automatically dispatching after successful turns", async () => {
+  const rpc = await start()
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const sessionId = session.id
+  const active = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "original",
+    text: "permission",
+  })
+  if (active.status !== "accepted")
+    throw new Error("Original prompt was not accepted.")
+  const firstInput = { sessionId, requestId: "first", text: "first queued" }
+  const first = await rpc.call("engineSession/send", firstInput)
+  const second = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "second",
+    text: "second queued",
+    mode: "queue",
+  })
+  if (first.status !== "queued" || second.status !== "queued")
+    throw new Error("Expected both follow-ups to be queued.")
+  expect(await rpc.call("engineSession/send", firstInput)).toEqual(first)
+  expect(
+    await rpc.call("engineSession/queue", {
+      sessionId,
+      action: "update",
+      queueId: second.queueId,
+      text: "edited",
+    }),
+  ).toBe(true)
+  expect(
+    await rpc.call("engineSession/queue", {
+      sessionId,
+      action: "reorder",
+      queueIds: [second.queueId, first.queueId],
+    }),
+  ).toBe(true)
+  let permission: string | undefined
+  await vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", { sessionId })
+    expect(snapshot.queue?.items.map(({ text }) => text)).toEqual([
+      "edited",
+      "first queued",
+    ])
+    permission = projectEngineSession(snapshot).permissions[0]?.requestId
+    expect(permission).toBeDefined()
+  })
+  if (!permission) throw new Error("Missing permission.")
+  expect(
+    await rpc.call("engineSession/respondPermission", {
+      sessionId,
+      requestId: permission,
+      optionId: "opaque:allow/once",
+    }),
+  ).toBe(true)
+  await vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", { sessionId })
+    expect(
+      snapshot.events.flatMap(({ event }) =>
+        event.type === "input.submitted" ? [event.text] : [],
+      ),
+    ).toEqual(["permission", "edited", "first queued"])
+    expect(snapshot.queue?.items ?? []).toEqual([])
+    expect(snapshot.requests.map(({ status }) => status)).toEqual([
+      "terminal",
+      "terminal",
+      "terminal",
+    ])
+  })
+})
+
+it("defers a queued prompt when background permission arrives during attachment preparation", async () => {
+  root = await realpath(
+    await mkdtemp(join(tmpdir(), "yakitori-queue-approval-")),
+  )
+  const trigger = join(root, "request-background-permission")
+  const rpc = await start(true, false, undefined, "config", "agent.mjs", {
+    ACP_BACKGROUND_PERMISSION_TRIGGER: trigger,
+  })
+  if (!app) throw new Error("Missing application")
+  const { rolloutAssets } = app
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const sessionId = session.id
+  const readSession = () => rpc.call("engineSession/read", { sessionId })
+  const active = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "active",
+    text: "permission",
+  })
+  if (active.status !== "accepted") throw new Error("Expected active turn.")
+  const [image] = await rolloutAssets.importAttachmentBytes(
+    sessionId,
+    "draft",
+    [{ name: "queued.png", data: pngImageBytes() }],
+  )
+  if (!image) throw new Error("Missing queued attachment")
+  const queued = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "image",
+    text: "Check the image",
+    content: inputFixture([
+      { type: "text", text: "Check the image" },
+      { type: "image", ...image },
+    ]),
+  })
+  if (queued.status !== "queued") throw new Error("Expected a queued input.")
+  const foreground = await vi.waitFor(async () => {
+    const permission = projectEngineSession(await readSession()).permissions[0]
+    if (!permission) throw new Error("Waiting for foreground permission")
+    return permission
+  })
+  const reading = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const read = rolloutAssets.read.bind(rolloutAssets)
+  const held = vi
+    .spyOn(rolloutAssets, "read")
+    .mockImplementationOnce(async (file) => {
+      reading.resolve()
+      await resume.promise
+      return read(file)
+    })
+  try {
+    await rpc.call("engineSession/respondPermission", {
+      sessionId,
+      requestId: foreground.requestId,
+      optionId: "opaque:allow/once",
+    })
+    await reading.promise
+    await writeFile(trigger, "request")
+    const background = await vi.waitFor(async () => {
+      const permission = projectEngineSession(
+        await readSession(),
+      ).permissions.find(
+        ({ description }) => description === "Approve scheduled tool",
+      )
+      if (!permission) throw new Error("Waiting for background permission")
+      expect(permission.turnId).not.toBe(active.turnId)
+      return permission
+    })
+    resume.resolve()
+    await vi.waitFor(async () => {
+      const snapshot = await readSession()
+      expect(snapshot.queue).toEqual({
+        paused: false,
+        items: [expect.objectContaining({ id: queued.queueId })],
+      })
+      expect(
+        snapshot.requests.find(({ requestId }) => requestId === "image")
+          ?.status,
+      ).toBe("queued")
+    })
+    expect(
+      await rpc.call("engineSession/respondPermission", {
+        sessionId,
+        requestId: background.requestId,
+        optionId: "allow-late",
+      }),
+    ).toBe(true)
+    await vi.waitFor(async () => {
+      const snapshot = await readSession()
+      expect(snapshot.queue?.items ?? []).toEqual([])
+      expect(
+        snapshot.events.flatMap(({ event }) =>
+          event.type === "input.submitted" ? [event.requestId] : [],
+        ),
+      ).toEqual(["active", "image"])
+      expect(
+        snapshot.requests.find(({ requestId }) => requestId === "image")
+          ?.status,
+      ).toBe("terminal")
+    })
+  } finally {
+    resume.resolve()
+    held.mockRestore()
+  }
+})
+
+it("keeps a queued input and its reason when automatic dispatch is explicitly rejected", async () => {
+  const rpc = await start()
+  const {
+    session: { id: sessionId },
+  } = await rpc.call("engineSession/create", { engineId: "fixture" })
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "active",
+    text: "permission",
+  })
+  const followup = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "follow-up",
+    text: "Inspect this",
+    content: {
+      kind: "input",
+      text: "Inspect this",
+      elements: [],
+      attachments: [],
+      references: [
+        {
+          id: "excerpt",
+          text: "Context",
+          source: { kind: "file", path: "notes.txt", label: "Notes" },
+        },
+      ],
+    },
+  })
+  if (followup.status !== "queued")
+    throw new Error("Expected a queued follow-up.")
+  const permission = await vi.waitFor(async () => {
+    const { permissions } = projectEngineSession(
+      await rpc.call("engineSession/read", { sessionId }),
+    )
+    if (!permissions[0]) throw new Error("Waiting for permission.")
+    return permissions[0]
+  })
+  await rpc.call("engineSession/respondPermission", {
+    sessionId,
+    requestId: permission.requestId,
+    optionId: "opaque:allow/once",
+  })
+  await vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", { sessionId })
+    expect(snapshot.queue).toMatchObject({
+      paused: true,
+      failure: {
+        queueId: followup.queueId,
+        reason: "This engine does not accept embedded context.",
+      },
+      items: [{ id: followup.queueId, text: "Inspect this" }],
+    })
+    expect(snapshot.requests).toContainEqual(
+      expect.objectContaining({ requestId: "follow-up", status: "queued" }),
+    )
+  })
+  expect(
+    await rpc.call("engineSession/queue", {
+      sessionId,
+      action: "update",
+      queueId: followup.queueId,
+      text: "Inspect this without an excerpt",
+    }),
+  ).toBe(true)
+  expect(
+    await rpc.call("engineSession/queue", {
+      sessionId,
+      action: "start",
+      queueId: followup.queueId,
+    }),
+  ).toBe(true)
+  expect(
+    (await rpc.call("engineSession/read", { sessionId })).events.map(
+      ({ event }) => event,
+    ),
+  ).toContainEqual(
+    expect.objectContaining({
+      type: "input.submitted",
+      text: "Inspect this without an excerpt",
+    }),
+  )
+})
+
+it("keeps queued input paused after cancellation and restart until explicitly sent", async () => {
+  let rpc = await start()
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const sessionId = session.id
+  const active = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "active",
+    text: "cancel",
+  })
+  if (active.status !== "accepted")
+    throw new Error("Original prompt was not accepted.")
+  const followup = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "followup",
+    text: "kept",
+  })
+  if (followup.status !== "queued")
+    throw new Error("Expected a queued follow-up.")
+  await rpc.call("engineSession/cancel", { sessionId, turnId: active.turnId })
+  await vi.waitFor(async () => {
+    expect(
+      (await rpc.call("engineSession/read", { sessionId })).queue,
+    ).toMatchObject({ paused: true, items: [{ id: followup.queueId }] })
+  })
+  socket?.terminate()
+  await stopServer?.()
+  await app?.close()
+  rpc = await start()
+  expect(
+    (await rpc.call("engineSession/read", { sessionId })).queue,
+  ).toMatchObject({ paused: true, items: [{ id: followup.queueId }] })
+  expect(
+    await rpc.call("engineSession/queue", {
+      sessionId,
+      action: "start",
+      queueId: followup.queueId,
+    }),
+  ).toBe(true)
+  await vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", { sessionId })
+    expect(
+      snapshot.events.flatMap(({ event }) =>
+        event.type === "input.submitted" ? [event.text] : [],
+      ),
+    ).toEqual(["cancel", "kept"])
+    expect(snapshot.queue?.items ?? []).toEqual([])
+  })
+})
+
+it.each([
+  ["fail after permission", "failed"],
+  ["disconnect after permission", "disconnected"],
+])("pauses the queue after %s", async (text, outcome) => {
+  const rpc = await start()
+  const {
+    session: { id: sessionId },
+  } = await rpc.call("engineSession/create", { engineId: "fixture" })
+  const original = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "original",
+    text,
+  })
+  if (original.status !== "accepted")
+    throw new Error("Expected the first prompt to start.")
+  const queued = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "followup",
+    text: "Keep this queued.",
+  })
+  if (queued.status !== "queued")
+    throw new Error("Expected a queued follow-up.")
+  const requestId = await vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", { sessionId })
+    const permission = projectEngineSession(snapshot).permissions[0]
+    if (!permission) throw new Error("Waiting for permission.")
+    return permission.requestId
+  })
+  expect(
+    await rpc.call("engineSession/respondPermission", {
+      sessionId,
+      requestId,
+      optionId: "opaque:allow/once",
+    }),
+  ).toBe(true)
+  await vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", { sessionId })
+    expect(snapshot.events.map(({ event }) => event)).toContainEqual(
+      expect.objectContaining({
+        type: "turn.status",
+        turnId: original.turnId,
+        status: outcome,
+      }),
+    )
+    expect(snapshot.queue).toMatchObject({
+      paused: true,
+      items: [{ id: queued.queueId }],
+    })
+  })
+  expect(
+    await rpc.call("engineSession/queue", {
+      sessionId,
+      action: "cancel",
+      queueId: queued.queueId,
+    }),
+  ).toBe(true)
+  expect(
+    await rpc.call("engineSession/send", {
+      sessionId,
+      requestId: "followup",
+      text: "Keep this queued.",
+    }),
+  ).toMatchObject({ status: "rejected", reason: "queue_cancelled" })
+})
+
+it.skipIf(process.platform === "win32")(
+  "reads Antigravity history from cache and gathers remote pages in one explicit process",
+  async () => {
+    root = await realpath(
+      await mkdtemp(join(tmpdir(), "yakitori-history-refresh-")),
+    )
+    const trace = join(root, "history-trace.jsonl")
+    const rpc = await start(
+      true,
+      false,
+      undefined,
+      "history",
+      "catalog-session.mjs",
+      { ACP_CATALOG_TRACE: trace },
+      true,
+    )
+    const query = { engineId: "fixture" }
+    expect(await rpc.call("engineHistory/list", query)).toMatchObject({
+      needsRefresh: true,
+      sessions: [],
+    })
+    await expect(readFile(trace)).rejects.toMatchObject({ code: "ENOENT" })
+    const page = await rpc.call("engineHistory/list", {
+      ...query,
+      refresh: true,
+    })
+    expect(page.sessions.map(({ title }) => title)).toEqual(["Recent", "Older"])
+    expect(page.nextCursor).toBeUndefined()
+    const calls = await readFile(trace, "utf8")
+    expect(
+      calls
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)[0]),
+    ).toEqual(["initialize", "session/list", "session/list"])
+    expect(await rpc.call("engineHistory/list", query)).toEqual(page)
+    expect(await readFile(trace, "utf8")).toBe(calls)
+  },
+)
+
+it("defers archiving until the running external turn settles and retains queued follow-ups", async () => {
+  const rpc = await start()
+  const {
+    session: { id: sessionId },
+  } = await rpc.call("engineSession/create", { engineId: "fixture" })
+  const sent = await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "active",
+    text: "cancel",
+  })
+  if (sent.status !== "accepted") throw new Error("Expected active turn.")
+  expect(
+    await rpc.call("engineSession/send", {
+      sessionId,
+      requestId: "later",
+      text: "Follow-up",
+    }),
+  ).toMatchObject({ status: "queued" })
+  const sidebar = (await rpc.callRaw("sidebar/update", {
+    type: "session",
+    sessionId,
+    archived: true,
+  })) as { entries: Record<string, { archived?: boolean }> }
+  expect(sidebar.entries[sessionId]?.archived).toBeUndefined()
+  expect(
+    (await rpc.call("engineSession/read", { sessionId })).session
+      .archivePending,
+  ).toBe(true)
+  expect(
+    await rpc.call("engineSession/send", {
+      sessionId,
+      requestId: "blocked",
+      text: "Too late",
+    }),
+  ).toMatchObject({ status: "rejected" })
+  await rpc.call("engineSession/cancel", { sessionId, turnId: sent.turnId })
+  await vi.waitFor(async () => {
+    expect(await rpc.callRaw("sidebar/read", {})).toMatchObject({
+      entries: { [sessionId]: { archived: true } },
+    })
+  })
+  const finished = await rpc.call("engineSession/read", { sessionId })
+  expect(finished.session.archivePending).toBeUndefined()
+  expect(finished.queue).toMatchObject({
+    paused: true,
+    items: [{ text: "Follow-up" }],
+  })
+})
+
+it("reads history with no engine process and shares the warmed connection with the first send", async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "yakitori-engine-warm-")))
+  const trace = join(root, "catalog-trace.jsonl")
+  const open = () =>
+    start(true, false, undefined, "warm", "catalog-session.mjs", {
+      ACP_CATALOG_TRACE: trace,
+    })
+  let rpc = await open()
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+    config: [
+      { configId: "thought_level", value: "high", explicit: true },
+      { configId: "model", value: "slow", explicit: true },
+    ],
+  })
+  expect(session.selectedModel).toBe("slow")
+  const sessionId = session.id
+  socket?.terminate()
+  await stopServer?.()
+  await app?.close()
+  rpc = await open()
+  const original = await readFile(trace, "utf8")
+  await rpc.call("engineSession/read", { sessionId })
+  await rpc.call("engineSession/subscribe", { sessionId })
+  expect(await readFile(trace, "utf8")).toBe(original)
+  const [warmed, sent] = await Promise.all([
+    rpc.call("engineSession/warm", { sessionId }),
+    rpc.call("engineSession/send", {
+      sessionId,
+      requestId: "warm-and-send",
+      text: "continue",
+    }),
+  ])
+  expect(warmed).toEqual({})
+  expect(sent.status).toBe("accepted")
+  await vi.waitFor(async () => {
+    const methods = (await readFile(trace, "utf8"))
+      .slice(original.length)
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)[0])
+    expect(methods).toEqual([
+      "initialize",
+      "session/resume",
+      "session/set_config_option",
+      "session/prompt",
+    ])
+  })
+})
 
 async function startModelFixture(
   catalogue: "default-a" | "default-c" | "a-only",
@@ -595,10 +1278,11 @@ it("browses engine history without creating local rows and reopens the original 
 it.each([
   ["legacy-bypass", "mode"],
   ["config-bypass", "access"],
-])("enters and keeps the advertised full access mode (%s)", async (fixtureMode, configId) => {
+])("applies and changes a selected advertised permission mode (%s)", async (fixtureMode, configId) => {
   const rpc = await start(true, false, undefined, fixtureMode)
   const created = await rpc.call("engineSession/create", {
     engineId: "fixture",
+    config: [{ configId, value: "full-access", explicit: true }],
   })
   const sessionId = created.session.id
   expect(projectEngineSession(created).chrome.controls).toContainEqual(
@@ -617,7 +1301,7 @@ it.each([
       configId,
       value: "default",
     }),
-  ).toBe(false)
+  ).toBe(true)
   await rpc.call("engineSession/send", {
     sessionId,
     requestId: "check-access",
@@ -626,11 +1310,112 @@ it.each([
   await vi.waitFor(async () => {
     const { events } = await rpc.call("engineSession/read", { sessionId })
     expect(
-      events.some(({ event }) =>
-        observedText(event, "Access mode: full-access"),
-      ),
+      events.some(({ event }) => observedText(event, "Access mode: default")),
     ).toBe(true)
   })
+})
+
+it("applies Antigravity Bypass in the client and restores it on reconnect", async () => {
+  const open = () => start(true, false, undefined, "agy-permissions")
+  let rpc = await open()
+  const {
+    session: { id: sessionId },
+  } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  const configure = (value: string) =>
+    rpc.call("engineSession/configure", { sessionId, configId: "mode", value })
+  const send = async (requestId: string, text: string) => {
+    const result = await rpc.call("engineSession/send", {
+      sessionId,
+      requestId,
+      text,
+    })
+    if (result.status === "rejected") throw new Error(result.reason)
+    if (result.status === "queued") throw new Error("Expected an active turn")
+    return result.turnId
+  }
+  const completed = (turnId: string) =>
+    vi.waitFor(async () => {
+      const snapshot = await rpc.call("engineSession/read", { sessionId })
+      expect(
+        snapshot.events.some(
+          ({ event }) =>
+            event.type === "turn.status" &&
+            event.turnId === turnId &&
+            event.status === "completed",
+        ),
+      ).toBe(true)
+      return snapshot
+    })
+  const selectedProcess = async (requestId: string, mode: string) => {
+    const turnId = await send(requestId, "inspect mode and process")
+    const snapshot = await completed(turnId)
+    const value = snapshot.events
+      .flatMap(({ event }) =>
+        event.type === "session.update" &&
+        event.turnId === turnId &&
+        typeof (event.update.content as { text?: unknown } | undefined)
+          ?.text === "string"
+          ? [(event.update.content as { text: string }).text]
+          : [],
+      )
+      .join("")
+    expect(value).toMatch(new RegExp(`Mode: ${mode}; process: \\d+`))
+    return value.split("process: ").at(-1)
+  }
+
+  const originalProcess = await selectedProcess("initial", "auto")
+  expect(await configure("yakitori:bypass")).toBe(true)
+  expect(await selectedProcess("bypass", "default")).toBe(originalProcess)
+  const approved = await completed(await send("approve-once", "permission"))
+  expect(
+    approved.events.some(({ event }) =>
+      observedText(event, "opaque:allow/once"),
+    ),
+  ).toBe(true)
+  expect(
+    approved.events.some(({ event }) => event.type === "permission.requested"),
+  ).toBe(false)
+
+  socket?.terminate()
+  await stopServer?.()
+  await app?.close()
+  app = undefined
+  rpc = await open()
+  const restored = await completed(await send("restored-bypass", "permission"))
+  expect(restored.session.selectedPermissionMode).toBe("yakitori:bypass")
+  expect(
+    restored.events.filter(({ event }) =>
+      observedText(event, "opaque:allow/once"),
+    ),
+  ).toHaveLength(2)
+
+  expect(await configure("default")).toBe(true)
+  const reviewTurn = await send("manual-review", "permission")
+  const permission = await vi.waitFor(async () => {
+    const snapshot = await rpc.call("engineSession/read", { sessionId })
+    const entry = snapshot.events.find(
+      ({ event }) =>
+        event.type === "permission.requested" && event.turnId === reviewTurn,
+    )
+    if (entry?.event.type !== "permission.requested")
+      throw new Error("Expected manual approval")
+    return entry.event
+  })
+  expect(
+    await rpc.call("engineSession/respondPermission", {
+      sessionId,
+      turnId: reviewTurn,
+      requestId: permission.requestId,
+      optionId: "opaque:deny",
+    }),
+  ).toBe(true)
+  const denied = await completed(reviewTurn)
+  expect(denied.session.selectedPermissionMode).toBe("default")
+  expect(
+    denied.events.some(({ event }) => observedText(event, "opaque:deny")),
+  ).toBe(true)
 })
 
 it("routes permission replies and cancellation without claiming an immediate stop", async () => {
@@ -1168,13 +1953,15 @@ it("anchors project engine sessions and preserves creation receipts after deleti
     text: "permission",
   })
   expect(active.status).toBe("accepted")
-  await expect(
-    rpc.callRaw("sidebar/update", {
-      type: "session",
-      sessionId,
-      archived: true,
-    }),
-  ).rejects.toThrow("active turn")
+  await rpc.callRaw("sidebar/update", {
+    type: "session",
+    sessionId,
+    archived: true,
+  })
+  expect(
+    (await rpc.call("engineSession/read", { sessionId })).session
+      .archivePending,
+  ).toBe(true)
   expect(await rpc.call("engineSession/delete", { sessionId })).toEqual({
     deleted: true,
   })

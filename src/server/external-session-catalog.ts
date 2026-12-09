@@ -11,6 +11,7 @@ import {
 export const externalCatalogSql = `
   SELECT e.id, e.engine_id, e.cwd, e.updated_at, json_extract(e.data,'$.createdAt') AS created_at,
     json_extract(e.data,'$.selectedModel') AS selected_model,
+    json_extract(e.data,'$.selectedPermissionMode') AS selected_permission_mode,
     json_extract(e.data,'$.latestCompletionSeq') AS latest_completion_seq,
     COALESCE(s.title,e.title) AS title, s.archived, s.section_id, s.section_position,
     e.project_id AS claimed_project,
@@ -36,6 +37,9 @@ export function externalCatalogSummary(
     ...(typeof row.project === "string" ? { projectId: row.project } : {}),
     ...(typeof row.selected_model === "string"
       ? { selectedModel: row.selected_model }
+      : {}),
+    ...(typeof row.selected_permission_mode === "string"
+      ? { selectedPermissionMode: row.selected_permission_mode }
       : {}),
     ...(typeof row.latest_completion_seq === "number"
       ? { latestCompletionSeq: row.latest_completion_seq }
