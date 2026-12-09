@@ -375,10 +375,10 @@ it("keeps the saved split proportion when the window resizes and reserves space 
   })
   expect(handle.getAttribute("aria-valuenow")).toBe("600")
   act(() => {
-    measuredWidth = 960
+    measuredWidth = 1080
     for (const update of resizeCallbacks) update()
   })
-  expect(handle.getAttribute("aria-valuenow")).toBe("320")
+  expect(handle.getAttribute("aria-valuenow")).toBe("325")
   act(() => {
     measuredWidth = 1275
     for (const update of resizeCallbacks) update()

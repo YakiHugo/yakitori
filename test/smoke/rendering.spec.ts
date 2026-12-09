@@ -655,6 +655,28 @@ test("conversation scrolls at the page edge while the project overview stays on 
   await expect(sidebarList).toHaveCSS("scrollbar-color", "auto")
 })
 
+test("the workspace drawer remains clickable over the new conversation", async ({
+  page,
+  renderingApp: _renderingApp,
+}) => {
+  await page.setViewportSize({ width: 800, height: 677 })
+  await page.getByRole("button", { name: "Show workspace", exact: true }).click()
+  const workspace = page.getByRole("complementary", {
+    name: "Workspace",
+    exact: true,
+  })
+  await workspace.getByRole("button", { name: "Browser", exact: true }).click()
+  await expect(
+    page.getByRole("tab", { name: "Browser", selected: true }),
+  ).toBeVisible()
+
+  await page.setViewportSize({ width: 1024, height: 677 })
+  await expect(workspace).toHaveCSS("position", "relative")
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible()
+  await page.getByRole("textbox", { name: "Message the Mate" }).fill("Draft")
+  await page.getByRole("button", { name: "Send", exact: true }).click({ trial: true })
+})
+
 test("workspace tabs and actions share the titlebar and stay reachable at the minimum width", async ({
   page,
   renderingApp,
@@ -791,11 +813,32 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
     header.getByRole("button", { name: "Restore workspace size" }),
   ).toBeVisible()
   await header.getByRole("button", { name: "Restore workspace size" }).click()
+
+  const conversation = page.getByRole("main")
+  await page.setViewportSize({ width: 1088, height: 800 })
+  await expect.poll(async () => (await conversation.boundingBox())?.width).toBe(480)
+  await expect(workspace).toHaveCSS("position", "relative")
+  await page.setViewportSize({ width: 1024, height: 800 })
+  await expect(workspace).toHaveCSS("position", "relative")
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible()
+  await expect
+    .poll(async () => (await conversation.boundingBox())?.width ?? 0)
+    .toBeGreaterThanOrEqual(480)
+
   await page.setViewportSize({ width: 480, height: 800 })
   await expect(
     header.getByRole("tab", { name: "Browser", selected: true }),
   ).toBeInViewport()
   await expect(hide).toBeInViewport()
+  await hide.click()
+  await page.setViewportSize({ width: 360, height: 800 })
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible()
+  await expect(
+    page.getByRole("button", { name: "Select model and effort" }),
+  ).toBeInViewport({ ratio: 1 })
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeInViewport({ ratio: 1 })
 })
 
 test("new session project picker searches, switches and creates projects without losing the draft", async ({

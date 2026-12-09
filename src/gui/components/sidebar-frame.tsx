@@ -1,5 +1,12 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useState } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
+import {
+  mainConversationMinWidth,
+  sidebarIsDrawer,
+  sidebarMinWidth,
+  workbenchRailWidth,
+  workspaceMinWidth,
+} from "../lib/workbench-layout.ts"
 import { startNewEngineSession } from "../store/engine-store.ts"
 import { useUiOverlayStore } from "../store/renderer-stores.ts"
 import {
@@ -24,22 +31,20 @@ export function SidebarFrame({
     const { open, expanded } = selectWorkspacePresentation(state)
     return open && !expanded
   })
-  // Resizing the sidebar must leave room for both the chat and content pane.
+  const available = Math.max(0, windowWidth - workbenchRailWidth)
+  const minimumWidth = Math.min(sidebarMinWidth, available)
+  const reserved = sidebarIsDrawer(available, split)
+    ? 0
+    : mainConversationMinWidth + (split ? workspaceMinWidth : 0)
   const maximumWidth = Math.max(
-    240,
-    Math.min(
-      520,
-      windowWidth - 48 - (split && windowWidth >= 960 ? 320 + 352 : 240),
-    ),
+    minimumWidth,
+    Math.min(520, available - reserved),
   )
   const width = Math.min(preferredWidth, maximumWidth)
   const setWidth = (value: number) =>
-    setPreferredWidth(Math.max(240, Math.min(maximumWidth, value)))
+    setPreferredWidth(Math.max(minimumWidth, Math.min(maximumWidth, value)))
   const [resizing, setResizing] = useState(false)
   const [searching, setSearching] = useState(false)
-  useEffect(() => {
-    localStorage.setItem("yakitori.sidebarOpen", String(open))
-  }, [open])
   useEffect(() => {
     if (!resizing)
       localStorage.setItem("yakitori.sidebarWidth", String(preferredWidth))
@@ -103,7 +108,7 @@ export function SidebarFrame({
           tabIndex={open ? 0 : -1}
           aria-label={t("Sidebar width")}
           aria-orientation="vertical"
-          aria-valuemin={240}
+          aria-valuemin={minimumWidth}
           aria-valuemax={maximumWidth}
           aria-valuenow={width}
           className="sidebar-resize"

@@ -248,6 +248,8 @@ test("packaged desktop boots its GUI and bridge, then stops its sidecar on quit"
       { exact: true },
     ),
   ).toHaveCount(0)
+  const showSidebar = page.getByRole("button", { name: "Show sidebar" })
+  if (await showSidebar.isVisible()) await showSidebar.click()
   await runFauxTurn(page)
   expect(rendererErrors).toEqual([])
 })

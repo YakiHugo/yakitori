@@ -45,7 +45,15 @@
   position: relative;
   display: flex;
   flex: 1;
-  min-width: 0;
+  min-width: min(100%, var(--main-conversation-min-width));
+}
+/* Keep the conversation's floating controls below open drawers. */
+.workspace-shell:has(
+    > .workspace-frame[data-open="true"][data-expanded="false"][data-overlay="true"]
+  ) > .workspace-main,
+.window-shell[data-sidebar-overlay="true"]
+  .workspace-shell:has(> .sidebar-frame[data-open="true"]) > .workspace-main {
+  isolation: isolate;
 }
 .workspace-shell[data-workspace-expanded="true"] > .workspace-main {
   display: none;
@@ -55,6 +63,23 @@
   flex: 1;
   width: auto;
   max-width: none;
+}
+.workspace-frame[data-expanded="false"][data-overlay="false"] {
+  flex-shrink: 1;
+  min-width: var(--workspace-min-width);
+}
+.window-shell[data-sidebar-overlay="true"] .sidebar-frame {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 21;
+}
+.window-shell[data-sidebar-overlay="false"]
+  .workspace-shell:not([data-workspace-expanded="true"]) > .sidebar-frame {
+  max-width: calc(100% - var(--main-conversation-min-width));
+}
+.window-shell[data-sidebar-overlay="false"]
+  .workspace-shell[data-workspace-docked="true"] > .sidebar-frame {
+  max-width: calc(100% - var(--main-conversation-min-width) - var(--workspace-min-width));
 }
 .workspace-tabs {
   display: flex;
@@ -161,14 +186,6 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-}
-.side-chat-panel .composer-toolbar {
-  flex-wrap: wrap;
-  column-gap: 8px;
-  row-gap: 4px;
-}
-.side-chat-panel .composer-toolbar > :last-child {
-  margin-inline-start: auto;
 }
 .side-chat-empty {
   height: 100%;
@@ -410,18 +427,13 @@
     padding-inline: 4px;
   }
 }
-@media (min-width: 960px) {
-  .workspace-header[data-open="true"][data-expanded="false"] {
-    border-left: 1px solid var(--border);
-  }
+.workspace-header[data-open="true"][data-expanded="false"][data-overlay="false"] {
+  border-left: 1px solid var(--border);
 }
-/* Below the sum of the three minimum widths, the content pane is a drawer. */
-@media (max-width: 959px) {
-  .workspace-frame[data-expanded="false"] {
-    position: absolute;
-    inset: 0 0 0 auto;
-    z-index: 20;
-    max-width: 100%;
-    background: inherit;
-  }
+.workspace-frame[data-expanded="false"][data-overlay="true"] {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 20;
+  max-width: 100%;
+  background: inherit;
 }
