@@ -13,6 +13,74 @@ import { createMcpOAuth } from "../../src/runtime/extensions/mcp-oauth.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
 import { openAcpSessionMcp } from "../../src/server/engines/acp/session-mcp.ts"
 
+it("starts all required MCP handshakes before waiting for any of them to finish", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "yakitori-acp-mcp-parallel-"))
+  const pending = new Map<string, () => void>()
+  const abort = new AbortController()
+  const http = createServer(async (req, res) => {
+    const frames = []
+    for await (const frame of req) frames.push(Buffer.from(frame))
+    if (req.method !== "POST") {
+      res.writeHead(405).end()
+      return
+    }
+    const request = JSON.parse(Buffer.concat(frames).toString())
+    if (request.id === undefined) {
+      res.writeHead(202).end()
+      return
+    }
+    const reply = (result: unknown) => {
+      res.setHeader("Content-Type", "application/json")
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }))
+    }
+    if (request.method === "initialize" && req.url) {
+      pending.set(req.url, () =>
+        reply({
+          protocolVersion: request.params.protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: req.url, version: "1" },
+        }),
+      )
+    } else reply({ tools: [] })
+  })
+  await new Promise<void>((done) => http.listen(0, "127.0.0.1", done))
+  const address = http.address()
+  if (!address || typeof address === "string")
+    throw new Error("Missing HTTP port")
+  const opened = openAcpSessionMcp(
+    {
+      first: { required: true, url: `http://127.0.0.1:${address.port}/first` },
+      second: {
+        required: true,
+        url: `http://127.0.0.1:${address.port}/second`,
+      },
+    },
+    folder,
+    process.env,
+    createMcpOAuth({ storePath: folder }),
+    abort.signal,
+  )
+  try {
+    await vi.waitFor(() =>
+      expect(new Set(pending.keys())).toEqual(new Set(["/first", "/second"])),
+    )
+    for (const reply of pending.values()) reply()
+    expect((await opened).servers.map(({ name }) => name)).toEqual([
+      "first",
+      "second",
+    ])
+  } finally {
+    abort.abort()
+    http.closeAllConnections()
+    await opened.then(
+      (session) => session.close(),
+      () => {},
+    )
+    await new Promise<void>((done) => http.close(() => done()))
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
 it("exposes only enabled MCP tools over an authenticated HTTP connection for new, loaded and resumed ACP sessions", async () => {
   const folder = await mkdtemp(join(tmpdir(), "yakitori-acp-mcp-test-"))
   const trace = join(folder, "trace.jsonl")
