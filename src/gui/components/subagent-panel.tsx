@@ -357,13 +357,6 @@ function ChildTrace({
       ]),
     )
     for (const entry of entries) {
-      const activity =
-        (entry.kind === "tool" &&
-          entry.execution.type !== "collaboration_tool_call" &&
-          entry.state !== "failed" &&
-          entry.state !== "interrupted") ||
-        entry.kind === "reasoning" ||
-        (entry.kind === "permission" && entry.state === "resolved")
       const input = entry.kind === "user_input" || entry.kind === "agent_input"
       const turnId = input ? turnsByInput.get(entry.inputId) : entry.turnId
       let turnActivity = turnId === undefined ? undefined : deferred.get(turnId)
@@ -388,6 +381,14 @@ function ChildTrace({
         result.push(turnActivity)
         if (input) continue
       }
+      if (entry.kind === "reasoning" && entry.format === "redacted") continue
+      const activity =
+        (entry.kind === "tool" &&
+          entry.execution.type !== "collaboration_tool_call" &&
+          entry.state !== "failed" &&
+          entry.state !== "interrupted") ||
+        entry.kind === "reasoning" ||
+        (entry.kind === "permission" && entry.state === "resolved")
       const previous = result.at(-1)
       if (activity && turnActivity !== undefined)
         turnActivity.entries.push(entry)
@@ -400,7 +401,12 @@ function ChildTrace({
           entries: [entry],
         })
     }
-    return result
+    return result.filter(
+      (block) =>
+        block.entries.length > 0 ||
+        (block.turnId !== undefined &&
+          view.deferredTurnActivity?.[block.turnId] !== "loaded"),
+    )
   }, [
     view.entries,
     view.turnTimings,
@@ -463,7 +469,7 @@ function ChildTrace({
                 {historyError}
               </p>
             )}
-            {view.entries.length === 0 ? (
+            {blocks.length === 0 ? (
               <p className="subagent-empty">
                 {loading
                   ? t("Loading child execution…")

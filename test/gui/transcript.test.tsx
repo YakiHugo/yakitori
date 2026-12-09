@@ -1255,6 +1255,48 @@ it("preserves an opened single tool when its batch grows and the turn completes"
   expect(screen.getAllByText("Final answer")).toHaveLength(1)
 })
 
+it("excludes encrypted reasoning from activity disclosures and tool groups", () => {
+  const execution = useSessionStore.getState().execution
+  const encrypted: ExecutionEntry = {
+    kind: "reasoning",
+    format: "redacted",
+    itemId: "encrypted",
+    turnId: "turn_1",
+    status: "completed",
+    text: "",
+    at,
+  }
+  useSessionStore.setState({
+    execution: {
+      ...execution,
+      entries: [...entries.slice(0, 1), encrypted, ...entries.slice(-1)],
+    },
+  })
+  render(<Transcript />)
+  expect(screen.getByText("Worked for").textContent).toBe("Worked for 1m 49s")
+  expect(screen.queryByRole("button", { name: "Worked for 1m 49s" })).toBeNull()
+  expect(screen.getByText("Final answer")).toBeDefined()
+
+  act(() =>
+    useSessionStore.setState({
+      execution: {
+        ...execution,
+        entries: [
+          ...entries.slice(0, 1),
+          encrypted,
+          readTool("read", "src/one.ts"),
+          ...entries.slice(-1),
+        ],
+      },
+    }),
+  )
+  fireEvent.click(screen.getByRole("button", { name: "Worked for 1m 49s" }))
+  expect(
+    screen.getByRole("button", { name: /Read src\/one\.ts/ }),
+  ).toBeDefined()
+  expect(screen.queryByRole("button", { name: "1 read" })).toBeNull()
+})
+
 it("selects final parts without hiding commentary from the same conversation item", () => {
   const source = { callId: "final_call", itemId: "answer_source" }
   useSessionStore.setState({

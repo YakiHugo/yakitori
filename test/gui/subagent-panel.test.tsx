@@ -185,7 +185,7 @@ it("loads a completed child Turn's activity only when its disclosure opens", asy
       throw new Error(`Unexpected request ${method}`)
     return {
       events: [
-        activeRecord(3, {
+        activeRecord(4, {
           type: "item.completed",
           data: {
             turnId: "turn",
@@ -202,11 +202,23 @@ it("loads a completed child Turn's activity only when its disclosure opens", asy
   mount()
   act(() => {
     stream.emitSnapshot({
-      session: { ...snapshot, seq: 4 },
+      session: { ...snapshot, seq: 5 },
       activityTurnIds: ["turn"],
       events: [
         ...activeRecords(),
-        activeRecord(4, {
+        activeRecord(3, {
+          type: "item.completed",
+          data: {
+            turnId: "turn",
+            item: {
+              type: "reasoning",
+              itemId: "encrypted",
+              format: "redacted",
+              text: "",
+            },
+          },
+        }),
+        activeRecord(5, {
           type: "turn.completed",
           data: { turnId: "turn", outcome: { status: "completed" } },
         }),
@@ -215,9 +227,10 @@ it("loads a completed child Turn's activity only when its disclosure opens", asy
     stream.emitReady()
   })
   expect(rpc.requestsFor("session/turn/activity")).toEqual([])
-  fireEvent.click(screen.getByRole("button", { name: /Activity/ }))
+  fireEvent.click(screen.getByRole("button", { name: "Activity" }))
   fireEvent.click(await screen.findByRole("button", { name: "Reasoning" }))
   expect(await screen.findByText("Loaded child tool trace")).toBeDefined()
+  expect(screen.getByRole("button", { name: /Activity 1 step$/ })).toBeDefined()
   expect(rpc.requestsFor("session/turn/activity")).toEqual([
     {
       method: "session/turn/activity",

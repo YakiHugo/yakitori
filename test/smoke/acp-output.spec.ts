@@ -137,12 +137,29 @@ test("shows ACP images and resources live and after reopening", async ({
     await page.reload()
     await checkImage(history)
     await checkSources()
-    await history.getByRole("button", { name: /^Worked for/ }).click()
-    await history
+    const reopened = history.filter({
+      has: page.getByText("The ACP resource is ready.", { exact: true }),
+    })
+    await reopened.getByRole("button", { name: /^Worked for/ }).click()
+    const timeline = reopened
+      .getByRole("list", { name: "Agent activity" })
+      .first()
+    await expect(timeline).toBeVisible()
+    const [headerBox, timelineBox] = await Promise.all([
+      reopened.locator(".turn-activity-header").boundingBox(),
+      timeline.boundingBox(),
+    ])
+    if (!headerBox || !timelineBox)
+      throw new Error("Activity layout is missing.")
+    const activityGap = timelineBox.y - (headerBox.y + headerBox.height)
+    expect(activityGap).toBe(16)
+    await reopened
       .getByRole("button", { name: "1 tool call", exact: true })
       .click()
-    await history.getByRole("button", { name: /^Thought for / }).click()
-    await expect(history.getByText("Plan the ACP fixture image.")).toBeVisible()
+    await reopened.getByRole("button", { name: /^Thought for / }).click()
+    await expect(
+      reopened.getByText("Plan the ACP fixture image."),
+    ).toBeVisible()
   } finally {
     await server?.stop()
     await environment.cleanup()
