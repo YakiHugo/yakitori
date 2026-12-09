@@ -1,3 +1,18 @@
+.composer-toolbar {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.composer-toolbar-context {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.composer-toolbar-actions {
+  margin-inline-start: auto;
+}
+.composer-toolbar-actions .ui-select-trigger {
+  max-width: min(16rem, 100%);
+  flex-shrink: 1;
+}
 .composer-draft-slot {
   display: grid;
   grid-template-rows: 1fr;

@@ -25,6 +25,14 @@ import { useSideChatHistory } from "../hooks/use-side-chat-history.ts"
 import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
+import {
+  mainConversationMinWidth,
+  sidebarDockMinWidth,
+  sidebarMinWidth,
+  workbenchRailWidth,
+  workspaceDockMinWidth,
+  workspaceMinWidth,
+} from "../lib/workbench-layout.ts"
 import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
 import {
   useSessionStore,
@@ -78,9 +86,10 @@ export function WorkspaceFrame({
   usageAccountId?: string | undefined
 }>) {
   const { t } = useTranslation()
-  const [sidebarOpen, setSidebarOpen] = useState(
+  const [dockedSidebarOpen, setDockedSidebarOpen] = useState(
     () => localStorage.getItem("yakitori.sidebarOpen") !== "false",
   )
+  const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false)
   const { open, expanded, activeId } = useWorkspaceStore(
     selectWorkspacePresentation,
   )
@@ -204,29 +213,41 @@ export function WorkspaceFrame({
   const shell = useRef<HTMLDivElement>(null)
   const workspaceToggle = useRef<HTMLButtonElement>(null)
   const launcherInput = useRef<HTMLInputElement>(null)
-  const [available, setAvailable] = useState(() =>
-    Math.max(672, window.innerWidth - 275),
+  const [shellWidth, setShellWidth] = useState(() =>
+    Math.max(1, window.innerWidth - workbenchRailWidth),
   )
+  const [sidebarWidth, setSidebarWidth] = useState(275)
+  const sidebarOverlay = shellWidth < sidebarDockMinWidth
+  const sidebarOpen = sidebarOverlay ? sidebarDrawerOpen : dockedSidebarOpen
+  const setSidebarOpen = sidebarOverlay ? setSidebarDrawerOpen : setDockedSidebarOpen
+  const workspaceOverlay =
+    shellWidth < workspaceDockMinWidth + (sidebarOpen ? sidebarMinWidth : 0)
+  const available = workspaceOverlay
+    ? shellWidth
+    : Math.max(1, shellWidth - (sidebarOpen ? sidebarWidth : 0))
   const [widthRatio, setWidthRatio] = useState<number | undefined>(() => {
     const saved = Number(localStorage.getItem("yakitori.workspaceSplit"))
     return saved > 0 && saved < 1 ? saved : undefined
   })
-  const maximumWidth = Math.max(320, available - 480)
+  const minimumWidth = Math.min(workspaceMinWidth, available)
+  const maximumWidth = Math.max(minimumWidth, available - mainConversationMinWidth)
   const defaultWidth = Math.min(
     maximumWidth,
-    Math.max(320, Math.min(440, available * 0.38)),
+    Math.max(minimumWidth, Math.min(440, available * 0.38)),
   )
   const width = Math.round(
     Math.min(
       maximumWidth,
       Math.max(
-        320,
+        minimumWidth,
         widthRatio === undefined ? defaultWidth : widthRatio * available,
       ),
     ),
   )
-  const setWidth = (value: number) =>
-    setWidthRatio(Math.min(maximumWidth, Math.max(320, value)) / available)
+  const setWidth = (value: number) => {
+    if (minimumWidth === maximumWidth) return
+    setWidthRatio(Math.min(maximumWidth, Math.max(minimumWidth, value)) / available)
+  }
   const [closingFile, setClosingFile] =
     useState<Extract<WorkspaceTab, { kind: "file" }>>()
   const [resizing, setResizing] = useState(false)
@@ -323,7 +344,7 @@ export function WorkspaceFrame({
         overviewOpen ? t("Hide project overview") : t("Show project overview")
       }
       onClick={() => {
-        if (!overviewOpen && open && window.innerWidth < 960) setOpen(false)
+        if (!overviewOpen && open && workspaceOverlay) setOpen(false)
         setOverviewOpen(!overviewOpen)
       }}
     >
@@ -405,21 +426,22 @@ export function WorkspaceFrame({
   useLayoutEffect(() => {
     const element = shell.current
     if (!element) return
+    const sidebar = element.querySelector(".sidebar-frame")
     const update = () => {
-      const sidebar = element.querySelector(".sidebar-frame")
       const bounds = element.getBoundingClientRect()
-      const width = bounds.width - (sidebar?.getBoundingClientRect().width ?? 0)
-      if (width > 0) {
-        setAvailable(width)
-      }
+      if (bounds.width > 0) setShellWidth(bounds.width)
+      setSidebarWidth(sidebar?.getBoundingClientRect().width ?? 0)
     }
     const observer = new ResizeObserver(update)
     observer.observe(element)
-    const sidebar = element.querySelector(".sidebar-frame")
     if (sidebar) observer.observe(sidebar)
     update()
     return () => observer.disconnect()
   }, [])
+
+  useEffect(() => {
+    localStorage.setItem("yakitori.sidebarOpen", String(dockedSidebarOpen))
+  }, [dockedSidebarOpen])
 
   useEffect(() => {
     if (!resizing && widthRatio !== undefined)
@@ -534,7 +556,13 @@ export function WorkspaceFrame({
   return (
     <div
       className="window-shell"
-      style={{ "--workspace-width": `${width}px` } as CSSProperties}
+      data-sidebar-overlay={sidebarOverlay}
+      style={{
+        "--workbench-rail-width": `${workbenchRailWidth}px`,
+        "--main-conversation-min-width": `${mainConversationMinWidth}px`,
+        "--workspace-min-width": `${workspaceMinWidth}px`,
+        "--workspace-width": `${width}px`,
+      } as CSSProperties}
     >
       <WindowChrome
         usageAccountId={usageAccountId}
@@ -559,6 +587,7 @@ export function WorkspaceFrame({
               className="workspace-header"
               data-open={open}
               data-expanded={open && expanded}
+              data-overlay={workspaceOverlay}
             >
               {open && (
                 <>
@@ -632,6 +661,7 @@ export function WorkspaceFrame({
         className="app-shell workspace-shell flex min-h-0 flex-1 text-foreground"
         data-workspace-open={open}
         data-workspace-expanded={open && expanded}
+        data-workspace-docked={open && !expanded && !workspaceOverlay}
       >
         <SidebarFrame open={sidebarOpen} setOpen={setSidebarOpen} />
         <div className="workspace-main">
@@ -716,12 +746,13 @@ export function WorkspaceFrame({
           data-resizing={resizing}
           data-open={open}
           data-expanded={expanded}
+          data-overlay={workspaceOverlay}
         >
           <hr
             tabIndex={0}
             aria-label={t("Workspace width")}
             aria-orientation="vertical"
-            aria-valuemin={320}
+            aria-valuemin={minimumWidth}
             aria-valuemax={maximumWidth}
             aria-valuenow={width}
             className="workspace-resize"

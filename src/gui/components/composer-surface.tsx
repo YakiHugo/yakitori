@@ -949,7 +949,7 @@ export function ComposerSurface({
             ) : null}
             <div
               hidden={dictating}
-              className="relative flex shrink-0 items-center gap-1"
+              className="composer-toolbar-context relative flex items-center gap-1"
             >
               {(allowAttachments || searchFiles) && (
                 <Button
@@ -988,7 +988,10 @@ export function ComposerSurface({
               {modeControls}
             </div>
 
-            <div hidden={dictating} className="flex min-w-0 items-center gap-1">
+            <div
+              hidden={dictating}
+              className="composer-toolbar-actions flex min-w-0 items-center gap-1"
+            >
               {modelControls}
               {dictation.available && (
                 <DictationButton

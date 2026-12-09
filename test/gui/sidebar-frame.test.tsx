@@ -95,8 +95,8 @@ it("temporarily fits the viewport without replacing the preferred width and rest
   render(<Frame />)
   expectWidth(500, 520)
 
-  resizeViewport(1000)
-  expectWidth(280, 280)
+  resizeViewport(1100)
+  expectWidth(252, 252)
   expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("500")
 
   resizeViewport(1400)
@@ -105,34 +105,36 @@ it("temporarily fits the viewport without replacing the preferred width and rest
 
 it("reserves room when the split workspace opens and restores the preferred width when it expands or closes", () => {
   localStorage.setItem("yakitori.sidebarWidth", "500")
-  resizeViewport(1000)
+  resizeViewport(1100)
   render(<Frame />)
   expectWidth(500, 520)
 
   act(() => useWorkspaceStore.getState().setOpen(true))
-  expectWidth(280, 280)
+  expectWidth(252, 252)
   act(() => useWorkspaceStore.getState().setExpanded(true))
   expectWidth(500, 520)
   act(() => useWorkspaceStore.getState().setExpanded(false))
-  expectWidth(280, 280)
+  expectWidth(252, 252)
   act(() => useWorkspaceStore.getState().setOpen(false))
   expectWidth(500, 520)
   expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("500")
 })
 
-it("uses split-pane bounds at 960 pixels and viewport bounds below that breakpoint", () => {
+it("reserves the minimum chat width beside docked panels and releases the budget for drawers", () => {
   localStorage.setItem("yakitori.sidebarWidth", "500")
   useWorkspaceStore.getState().setOpen(true)
-  resizeViewport(960)
+  resizeViewport(1088)
   render(<Frame />)
   expectWidth(240, 240)
 
-  resizeViewport(959)
+  resizeViewport(1087)
   expectWidth(500, 520)
+  resizeViewport(1000)
+  expectWidth(472, 472)
   resizeViewport(750)
-  expectWidth(462, 462)
+  expectWidth(500, 520)
   resizeViewport(470)
-  expectWidth(240, 240)
+  expectWidth(422, 422)
   expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("500")
 })
 
@@ -156,20 +158,20 @@ it("adjusts the divider with arrow keys, stops at the minimum, and resets to 275
 it("limits keyboard resizing to the space available beside the split workspace", () => {
   localStorage.setItem("yakitori.sidebarWidth", "320")
   useWorkspaceStore.getState().setOpen(true)
-  resizeViewport(1000)
+  resizeViewport(1100)
   render(<Frame />)
   const divider = screen.getByRole("separator", { name: "Sidebar width" })
   fireEvent.keyDown(divider, { key: "ArrowRight" })
-  expectWidth(280, 280)
+  expectWidth(252, 252)
   fireEvent.keyDown(divider, { key: "ArrowRight" })
-  expectWidth(280, 280)
-  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("280")
+  expectWidth(252, 252)
+  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("252")
 })
 
 it("resets the preferred width to 275 while constrained and reveals that default when space returns", () => {
   localStorage.setItem("yakitori.sidebarWidth", "500")
   useWorkspaceStore.getState().setOpen(true)
-  resizeViewport(960)
+  resizeViewport(1088)
   render(<Frame />)
   expectWidth(240, 240)
 
