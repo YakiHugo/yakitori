@@ -655,11 +655,11 @@ test("conversation scrolls at the page edge while the project overview stays on 
   await expect(sidebarList).toHaveCSS("scrollbar-color", "auto")
 })
 
-test("the workspace drawer remains clickable over the new conversation at desktop minimum widths", async ({
+test("the workspace drawer remains clickable over the new conversation", async ({
   page,
   renderingApp: _renderingApp,
 }) => {
-  await page.setViewportSize({ width: 1024, height: 677 })
+  await page.setViewportSize({ width: 800, height: 677 })
   await page.getByRole("button", { name: "Show workspace", exact: true }).click()
   const workspace = page.getByRole("complementary", {
     name: "Workspace",
@@ -669,6 +669,12 @@ test("the workspace drawer remains clickable over the new conversation at deskto
   await expect(
     page.getByRole("tab", { name: "Browser", selected: true }),
   ).toBeVisible()
+
+  await page.setViewportSize({ width: 1024, height: 677 })
+  await expect(workspace).toHaveCSS("position", "relative")
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible()
+  await page.getByRole("textbox", { name: "Message the Mate" }).fill("Draft")
+  await page.getByRole("button", { name: "Send", exact: true }).click({ trial: true })
 })
 
 test("workspace tabs and actions share the titlebar and stay reachable at the minimum width", async ({
@@ -813,7 +819,8 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
   await expect.poll(async () => (await conversation.boundingBox())?.width).toBe(480)
   await expect(workspace).toHaveCSS("position", "relative")
   await page.setViewportSize({ width: 1024, height: 800 })
-  await expect(workspace).toHaveCSS("position", "absolute")
+  await expect(workspace).toHaveCSS("position", "relative")
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible()
   await expect
     .poll(async () => (await conversation.boundingBox())?.width ?? 0)
     .toBeGreaterThanOrEqual(480)

@@ -2,10 +2,9 @@ import { type CSSProperties, useEffect, useLayoutEffect, useState } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
 import {
   mainConversationMinWidth,
-  sidebarDockMinWidth,
+  sidebarIsDrawer,
   sidebarMinWidth,
   workbenchRailWidth,
-  workspaceDockMinWidth,
   workspaceMinWidth,
 } from "../lib/workbench-layout.ts"
 import { startNewEngineSession } from "../store/engine-store.ts"
@@ -34,11 +33,9 @@ export function SidebarFrame({
   })
   const available = Math.max(0, windowWidth - workbenchRailWidth)
   const minimumWidth = Math.min(sidebarMinWidth, available)
-  const dockedWorkspace = split && available >= workspaceDockMinWidth + sidebarMinWidth
-  const reserved =
-    available >= sidebarDockMinWidth
-      ? mainConversationMinWidth + (dockedWorkspace ? workspaceMinWidth : 0)
-      : 0
+  const reserved = sidebarIsDrawer(available, split)
+    ? 0
+    : mainConversationMinWidth + (split ? workspaceMinWidth : 0)
   const maximumWidth = Math.max(
     minimumWidth,
     Math.min(520, available - reserved),

@@ -27,8 +27,7 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import {
   mainConversationMinWidth,
-  sidebarDockMinWidth,
-  sidebarMinWidth,
+  sidebarIsDrawer,
   workbenchRailWidth,
   workspaceDockMinWidth,
   workspaceMinWidth,
@@ -217,14 +216,16 @@ export function WorkspaceFrame({
     Math.max(1, window.innerWidth - workbenchRailWidth),
   )
   const [sidebarWidth, setSidebarWidth] = useState(275)
-  const sidebarOverlay = shellWidth < sidebarDockMinWidth
+  const sidebarOverlay = sidebarIsDrawer(shellWidth, open && !expanded)
   const sidebarOpen = sidebarOverlay ? sidebarDrawerOpen : dockedSidebarOpen
-  const setSidebarOpen = sidebarOverlay ? setSidebarDrawerOpen : setDockedSidebarOpen
-  const workspaceOverlay =
-    shellWidth < workspaceDockMinWidth + (sidebarOpen ? sidebarMinWidth : 0)
-  const available = workspaceOverlay
-    ? shellWidth
-    : Math.max(1, shellWidth - (sidebarOpen ? sidebarWidth : 0))
+  const setSidebarOpen = sidebarOverlay
+    ? setSidebarDrawerOpen
+    : setDockedSidebarOpen
+  const workspaceOverlay = shellWidth < workspaceDockMinWidth
+  const available = Math.max(
+    1,
+    shellWidth - (sidebarOpen && !sidebarOverlay ? sidebarWidth : 0),
+  )
   const [widthRatio, setWidthRatio] = useState<number | undefined>(() => {
     const saved = Number(localStorage.getItem("yakitori.workspaceSplit"))
     return saved > 0 && saved < 1 ? saved : undefined

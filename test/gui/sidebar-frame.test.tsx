@@ -130,7 +130,7 @@ it("reserves the minimum chat width beside docked panels and releases the budget
   resizeViewport(1087)
   expectWidth(500, 520)
   resizeViewport(1000)
-  expectWidth(472, 472)
+  expectWidth(500, 520)
   resizeViewport(750)
   expectWidth(500, 520)
   resizeViewport(470)
