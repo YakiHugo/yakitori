@@ -3,7 +3,10 @@ import type { ConfigurationSnapshot } from "../../protocol/configuration.ts"
 import type { AcpEngineSettings } from "../../protocol/engine.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useEngineStore } from "../store/engine-store.ts"
+import {
+  refreshDraftEngineCatalog,
+  useEngineStore,
+} from "../store/engine-store.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 import { AntigravityLogin } from "./antigravity-login.tsx"
 import { EngineEditor } from "./engine-editor.tsx"
@@ -20,6 +23,7 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
   const { t } = useTranslation()
   const client = getAppRpcClient(apiBase)
   const catalog = useEngineStore((state) => state.engines)
+  const refreshing = useEngineStore((state) => state.catalogRefreshing)
   const environment = catalog.filter(
     (engine) => engine.source === "environment",
   )
@@ -34,6 +38,25 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
   const error = readError ?? writeError
   const [saving, setSaving] = useState(false)
   const [revision, setRevision] = useState(0)
+  const refreshButton = (id: string) => (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      disabled={
+        refreshing.has(id) ||
+        !catalog.some((engine) => engine.id === id && engine.available)
+      }
+      onClick={() => {
+        setWriteError(undefined)
+        void refreshDraftEngineCatalog(id, true).catch((cause: unknown) =>
+          setWriteError(String(cause)),
+        )
+      }}
+    >
+      {t("Refresh models and settings")}
+    </Button>
+  )
   useEffect(
     () =>
       client.subscribeToEngineSessionChanges((id) => {
@@ -160,6 +183,7 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
               {catalog.find((engine) => engine.id === id)?.googleSignIn && (
                 <AntigravityLogin apiBase={apiBase} engineId={id} />
               )}
+              {refreshButton(id)}
               <Button
                 type="button"
                 variant="ghost"
@@ -207,6 +231,7 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
               {engine.googleSignIn && (
                 <AntigravityLogin apiBase={apiBase} engineId={engine.id} />
               )}
+              {refreshButton(engine.id)}
             </li>
           ))}
         </ul>

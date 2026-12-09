@@ -1,14 +1,31 @@
-import { type ComponentProps, type ReactNode, useRef, useState } from "react"
-import { acpBypassMode } from "../../protocol/acp-config.ts"
+import {
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react"
+import {
+  type AcpConfigControl,
+  type AcpSlashCommand,
+  withClientBypassMode,
+} from "../../protocol/acp-config.ts"
 import type {
   EngineDescriptor,
+  EngineQueueAction,
+  EngineSessionQueue,
   EngineSessionSummary,
 } from "../../protocol/engine.ts"
+import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import type { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
 import { useChatInterrupt } from "../hooks/use-chat-interrupt.ts"
 import { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { getAppRpcClient } from "../lib/rpc-client.ts"
+import { textInputDraft } from "../input-draft.ts"
+import { usePreferencesStore } from "../store/preferences-store.ts"
 import { presentTool } from "../tool-presentation.ts"
 import { ApprovalPrompt } from "./approval-prompt.tsx"
 import { ToolDetailView, ToolFileLocations } from "./cells/tool-detail.tsx"
@@ -19,6 +36,7 @@ import { ConversationFind } from "./conversation-find.tsx"
 import { ConversationScopeContext } from "./conversation-scope.tsx"
 import { EngineModeControls } from "./engine-mode-controls.tsx"
 import { ModelSelector } from "./model-selector.tsx"
+import { QueuedInputsView } from "./queued-inputs.tsx"
 import { SessionElicitation } from "./session-elicitation.tsx"
 import { TranscriptSurface } from "./transcript-surface.tsx"
 
@@ -30,6 +48,10 @@ export function EngineConversationPane({
   session,
   descriptor,
   view,
+  queue,
+  draftControls,
+  draftCommands,
+  draftLoading,
   cwd,
   composer,
   attachmentTarget,
@@ -60,6 +82,10 @@ export function EngineConversationPane({
   session?: EngineSessionSummary | undefined
   descriptor?: EngineDescriptor | undefined
   view?: ReturnType<typeof projectEngineSession> | undefined
+  queue?: EngineSessionQueue | undefined
+  draftControls?: readonly AcpConfigControl[] | undefined
+  draftCommands?: readonly AcpSlashCommand[] | undefined
+  draftLoading?: boolean | undefined
   cwd: string | undefined
   composer: Pick<
     ComponentProps<typeof ComposerSurface>,
@@ -101,21 +127,69 @@ export function EngineConversationPane({
   >
 }>) {
   const { t } = useTranslation()
+  const sendShortcut = usePreferencesStore((state) => state.sendShortcut)
   const [configuring, setConfiguring] = useState(false)
   const [readingAttachments, setReadingAttachments] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string>()
+  const [queueError, setQueueError] = useState<string>()
   const containerRef = useRef<HTMLDivElement>(null)
   const prompt = view?.chrome.prompt ?? descriptor?.capabilities.prompt
-  const bypass = acpBypassMode(view?.chrome.controls ?? [])
+  const controls =
+    view?.chrome.controls ?? (sessionId ? [] : (draftControls ?? []))
+  const warmed = useRef<string | undefined>(undefined)
+  const warm = () => {
+    if (
+      !sessionId ||
+      !active ||
+      composerReplacement ||
+      descriptor?.available === false ||
+      warmed.current === sessionId
+    )
+      return
+    warmed.current = sessionId
+    void getAppRpcClient(apiBase)
+      .request("engineSession/warm", { sessionId })
+      .catch(() => {})
+  }
+  const warmForExcerpt = useEffectEvent(warm)
+  const previousExcerpts = useRef({ sessionId, excerpts: composer.excerpts })
+  useEffect(() => {
+    const previous = previousExcerpts.current
+    previousExcerpts.current = { sessionId, excerpts: composer.excerpts }
+    if (
+      previous.sessionId === sessionId &&
+      composer.excerpts?.some(
+        (excerpt) => !previous.excerpts?.some(({ id }) => id === excerpt.id),
+      )
+    )
+      warmForExcerpt()
+  }, [sessionId, composer.excerpts])
   const activeTurnId = view?.activeTurnId
   const awaitingAcknowledgement =
     view?.awaitingAcknowledgement || pendingRequestId !== undefined
-  const busy =
+  const inputBlocked =
+    loading || awaitingAcknowledgement || descriptor?.available === false
+  const configurationDisabled =
     loading ||
     configuring ||
+    sending ||
     awaitingAcknowledgement ||
     activeTurnId !== undefined
-  const configurationDisabled = busy || sending
+  const queueAction = async (action: EngineQueueAction) => {
+    if (!sessionId) return false
+    try {
+      setQueueError(undefined)
+      const changed = await getAppRpcClient(apiBase).request(
+        "engineSession/queue",
+        { sessionId, ...action },
+      )
+      if (!changed) setQueueError(t("Could not update the queued message."))
+      return changed
+    } catch (error) {
+      setQueueError(String(error))
+      return false
+    }
+  }
   const configure = (id: string, value: string) => {
     if (configurationDisabled) return
     setConfiguring(true)
@@ -136,7 +210,8 @@ export function EngineConversationPane({
   })
   const commands = [...extraCommands]
   const commandNames = new Set(commands.map(({ name }) => name.toLowerCase()))
-  for (const command of view?.chrome.commands ?? []) {
+  for (const command of view?.chrome.commands ??
+    (sessionId ? [] : (draftCommands ?? []))) {
     const name = command.name.toLowerCase()
     if (commandNames.has(name)) continue
     commandNames.add(name)
@@ -276,9 +351,57 @@ export function EngineConversationPane({
               </ApprovalPrompt>
             ))}
           </div>
+          {!composerReplacement && queue?.items.length ? (
+            <QueuedInputsView
+              key={sessionId}
+              apiBase={apiBase}
+              queued={queue.items.map(({ id, content, text }) => ({
+                id,
+                input: { content: content ?? textInputDraft(text) },
+              }))}
+              paused={queue.paused}
+              startDisabled={
+                inputBlocked ||
+                sending ||
+                !!activeTurnId ||
+                !!view?.permissions.length
+              }
+              updateQueuedInput={(queueId, draft) => {
+                const content = inputContent(
+                  draft,
+                  queue.items.find(({ id }) => id === queueId)?.content
+                    ?.references,
+                )
+                return queueAction({
+                  action: "update",
+                  queueId,
+                  text: inputContentText(content),
+                  content,
+                })
+              }}
+              reorderQueuedInputs={(queueIds) =>
+                queueAction({ action: "reorder", queueIds })
+              }
+              cancelQueuedInput={(queueId) =>
+                queueAction({ action: "cancel", queueId })
+              }
+              startQueuedInput={(queueId) =>
+                queueAction({ action: "start", queueId })
+              }
+            />
+          ) : null}
+          {(queue?.failure?.reason || queueError) && (
+            <p role="alert" className="px-4 text-sm text-destructive">
+              {queue?.failure?.reason ?? queueError}
+            </p>
+          )}
           {composerReplacement ?? (
             <ComposerSurface
               {...composer}
+              setPromptDraft={(draft) => {
+                if (draft.text.length || draft.attachments.length) warm()
+                composer.setPromptDraft(draft)
+              }}
               sessionId={sessionId}
               editorKey={threadId}
               sessionSkills={[]}
@@ -288,30 +411,27 @@ export function EngineConversationPane({
                   entry.kind === "user_input" ? [entry.content] : [],
                 ) ?? []
               }
-              onSubmit={(draft) => {
-                if (
-                  busy ||
-                  sending ||
-                  submissionBlocked ||
-                  descriptor?.available === false
-                )
-                  return
+              onSubmit={(draft, mode) => {
+                if (inputBlocked || sending || submissionBlocked) return
                 scroll.jumpToBottom()
-                onSubmit(draft)
+                onSubmit(draft, mode)
               }}
               onCancel={cancel}
-              fullAccess={
-                descriptor?.bypassPermissions ||
-                (bypass !== undefined && bypass.control.value === bypass.value)
-              }
               modeControls={
-                view && (
-                  <EngineModeControls
-                    controls={view.chrome.controls}
-                    disabled={configurationDisabled}
-                    onConfigure={configure}
-                  />
-                )
+                <EngineModeControls
+                  controls={
+                    sessionId && descriptor?.clientPermissionModes
+                      ? withClientBypassMode(
+                          controls,
+                          session?.selectedPermissionMode,
+                        )
+                      : controls
+                  }
+                  clientPermissionModes={descriptor?.clientPermissionModes}
+                  iconOnly={side}
+                  disabled={configurationDisabled}
+                  onConfigure={configure}
+                />
               }
               modelControls={
                 <>
@@ -321,15 +441,17 @@ export function EngineConversationPane({
                       capacity={view.chrome.usage.size}
                     />
                   )}
-                  {view?.chrome.controls.length ? (
+                  {controls.length ? (
                     <ModelSelector
                       engine={{
-                        controls: view.chrome.controls,
+                        controls,
                         selectedModel: session?.selectedModel,
                         disabled: configurationDisabled,
                         onConfigure: configure,
                       }}
                     />
+                  ) : !sessionId && draftLoading ? (
+                    <span role="status">{t("Loading settings…")}</span>
                   ) : null}
                 </>
               }
@@ -379,19 +501,29 @@ export function EngineConversationPane({
                     sendLabel: "Send side chat message",
                     stopLabel: "Stop side chat",
                   }
-                : {
-                    placeholder:
-                      sessionId === undefined
-                        ? t("Describe what you want to work on")
-                        : activeTurnId !== undefined
-                          ? t("The engine is working…")
-                          : t("Ask anything"),
-                  })}
+                : {})}
+              placeholder={
+                activeTurnId === undefined
+                  ? t(
+                      sessionId === undefined && !side
+                        ? "Describe what you want to work on"
+                        : "Ask anything",
+                    )
+                  : descriptor?.capabilities.steer
+                    ? sendShortcut === "enter"
+                      ? t(
+                          "Steer this turn · ⌘ / Ctrl + Enter queues for the next",
+                        )
+                      : t(
+                          "⌘ / Ctrl + Enter steers · Shift + ⌘ / Ctrl + Enter queues",
+                        )
+                    : t("Queue a follow-up for after this reply")
+              }
               allowAttachments={
                 prompt?.image === true || prompt?.embeddedContext === true
               }
               supportsImages={prompt?.image === true}
-              busy={busy || descriptor?.available === false}
+              busy={inputBlocked}
               submissionBlocked={submissionBlocked}
               sending={sending}
               editableWhileSending

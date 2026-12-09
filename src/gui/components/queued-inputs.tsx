@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, Pencil, Play, X } from "lucide-react"
 import { useRef, useState } from "react"
-import type { InputDraft } from "../../protocol/user-input.ts"
+import type { InputContent, InputDraft } from "../../protocol/user-input.ts"
 import {
   inputContentAttachments,
   inputContentText,
@@ -16,7 +16,6 @@ import { Button } from "./ui/button.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 
 export function QueuedInputs() {
-  const { t } = useTranslation()
   const apiBase = useSessionStore((state) => state.apiBase)
   const queued = useSessionStore((state) => state.queuedItems)
   const inFlightActions = useSessionStore((state) => state.inFlightActions)
@@ -26,6 +25,41 @@ export function QueuedInputs() {
     (state) => state.reorderQueuedInputs,
   )
   const startQueuedInput = useSessionStore((state) => state.startQueuedInput)
+  return (
+    <QueuedInputsView
+      apiBase={apiBase}
+      queued={queued}
+      cancelQueuedInput={cancelQueuedInput}
+      updateQueuedInput={updateQueuedInput}
+      reorderQueuedInputs={reorderQueuedInputs}
+      startQueuedInput={startQueuedInput}
+      cancelPending={(id) => inFlightActions.has(`cancel-input:${id}`)}
+    />
+  )
+}
+
+export function QueuedInputsView({
+  apiBase,
+  queued,
+  paused = false,
+  startDisabled = false,
+  cancelPending,
+  cancelQueuedInput,
+  updateQueuedInput,
+  reorderQueuedInputs,
+  startQueuedInput,
+}: Readonly<{
+  apiBase: string
+  queued: readonly { id: string; input: { content: InputContent } }[]
+  paused?: boolean
+  startDisabled?: boolean
+  cancelPending?: (id: string) => boolean
+  cancelQueuedInput(id: string): Promise<unknown>
+  updateQueuedInput(id: string, draft: InputDraft): Promise<boolean>
+  reorderQueuedInputs(ids: readonly string[]): Promise<unknown>
+  startQueuedInput(id: string): Promise<unknown>
+}>) {
+  const { t } = useTranslation()
   const [editingId, setEditingId] = useState<string>()
   const [openError, setOpenError] = useState<string>()
   const [editingParts, setEditingParts] = useState<InputDraft>(
@@ -67,7 +101,9 @@ export function QueuedInputs() {
           key={item.id}
           className="flex items-center gap-2 text-xs text-muted-foreground"
         >
-          <Badge variant="secondary">queued</Badge>
+          <Badge variant="secondary">
+            {paused ? t("Queue paused") : "queued"}
+          </Badge>
           {editingId === item.id ? (
             <form
               className="flex min-w-0 flex-1 gap-1"
@@ -172,13 +208,14 @@ export function QueuedInputs() {
               </QueueButton>
               <QueueButton
                 label={t("Start queued input")}
+                disabled={startDisabled}
                 onClick={() => void startQueuedInput(item.id)}
               >
                 <Play />
               </QueueButton>
               <QueueButton
                 label={t("Cancel queued input")}
-                disabled={inFlightActions.has(`cancel-input:${item.id}`)}
+                disabled={cancelPending?.(item.id) === true}
                 onClick={() => void cancelQueuedInput(item.id)}
               >
                 <X />

@@ -1,11 +1,21 @@
 import { openEngineSessionStream } from "./engine-session-stream.ts"
 import { create } from "zustand"
 import type {
+  EngineCatalog,
+  EngineConfigChoice,
   EngineDescriptor,
   EngineSessionSnapshot,
   EngineSessionSummary,
 } from "../../protocol/engine.ts"
-import type { InputContent } from "../../protocol/user-input.ts"
+import { catalogRefreshIntervalMs } from "../../protocol/engine.ts"
+import {
+  clientBypassMode,
+  isAcpModelControl,
+  resolveDraftControls,
+} from "../../protocol/acp-config.ts"
+import { ApiErrorCode } from "../../protocol/application.ts"
+import { isJsonObject } from "../../protocol/json.ts"
+import { isInputContent, type InputContent } from "../../protocol/user-input.ts"
 import {
   engineInputAwaitingAcknowledgement,
   projectEngineSession,
@@ -15,7 +25,7 @@ import {
   sameInputDraft,
   textInputDraft,
 } from "../input-draft.ts"
-import { getAppRpcClient } from "../lib/rpc-client.ts"
+import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
 import { useSessionStore, useSidebarStore } from "./renderer-stores.ts"
 import { createDraftThreadId } from "./session-state.ts"
 import { removeThreadScope } from "./thread-scope-store.ts"
@@ -23,6 +33,68 @@ import { useWorkspaceStore } from "./workspace-store.ts"
 
 const selectionKey = "yakitori.engineSession"
 const pendingKey = (sessionId: string) => `yakitori.enginePending:${sessionId}`
+type PendingEngineInput = Readonly<{
+  requestId: string
+  text?: string
+  content?: InputContent
+  mode?: "auto" | "queue"
+}>
+const sendingRequests = new Set<string>()
+
+function pendingInput(sessionId: string): PendingEngineInput | undefined {
+  const stored = localStorage.getItem(pendingKey(sessionId))
+  if (!stored) return undefined
+  if (!stored.startsWith("{")) return { requestId: stored }
+  let input: unknown
+  try {
+    input = JSON.parse(stored)
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    return undefined
+  }
+  if (
+    !isJsonObject(input) ||
+    typeof input.requestId !== "string" ||
+    typeof input.text !== "string" ||
+    (input.content !== undefined && !isInputContent(input.content)) ||
+    (input.mode !== undefined &&
+      input.mode !== "auto" &&
+      input.mode !== "queue")
+  )
+    return undefined
+  return {
+    requestId: input.requestId,
+    text: input.text,
+    ...(input.content === undefined ? {} : { content: input.content }),
+    ...(input.mode === undefined ? {} : { mode: input.mode }),
+  }
+}
+
+function resolveMissingReceipt(
+  state: EngineState,
+  snapshot: EngineSessionSnapshot,
+) {
+  const id = snapshot.session.id
+  const requestId = state.pendingRequestId
+  if (
+    !requestId ||
+    sendingRequests.has(requestId) ||
+    snapshot.requests.some((entry) => entry.requestId === requestId)
+  )
+    return {}
+  const pending = pendingInput(id)
+  if (!pending || pending.requestId !== requestId)
+    return { pendingRequestId: undefined }
+  if (pending.text === undefined) localStorage.removeItem(pendingKey(id))
+  const recovered =
+    pending.text !== undefined &&
+    !hasInputDraft(state.draft) &&
+    !state.draft.references?.length
+      ? { draft: pending.content ?? textInputDraft(pending.text) }
+      : {}
+  return { pendingRequestId: undefined, ...recovered }
+}
+
 type EngineState = {
   engines: readonly EngineDescriptor[]
   sessions: readonly EngineSessionSummary[]
@@ -39,6 +111,9 @@ type EngineState = {
   pendingRequestId?: string | undefined
   draft: InputContent
   drafts: Record<string, InputContent>
+  enginePreferences: Record<string, readonly EngineConfigChoice[]>
+  draftOverrides: Record<string, readonly EngineConfigChoice[]>
+  catalogRefreshing: ReadonlySet<string>
   error?: string | undefined
   loading: boolean
   sending: boolean
@@ -51,6 +126,9 @@ export const initialEngineState: EngineState = {
   deletingSessionIds: new Set(),
   draft: textInputDraft(""),
   drafts: {},
+  enginePreferences: {},
+  draftOverrides: {},
+  catalogRefreshing: new Set(),
   sessionThreadIds: {},
   composerFocusRevision: 0,
   loading: false,
@@ -88,6 +166,129 @@ function createReceiptKey(
     projectId ?? null,
     cwd ?? null,
   ])
+}
+
+function preferenceKey(
+  engineId: string,
+  apiBase = useSessionStore.getState().apiBase,
+) {
+  return JSON.stringify(["yakitori.enginePreferences.v1", apiBase, engineId])
+}
+
+export function enginePreferences(
+  engineId: string,
+  state = useEngineStore.getState(),
+  apiBase?: string,
+) {
+  return state.enginePreferences[preferenceKey(engineId, apiBase)]
+}
+
+export function rememberEnginePreferences(
+  engineId: string,
+  choices: readonly EngineConfigChoice[],
+) {
+  const key = preferenceKey(engineId)
+  const preferences = choices
+    .filter(({ value }) => value !== clientBypassMode)
+    .map(({ configId, value }) => ({ configId, value, explicit: false }))
+  localStorage.setItem(key, JSON.stringify(preferences))
+  useEngineStore.setState((state) => ({
+    enginePreferences: { ...state.enginePreferences, [key]: preferences },
+  }))
+}
+
+export function loadEnginePreferences(engineId: string) {
+  const key = preferenceKey(engineId)
+  if (useEngineStore.getState().enginePreferences[key]) return
+  let preferences: EngineConfigChoice[] = []
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]")
+    if (Array.isArray(stored))
+      preferences = stored.flatMap((choice) =>
+        typeof choice?.configId === "string" && typeof choice.value === "string"
+          ? [
+              {
+                configId: choice.configId,
+                value: choice.value,
+                explicit: false,
+              },
+            ]
+          : [],
+      )
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+  }
+  useEngineStore.setState((state) => ({
+    enginePreferences: { ...state.enginePreferences, [key]: preferences },
+  }))
+}
+
+export function mergeEngineChoices(
+  defaults: readonly EngineConfigChoice[],
+  overrides: readonly EngineConfigChoice[],
+) {
+  return [
+    ...new Map(
+      [...defaults, ...overrides].map((choice) => [choice.configId, choice]),
+    ).values(),
+  ]
+}
+
+export function editDraftEngineChoices(
+  catalog: Pick<EngineCatalog, "controls" | "modelOptions"> | undefined,
+  choices: readonly EngineConfigChoice[],
+  change: EngineConfigChoice,
+) {
+  const next = mergeEngineChoices(choices, [change])
+  if (
+    !catalog?.controls.some(
+      (control) => control.id === change.configId && isAcpModelControl(control),
+    )
+  )
+    return next
+  const controls = resolveDraftControls(catalog, next)
+  return next.filter(({ configId, value }) =>
+    controls.some(
+      (control) =>
+        control.id === configId &&
+        control.options.some((option) => option.value === value),
+    ),
+  )
+}
+
+export function currentDraftEngineChoices(state: EngineState) {
+  if (!state.engineId || state.sessionId) return []
+  return mergeEngineChoices(
+    state.enginePreferences[preferenceKey(state.engineId)] ?? [],
+    state.draftOverrides[
+      draftKey(state.engineId, undefined, state.draftProjectId, state.draftCwd)
+    ] ?? [],
+  )
+}
+
+export function isRejectedDraftConfig(error: unknown) {
+  return (
+    error instanceof ApiRequestError &&
+    error.code === ApiErrorCode.EngineConfigUnavailable
+  )
+}
+
+export function removeRejectedDraftChoice(
+  choices: readonly EngineConfigChoice[],
+  error: unknown,
+) {
+  if (!(error instanceof ApiRequestError) || !isJsonObject(error.data))
+    return choices
+  const rejected = error.data
+  return choices.filter(
+    ({ configId, value }) =>
+      configId !== rejected.configId || value !== rejected.value,
+  )
+}
+
+export async function reloadEngineDescriptors() {
+  const { engines } = await client().request("engine/list", {})
+  useEngineStore.setState({ engines })
 }
 
 function sameEngineDraft(left: InputContent, right: InputContent): boolean {
@@ -168,22 +369,67 @@ export function chooseNewEngine(
       state.drafts[draftKey(engineId, undefined, projectId, cwd)] ??
       textInputDraft(""),
   }))
-  void inspectEngine(engineId)
+  loadEnginePreferences(engineId)
+  void refreshDraftEngineCatalog(engineId)
 }
 
-async function inspectEngine(engineId: string): Promise<void> {
+export async function refreshDraftEngineCatalog(
+  engineId: string,
+  force = false,
+): Promise<void> {
+  const state = useEngineStore.getState()
+  const engine = state.engines.find((entry) => entry.id === engineId)
+  if (!engine?.available || state.catalogRefreshing.has(engineId)) return
+  const catalog = engine.catalog
+  if (
+    !force &&
+    catalog &&
+    (engine.googleSignIn
+      ? catalog.controls.length > 0 ||
+        catalog.commands.length > 0 ||
+        catalog.status === "ready"
+      : catalog.status === "ready" &&
+        Date.now() - catalog.updatedAt < catalogRefreshIntervalMs)
+  )
+    return
   const captured = revision
-  const catalog = catalogRevision
+  const apiBase = useSessionStore.getState().apiBase
+  const rpc = client()
+  useEngineStore.setState({
+    catalogRefreshing: new Set([...state.catalogRefreshing, engineId]),
+  })
   try {
-    const descriptor = await client().request("engine/inspect", { engineId })
-    if (catalog === catalogRevision && descriptor?.id === engineId)
+    const descriptor = await rpc.request("engine/refreshCatalog", {
+      engineId,
+      ...(force ? { force } : {}),
+    })
+    if (
+      apiBase === useSessionStore.getState().apiBase &&
+      descriptor?.id === engineId
+    )
       useEngineStore.setState((state) => ({
         engines: state.engines.map((engine) =>
-          engine.id === engineId ? descriptor : engine,
+          engine.id === engineId &&
+          engine.available &&
+          (descriptor.catalog?.updatedAt ?? 0) >=
+            (engine.catalog?.updatedAt ?? 0)
+            ? descriptor
+            : engine,
         ),
       }))
   } catch (error) {
-    if (revision === captured) useEngineStore.setState({ error: String(error) })
+    if (force) throw error
+    if (
+      revision === captured &&
+      useEngineStore.getState().engineId === engineId
+    )
+      useEngineStore.setState({ error: String(error) })
+  } finally {
+    useEngineStore.setState((state) => {
+      const refreshing = new Set(state.catalogRefreshing)
+      refreshing.delete(engineId)
+      return { catalogRefreshing: refreshing }
+    })
   }
 }
 
@@ -241,7 +487,7 @@ export async function selectEngineSession(
     sessionId: session.id,
     threadId: state.sessionThreadIds[session.id] ?? session.id,
     composerFocusRevision: state.composerFocusRevision + 1,
-    pendingRequestId: localStorage.getItem(pendingKey(session.id)) ?? undefined,
+    pendingRequestId: pendingInput(session.id)?.requestId,
     loading: true,
     draft:
       state.drafts[draftKey(session.engineId, session.id)] ??
@@ -306,7 +552,10 @@ export async function deleteEngineSession(
   if (removed) await useSidebarStore.getState().refreshSidebar()
 }
 
-async function refreshEngineSelection(reconnect = false) {
+async function refreshEngineSelection(
+  reconnect = false,
+  initialSnapshot?: EngineSessionSnapshot,
+) {
   const id = useEngineStore.getState().sessionId
   if (!id) return
   if (!stream || stream.id !== id) {
@@ -327,7 +576,7 @@ async function refreshEngineSelection(reconnect = false) {
             !engineInputAwaitingAcknowledgement(receipt)
           if (
             resolved &&
-            localStorage.getItem(pendingKey(id)) === current.pendingRequestId
+            pendingInput(id)?.requestId === current.pendingRequestId
           )
             localStorage.removeItem(pendingKey(id))
           const stopping =
@@ -350,6 +599,7 @@ async function refreshEngineSelection(reconnect = false) {
                 : current.draft,
             stopping,
             stoppingTurnId: stopping ? current.stoppingTurnId : undefined,
+            ...resolveMissingReceipt(current, snapshot),
           }
         })
       },
@@ -357,9 +607,15 @@ async function refreshEngineSelection(reconnect = false) {
         if (revision === captured)
           useEngineStore.setState({ error: String(error), loading: false })
       },
+      initialSnapshot,
     )
   }
   await stream.refresh(reconnect)
+  useEngineStore.setState((current) =>
+    current.sessionId === id && current.snapshot
+      ? resolveMissingReceipt(current, current.snapshot)
+      : {},
+  )
 }
 
 export async function initializeEngineSessions(
@@ -459,7 +715,11 @@ export async function initializeEngineSessions(
   await refreshCatalog()
 }
 
-export async function sendEngineInput(text: string, content?: InputContent) {
+export async function sendEngineInput(
+  text: string,
+  content?: InputContent,
+  mode?: "auto" | "queue",
+) {
   const state = useEngineStore.getState()
   const view =
     state.snapshot === undefined
@@ -469,7 +729,6 @@ export async function sendEngineInput(text: string, content?: InputContent) {
     !state.engineId ||
     state.sending ||
     state.pendingRequestId ||
-    view?.activeTurnId ||
     view?.awaitingAcknowledgement ||
     (!text.trim() &&
       !content?.attachments.length &&
@@ -479,21 +738,26 @@ export async function sendEngineInput(text: string, content?: InputContent) {
   const engineId = state.engineId
   const captured = revision
   useEngineStore.setState({ sending: true, error: undefined })
+  let creatingReceiptKey: string | undefined
   try {
     let sessionId = state.sessionId
     if (sessionId === undefined) {
       const currentProject = state.draftProjectId
       const cwd = state.draftCwd
       const receiptKey = createReceiptKey(engineId, currentProject, cwd)
+      creatingReceiptKey = receiptKey
       const requestId =
         sessionStorage.getItem(receiptKey) ?? `request_${crypto.randomUUID()}`
       sessionStorage.setItem(receiptKey, requestId)
+      const config = currentDraftEngineChoices(state)
       const created = await client().request("engineSession/create", {
         engineId,
         requestId,
         ...(cwd === undefined ? {} : { cwd }),
         ...(currentProject === undefined ? {} : { projectId: currentProject }),
+        ...(config.length ? { config } : {}),
       })
+      creatingReceiptKey = undefined
       const session = created.session
       useEngineStore.setState((current) => ({
         sessions: [
@@ -508,28 +772,47 @@ export async function sendEngineInput(text: string, content?: InputContent) {
       localStorage.setItem(selectionKey, sessionId)
       useEngineStore.setState((current) => {
         const drafts = { ...current.drafts }
-        delete drafts[draftKey(engineId, undefined, currentProject, cwd)]
+        const draftOverrides = { ...current.draftOverrides }
+        const key = draftKey(engineId, undefined, currentProject, cwd)
+        delete drafts[key]
+        delete draftOverrides[key]
         return {
           sessionId,
           snapshot: created,
           drafts,
+          draftOverrides,
           sessionThreadIds: {
             ...current.sessionThreadIds,
             [session.id]: state.threadId ?? session.id,
           },
         }
       })
+      void refreshEngineSelection(false, created)
     }
-    const requestId = `request_${crypto.randomUUID()}`
-    localStorage.setItem(pendingKey(sessionId), requestId)
-    useEngineStore.setState({ pendingRequestId: requestId })
-    const result = await client().request("engineSession/send", {
-      sessionId,
+    const pending = pendingInput(sessionId)
+    const retry =
+      pending?.text === text &&
+      JSON.stringify(pending.content) === JSON.stringify(content)
+        ? pending
+        : undefined
+    const requestId = retry?.requestId ?? `request_${crypto.randomUUID()}`
+    const sendMode = retry ? retry.mode : mode
+    const submission = {
       requestId,
       text,
       ...(content === undefined ? {} : { content }),
-    })
-    if (localStorage.getItem(pendingKey(sessionId)) === requestId)
+      ...(sendMode === undefined ? {} : { mode: sendMode }),
+    }
+    localStorage.setItem(pendingKey(sessionId), JSON.stringify(submission))
+    sendingRequests.add(requestId)
+    useEngineStore.setState({ pendingRequestId: requestId })
+    const result = await client()
+      .request("engineSession/send", {
+        sessionId,
+        ...submission,
+      })
+      .finally(() => sendingRequests.delete(requestId))
+    if (pendingInput(sessionId)?.requestId === requestId)
       localStorage.removeItem(pendingKey(sessionId))
     if (result.status === "rejected") {
       if (
@@ -565,11 +848,31 @@ export async function sendEngineInput(text: string, content?: InputContent) {
       }
     })
     if (revision !== captured) return
-    const catalog = catalogRevision
-    const { engines } = await client().request("engine/list", {})
-    if (catalog === catalogRevision) useEngineStore.setState({ engines })
-    await refreshEngineSelection()
+    void refreshEngineSelection()
   } catch (error) {
+    if (creatingReceiptKey && isRejectedDraftConfig(error)) {
+      sessionStorage.removeItem(creatingReceiptKey)
+      const key = draftKey(
+        engineId,
+        undefined,
+        state.draftProjectId,
+        state.draftCwd,
+      )
+      useEngineStore.setState((current) => ({
+        draftOverrides: {
+          ...current.draftOverrides,
+          [key]: removeRejectedDraftChoice(
+            current.draftOverrides[key] ?? [],
+            error,
+          ),
+        },
+      }))
+      rememberEnginePreferences(
+        engineId,
+        removeRejectedDraftChoice(enginePreferences(engineId) ?? [], error),
+      )
+      void reloadEngineDescriptors().catch(console.error)
+    }
     if (revision === captured) {
       useEngineStore.setState({
         error: `${String(error)} Input was not automatically retried.`,
@@ -636,8 +939,35 @@ export async function answerEnginePermission(
 }
 
 export async function configureEngineSession(configId: string, value: string) {
-  const sessionId = useEngineStore.getState().sessionId
-  if (sessionId === undefined) return
+  const state = useEngineStore.getState()
+  const { sessionId, engineId } = state
+  if (sessionId === undefined) {
+    if (!engineId) return
+    const key = draftKey(
+      engineId,
+      undefined,
+      state.draftProjectId,
+      state.draftCwd,
+    )
+    const catalog = state.engines.find(
+      (engine) => engine.id === engineId,
+    )?.catalog
+    const choice = { configId, value, explicit: true }
+    const choices = editDraftEngineChoices(
+      catalog,
+      currentDraftEngineChoices(state),
+      choice,
+    )
+    useEngineStore.setState({
+      draftOverrides: {
+        ...state.draftOverrides,
+        [key]: choices.filter(({ explicit }) => explicit),
+      },
+      error: undefined,
+    })
+    rememberEnginePreferences(engineId, choices)
+    return
+  }
   const captured = revision
   try {
     const accepted = await client().request("engineSession/configure", {

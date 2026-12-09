@@ -509,6 +509,14 @@ it("shows engine context and configures the bound side chat only while idle", as
       },
       {
         type: "select",
+        id: "access",
+        category: "mode",
+        name: "Permissions",
+        currentValue: "full-access",
+        options: [{ value: "full-access", name: "Full access" }],
+      },
+      {
+        type: "select",
         id: "mode",
         category: "mode",
         name: "Execution mode",
@@ -570,8 +578,10 @@ it("shows engine context and configures the bound side chat only while idle", as
   ).toBeTruthy()
   const user = userEvent.setup()
   const mode = screen.getByRole<HTMLButtonElement>("combobox", {
-    name: "Execution mode",
+    name: "Execution mode: Ask",
   })
+  expect(mode.textContent).toBe("")
+  expect(mode.title).toBe("Execution mode: Ask")
   mode.focus()
   await user.keyboard("{Enter}")
   expect(screen.queryByRole("option", { name: "Plan" })).toBeNull()

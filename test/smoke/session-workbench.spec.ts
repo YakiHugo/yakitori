@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { expect, test } from "@playwright/test"
 import {
@@ -76,11 +76,15 @@ test("hides a deleting ACP conversation while the engine confirms cancellation",
   }
 })
 
-test("commits an engine effort drag on release", async ({ page }) => {
+test("localizes engine modes and commits an effort drag on release", async ({
+  page,
+}) => {
   const env = await createSmokeEnvironment()
+  const agy = join(env.root, "bin", "agy")
   let server: ServerProcess | undefined
   let client: ReturnType<typeof createAppRpcClient> | undefined
   try {
+    await symlink(process.execPath, agy)
     server = await spawnServerProcess({
       command: process.execPath,
       args: [resolve("src/server/start.ts")],
@@ -92,8 +96,12 @@ test("commits an engine effort drag on release", async ({ page }) => {
           {
             id: "smoke-acp",
             label: "Smoke ACP",
-            command: process.execPath,
-            args: [resolve("test/fixtures/acp/agent.mjs"), "config-bypass"],
+            command: agy,
+            args: [
+              resolve("test/fixtures/acp/agent.mjs"),
+              "agy-permissions",
+              "acp",
+            ],
           },
         ]),
       },
@@ -111,16 +119,30 @@ test("commits an engine effort drag on release", async ({ page }) => {
     await page
       .getByRole("button", { name: "ACP effort settings", exact: true })
       .click()
-    await expect(page.getByText("Full access", { exact: true })).toBeVisible()
+    const mode = page.getByRole("combobox", {
+      name: /^Approval mode:/,
+    })
+    await expect(mode).toHaveText("Auto review")
+    await mode.press("Enter")
+    await expect(page.getByRole("listbox").getByRole("option")).toHaveCount(4)
+    for (const name of [
+      "Request approval",
+      "Accept edits",
+      "Auto review",
+      "Bypass",
+    ]) {
+      await expect(
+        page.getByRole("option", { name, exact: true }),
+      ).toBeVisible()
+    }
+    await page.getByRole("option", { name: "Bypass", exact: true }).click()
+    await expect(mode).toHaveText("Bypass")
     const picker = page.getByRole("button", {
       name: "Engine settings",
       exact: true,
     })
     await expect(picker).toHaveText("Fast")
     await picker.click()
-    await expect(page.getByRole("group", { name: "Session mode" })).toHaveCount(
-      0,
-    )
     const slider = page.getByRole("slider", { name: "Reasoning effort" })
     await expect(slider).toHaveAttribute("aria-valuetext", "Fast")
     const bounds = await slider.boundingBox()
@@ -137,12 +159,116 @@ test("commits an engine effort drag on release", async ({ page }) => {
     await page.keyboard.press("Escape")
     await expect(slider).toBeHidden()
     await expect(picker).toBeFocused()
+
+    await page.getByRole("button", { name: "Settings", exact: true }).click()
+    await page.getByRole("combobox", { name: "Language", exact: true }).click()
+    await page.getByRole("option", { name: "简体中文", exact: true }).click()
+    await page.getByRole("button", { name: "返回应用", exact: true }).click()
+    const chineseMode = page.getByRole("combobox", {
+      name: "权限模式：跳过审批",
+    })
+    await expect(chineseMode).toHaveText("跳过审批")
+    await chineseMode.press("Enter")
+    await expect(
+      page.getByRole("option", { name: "自动审核", exact: true }),
+    ).toBeVisible()
+    await page.getByRole("option", { name: "请求批准", exact: true }).click()
+    await expect(
+      page.getByRole("combobox", { name: "权限模式：请求批准" }),
+    ).toBeVisible()
   } finally {
     client?.close()
     await server?.stop()
     await env.cleanup()
   }
 })
+
+for (const mode of ["config", "steering"] as const) {
+  test(`uses the draft catalog and submits while an ACP turn is running (${mode})`, async ({
+    page,
+  }) => {
+    const env = await createSmokeEnvironment()
+    let server: ServerProcess | undefined
+    try {
+      server = await spawnServerProcess({
+        command: process.execPath,
+        args: [resolve("src/server/start.ts")],
+        cwd: env.root,
+        env: {
+          ...env.env,
+          YAKITORI_GUI_DIR: resolve("dist/gui"),
+          YAKITORI_ACP_ENGINES: JSON.stringify([
+            {
+              id: "smoke-acp",
+              label: "Smoke ACP",
+              command: process.execPath,
+              args: [resolve("test/fixtures/acp/agent.mjs"), mode],
+            },
+          ]),
+        },
+      })
+      await page.goto(server.url)
+      await page
+        .getByRole("button", { name: "New session in workspace", exact: true })
+        .click()
+      await page.getByRole("combobox", { name: "New session engine" }).click()
+      await page.getByRole("option", { name: "Smoke ACP", exact: true }).click()
+      const editor = page.getByRole("textbox", { name: "Message the Mate" })
+      const settings = page.getByRole("button", {
+        name: "Engine settings",
+        exact: true,
+      })
+      if (mode === "config") {
+        await expect(settings).toHaveText("Fast")
+        await settings.click()
+        await page
+          .getByRole("slider", { name: "Reasoning effort" })
+          .press("ArrowRight")
+        await expect(settings).toHaveText("Deep")
+        await page.keyboard.press("Escape")
+      }
+      await editor.fill(mode === "config" ? "permission" : "hold for steer")
+      await editor.press("Enter")
+      if (mode === "config") {
+        await expect(settings).toHaveText("Deep")
+        await expect(settings).toBeDisabled()
+        await expect(
+          page.getByRole("button", { name: "Allow this" }),
+        ).toBeVisible()
+        await editor.fill("Queued from the browser")
+        await editor.press("Enter")
+        await expect(
+          page.getByRole("button", { name: "Cancel queued input" }),
+        ).toBeVisible()
+        await page.getByRole("button", { name: "Allow this" }).click()
+        await expect(
+          page.getByRole("button", { name: "Cancel queued input" }),
+        ).toHaveCount(0)
+        await expect(
+          page
+            .getByRole("region", { name: "Engine conversation" })
+            .getByText("Queued from the browser", { exact: true }),
+        ).toBeVisible()
+      } else {
+        await expect(
+          page.getByText("Original prompt is running.", { exact: true }),
+        ).toBeVisible()
+        await editor.fill("steer with permission")
+        await editor.press("Enter")
+        await expect(
+          page.getByText("steer with permission", { exact: true }),
+        ).toBeVisible()
+        await page.getByRole("button", { name: "Allow this" }).click()
+        await expect(
+          page.getByRole("button", { name: "Interrupt", exact: true }),
+        ).toHaveCount(0)
+      }
+    } finally {
+      await server?.stop()
+      await env.cleanup()
+    }
+  })
+}
 
 test("keeps project drafts, opens mixed project rows and searches an archived ACP conversation", async ({
   page,
@@ -293,7 +419,7 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
       requestId: "workbench-parent-quote",
       text: quote,
     })
-    if (source.status !== "accepted") throw new Error(source.reason)
+    expect(source.status).toBe("accepted")
     await page.goto(server.url)
     const parentRow = page.getByRole("button", {
       name: "ACP parent",

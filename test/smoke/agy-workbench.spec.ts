@@ -457,7 +457,9 @@ test("restores real Antigravity history and promotes a persistent side chat afte
         text: prompt,
       })
       if (result.status !== "accepted")
-        throw new Error(`Antigravity rejected the prompt: ${result.reason}`)
+        throw new Error(
+          `Antigravity did not start the prompt: ${result.status === "rejected" ? result.reason : result.status}`,
+        )
       await expect
         .poll(
           async () => {
@@ -513,6 +515,7 @@ test("restores real Antigravity history and promotes a persistent side chat afte
     do {
       const history = await client.request("engineHistory/list", {
         engineId: "agy",
+        refresh: true,
         ...(cursor ? { cursor } : {}),
       })
       historyId = history.sessions.find(
