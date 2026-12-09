@@ -90,7 +90,6 @@ export async function openAcpSessionMcp(
       ? undefined
       : await mkdtemp(join(tmpdir(), "ymcp-"))
   const closeListeners: (() => Promise<void>)[] = []
-  const servers: AcpStdioServer[] = []
   let closing: Promise<void> | undefined
   const close = () => {
     closing ??= (async () => {
@@ -103,58 +102,73 @@ export async function openAcpSessionMcp(
     return closing
   }
   try {
-    for (const { name, required: requiredServer, connect: create } of entries) {
-      signal.throwIfAborted()
-      const address = directory
-        ? join(directory, String(servers.length))
-        : `\\\\.\\pipe\\yakitori-mcp-${randomUUID()}`
-      const peers = new Set<ReturnType<typeof createPeer>>()
-      const connect = () => {
-        const result = create()
-        peers.add(result)
-        return result
-      }
-      let required = requiredServer ? connect() : undefined
-      const listener = createServer((socket) => {
-        const current = required ?? connect()
-        required = undefined
-        socket.once("error", () => socket.destroy())
-        socket.once("close", () => {
-          void current.close().finally(() => peers.delete(current))
-        })
-        void current.attach(socket).catch(() => socket.destroy())
-      })
-      closeListeners.push(async () => {
-        const stopped = listener.listening
-          ? new Promise<void>((resolve) => listener.close(() => resolve()))
-          : Promise.resolve()
-        await Promise.all([stopped, ...[...peers].map((item) => item.close())])
-      })
-      try {
-        await required?.ready
-      } catch (cause) {
-        if (cause instanceof McpConnectionError) {
-          throw new EngineSessionStateError(
-            `Required MCP server ${name}: ${cause.message}`,
-            { cause },
-          )
-        }
-        throw cause
-      }
-      await new Promise<void>((resolve, reject) => {
-        listener.once("error", reject)
-        listener.listen(address, () => {
-          listener.off("error", reject)
-          resolve()
-        })
-      })
-      servers.push({
-        name,
-        command: process.execPath,
-        args: ["-e", relay, address],
-        env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1" }],
-      })
-    }
+    const setups = await Promise.allSettled(
+      entries.map(
+        async (
+          { name, required: requiredServer, connect: create },
+          index,
+        ): Promise<AcpStdioServer> => {
+          signal.throwIfAborted()
+          const address = directory
+            ? join(directory, String(index))
+            : `\\\\.\\pipe\\yakitori-mcp-${randomUUID()}`
+          const peers = new Set<ReturnType<typeof createPeer>>()
+          const connect = () => {
+            const result = create()
+            peers.add(result)
+            return result
+          }
+          let required = requiredServer ? connect() : undefined
+          const listener = createServer((socket) => {
+            const current = required ?? connect()
+            required = undefined
+            socket.once("error", () => socket.destroy())
+            socket.once("close", () => {
+              void current.close().finally(() => peers.delete(current))
+            })
+            void current.attach(socket).catch(() => socket.destroy())
+          })
+          closeListeners.push(async () => {
+            const stopped = listener.listening
+              ? new Promise<void>((resolve) => listener.close(() => resolve()))
+              : Promise.resolve()
+            await Promise.all([
+              stopped,
+              ...[...peers].map((item) => item.close()),
+            ])
+          })
+          const ready = required?.ready.catch((cause: unknown) => {
+            if (cause instanceof McpConnectionError)
+              throw new EngineSessionStateError(
+                `Required MCP server ${name}: ${cause.message}`,
+                { cause },
+              )
+            throw cause
+          })
+          const listening = new Promise<void>((resolve, reject) => {
+            listener.once("error", reject)
+            listener.listen(address, () => {
+              listener.off("error", reject)
+              resolve()
+            })
+          })
+          // Wait for the listener before failure cleanup can race its open.
+          const outcomes = await Promise.allSettled([listening, ready])
+          for (const outcome of outcomes)
+            if (outcome.status === "rejected") throw outcome.reason
+          return {
+            name,
+            command: process.execPath,
+            args: ["-e", relay, address],
+            env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1" }],
+          }
+        },
+      ),
+    )
+    const servers = setups.map((setup) => {
+      if (setup.status === "rejected") throw setup.reason
+      return setup.value
+    })
     signal.throwIfAborted()
     return { servers, close }
   } catch (error) {
