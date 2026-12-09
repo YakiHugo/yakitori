@@ -655,6 +655,22 @@ test("conversation scrolls at the page edge while the project overview stays on 
   await expect(sidebarList).toHaveCSS("scrollbar-color", "auto")
 })
 
+test("the workspace drawer remains clickable over the new conversation at desktop minimum widths", async ({
+  page,
+  renderingApp: _renderingApp,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 677 })
+  await page.getByRole("button", { name: "Show workspace", exact: true }).click()
+  const workspace = page.getByRole("complementary", {
+    name: "Workspace",
+    exact: true,
+  })
+  await workspace.getByRole("button", { name: "Browser", exact: true }).click()
+  await expect(
+    page.getByRole("tab", { name: "Browser", selected: true }),
+  ).toBeVisible()
+})
+
 test("workspace tabs and actions share the titlebar and stay reachable at the minimum width", async ({
   page,
   renderingApp,

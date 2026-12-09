@@ -47,6 +47,14 @@
   flex: 1;
   min-width: min(100%, var(--main-conversation-min-width));
 }
+/* Keep the conversation's floating controls below open drawers. */
+.workspace-shell:has(
+    > .workspace-frame[data-open="true"][data-expanded="false"][data-overlay="true"]
+  ) > .workspace-main,
+.window-shell[data-sidebar-overlay="true"]
+  .workspace-shell:has(> .sidebar-frame[data-open="true"]) > .workspace-main {
+  isolation: isolate;
+}
 .workspace-shell[data-workspace-expanded="true"] > .workspace-main {
   display: none;
 }
