@@ -66,9 +66,6 @@
 .conversation-response > * + * {
   margin-top: var(--conversation-response-gap);
 }
-.conversation-activity-content {
-  padding-top: var(--conversation-response-gap);
-}
 .message-actions {
   display: flex;
   align-items: center;

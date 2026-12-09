@@ -53,7 +53,6 @@ export const zhCNCommon = {
   "Permission · {0}: {1}": "权限请求 · {0}：{1}",
   "Pin or unpin this conversation": "固定或取消固定此对话",
   "Pursuing goal": "正在执行目标",
-  "Reasoning hidden (encrypted)": "推理内容已加密",
   "Reasoning…": "正在推理…",
   "Rename this conversation": "重命名此对话",
   resolved: "已处理",

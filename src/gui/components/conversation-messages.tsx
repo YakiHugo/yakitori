@@ -42,10 +42,7 @@ import {
   findContextSource,
   revealContextSourceEvent,
 } from "./excerpt-source.tsx"
-import {
-  encryptedReasoningLabel,
-  reasoningSections,
-} from "./reasoning-trace.tsx"
+import { reasoningSections } from "./reasoning-trace.tsx"
 import { ResponseActions } from "./response-actions.tsx"
 import { TranscriptDisclosureContent } from "./transcript-disclosure.tsx"
 import { TranscriptPresenterSlot } from "./transcript-presenters.tsx"
@@ -561,6 +558,7 @@ const TurnBlock = memo(
         if (part !== undefined) pushOutput(part.entry)
       }
       for (const entry of entries) {
+        if (entry.kind === "reasoning" && entry.format === "redacted") continue
         if (entry.kind === "assistant" && answerItemIds.has(entry.itemId)) {
           flushActivity()
           prose.push(entry)
@@ -580,7 +578,6 @@ const TurnBlock = memo(
         if (pinned) pushOutput(entry)
         else if (
           entry.kind !== "reasoning" ||
-          entry.format === "redacted" ||
           entry.incomplete ||
           entry.text.trim().length > 0
         )
@@ -623,9 +620,6 @@ const TurnBlock = memo(
       : undefined
     // Live activity is visible, but completion starts with the process closed.
     const expanded = completed ? activityExpanded : !liveActivityCollapsed
-    const hasEncryptedReasoning = reasoning.some(
-      (entry) => entry.format === "redacted",
-    )
     const hasDeferredActivity =
       activityPage !== undefined && activityPage !== "loaded"
     const firstActivity = runs.findIndex((run) => run.kind === "activity")
@@ -710,14 +704,6 @@ const TurnBlock = memo(
                   · {currentSummary}
                 </span>
               ) : null}
-              {!expanded && hasEncryptedReasoning ? (
-                <span
-                  className="min-w-0 truncate"
-                  title={t(encryptedReasoningLabel)}
-                >
-                  · {t(encryptedReasoningLabel)}
-                </span>
-              ) : null}
               {retry ? (
                 <Tooltip>
                   <TooltipTrigger
@@ -760,60 +746,58 @@ const TurnBlock = memo(
               className="conversation-disclosure"
               refreshWhenClosed={completed}
             >
-              <div className="conversation-activity-content">
-                {firstDisclosure && loadingActivity ? (
-                  <p role="status">{t("Loading activity…")}</p>
-                ) : null}
-                {firstDisclosure && activityError ? (
-                  <p role="alert">{activityError}</p>
-                ) : null}
-                {firstDisclosure &&
-                hasDeferredActivity &&
-                !loadingActivity &&
-                (activityPage !== "unloaded" || activityError !== undefined) ? (
-                  <button
-                    className="text-caption text-muted-foreground"
-                    type="button"
-                    onClick={() => void loadActivity()}
-                  >
-                    {activityError === undefined
-                      ? t("Load earlier activity")
-                      : t("Retry")}
-                  </button>
-                ) : null}
-                <TranscriptPresenterSlot
-                  name="turn_activity"
-                  context={{ entries: run.entries, active, turnId }}
-                  fallback={
-                    activity.length === 0 ? null : (
-                      <ol
-                        className="agent-timeline"
-                        aria-label={t("Agent activity")}
-                      >
-                        {activity.map((item) => (
-                          <li
-                            key={
-                              item.kind === "batch"
-                                ? item.id
-                                : executionEntryKey(item.entry)
-                            }
-                            className="agent-timeline-item"
-                            data-kind={
-                              item.kind === "batch" ? "batch" : item.entry.kind
-                            }
-                          >
-                            {item.kind === "batch" ? (
-                              <ActivityBatch entries={item.entries} />
-                            ) : (
-                              <EntryCell entry={item.entry} />
-                            )}
-                          </li>
-                        ))}
-                      </ol>
-                    )
-                  }
-                />
-              </div>
+              {firstDisclosure && loadingActivity ? (
+                <p role="status">{t("Loading activity…")}</p>
+              ) : null}
+              {firstDisclosure && activityError ? (
+                <p role="alert">{activityError}</p>
+              ) : null}
+              {firstDisclosure &&
+              hasDeferredActivity &&
+              !loadingActivity &&
+              (activityPage !== "unloaded" || activityError !== undefined) ? (
+                <button
+                  className="text-caption text-muted-foreground"
+                  type="button"
+                  onClick={() => void loadActivity()}
+                >
+                  {activityError === undefined
+                    ? t("Load earlier activity")
+                    : t("Retry")}
+                </button>
+              ) : null}
+              <TranscriptPresenterSlot
+                name="turn_activity"
+                context={{ entries: run.entries, active, turnId }}
+                fallback={
+                  activity.length === 0 ? null : (
+                    <ol
+                      className="agent-timeline"
+                      aria-label={t("Agent activity")}
+                    >
+                      {activity.map((item) => (
+                        <li
+                          key={
+                            item.kind === "batch"
+                              ? item.id
+                              : executionEntryKey(item.entry)
+                          }
+                          className="agent-timeline-item"
+                          data-kind={
+                            item.kind === "batch" ? "batch" : item.entry.kind
+                          }
+                        >
+                          {item.kind === "batch" ? (
+                            <ActivityBatch entries={item.entries} />
+                          ) : (
+                            <EntryCell entry={item.entry} />
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  )
+                }
+              />
             </TranscriptDisclosureContent>
           )
         })}

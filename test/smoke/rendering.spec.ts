@@ -2265,7 +2265,7 @@ test("shows a native plan live and after reopening the session", async ({
   ).toBeVisible()
 })
 
-test("shows summary, raw and encrypted reasoning live and after reopening persisted history", async ({
+test("shows readable reasoning and hides encrypted reasoning live and after reopening persisted history", async ({
   page,
   renderingApp,
 }) => {
@@ -2293,7 +2293,7 @@ test("shows summary, raw and encrypted reasoning live and after reopening persis
   await expect(
     live.getByText("**Raw provider text.**", { exact: true }),
   ).toBeVisible()
-  await expect(live.getByText(hidden, { exact: true })).toBeVisible()
+  await expect(live.getByText(hidden, { exact: true })).toHaveCount(0)
   await expect(live.getByText(ciphertext, { exact: true })).toHaveCount(0)
   await live
     .getByRole("button", { name: "Reasoning summary…", exact: true })
@@ -2315,7 +2315,7 @@ test("shows summary, raw and encrypted reasoning live and after reopening persis
     await expect(
       completed.getByText(finalAnswer, { exact: true }),
     ).toBeVisible()
-    await expect(completed.getByTitle(hidden)).toBeVisible()
+    await expect(completed.getByTitle(hidden)).toHaveCount(0)
     await completed.getByRole("button", { name: /^Worked for/ }).click()
     const batch = completed
       .getByRole("button", { name: "Reasoning", exact: true })
@@ -2335,8 +2335,7 @@ test("shows summary, raw and encrypted reasoning live and after reopening persis
     await expect(
       details.getByText("Summary body.", { exact: true }),
     ).toBeVisible()
-    await expect(details.getByRole("button", { name: hidden })).toHaveCount(0)
-    await expect(details.getByText(hidden, { exact: true })).toBeVisible()
+    await expect(details.getByText(hidden, { exact: true })).toHaveCount(0)
     await expect(details.getByText(ciphertext, { exact: true })).toHaveCount(0)
     await expect(
       details.getByText("Raw provider text.", { exact: true }),

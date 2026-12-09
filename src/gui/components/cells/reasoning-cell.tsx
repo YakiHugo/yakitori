@@ -5,11 +5,7 @@ import type { ExecutionEntry } from "../../execution-view.ts"
 import { formatElapsed } from "../../lib/format.ts"
 import { useThreadScopeState } from "../../store/thread-scope-store.ts"
 import { useConversationScope } from "../conversation-scope.tsx"
-import {
-  encryptedReasoningLabel,
-  ReasoningTrace,
-  reasoningSections,
-} from "../reasoning-trace.tsx"
+import { ReasoningTrace, reasoningSections } from "../reasoning-trace.tsx"
 import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
 import { Collapsible, CollapsibleTrigger } from "../ui/collapsible.tsx"
 
@@ -32,12 +28,6 @@ export function ReasoningCell({
     false,
   )
   const contentId = useId()
-  if (entry.format === "redacted")
-    return (
-      <p className="py-1 text-detail text-muted-foreground">
-        {t(encryptedReasoningLabel)}
-      </p>
-    )
   if (!entry.incomplete && !entry.text.trim()) return null
   const summary = entry.format === "summary"
   const streaming = entry.status === "streaming"
