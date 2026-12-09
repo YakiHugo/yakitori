@@ -12,11 +12,10 @@ import {
 import { useState } from "react"
 import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import {
-  forgetEngineSession,
+  deleteEngineSession,
   selectEngineSession,
   useEngineStore,
 } from "../store/engine-store.ts"
-import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import type { SidebarListFilter } from "../store/sidebar-store.ts"
@@ -45,6 +44,9 @@ export function SessionItems({
   const externalId = useEngineStore((state) => state.sessionId)
   const selectedId = externalId ?? nativeId
   const engines = useEngineStore((state) => state.engines)
+  const deletingEngineSessionIds = useEngineStore(
+    (state) => state.deletingSessionIds,
+  )
   const selectSession = useSessionStore((state) => state.selectSession)
   const deleteSession = useSessionStore((state) => state.deleteSession)
   const loadSessions = useSidebarStore((state) => state.loadSessions)
@@ -55,7 +57,9 @@ export function SessionItems({
   const [pendingDelete, setPendingDelete] = useState<WorkbenchSession>()
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string>()
-  const sessions = list?.sessions ?? []
+  const sessions = (list?.sessions ?? []).filter(
+    (session) => !deletingEngineSessionIds.has(session.id),
+  )
   const [visibleCount, setVisibleCount] = useState(5)
   // The reference shows five recent rows per project, with an explicit reveal.
   // This is a display window; the selected conversation stays visible.
@@ -279,7 +283,9 @@ export function SessionItems({
         >
           <p className="text-sm text-muted-foreground">
             {t(
-              "Running side chats will stop. This conversation and its attached side chats will be permanently deleted, and unsaved file drafts will close.",
+              "engineId" in pendingDelete
+                ? "Yakitori will stop this conversation and its attached side chats and remove their local history. The engine may still keep its own history."
+                : "Running side chats will stop. This conversation and its attached side chats will be permanently deleted, and unsaved file drafts will close.",
             )}
           </p>
           {deleteError && <p role="alert">{deleteError}</p>}
@@ -295,17 +301,14 @@ export function SessionItems({
               variant="destructive"
               disabled={deleting || inFlight.has(`delete:${pendingDelete.id}`)}
               onClick={async () => {
+                if ("engineId" in pendingDelete) {
+                  setPendingDelete(undefined)
+                  void deleteEngineSession(pendingDelete)
+                  return
+                }
                 setDeleting(true)
                 try {
-                  if ("engineId" in pendingDelete) {
-                    await getAppRpcClient(
-                      useSessionStore.getState().apiBase,
-                    ).request("engineSession/delete", {
-                      sessionId: pendingDelete.id,
-                    })
-                    forgetEngineSession(pendingDelete)
-                    await useSidebarStore.getState().refreshSidebar()
-                  } else await deleteSession(pendingDelete.id)
+                  await deleteSession(pendingDelete.id)
                   setPendingDelete(undefined)
                 } catch (cause) {
                   setDeleteError(

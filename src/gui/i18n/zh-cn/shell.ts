@@ -264,6 +264,8 @@ export const zhCNShell = {
     "所选模型不支持图片。发送时会省略附件，并告知模型。",
   "Running side chats will stop. This conversation and its attached side chats will be permanently deleted, and unsaved file drafts will close.":
     "运行中的侧聊将停止。此会话及其附属侧聊将被永久删除，未保存的文件草稿也将关闭。",
+  "Yakitori will stop this conversation and its attached side chats and remove their local history. The engine may still keep its own history.":
+    "Yakitori 将停止此会话及其附属侧聊，并删除本地历史。引擎可能仍保留自己的历史。",
   "This conversation is archived.": "此对话已归档。",
   "This model has no reasoning effort levels.": "此模型没有可选的推理强度。",
   "This request has an unsupported URL. You can decline or cancel it.":

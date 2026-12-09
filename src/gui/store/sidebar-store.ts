@@ -60,6 +60,7 @@ type SidebarData = {
 }
 export type SidebarStore = SidebarData & {
   applyEngineSummary(summary: EngineSessionSummary): void
+  removeEngineSessionFromLists(sessionId: string): void
   invalidateSessionListReads(): void
   subscribeToNavigation(client: AppRpcClient): void
 
@@ -639,6 +640,23 @@ export function createSidebarStore(
     return {
       ...createInitialSidebarState(),
       invalidateSessionListReads,
+      removeEngineSessionFromLists(sessionId) {
+        engineSummaries.delete(sessionId)
+        invalidateSessionListReads()
+        set((state) => ({
+          sessionsByProject: Object.fromEntries(
+            Object.entries(state.sessionsByProject).map(([key, list]) => [
+              key,
+              {
+                ...list,
+                sessions: list.sessions.filter(
+                  (session) => session.id !== sessionId,
+                ),
+              },
+            ]),
+          ),
+        }))
+      },
       applyEngineSummary(summary) {
         const previous = engineSummaries.get(summary.id)
         if (

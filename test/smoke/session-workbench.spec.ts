@@ -1,4 +1,5 @@
-import { mkdir } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { expect, test } from "@playwright/test"
 import {
@@ -7,6 +8,73 @@ import {
 } from "../../src/desktop/server-process.ts"
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import { createSmokeEnvironment } from "./fixtures.ts"
+
+test("hides a deleting ACP conversation while the engine confirms cancellation", async ({
+  page,
+}) => {
+  const env = await createSmokeEnvironment()
+  const gate = join(env.root, "finish-cancel")
+  let server: ServerProcess | undefined
+  let client: ReturnType<typeof createAppRpcClient> | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: env.root,
+      env: {
+        ...env.env,
+        YAKITORI_GUI_DIR: resolve("dist/gui"),
+        ACP_CANCEL_GATE: gate,
+      },
+    })
+    const rpc = createAppRpcClient({ apiBase: server.url })
+    client = rpc
+    const [project] = (await rpc.request("project/list", {})).projects
+    if (!project) throw new Error("Missing smoke project")
+    const title = "ACP cancellation pending"
+    const { session } = await rpc.request("engineSession/create", {
+      engineId: "smoke-acp",
+      projectId: project.id,
+      title,
+    })
+    await rpc.request("engineSession/send", {
+      sessionId: session.id,
+      requestId: "running",
+      text: "cancel",
+    })
+
+    await page.goto(server.url)
+    const row = page.getByRole("button", { name: title, exact: true })
+    await row.click()
+    const heading = page.getByRole("heading", { name: title, exact: true })
+    await expect(heading).toBeVisible()
+    await row.click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Delete conversation" }).click()
+    const dialog = page.getByRole("dialog", { name: "Delete conversation?" })
+    await dialog.getByRole("button", { name: "Confirm" }).click()
+
+    await expect.poll(() => existsSync(`${gate}.requested`)).toBe(true)
+    await expect(dialog).toHaveCount(0)
+    await expect(row).toHaveCount(0)
+    await expect(heading).toBeVisible()
+    expect(
+      (await rpc.request("engineSession/read", { sessionId: session.id }))
+        .session.id,
+    ).toBe(session.id)
+
+    await writeFile(gate, "")
+    await expect(heading).toHaveCount(0)
+    await expect(row).toHaveCount(0)
+    await expect(
+      rpc.request("engineSession/read", { sessionId: session.id }),
+    ).rejects.toThrow("not found")
+  } finally {
+    await writeFile(gate, "")
+    client?.close()
+    await server?.stop()
+    await env.cleanup()
+  }
+})
 
 test("commits an engine effort drag on release", async ({ page }) => {
   const env = await createSmokeEnvironment()

@@ -26,6 +26,7 @@ const pendingKey = (sessionId: string) => `yakitori.enginePending:${sessionId}`
 type EngineState = {
   engines: readonly EngineDescriptor[]
   sessions: readonly EngineSessionSummary[]
+  deletingSessionIds: ReadonlySet<string>
   engineId?: string | undefined
   draftProjectId?: string | undefined
   draftCwd?: string | undefined
@@ -47,6 +48,7 @@ type EngineState = {
 export const initialEngineState: EngineState = {
   engines: [],
   sessions: [],
+  deletingSessionIds: new Set(),
   draft: textInputDraft(""),
   drafts: {},
   sessionThreadIds: {},
@@ -269,6 +271,39 @@ export function forgetEngineSession(
     }
   })
   useWorkspaceStore.getState().removeSession(session.id)
+}
+
+export async function deleteEngineSession(
+  session: Pick<EngineSessionSummary, "id" | "engineId">,
+) {
+  const { deletingSessionIds } = useEngineStore.getState()
+  if (deletingSessionIds.has(session.id)) return
+  useEngineStore.setState({
+    deletingSessionIds: new Set(deletingSessionIds).add(session.id),
+  })
+  const removed = await client()
+    .request("engineSession/delete", { sessionId: session.id })
+    .then(
+      () => {
+        forgetEngineSession(session)
+        useSidebarStore.getState().removeEngineSessionFromLists(session.id)
+        return true
+      },
+      (cause: unknown) => {
+        useSessionStore.setState({
+          message: cause instanceof Error ? cause.message : String(cause),
+        })
+        return false
+      },
+    )
+    .finally(() => {
+      useEngineStore.setState((state) => {
+        const deletingSessionIds = new Set(state.deletingSessionIds)
+        deletingSessionIds.delete(session.id)
+        return { deletingSessionIds }
+      })
+    })
+  if (removed) await useSidebarStore.getState().refreshSidebar()
 }
 
 async function refreshEngineSelection(reconnect = false) {

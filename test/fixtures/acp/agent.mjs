@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
-import { realpathSync } from "node:fs"
+import { existsSync, realpathSync, writeFileSync } from "node:fs"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
+import { setTimeout as delay } from "node:timers/promises"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { pngImageBase64 } from "../images.ts"
@@ -695,10 +696,15 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     reply(prompt.id, { stopReason: "end_turn" })
   } else if (m.method === "session/cancel") {
     if ("id" in m) process.exit(17)
-    setTimeout(() => {
-      text(m.params.sessionId, "cancellation tail")
-      if (prompt?.params.sessionId !== m.params.sessionId) process.exit(21)
-      reply(prompt.id, { stopReason: "cancelled" })
-    }, 40)
+    const gate = process.env.ACP_CANCEL_GATE
+    if (gate) {
+      writeFileSync(`${gate}.requested`, "")
+      while (!existsSync(gate)) await delay(25)
+    } else {
+      await delay(40)
+    }
+    text(m.params.sessionId, "cancellation tail")
+    if (prompt?.params.sessionId !== m.params.sessionId) process.exit(21)
+    reply(prompt.id, { stopReason: "cancelled" })
   }
 })
