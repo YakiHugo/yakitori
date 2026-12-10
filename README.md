@@ -206,22 +206,13 @@ Set `YAKITORI_INSTALL_TARGET` to use a destination other than
 
 ### Updating to the latest main build
 
-The Desktop workflow packages the app on every push to `main` and keeps the
-result as the `yakitori-macos-arm64` workflow artifact. With the `gh` CLI
-authenticated, one command downloads that build and installs it to
-`/Applications`:
+Fetch `origin/main`, build it locally, and install the result to `/Applications`.
+Updates reuse a dedicated worktree in the user cache so dependencies, Swift
+builds, and desktop packaging outputs persist between runs. Your development
+checkout stays separate.
 
 ```sh
 pnpm app:update
-```
-
-To fetch the latest `origin/main` and build it on this computer instead of
-downloading CI output, append `--build`. This uses a throwaway git worktree,
-excludes current branch and uncommitted changes, and leaves the current
-checkout and its native module builds untouched:
-
-```sh
-pnpm app:update --build
 ```
 
 ## Export a session

@@ -40,6 +40,14 @@ async function fixture(registryResponse = "stable") {
   await mkdir(tools)
   await mkdir(dirname(catalogVersionPath), { recursive: true })
   await writeFile(catalogVersionPath, '{"clientVersion":"1.0.0"}\n')
+  const git = (...args: string[]) => execute("git", args, { cwd: root })
+  await git("init", "--quiet", "-b", "main")
+  await git("config", "user.email", "test@localhost")
+  await git("config", "user.name", "Installer test")
+  await git("config", "commit.gpgsign", "false")
+  await git("add", "src")
+  await git("commit", "--quiet", "-m", "Initial catalog")
+  await git("remote", "add", "origin", root)
   await mkdir(join(source, "Contents", "MacOS"), { recursive: true })
   await mkdir(join(target, "Contents", "MacOS"), { recursive: true })
   await writeFile(
@@ -53,13 +61,10 @@ async function fixture(registryResponse = "stable") {
   await writeFile(join(target, "old-only.txt"), "previous installation")
   const fakeTool = `#!${process.execPath}
 const { basename, join } = require("node:path");
-const { appendFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } = require("node:fs");
+const { appendFileSync, cpSync, existsSync, mkdirSync, writeFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 const command = basename(process.argv[1]);
 appendFileSync(process.env.COMMAND_LOG, JSON.stringify({command, args, cwd: process.cwd()}) + "\\n");
-if (command === "git" && args[0] === "rev-parse") console.log("abcdef0123456789");
-if (command === "git" && args[1] === "add") mkdirSync(args[3], {recursive: true});
-if (command === "git" && args[1] === "remove") rmSync(args[3], {recursive: true, force: true});
 if (command === "pnpm" && args[0] === "package") {
   if (process.env.FAIL_BUILD === "1") process.exit(1);
   const app = join(process.cwd(), "release/mac-arm64/Yakitori.app");
@@ -67,8 +72,6 @@ if (command === "pnpm" && args[0] === "package") {
   const catalogVersion = join(process.cwd(), "src/runtime/providers/codex-client-version.json");
   if (existsSync(catalogVersion)) cpSync(catalogVersion, join(app, "Contents/codex-client-version.json"));
 }
-if (command === "gh" && args[1] === "list") console.log(JSON.stringify([{databaseId: 1, headSha: "1234567"}]));
-if (command === "tar") cpSync(process.env.PACKAGE_FIXTURE, join(args[args.indexOf("-C") + 1], "Yakitori.app"), { recursive: true });
 if (command === "ditto") {
   if (process.env.COPY_MODE !== "success") {
     mkdirSync(args[1], { recursive: true });
@@ -77,7 +80,7 @@ if (command === "ditto") {
   } else cpSync(args[0], args[1], { recursive: true });
 }
 `
-  for (const name of ["gh", "tar", "ditto", "xattr", "git", "pnpm"])
+  for (const name of ["ditto", "xattr", "pnpm"])
     await writeFile(join(tools, name), fakeTool, { mode: 0o755 })
   const fault = join(root, "rename-fault.mjs")
   await writeFile(
@@ -121,7 +124,8 @@ globalThis.fetch = async (input) => {
           COMMAND_LOG: commands,
           CODEX_REGISTRY_RESPONSE: registryResponse,
           FAIL_BUILD: failBuild ? "1" : "0",
-          PATH: tools,
+          PATH: `${tools}:/usr/bin:/bin`,
+          XDG_CACHE_HOME: join(root, "cache"),
           PACKAGE_FIXTURE: source,
           COPY_MODE: copyMode,
           FAIL_PUBLISH: failPublish ? "1" : "0",
@@ -135,6 +139,7 @@ globalThis.fetch = async (input) => {
     target,
     run,
     root,
+    git,
     catalogVersionPath,
     commands: async () =>
       (await readFile(commands, "utf8"))
@@ -264,40 +269,37 @@ it.each([
   ).toBe(savedVersion)
 })
 
-it("builds fetched main in an isolated worktree and cleans it after installation", async () => {
-  const { run, commands, root } = await fixture()
-  const { stdout } = await run("success", false, false, ["main", "--build"])
-  expect(stdout).toContain("origin/main@abcdef0")
-  const calls = await commands()
-  expect(calls.find((call) => call.command === "git")?.args).toEqual([
-    "fetch",
-    "origin",
-    "main",
-  ])
-  const added = calls.find(
-    (call) => call.command === "git" && call.args[1] === "add",
-  )
-  const worktree = added?.args[3]
-  expect(worktree).toBeDefined()
+it("updates from committed main while retaining build outputs across updates", async () => {
+  const { run, commands, root, git, catalogVersionPath, target } =
+    await fixture()
+  await run("success")
+  const worktree = (await commands()).find(
+    (call) => call.args[0] === "package",
+  )?.cwd
+  if (!worktree) throw new Error("Expected an isolated package build")
   expect(worktree).not.toBe(root)
-  expect(added?.args[4]).toBe("abcdef0123456789")
-  expect(calls.filter((call) => call.command === "pnpm")).toEqual([
-    { command: "pnpm", args: ["install", "--frozen-lockfile"], cwd: worktree },
-    { command: "pnpm", args: ["package"], cwd: worktree },
-  ])
-  expect(calls.some((call) => call.command === "gh")).toBe(false)
-  expect(calls.at(-1)?.args).toEqual([
-    "worktree",
-    "remove",
-    "--force",
-    worktree,
-  ])
-  await expect(readdir(worktree as string)).rejects.toThrow()
+  const cache = join(worktree, "build/computer")
+  await mkdir(cache, { recursive: true })
+  await writeFile(join(cache, "object"), "compiled")
+  await writeFile(catalogVersionPath, '{"clientVersion":"2.0.0"}\n')
+  await git("commit", "-qam", "Updated catalog")
+  await writeFile(catalogVersionPath, "uncommitted")
+  await run("success")
+  expect(
+    (await commands())
+      .filter((call) => call.args[0] === "package")
+      .map((call) => call.cwd),
+  ).toEqual([worktree, worktree])
+  expect(await readFile(join(cache, "object"), "utf8")).toBe("compiled")
+  expect(
+    await readFile(join(target, "Contents/codex-client-version.json"), "utf8"),
+  ).toBe('{"clientVersion":"2.0.0"}\n')
+  expect(await readFile(catalogVersionPath, "utf8")).toBe("uncommitted")
 })
 
 it.each([
   ["workspace"],
-  ["main", "--build"],
+  ["main"],
 ])("keeps the installed app when packaging fails for %j", async (...args) => {
   const { run, target, commands } = await fixture()
   await expect(run("success", false, false, args, true)).rejects.toThrow()
@@ -306,16 +308,11 @@ it.each([
   )
   const calls = await commands()
   expect(calls.some((call) => call.command === "ditto")).toBe(false)
-  if (args[0] === "main")
-    expect(calls.at(-1)?.args.slice(0, 3)).toEqual([
-      "worktree",
-      "remove",
-      "--force",
-    ])
 })
 
 it.each([
   [],
+  ["main", "--build"],
   ["main", "--local"],
   ["workspace", "--build"],
   ["main", "--unknown"],

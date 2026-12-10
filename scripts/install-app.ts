@@ -1,30 +1,30 @@
 import { spawn } from "node:child_process"
-import { access, mkdir, mkdtemp, rename, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { createHash } from "node:crypto"
+import {
+  access,
+  lstat,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rename,
+  rm,
+} from "node:fs/promises"
+import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
+import { isMissing, withBuildCacheLock } from "./lib/build-cache.ts"
+import { capture } from "./lib/build-process.ts"
 import {
   CodexVersionLookupError,
   syncCodexVersion,
 } from "./sync-codex-version.ts"
 
-const artifactName = "yakitori-macos-arm64"
 const installTarget =
   process.env.YAKITORI_INSTALL_TARGET ?? "/Applications/Yakitori.app"
 const [source, ...options] = process.argv.slice(2)
-if (
-  (source !== "workspace" && source !== "main") ||
-  (source === "workspace" && options.length !== 0) ||
-  (source === "main" &&
-    !(
-      options.length === 0 ||
-      (options.length === 1 && options[0] === "--build")
-    ))
-) {
-  throw new Error("Usage: pnpm app:install | pnpm app:update [--build]")
+if ((source !== "workspace" && source !== "main") || options.length !== 0) {
+  throw new Error("Usage: pnpm app:install | pnpm app:update")
 }
-const localBuild = options.includes("--build")
 
-const staging = await mkdtemp(join(tmpdir(), "yakitori-install-"))
 try {
   if (source === "workspace") {
     try {
@@ -40,81 +40,82 @@ try {
     )
     await run("pnpm", ["package"])
     await install(join(process.cwd(), "release", "mac-arm64", "Yakitori.app"))
-  } else if (localBuild) await buildAndInstallFromMain(staging)
-  else await install(await download(staging))
+  } else await buildAndInstallFromMain()
   console.log(`Installed ${installTarget}. Restart Yakitori to run it.`)
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error))
   process.exitCode = 1
-} finally {
-  await rm(staging, { recursive: true, force: true })
 }
 
-async function download(staging: string): Promise<string> {
-  const listed = await capture("gh", [
-    "run",
-    "list",
-    "--workflow",
-    "ci.yml",
-    "--branch",
-    "main",
-    "--event",
-    "push",
-    "--status",
-    "success",
-    "--limit",
-    "1",
-    "--json",
-    "databaseId,headSha",
-  ]).catch(() => undefined)
-  if (listed === undefined) {
-    throw new Error(
-      "Could not query CI workflow runs. Check gh auth, or build locally with: pnpm app:update --build",
-    )
-  }
-  const workflowRun = (
-    JSON.parse(listed) as Readonly<{
-      databaseId: number
-      headSha: string
-    }>[]
-  )[0]
-  if (workflowRun === undefined) {
-    throw new Error(
-      "No successful CI main-push run yet. Build locally instead: pnpm app:update --build",
-    )
-  }
-  console.log(
-    `Downloading main@${workflowRun.headSha.slice(0, 7)} (run ${workflowRun.databaseId})…`,
+async function buildAndInstallFromMain(): Promise<void> {
+  const commonDirArgs = [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]
+  const repository = await realpath(
+    (await capture("git", commonDirArgs)).stdout.trim(),
   )
-  await run("gh", [
-    "run",
-    "download",
-    String(workflowRun.databaseId),
-    "--name",
-    artifactName,
-    "--dir",
-    staging,
-  ])
-  await run("tar", ["-xf", join(staging, `${artifactName}.tar`), "-C", staging])
-  return join(staging, "Yakitori.app")
-}
-
-async function buildAndInstallFromMain(staging: string): Promise<void> {
-  await run("git", ["fetch", "origin", "main"])
-  const commit = (await capture("git", ["rev-parse", "origin/main"])).trim()
-  console.log(
-    `Building origin/main@${commit.slice(0, 7)} in an isolated worktree (excluding current workspace changes)…`,
+  const cache = join(
+    process.env.XDG_CACHE_HOME ?? join(homedir(), "Library", "Caches"),
+    "Yakitori",
+    "main-build",
+    createHash("sha256").update(repository).digest("hex"),
   )
-  const worktree = join(staging, "worktree")
-  await run("git", ["worktree", "add", "--detach", worktree, commit])
-  try {
+  const worktree = join(cache, "worktree")
+  // This lock also covers checkout and installation, outside package's own stage lock.
+  await withBuildCacheLock(cache, async () => {
+    await run("git", [
+      "fetch",
+      "origin",
+      "+refs/heads/main:refs/remotes/origin/main",
+    ])
+    const commit = (
+      await capture("git", ["rev-parse", "origin/main"])
+    ).stdout.trim()
+    const exists = await lstat(worktree).catch((error: unknown) => {
+      if (isMissing(error)) return undefined
+      throw error
+    })
+    if (!exists) {
+      // The OS may evict this directory before Git prunes its registration.
+      await run("git", [
+        "worktree",
+        "add",
+        "--force",
+        "--detach",
+        worktree,
+        commit,
+      ])
+    } else {
+      const git = (args: string[]) => capture("git", args, { cwd: worktree })
+      const top = (await git(["rev-parse", "--show-toplevel"])).stdout.trim()
+      const common = (await git(commonDirArgs)).stdout.trim()
+      if (
+        top !== (await realpath(worktree)) ||
+        (await realpath(common)) !== repository
+      )
+        throw new Error(`Unexpected build checkout at ${worktree}.`)
+      // An ignored .env or an untracked source file can also affect the build.
+      await git(["diff", "--quiet", "HEAD", "--"])
+      const extra = await git([
+        "ls-files",
+        "--others",
+        "--directory",
+        "--no-empty-directory",
+        ...["node_modules", "build", "dist", "release"].map(
+          (name) => `--exclude=/${name}/`,
+        ),
+      ])
+      if (extra.stdout)
+        throw new Error(`Unexpected files in ${worktree}:\n${extra.stdout}`)
+      await run("git", ["checkout", "--detach", commit], worktree)
+    }
+    console.log(`Building origin/main@${commit.slice(0, 7)} in ${worktree}…`)
     await run("pnpm", ["install", "--frozen-lockfile"], worktree)
     await run("pnpm", ["package"], worktree)
-    // Install before the throwaway worktree is removed.
     await install(join(worktree, "release", "mac-arm64", "Yakitori.app"))
-  } finally {
-    await run("git", ["worktree", "remove", "--force", worktree])
-  }
+  })
 }
 
 async function install(app: string): Promise<void> {
@@ -160,26 +161,11 @@ async function install(app: string): Promise<void> {
   } finally {
     if (!keepBackup) await rm(replacement, { recursive: true, force: true })
   }
-  // gh downloads carry no quarantine attribute; clear one copied from an
-  // older browser-downloaded install so Gatekeeper does not re-prompt.
+  // Clear a quarantine attribute copied from an older browser-downloaded
+  // install so Gatekeeper does not re-prompt.
   await run("xattr", ["-dr", "com.apple.quarantine", installTarget]).catch(
     () => {},
   )
-}
-
-function capture(command: string, args: readonly string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "inherit"] })
-    let stdout = ""
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-      stdout += chunk
-    })
-    child.once("error", reject)
-    child.once("exit", (code, signal) => {
-      if (code === 0) resolve(stdout)
-      else reject(new Error(`${command} failed (${signal ?? code ?? "?"}).`))
-    })
-  })
 }
 
 function run(
