@@ -23,7 +23,7 @@ import type {
 import { assetSourceKey } from "../../protocol/asset-types.ts"
 import type { InputDraft } from "../../protocol/user-input.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
-import { appendDraftImages, sameInputDraft } from "../input-draft.ts"
+import { sameInputDraft } from "../input-draft.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import {
@@ -153,16 +153,15 @@ export function PromptEditor(props: Props) {
     latest.current = props
   })
 
-  const currentDraft = useCallback(
-    (view: EditorView): InputDraft =>
-      appendDraftImages(
-        serializePromptParts(view.state.doc, (attachment) =>
-          inputAttachmentOwnership.resolve(latest.current.apiBase, attachment),
-        ),
-        preservedImages.current,
-      ),
-    [],
-  )
+  const currentDraft = useCallback((view: EditorView): InputDraft => {
+    const draft = serializePromptParts(view.state.doc, (attachment) =>
+      inputAttachmentOwnership.resolve(latest.current.apiBase, attachment),
+    )
+    return {
+      ...draft,
+      attachments: [...draft.attachments, ...preservedImages.current],
+    }
+  }, [])
   const emitChange = useCallback(
     (view: EditorView) => {
       const parts = currentDraft(view)

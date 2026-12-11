@@ -6,6 +6,7 @@ import { QueuedInputs } from "../../src/gui/components/queued-inputs.tsx"
 import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
+import { createUserInput } from "../../src/protocol/user-input.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 import { inputParts } from "./input-fixtures.ts"
 import { pastePrompt } from "./prompt-editor-helpers.ts"
@@ -33,7 +34,6 @@ describe("queued inputs", () => {
   it("preserves images when reopening a canceled edit and saving new text", async () => {
     const user = userEvent.setup()
     const image = {
-      type: "image" as const,
       name: "diagram.png",
       mediaType: "image/png" as const,
       sizeBytes: 9,
@@ -41,7 +41,7 @@ describe("queued inputs", () => {
     }
     const parts = [
       { type: "text" as const, text: "before" },
-      image,
+      { type: "image" as const, ...image },
       { type: "text" as const, text: "after" },
     ]
     const updateQueuedInput = vi.fn(async () => true)
@@ -73,7 +73,7 @@ describe("queued inputs", () => {
     await user.click(screen.getByRole("button", { name: "Save" }))
     expect(updateQueuedInput).toHaveBeenCalledExactlyOnceWith(
       "input_1",
-      inputFixture([{ type: "text", text: "beforeafter updated " }, image]),
+      createUserInput("beforeafter updated", [image]),
     )
     expect(useSessionStore.getState().queuedItems).toEqual(originalQueuedItems)
   })

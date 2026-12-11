@@ -122,10 +122,8 @@ export function parsePrompt(text: string): Node {
   )
 }
 
-// PDFs are editor atoms; images stay outside the document entirely (the
-// editor preserves and re-appends them at emission). Cursor and suggestion
-// offsets use a one-character object representation; submission keeps
-// readable markers in the authored text.
+// Inline PDFs occupy one character for cursor and suggestion offsets and a
+// readable marker in the serialized text. Images belong to the thumbnail strip.
 export function parsePromptParts(draft: InputDraft): Node {
   const parts = draftToEditorParts(draft)
   const paragraphs: Node[] = []

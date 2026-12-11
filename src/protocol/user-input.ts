@@ -6,7 +6,8 @@ import {
 import { type ContextExcerpt, isContextExcerpts } from "./input-context.ts"
 
 // JavaScript and renderer selections use UTF-16 offsets (Codex uses UTF-8 byte
-// ranges). Elements mark editor atoms in one text, never model content ordering.
+// ranges). Elements locate inline attachments such as PDFs. A thumbnail-only
+// image has an attachment entry and occupies no range in the text.
 export type InputTextElement = Readonly<{
   startOffset: number
   endOffset: number

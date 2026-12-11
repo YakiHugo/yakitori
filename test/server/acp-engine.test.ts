@@ -5,12 +5,19 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import type { UserAttachment } from "../../src/protocol/asset-types.ts"
+import { createUserInput } from "../../src/protocol/user-input.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
 import { AcpStdioConnection } from "../../src/server/engines/acp/stdio.ts"
 import type {
   EngineAdapter,
   EngineEvent,
 } from "../../src/server/engines/engine.ts"
+import {
+  jpegImageBase64,
+  pngImageBase64,
+  secondPngImageBase64,
+} from "../fixtures/images.ts"
 
 const engines: EngineAdapter[] = []
 const fixture = fileURLToPath(
@@ -232,6 +239,152 @@ describe("external ACP v1 process boundary", () => {
       }),
     )
     expect(events.some((event) => event.type === "message.delta")).toBe(false)
+  })
+
+  describe("attachment prompts", () => {
+    const files = new Map<string, Buffer>()
+    function attachment(
+      name: string,
+      mediaType: UserAttachment["mediaType"],
+      base64: string,
+    ): UserAttachment {
+      const bytes = Buffer.from(base64, "base64")
+      files.set(name, bytes)
+      return {
+        name,
+        mediaType,
+        sizeBytes: bytes.length,
+        file: { rolloutId: "app", path: name },
+      }
+    }
+    const red = attachment("red.png", "image/png", pngImageBase64)
+    const blue = attachment("blue.png", "image/png", secondPngImageBase64)
+    const inline = attachment("old.jpg", "image/jpeg", jpegImageBase64)
+    const pdf = attachment("design notes.pdf", "application/pdf", "JVBERg==")
+
+    async function bind(mode: string) {
+      const adapter = createAcpEngine({
+        id: "fixture",
+        command: process.execPath,
+        args: [fixture, mode],
+        readAttachment: async (file) => {
+          const bytes = "path" in file && files.get(file.path)
+          if (!bytes) throw new Error("Missing fixture attachment")
+          return bytes
+        },
+      })
+      engines.push(adapter)
+      const binding = await adapter.bind({ appSessionId: "app", cwd: "/tmp" })
+      return { adapter, binding }
+    }
+
+    it.each([
+      {
+        draft: "image-only",
+        text: "",
+        content: createUserInput("", [red]),
+        prompt: [
+          { type: "image", mimeType: "image/png", data: pngImageBase64 },
+        ],
+      },
+      {
+        draft: "captioned marker-free",
+        text: "Compare [Image 1] with these.",
+        content: createUserInput("Compare [Image 1] with these.", [blue, red]),
+        prompt: [
+          { type: "text", text: "Compare [Image 1] with these." },
+          { type: "image", mimeType: "image/png", data: secondPngImageBase64 },
+          { type: "image", mimeType: "image/png", data: pngImageBase64 },
+        ],
+      },
+      {
+        draft: "mixed inline and marker-free",
+        text: "Use  and  together.",
+        content: createUserInput(
+          "Use [Document 3] and [Image 2] together.",
+          [red, inline, pdf, blue],
+          [
+            { startOffset: 4, endOffset: 16, attachmentIndex: 2 },
+            { startOffset: 21, endOffset: 30, attachmentIndex: 1 },
+          ],
+        ),
+        prompt: [
+          { type: "text", text: "Use " },
+          {
+            type: "resource",
+            resource: {
+              uri: "yakitori://attachment/design%20notes.pdf",
+              mimeType: "application/pdf",
+              blob: "JVBERg==",
+            },
+          },
+          { type: "text", text: " and " },
+          { type: "image", mimeType: "image/jpeg", data: jpegImageBase64 },
+          { type: "text", text: " together." },
+          { type: "image", mimeType: "image/png", data: pngImageBase64 },
+          { type: "image", mimeType: "image/png", data: secondPngImageBase64 },
+        ],
+      },
+    ])("sends ordered ACP blocks for a $draft draft", async ({
+      text,
+      content,
+      prompt,
+    }) => {
+      const { adapter, binding } = await bind("config")
+      const request = vi.spyOn(AcpStdioConnection.prototype, "request")
+      const events: EngineEvent[] = []
+      adapter.subscribe(binding, (event) => events.push(event))
+      const sent = await adapter.send(binding, {
+        requestId: "pictures",
+        text,
+        content,
+      })
+      expect(sent.status).toBe("accepted")
+      expect(request).toHaveBeenCalledWith("session/prompt", {
+        sessionId: binding.engineSessionId,
+        prompt,
+      })
+      await expect
+        .poll(() => events)
+        .toContainEqual(
+          expect.objectContaining({ type: "turn.status", status: "completed" }),
+        )
+    })
+
+    it.each([
+      {
+        item: "unsupported picture",
+        mode: "resume",
+        file: red,
+        reason: "This engine does not accept images.",
+      },
+      {
+        item: "unsupported PDF",
+        mode: "resume",
+        file: pdf,
+        reason: "This engine does not accept attached documents.",
+      },
+      {
+        item: "remote picture",
+        mode: "config",
+        file: { ...red, file: { url: "https://example.test/red.png" } },
+        reason: "The attached file is unavailable to the external engine.",
+      },
+    ])("rejects an unbound $item with accompanying text", async ({
+      mode,
+      file,
+      reason,
+    }) => {
+      const { adapter, binding } = await bind(mode)
+      const text = "Review this"
+      await expect(
+        adapter.send(binding, {
+          requestId: "file",
+          text,
+          content: createUserInput(text, [file]),
+        }),
+      ).resolves.toEqual({ status: "rejected", reason })
+    })
   })
 
   it("preserves opaque permission choices and sends the selected option back", async () => {

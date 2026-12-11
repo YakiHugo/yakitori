@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { ImageAttachment } from "../../src/protocol/asset-types.ts"
 import {
   createUserInput,
+  inputContentFromModelMessage,
   inputContentToModelMessage,
   isInputContent,
   readStoredInputContent,
@@ -29,11 +30,13 @@ describe("user input", () => {
         ),
       ).toBe(false)
   })
-  it("keeps rich text positions separate from provider content ordering", () => {
-    const input = createUserInput(
-      "before[Image 1]after",
-      [image],
-      [{ startOffset: 6, endOffset: 15, attachmentIndex: 0 }],
+  it("preserves stored editor ranges independently of provider content ordering", () => {
+    const input = readStoredInputContent(
+      createUserInput(
+        "before[Image 1]after",
+        [image],
+        [{ startOffset: 6, endOffset: 15, attachmentIndex: 0 }],
+      ),
     )
     expect(isInputContent(input)).toBe(true)
     expect(inputContentToModelMessage(input)).toEqual({
@@ -47,6 +50,32 @@ describe("user input", () => {
     expect(input.elements).toEqual([
       { startOffset: 6, endOffset: 15, attachmentIndex: 0 },
     ])
+  })
+
+  it.each([
+    { text: "", textBlocks: [] },
+    { text: "[Image 1]", textBlocks: [{ type: "text", text: "[Image 1]" }] },
+  ] as const)("preserves model image attachments with authored text '$text'", ({
+    text,
+    textBlocks,
+  }) => {
+    const attachment = {
+      ...image,
+      detail: "original",
+      file: { url: "https://cdn.example/photo.png" },
+    } as const
+    const input = {
+      kind: "input",
+      text,
+      elements: [],
+      attachments: [attachment],
+    } as const
+    const message = {
+      role: "user",
+      content: [{ type: "image", ...attachment }, ...textBlocks],
+    } as const
+    expect(inputContentToModelMessage(input)).toEqual(message)
+    expect(inputContentFromModelMessage(message)).toEqual(input)
   })
 
   it("validates ordered UTF-16 ranges and attachment bindings", () => {
@@ -171,7 +200,7 @@ describe("user input", () => {
     ).toThrow("Invalid stored input")
   })
 
-  it("restores a stored document atom with its source and UTF-16 position", () => {
+  it("restores a stored document's UTF-16 range after an attachment-only image", () => {
     const document = {
       name: "report.pdf",
       mediaType: "application/pdf",
@@ -186,15 +215,16 @@ describe("user input", () => {
         kind: "parts",
         parts: [
           { type: "text", text: "👀" },
+          { type: "image", ...image },
           { type: "document", ...document },
           { type: "text", text: "inspect" },
         ],
       }),
     ).toEqual({
       kind: "input",
-      text: "👀[Document 1]inspect",
-      elements: [{ startOffset: 2, endOffset: 14, attachmentIndex: 0 }],
-      attachments: [document],
+      text: "👀[Document 2]inspect",
+      elements: [{ startOffset: 2, endOffset: 14, attachmentIndex: 1 }],
+      attachments: [{ ...image, detail: "high" }, document],
     })
   })
 })

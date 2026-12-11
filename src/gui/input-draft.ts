@@ -1,32 +1,11 @@
 import type { ImageAttachment, PdfAttachment } from "../protocol/asset-types.ts"
 import type { ContextExcerpt } from "../protocol/input-context.ts"
 import type { InputContent, InputDraft } from "../protocol/user-input.ts"
-import { createUserInput } from "../protocol/user-input.ts"
+import { createUserInput, inputContentText } from "../protocol/user-input.ts"
 export type EditorPart =
   | Readonly<{ type: "text"; text: string }>
   | (Readonly<{ type: "image" }> & ImageAttachment)
   | (Readonly<{ type: "document" }> & PdfAttachment)
-
-// Images are attachments, not content: the editor keeps them out of the text
-// document and re-appends their markers after the authored text on every
-// emission, so text editing can never move or silently delete them.
-export function appendDraftImages(
-  draft: InputDraft,
-  images: readonly ImageAttachment[],
-): InputDraft {
-  if (images.length === 0) return draft
-  const parts = draftToEditorParts(draft)
-  const last = parts.at(-1)
-  const separator =
-    last === undefined || (last.type === "text" && /\s$/u.test(last.text))
-      ? []
-      : [{ type: "text" as const, text: " " }]
-  return draftFromEditorParts([
-    ...parts,
-    ...separator,
-    ...images.map((image): EditorPart => ({ type: "image", ...image })),
-  ])
-}
 
 export function draftFromEditorParts(
   parts: readonly EditorPart[],
@@ -42,14 +21,15 @@ export function draftFromEditorParts(
     }
     const { type, ...attachment } = part
     const index = attachments.length
-    const marker = `[${type === "image" ? "Image" : "Document"} ${index + 1}]`
+    attachments.push(attachment)
+    if (type === "image") continue
+    const marker = `[Document ${index + 1}]`
     elements.push({
       startOffset: text.length,
       endOffset: text.length + marker.length,
       attachmentIndex: index,
     })
     text += marker
-    attachments.push(attachment)
   }
   return createUserInput(text, attachments, elements, references)
 }
@@ -131,7 +111,7 @@ export function joinInputDrafts(
   const elements: InputDraft["elements"][number][] = []
   for (const draft of drafts) {
     if (!draft || (!draft.text && !draft.attachments.length)) continue
-    if (text) text += "\n"
+    if (text && draft.text) text += "\n"
     const offset = text.length,
       attachmentOffset = attachments.length
     elements.push(
@@ -153,6 +133,14 @@ export function hasInputDraft(draft: InputDraft): boolean {
 // Transcript presentation has one text root. Wire/media ordering does not split
 // selectable user text into unrelated coordinate systems.
 export function inputDisplayParts(draft: InputDraft): readonly EditorPart[] {
+  // Some stored messages include explicit image elements. Hide only those
+  // ranges; users can write the same label themselves.
+  const text = inputContentText({
+    ...draft,
+    elements: draft.elements.filter(({ attachmentIndex }) =>
+      draft.attachments[attachmentIndex]?.mediaType.startsWith("image/"),
+    ),
+  })
   return [
     ...draft.attachments.map(
       (attachment): EditorPart =>
@@ -160,7 +148,7 @@ export function inputDisplayParts(draft: InputDraft): readonly EditorPart[] {
           ? { type: "document", ...attachment }
           : { type: "image", ...attachment },
     ),
-    ...(draft.text ? [{ type: "text" as const, text: draft.text }] : []),
+    ...(text.trim() ? [{ type: "text" as const, text }] : []),
   ]
 }
 export function attachmentInputDraft(
@@ -183,8 +171,10 @@ export function removeInputDraftPrefix(
   prefix: InputDraft,
 ): InputDraft {
   if (sameInputDraft(draft, prefix)) return textInputDraft("")
-  if (!draft.text.startsWith(`${prefix.text}\n`)) return draft
   const boundary = prefix.text.length
+  // An attachment-only fragment contributes no text separator when joined.
+  const separator = boundary > 0 && draft.text.length > boundary ? "\n" : ""
+  if (!draft.text.startsWith(prefix.text + separator)) return draft
   const initial = {
     ...draft,
     text: draft.text.slice(0, boundary),
@@ -192,7 +182,7 @@ export function removeInputDraftPrefix(
     attachments: draft.attachments.slice(0, prefix.attachments.length),
   }
   if (!sameInputDraft(initial, prefix)) return draft
-  const shift = boundary + 1
+  const shift = boundary + separator.length
   return {
     ...draft,
     text: draft.text.slice(shift),

@@ -6,7 +6,7 @@ import {
   promptPosition,
   serializePromptParts,
 } from "../../src/gui/components/prompt-document.ts"
-import { inputFixture } from "../fixtures/user-input.ts"
+import { createUserInput } from "../../src/protocol/user-input.ts"
 
 it("roundtrips multiline text and inline path-qualified skills without moving them", () => {
   const text = "请用 [$review](/skills/review/SKILL.md) 检查\n\n然后测试 🐣"
@@ -52,34 +52,21 @@ it("roundtrips inline file mentions and maps caret offsets across them", () => {
 
 it("keeps images out of the document while roundtripping text and an inline PDF", () => {
   const pdf = {
-    type: "document" as const,
     name: "x.pdf",
     mediaType: "application/pdf" as const,
     sizeBytes: 10,
     file: { rolloutId: "r", path: "attachments/staging/x.pdf" },
   }
   const image = {
-    type: "image" as const,
     name: "x.png",
     mediaType: "image/png" as const,
     sizeBytes: 10,
     file: { rolloutId: "r", path: "attachments/staging/x.png" },
   }
-  const doc = parsePromptParts(
-    inputFixture([
-      { type: "text", text: "a" },
-      pdf,
-      image,
-      { type: "text", text: "b" },
-    ]),
-  )
-  // The image rejoins the draft only through the editor's preserved
-  // attachments; the document itself roundtrips text and PDFs.
+  const text = "a[Document 1]b [Image 1]"
+  const pdfRange = { startOffset: 1, endOffset: 13, attachmentIndex: 0 }
+  const doc = parsePromptParts(createUserInput(text, [pdf, image], [pdfRange]))
   expect(serializePromptParts(doc)).toEqual(
-    inputFixture([
-      { type: "text", text: "a" },
-      pdf,
-      { type: "text", text: "b" },
-    ]),
+    createUserInput(text, [pdf], [pdfRange]),
   )
 })
