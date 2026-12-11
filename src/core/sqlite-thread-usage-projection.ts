@@ -1,17 +1,10 @@
-import type { ThreadUsageSummary } from "../protocol/usage.ts"
-
-export type {
-  ModelUsage,
-  ThreadUsageSummary,
-  UsageTokenTotals,
-} from "../protocol/usage.ts"
-
 import type { DatabaseSync } from "node:sqlite"
 import type {
   StoredRolloutItem,
   StoredThread,
   ThreadMetadata,
 } from "./rollout.ts"
+import type { RawThreadUsageRecords } from "./thread-usage.ts"
 
 export class SqliteThreadUsageProjection {
   readonly #database: DatabaseSync
@@ -27,9 +20,21 @@ export class SqliteThreadUsageProjection {
 
   append(metadata: ThreadMetadata, entries: readonly StoredRolloutItem[]) {
     this.#database
-      .prepare(`INSERT INTO usage_threads VALUES (?,?,?) ON CONFLICT(thread_id) DO UPDATE
-    SET updated_at=excluded.updated_at, title=excluded.title`)
-      .run(metadata.id, metadata.title ?? "", metadata.updatedAt)
+      .prepare(`INSERT INTO usage_threads (thread_id,title,working_directory,project_id,created_at,updated_at)
+        VALUES (?,?,?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET
+        title=excluded.title,working_directory=excluded.working_directory,project_id=excluded.project_id,
+        created_at=excluded.created_at,updated_at=excluded.updated_at`)
+      .run(
+        metadata.id,
+        metadata.title ?? "",
+        metadata.workingDirectory ?? "",
+        metadata.projectId ?? "",
+        metadata.createdAt,
+        metadata.updatedAt,
+      )
+    const insertMessage = this.#database.prepare(`
+      INSERT INTO usage_messages(thread_id,origin_rollout_id,origin_thread_id,message_id,occurred_at)
+      VALUES (?,?,?,?,?) ON CONFLICT(thread_id,origin_rollout_id,message_id) DO NOTHING`)
     const insertTurn = this.#database.prepare(`
         INSERT INTO usage_turns (
           thread_id, origin_rollout_id, origin_thread_id, completion_seq, turn_id, source_kind, occurred_at, provider, model,
@@ -50,6 +55,23 @@ export class SqliteThreadUsageProjection {
     )
     for (const record of entries) {
       const item = record.item
+      if (
+        item.type === "response_item" &&
+        item.item.item.role === "user" &&
+        item.item.item.context === undefined &&
+        (item.item.submissionMetadata?.source === "human" ||
+          (item.item.submissionMetadata?.source === undefined &&
+            item.item.id.startsWith("input_")))
+      ) {
+        insertMessage.run(
+          metadata.id,
+          record.rolloutId,
+          record.threadId,
+          item.item.id,
+          item.item.createdAt,
+        )
+        continue
+      }
       if (item.type === "turn_context") {
         setModel.run(
           metadata.id,
@@ -95,141 +117,32 @@ export class SqliteThreadUsageProjection {
       .run(threadId)
   }
 
-  readUsage(input?: {
-    days?: number
-    threads?: number
-    now?: Date
-  }): ThreadUsageSummary {
-    const now = input?.now ?? new Date()
-    const dayCount = input?.days ?? 366
-    const end = now.toISOString().slice(0, 10)
-    const startDate = new Date(`${end}T00:00:00Z`)
-    startDate.setUTCDate(startDate.getUTCDate() - dayCount + 1)
-    const start = startDate.toISOString().slice(0, 10)
-    const threadCount = input?.threads ?? 20
-    const totals = this.#database
-      .prepare(`
-        SELECT SUM(CASE WHEN source_kind = 'turn' THEN 1 ELSE 0 END) AS turns,
-               SUM(input_tokens) AS input_tokens,
-               SUM(output_tokens) AS output_tokens,
-               SUM(cache_read_input_tokens) AS cache_read_input_tokens,
-               SUM(cache_write_input_tokens) AS cache_write_input_tokens
-        FROM usage_unique_turns
-      `)
-      .get() as unknown as TotalsRow
-    const days = (
-      this.#database
-        .prepare(`
-          SELECT date(occurred_at) AS date,
-                 SUM(CASE WHEN source_kind = 'turn' THEN 1 ELSE 0 END) AS turns,
-                 SUM(input_tokens) AS input_tokens,
-                 SUM(output_tokens) AS output_tokens,
-                 SUM(cache_read_input_tokens) AS cache_read_input_tokens,
-                 SUM(cache_write_input_tokens) AS cache_write_input_tokens
-          FROM usage_unique_turns
-          WHERE date(occurred_at) BETWEEN ? AND ?
-          GROUP BY date
-          ORDER BY date DESC
-        `)
-        .all(start, end) as unknown as DayRow[]
-    ).reverse()
-    const modelColumns = `provider, model, SUM(CASE WHEN source_kind = 'turn' THEN 1 ELSE 0 END) AS turns,
-      SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
-      SUM(cache_read_input_tokens) AS cache_read_input_tokens,
-      SUM(cache_write_input_tokens) AS cache_write_input_tokens`
-    const models = this.#database
-      .prepare(`
-      SELECT ${modelColumns} FROM usage_unique_turns GROUP BY provider, model
-      ORDER BY SUM(input_tokens + output_tokens) DESC, provider, model
-    `)
-      .all() as unknown as ModelRow[]
-    const recentAccounts = this.#database
-      .prepare(`
-        SELECT provider FROM usage_unique_turns
-        WHERE source_kind = 'turn' AND provider <> ''
-        GROUP BY provider ORDER BY MAX(julianday(occurred_at)) DESC, provider
-      `)
-      .all() as unknown as ReadonlyArray<Readonly<{ provider: string }>>
-    const modelDays = this.#database
-      .prepare(`
-      SELECT date(occurred_at) AS date, ${modelColumns} FROM usage_unique_turns
-      WHERE date(occurred_at) BETWEEN ? AND ?
-      GROUP BY date, provider, model ORDER BY date, provider, model
-    `)
-      .all(start, end) as unknown as (ModelRow & { date: string })[]
+  readRawUsageRecords(): RawThreadUsageRecords {
     const threads = this.#database
-      .prepare(`
-        SELECT t.thread_id, t.title, t.updated_at,
-               SUM(CASE WHEN source_kind = 'turn' THEN 1 ELSE 0 END) AS turns,
-               SUM(u.input_tokens) AS input_tokens,
-               SUM(u.output_tokens) AS output_tokens,
-               SUM(u.cache_read_input_tokens) AS cache_read_input_tokens,
-               SUM(u.cache_write_input_tokens) AS cache_write_input_tokens,
-               SUM(u.input_tokens + u.output_tokens) AS total_tokens
-        FROM usage_unique_turns u
-        JOIN usage_threads t ON t.thread_id = u.origin_thread_id
-        GROUP BY t.thread_id
-        ORDER BY total_tokens DESC, t.updated_at DESC
-        LIMIT ?
-      `)
-      .all(threadCount) as unknown as ThreadRow[]
-    return {
-      generatedAt: now.toISOString(),
-      recentAccountIds: recentAccounts.map((row) => row.provider),
-      models: models.map((row) => ({
-        provider: row.provider,
-        model: row.model,
-        ...totalsFromRow(row),
-      })),
-      modelDays: modelDays.map((row) => ({
-        date: row.date,
-        provider: row.provider,
-        model: row.model,
-        ...totalsFromRow(row),
-      })),
-      totals: totalsFromRow(totals),
-      days: days.map((row) => ({
-        date: row.date,
-        ...totalsFromRow(row),
-      })),
-      threads: threads.map((row) => ({
-        threadId: row.thread_id,
-        title: row.title,
-        updatedAt: row.updated_at,
-        totalTokens: row.total_tokens ?? 0,
-        ...totalsFromRow(row),
-      })),
-    }
-  }
-}
-
-type TotalsRow = Readonly<{
-  turns: number | null
-  input_tokens: number | null
-  output_tokens: number | null
-  cache_read_input_tokens: number | null
-  cache_write_input_tokens: number | null
-}>
-
-type ModelRow = TotalsRow & Readonly<{ provider: string; model: string }>
-
-type DayRow = TotalsRow & Readonly<{ date: string }>
-
-type ThreadRow = TotalsRow &
-  Readonly<{
-    thread_id: string
-    title: string
-    updated_at: string
-    total_tokens: number | null
-  }>
-
-function totalsFromRow(row: TotalsRow) {
-  return {
-    turns: row.turns ?? 0,
-    inputTokens: row.input_tokens ?? 0,
-    outputTokens: row.output_tokens ?? 0,
-    cacheReadInputTokens: row.cache_read_input_tokens ?? 0,
-    cacheWriteInputTokens: row.cache_write_input_tokens ?? 0,
+      .prepare(`SELECT thread_id AS threadId, title, working_directory AS workingDirectory,
+        project_id AS projectId, created_at AS createdAt, updated_at AS updatedAt
+        FROM usage_threads ORDER BY thread_id`)
+      .all() as unknown as RawThreadUsageRecords["threads"]
+    // Each physical event belongs to its origin while that session exists.
+    // After deletion, one surviving fork carries it into the dashboard.
+    const turns = this.#database
+      .prepare(`SELECT coalesce(origin.thread_id,u.thread_id) AS threadId,
+        origin_rollout_id AS originRolloutId, source_kind AS sourceKind, turn_id AS accountingId,
+        occurred_at AS occurredAt, provider, model, input_tokens AS inputTokens, output_tokens AS outputTokens,
+        cache_read_input_tokens AS cacheReadInputTokens, cache_write_input_tokens AS cacheWriteInputTokens
+        FROM usage_unique_turns u LEFT JOIN usage_threads origin ON origin.thread_id=u.origin_thread_id
+        ORDER BY julianday(occurred_at) DESC,provider,origin_rollout_id,source_kind,turn_id`)
+      .all() as unknown as RawThreadUsageRecords["turns"]
+    const messages = this.#database
+      .prepare(`SELECT coalesce(origin.thread_id,min(m.thread_id)) AS threadId,
+        origin_rollout_id AS originRolloutId,message_id AS messageId,occurred_at AS occurredAt
+        FROM usage_messages m LEFT JOIN usage_threads origin ON origin.thread_id=m.origin_thread_id
+        GROUP BY origin_rollout_id,message_id`)
+      .all() as unknown as RawThreadUsageRecords["messages"]
+    const accounts = new Set<string>()
+    for (const { sourceKind, provider } of turns)
+      if (sourceKind === "turn" && provider) accounts.add(provider)
+    return { threads, turns, messages, recentAccountIds: [...accounts] }
   }
 }
 
@@ -238,8 +151,21 @@ function initializeDatabase(database: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS usage_threads (
       thread_id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
+      working_directory TEXT NOT NULL DEFAULT '',
+      project_id TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
     ) STRICT;
+
+    CREATE TABLE IF NOT EXISTS usage_messages (
+      thread_id TEXT NOT NULL REFERENCES usage_threads(thread_id) ON DELETE CASCADE,
+      origin_rollout_id TEXT NOT NULL,
+      origin_thread_id TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      occurred_at TEXT NOT NULL,
+      PRIMARY KEY (thread_id, origin_rollout_id, message_id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS usage_messages_origin ON usage_messages(origin_rollout_id,message_id);
 
     CREATE TABLE IF NOT EXISTS usage_models (thread_id TEXT REFERENCES usage_threads(thread_id) ON DELETE CASCADE, turn_id TEXT, provider TEXT, model TEXT, PRIMARY KEY(thread_id,turn_id)) STRICT;
     CREATE TABLE IF NOT EXISTS usage_turns (
@@ -259,9 +185,6 @@ function initializeDatabase(database: DatabaseSync): void {
       PRIMARY KEY (thread_id, origin_rollout_id, source_kind, turn_id)
     ) STRICT;
 
-    CREATE INDEX IF NOT EXISTS usage_turns_date
-    ON usage_turns (occurred_at);
-
     CREATE INDEX IF NOT EXISTS usage_turns_origin
     ON usage_turns (origin_rollout_id, source_kind, turn_id);
 
@@ -272,7 +195,5 @@ function initializeDatabase(database: DatabaseSync): void {
         ORDER BY completion_seq DESC, (thread_id = origin_thread_id) DESC, thread_id
       ) AS usage_rank FROM usage_turns
     ) WHERE usage_rank = 1;
-
-
   `)
 }

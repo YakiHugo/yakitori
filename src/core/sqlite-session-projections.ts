@@ -32,16 +32,17 @@ export class SqliteSessionProjections {
       "CREATE TABLE IF NOT EXISTS projection_version(version INTEGER NOT NULL) STRICT",
     )
     const prior = db.prepare("SELECT version FROM projection_version").get()
-    this.rebuilt = prior !== undefined && prior.version !== 1
+    this.rebuilt = prior !== undefined && prior.version !== 2
     if (this.rebuilt) {
       db.exec(`DROP VIEW IF EXISTS usage_unique_turns;
-        DROP TABLE IF EXISTS usage_models; DROP TABLE IF EXISTS usage_turns; DROP TABLE IF EXISTS usage_threads;
+        DROP TABLE IF EXISTS usage_models; DROP TABLE IF EXISTS usage_messages;
+        DROP TABLE IF EXISTS usage_turns; DROP TABLE IF EXISTS usage_threads;
         DROP TABLE IF EXISTS transcript_locations; DROP VIEW IF EXISTS thread_items; DROP TABLE IF EXISTS display_items; DROP TABLE IF EXISTS thread_turns;
         DROP TABLE IF EXISTS history_routing; DROP TABLE IF EXISTS search_messages; DROP TABLE IF EXISTS search_answer_items;
         DROP TABLE IF EXISTS search_turns; DROP TABLE IF EXISTS projection_threads; DELETE FROM projection_version;`)
     }
-    if (prior?.version !== 1)
-      db.exec("INSERT INTO projection_version VALUES(1)")
+    if (prior?.version !== 2)
+      db.exec("INSERT INTO projection_version VALUES(2)")
     db.exec(`CREATE TABLE IF NOT EXISTS projection_threads(
       thread_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       metadata_json TEXT NOT NULL, status_json TEXT NOT NULL, title TEXT NOT NULL,

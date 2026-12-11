@@ -1,0 +1,101 @@
+import { CircleAlert, RefreshCw } from "lucide-react"
+import { useState } from "react"
+import {
+  hasIncompleteCost,
+  type UsagePricingStatus,
+} from "../../../protocol/usage.ts"
+import { useTranslation } from "../../i18n/use-translation.ts"
+import { getAppRpcClient } from "../../lib/rpc-client.ts"
+import {
+  useProvidersStore,
+  useSessionStore,
+} from "../../store/renderer-stores.ts"
+import { usageFormat } from "../../usage-format.ts"
+import { totalTokens, type UsageView } from "../../usage-view.ts"
+
+export function UsagePricing({
+  pricing,
+  view,
+}: Readonly<{ pricing: UsagePricingStatus; view: UsageView }>) {
+  const { t, locale } = useTranslation()
+  const f = usageFormat(locale)
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const loadUsage = useProvidersStore((state) => state.loadUsage)
+  const [refreshing, setRefreshing] = useState(false)
+  const [error, setError] = useState<string>()
+  const total = totalTokens(view.totals)
+  const incomplete = hasIncompleteCost(view.totals)
+  const unknown = view.models
+    .filter((row) => row.pricedTokens < totalTokens(row))
+    .map((row) => row.model)
+  async function refresh() {
+    setError(undefined)
+    setRefreshing(true)
+    try {
+      await getAppRpcClient(apiBase).request("usage/refreshPricing", {})
+      if (apiBase === useSessionStore.getState().apiBase) await loadUsage()
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : t("Could not refresh prices."),
+      )
+    } finally {
+      setRefreshing(false)
+    }
+  }
+  return (
+    <footer className="usage-pricing">
+      {(incomplete || pricing.stale) && (
+        <div className="usage-pricing-warning" role="status">
+          <CircleAlert size={16} aria-hidden="true" />
+          <div>
+            {view.totals.pricedTokens < total && (
+              <p>
+                {t(
+                  "Partial pricing · {0} of {1} tokens priced.",
+                  f.exact(view.totals.pricedTokens),
+                  f.exact(total),
+                )}{" "}
+                {Array.from(new Set(unknown)).join(", ")}
+              </p>
+            )}
+            {view.totals.unmeteredTurns ? (
+              <p>
+                {t(
+                  "{0} turns have no reported usage or cost.",
+                  f.exact(view.totals.unmeteredTurns),
+                )}
+              </p>
+            ) : null}
+            {pricing.stale && <p>{t("Pricing may be outdated.")}</p>}
+          </div>
+        </div>
+      )}
+      <div className="usage-pricing-row">
+        <div>
+          <strong>
+            {t("Prices updated {0}", pricing.updatedAt.slice(0, 10))}
+          </strong>
+          <p>
+            {t(
+              "Estimates based on published API pricing. Actual costs depend on your plan and billing.",
+            )}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="usage-action"
+          disabled={refreshing}
+          onClick={() => void refresh()}
+        >
+          <RefreshCw
+            size={13}
+            className={refreshing ? "animate-spin" : undefined}
+            aria-hidden="true"
+          />
+          {refreshing ? t("Refreshing prices…") : t("Refresh prices")}
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </footer>
+  )
+}

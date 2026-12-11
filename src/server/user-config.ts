@@ -7,9 +7,11 @@ export type ConfigurationSnapshot = WireConfigurationSnapshot<UserConfiguration>
 
 import type {
   AgentConfiguration,
+  ApplicationConfiguration,
   ConfigLayerSource,
   ConfigOrigin,
 } from "../protocol/configuration.ts"
+import { isUsageSourceId } from "../protocol/usage.ts"
 
 export type {
   ConfigLayerSnapshot,
@@ -90,6 +92,7 @@ export class ConfigVersionConflictError extends Error {
 
 export type UserConfiguration = Readonly<{
   agents?: AgentConfiguration
+  usage?: NonNullable<ApplicationConfiguration["usage"]>
   engines?: Readonly<Record<string, AcpEngineSettings>>
   models?: ModelSettingsConfiguration
   modelProviders?: Readonly<Record<string, StoredProviderConfiguration>>
@@ -633,6 +636,7 @@ async function configurationFromConfig(
 ): Promise<UserConfiguration> {
   const agents = agentsFromConfig(value.agents)
   const engines = enginesFromConfig(value.engines)
+  const usage = usageFromConfig(value.usage)
   const preference = preferenceFromConfig(value)
   const baseInstructions = await baseInstructionsFromConfig(
     value,
@@ -683,6 +687,7 @@ async function configurationFromConfig(
   }
   return {
     ...instructionConfiguration,
+    ...(usage === undefined ? {} : { usage }),
     ...(engines === undefined ? {} : { engines }),
     ...(agents === undefined ? {} : { agents }),
     ...(value.models === undefined
@@ -706,6 +711,27 @@ async function configurationFromConfig(
     ...(mcpServers === undefined ? {} : { mcpServers }),
     ...(hooks === undefined ? {} : { hooks }),
   }
+}
+
+function usageFromConfig(
+  value: TomlValue | undefined,
+): UserConfiguration["usage"] {
+  if (value === undefined) return undefined
+  if (
+    !isTomlTable(value) ||
+    Object.keys(value).some((key) => key !== "disabled_sources")
+  )
+    throw new ConfigurationError("usage accepts only disabled_sources.", {
+      keyPath: "usage",
+    })
+  const disabled = value.disabled_sources
+  if (disabled === undefined) return {}
+  if (!Array.isArray(disabled) || !disabled.every(isUsageSourceId))
+    throw new ConfigurationError(
+      "usage.disabled_sources must be a list of usage source IDs.",
+      { keyPath: "usage.disabled_sources" },
+    )
+  return { disabledSources: [...new Set(disabled)] }
 }
 
 function agentsFromConfig(

@@ -36,19 +36,36 @@ describe.each(["memory", "sqlite"] as const)("%s actual spent", (kind) => {
       titleUsage("original", 7),
     ])
     await store.shutdownThread(id)
-    expect((await store.readUsageSummary()).totals).toEqual({
-      turns: 2,
-      inputTokens: 37,
-      outputTokens: 7,
-      cacheReadInputTokens: 0,
-      cacheWriteInputTokens: 0,
-    })
+    const before = await store.readRawUsageRecords()
+    expect(before.turns).toHaveLength(3)
+    expect(before.turns).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sourceKind: "turn",
+          accountingId: "turn_retained",
+          inputTokens: 10,
+          outputTokens: 2,
+        }),
+        expect.objectContaining({
+          sourceKind: "turn",
+          accountingId: "turn_discarded",
+          inputTokens: 20,
+          outputTokens: 4,
+        }),
+        expect.objectContaining({
+          sourceKind: "session_title",
+          accountingId: "original",
+          inputTokens: 7,
+          outputTokens: 1,
+        }),
+      ]),
+    )
     const first = await store.revertThread({
       threadId: id,
       beforeTurnId: "turn_discarded",
       expectedRolloutId: id,
     })
-    expect((await store.readUsageSummary()).totals.inputTokens).toBe(37)
+    expect((await store.readRawUsageRecords()).turns).toEqual(before.turns)
     expect(
       (await store.searchThreads({ searchTerm: "discarded", limit: 10 }))
         .matches,
@@ -73,22 +90,39 @@ describe.each(["memory", "sqlite"] as const)("%s actual spent", (kind) => {
       expectedRolloutId: first.thread.metadata.rolloutId,
     })
     expect(second.thread.rollout).toHaveLength(1)
-    expect((await store.readUsageSummary()).totals).toEqual({
-      turns: 3,
-      inputTokens: 72,
-      outputTokens: 14,
-      cacheReadInputTokens: 0,
-      cacheWriteInputTokens: 0,
-    })
+    const retained = await store.readRawUsageRecords()
+    expect(retained.turns).toHaveLength(5)
+    expect(retained.turns).toEqual(
+      expect.arrayContaining([
+        ...before.turns,
+        expect.objectContaining({
+          sourceKind: "turn",
+          accountingId: "turn_replacement",
+          inputTokens: 30,
+          outputTokens: 6,
+        }),
+        expect.objectContaining({
+          sourceKind: "session_title",
+          accountingId: "replacement",
+          inputTokens: 5,
+          outputTokens: 1,
+        }),
+      ]),
+    )
+    expect(retained.messages.map((row) => row.messageId).sort()).toEqual([
+      "input_discarded",
+      "input_replacement",
+      "input_retained",
+    ])
     await store.shutdownThread(id)
 
     {
       if (kind === "sqlite") await store.close()
       const reader =
         kind === "sqlite" ? await openTestSqliteThreadStore(root) : store
-      expect((await reader.readUsageSummary()).totals.inputTokens).toBe(72)
+      expect((await reader.readRawUsageRecords()).turns).toEqual(retained.turns)
       await reader.deleteThread("session_fork")
-      expect((await reader.readUsageSummary()).totals.inputTokens).toBe(72)
+      expect((await reader.readRawUsageRecords()).turns).toEqual(retained.turns)
       await reader.close()
     }
   })

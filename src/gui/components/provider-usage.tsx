@@ -1,25 +1,16 @@
 import { useEffect, useState } from "react"
 import type { ApiConfiguredProvider } from "../../protocol/providers.ts"
+import type { UsageRange } from "../../protocol/usage.ts"
+import { useNativeUsage } from "../hooks/use-native-usage.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { estimateModelCost } from "../provider-usage-view.ts"
+import { providerUsageView } from "../provider-usage-view.ts"
 import type { SubscriptionUsageState } from "../store/providers-store.ts"
-import { useProvidersStore } from "../store/renderer-stores.ts"
-import { totalTokens, type UsageRange, usageView } from "../usage-view.ts"
+import { usageFormat } from "../usage-format.ts"
 import { ChatGPTUsageLink } from "./chatgpt-usage-link.tsx"
 import { ProviderLogo } from "./provider-logo.tsx"
 import { SubscriptionUsageCard } from "./subscription-panel.tsx"
 import { Select } from "./ui/select.tsx"
-
-const compact = new Intl.NumberFormat("en", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-})
-const currency = new Intl.NumberFormat("en", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 4,
-})
 
 export function ProviderUsage({
   apiBase,
@@ -34,16 +25,13 @@ export function ProviderUsage({
   configuration?: ApiConfiguredProvider
   chatGPT: boolean
 }>) {
-  const { t } = useTranslation()
-  const usage = useProvidersStore((state) => state.usage)
-  const loadUsage = useProvidersStore((state) => state.loadUsage)
+  const { t, locale } = useTranslation()
+  const format = usageFormat(locale)
   const [subscription, setSubscription] = useState<SubscriptionUsageState>({
     loading: true,
   })
   const [range, setRange] = useState<UsageRange>(30)
-  useEffect(() => {
-    void loadUsage()
-  }, [loadUsage])
+  const usage = useNativeUsage(apiBase, range)
   useEffect(() => {
     if (chatGPT) return
     let current = true
@@ -72,28 +60,23 @@ export function ProviderUsage({
       current = false
     }
   }, [apiBase, accountId, chatGPT])
-  const view = usage.summary && usageView(usage.summary, range)
+  const view = usage?.summary && providerUsageView(usage.summary, accountId)
   const rows =
-    view?.models
-      .filter((row) => row.provider === accountId)
-      .map((row) => {
-        const provider = configuration
-        const model = {
-          ...provider?.catalog?.models.find((entry) => entry.id === row.model),
-          ...provider?.configuration.models.find(
-            (entry) => entry.id === row.model,
-          ),
-        }
-        return {
-          ...row,
-          sourceName: name,
-          preset: provider?.configuration.preset,
-          displayName: model.displayName ?? row.model,
-          cost: estimateModelCost(row, model.pricing),
-        }
-      }) ?? []
-  const knownCost = rows.reduce((sum, row) => sum + (row.cost ?? 0), 0)
-  const unknown = rows.filter((row) => row.cost === undefined).length
+    view?.rows.map((row) => {
+      const provider = configuration
+      const model = {
+        ...provider?.catalog?.models.find((entry) => entry.id === row.model),
+        ...provider?.configuration.models.find(
+          (entry) => entry.id === row.model,
+        ),
+      }
+      return {
+        ...row,
+        sourceName: name,
+        preset: provider?.configuration.preset,
+        displayName: model.displayName ?? row.model,
+      }
+    }) ?? []
   return (
     <section aria-label={t("Provider usage")}>
       <div className="provider-usage-toolbar">
@@ -109,22 +92,21 @@ export function ProviderUsage({
           }))}
         />
       </div>
-      <p className="provider-field-hint">
-        {t("Recorded in Yakitori ·")}{" "}
-        {compact.format(
-          view ? rows.reduce((sum, row) => sum + totalTokens(row), 0) : 0,
-        )}{" "}
-        {t("tokens ·")}{" "}
-        {rows.length && unknown !== rows.length
-          ? `${unknown ? "At least " : ""}${currency.format(knownCost)} estimated`
-          : t("Cost unknown")}
-      </p>
-      {usage.error ? (
+      {view && (
+        <p className="provider-field-hint">
+          {t("Recorded in Yakitori ·")}{" "}
+          {t("{0} tokens", format.compact(view.tokens))} ·{" "}
+          {view.incomplete && view.cost === 0
+            ? t("Cost unknown")
+            : t("Est. {0}", format.coveredCost(view.cost, view.incomplete))}
+        </p>
+      )}
+      {usage?.error ? (
         <p role="alert" className="provider-message">
           {usage.error}
         </p>
       ) : null}
-      {usage.loading && !view ? (
+      {!usage ? (
         <p role="status" className="provider-message">
           {t("Loading usage…")}
         </p>
@@ -158,13 +140,11 @@ export function ProviderUsage({
                       </span>
                     </div>
                   </td>
-                  <td>{compact.format(row.inputTokens)}</td>
-                  <td>{compact.format(row.outputTokens)}</td>
-                  <td>{compact.format(row.cacheReadInputTokens)}</td>
+                  <td>{format.compact(row.inputTokens)}</td>
+                  <td>{format.compact(row.outputTokens)}</td>
+                  <td>{format.compact(row.cacheReadInputTokens)}</td>
                   <td>{row.turns}</td>
-                  <td>
-                    {row.cost === undefined ? "—" : currency.format(row.cost)}
-                  </td>
+                  <td>{format.cost(row)}</td>
                 </tr>
               ))}
             </tbody>

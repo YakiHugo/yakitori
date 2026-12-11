@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { createServer } from "vite"
 import type { ApiReadSubscriptionResponse } from "../../src/protocol/application.ts"
+import { emptyDashboard } from "../gui/usage-dashboard-fixture.ts"
 
 test("account usage follows the session route and browsing other accounts expires on dismiss", async ({
   page,
@@ -22,7 +23,11 @@ test("account usage follows the session route and browsing other accounts expire
         const input = JSON.parse(String(message)) as {
           id: number
           method: string
-          params: { provider?: keyof typeof names; sessionId?: string }
+          params: {
+            provider?: keyof typeof names
+            sessionId?: string
+            nativeOnly?: boolean
+          }
         }
         let result: unknown = {}
         if (input.method === "model/preview") {
@@ -67,8 +72,15 @@ test("account usage follows the session route and browsing other accounts expire
             },
           } satisfies ApiReadSubscriptionResponse
         }
-        if (input.method === "usage/read")
-          result = { usage: { recentAccountIds: ["sandbox", "personal"] } }
+        if (input.method === "usage/read") {
+          expect(input.params.nativeOnly).toBe(true)
+          result = {
+            usage: {
+              ...emptyDashboard,
+              recentAccountIds: ["sandbox", "personal"],
+            },
+          }
+        }
         if (input.method === "workbench/list") result = { sessions: [] }
         socket.send(JSON.stringify({ id: input.id, result }))
       }),

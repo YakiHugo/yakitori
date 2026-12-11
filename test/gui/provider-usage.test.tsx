@@ -2,9 +2,7 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ProviderUsage } from "../../src/gui/components/provider-usage.tsx"
-import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
-import type { ThreadUsageSummary } from "../../src/protocol/usage.ts"
-import { setTestRendererState } from "../support/renderer-state-fixture.ts"
+import { dashboardFixture, native } from "./usage-dashboard-fixture.ts"
 
 const { request } = vi.hoisted(() => ({
   request:
@@ -15,85 +13,43 @@ const { request } = vi.hoisted(() => ({
 vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
   getAppRpcClient: () => ({ request }),
 }))
-const summary: ThreadUsageSummary = {
-  generatedAt: "2026-10-22T00:00:00Z",
-  recentAccountIds: [],
-  totals: {
-    inputTokens: 1007,
-    outputTokens: 13,
-    cacheReadInputTokens: 0,
-    cacheWriteInputTokens: 0,
-    turns: 2,
-  },
-  days: [
+const summary = {
+  ...dashboardFixture,
+  modelsBySource: [
     {
-      date: "2026-10-22",
-      inputTokens: 1007,
-      outputTokens: 13,
-      cacheReadInputTokens: 0,
-      cacheWriteInputTokens: 0,
-      turns: 2,
-    },
-  ],
-  models: [
-    {
+      ...native,
       provider: "account-a",
       model: "shared-model",
       inputTokens: 17,
       outputTokens: 3,
       cacheReadInputTokens: 0,
       cacheWriteInputTokens: 0,
-      turns: 1,
+      pricedTokens: 20,
     },
     {
+      ...native,
       provider: "account-b",
       model: "other-model",
       inputTokens: 990,
       outputTokens: 10,
-      cacheReadInputTokens: 0,
-      cacheWriteInputTokens: 0,
-      turns: 1,
+      pricedTokens: 1000,
     },
   ],
-  modelDays: [
-    {
-      provider: "account-a",
-      model: "shared-model",
-      date: "2026-10-22",
-      inputTokens: 17,
-      outputTokens: 3,
-      cacheReadInputTokens: 0,
-      cacheWriteInputTokens: 0,
-      turns: 1,
-    },
-    {
-      provider: "account-b",
-      model: "other-model",
-      date: "2026-10-22",
-      inputTokens: 990,
-      outputTokens: 10,
-      cacheReadInputTokens: 0,
-      cacheWriteInputTokens: 0,
-      turns: 1,
-    },
-  ],
-  threads: [],
 }
 beforeEach(() => {
-  setTestRendererState({
-    ...createInitialSessionState(),
-    usage: { summary, loading: false },
-    loadUsage: async () => {},
-  })
-  request.mockReset().mockImplementation(async (_method, params) => ({
-    subscription: {
-      provider: params.provider,
-      displayName: "Selected account",
-      availability: "available",
-      usage: { status: "unavailable", reason: "not_supported" },
-    },
-    fetchedAt: 1,
-  }))
+  request.mockReset().mockImplementation(async (method, params) =>
+    method === "usage/read"
+      ? { usage: summary }
+      : {
+          subscription: {
+            provider: params.provider,
+            displayName: "Selected account",
+            availability: "available",
+            usage: { status: "unavailable", reason: "not_supported" },
+          },
+          fetchedAt: 1,
+        },
+  )
 })
 afterEach(cleanup)
 
@@ -107,7 +63,7 @@ it("shows only the selected account's model usage and token totals", async () =>
     />,
   )
   const usage = screen.getByRole("region", { name: "Provider usage" })
-  expect(within(usage).getByText(/20 tokens/)).toBeDefined()
+  expect(await within(usage).findByText(/20 tokens/)).toBeDefined()
   expect(
     within(usage).getByRole("cell", { name: /Work shared-model/ }),
   ).toBeDefined()
@@ -118,12 +74,16 @@ it("shows only the selected account's model usage and token totals", async () =>
   expect(request).toHaveBeenCalledWith("subscription/read", {
     provider: "account-a",
   })
-  expect(request).toHaveBeenCalledTimes(1)
+  expect(request).toHaveBeenCalledWith("usage/read", {
+    nativeOnly: true,
+    range: 30,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  })
 })
 
 it("does not apply a previous account's late subscription response after navigation", async () => {
   let finish: ((value: unknown) => void) | undefined
-  request.mockImplementationOnce(
+  request.mockResolvedValueOnce({ usage: summary }).mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finish = resolve
@@ -168,7 +128,7 @@ it("does not apply a previous account's late subscription response after navigat
   expect(screen.getByText(/1K tokens/)).toBeDefined()
 })
 
-it("links the selected ChatGPT account to official usage without querying unrelated subscription accounts", () => {
+it("links the selected ChatGPT account to official usage without querying unrelated subscription accounts", async () => {
   render(
     <ProviderUsage
       apiBase="/api"
@@ -180,5 +140,6 @@ it("links the selected ChatGPT account to official usage without querying unrela
   expect(
     screen.getByRole("link", { name: "Manage usage ↗" }).getAttribute("href"),
   ).toBe("https://chatgpt.com/settings/usage")
-  expect(request).not.toHaveBeenCalled()
+  await screen.findByText(/20 tokens/)
+  expect(request.mock.calls.map(([method]) => method)).toEqual(["usage/read"])
 })

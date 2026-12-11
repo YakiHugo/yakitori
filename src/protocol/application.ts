@@ -148,9 +148,9 @@ export type ApiDeleteSessionResponse = {
   readonly sessionId: string
 }
 
-export type ApiReadUsageResponse = {
-  readonly usage: import("./usage.ts").ThreadUsageSummary
-}
+export type ApiReadUsageResponse = Readonly<{
+  usage: import("./usage.ts").UsageDashboardSummary
+}>
 
 export type ApiListProjectsResponse = {
   readonly projects: readonly ApiProject[]

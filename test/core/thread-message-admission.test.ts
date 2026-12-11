@@ -576,10 +576,9 @@ describe("thread message admission", () => {
         turnId: external.submissionId,
       })
       await terminal(thread)
-      expect((await store.readUsageSummary()).totals).toMatchObject({
-        inputTokens: 123,
-        outputTokens: 45,
-        turns: 1,
+      expect(await store.readRawUsageRecords()).toMatchObject({
+        turns: [{ inputTokens: 123, outputTokens: 45, sourceKind: "turn" }],
+        messages: [],
       })
       await manager.shutdown()
       const reopenedStore = await openTestSqliteThreadStore(root)
@@ -611,13 +610,11 @@ describe("thread message admission", () => {
           sourceRequestId: "jsonl",
           body: external.content.text,
         })
-        const usage = await reopenedStore.readUsageSummary()
+        const usage = await reopenedStore.readRawUsageRecords()
         expect(usage.unavailableThreads).toBeUndefined()
-        expect(usage.totals).toMatchObject({
-          inputTokens: 123,
-          outputTokens: 45,
-          turns: 1,
-        })
+        expect(usage.turns).toMatchObject([
+          { inputTokens: 123, outputTokens: 45, sourceKind: "turn" },
+        ])
       } finally {
         await reopened.shutdown()
       }

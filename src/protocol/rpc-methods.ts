@@ -268,7 +268,8 @@ export type RpcMethodParams = Readonly<
       "goal/read": ApiReadSessionRequest
       "goal/set": ApiSetGoalRequest
       "goal/clear": ApiReadSessionRequest
-      "usage/read": Readonly<Record<string, never>>
+      "usage/read": import("./usage.ts").UsageReadParams
+      "usage/refreshPricing": Readonly<Record<string, never>>
       "workbench/list": SessionListParams
       "workbench/search": ApiSearchSessionsRequest
       "session/list": SessionListParams
@@ -355,6 +356,9 @@ export type RpcMethodResponses = Readonly<
       "goal/set": ApiSetGoalResponse
       "goal/clear": ApiClearGoalResponse
       "usage/read": ApiReadUsageResponse
+      "usage/refreshPricing": Readonly<{
+        pricing: import("./usage.ts").UsagePricingStatus
+      }>
       "workbench/list": WorkbenchListResponse
       "workbench/search": WorkbenchSearchResponse
       "session/list": ApiListSessionsResponse

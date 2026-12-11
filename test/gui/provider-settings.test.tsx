@@ -24,6 +24,7 @@ import {
 import type { ApiConfiguredProvider } from "../../src/server/provider-configuration.ts"
 import type { SubscriptionConnection } from "../../src/server/subscription-connections.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
+import { emptyDashboard } from "./usage-dashboard-fixture.ts"
 
 const { request, detailRequest, loadProviders, providerChanges } = vi.hoisted(
   () => ({
@@ -61,26 +62,28 @@ vi.mock("../../src/gui/components/code-editor.tsx", () => ({
 vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
   getAppRpcClient: () => ({
     request: (method: string, params: Record<string, unknown>) =>
-      method === "config/read"
-        ? Promise.resolve({
-            layers: [
-              {
-                source: "user",
-                path: "/home/config.toml",
-                version: "models-1",
-              },
-            ],
-          })
-        : method === "chatgpt/read"
-          ? Promise.resolve({ accounts: [], welcomeRequired: false })
-          : [
-                "provider/models/read",
-                "provider/models/write",
-                "provider/models/refresh",
-                "subscription/read",
-              ].includes(method)
-            ? detailRequest(method, params)
-            : request(method, params),
+      method === "usage/read"
+        ? Promise.resolve({ usage: emptyDashboard })
+        : method === "config/read"
+          ? Promise.resolve({
+              layers: [
+                {
+                  source: "user",
+                  path: "/home/config.toml",
+                  version: "models-1",
+                },
+              ],
+            })
+          : method === "chatgpt/read"
+            ? Promise.resolve({ accounts: [], welcomeRequired: false })
+            : [
+                  "provider/models/read",
+                  "provider/models/write",
+                  "provider/models/refresh",
+                  "subscription/read",
+                ].includes(method)
+              ? detailRequest(method, params)
+              : request(method, params),
     subscribeToProviderChanges: (listener: () => void) => {
       providerChanges.add(listener)
       return () => providerChanges.delete(listener)
@@ -147,7 +150,6 @@ beforeEach(() => {
   setTestRendererState({
     ...createInitialSessionState(),
     loadProviders,
-    loadUsage: async () => {},
   })
 })
 

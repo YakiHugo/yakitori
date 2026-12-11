@@ -29,6 +29,25 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 })
 
 describe("user config", () => {
+  it("persists disabled usage sources and rejects unknown source IDs before writing", async () => {
+    await withConfigPath(async (configPath) => {
+      const store = createUserConfigStore({ configPath })
+      const keyPath = ["usage", "disabled_sources"]
+      await store.writeValue({
+        keyPath,
+        value: ["codex", "acp:local", "codex"],
+      })
+      await expect(
+        store.writeValue({ keyPath, value: ["unsupported"] }),
+      ).rejects.toBeInstanceOf(ConfigurationError)
+      expect(
+        (await createUserConfigStore({ configPath }).readConfiguration()).usage,
+      ).toEqual({
+        disabledSources: ["codex", "acp:local"],
+      })
+    })
+  })
+
   it("round-trips subagent model exposure and rejects invalid settings before writing", async () => {
     await withConfigPath(async (configPath) => {
       const store = createUserConfigStore({ configPath })

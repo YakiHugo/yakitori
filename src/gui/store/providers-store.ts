@@ -8,6 +8,7 @@ import type {
 } from "../../protocol/application.ts"
 import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
+import type { UsageWindow } from "../usage-view.ts"
 
 export type SubscriptionUsageState = Readonly<{
   subscription?: ApiSubscriptionSummary
@@ -18,6 +19,7 @@ export type SubscriptionUsageState = Readonly<{
 
 export type UsageState = Readonly<{
   summary?: ApiReadUsageResponse["usage"]
+  window?: UsageWindow
   loading: boolean
   error?: string
 }>
@@ -47,13 +49,14 @@ type ProvidersData = {
   >
   userPreference: ApiUserModelPreference | undefined
   usage: UsageState
+  usageWindow: UsageWindow
 }
 export type ProvidersStore = ProvidersData & {
   invalidateUsage(): void
 
   loadProviders(): Promise<void>
   loadSubscriptions(): Promise<void>
-  loadUsage(): Promise<void>
+  loadUsage(window?: UsageWindow, refresh?: boolean): Promise<void>
   // False while any provider's quota snapshot is missing or older than 30s.
   subscriptionsFresh(): boolean
 }
@@ -68,6 +71,7 @@ export function createInitialProvidersState(): ProvidersData {
     subscriptionsError: undefined,
     userPreference: undefined,
     usage: { loading: false },
+    usageWindow: { range: 30 },
   }
 }
 export function createProvidersStore(readApiBase: () => string) {
@@ -208,33 +212,35 @@ export function createProvidersStore(readApiBase: () => string) {
           })
         )
       },
-      loadUsage: async () => {
+      loadUsage: async (window = get().usageWindow, refresh = false) => {
         const apiBase = readApiBase()
         const revision = ++usageReadRevision
         set((state) => ({
+          usageWindow: window,
           usage: {
-            ...(state.usage.summary === undefined
-              ? {}
-              : { summary: state.usage.summary }),
+            ...(state.usage.summary && { summary: state.usage.summary }),
+            ...(state.usage.window && { window: state.usage.window }),
             loading: true,
           },
         }))
         try {
           const response = await getAppRpcClient(apiBase).request(
             "usage/read",
-            {},
+            {
+              ...window,
+              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+              ...(refresh ? { refresh: true } : {}),
+            },
           )
           if (apiBase !== readApiBase() || revision !== usageReadRevision)
             return
-          set({ usage: { summary: response.usage, loading: false } })
+          set({ usage: { summary: response.usage, window, loading: false } })
         } catch (error) {
           if (apiBase !== readApiBase() || revision !== usageReadRevision)
             return
           set((state) => ({
             usage: {
-              ...(state.usage.summary === undefined
-                ? {}
-                : { summary: state.usage.summary }),
+              ...state.usage,
               loading: false,
               error:
                 error instanceof Error

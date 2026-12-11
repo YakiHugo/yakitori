@@ -299,6 +299,7 @@ export const zhCNShell = {
   "This request has an unsupported URL. You can decline or cancel it.":
     "此请求使用了不支持的网址。你可以拒绝或取消。",
   "Type to search for files": "输入关键词搜索文件",
+  Today: "今天",
   Unpin: "取消固定",
   "Untitled session": "未命名会话",
   "Unused attachments could not be released.": "无法释放未使用的附件。",

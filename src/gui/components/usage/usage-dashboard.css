@@ -1,0 +1,753 @@
+.settings-content-inner:has(.usage-dashboard) {
+  max-width: 1180px;
+}
+.settings-page-body:has(.usage-dashboard) {
+  padding: 32px clamp(18px, 3vw, 52px) 48px;
+}
+.usage-dashboard {
+  container: usage / inline-size;
+  --usage-green: color-mix(in oklab, #389080 83%, var(--foreground));
+  --usage-amber: color-mix(in oklab, #bc8745 78%, var(--foreground));
+  --usage-blue: color-mix(in oklab, #729ec5 80%, var(--foreground));
+  --usage-ink: var(--usage-green);
+  --usage-wash: color-mix(in oklab, var(--usage-ink) 7%, var(--card));
+  min-width: 0;
+  color: var(--foreground);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-dashboard[data-metric="cost"] {
+  --usage-ink: var(--usage-amber);
+}
+.usage-header {
+  margin-bottom: 20px;
+}
+.usage-header-line,
+.usage-toolbar,
+.usage-card-heading,
+.usage-action,
+.usage-clear,
+.usage-timezone,
+.usage-segment,
+.usage-source-pills,
+.usage-pricing-row,
+.usage-pricing-warning,
+.usage-plot-caption,
+.usage-plot-label,
+.usage-scale-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.usage-header-line,
+.usage-toolbar,
+.usage-pricing-row {
+  flex-wrap: wrap;
+}
+.usage-header-line {
+  justify-content: space-between;
+  gap: 12px;
+}
+.usage-header h2 {
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  line-height: 1.25;
+}
+.usage-source-pills,
+.usage-segment {
+  min-width: 0;
+  flex-wrap: wrap;
+  padding: 2px;
+  gap: 2px;
+}
+.usage-segment {
+  width: fit-content;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.usage-source-pills button,
+.usage-segment button,
+.usage-clear,
+.usage-action {
+  min-height: 28px;
+  border-radius: 5px;
+  padding: 4px 9px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.usage-source-pills button {
+  border: 1px solid transparent;
+  border-radius: 20px;
+}
+.usage-source-pills button[aria-pressed="true"] {
+  border-color: var(--border);
+  background: var(--muted);
+  color: var(--foreground);
+}
+.usage-segment button[aria-pressed="true"] {
+  background: var(--foreground);
+  color: var(--background);
+}
+.usage-source-pills button:hover,
+.usage-segment button:not([aria-pressed="true"]):hover,
+.usage-action:hover,
+.usage-clear:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.usage-summary {
+  margin-top: 12px;
+  font-size: 15px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.usage-summary-meta,
+.usage-muted,
+.usage-timezone,
+.usage-plot-label,
+.usage-plot-caption,
+.usage-hour-axis,
+.usage-hour-readout,
+.usage-pricing {
+  color: var(--muted-foreground);
+}
+.usage-summary-meta {
+  margin-top: 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.usage-toolbar {
+  margin-top: 18px;
+}
+.usage-metric {
+  margin-left: auto;
+}
+.usage-timezone {
+  font-size: 11px;
+  gap: 5px;
+}
+.usage-action,
+.usage-clear {
+  width: fit-content;
+  border: 1px solid var(--border);
+}
+.usage-action:disabled,
+.usage-info:disabled {
+  opacity: 0.6;
+}
+.usage-clear {
+  border-style: dashed;
+}
+.usage-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px 0;
+  margin: 0 0 14px;
+  background: color-mix(in oklab, var(--muted) 45%, var(--card));
+}
+.usage-kpis > div {
+  min-width: 0;
+  padding: 2px 6px;
+  text-align: center;
+}
+.usage-kpis > div + div {
+  border-left: 1px solid var(--border);
+}
+.usage-kpis dt {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.usage-kpis dt::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--usage-amber);
+}
+.usage-kpis > div:nth-child(2) dt::before,
+.usage-kpis > div:nth-child(5) dt::before {
+  background: var(--usage-green);
+}
+.usage-kpis > div:nth-child(3) dt::before {
+  background: var(--usage-blue);
+}
+.usage-kpis > div:nth-child(4) dt::before {
+  background: var(--muted-foreground);
+}
+.usage-kpis dd {
+  margin: 0;
+}
+.usage-kpis strong,
+.usage-kpis small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.usage-kpis strong {
+  margin: 4px 0 3px;
+  font-size: clamp(20px, 3cqw, 32px);
+  font-weight: 570;
+  letter-spacing: -0.055em;
+  line-height: 1.25;
+}
+.usage-kpis small,
+.usage-ranked small,
+.usage-details small,
+.usage-projection span,
+.usage-pacing dt {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.usage-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+.usage-card,
+.usage-details {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.usage-card {
+  padding: 16px 18px;
+}
+.usage-wide {
+  grid-column: span 7;
+}
+.usage-side {
+  grid-column: span 5;
+}
+.usage-full {
+  grid-column: 1 / -1;
+}
+.usage-card-heading {
+  gap: 7px;
+  margin-bottom: 16px;
+}
+.usage-card-heading > svg,
+.usage-details summary > svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.usage-card-heading h3,
+.usage-sources-panel h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+.usage-badge {
+  border: 1px solid var(--border);
+  padding: 1px 6px;
+  border-radius: 12px;
+  font-size: 10px;
+  color: var(--muted-foreground);
+}
+.usage-info {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--muted-foreground);
+}
+.usage-info:hover {
+  color: var(--foreground);
+  background: var(--muted);
+}
+.usage-help {
+  max-width: min(320px, calc(100vw - 24px));
+  line-height: 1.5;
+}
+.usage-dashboard :is(button, summary):focus-visible,
+.usage-sources-panel :is(input, button):focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
+  z-index: 1;
+}
+.usage-plot-label,
+.usage-plot-caption {
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  min-height: 16px;
+}
+.usage-plot-label {
+  margin-bottom: 6px;
+}
+.usage-plot-caption {
+  margin-top: 6px;
+}
+.usage-trend,
+.usage-hour-bars {
+  display: flex;
+  align-items: stretch;
+  min-inline-size: 0;
+  height: 96px;
+  padding: 0 1px;
+  margin: 0;
+  border: 0;
+  background: repeating-linear-gradient(
+    to top,
+    var(--border) 0px,
+    var(--border) 1px,
+    transparent 1px,
+    transparent 33.333%
+  );
+}
+.usage-trend button,
+.usage-hour-bars button {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+}
+.usage-trend button span,
+.usage-hour-bars button span {
+  width: 80%;
+  max-width: 36px;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: var(--usage-ink);
+}
+.usage-trend button[data-level="0"] span {
+  opacity: 0.35;
+}
+.usage-trend button:hover,
+.usage-trend button[aria-pressed="true"],
+.usage-hour-bars button:is(:hover, :focus-visible) {
+  background: var(--usage-wash);
+}
+.usage-trend button[aria-pressed="true"] span {
+  background: var(--foreground);
+}
+.usage-trend button:focus-visible,
+.usage-hour-bars button:focus-visible {
+  outline-offset: -2px;
+}
+.usage-hour-bars button[data-band="0"] span {
+  background: var(--muted-foreground);
+}
+.usage-hour-bars button[data-band="1"] span {
+  background: var(--usage-green);
+}
+.usage-hour-bars button[data-band="2"] span {
+  background: var(--usage-blue);
+}
+.usage-hour-bars button[data-band="3"] span {
+  background: var(--usage-amber);
+}
+.usage-hour-axis {
+  margin-top: 6px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  font-size: 10px;
+}
+.usage-hour-readout {
+  margin-top: 5px;
+  font-size: 10px;
+}
+.usage-pacing {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.usage-pacing dd {
+  margin: 3px 0 0;
+  font-size: 17px;
+  font-weight: 550;
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+}
+.usage-projection {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px;
+  border-radius: 7px;
+  background: color-mix(in oklab, var(--usage-amber) 7%, var(--card));
+}
+.usage-projection :is(span, b, strong) {
+  display: block;
+}
+.usage-projection :is(b, strong) {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.usage-projection strong {
+  font-size: 19px;
+  letter-spacing: -0.04em;
+}
+.usage-projection [data-direction="up"] {
+  color: color-mix(in oklab, var(--usage-amber) 64%, var(--foreground));
+}
+.usage-projection [data-direction="down"] {
+  color: color-mix(in oklab, var(--usage-green) 64%, var(--foreground));
+}
+.usage-ranked,
+.usage-projects,
+.usage-sources-panel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.usage-ranked-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  width: 100%;
+  padding: 5px 0;
+  text-align: left;
+}
+.usage-ranked button:hover,
+.usage-projects button:hover {
+  background: var(--muted);
+}
+.usage-ranked small,
+.usage-ranked strong,
+.usage-details small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.usage-ranked strong {
+  font-size: 12px;
+  font-weight: 550;
+}
+.usage-ranked-value {
+  text-align: right;
+  max-width: 160px;
+}
+.usage-track {
+  grid-column: 1 / -1;
+  height: 4px;
+  background: var(--muted);
+  overflow: hidden;
+  border-radius: 4px;
+}
+.usage-track i {
+  height: 100%;
+  display: block;
+  border-radius: inherit;
+  background: var(--usage-ink);
+}
+.usage-token-list > div,
+.usage-projects button,
+.usage-sources-panel li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.usage-token-list > div,
+.usage-projects button {
+  width: 100%;
+  padding: 6px 0;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.usage-token-list dd,
+.usage-projects b {
+  font-weight: 550;
+}
+.usage-token-list > div:last-child,
+.usage-projects li:last-child button {
+  border: 0;
+}
+.usage-projects button {
+  padding-inline: 5px;
+  text-align: left;
+}
+.usage-projects button[aria-current="true"],
+.usage-details tr[aria-current="true"] {
+  background: var(--usage-wash);
+  box-shadow: inset 2px 0 var(--usage-ink);
+}
+.usage-details th[tabindex]:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: -2px;
+}
+.usage-projects button span {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.usage-projects b,
+.usage-projects time {
+  font-size: 11px;
+}
+.usage-projects time {
+  color: var(--muted-foreground);
+  text-align: right;
+}
+.usage-calendar-scroll,
+.usage-bars-scroll,
+.usage-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.usage-calendar-scroll {
+  padding: 3px;
+  margin: -3px;
+}
+.usage-calendar-year,
+.usage-calendar,
+.usage-calendar-months {
+  display: grid;
+  gap: 3px;
+}
+.usage-calendar-year {
+  min-width: 530px;
+}
+.usage-calendar,
+.usage-calendar-months {
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.usage-calendar {
+  grid-template-rows: repeat(7, auto);
+}
+.usage-calendar button {
+  width: 100%;
+  aspect-ratio: 1.35;
+  min-width: 0;
+  border-radius: 2px;
+}
+.usage-calendar [data-level],
+.usage-scale-key i {
+  background: var(--muted);
+}
+.usage-dashboard :is(.usage-calendar, .usage-scale-key) [data-level="1"] {
+  background: color-mix(in oklab, var(--usage-ink) 28%, var(--card));
+}
+.usage-dashboard :is(.usage-calendar, .usage-scale-key) [data-level="2"] {
+  background: color-mix(in oklab, var(--usage-ink) 50%, var(--card));
+}
+.usage-dashboard :is(.usage-calendar, .usage-scale-key) [data-level="3"] {
+  background: color-mix(in oklab, var(--usage-ink) 75%, var(--card));
+}
+.usage-dashboard :is(.usage-calendar, .usage-scale-key) [data-level="4"] {
+  background: var(--usage-ink);
+}
+.usage-calendar button[data-partial],
+.usage-trend button[data-partial] span {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 2px,
+    var(--muted-foreground) 2px 3px
+  );
+}
+.usage-calendar button:is([aria-pressed="true"], :hover) {
+  outline: 2px solid var(--foreground);
+  outline-offset: 0;
+}
+.usage-calendar-months {
+  margin-top: 3px;
+  font-size: 10px;
+  color: var(--muted-foreground);
+}
+.usage-scale-key {
+  gap: 3px;
+}
+.usage-scale-key i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+.usage-details {
+  margin-top: 12px;
+  padding: 0 16px;
+}
+.usage-details summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 12px 0;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  list-style: none;
+}
+.usage-details summary::-webkit-details-marker {
+  display: none;
+}
+.usage-details summary > svg:last-child {
+  margin-left: auto;
+}
+.usage-details[open] summary > svg:last-child {
+  transform: rotate(180deg);
+}
+.usage-table-scroll {
+  max-height: 380px;
+  margin: 10px 0 16px;
+}
+.usage-table-scroll table {
+  width: 100%;
+  font-size: 12px;
+  border-collapse: collapse;
+  text-align: right;
+}
+.usage-table-scroll th,
+.usage-table-scroll td {
+  padding: 7px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.usage-table-scroll thead th {
+  position: sticky;
+  top: 0;
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+.usage-table-scroll th:first-child {
+  min-width: 115px;
+  max-width: 300px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.usage-table-scroll button {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.usage-pricing {
+  margin-top: 16px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.usage-pricing-row {
+  justify-content: space-between;
+}
+.usage-pricing-row strong {
+  color: var(--foreground);
+  font-weight: 550;
+}
+.usage-pricing-warning,
+.usage-load-error {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: color-mix(in oklab, var(--usage-amber) 10%, var(--card));
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.usage-pricing-warning svg {
+  flex: none;
+}
+.usage-sources-panel {
+  position: fixed;
+  inset: auto;
+  z-index: 10;
+  width: min(320px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 8px 28px color-mix(in oklab, var(--foreground) 14%, transparent);
+}
+.usage-sources-panel header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.usage-sources-panel ul {
+  margin: 8px 0 12px;
+}
+.usage-sources-panel li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.usage-sources-panel li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.usage-sources-panel li strong,
+.usage-sources-panel li small {
+  display: block;
+}
+.usage-sources-panel li strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.usage-sources-panel li small {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.usage-sources-panel [role="alert"],
+.usage-pricing [role="alert"] {
+  color: var(--destructive);
+}
+@container usage (max-width: 899px) {
+  .usage-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .usage-card {
+    grid-column: 1;
+  }
+}
+@container usage (max-width: 600px) {
+  .usage-header-line {
+    align-items: start;
+    flex-direction: column;
+  }
+  .usage-header h2 {
+    font-size: 28px;
+  }
+  .usage-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 0;
+  }
+  .usage-kpis > div:nth-child(odd) {
+    border-left: 0;
+  }
+  .usage-kpis > div:first-child {
+    grid-column: 1 / -1;
+  }
+  .usage-kpis > div:nth-child(even) {
+    border: 0;
+  }
+  .usage-metric {
+    margin-left: 0;
+  }
+  .usage-pacing {
+    grid-template-columns: 1fr 1fr;
+  }
+  .usage-card {
+    padding: 14px;
+  }
+  .usage-projection {
+    gap: 8px;
+  }
+  .usage-segment button,
+  .usage-action,
+  .usage-source-pills button {
+    min-height: 32px;
+  }
+}

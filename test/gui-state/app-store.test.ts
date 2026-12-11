@@ -39,6 +39,7 @@ import type {
 } from "../../src/server/protocol.ts"
 import { turnHistoryFixture } from "../fixtures/turn-history.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
+import { emptyDashboard } from "../gui/usage-dashboard-fixture.ts"
 import {
   FakeRpcClient,
   type FakeSessionStream,
@@ -7164,21 +7165,10 @@ it.each([
       : newer.promise
   }
   const oldRead = useProvidersStore.getState().loadUsage()
-  const newRead = useProvidersStore.getState().loadUsage()
+  const newRead = useProvidersStore.getState().loadUsage({ range: 7 })
   const usage = {
+    ...emptyDashboard,
     generatedAt: "2026-10-08T15:00:00Z",
-    recentAccountIds: [],
-    totals: {
-      inputTokens: 100,
-      outputTokens: 20,
-      cacheReadInputTokens: 0,
-      cacheWriteInputTokens: 0,
-      turns: 1,
-    },
-    days: [],
-    models: [],
-    modelDays: [],
-    threads: [],
   }
   newer.resolve({ usage })
   await newRead
@@ -7190,6 +7180,7 @@ it.each([
   await oldRead
   expect(useProvidersStore.getState().usage).toEqual({
     summary: usage,
+    window: { range: 7 },
     loading: false,
   })
 })

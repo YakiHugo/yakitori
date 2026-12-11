@@ -444,8 +444,13 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
   ),
   handlerEntry<ApiReadUsageResponse>(
     "usage/read",
-    () => ({ kind: "global", name: "usage-read" }),
-    (handlers) => handlers.readUsage(),
+    () => ({ kind: "globalSharedRead", name: "usage" }),
+    (handlers, params) => handlers.readUsage(params),
+  ),
+  handlerEntry(
+    "usage/refreshPricing",
+    () => ({ kind: "global", name: "usage" }),
+    (handlers) => handlers.refreshUsagePricing(),
   ),
   ...(["read", "set", "clear"] as const).map(
     (action): RpcMethodDefinition => ({

@@ -275,11 +275,11 @@ export abstract class SqliteThreadReads {
     this.assertOpen()
     return this.indexes.search.searchThreadOccurrences(input)
   }
-  async readUsageSummary() {
+  async readRawUsageRecords() {
     this.assertOpen()
     const unavailableThreads = this.indexes.unavailableCount()
     return {
-      ...this.indexes.usage.readUsage(),
+      ...this.indexes.usage.readRawUsageRecords(),
       ...(unavailableThreads ? { unavailableThreads } : {}),
     }
   }

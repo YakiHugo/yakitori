@@ -1,12 +1,14 @@
 import type { ApiUserModelPreference } from "./application.ts"
 import type { AcpEngineSettings } from "./engine.ts"
 import type { ProviderConfiguration } from "./providers.ts"
+import type { UsageSourceId } from "./usage.ts"
 
 // Native engine settings remain opaque to clients; application settings have
 // their shared wire types without exposing native services or validators.
 export type AgentConfiguration = Readonly<{ exposeModelOverrides?: boolean }>
 
 export type ApplicationConfiguration = Readonly<{
+  usage?: Readonly<{ disabledSources?: readonly UsageSourceId[] }>
   agents?: AgentConfiguration
   engines?: Readonly<Record<string, AcpEngineSettings>>
   modelProviders?: Readonly<

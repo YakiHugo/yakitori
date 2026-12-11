@@ -47,7 +47,7 @@ describe("SqliteThreadStore", () => {
       boundary: { type: "latest" },
     })
     const staged = store.createThread(metadata("staged_close"))
-    const usage = store.readUsageSummary()
+    const usage = store.readRawUsageRecords()
     const closing = store.close()
     expect(store.close()).toBe(closing)
     await expect(store.appendItems(id, [])).rejects.toThrow(
@@ -914,27 +914,34 @@ describe("SqliteThreadStore", () => {
       },
     ])
     await store.flushThread("usage_child")
-    const before = await store.readUsageSummary()
-    expect(before.totals).toMatchObject({
-      inputTokens: 140,
-      outputTokens: 30,
-      turns: 2,
-    })
+    const before = await store.readRawUsageRecords()
+    expect(before.turns).toHaveLength(2)
+    expect(before.turns).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          threadId: "usage_child",
+          inputTokens: 40,
+          outputTokens: 10,
+        }),
+        expect.objectContaining({
+          threadId: "usage_source",
+          inputTokens: 100,
+          outputTokens: 20,
+        }),
+      ]),
+    )
     await store.shutdownThread("usage_source")
     await store.deleteThread("usage_source")
-    const after = await store.readUsageSummary()
-    expect(after.totals).toEqual(before.totals)
-    expect(after.days).toEqual(before.days)
-    expect(after.threads.map((row) => [row.threadId, row.totalTokens])).toEqual(
-      [["usage_child", 50]],
+    const after = await store.readRawUsageRecords()
+    expect(after.turns).toEqual(
+      before.turns.map((row) => ({ ...row, threadId: "usage_child" })),
     )
+    expect(after.threads.map((row) => row.threadId)).toEqual(["usage_child"])
     await store.shutdownThread("usage_child")
     // A stale derived-cache version must rebuild from the same retained records.
     const reopened = await openTestSqliteThreadStore(root)
-    expect((await reopened.readUsageSummary()).totals).toEqual(before.totals)
-    expect(
-      (await reopened.readUsageSummary()).unavailableThreads,
-    ).toBeUndefined()
+    expect(await reopened.readRawUsageRecords()).toEqual(after)
+    expect(after.unavailableThreads).toBeUndefined()
   })
 
   it("retains inherited media after source deletion and removes it only after the last referencing thread", async () => {
