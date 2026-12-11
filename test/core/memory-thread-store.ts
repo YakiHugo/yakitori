@@ -602,7 +602,7 @@ export class MemoryThreadStore implements ThreadStore {
     }
     return index
   }
-  async readUsageSummary() {
+  async readRawUsageRecords() {
     using db = new DatabaseSync(":memory:")
     const projection = new SqliteThreadUsageProjection(db)
     for (const stored of this.#threads.values()) {
@@ -615,7 +615,7 @@ export class MemoryThreadStore implements ThreadStore {
       }
       projection.rebuild({ ...stored, rollout: [...records.values()] })
     }
-    return projection.readUsage()
+    return projection.readRawUsageRecords()
   }
 
   async deleteThread(threadId: string): Promise<void> {

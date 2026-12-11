@@ -253,8 +253,8 @@ export type ThreadStore = {
   searchThreadOccurrences(
     input: ThreadStoreOccurrenceSearchInput,
   ): Promise<ThreadStoreOccurrenceSearchResult | undefined>
-  readUsageSummary(): Promise<
-    import("./sqlite-thread-usage-projection.ts").ThreadUsageSummary
+  readRawUsageRecords(): Promise<
+    import("./thread-usage.ts").RawThreadUsageRecords
   >
   deleteThread(threadId: string): Promise<void>
 }

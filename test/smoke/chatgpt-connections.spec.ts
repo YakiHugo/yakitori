@@ -2,6 +2,7 @@ import { expect, test, type WebSocketRoute } from "@playwright/test"
 import { createServer, type ViteDevServer } from "vite"
 import type { ChatGPTConnectionState } from "../../src/server/chatgpt-connections.ts"
 import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
+import { emptyDashboard } from "../gui/usage-dashboard-fixture.ts"
 import type {
   ModelRoutePreview,
   ModelRoutePreviewRequest,
@@ -380,23 +381,7 @@ test("ChatGPT settings render account lifecycle with fake RPC only", async ({
           }
           break
         case "usage/read":
-          result = {
-            usage: {
-              generatedAt: new Date().toISOString(),
-              recentAccountIds: [],
-              totals: {
-                inputTokens: 0,
-                outputTokens: 0,
-                cacheReadInputTokens: 0,
-                cacheWriteInputTokens: 0,
-                turns: 0,
-              },
-              days: [],
-              models: [],
-              modelDays: [],
-              threads: [],
-            },
-          }
+          result = { usage: emptyDashboard }
           break
         case "chatgpt/read":
           result = state

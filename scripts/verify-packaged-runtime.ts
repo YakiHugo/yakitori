@@ -37,6 +37,7 @@ await access(executable)
 await access(runtimeDirectory)
 await access(join(runtimeDirectory, "read-pdf-worker.js"))
 await access(join(runtimeDirectory, "script-worker.js"))
+await access(join(runtimeDirectory, "usage-scan-worker.js"))
 await access(join(runtimeDirectory, "quickjs.wasm"))
 await access(
   join(

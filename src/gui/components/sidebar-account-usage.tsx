@@ -6,6 +6,7 @@ import {
 import { useEffect, useId, useRef, useState } from "react"
 import type { ApiReadSubscriptionResponse } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { useNativeUsage } from "../hooks/use-native-usage.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
   useProvidersStore,
@@ -48,14 +49,14 @@ function AccountUsagePopover({
 }: Readonly<{ apiBase: string; currentAccountId: string | undefined }>) {
   const { locale, t } = useTranslation()
   const accounts = useProvidersStore((state) => state.accounts)
-  const recentAccountIds = useProvidersStore(
-    (state) => state.usage.summary?.recentAccountIds,
-  )
-  const loadUsage = useProvidersStore((state) => state.loadUsage)
   const openSettings = useUiOverlayStore((state) => state.openSettings)
   const [open, setOpen] = useState(false)
   const [tooltip, setTooltip] = useState(false)
   const [showAccounts, setShowAccounts] = useState(false)
+  const recentAccountIds = useNativeUsage(
+    apiBase,
+    open && showAccounts ? "all" : undefined,
+  )?.summary?.recentAccountIds
   const [viewedId, setViewedId] = useState<string>()
   const [result, setResult] = useState<UsageResult>()
   const panel = useRef<HTMLDivElement>(null)
@@ -238,10 +239,7 @@ function AccountUsagePopover({
                 type="button"
                 aria-expanded={showAccounts}
                 aria-controls={showAccounts ? `${id}-accounts` : undefined}
-                onClick={() => {
-                  if (!showAccounts) void loadUsage()
-                  setShowAccounts(!showAccounts)
-                }}
+                onClick={() => setShowAccounts(!showAccounts)}
               >
                 {current ? t("Other accounts") : t("View accounts")}
                 <ChevronDown size={14} aria-hidden="true" />

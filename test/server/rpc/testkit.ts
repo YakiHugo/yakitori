@@ -158,18 +158,32 @@ export function createFakeHandlers(
       okResult({
         usage: {
           generatedAt: "2026-10-02T00:00:00.000Z",
+          timeZone: "UTC",
           recentAccountIds: [],
-          models: [],
-          modelDays: [],
-          totals: {
-            turns: 0,
-            inputTokens: 0,
-            outputTokens: 0,
-            cacheReadInputTokens: 0,
-            cacheWriteInputTokens: 0,
+          sources: [],
+          modelsBySource: [],
+          totalsBySource: [],
+          dailyBySource: [],
+          dailyBreakdown: [],
+          hourlyBySource: [],
+          projects: [],
+          topSessions: [],
+          costWindowsBySource: {},
+          pricing: {
+            updatedAt: "2026-10-02T00:00:00.000Z",
+            source: "bundled",
+            stale: false,
+            unknownModels: [],
           },
-          days: [],
-          threads: [],
+        },
+      }),
+    refreshUsagePricing: async () =>
+      okResult({
+        pricing: {
+          updatedAt: "2026-10-02T00:00:00.000Z",
+          source: "remote",
+          stale: false,
+          unknownModels: [],
         },
       }),
     createSession: async () =>

@@ -49,19 +49,12 @@ it("durably accounts title provider usage without creating a user turn", async (
     )
     await store.shutdownThread(sessionId)
     const reopened = await createTestSessionStorage({ root })
-    const summary = await reopened.readUsageSummary()
-    expect(summary.totals).toEqual({
-      turns: 0,
-      inputTokens: 41,
-      outputTokens: 7,
-      cacheReadInputTokens: 13,
-      cacheWriteInputTokens: 0,
-    })
-    expect(summary.models).toEqual([
+    const usage = await reopened.readRawUsageRecords()
+    expect(usage.turns).toMatchObject([
       {
         provider: "kimi-code",
         model: "title-model",
-        turns: 0,
+        sourceKind: "session_title",
         inputTokens: 41,
         outputTokens: 7,
         cacheReadInputTokens: 13,
@@ -155,11 +148,10 @@ it("counts physical retries once and preserves usage when a user rename wins", a
   expect((await f.store.sidebar.presentation(f.sessionId)).title).toBe(
     "User name",
   )
-  expect((await f.store.readUsageSummary()).totals).toMatchObject({
-    turns: 0,
-    inputTokens: 40,
-    outputTokens: 6,
-  })
+  expect((await f.store.readRawUsageRecords()).turns).toMatchObject([
+    { sourceKind: "session_title", inputTokens: 20, outputTokens: 3 },
+    { sourceKind: "session_title", inputTokens: 20, outputTokens: 3 },
+  ])
   const records = (await f.store.readThread(f.sessionId))?.rollout.filter(
     (r) => r.item.type === "auxiliary_usage",
   )
@@ -214,11 +206,11 @@ it.each([
   expect(
     (await f.store.sidebar.presentation(f.sessionId)).title,
   ).toBeUndefined()
-  expect((await f.store.readUsageSummary()).totals).toMatchObject({
-    turns: 0,
-    inputTokens: kind === "no-usage" ? 0 : 11,
-    outputTokens: kind === "no-usage" ? 0 : 2,
-  })
+  expect((await f.store.readRawUsageRecords()).turns).toMatchObject(
+    kind === "no-usage"
+      ? []
+      : [{ sourceKind: "session_title", inputTokens: 11, outputTokens: 2 }],
+  )
   await f.generator.closeSession(f.sessionId)
   await f.store.shutdownThread(f.sessionId)
 })
@@ -258,11 +250,9 @@ it("aborts and drains observed usage before closing the writer and fences late a
     text: "late event",
   })
   const reopened = await createTestSessionStorage({ root: f.root })
-  expect((await reopened.readUsageSummary()).totals).toMatchObject({
-    turns: 0,
-    inputTokens: 29,
-    outputTokens: 4,
-  })
+  expect((await reopened.readRawUsageRecords()).turns).toMatchObject([
+    { sourceKind: "session_title", inputTokens: 29, outputTokens: 4 },
+  ])
   expect(
     (await reopened.sidebar.presentation(f.sessionId)).title,
   ).toBeUndefined()
@@ -319,38 +309,42 @@ it("rebuilds title accounting without double-counting retries of a stored record
       parentThreadId: f.sessionId,
     },
   })
-  const before = await f.store.readUsageSummary()
-  expect(before.totals).toMatchObject({
-    turns: 1,
-    inputTokens: 51,
-    outputTokens: 9,
-  })
+  const before = await f.store.readRawUsageRecords()
+  expect(before.turns).toHaveLength(2)
+  expect(before.turns).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        sourceKind: "turn",
+        inputTokens: 10,
+        outputTokens: 2,
+      }),
+      expect.objectContaining({
+        sourceKind: "session_title",
+        provider: "kimi-code",
+        model: "title-model",
+        inputTokens: 41,
+        outputTokens: 7,
+      }),
+    ]),
+  )
   await f.generator.closeSession(f.sessionId)
   await f.store.shutdownThread(f.sessionId)
   await f.store.deleteThread(f.sessionId)
-  expect((await f.store.readUsageSummary()).totals).toEqual(before.totals)
+  const retained = before.turns.map((row) => ({
+    ...row,
+    threadId: "session_title_child",
+  }))
+  expect((await f.store.readRawUsageRecords()).turns).toEqual(retained)
   await f.store.shutdownThread("session_title_child")
   const cache = new DatabaseSync(join(f.root, "sessions.sqlite"))
   cache.exec("UPDATE projection_version SET version=0")
   cache.close()
   const reopened = await createTestSessionStorage({ root: f.root })
-  const summary = await reopened.readUsageSummary()
-  expect(summary.totals).toEqual(before.totals)
-  expect(summary.unavailableThreads).toBeUndefined()
-  expect(
-    summary.models.find((row) => row.provider === "kimi-code"),
-  ).toMatchObject({
-    model: "title-model",
-    turns: 0,
-    inputTokens: 41,
-    outputTokens: 7,
-  })
+  const rows = await reopened.readRawUsageRecords()
+  expect(rows.turns).toEqual(retained)
+  expect(rows.unavailableThreads).toBeUndefined()
   await reopened.deleteThread("session_title_child")
-  expect((await reopened.readUsageSummary()).totals).toMatchObject({
-    turns: 0,
-    inputTokens: 0,
-    outputTokens: 0,
-  })
+  expect((await reopened.readRawUsageRecords()).turns).toEqual([])
 })
 
 it("rejects malformed auxiliary accounting in both executable and accounting history", async () => {
@@ -382,5 +376,7 @@ it("rejects malformed auxiliary accounting in both executable and accounting his
     ]),
   ).rejects.toThrow()
   expect(await f.store.readThread(f.sessionId)).toEqual(before)
-  expect((await f.store.readUsageSummary()).totals.inputTokens).toBe(9)
+  expect((await f.store.readRawUsageRecords()).turns).toMatchObject([
+    { inputTokens: 9 },
+  ])
 })

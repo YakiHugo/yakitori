@@ -26,6 +26,7 @@ import {
 } from "./elicitation.ts"
 import { readAcpHistoryPage } from "./history.ts"
 import { initializeAcp } from "./initialize.ts"
+import { acpPromptUsage } from "./prompt-usage.ts"
 import type { AcpMcpInteraction, AcpSessionMcp } from "./session-mcp.ts"
 import {
   type AcpCommand,
@@ -961,6 +962,7 @@ export class AcpEngine implements EngineAdapter {
       this.emit(session, { type: "turn.status", turnId, status: "accepted" })
       this.emit(session, { type: "turn.status", turnId, status: "running" })
     }
+    const model = session.controls.find(isAcpModelControl)?.value ?? ""
     void connection
       .request("session/prompt", {
         sessionId: binding.engineSessionId,
@@ -981,6 +983,9 @@ export class AcpEngine implements EngineAdapter {
             "ACP prompt response has no valid terminal stopReason",
           )
         }
+        const usage = acpPromptUsage(response, session.antigravity)
+        if (usage && session.active === turn)
+          this.emit(session, { type: "turn.usage", turnId, requestId: input.requestId, model, usage })
         return String(response.stopReason)
       })
       .then(

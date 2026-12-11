@@ -68,6 +68,7 @@ import {
 import { parseSidebarChange } from "./session-sidebar.ts"
 import { conflict, invalidInput } from "./thread-handler-errors.ts"
 import { readWorkspaceGitInfo } from "./workspace.ts"
+import { parseUsageRead } from "./usage/read-params.ts"
 // App-server projection over the live Session actor and canonical rollout.
 // It translates host DTOs only; execution never reads this projection.
 export function createThreadServerHandlers(
@@ -179,14 +180,24 @@ export function createThreadServerHandlers(
       }
     },
 
-    async readUsage() {
+    async readUsage(input = {}) {
       try {
-        return ok({ usage: await options.store.readUsageSummary() })
+        const params = parseUsageRead(input)
+        if (!options.usage) throw internalError("Usage service is unavailable.")
+        return ok({ usage: await options.usage.read(params) })
       } catch (error) {
         return fail(error, reporter, "read-usage")
       }
     },
 
+    async refreshUsagePricing() {
+      try {
+        if (!options.usage) throw internalError("Usage service is unavailable.")
+        return ok({ pricing: await options.usage.refreshPricing() })
+      } catch (error) {
+        return fail(error, reporter, "refresh-usage-pricing")
+      }
+    },
     async listWorkbench(input = {}) {
       try {
         const native = await handlers.listSessions(input)

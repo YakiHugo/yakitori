@@ -1,33 +1,45 @@
 import { expect, it } from "vitest"
-import { estimateModelCost } from "../../src/gui/provider-usage-view.ts"
-const usage = {
-  provider: "work",
-  model: "coder",
-  inputTokens: 1_000_000,
-  outputTokens: 200_000,
-  cacheReadInputTokens: 400_000,
-  cacheWriteInputTokens: 100_000,
-  turns: 2,
-}
-it("prices cached input once and uses each documented rate", () => {
-  expect(
-    estimateModelCost(usage, {
-      inputPerMillion: 2,
-      outputPerMillion: 10,
-      cacheReadPerMillion: 0.5,
-      cacheWritePerMillion: 3,
-    }),
-  ).toBe(3.5)
+import { providerUsageView } from "../../src/gui/provider-usage-view.ts"
+import { usageFormat } from "../../src/gui/usage-format.ts"
+import {
+  dashboardFixture,
+  external,
+  native,
+} from "./usage-dashboard-fixture.ts"
+
+it("sums the account's native rows using server prices and keeps coverage for the known lower bound", () => {
+  const view = providerUsageView(
+    {
+      ...dashboardFixture,
+      modelsBySource: [
+        { ...native, provider: "work", model: "Lark" },
+        { ...external, provider: "work", model: "CLI" },
+        { ...native, provider: "personal", model: "Lark" },
+        {
+          ...native,
+          inputTokens: 30,
+          outputTokens: 10,
+          cacheReadInputTokens: 0,
+          cacheWriteInputTokens: 0,
+          pricedTokens: 0,
+          estimatedCostUsd: 0,
+          provider: "work",
+          model: "unlisted",
+        },
+      ],
+    },
+    "work",
+  )
+  expect(view.rows.map((row) => row.model)).toEqual(["Lark", "unlisted"])
+  expect(view).toMatchObject({ tokens: 160, incomplete: true, cost: 3 })
 })
-it("keeps absent model or cache rates unknown", () => {
-  expect(estimateModelCost(usage, undefined)).toBeUndefined()
+
+it("distinguishes unknown, partial, tiny nonzero, and known zero-dollar costs", () => {
+  const format = usageFormat("en")
+  expect(format.cost(external)).toBe("—")
   expect(
-    estimateModelCost(usage, { inputPerMillion: 2, outputPerMillion: 10 }),
-  ).toBeUndefined()
-  expect(
-    estimateModelCost(
-      { ...usage, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 },
-      { inputPerMillion: 2, outputPerMillion: 10 },
-    ),
-  ).toBe(4)
+    format.cost({ ...external, pricedTokens: 100, estimatedCostUsd: 0.25 }),
+  ).toBe("≥ $0.25")
+  expect(format.cost({ ...native, estimatedCostUsd: 0.00004 })).toBe("$0.00004")
+  expect(format.cost({ ...native, estimatedCostUsd: 0 })).toBe("$0.00")
 })

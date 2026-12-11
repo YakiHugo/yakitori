@@ -149,7 +149,7 @@ describe("JSONL stable session history", () => {
       ...turn("three", 30),
     ])
     await store.shutdownThread(id)
-    expect((await store.readUsageSummary()).totals.inputTokens).toBe(60)
+    expect(await retainedInputs(store)).toEqual([10, 20, 30])
     const firstRevert = await store.revertThread({
       threadId: id,
       beforeTurnId: "turn_three",
@@ -160,7 +160,7 @@ describe("JSONL stable session history", () => {
       [1, 2, 4],
       [5, 6, 8],
     ])
-    expect((await store.readUsageSummary()).totals.inputTokens).toBe(60)
+    expect(await retainedInputs(store)).toEqual([10, 20, 30])
     expect(
       (await store.searchThreads({ searchTerm: "three", limit: 10 })).matches,
     ).toEqual([])
@@ -205,7 +205,7 @@ describe("JSONL stable session history", () => {
       secondRevert.thread.metadata.rolloutId,
     )
     expect(await pageSequences(reopened, id)).toEqual([[1, 2, 4]])
-    expect((await reopened.readUsageSummary()).totals.inputTokens).toBe(100)
+    expect(await retainedInputs(reopened)).toEqual([10, 20, 30, 40])
     expect(
       (
         await reopened.searchThreads({ searchTerm: "needle", limit: 10 })
@@ -225,7 +225,7 @@ describe("JSONL stable session history", () => {
     expect(await reopened.resumeThread(id)).toEqual(stored)
     await reopened.appendItems(id, turn("after_restart", 50))
     await reopened.shutdownThread(id)
-    expect((await reopened.readUsageSummary()).totals.inputTokens).toBe(150)
+    expect(await retainedInputs(reopened)).toEqual([10, 20, 30, 40, 50])
 
     await reopened.resumeThread(id)
     await reopened.appendItems(id, turn("discarded", 70))
@@ -244,7 +244,7 @@ describe("JSONL stable session history", () => {
       [1, 2, 4],
       [5, 6, 8],
     ])
-    expect((await nested.readUsageSummary()).totals.inputTokens).toBe(220)
+    expect(await retainedInputs(nested)).toEqual([10, 20, 30, 40, 50, 70])
     expect(await assets.read(saved.reference)).toEqual(bytes)
   })
 
@@ -285,6 +285,12 @@ async function contractStore(kind: "sqlite" | "memory") {
   const root = await mkdtemp(join(tmpdir(), "yakitori-revert-"))
   roots.push(root)
   return openTestSqliteThreadStore(root)
+}
+
+async function retainedInputs(store: ThreadStore) {
+  return (await store.readRawUsageRecords()).turns
+    .map((row) => row.inputTokens)
+    .sort((a, b) => a - b)
 }
 
 async function diskStore() {

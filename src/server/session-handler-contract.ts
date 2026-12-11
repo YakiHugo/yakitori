@@ -50,6 +50,8 @@ import type {
 import type { SessionSidebarStore } from "./session-sidebar-store.ts"
 import type { SessionTitleGenerator } from "./session-title.ts"
 import type { ProjectStore } from "./sqlite-project-store.ts"
+import type { UsageService } from "./usage/usage-service.ts"
+import type { UsagePricingStatus } from "../protocol/usage.ts"
 
 export type SessionCreateDefaults = Readonly<{
   workingDirectory: string
@@ -58,6 +60,7 @@ export type SessionCreateDefaults = Readonly<{
 }>
 
 export type ThreadServerHandlerOptions = Readonly<{
+  usage?: UsageService
   goals?: GoalRuntime
   manager: ThreadManager
   discardThread?: (threadId: string) => Promise<void>
@@ -137,7 +140,10 @@ export type ServerHandlers = {
   listAgents(input: unknown): Promise<ApplicationResult<ApiListAgentsResponse>>
   readSidebar(): Promise<ApplicationResult<SessionSidebar>>
   updateSidebar(input: unknown): Promise<ApplicationResult<SessionSidebar>>
-  readUsage(): Promise<ApplicationResult<ApiReadUsageResponse>>
+  readUsage(input?: unknown): Promise<ApplicationResult<ApiReadUsageResponse>>
+  refreshUsagePricing(): Promise<
+    ApplicationResult<{ pricing: UsagePricingStatus }>
+  >
   createSession(
     input?: unknown,
   ): Promise<ApplicationResult<ApiCreateSessionResponse>>

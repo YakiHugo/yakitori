@@ -204,10 +204,13 @@ describe("Turn processor", () => {
       expect(
         stored?.rollout.some(({ item }) => item.type === "turn_completed"),
       ).toBe(false)
-      expect((await reopened.readUsageSummary()).totals).toMatchObject({
-        inputTokens: 1_000_000,
-        outputTokens: 1_000,
-      })
+      expect((await reopened.readRawUsageRecords()).turns).toMatchObject([
+        {
+          inputTokens: 1_000_000,
+          outputTokens: 1_000,
+          sourceKind: "turn",
+        },
+      ])
     } finally {
       await rm(root, { recursive: true, force: true })
     }

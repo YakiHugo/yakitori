@@ -58,6 +58,7 @@ import {
   reportOperationalFailure,
 } from "./operational-errors.ts"
 import { createProviderRuntime } from "./provider-runtime.ts"
+import { createUsageService } from "./usage/usage-service.ts"
 import type { RequestGate } from "./request-gate.ts"
 import { createSessionEventCoordinator } from "./session-event-coordinator.ts"
 import {
@@ -522,6 +523,15 @@ export async function createYakitoriApplication(
     })
 
     const handlerOptions: ThreadServerHandlerOptions = {
+      usage: createUsageService({
+        database,
+        store: threadStore,
+        sidebar,
+        projects: projectStore,
+        providers: providerConfiguration,
+        config: userConfig,
+        rootDir,
+      }),
       workbenchDatabase: database,
       sidebar,
       manager: threadManager,

@@ -1,372 +1,365 @@
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { describe, expect, it } from "vitest"
 import type {
+  RolloutItem,
   StoredRolloutItem,
   StoredThread,
-  ThreadMetadata,
 } from "../../src/core/rollout.ts"
 import { SqliteThreadUsageProjection } from "../../src/core/sqlite-thread-usage-projection.ts"
+import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
+
+const started = "2026-09-20T00:00:00.000Z"
+const inputAt = "2026-10-02T00:30:00+08:00"
+const completedAt = "2026-10-02T03:00:00Z"
+
+function thread(id: string, items: readonly RolloutItem[]): StoredThread {
+  return {
+    metadata: {
+      id,
+      rolloutId: id,
+      conversationId: `conversation_${id}`,
+      title: id,
+      createdAt: started,
+      updatedAt: completedAt,
+    },
+    rollout: items.map((item, seq) => ({
+      threadId: id,
+      rolloutId: id,
+      seq,
+      createdAt: completedAt,
+      item,
+    })),
+  }
+}
+
+function message(
+  id: string,
+  source: "human" | "runtime" | "agent" = "human",
+): RolloutItem {
+  return {
+    type: "response_item",
+    item: {
+      id,
+      turnId: "turn",
+      createdAt: inputAt,
+      submissionMetadata: { source },
+      item: { role: "user", content: [{ type: "text", text: "hello" }] },
+    },
+  }
+}
+function context(
+  provider: string,
+  model: string,
+  turnId = "turn",
+): RolloutItem {
+  return {
+    type: "turn_context",
+    context: {
+      turnId,
+      selection: { provider, model },
+      configuration: {} as never,
+    },
+  }
+}
+function completed(
+  inputTokens: number,
+  outputTokens: number,
+  turnId = "turn",
+): RolloutItem {
+  return {
+    type: "turn_completed",
+    turnId,
+    outcome: "completed",
+    usage: { inputTokens, outputTokens },
+  }
+}
 
 describe("thread usage projection", () => {
-  it("aggregates totals, days, and per-thread rows from turn completions", () => {
-    const projection = new SqliteThreadUsageProjection(
-      new DatabaseSync(":memory:"),
-    )
-    projection.rebuild(
-      thread("session_a", "first session", [
-        turnContext("turn_1", "codex", "gpt-6"),
-        turnCompleted("turn_1", "2026-09-20T10:00:00.000Z", {
-          inputTokens: 100,
-          outputTokens: 40,
-          cacheReadInputTokens: 60,
-        }),
-        turnContext("turn_2", "codex", "gpt-6"),
-        turnCompleted("turn_2", "2026-09-21T09:00:00.000Z", {
-          inputTokens: 300,
-          outputTokens: 100,
-        }),
-      ]),
-    )
-    projection.rebuild(
-      thread("session_b", "second session", [
-        turnContext("turn_1", "anthropic", "claude-sonnet"),
-        turnCompleted("turn_1", "2026-09-21T11:00:00.000Z", {
-          inputTokens: 50,
-          outputTokens: 20,
-          cacheWriteInputTokens: 10,
-        }),
-      ]),
-    )
-
-    const usage = projection.readUsage({
-      now: new Date("2026-10-02T12:00:00Z"),
-    })
-    expect(usage.totals).toEqual({
-      turns: 3,
-      inputTokens: 450,
-      outputTokens: 160,
-      cacheReadInputTokens: 60,
-      cacheWriteInputTokens: 10,
-    })
-    expect(usage.days).toEqual([
+  it("projects authored message times, thread metadata, and accounting snapshots independently", () => {
+    using db = new DatabaseSync(":memory:")
+    const projection = new SqliteThreadUsageProjection(db)
+    const stored = thread("one", [
+      context("codex", "same"),
+      message("input_human"),
+      message("message_steering"),
+      message("input_agent", "agent"),
+      message("input_runtime", "runtime"),
       {
-        date: "2026-09-20",
-        turns: 1,
-        inputTokens: 100,
-        outputTokens: 40,
-        cacheReadInputTokens: 60,
-        cacheWriteInputTokens: 0,
+        type: "response_item",
+        item: {
+          id: "input_context",
+          turnId: "turn",
+          createdAt: inputAt,
+          item: {
+            role: "user",
+            context: { type: "agent_message" },
+            content: [],
+          },
+        },
       },
       {
-        date: "2026-09-21",
-        turns: 2,
-        inputTokens: 350,
-        outputTokens: 120,
-        cacheReadInputTokens: 0,
-        cacheWriteInputTokens: 10,
-      },
-    ])
-    expect(
-      usage.threads.map((row) => ({
-        threadId: row.threadId,
-        title: row.title,
-        turns: row.turns,
-        totalTokens: row.totalTokens,
-      })),
-    ).toEqual([
-      {
-        threadId: "session_a",
-        title: "first session",
-        turns: 2,
-        totalTokens: 540,
+        type: "turn_usage",
+        turnId: "turn",
+        usage: { inputTokens: 1, outputTokens: 1 },
       },
       {
-        threadId: "session_b",
-        title: "second session",
-        turns: 1,
-        totalTokens: 70,
-      },
-    ])
-
-    projection.delete("session_a")
-    expect(
-      projection.readUsage({ now: new Date("2026-10-02T12:00:00Z") }).totals
-        .turns,
-    ).toBe(1)
-  })
-
-  it("keeps provider/model attribution and UTC calendar windows accurate", () => {
-    const projection = new SqliteThreadUsageProjection(
-      new DatabaseSync(":memory:"),
-    )
-    projection.rebuild(
-      thread("one", "Mixed", [
-        turnContext("old", "codex", "same"),
-        turnCompleted("old", "2025-01-01T12:00:00Z", {
-          inputTokens: 900,
-          outputTokens: 100,
-        }),
-        turnContext("a", "codex", "same"),
-        turnCompleted("a", "2026-10-02T00:30:00+08:00", {
+        type: "turn_completed",
+        turnId: "turn",
+        outcome: "completed",
+        usage: {
           inputTokens: 100,
           outputTokens: 20,
           cacheReadInputTokens: 70,
+          cacheWriteInputTokens: 10,
+        },
+      },
+      { type: "turn_completed", turnId: "without_usage", outcome: "completed" },
+      context("other", "same", "older"),
+      completed(40, 10, "older"),
+      completed(5, 5, "unknown"),
+      {
+        type: "auxiliary_usage",
+        source: "session_title",
+        requestId: "turn",
+        provider: "title-account",
+        model: "title-model",
+        occurredAt: inputAt,
+        usage: { inputTokens: 8, outputTokens: 2 },
+      },
+    ])
+    const entries = stored.rollout.map(
+      (row): StoredRolloutItem =>
+        row.item.type === "turn_completed" && row.item.turnId === "older"
+          ? { ...row, createdAt: inputAt }
+          : row,
+    )
+    projection.append(
+      { ...stored.metadata, workingDirectory: "/repo", projectId: "project" },
+      entries,
+    )
+    const usage = projection.readRawUsageRecords()
+    expect(usage.threads).toEqual([
+      {
+        threadId: "one",
+        title: "one",
+        workingDirectory: "/repo",
+        projectId: "project",
+        createdAt: started,
+        updatedAt: completedAt,
+      },
+    ])
+    expect(usage.messages).toEqual([
+      {
+        threadId: "one",
+        originRolloutId: "one",
+        messageId: "input_human",
+        occurredAt: inputAt,
+      },
+      {
+        threadId: "one",
+        originRolloutId: "one",
+        messageId: "message_steering",
+        occurredAt: inputAt,
+      },
+    ])
+    expect(usage.recentAccountIds).toEqual(["codex", "other"])
+    expect(usage.turns).toHaveLength(4)
+    expect(usage.turns).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sourceKind: "turn",
+          accountingId: "turn",
+          provider: "codex",
+          model: "same",
+          occurredAt: completedAt,
+          inputTokens: 100,
+          outputTokens: 20,
+          cacheReadInputTokens: 70,
+          cacheWriteInputTokens: 10,
         }),
-        turnContext("b", "other", "same"),
-        turnCompleted("b", "2026-10-02T01:00:00Z", {
+        expect.objectContaining({
+          accountingId: "older",
+          provider: "other",
+          model: "same",
+          occurredAt: inputAt,
           inputTokens: 40,
           outputTokens: 10,
         }),
-        turnCompleted("unknown", "2026-10-02T02:00:00Z", {
+        expect.objectContaining({
+          accountingId: "unknown",
+          provider: "",
+          model: "",
           inputTokens: 5,
           outputTokens: 5,
         }),
-        turnCompleted("unknown", "2026-10-02T02:00:00Z", {
-          inputTokens: 5,
-          outputTokens: 5,
+        expect.objectContaining({
+          accountingId: "turn",
+          sourceKind: "session_title",
+          occurredAt: inputAt,
+          provider: "title-account",
+          model: "title-model",
+          inputTokens: 8,
+          outputTokens: 2,
         }),
       ]),
     )
-    const usage = projection.readUsage({
-      days: 1,
-      now: new Date("2026-10-02T12:00:00Z"),
-    })
-    expect(usage.totals.turns).toBe(4)
-    expect(usage.recentAccountIds).toEqual(["other", "codex"])
-    expect(usage.days).toEqual([
-      {
-        date: "2026-10-02",
-        turns: 2,
-        inputTokens: 45,
-        outputTokens: 15,
-        cacheReadInputTokens: 0,
-        cacheWriteInputTokens: 0,
-      },
-    ])
-    expect(
-      usage.models.map(
-        ({ provider, model, turns, inputTokens, outputTokens }) => ({
-          provider,
-          model,
-          turns,
-          inputTokens,
-          outputTokens,
-        }),
-      ),
-    ).toEqual([
-      {
-        provider: "codex",
-        model: "same",
-        turns: 2,
-        inputTokens: 1000,
-        outputTokens: 120,
-      },
-      {
-        provider: "other",
-        model: "same",
-        turns: 1,
-        inputTokens: 40,
-        outputTokens: 10,
-      },
-      { provider: "", model: "", turns: 1, inputTokens: 5, outputTokens: 5 },
-    ])
-    expect(
-      usage.modelDays.map(({ date, provider }) => ({ date, provider })),
-    ).toEqual([
-      { date: "2026-10-02", provider: "" },
-      { date: "2026-10-02", provider: "other" },
-    ])
-    expect(
-      projection
-        .readUsage({ days: 2, now: new Date("2026-10-02T12:00:00Z") })
-        .days.map((day) => day.date),
-    ).toEqual(["2026-10-01", "2026-10-02"])
   })
 
-  it("counts physical completions once across surviving fork copies", () => {
-    const projection = new SqliteThreadUsageProjection(
-      new DatabaseSync(":memory:"),
-    )
-    const parent = thread("parent", "Original", [
-      turnContext("parent_turn", "codex", "gpt-6"),
-      turnCompleted("parent_turn", "2026-10-02T10:00:00Z", {
-        inputTokens: 100,
-        outputTokens: 20,
-      }),
+  it("counts physical inputs and completions once across retained forks, including after origin deletion", () => {
+    using db = new DatabaseSync(":memory:")
+    const projection = new SqliteThreadUsageProjection(db)
+    const parent = thread("parent", [
+      context("codex", "gpt"),
+      message("input_same"),
+      completed(100, 20),
     ])
-    const child = thread("child", "Fork", [
-      turnContext("parent_turn", "other", "model"),
-      turnCompleted("parent_turn", "2026-10-02T11:00:00Z", {
-        inputTokens: 40,
-        outputTokens: 10,
-      }),
+    const child = thread("child", [
+      context("other", "model"),
+      message("input_same"),
+      completed(40, 10),
     ])
     projection.rebuild(parent)
     projection.rebuild({
       ...child,
       rollout: [...parent.rollout, ...child.rollout],
     })
-    const usage = projection.readUsage({
-      now: new Date("2026-10-02T12:00:00Z"),
-    })
-    expect(usage.totals.turns).toBe(2)
-    expect(usage.totals.inputTokens).toBe(140)
-    expect(usage.totals.outputTokens).toBe(30)
-    expect(
-      usage.threads.map((row) => [row.threadId, row.turns, row.totalTokens]),
-    ).toEqual([
-      ["parent", 1, 120],
-      ["child", 1, 50],
-    ])
-    expect(usage.models.map((row) => [row.provider, row.turns])).toEqual([
-      ["codex", 1],
-      ["other", 1],
-    ])
-    projection.delete("parent")
-    const retained = projection.readUsage({
-      now: new Date("2026-10-02T12:00:00Z"),
-    })
-    expect(retained.totals).toEqual(usage.totals)
-    expect(retained.days).toEqual(usage.days)
-    expect(retained.models).toEqual(usage.models)
-    expect(
-      retained.threads.map((row) => [row.threadId, row.totalTokens]),
-    ).toEqual([["child", 50]])
-    // Another fork retaining the same physical completions must not add usage.
-    const sibling = {
-      ...child,
-      metadata: { ...child.metadata, id: "sibling", rolloutId: "sibling" },
-      rollout: [...parent.rollout, ...child.rollout],
-    }
-    projection.rebuild(sibling)
-    expect(projection.readUsage().totals).toEqual(usage.totals)
-    projection.delete("child")
-    expect(projection.readUsage().totals).toEqual(usage.totals)
-    projection.delete("sibling")
-    expect(projection.readUsage().totals.turns).toBe(0)
-  })
-
-  it("uses the latest retained completion for a physical turn instead of counting older fork prefixes again", () => {
-    const projection = new SqliteThreadUsageProjection(
-      new DatabaseSync(":memory:"),
-    )
-    const original = thread("source", "Source", [
-      turnContext("turn", "codex", "model"),
-      turnCompleted("turn", "2026-10-02T10:00:00Z", {
+    projection.rebuild({ ...thread("sibling", []), rollout: parent.rollout })
+    const before = projection.readRawUsageRecords()
+    expect(before.turns).toMatchObject([
+      {
+        threadId: "parent",
+        originRolloutId: "parent",
         inputTokens: 100,
         outputTokens: 20,
-      }),
+        provider: "codex",
+      },
+      {
+        threadId: "child",
+        originRolloutId: "child",
+        inputTokens: 40,
+        outputTokens: 10,
+        provider: "other",
+      },
     ])
-    const correction = thread("source", "Source", [
-      turnCompleted("turn", "2026-10-02T10:00:00Z", {
+    expect(before.messages.map((row) => row.threadId).sort()).toEqual([
+      "child",
+      "parent",
+    ])
+    projection.delete("parent")
+    let retained = projection.readRawUsageRecords()
+    expect(retained.turns).toEqual(
+      before.turns.map((row) => ({ ...row, threadId: "child" })),
+    )
+    expect(retained.messages).toEqual(
+      before.messages.map((row) => ({ ...row, threadId: "child" })),
+    )
+    projection.delete("child")
+    retained = projection.readRawUsageRecords()
+    expect(retained.turns).toMatchObject([
+      { threadId: "sibling", originRolloutId: "parent", inputTokens: 100 },
+    ])
+    expect(retained.messages).toMatchObject([
+      { threadId: "sibling", originRolloutId: "parent", occurredAt: inputAt },
+    ])
+    projection.delete("sibling")
+    expect(projection.readRawUsageRecords()).toMatchObject({
+      threads: [],
+      turns: [],
+      messages: [],
+    })
+  })
+
+  it("uses the latest retained completion even when another fork keeps an earlier checkpoint", () => {
+    using db = new DatabaseSync(":memory:")
+    const projection = new SqliteThreadUsageProjection(db)
+    const origin = thread("source", [
+      context("codex", "model"),
+      {
+        type: "turn_usage",
+        turnId: "turn",
+        usage: { inputTokens: 100, outputTokens: 20 },
+      },
+      completed(200, 30),
+    ])
+    projection.rebuild({ ...thread("late", []), rollout: origin.rollout })
+    projection.rebuild({
+      ...thread("early", []),
+      rollout: origin.rollout.slice(0, 2),
+    })
+    expect(projection.readRawUsageRecords().turns).toMatchObject([
+      {
+        threadId: "late",
+        originRolloutId: "source",
+        provider: "codex",
+        model: "model",
         inputTokens: 200,
         outputTokens: 30,
-      }),
+      },
     ])
-    const early = { ...thread("early", "Early", []), rollout: original.rollout }
-    const late = {
-      ...thread("late", "Late", []),
-      rollout: [...original.rollout, ...correction.rollout],
-    }
-    projection.rebuild(late)
-    projection.rebuild(early)
-    const latest = projection.readUsage({
-      now: new Date("2026-10-02T12:00:00Z"),
-    })
-    expect(latest.totals).toMatchObject({
-      turns: 1,
-      inputTokens: 200,
-      outputTokens: 30,
-    })
-    expect(
-      latest.models.map((row) => [row.provider, row.model, row.inputTokens]),
-    ).toEqual([["codex", "model", 200]])
-    expect(latest.threads).toEqual([])
     projection.delete("late")
-    expect(projection.readUsage().totals).toMatchObject({
-      turns: 1,
-      inputTokens: 100,
-      outputTokens: 20,
-    })
+    expect(projection.readRawUsageRecords().turns).toMatchObject([
+      { threadId: "early", inputTokens: 100, outputTokens: 20 },
+    ])
   })
 
-  it("skips turns without usage", () => {
-    const projection = new SqliteThreadUsageProjection(
-      new DatabaseSync(":memory:"),
-    )
-    const stored = thread("session_a", "t", [
-      turnCompleted("turn_1", "2026-09-20T10:00:00.000Z", undefined),
-    ])
-    projection.rebuild(stored)
-    expect(
-      projection.readUsage({ now: new Date("2026-10-02T12:00:00Z") }).totals
-        .turns,
-    ).toBe(0)
+  it("rebuilds version 1 metadata and message timestamps from the journal and reports unavailable threads", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yakitori-usage-rebuild-"))
+    try {
+      const store = await openTestSqliteThreadStore(root)
+      for (const id of ["kept", "damaged"]) {
+        await store.createThread({
+          id,
+          conversationId: id,
+          title: "Title",
+          workingDirectory: "/project",
+          projectId: "project_1",
+          createdAt: started,
+          updatedAt: started,
+        })
+        await store.persistThread(id, "turn_start")
+        await store.appendItems(id, [
+          message("input_original"),
+          completed(90, 20),
+        ])
+        await store.shutdownThread(id)
+      }
+      await store.close()
+      {
+        using old = new DatabaseSync(join(root, "sessions.sqlite"))
+        old.exec(`UPDATE projection_version SET version=1;
+          DROP TABLE usage_messages;
+          ALTER TABLE usage_threads DROP COLUMN working_directory;
+          ALTER TABLE usage_threads DROP COLUMN project_id;
+          ALTER TABLE usage_threads DROP COLUMN created_at;
+          UPDATE segments SET identity='{}' WHERE id='damaged'`)
+      }
+      const reopened = await openTestSqliteThreadStore(root)
+      expect(await reopened.readRawUsageRecords()).toMatchObject({
+        unavailableThreads: 1,
+        threads: [
+          {
+            threadId: "kept",
+            title: "Title",
+            workingDirectory: "/project",
+            projectId: "project_1",
+            createdAt: started,
+          },
+        ],
+        turns: [{ threadId: "kept", inputTokens: 90, outputTokens: 20 }],
+        messages: [
+          {
+            threadId: "kept",
+            messageId: "input_original",
+            occurredAt: inputAt,
+          },
+        ],
+      })
+      await reopened.close()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })
-
-function thread(
-  id: string,
-  title: string,
-  items: readonly StoredRolloutItem[],
-): StoredThread {
-  const metadata: ThreadMetadata = {
-    id,
-    rolloutId: id,
-    conversationId: `conversation_${id}`,
-    createdAt: "2026-09-20T00:00:00.000Z",
-    updatedAt: "2026-09-21T00:00:00.000Z",
-    title,
-  }
-  return {
-    metadata,
-    rollout: items.map((item) => ({ ...item, threadId: id, rolloutId: id })),
-  }
-}
-
-let seq = 0
-
-function turnContext(turnId: string, provider: string, model: string) {
-  seq += 1
-  return {
-    seq,
-    threadId: "",
-    rolloutId: "",
-    createdAt: "2026-09-20T10:00:00.000Z",
-    item: {
-      type: "turn_context" as const,
-      context: {
-        turnId,
-        selection: { provider, model },
-        configuration: {} as never,
-      },
-    },
-  } satisfies StoredRolloutItem
-}
-
-function turnCompleted(
-  turnId: string,
-  createdAt: string,
-  usage:
-    | Readonly<{
-        inputTokens: number
-        outputTokens: number
-        cacheReadInputTokens?: number
-        cacheWriteInputTokens?: number
-      }>
-    | undefined,
-) {
-  seq += 1
-  return {
-    seq,
-    threadId: "",
-    rolloutId: "",
-    createdAt,
-    item: {
-      type: "turn_completed" as const,
-      turnId,
-      outcome: "completed" as const,
-      ...(usage === undefined ? {} : { usage }),
-    },
-  } satisfies StoredRolloutItem
-}
