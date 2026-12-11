@@ -597,8 +597,8 @@ it("ignores late page events and menu actions after a tab closes", () => {
   expect(sent).not.toHaveBeenCalled()
 })
 
-it("closes native pages when the trusted renderer reloads", () => {
-  const { call, window } = setup()
+it("retires tabs on renderer navigation while preserving the window's menu language", () => {
+  const { call, window } = setup(chineseMenuLabels)
   call("create", { tabId: "a", url: "https://example.com" })
   window.webContents.emit(
     "did-start-navigation",
@@ -614,6 +614,14 @@ it("closes native pages when the trusted renderer reloads", () => {
   expect(() =>
     call("navigate", { tabId: "a", url: "https://example.com" }),
   ).toThrow("closed")
+  // Navigation can be vetoed after it starts, leaving the existing GUI mounted.
+  call("create", { tabId: "b", url: "https://example.com" })
+  electron.views
+    .at(-1)
+    ?.webContents.emit("context-menu", {}, { selectionText: "text" })
+  expect(electron.menu).toContainEqual(
+    expect.objectContaining({ label: "复制" }),
+  )
 })
 
 it("forwards only recognized workspace shortcuts from a remote page", () => {

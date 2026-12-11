@@ -668,7 +668,6 @@ export function registerWorkspaceBrowser(
       } satisfies WorkspaceBrowserState)
   }
   function closeWorkspaceTabs() {
-    contextMenuLabels = undefined
     for (const [tabId, tab] of tabs) closeTab(tabId, tab)
     for (const { tab } of reading.values())
       if (!tab.view.webContents.isDestroyed())
