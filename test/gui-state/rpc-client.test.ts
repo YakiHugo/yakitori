@@ -112,6 +112,30 @@ afterEach(() => {
 })
 
 describe("app RPC client", () => {
+  it("replays the owner to a newly mounted tab and clears stale ownership on disconnect", async () => {
+    vi.useFakeTimers()
+    const client = createAppRpcClient({ apiBase: "http://api.test" })
+    const ping = client.request("server/ping", {})
+    const socket = completeHandshake(FakeWebSocket.instances[0])
+    await flushMicrotasks()
+    socket.emitMessage({ id: 1, result: {} })
+    await ping
+    const owner = { sessionId: "session_a", turnId: "turn_a" }
+    socket.emitMessage({
+      method: "browser/ownerChanged",
+      params: { tabId: "page", owner },
+    })
+    const page = vi.fn()
+    const other = vi.fn()
+    client.watchBrowserOwner("page", page)
+    client.watchBrowserOwner("other", other)
+    expect(page).toHaveBeenLastCalledWith(owner)
+    expect(other).toHaveBeenLastCalledWith(null)
+    socket.emitClose()
+    expect(page).toHaveBeenLastCalledWith(null)
+    client.close()
+  })
+
   it("invalidates model sources on external changes and after reconnect", async () => {
     vi.useFakeTimers()
     const client = createAppRpcClient({ apiBase: "http://api.test" })

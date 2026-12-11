@@ -57,6 +57,7 @@ import type {
 } from "./computer-preview.ts"
 import type { ConfigurationSnapshot } from "./configuration.ts"
 import type { ComputerUseStatus } from "./connections.ts"
+import type { BrowserOwner } from "./desktop-browser.ts"
 import type { EngineRpcParams, EngineRpcResponses } from "./engine.ts"
 import type { AppSessionEventEnvelope } from "./events.ts"
 import type { ThreadGoal } from "./goal.ts"
@@ -194,6 +195,11 @@ export type SessionCompletedNotification = Readonly<{
   title?: string
 }>
 
+export type BrowserOwnerChangedNotification = Readonly<{
+  tabId: string
+  owner: BrowserOwner | null
+}>
+
 export type GoalChangedNotification = Readonly<{
   sessionId: string
   goal: ThreadGoal | null
@@ -244,7 +250,10 @@ export type RpcMethodParams = Readonly<
       "computer/connect": Readonly<Record<string, never>>
       "computer/disconnect": Readonly<Record<string, never>>
       "computer/takeover": Readonly<Record<string, never>>
-      "browser/takeover": Readonly<{ tabId: string }>
+      "browser/takeover": Readonly<{
+        tabId: string
+        expectedOwner: BrowserOwner
+      }>
       "computer/preview/catalog": Readonly<{ viewerId: string }>
       "computer/preview/capture": Readonly<{
         viewerId: string

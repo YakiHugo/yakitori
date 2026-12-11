@@ -276,14 +276,14 @@ async function closeApplication(
   }
 }
 
-test("embedded browser selections attach editable excerpts to main and side drafts", async ({
+test("embedded browser context menu commands attach editable excerpts to main and side drafts", async ({
   desktop,
 }, testInfo) => {
   const { application, page, rendererErrors } = desktop
   const server = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "text/html" })
     response.end(
-      "<!doctype html><title>Excerpt source</title><p id=quote>Frozen browser excerpt</p>",
+      "<!doctype html><title>Excerpt source</title><p>Other text on the page. <span id=quote>Frozen browser excerpt</span></p>",
     )
   })
   server.listen(0, "127.0.0.1")
@@ -302,23 +302,60 @@ test("embedded browser selections attach editable excerpts to main and side draf
     await expect(
       page.getByRole("tab", { name: "Excerpt source", exact: true }),
     ).toBeVisible()
-    const selectPageText = () =>
-      application.evaluate(async ({ webContents }, sourceUrl) => {
-        const contents = webContents
-          .getAllWebContents()
-          .find((contents) => contents.getURL() === sourceUrl)
-        if (!contents) throw new Error("Missing embedded browser")
-        await contents.executeJavaScript(
-          "(() => { const range = document.createRange(); range.selectNodeContents(document.getElementById('quote')); window.getSelection().removeAllRanges(); window.getSelection().addRange(range) })()",
-        )
-      }, url)
-    await selectPageText()
-    await page
-      .getByRole("button", {
-        name: "Add selected text to conversation",
-        exact: true,
-      })
-      .click()
+    const chooseSelectionCommand = (label: string) =>
+      application.evaluate(
+        async ({ Menu, webContents }, { url, label }) => {
+          const contents = webContents
+            .getAllWebContents()
+            .find((contents) => contents.getURL() === url)
+          if (!contents) throw new Error("Missing embedded browser")
+          contents.focus()
+          const point: { x: number; y: number } =
+            await contents.executeJavaScript(`(() => {
+              const range = document.createRange()
+              range.selectNodeContents(document.getElementById("quote"))
+              const selection = window.getSelection()
+              selection.removeAllRanges()
+              selection.addRange(range)
+              const rect = range.getClientRects()[0]
+              return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
+            })()`)
+          const command = Promise.withResolvers<() => void>()
+          const originalPopup = Menu.prototype.popup
+          const timeout = setTimeout(
+            () =>
+              command.reject(new Error("The page did not open a context menu")),
+            10_000,
+          )
+          try {
+            // Playwright targets Chromium. At the AppKit presentation boundary,
+            // choose the enabled item from the menu Electron actually built.
+            Menu.prototype.popup = function (options) {
+              Menu.prototype.popup = originalPopup
+              const item = this.items.find(
+                (item) => item.label === label && item.enabled && item.visible,
+              )
+              if (!item) {
+                command.reject(
+                  new Error(`Missing context menu command: ${label}`),
+                )
+                return
+              }
+              command.resolve(() => item.click({}, options?.window, contents))
+            }
+            const click = { ...point, button: "right" as const }
+            contents.sendInputEvent({ ...click, type: "mouseDown" })
+            contents.sendInputEvent({ ...click, type: "mouseUp" })
+            const choose = await command.promise
+            choose()
+          } finally {
+            clearTimeout(timeout)
+            Menu.prototype.popup = originalPopup
+          }
+        },
+        { url, label },
+      )
+    await chooseSelectionCommand("Add to conversation")
     const main = page
       .locator("main")
       .getByRole("button", { name: "1 annotation" })
@@ -328,8 +365,10 @@ test("embedded browser selections attach editable excerpts to main and side draf
     ).toBeFocused()
     await main.click()
     await expect(
-      page.getByRole("dialog", { name: "Annotations", exact: true }),
-    ).toContainText("Frozen browser excerpt")
+      page
+        .getByRole("dialog", { name: "Annotations" })
+        .getByText("Frozen browser excerpt", { exact: true }),
+    ).toBeVisible()
     await page
       .getByRole("button", { name: "Edit excerpt 1: Excerpt source" })
       .click()
@@ -348,21 +387,17 @@ test("embedded browser selections attach editable excerpts to main and side draf
     })
     if (await showWorkspace.isVisible()) await showWorkspace.click()
     await page.getByRole("tab", { name: "Excerpt source", exact: true }).click()
-    await selectPageText()
-    await page
-      .getByRole("button", {
-        name: "Ask about selected text in side chat",
-        exact: true,
-      })
-      .click()
+    await chooseSelectionCommand("Ask in side chat")
     const side = page
       .getByRole("tabpanel")
       .getByRole("button", { name: "1 annotation" })
     await expect(side).toBeVisible()
     await side.click()
     await expect(
-      page.getByRole("dialog", { name: "Annotations", exact: true }),
-    ).toContainText("Frozen browser excerpt")
+      page
+        .getByRole("dialog", { name: "Annotations" })
+        .getByText("Frozen browser excerpt", { exact: true }),
+    ).toBeVisible()
     await page
       .getByRole("button", { name: "Edit excerpt 1: Excerpt source" })
       .click()

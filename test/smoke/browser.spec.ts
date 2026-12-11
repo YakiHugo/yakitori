@@ -10,6 +10,7 @@ import {
   spawnServerProcess,
 } from "../../src/desktop/server-process.ts"
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
+import type { BrowserOwnerChangedNotification } from "../../src/protocol/rpc-methods.ts"
 import type {
   WorkspaceBrowserBridge,
   WorkspaceBrowserShowRequest,
@@ -314,13 +315,46 @@ type BrowserViewSmoke = {
   emitState: (state: WorkspaceBrowserState) => void
 }
 
-test("browser display requests select the owned tab and refuse cancelled or foreign requests", async ({
+test("browser display requests respect session ownership and takeover follows the selected tab's owning turn", async ({
   page,
 }) => {
   const environment = await createSmokeEnvironment()
   let server: ServerProcess | undefined
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))
+  let renderer: WebSocketRoute | undefined
+  const takeovers: unknown[] = []
+  await page.routeWebSocket("**/rpc", (socket) => {
+    renderer = socket
+    const peer = socket.connectToServer()
+    socket.onMessage((message) => {
+      if (typeof message === "string") {
+        const frame = JSON.parse(message) as {
+          id?: number
+          method?: string
+          params?: unknown
+        }
+        if (frame.method === "browser/takeover") {
+          takeovers.push(frame.params)
+          socket.send(
+            JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: {} }),
+          )
+          return
+        }
+      }
+      peer.send(message)
+    })
+  })
+  const notifyOwner = (params: BrowserOwnerChangedNotification) => {
+    if (!renderer) throw new Error("Missing renderer connection")
+    renderer.send(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        method: "browser/ownerChanged",
+        params,
+      }),
+    )
+  }
   await page.addInitScript(() => {
     let listener: ((request: WorkspaceBrowserShowRequest) => void) | undefined
     const stateListeners = new Set<(state: WorkspaceBrowserState) => void>()
@@ -354,7 +388,7 @@ test("browser display requests select the owned tab and refuse cancelled or fore
       async viewport() {
         return undefined
       },
-      async selection() {},
+      async setContextMenuLabels() {},
       async close() {},
       async claimShow({ requestId }) {
         state.claims.push(requestId)
@@ -459,6 +493,10 @@ test("browser display requests select the owned tab and refuse cancelled or fore
           (Reflect.get(window, "browserViewSmoke") as BrowserViewSmoke).claims,
       ),
     ).toEqual(["cancelled", "applied"])
+    // A lease can arrive before the native tab is published to the workspace.
+    const agentTabId = "agent_tab_fixture"
+    const owner = { sessionId: ownerSessionId, turnId: "turn_browser_fixture" }
+    notifyOwner({ tabId: agentTabId, owner })
     await page.evaluate((sessionId) => {
       ;(Reflect.get(window, "browserViewSmoke") as BrowserViewSmoke).emitState({
         tabId: "agent_tab_fixture",
@@ -471,9 +509,24 @@ test("browser display requests select the owned tab and refuse cancelled or fore
       })
     }, ownerSessionId)
     await expect(tab).toHaveAttribute("aria-selected", "true")
-    await expect(
-      page.getByRole("tab", { name: "Agent fixture" }),
-    ).toHaveAttribute("aria-selected", "false")
+    const agentTab = page.getByRole("tab", { name: "Agent fixture" })
+    await expect(agentTab).toHaveAttribute("aria-selected", "false")
+    const anyTakeover = workspace.getByRole("button", { name: /take over/i })
+    await expect(anyTakeover).toHaveCount(0)
+    await agentTab.click()
+    const label = "Stop turn and take over"
+    const takeover = workspace.getByRole("button", { name: label, exact: true })
+    await expect(takeover).toHaveText(label)
+    await tab.click()
+    await expect(anyTakeover).toHaveCount(0)
+    await agentTab.click()
+    await takeover.click()
+    await expect
+      .poll(() => takeovers)
+      .toEqual([{ tabId: agentTabId, expectedOwner: owner }])
+    notifyOwner({ tabId: agentTabId, owner: null })
+    await expect(anyTakeover).toHaveCount(0)
+    await expect(agentTab).toHaveAttribute("aria-selected", "true")
     expect(errors).toEqual([])
   } finally {
     await server?.stop()

@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events"
 import { readFile, writeFile } from "node:fs/promises"
-import type { BrowserWindow } from "electron"
+import { type BrowserWindow, clipboard } from "electron"
 import { beforeEach, expect, it, vi } from "vitest"
 import { registerWorkspaceBrowser } from "../../src/desktop/workspace-browser.ts"
 import type {
@@ -11,6 +11,23 @@ import { parseBrowserNavigationRequest } from "../../src/protocol/desktop-browse
 
 type IpcEvent = { sender: unknown; senderFrame: unknown }
 type Handler = (event: IpcEvent, input: unknown) => unknown
+type ContextMenu = Array<{ label?: string; click?: () => void }>
+const englishMenuLabels = {
+  add: "Add to conversation",
+  chat: "Ask in side chat",
+  copy: "Copy",
+  back: "Back",
+  forward: "Forward",
+  reload: "Reload",
+}
+const chineseMenuLabels = {
+  add: "添加到对话",
+  chat: "在侧边聊天中询问",
+  copy: "复制",
+  back: "后退",
+  forward: "前进",
+  reload: "重新加载",
+}
 const electron = vi.hoisted(() => ({
   configureNextView: vi.fn<() => void>(),
   handlers: new Map<string, Handler>(),
@@ -32,7 +49,7 @@ const electron = vi.hoisted(() => ({
     getVisible(): boolean
     setBounds: ReturnType<typeof vi.fn>
   }>,
-  menu: [] as Array<{ label?: string; click?: () => void }>,
+  menu: undefined as ContextMenu | undefined,
   profile: {
     on: vi.fn(),
     off: vi.fn(),
@@ -51,10 +68,11 @@ vi.mock("electron", async () => {
     clipboard: { writeText: vi.fn() },
     session: { fromPartition: () => electron.profile },
     Menu: {
-      buildFromTemplate: (menu: typeof electron.menu) => {
-        electron.menu = menu
-        return { popup: vi.fn() }
-      },
+      buildFromTemplate: (menu: ContextMenu) => ({
+        popup: () => {
+          electron.menu = menu
+        },
+      }),
     },
     WebContentsView: class {
       webContents = Object.assign(new EventEmitter(), {
@@ -107,10 +125,11 @@ beforeEach(() => {
   electron.profile.off.mockClear()
   electron.handlers.clear()
   electron.views.length = 0
-  electron.menu.length = 0
+  electron.menu = undefined
+  vi.mocked(clipboard.writeText).mockClear()
 })
 
-function setup() {
+function setup(menuLabels?: typeof englishMenuLabels) {
   const mainFrame = {}
   const sent = vi.fn()
   const webContents = Object.assign(new EventEmitter(), {
@@ -149,6 +168,7 @@ function setup() {
     if (!handler) throw new Error("Missing browser IPC handler")
     return handler(sender, input)
   }
+  if (menuLabels) call("set-context-menu-labels", menuLabels)
   return { call, window, sent, event, browser, controller }
 }
 
@@ -507,8 +527,51 @@ it("yields to renderer controls after a capture failure and restores the live pa
   expect(view.setVisible).toHaveBeenLastCalledWith(true)
 })
 
+it("keeps native menus closed until the trusted GUI supplies their labels", () => {
+  const { call, event } = setup()
+  call("create", { tabId: "a", url: "https://example.com" })
+  const page = electron.views[0]?.webContents
+  if (!page) throw new Error("Missing page")
+  expect(() =>
+    call("set-context-menu-labels", englishMenuLabels, {
+      ...event,
+      senderFrame: {},
+    }),
+  ).toThrow("untrusted")
+  for (const selectionText of ["Selected passage", ""]) {
+    page.emit("context-menu", {}, { selectionText })
+    expect(electron.menu).toBeUndefined()
+  }
+})
+
+it.each([
+  { language: "Chinese", startup: englishMenuLabels, next: chineseMenuLabels },
+  { language: "English", startup: chineseMenuLabels, next: englishMenuLabels },
+])("switches selection and navigation menus to $language on an open tab", ({
+  startup,
+  next,
+}) => {
+  const { call } = setup(startup)
+  call("create", { tabId: "a", url: "https://example.com" })
+  const page = electron.views[0]?.webContents
+  if (!page) throw new Error("Missing page")
+  const openMenu = (selectionText: string) => {
+    page.emit("context-menu", {}, { selectionText })
+    return electron.menu?.map(({ label }) => label).filter(Boolean)
+  }
+  expect(openMenu("")).toEqual([startup.back, startup.forward, startup.reload])
+  call("set-context-menu-labels", next)
+  const selected = "  Selected passage\n"
+  expect(openMenu(selected)).toEqual([next.add, next.chat, next.copy])
+  electron.menu?.find(({ label }) => label === next.copy)?.click?.()
+  expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith(selected)
+  expect(openMenu("")).toEqual([next.back, next.forward, next.reload])
+  electron.menu?.find(({ label }) => label === next.reload)?.click?.()
+  expect(page.reload).toHaveBeenCalledOnce()
+})
+
 it("ignores late page events and menu actions after a tab closes", () => {
-  const { call, sent } = setup()
+  const { call, sent } = setup(englishMenuLabels)
   call("create", { tabId: "a", url: "https://example.com" })
   const old = electron.views[0]
   if (!old) throw new Error("Missing page")
@@ -517,7 +580,7 @@ it("ignores late page events and menu actions after a tab closes", () => {
     {},
     { selectionText: "Old selection", frameURL: "https://example.com" },
   )
-  const click = electron.menu.find(
+  const click = electron.menu?.find(
     (entry) => entry.label === "Add to conversation",
   )?.click
   if (!click) throw new Error("Missing selection menu action")
@@ -534,8 +597,8 @@ it("ignores late page events and menu actions after a tab closes", () => {
   expect(sent).not.toHaveBeenCalled()
 })
 
-it("closes native pages when the trusted renderer reloads", () => {
-  const { call, window } = setup()
+it("retires tabs on renderer navigation while preserving the window's menu language", () => {
+  const { call, window } = setup(chineseMenuLabels)
   call("create", { tabId: "a", url: "https://example.com" })
   window.webContents.emit(
     "did-start-navigation",
@@ -551,6 +614,14 @@ it("closes native pages when the trusted renderer reloads", () => {
   expect(() =>
     call("navigate", { tabId: "a", url: "https://example.com" }),
   ).toThrow("closed")
+  // Navigation can be vetoed after it starts, leaving the existing GUI mounted.
+  call("create", { tabId: "b", url: "https://example.com" })
+  electron.views
+    .at(-1)
+    ?.webContents.emit("context-menu", {}, { selectionText: "text" })
+  expect(electron.menu).toContainEqual(
+    expect.objectContaining({ label: "复制" }),
+  )
 })
 
 it("forwards only recognized workspace shortcuts from a remote page", () => {
@@ -594,7 +665,7 @@ it("forwards only recognized workspace shortcuts from a remote page", () => {
 })
 
 it("captures selection provenance before navigation and sends it only on a user menu action", () => {
-  const { call, sent } = setup()
+  const { call, sent } = setup(englishMenuLabels)
   call("create", { tabId: "a", url: "https://example.com" })
   const view = electron.views[0]
   if (!view) throw new Error("Missing native view")
@@ -611,7 +682,7 @@ it("captures selection provenance before navigation and sends it only on a user 
     expect.anything(),
   )
   view.webContents.url = "https://changed.example/"
-  electron.menu.find((entry) => entry.label === "Ask in side chat")?.click?.()
+  electron.menu?.find((entry) => entry.label === "Ask in side chat")?.click?.()
   expect(sent).toHaveBeenCalledWith("yakitori:browser-selection", {
     tabId: "a",
     action: "chat",
@@ -857,7 +928,7 @@ it("retains logical page geometry when an unmounted browser panel sends an empty
 })
 
 it("isolates host menus and workspace shortcuts during agent ownership and restores them after cleanup", async () => {
-  const { call, browser, controller, sent } = setup()
+  const { call, browser, controller, sent } = setup(englishMenuLabels)
   call("create", { tabId: "owned", url: "https://owned.test/" })
   const view = electron.views[0]
   if (!view) throw new Error("Missing owned view")
@@ -949,7 +1020,7 @@ it("isolates host menus and workspace shortcuts during agent ownership and resto
   expect(sent).not.toHaveBeenCalled()
   expect(view.webContents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(true)
   view.webContents.emit("context-menu", {}, { selectionText: "" })
-  expect(electron.menu).toEqual([])
+  expect(electron.menu).toBeUndefined()
   await controller.finishTurn({
     sessionId: "session_owned",
     turnId: "turn_owned",

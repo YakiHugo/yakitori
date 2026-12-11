@@ -28,7 +28,7 @@ const bridge: WorkspaceBrowserBridge = {
   viewport,
   navigate: vi.fn(async () => {}),
   action: vi.fn(async () => {}),
-  selection: vi.fn(async () => {}),
+  setContextMenuLabels: vi.fn(async () => {}),
   close: vi.fn(async () => {}),
   claimShow: vi.fn(async () => false),
   completeShow: vi.fn(async () => false),

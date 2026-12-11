@@ -7,6 +7,7 @@ import {
 } from "../protocol/desktop-browser.ts"
 import type { JsonObject } from "../protocol/events.ts"
 import { isJsonObject } from "../protocol/json.ts"
+import type { BrowserOwnerChangedNotification } from "../protocol/rpc-methods.ts"
 
 type BrowserTurn = {
   owner: BrowserOwner
@@ -27,11 +28,29 @@ type TabLease = {
 
 export class BrowserControl implements DesktopBrowser {
   readonly #browser: DesktopBrowser
+  readonly #ownerChanged:
+    | ((change: BrowserOwnerChangedNotification) => void)
+    | undefined
   readonly #turns = new Map<string, BrowserTurn>()
   readonly #tabs = new Map<string, TabLease>()
 
-  constructor(browser: DesktopBrowser) {
+  constructor(
+    browser: DesktopBrowser,
+    ownerChanged?: (change: BrowserOwnerChangedNotification) => void,
+  ) {
     this.#browser = browser
+    this.#ownerChanged = ownerChanged
+  }
+
+  *owners() {
+    for (const [tabId, lease] of this.#tabs)
+      yield { tabId, owner: lease.turn.owner }
+  }
+
+  #setLease(tabId: string, lease: TabLease | undefined): void {
+    if (lease) this.#tabs.set(tabId, lease)
+    else this.#tabs.delete(tabId)
+    this.#ownerChanged?.({ tabId, owner: lease?.turn.owner ?? null })
   }
 
   track(owner: BrowserOwner, interrupt: () => Promise<void>): void {
@@ -86,7 +105,7 @@ export class BrowserControl implements DesktopBrowser {
       )
     if (!lease || lease.turn !== turn) {
       lease = { turn, active: 0, exclusive: false, cleanupPending: false }
-      this.#tabs.set(tabId, lease)
+      this.#setLease(tabId, lease)
     }
     if (!createsTab) {
       if (lease.instanceId && lease.instanceId !== input.target.instanceId)
@@ -121,7 +140,7 @@ export class BrowserControl implements DesktopBrowser {
       ) {
         // The desktop rejected the handoff before opening the new connection.
         previous.cleanupPending = true
-        this.#tabs.set(tabId, previous)
+        this.#setLease(tabId, previous)
       }
       if (
         cause instanceof BrowserControlError &&
@@ -146,7 +165,7 @@ export class BrowserControl implements DesktopBrowser {
       // A failed debugger handoff can restore the previous owner's lease
       // while the desktop drains this turn's pending requests.
       for (const [tabId, lease] of this.#tabs)
-        if (lease.turn === turn) this.#tabs.delete(tabId)
+        if (lease.turn === turn) this.#setLease(tabId, undefined)
       this.#turns.delete(key)
       turn.released.resolve()
     } catch (cause) {
@@ -160,7 +179,8 @@ export class BrowserControl implements DesktopBrowser {
   async closeSession(sessionId: string): Promise<void> {
     await this.#browser.closeSession(sessionId)
     for (const [tabId, lease] of this.#tabs)
-      if (lease.turn.owner.sessionId === sessionId) this.#tabs.delete(tabId)
+      if (lease.turn.owner.sessionId === sessionId)
+        this.#setLease(tabId, undefined)
     for (const [key, turn] of this.#turns)
       if (turn.owner.sessionId === sessionId) {
         this.#turns.delete(key)
@@ -168,9 +188,17 @@ export class BrowserControl implements DesktopBrowser {
       }
   }
 
-  async takeOver(tabId: string): Promise<void> {
+  async takeOver(tabId: string, expectedOwner: BrowserOwner): Promise<void> {
     const turn = this.#tabs.get(tabId)?.turn
-    if (!turn) return
+    if (
+      !turn ||
+      turn.owner.sessionId !== expectedOwner.sessionId ||
+      turn.owner.turnId !== expectedOwner.turnId
+    )
+      throw new BrowserControlError(
+        "browser_target_changed",
+        "The requested turn no longer controls this tab.",
+      )
     turn.stopping ??= Promise.resolve().then(async () => {
       if (!turn.closing) await turn.interrupt()
       await turn.released.promise

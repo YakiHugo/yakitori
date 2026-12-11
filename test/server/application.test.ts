@@ -3769,6 +3769,9 @@ describe("application composition", () => {
       const server = application.createHttpServer(),
         baseUrl = await listen(server)
       let takeover: Promise<unknown> | undefined
+      let browserClient:
+        | Awaited<ReturnType<typeof createRpcTestClient>>
+        | undefined
       try {
         const created = await application.handlers.createSession({
           workingDirectory: workspace,
@@ -3786,9 +3789,19 @@ describe("application composition", () => {
         )
         await expect.poll(() => provider.callCount).toBe(2)
         expect(requestOwner).toMatchObject({ sessionId })
+        // A panel opened after the last inspection still needs the current owner.
+        browserClient = await createRpcTestClient(baseUrl)
+        const frames = browserClient.frames
+        await expect
+          .poll(() => frames.map((frame) => JSON.parse(frame)))
+          .toContainEqual({
+            method: "browser/ownerChanged",
+            params: { tabId: "owned", owner: requestOwner },
+          })
         let completed = false
         takeover = rpcRequest(baseUrl, "browser/takeover", {
           tabId: "owned",
+          expectedOwner: requestOwner,
         }).then((value) => {
           completed = true
           return value
@@ -3799,10 +3812,17 @@ describe("application composition", () => {
         releaseCleanup.resolve()
         expect(await takeover).toEqual({})
         await waitForThreadIdle(application, sessionId)
+        await expect
+          .poll(() => frames.map((frame) => JSON.parse(frame)))
+          .toContainEqual({
+            method: "browser/ownerChanged",
+            params: { tabId: "owned", owner: null },
+          })
         expect(
           await rpcRequest(baseUrl, "computer/status", {}),
         ).not.toHaveProperty("inputOwner")
       } finally {
+        browserClient?.close()
         releaseCleanup.resolve()
         await takeover
         await closeServer(server)

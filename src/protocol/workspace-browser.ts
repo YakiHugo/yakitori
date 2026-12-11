@@ -19,6 +19,15 @@ export type WorkspaceBrowserSelection = Readonly<{
   action: "add" | "chat"
 }>
 
+export type WorkspaceBrowserContextMenuLabels = Readonly<{
+  add: string
+  chat: string
+  copy: string
+  back: string
+  forward: string
+  reload: string
+}>
+
 export type WorkspaceBrowserViewport = Readonly<{
   tabId: string
   visible: boolean
@@ -50,7 +59,7 @@ export type WorkspaceBrowserBridge = Readonly<{
     action: "back" | "forward" | "reload" | "stop"
   }): Promise<void>
   viewport(input: WorkspaceBrowserViewport): Promise<string | undefined>
-  selection(input: { tabId: string; action: "add" | "chat" }): Promise<void>
+  setContextMenuLabels(labels: WorkspaceBrowserContextMenuLabels): Promise<void>
   close(input: { tabId: string }): Promise<void>
   claimShow(input: { requestId: string }): Promise<boolean>
   completeShow(input: {
