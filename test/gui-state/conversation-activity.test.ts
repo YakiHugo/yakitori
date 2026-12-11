@@ -144,8 +144,13 @@ describe("conversation activity", () => {
       }),
     },
     {
-      label: "plan",
-      entry: tool("plan", { type: "dynamic_tool_call" }, "update_plan"),
+      label: "an ACP plan",
+      entry: {
+        kind: "plan",
+        itemId: "acp:plan:1",
+        turnId: "turn_1",
+        plan: { kind: "plan", plan: [{ step: "Inspect", status: "pending" }] },
+      },
     },
     {
       label: "questions",

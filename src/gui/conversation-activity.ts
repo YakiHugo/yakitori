@@ -37,8 +37,7 @@ export function groupConversationActivity(
       entry.kind === "hosted_tool" ||
       (entry.kind === "tool" &&
         entry.execution.type !== "collaboration_tool_call" &&
-        entry.execution.name !== "request_user_input_async" &&
-        entry.execution.name !== "update_plan")
+        entry.execution.name !== "request_user_input_async")
     ) {
       batch.push(entry)
       continue
