@@ -8,7 +8,10 @@ import {
   initializeEngineSessions,
   useEngineStore,
 } from "../../src/gui/store/engine-store.ts"
-import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
+import {
+  useSessionStore,
+  useSidebarStore,
+} from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 
@@ -48,6 +51,7 @@ function Frame() {
 
 beforeEach(() => {
   localStorage.clear()
+  useSidebarStore.getState().setActivityView(false)
   Object.defineProperty(window, "innerWidth", {
     configurable: true,
     value: 1400,
@@ -220,4 +224,46 @@ it("keeps the selected external engine when the new-session shortcut clears nati
   expect(useEngineStore.getState().engineId).toBe("external")
   expect(useEngineStore.getState().sessionId).toBeUndefined()
   expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
+})
+
+it("toggles Activity View with Option+Cmd+U and opens a collapsed sidebar into it", () => {
+  render(<Frame />)
+  expect(useSidebarStore.getState().activityView).toBe(false)
+
+  fireEvent.keyDown(window, {
+    key: "¨",
+    code: "KeyU",
+    metaKey: true,
+    altKey: true,
+  })
+  expect(useSidebarStore.getState().activityView).toBe(true)
+
+  fireEvent.keyDown(window, {
+    key: "u",
+    code: "KeyU",
+    metaKey: true,
+    altKey: true,
+  })
+  expect(useSidebarStore.getState().activityView).toBe(false)
+
+  // Close sidebar via Cmd+B, then Option+Cmd+U reopens it in Activity View.
+  fireEvent.keyDown(window, { key: "b", metaKey: true })
+  expect(
+    screen
+      .getByRole("complementary", { name: "Sidebar" })
+      .getAttribute("data-open"),
+  ).toBe("false")
+
+  fireEvent.keyDown(window, {
+    key: "u",
+    code: "KeyU",
+    metaKey: true,
+    altKey: true,
+  })
+  expect(
+    screen
+      .getByRole("complementary", { name: "Sidebar" })
+      .getAttribute("data-open"),
+  ).toBe("true")
+  expect(useSidebarStore.getState().activityView).toBe(true)
 })

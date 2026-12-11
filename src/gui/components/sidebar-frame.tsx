@@ -8,7 +8,7 @@ import {
   workspaceMinWidth,
 } from "../lib/workbench-layout.ts"
 import { startNewEngineSession } from "../store/engine-store.ts"
-import { useUiOverlayStore } from "../store/renderer-stores.ts"
+import { useSidebarStore, useUiOverlayStore } from "../store/renderer-stores.ts"
 import {
   selectWorkspacePresentation,
   useWorkspaceStore,
@@ -65,12 +65,25 @@ export function SidebarFrame({
       if (
         useUiOverlayStore.getState().settingsSection !== undefined ||
         (!event.metaKey && !event.ctrlKey) ||
-        event.altKey ||
         event.shiftKey ||
         event.isComposing ||
         document.querySelector("dialog[open]")
       )
         return
+      if (
+        event.altKey &&
+        (event.code === "KeyU" || event.key.toLowerCase() === "u")
+      ) {
+        event.preventDefault()
+        if (!open) {
+          setOpen(true)
+          useSidebarStore.getState().setActivityView(true)
+        } else {
+          useSidebarStore.getState().toggleActivityView()
+        }
+        return
+      }
+      if (event.altKey) return
       // Preserve editor formatting shortcuts while the composer is focused.
       if (
         event.key.toLowerCase() === "b" &&

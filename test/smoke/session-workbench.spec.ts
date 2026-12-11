@@ -392,6 +392,94 @@ test("keeps project drafts, opens mixed project rows and searches an archived AC
   }
 })
 
+test("archives only the saved project's Priority chats after reloading Activity view", async ({
+  page,
+}) => {
+  const env = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  let client: ReturnType<typeof createAppRpcClient> | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: env.root,
+      env: { ...env.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    const rpc = createAppRpcClient({ apiBase: server.url })
+    client = rpc
+    const [workspace] = (await rpc.request("project/list", {})).projects
+    if (!workspace) throw new Error("Missing smoke workspace")
+    const root = join(env.root, "review")
+    await mkdir(root)
+    const { project } = await rpc.request("project/create", {
+      name: "Review",
+      roots: [root],
+    })
+    const startChat = async (projectId: string, title: string) => {
+      const { session } = await rpc.request("engineSession/create", {
+        engineId: "smoke-acp",
+        projectId,
+        title,
+      })
+      const turn = await rpc.request("engineSession/send", {
+        sessionId: session.id,
+        requestId: "hold",
+        // The ACP fixture keeps this prompt running until it receives a cancel.
+        text: "cancel",
+      })
+      if (turn.status !== "accepted") throw new Error("Expected a running turn")
+      return { sessionId: session.id, turnId: turn.turnId }
+    }
+    const outside = await startChat(workspace.id, "Workspace chat")
+    const target = await startChat(project.id, "Review chat")
+
+    await page.goto(server.url)
+    await page
+      .getByRole("button", { name: "View activity, needs attention" })
+      .click()
+    const sessions = page.getByRole("navigation", { name: "Sessions" })
+    const priority = sessions.getByRole("region", { name: "Priority" })
+    const priorityChat = (name: string) =>
+      priority.getByRole("button", { name, exact: true })
+    await expect(priorityChat("Review chat")).toBeVisible()
+    await expect(priorityChat("Workspace chat")).toBeVisible()
+    const options = page.getByRole("button", { name: "Activity view options" })
+    await options.click()
+    await page.getByRole("menuitem", { name: "Project", exact: true }).click()
+    await page
+      .getByRole("menuitemradio", { name: project.name, exact: true })
+      .click()
+    await page.reload()
+    await expect(priorityChat("Review chat")).toBeVisible()
+    await expect(priorityChat("Workspace chat")).toHaveCount(0)
+
+    await options.click()
+    await page
+      .getByRole("menuitem", { name: "Archive chats", exact: true })
+      .click()
+    const dialog = page.getByRole("dialog", {
+      name: /^Archive 1 priority chat/,
+    })
+    await dialog.getByRole("button", { name: "Archive", exact: true }).click()
+    await expect(dialog).toBeHidden()
+    await expect(priorityChat("Review chat")).toBeVisible()
+    await rpc.request("engineSession/cancel", target)
+    await expect(
+      sessions.getByRole("button", { name: "Review chat", exact: true }),
+    ).toHaveCount(0)
+    const archived = await rpc.request("workbench/list", { archived: true })
+    expect(archived.sessions.map(({ id }) => id)).toEqual([target.sessionId])
+    const kept = await rpc.request("engineSession/read", {
+      sessionId: outside.sessionId,
+    })
+    expect(kept.session.archivePending).toBeUndefined()
+  } finally {
+    client?.close()
+    await server?.stop()
+    await env.cleanup()
+  }
+})
+
 test("updates a visible ACP parent when a side chat completes and promotes the child into the project", async ({
   page,
 }) => {
