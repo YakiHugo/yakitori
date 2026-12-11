@@ -8,6 +8,8 @@ export function initializeExternalSessionTables(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS external_side_contexts (session_id TEXT PRIMARY KEY REFERENCES external_sessions(id) ON DELETE CASCADE, data TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS external_session_children ON external_sessions(engine_id, json_extract(data,'$.parentSessionId'));
     CREATE TABLE IF NOT EXISTS external_events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (session_id, seq));
+    CREATE INDEX IF NOT EXISTS external_usage_events ON external_events(session_id,seq)
+      WHERE json_valid(data) AND data->>'$.event.type' IN ('input.submitted','turn.usage','turn.status');
     CREATE TABLE IF NOT EXISTS external_requests (session_id TEXT NOT NULL, request_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (session_id, request_id));
     CREATE TABLE IF NOT EXISTS external_creations (engine_id TEXT NOT NULL, scope TEXT NOT NULL, request_id TEXT NOT NULL, session_id TEXT NOT NULL UNIQUE, params TEXT, PRIMARY KEY(engine_id, scope, request_id));
     CREATE TABLE IF NOT EXISTS external_engine_catalogs (engine_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL);

@@ -1,0 +1,93 @@
+{
+  "updatedAt": "2026-12-11T00:00:00.000Z",
+  "basis": "Standard text API prices in USD per million tokens. GPT-6 rates use short context and 30-minute cache writes. Claude cache writes use the five-minute rate.",
+  "references": [
+    "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+    "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+    "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
+    "https://developers.openai.com/api/docs/models/gpt-5-mini",
+    "https://platform.claude.com/docs/en/about-claude/pricing",
+    "https://aistudio.google.com/docs/pricing"
+  ],
+  "models": {
+    "gpt-6.2-astra": {
+      "inputPerMillion": 8,
+      "outputPerMillion": 40,
+      "cacheReadPerMillion": 0.4,
+      "cacheWritePerMillion": 10
+    },
+    "gpt-6.2-sol": {
+      "inputPerMillion": 2,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.1,
+      "cacheWritePerMillion": 2.5
+    },
+    "gpt-6.1-sol": {
+      "inputPerMillion": 2,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.1,
+      "cacheWritePerMillion": 2.5
+    },
+    "gpt-5-mini": {
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 2,
+      "cacheReadPerMillion": 0.025
+    },
+    "gpt-5.4-mini": {
+      "inputPerMillion": 0.75,
+      "outputPerMillion": 4.5,
+      "cacheReadPerMillion": 0.075
+    },
+    "claude-sonnet-4-5": {
+      "inputPerMillion": 3,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.3,
+      "cacheWritePerMillion": 3.75
+    },
+    "claude-sonnet-4-6": {
+      "inputPerMillion": 3,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.3,
+      "cacheWritePerMillion": 3.75
+    },
+    "claude-sonnet-5-5": {
+      "inputPerMillion": 2,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.1,
+      "cacheWritePerMillion": 2.5
+    },
+    "claude-haiku-4-5": {
+      "inputPerMillion": 1,
+      "outputPerMillion": 5,
+      "cacheReadPerMillion": 0.1,
+      "cacheWritePerMillion": 1.25
+    },
+    "claude-opus-4-8": {
+      "inputPerMillion": 5,
+      "outputPerMillion": 25,
+      "cacheReadPerMillion": 0.5,
+      "cacheWritePerMillion": 6.25
+    },
+    "claude-opus-5-5": {
+      "inputPerMillion": 4,
+      "outputPerMillion": 20,
+      "cacheReadPerMillion": 0.2,
+      "cacheWritePerMillion": 5
+    },
+    "gemini-4-neon": {
+      "inputPerMillion": 3,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.15
+    },
+    "gemini-4-carbon": {
+      "inputPerMillion": 4,
+      "outputPerMillion": 20,
+      "cacheReadPerMillion": 0.2
+    },
+    "gemini-4-hydrogen": {
+      "inputPerMillion": 1.5,
+      "outputPerMillion": 7.5,
+      "cacheReadPerMillion": 0.075
+    }
+  }
+}

@@ -27,6 +27,7 @@ export default defineConfig(({ mode }) => {
             // (ELECTRON_RUN_AS_NODE) in the packaged app.
             server: "src/server/desktop-entry.ts",
             "read-pdf-worker": "src/runtime/tools/read-pdf-worker.ts",
+            "usage-scan-worker": "src/server/usage/adapters/usage-scan-worker.ts",
             "script-worker": "src/runtime/script/worker.ts",
             "update-installer": "src/desktop/update-installer.ts",
           },
