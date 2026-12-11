@@ -4,9 +4,74 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 import {
   hasUnreadReply,
+  type SessionReadMark,
   useSessionReadStore,
 } from "../store/session-read-store.ts"
 import { ActivitySpinner } from "./activity-spinner.tsx"
+
+export function unreadSessionEntries(
+  session: WorkbenchSession,
+  readSeqs: Readonly<Record<string, number>>,
+  apiBase: string,
+): SessionReadMark[] {
+  const external = "engineId" in session
+  const entries = [
+    external ? { ...session, rolloutId: session.id } : session,
+    ...(session.sideChats ?? []),
+  ]
+  const unread: SessionReadMark[] = []
+  for (const entry of entries) {
+    if (
+      entry.latestCompletionSeq !== undefined &&
+      hasUnreadReply(readSeqs, apiBase, entry)
+    ) {
+      unread.push({
+        sessionId: entry.id,
+        rolloutId: entry.rolloutId,
+        completionSeq: entry.latestCompletionSeq,
+      })
+    }
+  }
+  return unread
+}
+
+export function sessionActivityFlags(session: WorkbenchSession): Readonly<{
+  waiting: boolean
+  working: boolean
+  background: boolean
+  failed: boolean
+}> {
+  const children = session.sideChats ?? []
+  const activity = "engineId" in session ? session.activity : undefined
+  return {
+    waiting:
+      session.status === "waiting" || activity?.status === "waiting_approval",
+    working:
+      session.active === true ||
+      session.status === "working" ||
+      activity?.status === "running" ||
+      children.some((side) => side.running),
+    background: activity?.status === "background",
+    failed:
+      session.status === "failed" ||
+      children.some((side) => side.lastTurnStatus === "failed"),
+  }
+}
+
+function resolveSessionStatus(
+  session: WorkbenchSession,
+  readSeqs: Readonly<Record<string, number>>,
+  apiBase: string,
+) {
+  const flags = sessionActivityFlags(session)
+  if (flags.waiting) return "waiting"
+  if (flags.working) return "working"
+  if (flags.background) return "background"
+  if (flags.failed) return "failed"
+  return unreadSessionEntries(session, readSeqs, apiBase).length > 0
+    ? "unread"
+    : "idle"
+}
 
 export function UnreadDot() {
   const { t } = useTranslation()
@@ -27,30 +92,9 @@ export function SessionStatus({
   const { t } = useTranslation()
   const apiBase = useSessionStore((state) => state.apiBase)
   const external = "engineId" in session
-  const status = useSessionReadStore(({ readSeqs }) => {
-    const children = session.sideChats ?? []
-    const activity = external ? session.activity : undefined
-    if (session.status === "waiting" || activity?.status === "waiting_approval")
-      return "waiting"
-    if (
-      session.active ||
-      session.status === "working" ||
-      activity?.status === "running" ||
-      children.some((side) => side.running)
-    )
-      return "working"
-    if (activity?.status === "background") return "background"
-    if (
-      session.status === "failed" ||
-      children.some((side) => side.lastTurnStatus === "failed")
-    )
-      return "failed"
-    const unread = [
-      external ? { ...session, rolloutId: session.id } : session,
-      ...children,
-    ].some((entry) => hasUnreadReply(readSeqs, apiBase, entry))
-    return unread ? "unread" : "idle"
-  })
+  const status = useSessionReadStore(({ readSeqs }) =>
+    resolveSessionStatus(session, readSeqs, apiBase),
+  )
   const label = {
     working: t("Working"),
     waiting: t(external ? "Waiting for approval" : "Waiting for you"),

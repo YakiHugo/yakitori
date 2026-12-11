@@ -19,7 +19,10 @@ import {
   createInitialSessionState,
   resolveEffectiveModel,
 } from "../../src/gui/store/session-state.ts"
-import { createInitialSidebarState } from "../../src/gui/store/sidebar-store.ts"
+import {
+  createInitialSidebarState,
+  needsInitialSessionPage,
+} from "../../src/gui/store/sidebar-store.ts"
 import {
   clearThreadScopes,
   readThreadScopeValue,
@@ -5673,6 +5676,11 @@ describe("new session drafts", () => {
         expect(useSidebarStore.getState().sessionsByProject[key]?.loading).toBe(
           false,
         )
+        expect(
+          needsInitialSessionPage(
+            useSidebarStore.getState().sessionsByProject[key],
+          ),
+        ).toBe(true)
       }
 
       list.resolve({ sessions: [] })
@@ -5788,27 +5796,79 @@ describe("new session drafts", () => {
     ).toMatchObject({ content: inputFixture(inputParts("first")) })
   })
 
-  it("reveals a search result in its collapsed project without duplicating later pagination", async () => {
+  it("reveals a search result while its project loads the first and subsequent pages", async () => {
     const found = {
       ...sessionDetail,
       id: "session_found",
       projectId: "project_a",
     }
-    fakeRef.current.respond = (method) =>
-      method === "workbench/list" ? { sessions: [found] } : notFound()
+    const recent = {
+      ...found,
+      id: "session_recent",
+      updatedAt: "2026-08-01T00:00:00.000Z",
+    }
+    fakeRef.current.respond = (method, params) => {
+      if (method !== "workbench/list") return notFound()
+      return (params as { cursor?: string }).cursor === "older"
+        ? { sessions: [{ ...found, title: "Listed result" }] }
+        : { sessions: [recent], nextCursor: "older" }
+    }
     useSidebarStore.setState({ collapsedProjects: { project_a: true } })
     await useSessionStore.getState().selectSession(found.id, found)
     expect(useSidebarStore.getState().currentProject).toBe("project_a")
     expect(
       useSidebarStore.getState().collapsedProjects.project_a,
     ).toBeUndefined()
+    const projectList = () =>
+      useSidebarStore.getState().sessionsByProject.project_a
+    expect(needsInitialSessionPage(projectList())).toBe(true)
+    await useSidebarStore.getState().loadSessions("project_a")
+    expect(projectList()?.sessions).toEqual([found, recent])
+    expect(needsInitialSessionPage(projectList())).toBe(false)
     await useSidebarStore.getState().loadSessions("project_a", { append: true })
-    expect(
-      useSidebarStore
-        .getState()
-        .sessionsByProject.project_a?.sessions.map((entry) => entry.id),
-    ).toEqual(["session_found"])
+    expect(projectList()?.sessions).toEqual([
+      recent,
+      { ...found, title: "Listed result" },
+    ])
   })
+})
+
+it("keeps an interrupted first page eligible and waits for explicit retry after a failure", async () => {
+  const stale = deferredResponse()
+  const retry = deferredResponse()
+  const list = () => useSidebarStore.getState().sessionsByProject[""]
+  const { loadSessions, invalidateSessionListReads } =
+    useSidebarStore.getState()
+  fakeRef.current.respond = (method) =>
+    method === "workbench/list" ? stale.promise : notFound()
+  expect(needsInitialSessionPage(list())).toBe(true)
+  const interrupted = loadSessions(undefined)
+  expect(needsInitialSessionPage(list())).toBe(false)
+  invalidateSessionListReads()
+  expect(needsInitialSessionPage(list())).toBe(true)
+  stale.resolve({ sessions: [sessionDetail] })
+  expect(await interrupted).toBe(false)
+  expect(needsInitialSessionPage(list())).toBe(true)
+
+  await useSessionStore
+    .getState()
+    .selectSession(sessionDetail.id, sessionDetail)
+  fakeRef.current.respond = () => {
+    throw new ApiRequestError("List unavailable", "internal_error")
+  }
+  expect(await loadSessions(undefined)).toBe(false)
+  expect(list()?.sessions).toEqual([sessionDetail])
+  expect(list()?.error).toBeTruthy()
+  expect(needsInitialSessionPage(list())).toBe(false)
+
+  fakeRef.current.respond = () => retry.promise
+  const retrying = loadSessions(undefined)
+  expect(list()?.error).toBeUndefined()
+  expect(needsInitialSessionPage(list())).toBe(false)
+  retry.resolve({ sessions: [] })
+  expect(await retrying).toBe(true)
+  expect(list()?.sessions).toEqual([])
+  expect(needsInitialSessionPage(list())).toBe(false)
 })
 
 it.each([

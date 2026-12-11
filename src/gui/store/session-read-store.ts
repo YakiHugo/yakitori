@@ -35,6 +35,12 @@ function initialReadSeqs(): Record<string, number> {
   return readSeqs
 }
 
+export type SessionReadMark = Readonly<{
+  sessionId: string
+  rolloutId: string
+  completionSeq: number
+}>
+
 type SessionReadStore = {
   readSeqs: Record<string, number>
   markRead(
@@ -43,21 +49,35 @@ type SessionReadStore = {
     rolloutId: string,
     completionSeq: number,
   ): void
+  markManyRead(apiBase: string, entries: readonly SessionReadMark[]): void
   syncFromStorage(): void
 }
 
 export const useSessionReadStore = create<SessionReadStore>((set, get) => ({
   readSeqs: initialReadSeqs(),
   markRead(apiBase, sessionId, rolloutId, completionSeq) {
-    const key = sessionReadKey(apiBase, sessionId, rolloutId)
-    const stored = Number(localStorage.getItem(STORAGE_PREFIX + key))
-    const persisted = Number.isSafeInteger(stored) && stored > 0 ? stored : 0
-    const current = get().readSeqs[key] ?? 0
-    const next = Math.max(current, persisted, completionSeq)
-    // Reverting keeps the session ID but starts a new sequence space.
-    if (next > persisted)
-      localStorage.setItem(STORAGE_PREFIX + key, String(next))
-    if (next > current) set({ readSeqs: { ...get().readSeqs, [key]: next } })
+    get().markManyRead(apiBase, [{ sessionId, rolloutId, completionSeq }])
+  },
+  markManyRead(apiBase, entries) {
+    if (entries.length === 0) return
+    const current = get().readSeqs
+    let nextReadSeqs: Record<string, number> | undefined
+    for (const { sessionId, rolloutId, completionSeq } of entries) {
+      if (completionSeq <= 0) continue
+      const key = sessionReadKey(apiBase, sessionId, rolloutId)
+      const stored = Number(localStorage.getItem(STORAGE_PREFIX + key))
+      const persisted = Number.isSafeInteger(stored) && stored > 0 ? stored : 0
+      const active = (nextReadSeqs ?? current)[key] ?? 0
+      const next = Math.max(active, persisted, completionSeq)
+      // Reverting keeps the session ID but starts a new sequence space.
+      if (next > persisted)
+        localStorage.setItem(STORAGE_PREFIX + key, String(next))
+      if (next > active) {
+        nextReadSeqs ??= { ...current }
+        nextReadSeqs[key] = next
+      }
+    }
+    if (nextReadSeqs !== undefined) set({ readSeqs: nextReadSeqs })
   },
   syncFromStorage() {
     const stored = initialReadSeqs()

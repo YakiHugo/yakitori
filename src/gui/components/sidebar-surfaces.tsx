@@ -117,6 +117,7 @@ type MenuAction = Readonly<{
   icon?: ReactNode
   destructive?: boolean
   checked?: boolean
+  disabled?: boolean
   separatorBefore?: boolean
   action(): void
 }>
@@ -134,9 +135,13 @@ export function SidebarMenu({
   items,
   children,
   triggerContent,
+  triggerClassName,
+  triggerTitle,
 }: Readonly<{
   label: string
   triggerContent?: ReactNode
+  triggerClassName?: string
+  triggerTitle?: string
   items: readonly MenuItem[]
   children: ReactNode
 }>) {
@@ -225,9 +230,11 @@ export function SidebarMenu({
         ref={trigger}
         type="button"
         className={
-          triggerContent ? "sidebar-brand" : "sidebar-icon sidebar-row-action"
+          triggerClassName ??
+          (triggerContent ? "sidebar-brand" : "sidebar-icon sidebar-row-action")
         }
         aria-label={label}
+        title={triggerTitle}
         aria-haspopup="menu"
         aria-expanded={anchor !== undefined && !closing}
         onClick={(event) => {
@@ -381,7 +388,9 @@ function MenuPanel({
           return
         }
         const buttons = [
-          ...event.currentTarget.querySelectorAll<HTMLButtonElement>("button"),
+          ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+            "button:not(:disabled)",
+          ),
         ]
         const index = buttons.indexOf(
           document.activeElement as HTMLButtonElement,
@@ -406,6 +415,7 @@ function MenuPanel({
         <button
           key={"id" in item ? (item.id ?? item.label) : item.label}
           type="button"
+          disabled={"disabled" in item && item.disabled}
           {...("checked" in item
             ? { role: "menuitemradio", "aria-checked": item.checked }
             : { role: "menuitem" })}
@@ -431,6 +441,7 @@ function MenuPanel({
             }
           }}
           onClick={(event) => {
+            if ("disabled" in item && item.disabled) return
             if ("items" in item) onSubmenu?.(item, event.currentTarget, true)
             else {
               onClose()
