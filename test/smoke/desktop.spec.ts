@@ -309,6 +309,7 @@ test("embedded browser context menu commands attach editable excerpts to main an
             .getAllWebContents()
             .find((contents) => contents.getURL() === url)
           if (!contents) throw new Error("Missing embedded browser")
+          contents.focus()
           const point: { x: number; y: number } =
             await contents.executeJavaScript(`(() => {
               const range = document.createRange()
@@ -317,11 +318,10 @@ test("embedded browser context menu commands attach editable excerpts to main an
               selection.removeAllRanges()
               selection.addRange(range)
               const rect = range.getClientRects()[0]
-              return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+              return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
             })()`)
           const command = Promise.withResolvers<() => void>()
           const originalPopup = Menu.prototype.popup
-          contents.debugger.attach()
           const timeout = setTimeout(
             () =>
               command.reject(new Error("The page did not open a context menu")),
@@ -343,23 +343,14 @@ test("embedded browser context menu commands attach editable excerpts to main an
               }
               command.resolve(() => item.click({}, options?.window, contents))
             }
-            const mouse = (type: "mousePressed" | "mouseReleased") =>
-              contents.debugger.sendCommand("Input.dispatchMouseEvent", {
-                type,
-                ...point,
-                button: "right",
-                buttons: type === "mousePressed" ? 2 : 0,
-                clickCount: 1,
-              })
-            const [choose] = await Promise.all([
-              command.promise,
-              mouse("mousePressed").then(() => mouse("mouseReleased")),
-            ])
+            const click = { ...point, button: "right" as const }
+            contents.sendInputEvent({ ...click, type: "mouseDown" })
+            contents.sendInputEvent({ ...click, type: "mouseUp" })
+            const choose = await command.promise
             choose()
           } finally {
             clearTimeout(timeout)
             Menu.prototype.popup = originalPopup
-            contents.debugger.detach()
           }
         },
         { url, label },
