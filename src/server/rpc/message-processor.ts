@@ -4,6 +4,7 @@ import type {
   InitializeResponse,
 } from "../../protocol/rpc-methods.ts"
 import type { BrowserControl } from "../browser-control.ts"
+import { browserOwnerChangedMethod } from "../../protocol/rpc-wire.ts"
 import type { ChatGPTConnections } from "../chatgpt-connections.ts"
 import type { ComputerControl } from "../computer-control.ts"
 // Injection mirrors createYakitoriHttpServer so the production wiring stage
@@ -300,7 +301,7 @@ export class MessageProcessor {
       this.inflightClientRequests -= 1
     }
     if (request.method === "initialize") {
-      this.handleInitialize(connection, request)
+      this.handleInitialize(connectionId, connection, request)
       settle()
       return
     }
@@ -472,6 +473,7 @@ export class MessageProcessor {
   }
 
   private handleInitialize(
+    connectionId: number,
     connection: ConnectionRecord,
     request: JsonRpcRequest,
   ): void {
@@ -509,6 +511,9 @@ export class MessageProcessor {
         platformOs: process.platform,
       } satisfies InitializeResponse),
     )
+    if (this.browserControl)
+      for (const change of this.browserControl.owners())
+        this.notify(connectionId, browserOwnerChangedMethod, change)
   }
 
   private errorMessageFor(

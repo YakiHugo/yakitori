@@ -18,6 +18,7 @@ import {
 import { requireAssetBaseUrl } from "../protocol/asset-url.ts"
 import { computerUseServerName } from "../protocol/connections.ts"
 import {
+  browserOwnerChangedMethod,
   goalChangedMethod,
   sessionCompletedMethod,
   sessionHistoryResetMethod,
@@ -354,7 +355,9 @@ export async function createYakitoriApplication(
     // ownership across model steps so focus/input from two turns cannot mix.
     const computerControl = new ComputerControl()
     const desktopBrowser = options.desktopBrowser
-      ? new BrowserControl(options.desktopBrowser)
+      ? new BrowserControl(options.desktopBrowser, (change) =>
+          broadcastNotification(browserOwnerChangedMethod, change),
+        )
       : undefined
     if (
       userConfiguration.mcpServers?.[computerUseServerName]?.enabled === false

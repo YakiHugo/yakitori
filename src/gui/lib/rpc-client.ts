@@ -5,6 +5,7 @@ import type {
 import packageJson from "../../../package.json" with { type: "json" }
 import type { ApiErrorCode } from "../../protocol/application.ts"
 import type { ComputerUseStatus } from "../../protocol/connections.ts"
+import type { BrowserOwner } from "../../protocol/desktop-browser.ts"
 import type { AppSessionEventEnvelope } from "../../protocol/events.ts"
 import type { LiveSessionEvent } from "../../protocol/live-events.ts"
 import {
@@ -14,6 +15,7 @@ import {
   type RequestId,
 } from "../../protocol/rpc-messages.ts"
 import type {
+  BrowserOwnerChangedNotification,
   GoalChangedNotification,
   McpStatusChangedNotification,
   ProjectChangedNotification,
@@ -27,6 +29,7 @@ import type {
   SidebarChangedNotification,
 } from "../../protocol/rpc-methods.ts"
 import {
+  browserOwnerChangedMethod,
   computerStatusChangedMethod,
   goalChangedMethod,
   mcpStatusChangedMethod,
@@ -90,6 +93,10 @@ type AppMethod = Exclude<
 >
 
 export type AppRpcClient = {
+  watchBrowserOwner(
+    tabId: string,
+    listener: (owner: BrowserOwner | null) => void,
+  ): () => void
   subscribeToEngineEvents(
     listener: (change: EngineSessionChange) => void,
   ): () => void
@@ -209,6 +216,10 @@ export function createAppRpcClient(options: {
     number,
     { resolve(value: unknown): void; reject(reason: unknown): void }
   >()
+  const browserOwners = new Map<string, BrowserOwner>()
+  const browserOwnerListeners = new Set<
+    (change: BrowserOwnerChangedNotification) => void
+  >()
   const engineEvents = new Set<(change: EngineSessionChange) => void>()
   const engineSummaries = new Set<(summary: EngineSessionSummary) => void>()
   const streams = new Map<string, StreamRecord>()
@@ -248,6 +259,14 @@ export function createAppRpcClient(options: {
 
   function send(frame: unknown): void {
     socket?.send(JSON.stringify(frame))
+  }
+
+  function clearBrowserOwners(): void {
+    for (const tabId of browserOwners.keys()) {
+      browserOwners.delete(tabId)
+      for (const listener of browserOwnerListeners)
+        listener({ tabId, owner: null })
+    }
   }
 
   function ensureConnection(): Promise<void> {
@@ -363,6 +382,7 @@ export function createAppRpcClient(options: {
     if (socket !== ws) return
     socket = undefined
     ready = false
+    clearBrowserOwners()
     if (heartbeatTimer !== undefined) clearTimeout(heartbeatTimer)
     if (heartbeatDeadline !== undefined) clearTimeout(heartbeatDeadline)
     heartbeatTimer = undefined
@@ -468,6 +488,13 @@ export function createAppRpcClient(options: {
   }
 
   function onNotification(message: { method: string; params?: unknown }): void {
+    if (message.method === browserOwnerChangedMethod) {
+      const change = message.params as BrowserOwnerChangedNotification
+      if (change.owner) browserOwners.set(change.tabId, change.owner)
+      else browserOwners.delete(change.tabId)
+      for (const listener of browserOwnerListeners) listener(change)
+      return
+    }
     if (message.method === "session/historyReset") {
       const { sessionId } = message.params as { sessionId: string }
       resetSessionHistory(sessionId)
@@ -745,6 +772,14 @@ export function createAppRpcClient(options: {
 
   return {
     request,
+    watchBrowserOwner(tabId, listener) {
+      const update = (change: BrowserOwnerChangedNotification) => {
+        if (change.tabId === tabId) listener(change.owner)
+      }
+      browserOwnerListeners.add(update)
+      listener(browserOwners.get(tabId) ?? null)
+      return () => browserOwnerListeners.delete(update)
+    },
     subscribeToGoalChanges(listener) {
       goalChangeListeners.add(listener)
       return () => {
@@ -863,6 +898,7 @@ export function createAppRpcClient(options: {
     },
     close() {
       closed = true
+      clearBrowserOwners()
       if (reconnectTimer !== undefined) clearTimeout(reconnectTimer)
       if (heartbeatTimer !== undefined) clearTimeout(heartbeatTimer)
       if (heartbeatDeadline !== undefined) clearTimeout(heartbeatDeadline)

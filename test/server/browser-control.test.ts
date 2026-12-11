@@ -119,6 +119,9 @@ it("allows another turn to use a tab after a read completes and retains an activ
   reading.resolve()
   await read
   await expect(control.request(write, second)).resolves.toEqual({ ok: true })
+  await expect(control.takeOver(tab.tabId, first)).rejects.toMatchObject({
+    code: "browser_target_changed",
+  })
   await expect(
     control.request({ action: "observe", target: tab }, first),
   ).rejects.toMatchObject({ code: "browser_busy" })
@@ -184,7 +187,7 @@ it("interrupts the idle tab observer and waits for debugger cleanup on takeover"
   control.track(first, async () => interrupted.resolve())
   control.track(second, async () => {})
   await control.request({ action: "observe", target: tab }, first)
-  const takeover = control.takeOver(tab.tabId)
+  const takeover = control.takeOver(tab.tabId, first)
   await interrupted.promise
   const write = {
     action: "stop" as const,

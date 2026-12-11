@@ -7,7 +7,7 @@ import { usePreferencesStore } from "../store/preferences-store.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 
 export function PreferencesEffects() {
-  const { locale } = useTranslation()
+  const { locale, t } = useTranslation()
   const appearance = usePreferencesStore((state) => state.appearance)
   const apiBase = useSessionStore((state) => state.apiBase)
   useEffect(
@@ -26,7 +26,19 @@ export function PreferencesEffects() {
   )
   useEffect(() => {
     document.documentElement.lang = locale
-  }, [locale])
+    void window.yakitoriDesktop?.browser
+      ?.setContextMenuLabels({
+        add: t("Add to conversation"),
+        chat: t("Ask in side chat"),
+        copy: t("Copy"),
+        back: t("Back"),
+        forward: t("Forward"),
+        reload: t("Reload"),
+      })
+      .catch((cause: unknown) =>
+        console.error("Could not update the browser context menu", cause),
+      )
+  }, [locale, t])
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)")
     const apply = () =>

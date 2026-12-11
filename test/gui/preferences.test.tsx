@@ -128,6 +128,8 @@ describe("saved preferences", () => {
 
 describe("interface language", () => {
   it("follows changes to supported system languages until the user overrides it", () => {
+    const setContextMenuLabels = vi.fn(async () => {})
+    vi.stubGlobal("yakitoriDesktop", { browser: { setContextMenuLabels } })
     const languages = vi.spyOn(navigator, "languages", "get")
     languages.mockReturnValue(["fr-FR", "zh-Hans-CN", "en-US"])
     useUiOverlayStore.setState({ settingsSection: "general" })
@@ -149,6 +151,12 @@ describe("interface language", () => {
       screen.getByRole("region", { name: "General settings" }),
     ).toBeDefined()
     expect(document.documentElement.lang).toBe("en")
+    expect(setContextMenuLabels).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        add: "Add to conversation",
+        chat: "Ask in side chat",
+      }),
+    )
 
     act(() =>
       usePreferencesStore.getState().updatePreferences({ language: "zh-CN" }),
@@ -156,6 +164,12 @@ describe("interface language", () => {
     window.dispatchEvent(new Event("languagechange"))
     expect(screen.getByRole("region", { name: "通用设置" })).toBeDefined()
     expect(document.documentElement.lang).toBe("zh-CN")
+    expect(setContextMenuLabels).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        add: "引用到主对话",
+        chat: "在侧边聊天中询问",
+      }),
+    )
   })
 })
 

@@ -3,14 +3,12 @@ import {
   ArrowRight,
   ExternalLink,
   Globe,
-  Hand,
   LoaderCircle,
-  MessageSquare,
-  Plus,
   RotateCw,
   X,
 } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import type { BrowserOwner } from "../../protocol/desktop-browser.ts"
 import type {
   WorkspaceBrowserSelection,
   WorkspaceBrowserState,
@@ -37,6 +35,8 @@ export function BrowserPanel({
 }: BrowserPanelProps) {
   const { t } = useTranslation()
   const bridge = window.yakitoriDesktop?.browser
+  const apiBase = useSessionStore((store) => store.apiBase)
+  const [owner, setOwner] = useState<BrowserOwner | null>(null)
   const [state, setState] = useState<WorkspaceBrowserState>({
     tabId,
     url: "",
@@ -58,6 +58,11 @@ export function BrowserPanel({
   useLayoutEffect(() => {
     callbacks.current = { onTitleChange, onSelection }
   })
+
+  useEffect(() => {
+    if (bridge)
+      return getAppRpcClient(apiBase).watchBrowserOwner(tabId, setOwner)
+  }, [apiBase, bridge, tabId])
 
   useEffect(() => {
     if (!bridge) {
@@ -290,63 +295,30 @@ export function BrowserPanel({
             <ArrowRight size={14} />
           )}
         </button>
-        {bridge && (
+        {bridge && (owner || takingOver) && (
           <button
             type="button"
-            className="sidebar-icon"
-            aria-label={t("Take over browser tab")}
-            title={t("Stop the turn controlling this tab")}
-            disabled={!ready || takingOver}
-            onClick={() =>
+            className="h-8 shrink-0 rounded-md border px-2 text-xs hover:bg-muted disabled:opacity-60"
+            disabled={!ready || !owner || takingOver}
+            onClick={() => {
+              if (!owner) return
               void perform(async () => {
                 setTakingOver(true)
                 try {
-                  await getAppRpcClient(
-                    useSessionStore.getState().apiBase,
-                  ).request("browser/takeover", { tabId })
+                  await getAppRpcClient(apiBase).request("browser/takeover", {
+                    tabId,
+                    expectedOwner: owner,
+                  })
                 } finally {
                   setTakingOver(false)
                 }
               })
-            }
+            }}
           >
-            {takingOver ? (
-              <LoaderCircle size={14} className="animate-spin" />
-            ) : (
-              <Hand size={14} />
-            )}
+            {takingOver ? t("Taking over…") : t("Stop turn and take over")}
           </button>
         )}
       </form>
-      {bridge && state.url && (
-        <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2 text-[11px] text-muted-foreground">
-          <span className="mr-auto truncate">
-            {t("Select page text to discuss it")}
-          </span>
-          <button
-            type="button"
-            title={t("Add selected text to conversation")}
-            aria-label={t("Add selected text to conversation")}
-            className="sidebar-icon"
-            onClick={() =>
-              void perform(() => bridge.selection({ tabId, action: "add" }))
-            }
-          >
-            <Plus size={14} />
-          </button>
-          <button
-            type="button"
-            title={t("Ask about selected text in side chat")}
-            aria-label={t("Ask about selected text in side chat")}
-            className="sidebar-icon"
-            onClick={() =>
-              void perform(() => bridge.selection({ tabId, action: "chat" }))
-            }
-          >
-            <MessageSquare size={14} />
-          </button>
-        </div>
-      )}
       {(error || state.error || viewportError) && (
         <div
           role="status"
@@ -391,7 +363,7 @@ export function BrowserPanel({
             <strong>{t("A page beside your conversation")}</strong>
             <p>
               {t(
-                "Enter a website or local app URL above. Select text on a page to add context or ask a question.",
+                "Enter a website or local app URL above. Right-click selected text to quote it or ask in side chat.",
               )}
             </p>
           </div>

@@ -25,6 +25,7 @@ import { BrowserTelemetry } from "./browser-telemetry.ts"
 import { BrowserViewRequests } from "./browser-view-requests.ts"
 import { requireTrustedSender } from "./resource-opener.ts"
 import type {
+  WorkspaceBrowserContextMenuLabels,
   WorkspaceBrowserSelection,
   WorkspaceBrowserShortcut,
   WorkspaceBrowserShowResult,
@@ -53,6 +54,7 @@ export function registerWorkspaceBrowser(
   window: BrowserWindow,
 ): DesktopBrowser {
   const tabs = new Map<string, BrowserTab>()
+  let contextMenuLabels: WorkspaceBrowserContextMenuLabels | undefined
   // Reads enter the workspace catalog only when a successful caller keeps them.
   const reading = new Map<string, { tab: BrowserTab; owner: BrowserOwner }>()
   const loads = new Set<string>()
@@ -267,26 +269,6 @@ export function registerWorkspaceBrowser(
       publish(tabId, tab)
     })
   }
-  function emitSelection(
-    tabId: string,
-    tab: BrowserTab,
-    text: string,
-    action: WorkspaceBrowserSelection["action"],
-    source = {
-      url: tab.view.webContents.getURL(),
-      title: tab.view.webContents.getTitle(),
-    },
-  ) {
-    // Bound copied page text so an accidental Select All cannot flood IPC/chat.
-    const selected = text.trim().slice(0, 32_000)
-    if (!selected || window.isDestroyed() || tabs.get(tabId) !== tab) return
-    window.webContents.send("yakitori:browser-selection", {
-      tabId,
-      text: selected,
-      ...source,
-      action,
-    } satisfies WorkspaceBrowserSelection)
-  }
   function create(
     tabId: string,
     url?: string,
@@ -425,7 +407,7 @@ export function registerWorkspaceBrowser(
       // Page contextmenu handlers still receive the trusted pointer event.
       // An agent-owned target must not open the host's native menu over the
       // user's desktop, even when its CDP acknowledgement arrives first.
-      if (isAgentOwned(tab)) return
+      if (isAgentOwned(tab) || !contextMenuLabels) return
       // Electron supplies the actual selection, including selections in frames.
       // Capture its source now; navigation after opening the menu cannot retarget it.
       const source = {
@@ -433,24 +415,37 @@ export function registerWorkspaceBrowser(
         title: contents.getTitle(),
       }
       const selected = params.selectionText
-      Menu.buildFromTemplate([
-        ...(selected.trim()
+      // Bound chat excerpts so an accidental Select All cannot flood IPC.
+      const text = selected.trim().slice(0, 32_000)
+      const sendSelection = (action: WorkspaceBrowserSelection["action"]) => {
+        if (window.isDestroyed() || tabs.get(tabId) !== tab) return
+        window.webContents.send("yakitori:browser-selection", {
+          tabId,
+          text,
+          ...source,
+          action,
+        } satisfies WorkspaceBrowserSelection)
+      }
+      Menu.buildFromTemplate(
+        text
           ? [
               {
-                label: "Add to conversation",
-                click: () => emitSelection(tabId, tab, selected, "add", source),
+                label: contextMenuLabels.add,
+                click: () => sendSelection("add"),
               },
               {
-                label: "Ask in side chat",
-                click: () =>
-                  emitSelection(tabId, tab, selected, "chat", source),
+                label: contextMenuLabels.chat,
+                click: () => sendSelection("chat"),
               },
-              { type: "separator" as const },
-              { label: "Copy", click: () => clipboard.writeText(selected) },
+              { type: "separator" },
+              {
+                label: contextMenuLabels.copy,
+                click: () => clipboard.writeText(selected),
+              },
             ]
           : [
               {
-                label: "Back",
+                label: contextMenuLabels.back,
                 enabled: contents.navigationHistory.canGoBack(),
                 click: () => {
                   if (tabs.get(tabId) === tab)
@@ -458,7 +453,7 @@ export function registerWorkspaceBrowser(
                 },
               },
               {
-                label: "Forward",
+                label: contextMenuLabels.forward,
                 enabled: contents.navigationHistory.canGoForward(),
                 click: () => {
                   if (tabs.get(tabId) === tab)
@@ -466,20 +461,36 @@ export function registerWorkspaceBrowser(
                 },
               },
               {
-                label: "Reload",
+                label: contextMenuLabels.reload,
                 click: () => {
                   if (tabs.get(tabId) !== tab) return
                   delete tab.error
                   contents.reload()
                 },
               },
-            ]),
-      ]).popup({ window })
+            ],
+      ).popup({ window })
     })
     if (initialUrl) navigate(tabId, tab, initialUrl)
     return tab
   }
   const handlers = {
+    "set-context-menu-labels"(input: Record<string, unknown>) {
+      function label(key: keyof WorkspaceBrowserContextMenuLabels): string {
+        const value = input[key]
+        if (typeof value !== "string" || !value.trim())
+          throw new TypeError(`Invalid browser context menu label: ${key}.`)
+        return value
+      }
+      contextMenuLabels = {
+        add: label("add"),
+        chat: label("chat"),
+        copy: label("copy"),
+        back: label("back"),
+        forward: label("forward"),
+        reload: label("reload"),
+      }
+    },
     "show-claim"(input: Record<string, unknown>) {
       if (
         Object.keys(input).length !== 1 ||
@@ -621,31 +632,6 @@ export function registerWorkspaceBrowser(
         window.webContents.focus()
       tab.view.setVisible(visible)
     },
-    async selection(input: Record<string, unknown>) {
-      const tabId = requireTabId(input)
-      const tab = requireTab(tabId)
-      if (input.action !== "add" && input.action !== "chat")
-        throw new TypeError("Unknown selection action.")
-      const source = {
-        url: tab.view.webContents.getURL(),
-        title: tab.view.webContents.getTitle(),
-      }
-      // Fixed code in an isolated world reads selected text without exposing IPC
-      // or executing page-provided JavaScript in the trusted renderer.
-      const text: unknown =
-        await tab.view.webContents.executeJavaScriptInIsolatedWorld(999, [
-          { code: "globalThis.getSelection()?.toString() ?? ''" },
-        ])
-      if (
-        tabs.get(tabId) !== tab ||
-        tab.view.webContents.isDestroyed() ||
-        source.url !== tab.view.webContents.getURL()
-      )
-        throw new Error("The page changed. Select the text again.")
-      if (typeof text !== "string" || !text.trim())
-        throw new Error("Select text on the page first.")
-      emitSelection(tabId, tab, text, input.action, source)
-    },
     close(input: Record<string, unknown>) {
       const tabId = requireTabId(input)
       const tab = tabs.get(tabId)
@@ -682,6 +668,7 @@ export function registerWorkspaceBrowser(
       } satisfies WorkspaceBrowserState)
   }
   function closeWorkspaceTabs() {
+    contextMenuLabels = undefined
     for (const [tabId, tab] of tabs) closeTab(tabId, tab)
     for (const { tab } of reading.values())
       if (!tab.view.webContents.isDestroyed())

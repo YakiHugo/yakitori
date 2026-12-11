@@ -49,12 +49,12 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
     return ipcRenderer.invoke("yakitori:write-clipboard-text", text)
   },
   browser: {
+    setContextMenuLabels: (labels) =>
+      ipcRenderer.invoke("yakitori:browser-set-context-menu-labels", labels),
     create: (input) => ipcRenderer.invoke("yakitori:browser-create", input),
     navigate: (input) => ipcRenderer.invoke("yakitori:browser-navigate", input),
     action: (input) => ipcRenderer.invoke("yakitori:browser-action", input),
     viewport: (input) => ipcRenderer.invoke("yakitori:browser-viewport", input),
-    selection: (input) =>
-      ipcRenderer.invoke("yakitori:browser-selection", input),
     close: (input) => ipcRenderer.invoke("yakitori:browser-close", input),
     claimShow: (input) =>
       ipcRenderer.invoke("yakitori:browser-show-claim", input),
