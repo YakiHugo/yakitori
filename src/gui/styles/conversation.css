@@ -292,9 +292,16 @@
   gap: 8px;
   margin-bottom: 4px;
 }
+.message-image-row {
+  flex-wrap: nowrap;
+  justify-content: safe flex-end;
+  overflow-x: auto;
+}
+.message-image-row > * {
+  flex: none;
+}
 .message-image {
   position: relative;
-  flex: none;
   width: 96px;
   height: 96px;
   overflow: hidden;
@@ -327,9 +334,9 @@
 .message-image:hover {
   border-color: var(--ring);
 }
-.message-image:focus-visible {
+.message-image-row > button:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 3px;
+  outline-offset: -3px;
 }
 @media (prefers-reduced-motion: reduce) {
   .conversation-disclosure {

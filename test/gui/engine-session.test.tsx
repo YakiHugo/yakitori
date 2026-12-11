@@ -40,6 +40,7 @@ import type {
   EngineEvent,
   EngineSessionSnapshot,
 } from "../../src/protocol/engine.ts"
+import { createUserInput } from "../../src/protocol/user-input.ts"
 import { externalWorkbenchSession } from "../../src/protocol/workbench.ts"
 import {
   createEngineSessionProjection,
@@ -674,10 +675,23 @@ describe("external engine workspace", () => {
     }
   })
 
+  const sameCaptionWithNewImage = createUserInput("Send this once", [
+    {
+      name: "review.png",
+      mediaType: "image/png",
+      sizeBytes: 4,
+      file: { rolloutId: "draft", path: "attachments/staging/review.png" },
+    },
+  ])
   it.each([
     { status: "accepted", draft: "Send this once", expected: "" },
     { status: "terminal", draft: " Send this once ", expected: "" },
     { status: "accepted", draft: "Later edit", expected: "Later edit" },
+    {
+      status: "accepted",
+      draft: sameCaptionWithNewImage,
+      expected: sameCaptionWithNewImage,
+    },
     { status: "rejected", draft: "Send this once", expected: "Send this once" },
     { status: "unknown", draft: "Send this once", expected: "Send this once" },
   ] as const)("reconciles a $status send receipt with the restored draft: $draft", async ({
@@ -712,12 +726,16 @@ describe("external engine workspace", () => {
     await selectEngineSession(first)
     useEngineStore.setState({ draft: textInputDraft("Send this once") })
     const sending = sendEngineInput("Send this once")
-    useEngineStore.setState({ draft: textInputDraft(draft) })
+    useEngineStore.setState({
+      draft: typeof draft === "string" ? textInputDraft(draft) : draft,
+    })
     await selectEngineSession({ ...first, id: "second" })
     response.reject(new Error("Send response lost"))
     await sending
     await selectEngineSession(first)
-    expect(useEngineStore.getState().draft.text).toBe(expected)
+    expect(useEngineStore.getState().draft).toEqual(
+      typeof expected === "string" ? textInputDraft(expected) : expected,
+    )
     expect(useEngineStore.getState().pendingRequestId).toBe(
       status === "unknown" ? requestId : undefined,
     )

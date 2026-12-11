@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from "vitest"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
-import { draftToEditorParts } from "../../src/gui/input-draft.ts"
 import { fingerprintOperation } from "../../src/kernel/operation.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { createThreadServerHandlers } from "../../src/server/handlers.ts"
@@ -22,10 +21,10 @@ describe("stored input recovery", () => {
   it.each([
     "parts",
     "text",
-  ] as const)("restores %s input, editor positions and references without rewriting history or repeating an accepted queued request", async (format) => {
+  ] as const)("restores %s input, images and references without rewriting history or repeating an accepted queued request", async (format) => {
     const f = await recoveryFixture(format)
     f.writeQueue("request_saved")
-    const originalBytes = await f.store.readThread(f.id)
+    const originalThread = await f.store.readThread(f.id)
     const queued = f.queue.list(f.id)[0]
     expect(queued?.input.content).toEqual(f.expected)
     const detail = await f.handlers.readSession({ sessionId: f.id })
@@ -36,18 +35,6 @@ describe("stored input recovery", () => {
       (event) => event.type === "input.admitted",
     )
     expect(admission).toMatchObject({ data: { content: f.expected } })
-    expect(draftToEditorParts(f.expected)).toEqual(
-      format === "parts"
-        ? [
-            { type: "text", text: "👀before " },
-            { type: "image", ...f.image, detail: "high" },
-            { type: "text", text: " after" },
-          ]
-        : [
-            { type: "text", text: "👀before after" },
-            { type: "image", ...f.image, detail: "high" },
-          ],
-    )
     const retry = await f.handlers.admitInput({
       sessionId: f.id,
       requestId: "request_saved",
@@ -57,7 +44,7 @@ describe("stored input recovery", () => {
     expect(retry).toMatchObject({ ok: false, error: { code: "conflict" } })
     await expect.poll(() => f.queue.list(f.id).length).toBe(0)
     expect(f.runs()).toBe(0)
-    expect(await f.store.readThread(f.id)).toEqual(originalBytes)
+    expect(await f.store.readThread(f.id)).toEqual(originalThread)
     expect(await f.assets.read(f.image.file)).toEqual(f.png)
     const thread = f.manager.getThread(f.id)
     if (thread === undefined) throw new Error("Missing resumed thread")
@@ -276,15 +263,9 @@ async function recoveryFixture(format: "parts" | "text", fingerprint = true) {
   ])
   await store.shutdownThread(id)
   const expected = createUserInput(
-    format === "parts" ? "👀before [Image 1] after" : "👀before after[Image 1]",
+    format === "parts" ? "👀before  after" : "👀before after",
     [{ ...image, detail: "high" }],
-    [
-      {
-        startOffset: format === "parts" ? 9 : 14,
-        endOffset: format === "parts" ? 18 : 23,
-        attachmentIndex: 0,
-      },
-    ],
+    [],
     references,
   )
   return {

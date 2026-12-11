@@ -231,6 +231,81 @@ test("browser attachment picker uploads bytes and removes abandoned staging file
   }
 })
 
+test("image-only messages show their thumbnails in one row without a text bubble", async ({
+  page,
+}) => {
+  const environment = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: environment.root,
+      env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    await page.goto(server.url)
+    const bytes = await readFile(
+      join(environment.root, "workspace", "smoke.png"),
+    )
+    const names = ["one.png", "two.png", "three.png", "four.png", "five.png"]
+    await page.getByRole("button", { name: "Add context" }).click()
+    const chooser = page.waitForEvent("filechooser")
+    await page.getByRole("option", { name: "Add images or PDFs" }).click()
+    await (await chooser).setFiles(
+      names.map((name) => ({ name, mimeType: "image/png", buffer: bytes })),
+    )
+    await page.getByRole("button", { name: "Send", exact: true }).click()
+
+    const transcript = page.locator(".conversation-content")
+    await expect(
+      transcript.getByText("Hello from faux.", { exact: true }),
+    ).toBeVisible()
+    // A wide transcript could fit all five thumbnails even if the row wraps.
+    await page.setViewportSize({ width: 480, height: 800 })
+    const images = transcript
+      .getByRole("img", { name: /\.png$/ })
+      .filter({ visible: true })
+    await expect
+      .poll(() =>
+        images.evaluateAll((nodes) =>
+          nodes.map((node) =>
+            node instanceof HTMLImageElement && node.naturalWidth > 0
+              ? node.alt
+              : null,
+          ),
+        ),
+      )
+      .toEqual(names)
+    await expect(
+      transcript.locator(".message-bubble").filter({ visible: true }),
+    ).toHaveCount(0)
+    await expect(transcript).not.toContainText(/\[Image \d+\]/, {
+      useInnerText: true,
+    })
+    const bounds = await images.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const { left, right, top } = node.getBoundingClientRect()
+        return { left, right, top }
+      }),
+    )
+    for (const [index, current] of bounds.entries()) {
+      const previous = bounds[index - 1]
+      if (!previous) continue
+      expect(current.top).toBeCloseTo(previous.top, 0)
+      expect(current.left).toBeGreaterThanOrEqual(previous.right)
+    }
+    const lastPreview = { name: "Preview five.png", exact: true }
+    await transcript.getByRole("button", lastPreview).click()
+    await expect(page.getByRole("dialog", lastPreview)).toBeVisible()
+  } finally {
+    try {
+      await server?.stop()
+    } finally {
+      await environment.cleanup()
+    }
+  }
+})
+
 type BrowserViewSmoke = {
   tabs: string[]
   claims: string[]

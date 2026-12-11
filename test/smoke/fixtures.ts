@@ -1158,7 +1158,8 @@ export async function runProviderFlow(
       }),
     ).toContainText("smoke-model")
 
-    await runOrderedInputFlow(page, testInfo)
+    const imageCaption = "Before attachment. Keep [Image 1]. After attachment."
+    await runOrderedInputFlow(page, testInfo, imageCaption)
     const orderedRequest = JSON.parse(requests.at(-1)?.body ?? "{}") as {
       messages: { role: string; content: unknown }[]
     }
@@ -1174,7 +1175,7 @@ export async function runProviderFlow(
           detail: "high",
         },
       },
-      { type: "text", text: "Before attachment. After attachment. [Image 1]" },
+      { type: "text", text: imageCaption },
     ])
 
     await runPdfInputFlow(page, testInfo, browserPdf)
@@ -1385,6 +1386,7 @@ async function openProviderSettings(page: Page): Promise<void> {
 async function runOrderedInputFlow(
   page: Page,
   testInfo: TestInfo,
+  imageCaption: string,
 ): Promise<void> {
   const toolImage = page
     .getByRole("region", { name: "Tool attachments", exact: true })
@@ -1425,7 +1427,7 @@ async function runOrderedInputFlow(
       name: "Message the Mate",
       exact: true,
     })
-    await editor.fill("Before attachment. After attachment.")
+    await editor.fill(imageCaption)
     await editor.evaluate((node) => {
       const text = node.querySelector("p")?.firstChild
       if (text?.nodeType !== Node.TEXT_NODE)
@@ -1453,14 +1455,13 @@ async function runOrderedInputFlow(
         }),
       )
     }, sourceUrl)
-    // Pasted images stay out of the text document; the attachment strip above
-    // the editor carries the thumbnail, and the marker joins the draft end.
     await expect(
       page.getByRole("button", {
         name: "Preview ordered-smoke.png",
         exact: true,
       }),
     ).toBeVisible()
+    await expect(editor).toHaveText(imageCaption)
     await page.getByRole("button", { name: "Send", exact: true }).click()
     // Wide viewports also contain hidden navigation previews of each answer.
     // Count actual response regions, retaining the duplicate-reply check.
@@ -1490,7 +1491,7 @@ async function runOrderedInputFlow(
               node.querySelector("img") ? "image" : node.textContent,
             ),
           ),
-      ).toEqual(["image", "Before attachment. After attachment. [Image 1]"])
+      ).toEqual(["image", imageCaption])
       const image = message.getByRole("img", {
         name: "ordered-smoke.png",
         exact: true,

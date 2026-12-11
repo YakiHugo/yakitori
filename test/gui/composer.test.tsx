@@ -10,8 +10,7 @@ import {
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { SessionSidebar } from "../../src/protocol/sidebar.ts"
-import type { InputDraft } from "../../src/core/user-input.ts"
+import { createUserInput, type InputDraft } from "../../src/core/user-input.ts"
 import { Composer } from "../../src/gui/components/composer.tsx"
 import { skillMentionText } from "../../src/gui/components/prompt-document.ts"
 import {
@@ -20,7 +19,6 @@ import {
   reduceExecutionView,
 } from "../../src/gui/execution-view.ts"
 import { ConversationScrollContext } from "../../src/gui/hooks/conversation-scroll-context.ts"
-import { draftToEditorParts } from "../../src/gui/input-draft.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
   defaultPreferences,
@@ -39,6 +37,7 @@ import {
   type InputContent,
   InputRole,
 } from "../../src/kernel/events.ts"
+import type { SessionSidebar } from "../../src/protocol/sidebar.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
@@ -693,29 +692,12 @@ describe("composer", () => {
     render(<Composer />)
     await user.click(screen.getByRole("button", { name: "Add context" }))
     await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
-    await waitFor(() => {
-      expect(
-        (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
-          (attachment) => attachment.mediaType !== "application/pdf",
-        ),
-      ).toHaveLength(1)
-    })
+    await screen.findByRole("button", { name: "Preview screenshot.png" })
     expect(screen.queryByRole("button", { name: /detail/i })).toBeNull()
     await user.click(screen.getByRole("button", { name: "Send" }))
 
     expect(admitInput).toHaveBeenCalledWith(
-      inputParts("", [
-        {
-          name: "screenshot.png",
-          mediaType: "image/png",
-          detail: "high",
-          sizeBytes: 9,
-          file: {
-            rolloutId: "session_1",
-            path: "attachments/staging/draft_1/1.png",
-          },
-        },
-      ]),
+      createUserInput("", [draftImage("high")]),
       undefined,
     )
   })
@@ -998,25 +980,19 @@ describe("composer", () => {
     fakeRef.current.respond = (method, params) => {
       if (method === "session/input") {
         const body = params as { requestId: string }
+        const submitted = requestedInputContent(body.requestId)
         return {
           requestId: body.requestId,
           inputId: "input_1",
           content: {
-            ...requestedInputContent(body.requestId),
-            ...inputFixture(
-              draftToEditorParts(requestedInputContent(body.requestId)).map(
-                (part) =>
-                  part.type === "image"
-                    ? {
-                        ...part,
-                        file: {
-                          rolloutId: "session_1",
-                          path: "attachments/requests/detail_1/1.png",
-                        },
-                      }
-                    : part,
-              ),
-            ),
+            ...submitted,
+            attachments: submitted.attachments.map((image) => ({
+              ...image,
+              file: {
+                rolloutId: "session_1",
+                path: "attachments/requests/detail_1/1.png",
+              },
+            })),
           },
         }
       }
@@ -1040,7 +1016,7 @@ describe("composer", () => {
           ],
         },
       ],
-      promptDraft: inputParts("", [
+      promptDraft: createUserInput("", [
         {
           name: "screenshot.png",
           mediaType: "image/png",
@@ -1227,10 +1203,9 @@ describe("composer", () => {
     ])
     await act(async () => second.resolve([secondImage]))
     await waitFor(() =>
-      expect(useSessionStore.getState().promptDraft?.attachments).toEqual([
-        firstImage,
-        secondImage,
-      ]),
+      expect(useSessionStore.getState().promptDraft).toEqual(
+        createUserInput("", [firstImage, secondImage]),
+      ),
     )
     expect(bridge.importAttachmentFiles).toHaveBeenNthCalledWith(1, {
       files: [one],
@@ -1722,7 +1697,7 @@ describe("slash command menu", () => {
     const openModelPicker = vi.fn()
     setTestRendererState({
       selection: { sessionId: "session_1" },
-      promptDraft: inputParts("/mod", [image]),
+      promptDraft: createUserInput("/mod", [image]),
       openModelPicker,
     })
     render(<Composer />)
@@ -1731,7 +1706,7 @@ describe("slash command menu", () => {
     await selectPrompt(editor, 4)
     await user.keyboard("{Enter}")
     expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("/model ", [image]),
+      createUserInput("/model", [image]),
     )
     expect(openModelPicker).not.toHaveBeenCalled()
     expect(
@@ -1873,7 +1848,7 @@ describe("slash command menu", () => {
     useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
-      promptDraft: inputParts("/com", [draftImage("high")]),
+      promptDraft: createUserInput("/com", [draftImage("high")]),
     })
     render(<Composer />)
 
@@ -1882,7 +1857,7 @@ describe("slash command menu", () => {
 
     expect(admitInput).not.toHaveBeenCalled()
     expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("/compact ", [draftImage("high")]),
+      createUserInput("/compact", [draftImage("high")]),
     )
     expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
       "disabled",
@@ -1987,14 +1962,14 @@ describe("goal command", () => {
     }
     useSessionStore.setState({
       selection: { sessionId: "session_1" },
-      promptDraft: inputParts(command, [image]),
+      promptDraft: createUserInput(command, [image]),
       setGoal: vi.fn(async () => true),
     })
     render(<Composer />)
     await user.click(screen.getByRole("button", { name: "Send" }))
     await waitFor(() =>
       expect(useSessionStore.getState().promptDraft).toEqual(
-        inputFixture([{ ...image, type: "image" }]),
+        createUserInput("", [image]),
       ),
     )
     expect(

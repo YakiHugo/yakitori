@@ -1034,11 +1034,8 @@ export class AcpEngine implements EngineAdapter {
         ? []
         : [{ type: "text", text: input.text }]
     const prompt: Record<string, unknown>[] = []
-    let offset = 0
-    for (const element of content.elements) {
-      const text = content.text.slice(offset, element.startOffset)
-      if (text) prompt.push({ type: "text", text })
-      const attachment = content.attachments[element.attachmentIndex]
+    const appendAttachment = async (index: number) => {
+      const attachment = content.attachments[index]
       if (
         attachment === undefined ||
         "url" in attachment.file ||
@@ -1068,10 +1065,20 @@ export class AcpEngine implements EngineAdapter {
         })
       } else
         prompt.push({ type: "image", data, mimeType: attachment.mediaType })
+    }
+    const bound = new Set<number>()
+    let offset = 0
+    for (const element of content.elements) {
+      const text = content.text.slice(offset, element.startOffset)
+      if (text) prompt.push({ type: "text", text })
+      await appendAttachment(element.attachmentIndex)
+      bound.add(element.attachmentIndex)
       offset = element.endOffset
     }
     const text = content.text.slice(offset)
     if (text) prompt.push({ type: "text", text })
+    for (const index of content.attachments.keys())
+      if (!bound.has(index)) await appendAttachment(index)
     for (const reference of content.references ?? []) {
       if (!capabilities?.embeddedContext)
         throw new Error("This engine does not accept embedded context.")

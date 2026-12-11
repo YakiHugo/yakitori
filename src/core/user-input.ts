@@ -136,8 +136,8 @@ export function readStoredInputContent(value: unknown): InputContent {
   throw new TypeError("Invalid stored input content.")
 }
 
-// Old rollouts have model blocks but no authored draft. Reconstruct attachment
-// atoms in their recorded positions; inline request media has no editable source.
+// Old rollouts have model blocks but no authored draft. Recovering attachments
+// from those blocks requires a portable source.
 export function inputContentFromModelMessage(
   message: ModelUserMessage,
 ): InputContent | undefined {
@@ -188,23 +188,20 @@ function inputFromStoredParts(
       continue
     }
     const { type, ...attachment } = part
-    if (
-      !(type === "image" && isImageAttachment(attachment)) &&
-      !(type === "document" && isPdfAttachment(attachment))
-    )
+    if (type === "image" && isImageAttachment(attachment)) {
+      attachments.push({ ...attachment, detail: attachment.detail ?? "high" })
+      continue
+    }
+    if (type !== "document" || !isPdfAttachment(attachment))
       throw new TypeError("Invalid stored input attachment.")
-    const marker = `[${type === "image" ? "Image" : "Document"} ${attachments.length + 1}]`
+    const marker = `[Document ${attachments.length + 1}]`
     elements.push({
       startOffset: text.length,
       endOffset: text.length + marker.length,
       attachmentIndex: attachments.length,
     })
     text += marker
-    attachments.push(
-      isImageAttachment(attachment)
-        ? { ...attachment, detail: attachment.detail ?? "high" }
-        : attachment,
-    )
+    attachments.push(attachment)
   }
   return createUserInput(text, attachments, elements, references)
 }

@@ -1,16 +1,14 @@
 import { ImageOff, LoaderCircle, PencilLine, Target } from "lucide-react"
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
-import { assetSourceKey } from "../../../protocol/asset-types.ts"
+import type { ImageAttachment } from "../../../protocol/asset-types.ts"
 import type { ReplayedInputPart } from "../../../protocol/execution-view.ts"
-import {
-  inputContent,
-  inputContentAttachments,
-} from "../../../protocol/user-input.ts"
+import { inputContent } from "../../../protocol/user-input.ts"
 import { attachmentUrl } from "../../composer-attachments.ts"
 import { contextSourceAttributes } from "../../conversation-context.ts"
 import type { ExecutionEntry } from "../../execution-view.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
 import {
+  type EditorPart,
   hasInputDraft,
   inputDisplayParts,
   trimInputDraft,
@@ -78,6 +76,24 @@ function MessageText({ text }: Readonly<{ text: string }>) {
   return <div className="px-4 py-2.5 whitespace-pre-wrap">{paragraphs}</div>
 }
 
+type MessagePart = EditorPart | ReplayedInputPart
+type MessageImagePart = Extract<MessagePart, { type: "image" }>
+
+function groupMessageImages(parts: readonly MessagePart[]) {
+  const rows: (Exclude<MessagePart, MessageImagePart> | MessageImagePart[])[] =
+    []
+  for (const part of parts) {
+    if (part.type !== "image") {
+      rows.push(part)
+      continue
+    }
+    const previous = rows.at(-1)
+    if (Array.isArray(previous)) previous.push(part)
+    else rows.push([part])
+  }
+  return rows
+}
+
 export function UserMessageCell({
   entry,
   queued,
@@ -106,7 +122,7 @@ export function UserMessageCell({
     `message:${entry.inputId}:draft`,
     entry.content,
   )
-  const [previewIndex, setPreviewIndex] = useState<number>()
+  const [preview, setPreview] = useState<ImageAttachment>()
   const [openError, setOpenError] = useState<string>()
   const edited = trimInputDraft(draft)
   const editorRef = useRef<PromptEditorHandle>(null)
@@ -115,11 +131,8 @@ export function UserMessageCell({
       editorRef.current?.focus(true)
     }
   }, [editing])
-  const attachments = inputContentAttachments(entry.content)
   const contextAttachments = entry.contextAttachments ?? []
   const displayParts = entry.replayedParts ?? inputDisplayParts(entry.content)
-  const preview =
-    previewIndex === undefined ? undefined : attachments[previewIndex]
 
   return (
     <div className="group flex flex-col items-end gap-1.5">
@@ -140,12 +153,37 @@ export function UserMessageCell({
               />
             </section>
           ) : null}
-          {displayParts.map((part, index) => {
+          {groupMessageImages(displayParts).map((part, index) => {
+            const key = `${entry.inputId}:${index}`
+            if (Array.isArray(part))
+              return (
+                <div
+                  key={key}
+                  className="message-attachments message-image-row"
+                >
+                  {part.map((image, slot) =>
+                    "id" in image ? (
+                      <ReplayedInput
+                        key={image.id}
+                        part={image}
+                        apiBase={apiBase}
+                      />
+                    ) : (
+                      <MessageImage
+                        // biome-ignore lint/suspicious/noArrayIndexKey: A sent message can contain multiple copies of the same image.
+                        key={slot}
+                        src={attachmentUrl(image, apiBase)}
+                        name={image.name}
+                        onClick={() => setPreview(image)}
+                      />
+                    ),
+                  )}
+                </div>
+              )
             if ("id" in part)
               return (
                 <ReplayedInput key={part.id} part={part} apiBase={apiBase} />
               )
-            const key = `${entry.inputId}:${index}`
             if (part.type === "document")
               return (
                 <PdfAttachmentCard
@@ -153,24 +191,6 @@ export function UserMessageCell({
                   attachment={part}
                   apiBase={apiBase}
                 />
-              )
-            if (part.type === "image")
-              return (
-                <div key={key} className="message-attachments">
-                  <MessageImage
-                    src={attachmentUrl(part, apiBase)}
-                    name={part.name}
-                    onClick={() =>
-                      setPreviewIndex(
-                        attachments.findIndex(
-                          (image) =>
-                            assetSourceKey(image.file) ===
-                            assetSourceKey(part.file),
-                        ),
-                      )
-                    }
-                  />
-                </div>
               )
             return part.text ? (
               <div
@@ -301,12 +321,11 @@ export function UserMessageCell({
           </div>
         </form>
       ) : null}
-      {preview === undefined ||
-      preview.mediaType === "application/pdf" ? null : (
+      {preview === undefined ? null : (
         <ImageLightbox
           src={attachmentUrl(preview, apiBase)}
           name={preview.name}
-          onClose={() => setPreviewIndex(undefined)}
+          onClose={() => setPreview(undefined)}
         />
       )}
     </div>

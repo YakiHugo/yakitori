@@ -592,7 +592,8 @@ async function refreshEngineSelection(
             draft:
               accepted &&
               (receipt.input.content === undefined
-                ? !current.draft.references?.length &&
+                ? !current.draft.attachments.length &&
+                  !current.draft.references?.length &&
                   current.draft.text.trim() === receipt.input.text
                 : sameEngineDraft(current.draft, receipt.input.content))
                 ? textInputDraft("")

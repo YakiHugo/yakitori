@@ -2,8 +2,11 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createRef, useState } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import type { InputDraft } from "../../src/core/user-input.ts"
-import { inputContentText } from "../../src/core/user-input.ts"
+import {
+  createUserInput,
+  type InputDraft,
+  inputContentText,
+} from "../../src/core/user-input.ts"
 import {
   PromptEditor,
   type PromptEditorHandle,
@@ -356,7 +359,7 @@ function pasteText(text: string) {
   })
 }
 
-it("appends imported images after the authored text during asynchronous import", () => {
+it("preserves text typed while an image is importing", () => {
   const handle = createRef<PromptEditorHandle>()
   render(
     <OrderedFixture
@@ -369,14 +372,7 @@ it("appends imported images after the authored text during asynchronous import",
   act(() => {
     expect(insertion?.insert([stagedImage])).toBe(true)
   })
-  // Images bypass the document: the marker rejoins at the end of the text,
-  // wherever the cursor stood while bytes loaded.
-  expect(editedParts()).toEqual(
-    inputFixture([
-      { type: "text", text: "before after " },
-      { ...stagedImage, type: "image" },
-    ]),
-  )
+  expect(editedParts()).toEqual(createUserInput("before after", [stagedImage]))
   expect(screen.getByRole("textbox").textContent).toBe("before after")
 })
 
@@ -488,13 +484,14 @@ it("keeps mixed queued imports ordered while retaining images outside the text d
     expect(second?.insert([otherPdf, otherImage])).toBe(true)
   })
   expect(editedParts()).toEqual(
-    inputFixture([
-      { ...stagedPdf, type: "document" },
-      { ...otherPdf, type: "document" },
-      { type: "text", text: " " },
-      { ...stagedImage, type: "image" },
-      { ...otherImage, type: "image" },
-    ]),
+    createUserInput(
+      "[Document 1][Document 2]",
+      [stagedPdf, otherPdf, stagedImage, otherImage],
+      [
+        { startOffset: 0, endOffset: 12, attachmentIndex: 0 },
+        { startOffset: 12, endOffset: 24, attachmentIndex: 1 },
+      ],
+    ),
   )
 })
 
@@ -665,7 +662,7 @@ it("maps queued imports through edits at a different caret without following the
   )
 })
 
-it("keeps PDFs inline, appends images after the text, and retains PDF Undo ownership", () => {
+it("keeps PDFs inline alongside image attachments and retains PDF Undo ownership", () => {
   const handle = createRef<PromptEditorHandle>()
   const discard = vi.fn()
   render(
@@ -681,12 +678,11 @@ it("keeps PDFs inline, appends images after the text, and retains PDF Undo owner
     expect(insertion?.insert([stagedPdf, stagedImage])).toBe(true)
   })
   expect(editedParts()).toEqual(
-    inputFixture([
-      { type: "text", text: "before" },
-      { ...stagedPdf, type: "document" },
-      { type: "text", text: "after " },
-      { ...stagedImage, type: "image" },
-    ]),
+    createUserInput(
+      "before[Document 1]after",
+      [stagedPdf, stagedImage],
+      [{ startOffset: 6, endOffset: 18, attachmentIndex: 0 }],
+    ),
   )
   act(() => handle.current?.removeAttachment(0))
   expect(
