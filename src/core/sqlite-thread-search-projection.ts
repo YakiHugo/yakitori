@@ -1,6 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
 import { answerTextParts } from "../protocol/model-output.ts"
-import { parseSessionPlan } from "../protocol/user-interaction.ts"
 import { markdownVisibleText } from "../shared/markdown-visible-text.ts"
 import type { StoredRolloutItem, ThreadStatusProjection } from "./rollout.ts"
 import {
@@ -356,12 +355,6 @@ function applySearchEntries(
       "resultItemId" in record.item.item
     ) {
       const { item, turnId } = record.item
-      const plan =
-        item.name === "update_plan" &&
-        item.error === undefined &&
-        "output" in item
-          ? parseSessionPlan(item.output)
-          : undefined
       const paths =
         item.type === "file_change"
           ? item.request.paths
@@ -375,16 +368,8 @@ function applySearchEntries(
         turnId,
         item.itemId,
         "tool",
-        [
-          item.name,
-          ...paths,
-          item.error?.code,
-          plan?.explanation,
-          ...(plan?.plan.map(({ step }) => step) ?? []),
-        ]
-          .filter(Boolean)
-          .join("\n"),
-        plan === undefined ? item.resultItemId : null,
+        [item.name, ...paths, item.error?.code].filter(Boolean).join("\n"),
+        item.resultItemId,
       )
       continue
     }

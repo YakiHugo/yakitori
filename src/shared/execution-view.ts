@@ -24,10 +24,7 @@ import type {
 import type { LiveSessionEvent } from "../protocol/live-events.ts"
 import type { InputContent } from "../protocol/user-input.ts"
 import { inputContentText } from "../protocol/user-input.ts"
-import {
-  parseSessionPlan,
-  parseUserQuestions,
-} from "../protocol/user-interaction.ts"
+import { parseUserQuestions } from "../protocol/user-interaction.ts"
 import { citationSources } from "./citation-sources.ts"
 
 export type {
@@ -1367,16 +1364,6 @@ function applyDurable(
       const previousIndex = state.itemEntryIndexes[item.itemId]
       const previous =
         previousIndex === undefined ? undefined : state.entries[previousIndex]
-      if (item.name === "update_plan" && item.error === undefined) {
-        const plan = parseSessionPlan(item.output)
-        if (plan !== undefined)
-          return replaceItemEntry(next, item.itemId, {
-            kind: "plan",
-            itemId: item.itemId,
-            turnId: event.data.turnId,
-            plan,
-          })
-      }
       if (
         !replay &&
         item.name === "request_user_input_async" &&

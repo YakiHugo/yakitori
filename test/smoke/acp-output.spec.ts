@@ -166,7 +166,7 @@ test("shows ACP images and resources live and after reopening", async ({
   }
 })
 
-test("restores distinct ACP user messages and their media from session/load", async ({
+test("restores distinct ACP user messages and media from session/load alongside the persisted plan", async ({
   page,
 }) => {
   const environment = await createSmokeEnvironment()
@@ -237,6 +237,16 @@ test("restores distinct ACP user messages and their media from session/load", as
     ).toHaveAttribute("href", "https://example.test/history.txt")
     await expect(
       page.getByText("Historical attachment contents", { exact: true }),
+    ).toBeVisible()
+    const structured = page
+      .getByRole("region", { name: "Response", exact: true })
+      .filter({ hasText: "The ACP fixture is ready." })
+    await structured.getByRole("button", { name: /^Worked for/ }).click()
+    await structured
+      .getByRole("button", { name: "Updated plan · 1/1 completed", exact: true })
+      .click()
+    await expect(
+      structured.getByText("Check the fixture", { exact: true }),
     ).toBeVisible()
   } finally {
     await server?.stop()

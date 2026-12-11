@@ -304,7 +304,7 @@ export function PlanCell({ plan }: Readonly<{ plan: SessionPlan }>) {
                   : Circle
             return (
               <li
-                // biome-ignore lint/suspicious/noArrayIndexKey: Each persisted plan update is an immutable tool result.
+                // biome-ignore lint/suspicious/noArrayIndexKey: Steps keep their order within each immutable ACP plan update.
                 key={`${index}:${step.step}`}
                 className="flex items-start gap-2 text-detail"
               >
