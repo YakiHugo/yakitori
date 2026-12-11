@@ -74,6 +74,39 @@ describe("sidebar", () => {
     expect(screen.queryByText("hidden work")).toBeNull()
   })
 
+  it("requests the initial global, pinned and custom section pages when only selected rows are cached", () => {
+    const loadSessions = vi.fn()
+    useSidebarStore.setState({
+      sidebar: { sections: [{ id: "work", name: "Work" }], entries: {} },
+      sessionsByProject: {
+        "": {
+          initialPagePending: true,
+          sessions: [session("global", "Global conversation")],
+        },
+        "sidebar:section:pinned": {
+          initialPagePending: true,
+          sessions: [
+            { ...session("pin", "Pinned conversation"), sectionId: "pinned" },
+          ],
+        },
+        "sidebar:section:work": {
+          initialPagePending: true,
+          sessions: [
+            { ...session("work", "Grouped conversation"), sectionId: "work" },
+          ],
+        },
+      },
+      loadSessions,
+    })
+    render(<App />)
+
+    expect(loadSessions).toHaveBeenCalledWith(undefined)
+    expect(loadSessions).toHaveBeenCalledWith(undefined, {
+      sectionId: "pinned",
+    })
+    expect(loadSessions).toHaveBeenCalledWith(undefined, { sectionId: "work" })
+  })
+
   it("surfaces a project-list load failure with a retry action", async () => {
     const loadProjects = vi.fn(async () => {})
     useSidebarStore.setState({
@@ -362,7 +395,13 @@ describe("sidebar", () => {
       projects: [project("project_1", "yakitori")],
       currentProject: "project_1",
       collapsedProjects: { project_1: true },
-      sessionsByProject: { "sidebar:section:pinned": { sessions: [] } },
+      sessionsByProject: {
+        "sidebar:section:pinned": { sessions: [] },
+        project_1: {
+          initialPagePending: true,
+          sessions: [session("seed", "Selected conversation")],
+        },
+      },
       loadSessions,
       toggleProject,
     })

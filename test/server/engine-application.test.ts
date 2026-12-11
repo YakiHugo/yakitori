@@ -21,6 +21,8 @@ import {
   createYakitoriApplication,
   type YakitoriApplication,
 } from "../../src/server/application.ts"
+import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
+import type { SidebarChangedNotification } from "../../src/protocol/rpc-methods.ts"
 import type {
   EngineRpcParams,
   EngineRpcResponses,
@@ -168,6 +170,7 @@ async function start(
     clientInfo: { name: "engine-test", version: "1" },
   })
   return {
+    apiBase: url,
     application: app,
     requestGate,
     configPath: join(root, "config.toml"),
@@ -806,6 +809,56 @@ it("defers archiving until the running external turn settles and retains queued 
     paused: true,
     items: [{ text: "Follow-up" }],
   })
+})
+
+it("broadcasts the committed sidebar to another window for immediate and deferred ACP archives", async () => {
+  const rpc = await start()
+  const create = async () =>
+    (await rpc.call("engineSession/create", { engineId: "fixture" })).session.id
+  const running = await create()
+  const idle = await create()
+  const sent = await rpc.call("engineSession/send", {
+    sessionId: running,
+    requestId: "active",
+    text: "cancel",
+  })
+  if (sent.status !== "accepted") throw new Error("Expected active turn.")
+
+  const observer = createAppRpcClient({ apiBase: rpc.apiBase })
+  try {
+    const changes: SidebarChangedNotification[] = []
+    observer.subscribeToSidebarChanges((change) => changes.push(change))
+    await observer.request("sidebar/read", {})
+    const archive = (sessionId: string) =>
+      rpc.callRaw("sidebar/update", {
+        type: "session",
+        sessionId,
+        archived: true,
+      })
+    await archive(running)
+    await archive(idle)
+    const immediate = { sections: [], entries: { [idle]: { archived: true } } }
+    expect(await observer.request("sidebar/read", {})).toEqual(immediate)
+    expect(changes).toEqual([{ sessionId: idle, sidebar: immediate }])
+
+    await rpc.call("engineSession/cancel", {
+      sessionId: running,
+      turnId: sent.turnId,
+    })
+    const settled = {
+      sections: [],
+      entries: { [idle]: { archived: true }, [running]: { archived: true } },
+    }
+    await expect
+      .poll(() => changes)
+      .toEqual([
+        { sessionId: idle, sidebar: immediate },
+        { sessionId: running, sidebar: settled },
+      ])
+    expect(await observer.request("sidebar/read", {})).toEqual(settled)
+  } finally {
+    observer.close()
+  }
 })
 
 it("reads history with no engine process and shares the warmed connection with the first send", async () => {

@@ -20,6 +20,7 @@ import {
 // The sidebar loads each expanded Project's sessions independently; the empty
 // key holds the All sessions view, including sessions without a live project.
 export const allSessionsListKey = ""
+export const sidebarSessionPageSize = 30
 
 export type SidebarListFilter = Readonly<{
   sectionId?: string
@@ -38,10 +39,24 @@ export function sessionListKey(
 
 export type ProjectSessionList = Readonly<{
   sessions: WorkbenchSession[]
+  // Set on a list created by selection, creation or an initial read, until
+  // the first accepted workbench/list response supplies its page and cursor.
+  initialPagePending?: true
   nextCursor?: string
   loading?: boolean
   error?: string
 }>
+
+export function needsInitialSessionPage(
+  list: ProjectSessionList | undefined,
+): boolean {
+  return (
+    list === undefined ||
+    (list.initialPagePending === true &&
+      !list.loading &&
+      list.error === undefined)
+  )
+}
 
 type SidebarData = {
   sidebar: SessionSidebar
@@ -57,8 +72,13 @@ type SidebarData = {
   // Project ids the user collapsed in the sidebar; projects expand by
   // default, so only collapsed ids are recorded (persisted locally).
   collapsedProjects: Record<string, boolean>
+  // Whether the sidebar shows the chronological Activity View instead of
+  // project/section groups (persisted locally).
+  activityView: boolean
 }
 export type SidebarStore = SidebarData & {
+  setActivityView(open: boolean): void
+  toggleActivityView(): void
   applyEngineSummary(summary: EngineSessionSummary): void
   removeEngineSessionFromLists(sessionId: string): void
   invalidateSessionListReads(): void
@@ -103,6 +123,9 @@ export function createInitialSidebarState(): SidebarData {
     sessionsByProject: {},
     currentProject: undefined,
     collapsedProjects: initialCollapsedFlags("yakitori.collapsedProjects"),
+    activityView:
+      globalThis.localStorage?.getItem("yakitori.sidebarActivityView") ===
+      "true",
   }
 }
 type NavigationSnapshot = Pick<SidebarData, "sidebar" | "sessionsByProject"> & {
@@ -178,10 +201,10 @@ function projectSidebarSession(
   if (session === undefined) return { sidebar }
   const projected = withSidebarPresentation(session, sidebar)
   const sessionsByProject = Object.fromEntries(
-    Object.entries(state.sessionsByProject).map(([key, list]) => {
-      const { loading: _loading, ...settled } = list
-      return [key, insertWorkbenchRow(settled, key, projected, sidebar)]
-    }),
+    Object.entries(state.sessionsByProject).map(([key, list]) => [
+      key,
+      insertWorkbenchRow(list, key, projected, sidebar),
+    ]),
   )
   return { sidebar, sessionsByProject }
 }
@@ -500,9 +523,17 @@ export function createSidebarStore(
     const confirmedProjectPins: Record<string, boolean> = {}
     const pendingProjectPins: Record<string, number> = {}
     const invalidateSessionListReads = (): void => {
-      for (const key of Object.keys(get().sessionsByProject)) {
+      const sessionsByProject = { ...get().sessionsByProject }
+      let changed = false
+      for (const [key, list] of Object.entries(sessionsByProject)) {
         sessionListRevisions[key] = (sessionListRevisions[key] ?? 0) + 1
+        if (list.loading) {
+          const { loading: _loading, ...settled } = list
+          sessionsByProject[key] = settled
+          changed = true
+        }
       }
+      if (changed) set({ sessionsByProject })
     }
 
     const enqueueSidebarChange = (
@@ -639,6 +670,17 @@ export function createSidebarStore(
 
     return {
       ...createInitialSidebarState(),
+      setActivityView(open) {
+        if (get().activityView === open) return
+        set({ activityView: open })
+        globalThis.localStorage?.setItem(
+          "yakitori.sidebarActivityView",
+          String(open),
+        )
+      },
+      toggleActivityView() {
+        get().setActivityView(!get().activityView)
+      },
       invalidateSessionListReads,
       removeEngineSessionFromLists(sessionId) {
         engineSummaries.delete(sessionId)
@@ -776,23 +818,25 @@ export function createSidebarStore(
         const cursor = input.append
           ? get().sessionsByProject[key]?.nextCursor
           : undefined
-        set((state) => ({
-          sessionsByProject: {
-            ...state.sessionsByProject,
-            [key]: {
-              ...state.sessionsByProject[key],
-              sessions: state.sessionsByProject[key]?.sessions ?? [],
-              loading: true,
+        set((state) => {
+          const { error: _error, ...list } = state.sessionsByProject[key] ?? {
+            initialPagePending: true,
+            sessions: [],
+          }
+          return {
+            sessionsByProject: {
+              ...state.sessionsByProject,
+              [key]: { ...list, loading: true },
             },
-          },
-        }))
+          }
+        })
         let applied = false
         const completed = await runTask(
           async () => {
             const response = await getAppRpcClient(host.read().apiBase).request(
               "workbench/list",
               {
-                limit: 30,
+                limit: sidebarSessionPageSize,
                 ...(input.archived ? { archived: true } : {}),
                 ...(input.sectionId === undefined
                   ? projectId === undefined
@@ -816,25 +860,26 @@ export function createSidebarStore(
               unpublishedSessionIds.delete(session.id)
             set((state) => {
               const current = state.sessionsByProject[key]
-              const unsentIds = new Set(
-                Object.values(host.read().unsentSessionByProject),
-              )
+              const { unsentSessionByProject, selection } = host.read()
+              const unsentIds = new Set(Object.values(unsentSessionByProject))
+              const pageIds = new Set(sessions.map((session) => session.id))
+              const appending = input.append && !current?.initialPagePending
+              // Search can reveal a selected row beyond the first page. Keep
+              // that row visible as the seeded list receives its actual page.
+              const revealedId =
+                current?.initialPagePending && response.nextCursor !== undefined
+                  ? selection.sessionId
+                  : undefined
               const preserved = (current?.sessions ?? []).filter(
                 (session) =>
-                  (unsentIds.has(session.id) ||
-                    unpublishedSessionIds.has(session.id)) &&
-                  !sessions.some((entry) => entry.id === session.id),
+                  !pageIds.has(session.id) &&
+                  (appending ||
+                    unsentIds.has(session.id) ||
+                    unpublishedSessionIds.has(session.id) ||
+                    revealedId === session.id),
               )
               let list: ProjectSessionList = {
-                sessions: input.append
-                  ? [
-                      ...new Map(
-                        [...(current?.sessions ?? []), ...sessions].map(
-                          (session) => [session.id, session],
-                        ),
-                      ).values(),
-                    ]
-                  : [...preserved, ...sessions],
+                sessions: [...preserved, ...sessions],
                 ...(response.nextCursor === undefined
                   ? {}
                   : { nextCursor: response.nextCursor }),
@@ -1034,7 +1079,9 @@ export function createSidebarStore(
         persistCollapsedProjects(collapsedProjects)
         if (
           expanding &&
-          get().sessionsByProject[sessionListKey(projectId)] === undefined
+          needsInitialSessionPage(
+            get().sessionsByProject[sessionListKey(projectId)],
+          )
         ) {
           await get().loadSessions(projectId)
         }

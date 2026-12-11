@@ -5,6 +5,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  ListFilter,
   Pencil,
   Pin,
   Search,
@@ -14,11 +15,21 @@ import {
 import { useContext, useEffect, useRef, useState } from "react"
 import type { ApiProject } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import {
+  type ActivityPriority,
+  hasAttentionSessions,
+} from "../lib/sidebar-activity.ts"
 import { cn } from "../lib/utils.ts"
 import { startNewEngineSession, useEngineStore } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
-import { sessionListKey } from "../store/sidebar-store.ts"
+import { useSessionReadStore } from "../store/session-read-store.ts"
+import {
+  allSessionsListKey,
+  needsInitialSessionPage,
+  sessionListKey,
+} from "../store/sidebar-store.ts"
 import { EngineHistory } from "./engine-history.tsx"
+import { SidebarActivityView } from "./sidebar-activity-view.tsx"
 import { AddProjectButton } from "./sidebar-add-project.tsx"
 import { SidebarDragKind } from "./sidebar-drag.tsx"
 import { SidebarGroups, SidebarOptions } from "./sidebar-groups.tsx"
@@ -27,6 +38,7 @@ import { SessionItems } from "./sidebar-sessions.tsx"
 import { SidebarDialog, SidebarMenu } from "./sidebar-surfaces.tsx"
 import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent } from "./ui/collapsible.tsx"
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 
 export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
   const { t } = useTranslation()
@@ -39,22 +51,85 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
       ]
     return (
       list !== undefined &&
+      !list.initialPagePending &&
       !list.error &&
       list.sessions.length === 0 &&
       !state.projects.some((project) => project.pinned)
     )
   })
   const showPinTarget =
-    emptyPinned && (dragging === "session" || dragging === "project")
+    !useSidebarStore((state) => state.activityView) &&
+    emptyPinned &&
+    (dragging === "session" || dragging === "project")
+  const activityView = useSidebarStore((state) => state.activityView)
+  const toggleActivityView = useSidebarStore(
+    (state) => state.toggleActivityView,
+  )
+  const apiBase = useSessionStore((state) => state.apiBase)
+  const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
+  const deletingIds = useEngineStore((state) => state.deletingSessionIds)
+  const readSeqs = useSessionReadStore((state) => state.readSeqs)
+  const needsAttention =
+    !activityView &&
+    hasAttentionSessions(sessionsByProject, deletingIds, readSeqs, apiBase)
+  const activityButtonLabel = activityView
+    ? t("Turn off activity view")
+    : needsAttention
+      ? t("View activity, needs attention")
+      : t("Activity view")
   const projects = useSidebarStore((state) => state.projects)
   const [showAll, setShowAll] = useState(false)
+  const [priority, setPriority] = useState<ActivityPriority>(() => new Map())
   const loadSessions = useSidebarStore((state) => state.loadSessions)
+  const allList = sessionsByProject[allSessionsListKey]
+  // Boot chooses the first list after projects load. An explicit expansion
+  // or an interrupted/seeded default list can request the global page here.
+  const needsAllPage =
+    !activityView &&
+    (showAll || (projects.length === 0 && allList !== undefined)) &&
+    needsInitialSessionPage(allList)
+  useEffect(() => {
+    if (needsAllPage) void loadSessions(undefined)
+  }, [needsAllPage, loadSessions])
   return (
     <>
       <div className="sidebar-heading group">
         <h1 className="sr-only">Yakitori</h1>
         <SidebarOptions />
-        <div className="flex items-center">
+        <div className="flex items-center gap-1">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label={activityButtonLabel}
+                aria-pressed={activityView}
+                data-active={activityView}
+                data-attention={needsAttention}
+                className="sidebar-icon sidebar-activity-toggle"
+                onClick={toggleActivityView}
+              >
+                <span className="sidebar-activity-action-icon">
+                  <ListFilter size={16} />
+                  {needsAttention && (
+                    <span
+                      className="sidebar-activity-unread-badge"
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" sideOffset={6}>
+              <span className="sidebar-tooltip-content">
+                <span>
+                  {activityView
+                    ? t("Turn off activity view")
+                    : t("Activity view")}
+                </span>
+                <kbd className="sidebar-tooltip-kbd">⌥⌘U</kbd>
+              </span>
+            </TooltipContent>
+          </Tooltip>
           <button
             type="button"
             aria-label={t("Search sessions")}
@@ -96,37 +171,43 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
         data-sidebar-scroll-viewport
       >
         <nav ref={navRef} aria-label={t("Sessions")} className="px-2 pb-4">
-          <SidebarGroups
-            pinnedProjects={projects
-              .filter((project) => project.pinned)
-              .map((project) => (
-                <ProjectItem key={project.id} project={project} />
-              ))}
-          />
-          <ProjectsSection />
-          {projects.length === 0 ? (
-            <SessionItems projectId={undefined} />
+          {activityView ? (
+            <SidebarActivityView
+              previousPriority={priority}
+              onPriorityChange={setPriority}
+            />
           ) : (
-            <div className="mt-4">
-              <button
-                type="button"
-                className="sidebar-row w-full text-muted-foreground"
-                data-sidebar-drop="default"
-                data-drop-label="All sessions"
-                aria-expanded={showAll}
-                onClick={() => {
-                  setShowAll(!showAll)
-                  if (!showAll) void loadSessions(undefined)
-                }}
-              >
-                <ChevronRight
-                  size={14}
-                  className={cn("sidebar-chevron", showAll && "rotate-90")}
-                />
-                {t("All sessions")}
-              </button>
-              {showAll && <SessionItems projectId={undefined} />}
-            </div>
+            <>
+              <SidebarGroups
+                pinnedProjects={projects
+                  .filter((project) => project.pinned)
+                  .map((project) => (
+                    <ProjectItem key={project.id} project={project} />
+                  ))}
+              />
+              <ProjectsSection />
+              {projects.length === 0 ? (
+                <SessionItems projectId={undefined} />
+              ) : (
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    className="sidebar-row w-full text-muted-foreground"
+                    data-sidebar-drop="default"
+                    data-drop-label="All sessions"
+                    aria-expanded={showAll}
+                    onClick={() => setShowAll(!showAll)}
+                  >
+                    <ChevronRight
+                      size={14}
+                      className={cn("sidebar-chevron", showAll && "rotate-90")}
+                    />
+                    {t("All sessions")}
+                  </button>
+                  {showAll && <SessionItems projectId={undefined} />}
+                </div>
+              )}
+            </>
           )}
         </nav>
       </div>
@@ -174,9 +255,10 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
   const collapsed = useSidebarStore(
     (state) => state.collapsedProjects[project.id] === true,
   )
-  const listLoaded = useSidebarStore(
-    (state) =>
-      state.sessionsByProject[sessionListKey(project.id)] !== undefined,
+  const needsPage = useSidebarStore((state) =>
+    needsInitialSessionPage(
+      state.sessionsByProject[sessionListKey(project.id)],
+    ),
   )
   const projects = useSidebarStore((state) => state.projects)
   const moveProject = useSidebarStore((state) => state.moveProject)
@@ -192,8 +274,8 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
   const loadSessions = useSidebarStore((state) => state.loadSessions)
   const [editing, setEditing] = useState(false)
   useEffect(() => {
-    if (!collapsed && !listLoaded) void loadSessions(project.id)
-  }, [collapsed, listLoaded, loadSessions, project.id])
+    if (!collapsed && needsPage) void loadSessions(project.id)
+  }, [collapsed, needsPage, loadSessions, project.id])
 
   return (
     <Collapsible

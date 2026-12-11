@@ -61,6 +61,125 @@
   background: var(--accent);
   color: var(--foreground);
 }
+.sidebar-activity-toggle {
+  border-radius: 9999px;
+}
+.sidebar-activity-toggle[data-active="true"] {
+  background: color-mix(in oklab, var(--unread) 18%, transparent);
+  color: var(--unread);
+}
+.sidebar-activity-toggle[data-active="true"]:hover {
+  background: color-mix(in oklab, var(--unread) 26%, transparent);
+  color: var(--unread);
+}
+.sidebar-tooltip-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sidebar-tooltip-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--background) 18%, transparent);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.3;
+  opacity: 0.9;
+}
+.sidebar-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+.sidebar-activity-group {
+  display: flex;
+  flex-direction: column;
+}
+.sidebar-activity-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 6px 4px 8px;
+}
+.sidebar-activity-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.sidebar-activity-action {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+.sidebar-activity-action:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.sidebar-activity-action-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sidebar-activity-unread-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--unread);
+  box-shadow: 0 0 0 1.5px
+    color-mix(in oklab, var(--muted) 75%, var(--background));
+}
+.sidebar-activity-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 6px;
+}
+.sidebar-activity-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent);
+  background: color-mix(in oklab, var(--foreground) 4%, transparent);
+  font-size: 11px;
+  color: var(--muted-foreground);
+  transition:
+    background-color 100ms,
+    color 100ms;
+}
+.sidebar-activity-chip:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.sidebar-activity-empty {
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+  opacity: 0.7;
+  user-select: none;
+}
+.sidebar-session-meta {
+  max-width: 76px;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
 .sidebar-icon:focus-visible,
 .sidebar-row:focus-visible {
   outline: 2px solid var(--ring);
@@ -237,6 +356,10 @@
 
 .sidebar-menu button[data-destructive="true"] {
   color: var(--destructive);
+}
+.sidebar-menu button:disabled {
+  opacity: 0.4;
+  pointer-events: none;
 }
 .sidebar-dialog {
   margin: auto;

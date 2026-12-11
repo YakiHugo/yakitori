@@ -512,7 +512,7 @@ export function createSessionStores(
                 if (list === undefined && key !== listKey) continue
                 const sessions = list?.sessions ?? []
                 sessionsByProject[key] = {
-                  ...list,
+                  ...(list ?? { initialPagePending: true }),
                   loading: false,
                   sessions: sessions.some(
                     (entry) => entry.id === response.session.id,
@@ -879,32 +879,32 @@ export function createSessionStores(
               : { sectionId: suppliedSummary.sectionId }),
             ...(suppliedSummary.archived ? { archived: true } : {}),
           })
-          sidebarStore.setState((sidebar) => ({
-            sessionsByProject: {
-              ...sidebar.sessionsByProject,
-              [key]: {
-                ...sidebar.sessionsByProject[key],
-                sessions: (sidebar.sessionsByProject[key]?.sessions ?? []).some(
-                  (entry) => entry.id === suppliedSummary.id,
-                )
-                  ? (sidebar.sessionsByProject[key]?.sessions ?? []).map(
-                      (entry) =>
+          sidebarStore.setState((sidebar) => {
+            const list = sidebar.sessionsByProject[key]
+            const sessions = list?.sessions ?? []
+            return {
+              sessionsByProject: {
+                ...sidebar.sessionsByProject,
+                [key]: {
+                  ...(list ?? { initialPagePending: true }),
+                  sessions: sessions.some(
+                    (entry) => entry.id === suppliedSummary.id,
+                  )
+                    ? sessions.map((entry) =>
                         entry.id === suppliedSummary.id
                           ? suppliedSummary
                           : entry,
-                    )
-                  : [
-                      suppliedSummary,
-                      ...(sidebar.sessionsByProject[key]?.sessions ?? []),
-                    ],
+                      )
+                    : [suppliedSummary, ...sessions],
+                },
               },
-            },
-            collapsedProjects: Object.fromEntries(
-              Object.entries(sidebar.collapsedProjects).filter(
-                ([id]) => id !== suppliedSummary.projectId,
+              collapsedProjects: Object.fromEntries(
+                Object.entries(sidebar.collapsedProjects).filter(
+                  ([id]) => id !== suppliedSummary.projectId,
+                ),
               ),
-            ),
-          }))
+            }
+          })
           persistCollapsedProjects(sidebarStore.getState().collapsedProjects)
           if (suppliedSummary.sectionId && !suppliedSummary.archived)
             sidebarStore

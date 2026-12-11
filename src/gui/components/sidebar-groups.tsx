@@ -10,7 +10,10 @@ import {
 import { type ReactNode, useEffect, useState } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
-import { sessionListKey } from "../store/sidebar-store.ts"
+import {
+  needsInitialSessionPage,
+  sessionListKey,
+} from "../store/sidebar-store.ts"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
 import { SessionItems } from "./sidebar-sessions.tsx"
 import { SidebarDialog, SidebarMenu } from "./sidebar-surfaces.tsx"
@@ -99,10 +102,9 @@ function SidebarGroup({
   const setSectionOpen = useSidebarStore((state) => state.setSectionOpen)
   const [renaming, setRenaming] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const loaded = useSidebarStore(
-    (state) =>
-      state.sessionsByProject[sessionListKey(undefined, { sectionId: id })] !==
-      undefined,
+  const key = sessionListKey(undefined, { sectionId: id })
+  const needsPage = useSidebarStore((state) =>
+    needsInitialSessionPage(state.sessionsByProject[key]),
   )
   const sections = useSidebarStore((state) => state.sidebar.sections)
   const loadSessions = useSidebarStore((state) => state.loadSessions)
@@ -114,13 +116,17 @@ function SidebarGroup({
     state.inFlightActions.has("sidebar-update"),
   )
   useEffect(() => {
-    if ((open || id === "pinned") && !loaded)
+    if ((open || id === "pinned") && needsPage)
       void loadSessions(undefined, { sectionId: id })
-  }, [open, loaded, id, loadSessions])
+  }, [open, needsPage, id, loadSessions])
   const empty = useSidebarStore((state) => {
-    const list =
-      state.sessionsByProject[sessionListKey(undefined, { sectionId: id })]
-    return list !== undefined && !list.error && list.sessions.length === 0
+    const list = state.sessionsByProject[key]
+    return (
+      list !== undefined &&
+      !list.initialPagePending &&
+      !list.error &&
+      list.sessions.length === 0
+    )
   })
   const index = sections.findIndex((section) => section.id === id)
   const toggle = (
