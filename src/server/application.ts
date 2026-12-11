@@ -17,6 +17,7 @@ import {
 } from "../mates/index.ts"
 import { requireAssetBaseUrl } from "../protocol/asset-url.ts"
 import { computerUseServerName } from "../protocol/connections.ts"
+import type { SidebarChangedNotification } from "../protocol/rpc-methods.ts"
 import {
   browserOwnerChangedMethod,
   goalChangedMethod,
@@ -283,6 +284,10 @@ export async function createYakitoriApplication(
           ? {}
           : { shellEnvironmentPolicy: configuredShellEnvironmentPolicy }),
       })
+    // Reloading an engine can finish an archive left pending across a restart.
+    const { store: threadStore, sidebar } =
+      await createSessionStorage(sessionDatabase)
+    threadStoreForCleanup = threadStore
     const engineRegistry = new EngineRegistry({
       elicitations,
       overrides: engineConfigurations,
@@ -332,7 +337,10 @@ export async function createYakitoriApplication(
       discardAssets: (id) => discardEngineAssets(id),
       sessionRemoved: () => broadcastNotification(sidebarChangedMethod, {}),
       sessionArchived: (sessionId) =>
-        broadcastNotification(sidebarChangedMethod, { sessionId }),
+        broadcastNotification(sidebarChangedMethod, {
+          sessionId,
+          sidebar: sidebar.snapshot(),
+        } satisfies SidebarChangedNotification),
       summaryChanged: (session) =>
         broadcastNotification("engineSession/summaryChanged", { session }),
       changed: (sessionId, listChanged) =>
@@ -388,9 +396,6 @@ export async function createYakitoriApplication(
       subscriptionUsage,
       chatGPTConnections,
     } = providerRuntime
-    const { store: threadStore, sidebar } =
-      await createSessionStorage(sessionDatabase)
-    threadStoreForCleanup = threadStore
     const {
       rolloutAssets,
       discardEngineAssets,

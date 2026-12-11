@@ -100,7 +100,7 @@ export class SessionSidebarStore {
       this.#memory = state
       return
     }
-    const prior = this.#read()
+    const prior = this.snapshot()
     if (JSON.stringify(state.sections) !== JSON.stringify(prior.sections)) {
       db.exec("DELETE FROM sidebar_sections")
       const section = db.prepare("INSERT INTO sidebar_sections VALUES (?,?,?)")
@@ -130,7 +130,7 @@ export class SessionSidebarStore {
       else durable.run(...values, id)
     }
   }
-  #read(): SessionSidebar {
+  snapshot(): SessionSidebar {
     const db = this.#db
     if (!db)
       return {
@@ -166,7 +166,7 @@ export class SessionSidebarStore {
     return { sections, entries }
   }
   async read(): Promise<SessionSidebar> {
-    return this.#read()
+    return this.snapshot()
   }
   async presentation(id: string) {
     if (
@@ -176,7 +176,7 @@ export class SessionSidebarStore {
         )
         .get(id)
     )
-      return this.#read().entries[id] ?? {}
+      return this.snapshot().entries[id] ?? {}
     const metadata = await this.#threads.readThreadMetadata(id)
     if (!metadata || !sessionEntries([metadata]).length) return {}
     return (await this.read()).entries[id] ?? {}
@@ -201,7 +201,7 @@ export class SessionSidebarStore {
           updatedAt: new Date(Number(row.updated_at)).toISOString(),
           ...(typeof row.title === "string" ? { title: row.title } : {}),
         })
-      const current = this.#read()
+      const current = this.snapshot()
       if (options.onlyIfUntitled && change.type === "session") {
         const session = sessions.find((entry) => entry.id === change.sessionId)
         if (
