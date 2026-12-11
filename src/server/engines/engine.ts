@@ -3,6 +3,7 @@ import type {
   EngineCatalog,
   EngineHistoryAccess,
   EnginePromptCapabilities,
+  EngineTurnUsageEvent,
 } from "../../protocol/engine.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
 import type { UserAttachment } from "../../protocol/asset-types.ts"
@@ -92,6 +93,7 @@ export type EngineSendResult =
   | Readonly<{ status: "rejected"; reason: string }>
 
 export type EngineEvent =
+  | EngineTurnUsageEvent
   | Readonly<{ type: "observation.ended" }>
   | Readonly<{ type: "interaction.settled" }>
   | Readonly<{ type: "turn.background"; turnId: string }>

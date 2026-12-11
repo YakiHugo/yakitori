@@ -108,7 +108,16 @@ export type EngineSessionSummary = Readonly<{
   activity?: EngineSessionActivity
 }>
 
+export type EngineTurnUsageEvent = Readonly<{
+  type: "turn.usage"
+  turnId: string
+  requestId: string
+  model: string
+  usage: import("./usage.ts").UsageTokenTotals & Readonly<{ reportedCostUsd?: number }>
+}>
+
 export type EngineEvent =
+  | EngineTurnUsageEvent
   | Readonly<{ type: "observation.ended" }>
   | Readonly<{ type: "interaction.settled" }>
   | Readonly<{ type: "turn.background"; turnId: string }>
