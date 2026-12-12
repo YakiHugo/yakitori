@@ -1719,6 +1719,7 @@ test("runtime settings persist subagent model selection to disk", async ({
     const control = page.getByRole("switch", {
       name: "Subagent model selection",
     })
+    await expect(page.getByRole("switch", { name: "X search" })).toBeDisabled()
     await expect(control).not.toBeChecked()
     await control.click()
     await expect

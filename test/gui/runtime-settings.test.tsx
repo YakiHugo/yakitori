@@ -29,6 +29,7 @@ beforeEach(() => {
   setTestRendererState({
     ...createInitialSessionState(),
     settingsSection: "general",
+    accounts: [],
   })
   request
     .mockReset()
@@ -68,6 +69,106 @@ it("opens runtime settings and persists the toggle against the user configuratio
     keyPath: ["agents", "expose_model_overrides"],
     value: false,
     expectedVersion: "second",
+  })
+})
+
+const connected = {
+  availability: "available",
+  credentialKind: "oauth",
+  cliSubscription: "grok",
+  models: [],
+} as const
+
+it("keeps X search opt-in and saves the selected Grok model alongside a simultaneous subagent edit", async () => {
+  setTestRendererState({
+    accounts: [
+      { ...connected, name: "personal", displayName: "Personal" },
+      { ...connected, name: "other", availability: "requires_login" },
+      { ...connected, name: "other-cli", cliSubscription: "codex" },
+      {
+        name: "key",
+        availability: "available",
+        credentialKind: "api_key",
+        models: [],
+      },
+    ],
+  })
+  request
+    .mockResolvedValueOnce(snapshot())
+    .mockResolvedValueOnce(snapshot(true, "second"))
+    .mockResolvedValueOnce({
+      ...snapshot(true, "third"),
+      configuration: {
+        agents: { exposeModelOverrides: true },
+        plugins: {
+          xSearch: { enabled: true, accountId: "personal", model: "grok-4.6" },
+        },
+      },
+    })
+  const agents = await openSettings()
+  const search = screen.getByRole("switch", { name: "X search" })
+  expect(search).toHaveProperty("checked", false)
+  expect(
+    screen.getByRole("combobox", { name: "Grok account" }).textContent,
+  ).toBe("Personal")
+  const model = screen.getByRole("combobox", { name: "Search model" })
+  expect(model.textContent).toBe("Grok 4.7")
+  fireEvent.keyDown(model, { key: "Enter" })
+  fireEvent.keyDown(screen.getByRole("option", { name: "Grok 4.6" }), {
+    key: "Enter",
+  })
+  fireEvent.click(search)
+  fireEvent.click(agents)
+  await act(async () => vi.advanceTimersByTimeAsync(250))
+  expect(
+    request.mock.calls.filter(([method]) => method === "config/write"),
+  ).toEqual([
+    [
+      "config/write",
+      {
+        keyPath: ["agents", "expose_model_overrides"],
+        value: true,
+        expectedVersion: "first",
+      },
+    ],
+    [
+      "config/write",
+      {
+        keyPath: ["plugins", "x_search"],
+        value: { enabled: true, account_id: "personal", model: "grok-4.6" },
+        expectedVersion: "second",
+      },
+    ],
+  ])
+  expect(search).toHaveProperty("checked", true)
+  expect(agents).toHaveProperty("checked", true)
+  expect(model.textContent).toBe("Grok 4.6")
+})
+
+it("requires a choice among connected Grok accounts and never switches automatically on disconnect", async () => {
+  const personal = { ...connected, name: "personal", displayName: "Personal" }
+  setTestRendererState({
+    accounts: [personal, { ...connected, name: "work", displayName: "Work" }],
+  })
+  await openSettings()
+  const search = screen.getByRole("switch", { name: "X search" })
+  expect(search).toHaveProperty("disabled", true)
+  const account = screen.getByRole("combobox", { name: "Grok account" })
+  fireEvent.keyDown(account, { key: "Enter" })
+  fireEvent.keyDown(screen.getByRole("option", { name: "Work" }), {
+    key: "Enter",
+  })
+  fireEvent.click(search)
+  expect(search).toHaveProperty("checked", true)
+  act(() => setTestRendererState({ accounts: [personal] }))
+  expect(account.textContent).toBe("Account unavailable")
+  fireEvent.click(search)
+  expect(search).toHaveProperty("disabled", true)
+  await act(async () => vi.advanceTimersByTimeAsync(250))
+  expect(request).toHaveBeenLastCalledWith("config/write", {
+    keyPath: ["plugins", "x_search"],
+    value: { enabled: false, account_id: "work" },
+    expectedVersion: "first",
   })
 })
 

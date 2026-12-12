@@ -9,6 +9,7 @@ import type {
   TokenUsage,
 } from "./events.ts"
 import type { GoalStatus, ThreadGoal } from "./goal.ts"
+import type { SubscriptionConnection } from "./providers.ts"
 import type { GitInfo } from "./session-metadata.ts"
 import type { InputContent } from "./user-input.ts"
 export const ApiErrorCode = {
@@ -221,6 +222,7 @@ export type ApiProviderSummary = Readonly<{
   catalogError?: string
   availability?: "available" | "requires_login"
   credentialKind?: "api_key" | "oauth"
+  cliSubscription?: SubscriptionConnection["id"]
   rateLimits?: ApiRateLimits
   defaultModel?: string
   models: readonly ApiProviderModel[]

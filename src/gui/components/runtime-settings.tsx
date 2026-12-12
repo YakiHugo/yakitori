@@ -1,10 +1,21 @@
 import { useEffect, useRef, useState } from "react"
-import type { ConfigurationSnapshot } from "../../protocol/configuration.ts"
+import {
+  type ConfigurationSnapshot,
+  defaultXSearchModel,
+  type XSearchConfiguration,
+  xSearchModels,
+} from "../../protocol/configuration.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { createSettingsWriter } from "../lib/settings-writer.ts"
-import { useSessionStore } from "../store/renderer-stores.ts"
+import { useProvidersStore, useSessionStore } from "../store/renderer-stores.ts"
 import { Button } from "./ui/button.tsx"
+import { Select } from "./ui/select.tsx"
+
+type RuntimeEdits = {
+  exposeModelOverrides?: boolean
+  xSearch?: XSearchConfiguration
+}
 
 export function RuntimeSettings() {
   const apiBase = useSessionStore((state) => state.apiBase)
@@ -26,7 +37,8 @@ function RuntimeConfiguration({
 }: Readonly<{ apiBase: string; cwd: string | undefined }>) {
   const { t } = useTranslation()
   const [configuration, setConfiguration] = useState<ConfigurationSnapshot>()
-  const [enabled, setEnabled] = useState(false)
+  const [draft, setDraft] = useState<RuntimeEdits>({})
+  const pending = useRef<RuntimeEdits>({})
   const [error, setError] = useState<string>()
   const [writeState, setWriteState] = useState<{
     pending: boolean
@@ -36,37 +48,69 @@ function RuntimeConfiguration({
   const mounted = useRef(true)
   const [revision, setRevision] = useState(0)
   const [writer] = useState(() =>
-    createSettingsWriter<boolean>({
-      async write(value) {
-        const user = snapshot.current?.layers.find(
-          (layer) => layer.source === "user",
-        )
-        if (!user) throw new Error(t("User configuration file is unavailable."))
-        const response = await getAppRpcClient(apiBase).request(
-          "config/write",
-          {
-            keyPath: ["agents", "expose_model_overrides"],
+    createSettingsWriter<void>({
+      async write() {
+        const client = getAppRpcClient(apiBase)
+        // Both settings share one file version. Acknowledge only the field
+        // actually saved, retaining edits made while a request was pending.
+        const save = async (
+          keyPath: string[],
+          value: unknown,
+          cwd?: string,
+        ) => {
+          const user = snapshot.current?.layers.find(
+            (layer) => layer.source === "user",
+          )
+          if (!user)
+            throw new Error(t("User configuration file is unavailable."))
+          snapshot.current = await client.request("config/write", {
+            keyPath,
             value,
             expectedVersion: user.version,
             ...(cwd === undefined ? {} : { cwd }),
-          },
-        )
-        snapshot.current = response
-        if (mounted.current) setConfiguration(response)
+          })
+        }
+        const { exposeModelOverrides } = pending.current
+        if (exposeModelOverrides !== undefined) {
+          await save(
+            ["agents", "expose_model_overrides"],
+            exposeModelOverrides,
+            cwd,
+          )
+          if (pending.current.exposeModelOverrides === exposeModelOverrides)
+            delete pending.current.exposeModelOverrides
+        }
+        const { xSearch } = pending.current
+        if (xSearch) {
+          await save(["plugins", "x_search"], {
+            enabled: xSearch.enabled,
+            ...(xSearch.accountId ? { account_id: xSearch.accountId } : {}),
+            ...(xSearch.model ? { model: xSearch.model } : {}),
+          })
+          if (pending.current.xSearch === xSearch)
+            delete pending.current.xSearch
+          // User-only writes omit the effective project override for agents.
+          if (cwd !== undefined && mounted.current)
+            snapshot.current = await client.request("config/read", { cwd })
+        }
       },
       changed(state) {
         if (mounted.current) {
           setWriteState(state)
-          if (!state.pending && !state.error && snapshot.current)
-            setEnabled(
-              snapshot.current.configuration.agents?.exposeModelOverrides ??
-                false,
-            )
+          if (!state.pending && !state.error && snapshot.current) {
+            setConfiguration(snapshot.current)
+            setDraft({})
+          }
         } else if (state.error)
           useSessionStore.setState({ message: state.error })
       },
     }),
   )
+  const update = (edit: RuntimeEdits) => {
+    pending.current = { ...pending.current, ...edit }
+    setDraft((current) => ({ ...current, ...edit }))
+    writer.update()
+  }
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -84,9 +128,6 @@ function RuntimeConfiguration({
           if (!current) return
           snapshot.current = response
           setConfiguration(response)
-          setEnabled(
-            response.configuration.agents?.exposeModelOverrides ?? false,
-          )
           setError(undefined)
         },
         (cause: unknown) => {
@@ -115,6 +156,10 @@ function RuntimeConfiguration({
     )
   const origin = configuration.origins["agents.expose_model_overrides"]
   const projectOverride = origin?.source === "project"
+  const enabled =
+    draft.exposeModelOverrides ??
+    configuration.configuration.agents?.exposeModelOverrides ??
+    false
   return (
     <>
       <div className="settings-group">
@@ -137,8 +182,7 @@ function RuntimeConfiguration({
             checked={enabled}
             disabled={projectOverride}
             onChange={(event) => {
-              setEnabled(event.target.checked)
-              writer.update(event.target.checked)
+              update({ exposeModelOverrides: event.target.checked })
             }}
           />
         </div>
@@ -153,6 +197,13 @@ function RuntimeConfiguration({
               "Saved to your user configuration. Changes apply at the next agent step.",
             )}
       </p>
+      <XSearchSettings
+        value={
+          draft.xSearch ??
+          configuration.configuration.plugins?.xSearch ?? { enabled: false }
+        }
+        onChange={(xSearch) => update({ xSearch })}
+      />
       {writeState.pending ? (
         <p role="status" className="mt-3 text-xs text-muted-foreground">
           {t("Applying changes…")}
@@ -192,5 +243,102 @@ function RuntimeConfiguration({
         </div>
       ) : null}
     </>
+  )
+}
+
+function XSearchSettings({
+  value,
+  onChange,
+}: Readonly<{
+  value: XSearchConfiguration
+  onChange(value: XSearchConfiguration): void
+}>) {
+  const { t } = useTranslation()
+  const accounts = useProvidersStore((state) => state.accounts)
+  // Use the account directory. Project overrides in config/read cannot
+  // change which subscription is available to a user-level plugin.
+  const connected = accounts.filter(
+    (account) =>
+      account.cliSubscription === "grok" && account.availability === "available",
+  )
+  const accountId =
+    value.accountId ?? (connected.length === 1 ? connected[0]?.name : undefined)
+  const selected = connected.some((account) => account.name === accountId)
+  const model = value.model ?? defaultXSearchModel
+  return (
+    <div className="settings-group mt-6">
+      <div className="settings-row">
+        <div>
+          <h4>{t("X search")}</h4>
+          <p id="x-search-description">
+            {t(
+              "Let native sessions and subagents search public X posts. Queries go to Grok and may use subscription credits or incur extra charges.",
+            )}
+          </p>
+        </div>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label={t("X search")}
+          aria-describedby="x-search-description"
+          aria-checked={value.enabled}
+          className="settings-switch"
+          checked={value.enabled}
+          disabled={!selected && !value.enabled}
+          onChange={(event) =>
+            onChange({
+              ...value,
+              enabled: event.target.checked,
+              ...(accountId ? { accountId } : {}),
+            })
+          }
+        />
+      </div>
+      <div className="settings-row">
+        <div>
+          <h4>{t("Grok account")}</h4>
+          {connected.length === 0 ? (
+            <p>
+              {t("Connect a Grok CLI account in Providers to enable X search.")}
+            </p>
+          ) : null}
+        </div>
+        <Select
+          aria-label={t("Grok account")}
+          value={accountId}
+          disabled={connected.length === 0}
+          placeholder={
+            accountId ? t("Account unavailable") : t("Choose an account")
+          }
+          options={connected.map(({ name, displayName }) => {
+            const duplicate = connected.some(
+              (account) =>
+                account.name !== name && account.displayName === displayName,
+            )
+            return {
+              value: name,
+              label:
+                displayName && duplicate
+                  ? `${displayName} · ${name.slice(-8)}`
+                  : (displayName ?? name),
+            }
+          })}
+          onValueChange={(accountId) => onChange({ ...value, accountId })}
+        />
+      </div>
+      <div className="settings-row">
+        <h4>{t("Search model")}</h4>
+        <Select
+          aria-label={t("Search model")}
+          value={model}
+          disabled={!selected}
+          options={xSearchModels.map((id) => ({
+            value: id,
+            label: id.replace("grok-", "Grok "),
+          }))}
+          onValueChange={(model) => onChange({ ...value, model })}
+        />
+      </div>
+    </div>
   )
 }

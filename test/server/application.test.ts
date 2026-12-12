@@ -5648,6 +5648,7 @@ describe("provider login registration", () => {
               ),
             ).toHaveLength(1)
             if (!account) throw new Error("Missing imported Grok account")
+            expect(account.cliSubscription).toBe("grok")
             await rpcRequest(baseUrl, "provider/models/refresh", {
               provider: account.name,
             })

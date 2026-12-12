@@ -24,10 +24,11 @@ test.afterAll(async () => {
   await server?.close()
 })
 
-test("runtime settings persist subagent model selection and restore effective state", async ({
+test("runtime settings persist subagent model selection and X search independently", async ({
   page,
 }, testInfo) => {
   let enabled = false
+  let searchEnabled = false
   let version = "first"
   const writes: Record<string, unknown>[] = []
   const errors: string[] = []
@@ -46,12 +47,22 @@ test("runtime settings persist subagent model selection and restore effective st
         result = { accounts: [], welcomeRequired: false }
       if (input.method === "config/write") {
         writes.push(input.params)
-        enabled = input.params.value === true
-        version = "second"
+        if (
+          Array.isArray(input.params.keyPath) &&
+          input.params.keyPath[0] === "plugins"
+        )
+          searchEnabled = (input.params.value as { enabled: boolean }).enabled
+        else enabled = input.params.value === true
+        version = writes.length === 1 ? "second" : "third"
       }
       if (input.method === "config/read" || input.method === "config/write")
         result = {
-          configuration: { agents: { exposeModelOverrides: enabled } },
+          configuration: {
+            agents: { exposeModelOverrides: enabled },
+            plugins: {
+              xSearch: { enabled: searchEnabled, accountId: "account_grok" },
+            },
+          },
           effective: { agents: { expose_model_overrides: enabled } },
           origins: {},
           layers: [{ source: "user", path: "/home/config.toml", version }],
@@ -59,7 +70,7 @@ test("runtime settings persist subagent model selection and restore effective st
       route.send(JSON.stringify({ id: input.id, result }))
     })
   })
-  await page.goto(url)
+  await page.goto(`${url}?grok`)
   await page.getByRole("button", { name: "Runtime", exact: true }).click()
   const control = page.getByRole("switch", { name: "Subagent model selection" })
   await expect(control).toHaveAttribute("aria-checked", "false")
@@ -74,9 +85,21 @@ test("runtime settings persist subagent model selection and restore effective st
       },
     ])
   await expect(page.getByText("Applying changes…")).toHaveCount(0)
+  const search = page.getByRole("switch", { name: "X search" })
+  await expect(search).not.toBeChecked()
+  await expect(page.getByRole("combobox", { name: "Grok account" })).toHaveText(
+    "My Grok",
+  )
+  await search.click()
+  await expect.poll(() => writes[1]).toEqual({
+    keyPath: ["plugins", "x_search"],
+    value: { enabled: true, account_id: "account_grok" },
+    expectedVersion: "second",
+  })
   await page.getByRole("button", { name: "General", exact: true }).click()
   await page.getByRole("button", { name: "Runtime", exact: true }).click()
   await expect(control).toHaveAttribute("aria-checked", "true")
+  await expect(search).toBeChecked()
   await page.screenshot({
     path: testInfo.outputPath("runtime-settings.png"),
     fullPage: true,
