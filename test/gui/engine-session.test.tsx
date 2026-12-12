@@ -175,6 +175,9 @@ describe("external engine workspace", () => {
     expect(
       editor.closest(".conversation-surface")?.hasAttribute("data-empty"),
     ).toBe(false)
+    expect(screen.getByRole("button", { name: "Sending" })).toBeTruthy()
+    expect(screen.queryByRole("status")).toBeNull()
+    expect(screen.queryByRole("alert")).toBeNull()
     await act(async () =>
       accepted.resolve({ status: "accepted", turnId: "first" }),
     )
@@ -508,6 +511,9 @@ describe("external engine workspace", () => {
     const picker = within(toolbar).getByRole<HTMLButtonElement>("button", {
       name: "Select model and effort",
     })
+    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
+    await pastePrompt(editor, "Wait for the new settings")
+    expect(send.hasAttribute("disabled")).toBe(false)
     expect(picker.textContent).toBe("FastLow")
     await user.click(picker)
     const slider = screen.getByRole("slider", { name: "Reasoning effort" })
@@ -519,6 +525,7 @@ describe("external engine workspace", () => {
       value: "high",
     })
     expect(picker.disabled).toBe(true)
+    expect(send.hasAttribute("disabled")).toBe(true)
     expect(slider.getAttribute("aria-disabled")).toBe("true")
     await user.keyboard("{ArrowLeft}")
     expect(
@@ -528,6 +535,7 @@ describe("external engine workspace", () => {
     ).toHaveLength(1)
     configuring.resolve()
     await waitFor(() => expect(picker.textContent).toBe("FastHigh"))
+    expect(send.hasAttribute("disabled")).toBe(false)
     const changeModel = screen.getByRole("button", {
       name: "Select model",
     })
@@ -1894,10 +1902,22 @@ describe("external engine workspace", () => {
     expect(
       request.mock.calls.filter(([method]) => method === "engineSession/send"),
     ).toHaveLength(0)
-    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
-      "disabled",
-      true,
-    )
+    if (status === "pending") {
+      expect(screen.queryByRole("alert")).toBeNull()
+      expect(screen.queryByRole("status")).toBeNull()
+      expect(screen.getByRole("button", { name: "Sending" })).toHaveProperty(
+        "disabled",
+        true,
+      )
+    } else {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "The engine's outcome is unknown.",
+      )
+      expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+        "disabled",
+        true,
+      )
+    }
   })
 
   it("retains an unknown send receipt and refuses an accidental duplicate", async () => {

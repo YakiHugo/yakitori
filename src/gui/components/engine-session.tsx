@@ -112,6 +112,7 @@ export function EngineConversation() {
         threadId={threadId}
         session={summary}
         descriptor={descriptor}
+        rememberMode={!!(sessionId ? summary?.projectId : state.draftProjectId)}
         view={view}
         cwd={cwd}
         loading={state.loading}

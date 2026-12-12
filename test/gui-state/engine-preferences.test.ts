@@ -1,0 +1,388 @@
+import "./setup-store-environment.ts"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import {
+  answerEnginePermission,
+  chooseNewEngine,
+  clearEngineSelection,
+  configureEngineSession,
+  currentDraftEngineChoices,
+  initialEngineState,
+  selectEngineSession,
+  sendEngineInput,
+  startNewEngineSession,
+  useEngineStore,
+} from "../../src/gui/store/engine-store.ts"
+import type {
+  EngineDescriptor,
+  EngineRpcParams,
+  EngineSessionSnapshot,
+} from "../../src/protocol/engine.ts"
+import { ApiErrorCode } from "../../src/protocol/application.ts"
+import { createUserInput } from "../../src/protocol/user-input.ts"
+import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
+import { FakeRpcClient } from "../gui/fake-rpc-client.ts"
+
+let rpc: FakeRpcClient
+vi.mock("../../src/gui/lib/rpc-client.ts", async (original) => ({
+  ...(await original<object>()),
+  getAppRpcClient: () => rpc,
+}))
+
+const capabilities = {
+  resume: true,
+  load: true,
+  list: false,
+  fork: false,
+  steer: false,
+  queue: false,
+  subagents: false,
+}
+const engine: EngineDescriptor = {
+  id: "test-agy",
+  kind: "acp",
+  label: "Test",
+  available: true,
+  clientPermissionModes: true,
+  capabilities,
+  catalog: {
+    status: "ready",
+    updatedAt: Date.now(),
+    commands: [],
+    capabilities,
+    modelOptions: {},
+    controls: [
+      {
+        id: "mode",
+        kind: "config",
+        label: "Approval",
+        value: "auto",
+        options: ["default", "auto", "accept-edits", "yakitori:bypass"].map(
+          (value) => ({ value, label: value }),
+        ),
+      },
+    ],
+  },
+}
+const project = { projectId: "alpha" }
+const session: EngineSessionSnapshot["session"] = {
+  ...project,
+  id: "existing",
+  engineId: engine.id,
+  cwd: "/alpha",
+  createdAt: 1,
+  updatedAt: 1,
+}
+const snapshot: EngineSessionSnapshot = {
+  session,
+  history: "observed",
+  events: [],
+  requests: [],
+}
+function reopen() {
+  clearEngineSelection()
+  useEngineStore.setState(
+    {
+      ...initialEngineState,
+      engines: [engine, { ...engine, id: "second" }],
+    },
+    true,
+  )
+}
+beforeEach(() => {
+  localStorage.clear()
+  vi.stubGlobal("sessionStorage", localStorage)
+  rpc = new FakeRpcClient()
+  rpc.respond = (method, params) => {
+    switch (method) {
+      case "engineSession/read":
+        return snapshot
+      case "engineSession/create": {
+        const { config } = params as EngineRpcParams["engineSession/create"]
+        const mode = config?.find(({ configId }) => configId === "mode")
+        return mode
+          ? {
+              ...snapshot,
+              session: { ...session, selectedPermissionMode: mode.value },
+            }
+          : snapshot
+      }
+      case "engineSession/send":
+        return { status: "accepted", turnId: "turn" }
+      case "engineSession/subscribe":
+        return { cursor: 0 }
+      case "engineSession/unsubscribe":
+        return {}
+      case "engineSession/changes":
+        return { changes: [], watermark: 0 }
+      case "engineSession/respondPermission":
+      case "engineSession/configure":
+        return true
+      default:
+        throw new Error(`Unexpected ${method}`)
+    }
+  }
+  reopen()
+})
+afterEach(() => {
+  clearEngineSelection()
+  vi.unstubAllGlobals()
+})
+
+it("carries an explicit draft bypass into the next creation only for the same project and engine", async () => {
+  chooseNewEngine(engine.id, project)
+  await configureEngineSession("mode", "yakitori:bypass")
+  await configureEngineSession("thought_level", "deep")
+  await sendEngineInput("first")
+  reopen()
+  chooseNewEngine("second", project)
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([])
+  chooseNewEngine(engine.id, { projectId: "beta" })
+  const effort = { configId: "thought_level", value: "deep", explicit: false }
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([effort])
+  startNewEngineSession(project, engine.id)
+  await sendEngineInput("next")
+  expect(rpc.requestsFor("engineSession/create").at(-1)?.params).toMatchObject({
+    engineId: engine.id,
+    projectId: "alpha",
+    config: expect.arrayContaining([
+      effort,
+      { configId: "mode", value: "yakitori:bypass", explicit: true },
+    ]),
+  })
+  expect(rpc.requestsFor("engineSession/send")).toHaveLength(2)
+})
+
+it("keeps another engine's mode optional and never imports it as a project approval", async () => {
+  const { clientPermissionModes: _, ...other } = engine
+  useEngineStore.setState({ engines: [other] })
+  chooseNewEngine(other.id, project)
+  await configureEngineSession("mode", "accept-edits")
+  reopen()
+  useEngineStore.setState({ engines: [other] })
+  chooseNewEngine(other.id, project)
+  await sendEngineInput("first")
+  expect(rpc.requestsFor("engineSession/create").at(-1)?.params).toMatchObject({
+    config: [{ configId: "mode", value: "accept-edits", explicit: false }],
+  })
+  reopen()
+  chooseNewEngine(engine.id, project)
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([])
+})
+
+it("keeps a projectless approval change local to the current draft or session", async () => {
+  const unscoped = { projectId: undefined }
+  chooseNewEngine(engine.id, unscoped)
+  await configureEngineSession("mode", "yakitori:bypass")
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([
+    { configId: "mode", value: "yakitori:bypass", explicit: true },
+  ])
+  startNewEngineSession(unscoped, engine.id)
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([])
+  const { projectId: _, ...projectless } = session
+  const respond = rpc.respond
+  rpc.respond = (method, params) =>
+    method === "engineSession/read"
+      ? { ...snapshot, session: projectless }
+      : respond(method, params)
+  await selectEngineSession(projectless)
+  await configureEngineSession("mode", "yakitori:bypass")
+  expect(rpc.requestsFor("engineSession/configure")).toHaveLength(1)
+  reopen()
+  chooseNewEngine(engine.id, unscoped)
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([])
+  chooseNewEngine(engine.id, project)
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([])
+})
+
+it("uses the latest confirmed project mode when returning to a parked draft", async () => {
+  chooseNewEngine(engine.id, project)
+  await configureEngineSession("mode", "yakitori:bypass")
+  await configureEngineSession("thought_level", "deep")
+  await selectEngineSession(session)
+  await configureEngineSession("mode", "default")
+  startNewEngineSession(project, engine.id)
+  await sendEngineInput("next")
+  expect(rpc.requestsFor("engineSession/create").at(-1)?.params).toMatchObject({
+    config: expect.arrayContaining([
+      { configId: "thought_level", value: "deep", explicit: true },
+      { configId: "mode", value: "default", explicit: true },
+    ]),
+  })
+  expect(rpc.requestsFor("engineSession/send")).toHaveLength(1)
+})
+
+it("reloads a bypass revoked by another window before starting a new chat", async () => {
+  chooseNewEngine(engine.id, project)
+  await configureEngineSession("mode", "yakitori:bypass")
+  const firstWindow = useEngineStore.getState()
+  reopen()
+  chooseNewEngine(engine.id, project)
+  await configureEngineSession("mode", "default")
+  useEngineStore.setState(firstWindow, true)
+  startNewEngineSession(project, engine.id)
+  await sendEngineInput("next")
+  expect(rpc.requestsFor("engineSession/create").at(-1)?.params).toMatchObject({
+    config: [{ configId: "mode", value: "default", explicit: true }],
+  })
+})
+
+it("keeps the latest choice when two sessions confirm changes in order", async () => {
+  const first = Promise.withResolvers<boolean>()
+  const second = Promise.withResolvers<boolean>()
+  const other = { ...session, id: "other" }
+  const respond = rpc.respond
+  rpc.respond = (method, params) => {
+    const { sessionId } = params as { sessionId: string }
+    if (method === "engineSession/read" && sessionId === other.id)
+      return { ...snapshot, session: other }
+    if (method === "engineSession/configure")
+      return sessionId === session.id ? first.promise : second.promise
+    return respond(method, params)
+  }
+  await selectEngineSession(session)
+  const older = configureEngineSession("mode", "yakitori:bypass")
+  await selectEngineSession(other)
+  const newer = configureEngineSession("mode", "default")
+  first.resolve(true)
+  await older
+  second.resolve(true)
+  await newer
+  reopen()
+  chooseNewEngine(engine.id, project)
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([
+    { configId: "mode", value: "default", explicit: false },
+  ])
+})
+
+it("only remembers accepted mode changes in an existing session", async () => {
+  await selectEngineSession(session)
+  await answerEnginePermission("turn", "request", "allow_once")
+  chooseNewEngine(engine.id, project)
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([])
+  await selectEngineSession(session)
+  await configureEngineSession("mode", "yakitori:bypass")
+  reopen()
+  chooseNewEngine(engine.id, project)
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([
+    { configId: "mode", value: "yakitori:bypass", explicit: false },
+  ])
+  await selectEngineSession(session)
+  await configureEngineSession("mode", "default")
+  const respond = rpc.respond
+  rpc.respond = (method, params) =>
+    method === "engineSession/configure" ? false : respond(method, params)
+  await configureEngineSession("mode", "yakitori:bypass")
+  reopen()
+  chooseNewEngine(engine.id, project)
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([
+    { configId: "mode", value: "default", explicit: false },
+  ])
+})
+
+it("keeps a newer approval choice when a previous conversation replies late", async () => {
+  await selectEngineSession(session)
+  const pending = Promise.withResolvers<boolean>()
+  const respond = rpc.respond
+  rpc.respond = (method, params) =>
+    method === "engineSession/configure"
+      ? pending.promise
+      : respond(method, params)
+  const configuring = configureEngineSession("mode", "yakitori:bypass")
+  try {
+    chooseNewEngine(engine.id, project)
+    await configureEngineSession("mode", "default")
+  } finally {
+    pending.resolve(true)
+    await configuring
+  }
+  reopen()
+  chooseNewEngine(engine.id, project)
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([
+    { configId: "mode", value: "default", explicit: false },
+  ])
+})
+
+it.each([
+  false,
+  true,
+])("stops before sending and removes a rejected mode (restored %s)", async (restored) => {
+  chooseNewEngine(engine.id, project)
+  await configureEngineSession("mode", "accept-edits")
+  if (restored) {
+    reopen()
+    chooseNewEngine(engine.id, project)
+  }
+  const respond = rpc.respond
+  rpc.respond = (method, params) => {
+    if (method === "engine/list") return { engines: [engine] }
+    if (method !== "engineSession/create") return respond(method, params)
+    const { config } = params as EngineRpcParams["engineSession/create"]
+    if (
+      !config?.some(({ configId, explicit }) => configId === "mode" && explicit)
+    )
+      return respond(method, params)
+    throw new ApiRequestError(
+      "Unavailable",
+      ApiErrorCode.EngineConfigUnavailable,
+      { configId: "mode", value: "accept-edits" },
+    )
+  }
+  await sendEngineInput("first")
+  expect(rpc.requestsFor("engineSession/create")).toHaveLength(1)
+  expect(rpc.requestsFor("engineSession/send")).toEqual([])
+  expect(useEngineStore.getState().error).toContain("Unavailable")
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([])
+  reopen()
+  chooseNewEngine(engine.id, project)
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([])
+})
+
+it("does not send with a stale bypass when a retried create recovers an earlier session", async () => {
+  const respond = rpc.respond
+  let lost = true
+  let canConfigure = false
+  let applied = false
+  rpc.respond = (method, params) => {
+    if (method === "engineSession/create" && lost) {
+      lost = false
+      throw new Error("Lost create response")
+    }
+    if (method === "engineSession/create" || method === "engineSession/read")
+      return {
+        ...snapshot,
+        session: {
+          ...session,
+          selectedPermissionMode: applied ? "default" : "yakitori:bypass",
+        },
+      }
+    if (method === "engineSession/configure") {
+      const { value } = params as EngineRpcParams["engineSession/configure"]
+      applied = canConfigure && value === "default"
+      return applied
+    }
+    return respond(method, params)
+  }
+  chooseNewEngine(engine.id, project)
+  useEngineStore.setState({ draft: createUserInput("keep this") })
+  await configureEngineSession("mode", "yakitori:bypass")
+  await sendEngineInput("keep this")
+  await configureEngineSession("mode", "default")
+  await sendEngineInput("keep this")
+  expect(rpc.requestsFor("engineSession/send")).toEqual([])
+  expect(useEngineStore.getState().draft.text).toBe("keep this")
+  expect(useEngineStore.getState().error).toBeTruthy()
+  canConfigure = true
+  await sendEngineInput("keep this")
+  const ids = rpc
+    .requestsFor("engineSession/create")
+    .map(
+      ({ params }) =>
+        (params as EngineRpcParams["engineSession/create"]).requestId,
+    )
+  expect(ids).toHaveLength(3)
+  expect(new Set(ids).size).toBe(1)
+  expect(rpc.requestsFor("engineSession/send")).toHaveLength(1)
+  expect(
+    useEngineStore.getState().snapshot?.session.selectedPermissionMode,
+  ).toBe("default")
+})

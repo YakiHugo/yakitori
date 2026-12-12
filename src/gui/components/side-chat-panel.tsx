@@ -245,6 +245,9 @@ export function SideChatPanel({
           apiBase={apiBase}
           sessionId={sessionId}
           engineId={pane.engineId}
+          rememberMode={
+            !!tab.origin?.projectId && !tab.sourceSessionId && !sessionId
+          }
           threadId={threadId}
           session={pane.session}
           descriptor={pane.descriptor}

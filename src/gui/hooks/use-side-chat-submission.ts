@@ -23,6 +23,7 @@ import {
 } from "../input-recovery-memory.ts"
 import type { AppRpcClient } from "../lib/rpc-client.ts"
 import {
+  ensureDraftApprovalMode,
   isRejectedDraftConfig,
   reloadEngineDescriptors,
   selectEngineSession,
@@ -220,7 +221,8 @@ export function useSideChatSubmission({
                 ...location,
                 ...choices,
               })
-          id = result.session.id
+          const created = await ensureDraftApprovalMode(client, result, config)
+          id = created.session.id
         } else {
           const boundary = await anchor.current
           const result = await client.request("session/forkSide", {

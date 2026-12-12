@@ -60,6 +60,7 @@ export function EngineConversationPane({
   onRespondPermission,
   active = true,
   side = false,
+  rememberMode,
   loading = false,
   sending = false,
   stopping = false,
@@ -109,6 +110,7 @@ export function EngineConversationPane({
   ): void | Promise<void>
   active?: boolean
   side?: boolean
+  rememberMode: boolean
   loading?: boolean
   sending?: boolean
   stopping?: boolean
@@ -164,10 +166,21 @@ export function EngineConversationPane({
       warmForExcerpt()
   }, [sessionId, composer.excerpts])
   const activeTurnId = view?.activeTurnId
+  // Normal sends publish a pending receipt before the engine starts the turn.
+  // Keep that progress on the send button even if the RPC and stream race.
+  const unresolved = view?.uncertain ?? []
+  const sendingInput =
+    sending || unresolved.some((request) => request.status === "pending")
+  const unknownOutcomes = unresolved.filter(
+    (request) => request.status === "unknown",
+  )
   const awaitingAcknowledgement =
     view?.awaitingAcknowledgement || pendingRequestId !== undefined
   const inputBlocked =
-    loading || awaitingAcknowledgement || descriptor?.available === false
+    loading ||
+    configuring ||
+    awaitingAcknowledgement ||
+    descriptor?.available === false
   const configurationDisabled =
     loading ||
     configuring ||
@@ -266,7 +279,7 @@ export function EngineConversationPane({
           beforeMessages={beforeMessages}
         >
           <div className="conversation-dock-notices">
-            {view?.uncertain.map((request) => (
+            {unknownOutcomes.map((request) => (
               <div
                 key={request.requestId}
                 role="alert"
@@ -274,20 +287,20 @@ export function EngineConversationPane({
               >
                 <p className="whitespace-pre-wrap">{request.input.text}</p>
                 <p>
-                  {request.status === "pending"
-                    ? t("Waiting for the engine to acknowledge this input.")
-                    : request.turnId !== undefined
-                      ? t(
-                          "The engine accepted this input. Its final outcome is unknown.",
-                        )
-                      : t(
-                          "The engine's outcome is unknown. This input will not be sent again automatically.",
-                        )}
+                  {request.turnId !== undefined
+                    ? t(
+                        "The engine accepted this input. Its final outcome is unknown.",
+                      )
+                    : t(
+                        "The engine's outcome is unknown. This input will not be sent again automatically.",
+                      )}
                 </p>
               </div>
             ))}
-            {pendingRequestId !== undefined &&
-              !view?.uncertain.some(
+            {!sendingInput &&
+              !loading &&
+              pendingRequestId !== undefined &&
+              !unknownOutcomes.some(
                 (request) => request.requestId === pendingRequestId,
               ) && (
                 <p
@@ -437,6 +450,7 @@ export function EngineConversationPane({
                       : controls
                   }
                   clientPermissionModes={descriptor?.clientPermissionModes}
+                  rememberMode={rememberMode}
                   iconOnly={side}
                   disabled={configurationDisabled}
                   onConfigure={configure}
@@ -518,7 +532,7 @@ export function EngineConversationPane({
               supportsImages={prompt?.image === true}
               busy={inputBlocked}
               submissionBlocked={submissionBlocked}
-              sending={sending}
+              sending={sendingInput}
               editableWhileSending
               stopping={stopping}
               activeTurnId={activeTurnId}
