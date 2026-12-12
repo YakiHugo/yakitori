@@ -1,20 +1,36 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadGoal } from "../../src/core/goal.ts"
 import { UserMessageCell } from "../../src/gui/components/cells/user-message-cell.tsx"
-import { GoalBar, GoalEditor } from "../../src/gui/components/session-goal.tsx"
+import { GoalBar, GoalPanel } from "../../src/gui/components/session-goal.tsx"
+import { reviewerForGoal } from "../../src/gui/lib/goal-reviewer.ts"
+import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
+  initialEngineState,
+  useEngineStore,
+} from "../../src/gui/store/engine-store.ts"
+import {
+  useProvidersStore,
   useSessionStore,
-  useUiOverlayStore,
 } from "../../src/gui/store/renderer-stores.ts"
+import { clearThreadScopes } from "../../src/gui/store/thread-scope-store.ts"
+import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import type {
   ApiSessionDetail,
   ApiSetGoalRequest,
 } from "../../src/server/protocol.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
+import { reviewEngine } from "./goal-fixtures.ts"
 import { inputParts } from "./input-fixtures.ts"
 
 const fakeRef = vi.hoisted(() => ({
@@ -56,6 +72,11 @@ const session: ApiSessionDetail = {
 }
 
 beforeEach(() => {
+  localStorage.clear()
+  clearThreadScopes()
+  useWorkspaceStore.setState(useWorkspaceStore.getInitialState())
+  useEngineStore.setState(initialEngineState)
+  useProvidersStore.setState({ providers: [] })
   fakeRef.current = new FakeRpcClient()
   useSessionStore.setState({
     selection: { sessionId: session.id },
@@ -70,6 +91,7 @@ beforeEach(() => {
     return {
       goal: {
         ...base,
+        ...(input.reviewer ? { reviewer: input.reviewer } : {}),
         objective: input.objective ?? previous.objective,
         status: input.status ?? previous.status,
         ...(typeof input.inputId === "string"
@@ -83,6 +105,186 @@ beforeEach(() => {
   }
 })
 afterEach(cleanup)
+
+function GoalEditor() {
+  return <GoalPanel mode="edit" revision={1} />
+}
+
+async function choose(
+  user: ReturnType<typeof userEvent.setup>,
+  label: string,
+  choice: string,
+) {
+  await user.click(screen.getByRole("combobox", { name: label }))
+  await user.click(await screen.findByRole("option", { name: choice }))
+}
+
+it("keeps review routing separate from chat preferences and remembers only a successful save", async () => {
+  const user = userEvent.setup()
+  const apiBase = useSessionStore.getState().apiBase
+  const chat = { provider: "chat", model: "normal" }
+  useSessionStore.setState({ modelSelections: { [session.id]: chat } })
+  useProvidersStore.setState({
+    providers: [
+      {
+        name: "review",
+        models: [
+          {
+            id: "inspector",
+            instructionProfileId: "test",
+            efforts: ["low", "high"],
+            speeds: ["fast"],
+          },
+        ],
+      },
+    ],
+  })
+  const respond = fakeRef.current.respond
+  let rejected = true
+  fakeRef.current.respond = (method, params) => {
+    if (method === "model/preview")
+      return { available: true, efforts: ["low", "high"] }
+    if (method === "goal/set" && rejected)
+      throw new ApiRequestError("rejected", "invalid_input")
+    return respond(method, params)
+  }
+  render(<GoalEditor />)
+  await choose(user, "Review engine", "Yakitori")
+  await choose(user, "Review model", "inspector")
+  await choose(user, "Reasoning effort", "High")
+  const save = screen.getByRole("button", { name: "Save" })
+  await waitFor(() => expect(save).toHaveProperty("disabled", false))
+  await user.click(save)
+  expect(reviewerForGoal(apiBase, undefined)).toEqual({ kind: "self" })
+  rejected = false
+  await user.click(save)
+  const reviewer = {
+    kind: "native",
+    selection: { provider: "review", model: "inspector", effort: "high" },
+  }
+  await waitFor(() =>
+    expect(reviewerForGoal(apiBase, undefined)).toEqual(reviewer),
+  )
+  expect(fakeRef.current.requestsFor("goal/set")[1]?.params).toMatchObject({
+    reviewer,
+  })
+  expect(useSessionStore.getState().modelSelections[session.id]).toEqual(chat)
+  expect(fakeRef.current.requestsFor("userPreference/write")).toHaveLength(0)
+  const { goal: _goal, ...fresh } = session
+  act(() =>
+    useSessionStore.setState({
+      selection: { sessionId: "session_2" },
+      selectedSession: { ...fresh, id: "session_2" },
+    }),
+  )
+  expect(
+    screen.getByRole("combobox", { name: "Review model" }).textContent,
+  ).toContain("inspector")
+  act(() =>
+    useSessionStore.setState({
+      selection: { sessionId: session.id },
+      selectedSession: session,
+    }),
+  )
+  expect(
+    screen.getByRole("combobox", { name: "Review engine" }).textContent,
+  ).toContain("Self")
+})
+
+it("keeps an unavailable review route visible and prevents a silent downgrade when editing a goal", async () => {
+  const user = userEvent.setup()
+  const selection = { provider: "provider", model: "reviewer", effort: "high" }
+  useProvidersStore.setState({
+    providers: [
+      {
+        name: "provider",
+        models: [
+          {
+            id: "reviewer",
+            instructionProfileId: "test",
+            efforts: ["low", "high"],
+          },
+        ],
+      },
+    ],
+  })
+  useSessionStore.setState({
+    selectedSession: {
+      ...session,
+      goal: { ...goal, reviewer: { kind: "native", selection } },
+    },
+  })
+  fakeRef.current.respond = (method) => {
+    if (method !== "model/preview") throw new Error(method)
+    return {
+      available: false,
+      efforts: ["low"],
+      rejections: [{ message: "High effort requires another account." }],
+    }
+  }
+  render(<GoalEditor />)
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "requires another account",
+  )
+  expect(
+    screen.getByRole("combobox", { name: "Reasoning effort" }).textContent,
+  ).toContain("high")
+  await user.type(screen.getByRole("textbox", { name: "Goal" }), " again")
+  expect(screen.getByRole("button", { name: "Save" })).toHaveProperty(
+    "disabled",
+    true,
+  )
+  expect(fakeRef.current.requestsFor("goal/set")).toHaveLength(0)
+})
+
+it("uses the ACP model's effort choices and refuses a missing saved option without changing engines", async () => {
+  const user = userEvent.setup()
+  useEngineStore.setState({ engines: [reviewEngine] })
+  render(<GoalEditor />)
+  await choose(user, "Review engine", reviewEngine.label)
+  const notice =
+    /will receive the goal, execution results, and relevant workspace evidence/
+  expect(screen.getByText(notice)).toBeDefined()
+  await choose(user, "Review model", "Base")
+  expect(
+    screen.queryByRole("combobox", { name: "Reasoning effort" }),
+  ).toBeNull()
+  await choose(user, "Review model", "Deep")
+  await choose(user, "Reasoning effort", "Thorough")
+  await user.click(screen.getByRole("button", { name: "Save" }))
+  expect(fakeRef.current.requestsFor("goal/set")[0]?.params).toMatchObject({
+    reviewer: {
+      kind: "acp",
+      engineId: "external",
+      model: { configId: "model-id", value: "deep", explicit: true },
+      effort: { configId: "budget", value: "large", explicit: true },
+    },
+  })
+  expect(useEngineStore.getState().engineId).toBeUndefined()
+  expect(useEngineStore.getState().enginePreferences).toEqual({})
+  act(() =>
+    useEngineStore.setState({
+      engines: [
+        {
+          ...reviewEngine,
+          catalog: { ...reviewEngine.catalog, modelOptions: {} },
+        },
+      ],
+    }),
+  )
+  await user.type(screen.getByRole("textbox", { name: "Goal" }), " again")
+  expect(screen.getByRole("alert").textContent).toContain("unavailable")
+  expect(screen.getByRole("button", { name: "Save" })).toHaveProperty(
+    "disabled",
+    true,
+  )
+  await choose(user, "Review engine", "Self (follow this conversation)")
+  expect(screen.queryByText(notice)).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Save" }))
+  expect(
+    reviewerForGoal(useSessionStore.getState().apiBase, undefined),
+  ).toEqual({ kind: "self" })
+})
 
 describe("session goal", () => {
   it("marks the originating goal message without offering a goal action", () => {
@@ -109,7 +311,7 @@ describe("session goal", () => {
     const user = userEvent.setup()
     render(<GoalBar />)
     // The server's execution time remains authoritative even with an old timestamp.
-    expect(screen.getByText("8s active")).toBeDefined()
+    expect(screen.getByText("8s")).toBeDefined()
     await user.click(screen.getByRole("button", { name: "Pause goal" }))
     expect(screen.getByText("Paused goal")).toBeDefined()
     await user.click(screen.getByRole("button", { name: "Resume goal" }))
@@ -121,6 +323,7 @@ describe("session goal", () => {
       { sessionId: session.id, status: "active" },
     ])
     await user.click(screen.getByRole("button", { name: "Clear goal" }))
+    expect(useWorkspaceStore.getState().tabs).toHaveLength(0)
     expect(screen.queryByText(goal.objective)).toBeNull()
     expect(fakeRef.current.requestsFor("goal/clear")[0]?.params).toEqual({
       sessionId: session.id,
@@ -167,7 +370,6 @@ describe("session goal", () => {
       }),
     )
     expect(screen.queryByRole("region", { name: "Session goal" })).toBeNull()
-    act(() => useUiOverlayStore.getState().openGoalDialog())
     expect(screen.getByRole("textbox", { name: "Goal" })).toHaveProperty(
       "value",
       goal.objective,
@@ -178,7 +380,6 @@ describe("session goal", () => {
   it("sets an explicit token budget and removes it when the editor is blank", async () => {
     const user = userEvent.setup()
     render(<GoalEditor />)
-    act(() => useUiOverlayStore.getState().openGoalDialog())
     const input = screen.getByRole("spinbutton", {
       name: "Token budget (optional)",
     })
@@ -201,7 +402,6 @@ describe("session goal", () => {
   it("preserves unsaved edits when live accounting arrives and omits an unchanged budget", async () => {
     const user = userEvent.setup()
     render(<GoalEditor />)
-    act(() => useUiOverlayStore.getState().openGoalDialog())
     await user.type(
       screen.getByRole("textbox", { name: "Goal" }),
       " and test it",
@@ -230,7 +430,6 @@ it("keeps goal saves scoped to their conversation while the editor switches sess
     return new Promise((resolve) => pending.push(resolve))
   }
   render(<GoalEditor />)
-  act(() => useUiOverlayStore.getState().openGoalDialog())
   fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), {
     target: { value: "Save first goal" },
   })
@@ -300,7 +499,6 @@ it("does not mark a superseded goal write as the saved draft", async () => {
     })
   }
   render(<GoalEditor />)
-  act(() => useUiOverlayStore.getState().openGoalDialog())
   fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), {
     target: { value: "My pending change" },
   })
@@ -338,7 +536,6 @@ it.each([
   "1e2",
 ])("successful numeric budget %s is clean after canonical server save", async (budget) => {
   render(<GoalEditor />)
-  act(() => useUiOverlayStore.getState().openGoalDialog())
   fireEvent.change(
     screen.getByRole("spinbutton", { name: "Token budget (optional)" }),
     { target: { value: budget } },

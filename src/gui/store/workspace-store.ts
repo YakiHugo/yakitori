@@ -27,6 +27,7 @@ export type WorkspaceTab = (
       target?: { path?: string; staged: boolean; requestId: string }
     }
   | { id: string; kind: "browser"; initialUrl?: string; title?: string }
+  | { id: string; kind: "goal"; mode: "details" | "edit"; revision: number }
   | { id: string; kind: "file"; path: string; cwd: string; dirty?: boolean }
   | {
       id: string
@@ -60,6 +61,7 @@ export type WorkspacePresentation = Readonly<{
   open: boolean
   expanded: boolean
   activeId: string | undefined
+  goalReturn?: { open: boolean; activeId: string | undefined } | undefined
   recentChatIds?: readonly string[]
 }>
 
@@ -87,6 +89,7 @@ type WorkspaceStore = {
   closeTab(id: string): void
   openFile(path: string, cwd: string): void
   openChanges(path?: string, staged?: boolean): void
+  openGoal(mode: "details" | "edit"): void
   openSkill(path: string, name: string, projectId?: string): void
   setFileDirty(id: string, dirty: boolean): void
   openBrowser(url: string): void
@@ -206,11 +209,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const current = get()
     const tab = current.tabs.find((candidate) => candidate.id === id)
     if (!tab || tab.workspaceSessionId !== current.sessionId) return
-    const recent = selectWorkspacePresentation(current).recentChatIds ?? []
+    const { open, expanded, activeId, recentChatIds: recent = [] } =
+      selectWorkspacePresentation(current)
     set(
       updatePresentation(current, {
         open: true,
         activeId: id,
+        // Editing and inspecting the same goal share a return destination.
+        ...(tab.kind === "goal" && (!open || activeId !== id)
+          ? { goalReturn: { open, activeId }, expanded: open && expanded }
+          : {}),
         ...(tab.kind === "chat"
           ? { recentChatIds: [id, ...recent.filter((other) => other !== id)] }
           : {}),
@@ -330,8 +338,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
   closeTab(id) {
     const current = get()
-    const index = current.tabs.findIndex((tab) => tab.id === id)
-    if (index === -1) return
+    const closed = current.tabs.find((tab) => tab.id === id)
+    if (!closed) return
     const remaining = current.tabs.filter((tab) => tab.id !== id)
     set({
       tabs: remaining,
@@ -341,17 +349,33 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             const recentChatIds = presentation.recentChatIds?.filter(
               (other) => other !== id,
             )
-            const activeId =
-              presentation.activeId === id
-                ? remaining.findLast(
-                    (tab) => tab.workspaceSessionId === (session || undefined),
-                  )?.id
-                : presentation.activeId
+            const restore =
+              presentation.activeId === id && closed.kind === "goal"
+                ? presentation.goalReturn
+                : undefined
+            let activeId = presentation.activeId
+            if (activeId === id) {
+              const previous = restore
+                ? remaining.find((tab) => tab.id === restore.activeId)
+                : undefined
+              activeId =
+                previous?.id ??
+                remaining.findLast(
+                  (tab) => tab.workspaceSessionId === (session || undefined),
+                )?.id
+            }
             return [
               session,
               {
                 ...presentation,
                 activeId,
+                ...(restore
+                  ? {
+                      open: presentation.open && restore.open && !!activeId,
+                      expanded: false,
+                      goalReturn: undefined,
+                    }
+                  : {}),
                 ...(recentChatIds ? { recentChatIds } : {}),
               },
             ]
@@ -359,6 +383,25 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         ),
       ),
     })
+  },
+  openGoal(mode) {
+    const { tabs, sessionId } = get()
+    const existing = tabs.find(
+      (tab) => tab.kind === "goal" && tab.workspaceSessionId === sessionId,
+    )
+    const goal: WorkspaceTab = {
+      id: existing?.id ?? `workspace_${crypto.randomUUID()}`,
+      kind: "goal",
+      workspaceSessionId: sessionId,
+      mode,
+      revision: existing?.kind === "goal" ? existing.revision + 1 : 1,
+    }
+    set({
+      tabs: existing
+        ? tabs.map((tab) => (tab === existing ? goal : tab))
+        : [...tabs, goal],
+    })
+    get().activate(goal.id)
   },
   openChanges(path, staged = false) {
     const id = get().addTab("changes")

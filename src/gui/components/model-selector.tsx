@@ -9,7 +9,9 @@ import {
 } from "react"
 import {
   type AcpConfigControl,
+  isAcpEffortControl,
   isAcpModeControl,
+  isAcpModelControl,
 } from "../../protocol/acp-config.ts"
 import type { ApiProviderModel } from "../../protocol/application.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
@@ -40,7 +42,7 @@ const effortLabels = new Map<string, Message>([
   ["ultra", "Ultra"],
 ])
 
-function displayEffort(effort: string, t: Translate): string {
+export function displayEffort(effort: string, t: Translate): string {
   const label = effortLabels.get(effort)
   if (label !== undefined) return t(label)
   return effort
@@ -379,19 +381,9 @@ function EngineModelSelector({
 }: EngineModelControls) {
   const { t } = useTranslation()
   const [menu, setMenu] = useState<PickerMenu>()
-  const model = controls.find(
-    (control) =>
-      control.category === "model" ||
-      control.kind === "model" ||
-      control.id === "model",
-  )
+  const model = controls.find(isAcpModelControl)
   const effort = controls.find(
-    (control) =>
-      control !== model &&
-      (control.category === "thought_level" ||
-        control.category === "thinking" ||
-        control.id === "thought_level" ||
-        control.id === "reasoning_effort"),
+    (control) => control !== model && isAcpEffortControl(control),
   )
   const extraControls = controls.filter(
     (control) =>

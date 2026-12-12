@@ -484,8 +484,11 @@ export async function runBudgetedGoal(page: Page): Promise<void> {
   await page
     .getByRole("spinbutton", { name: "Token budget (optional)" })
     .fill("1")
-  await page.getByRole("button", { name: "Save", exact: true }).click()
-  await expect(page.getByText("Goal limited", { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Start goal", exact: true }).click()
+  await expect(
+    page.getByRole("region", { name: "Goal details" })
+      .getByText("Goal limited", { exact: true }),
+  ).toBeVisible()
   await expect(
     page
       .getByRole("region", { name: "Session goal" })
@@ -499,8 +502,15 @@ export async function runBudgetedGoal(page: Page): Promise<void> {
   await expect(
     page.getByText("Verify the persistent goal runtime", { exact: true }),
   ).toBeVisible()
+  await page.getByRole("button", { name: "Edit goal", exact: true }).click()
+  await page.getByRole("textbox", { name: "Goal", exact: true }).fill("Unsent edit")
   await page.getByRole("button", { name: "Clear goal", exact: true }).click()
   await expect(page.getByText("Goal limited", { exact: true })).toHaveCount(0)
+  await expect(page.getByRole("tab", { name: "Goal" })).toHaveCount(0)
+  await composer.fill("/goal")
+  await page.getByRole("button", { name: "Send", exact: true }).click()
+  await expect(page.getByRole("textbox", { name: "Goal", exact: true })).toHaveValue("")
+  await page.getByRole("button", { name: "Close Goal", exact: true }).click()
 }
 
 export const smokePdfBytes = pdfFixture(["Ordered PDF smoke original"])

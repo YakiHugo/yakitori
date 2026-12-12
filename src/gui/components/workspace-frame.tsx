@@ -56,6 +56,7 @@ import {
 } from "./excerpt-source.tsx"
 import { DiscardFileDialog } from "./file-editor.tsx"
 import { SelectionActions } from "./selection-actions.tsx"
+import { GoalPanel } from "./session-goal.tsx"
 import { SideChatPanel } from "./side-chat-panel.tsx"
 import { SidebarFrame } from "./sidebar-frame.tsx"
 import { SubagentsWorkspace } from "./subagents-workspace.tsx"
@@ -154,8 +155,15 @@ export function WorkspaceFrame({
       `engine-draft:${externalEngine}:${draftProjectId ?? ""}`)
     : nativeSessionId
   const workspaceSessionId = external ? sessionId : nativeThreadId
+  const isActiveTab = (tab: WorkspaceTab) =>
+    open && tab.workspaceSessionId === workspaceSessionId && activeId === tab.id
   const visibleTabs = tabs.filter(
-    (tab) => tab.workspaceSessionId === workspaceSessionId,
+    (tab) =>
+      tab.workspaceSessionId === workspaceSessionId &&
+      (!external || tab.kind !== "goal"),
+  )
+  const activeGoal = visibleTabs.find(
+    (tab) => open && tab.kind === "goal" && tab.id === activeId,
   )
   const contentTabs = tabs.filter((tab) => tab.kind !== "launcher")
   const newTab = visibleTabs.find((tab) => tab.kind === "launcher")
@@ -306,6 +314,17 @@ export function WorkspaceFrame({
       return
     }
     flushSync(() => closeTab(tab.id))
+    if (tab === activeGoal) {
+      const trigger =
+        shell.current?.querySelector<HTMLElement>("[data-goal-trigger]") ??
+        shell.current?.querySelector<HTMLElement>(
+          '.workspace-main [data-composer-surface] [role="textbox"][contenteditable="true"]',
+        )
+      if (trigger) {
+        trigger.focus({ preventScroll: true })
+        return
+      }
+    }
     focusSelectedTab()
   }
   const projectOverviewTrigger = canOpenOverview ? (
@@ -483,6 +502,12 @@ export function WorkspaceFrame({
         )
     })
   }, [addTab, setOpen, sessionId])
+  const dismissGoal = useEffectEvent((event: KeyboardEvent) => {
+    if (!activeGoal) return false
+    event.preventDefault()
+    requestClose(activeGoal)
+    return true
+  })
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (
@@ -520,6 +545,8 @@ export function WorkspaceFrame({
       }
       if (
         isUnmodifiedEscape(event) &&
+        !document.querySelector("[popover]:popover-open") &&
+        !dismissGoal(event) &&
         window.innerWidth < 1180 &&
         selectWorkspacePresentation(useWorkspaceStore.getState()).open
       ) {
@@ -772,13 +799,13 @@ export function WorkspaceFrame({
                 aria-labelledby={`workspace-tab-${tab.id}`}
                 className="workspace-content"
                 data-kind={tab.kind}
-                hidden={
-                  !open ||
-                  tab.workspaceSessionId !== workspaceSessionId ||
-                  activeId !== tab.id
-                }
+                hidden={!isActiveTab(tab)}
               >
-                {tab.workspaceSessionId !== workspaceSessionId &&
+                {tab.kind === "goal" ? (
+                  !external && isActiveTab(tab) && (
+                    <GoalPanel mode={tab.mode} revision={tab.revision} />
+                  )
+                ) : tab.workspaceSessionId !== workspaceSessionId &&
                 (tab.kind === "changes" ||
                   tab.kind === "files" ||
                   tab.kind === "computer") ? null : tab.kind === "agents" ? (
