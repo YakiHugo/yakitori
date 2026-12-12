@@ -1,10 +1,13 @@
 import { useTranslation } from "../../i18n/use-translation.ts"
 import { ChevronRight, Cloud, LoaderCircle } from "lucide-react"
-import type { ReactNode } from "react"
+import { type ReactNode, useId } from "react"
 import type { HostedToolBlock } from "../../../protocol/hosted-tool.ts"
 import type { ExecutionEntry } from "../../execution-view.ts"
 import type { Message } from "../../i18n/messages.ts"
 import { openUrlTarget } from "../../lib/open-resource.ts"
+import { useActivityDetail } from "../activity-disclosure.ts"
+import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
+import { Collapsible, CollapsibleTrigger } from "../ui/collapsible.tsx"
 
 const toolLabels: Record<HostedToolBlock["kind"], Message> = {
   web_search: "Search web",
@@ -25,6 +28,8 @@ export function HostedToolCell({
 }>) {
   const { t } = useTranslation()
   const { tool, provider } = entry
+  const { open, onOpenChange } = useActivityDetail(entry)
+  const contentId = useId()
   const web = tool.kind === "web_search" || tool.kind === "web_fetch"
   const resultLines = web
     ? [
@@ -72,53 +77,62 @@ export function HostedToolCell({
       </div>
     )
   return (
-    <details className="group/hosted">
-      <summary className="flex cursor-pointer list-none items-center gap-2 text-detail text-muted-foreground hover:text-foreground">
+    <Collapsible
+      open={open}
+      onOpenChange={onOpenChange}
+      className="group/hosted"
+    >
+      <CollapsibleTrigger
+        aria-controls={contentId}
+        className="flex w-full text-left items-center gap-2 text-detail text-muted-foreground hover:text-foreground"
+      >
         {title}
         <ChevronRight
           aria-hidden="true"
-          className="size-3 shrink-0 group-open/hosted:rotate-90"
+          className="size-3 shrink-0 group-data-[state=open]/hosted:rotate-90"
         />
-      </summary>
-      {tool.sourceCode === undefined
-        ? null
-        : (code ?? (
-            <pre className="tool-output mt-2 max-h-64">{tool.sourceCode}</pre>
-          ))}
-      {resultLines.length > 0 ? (
-        <ul
-          className="mt-2 max-h-64 space-y-1 overflow-auto text-detail"
-          aria-label={t("Hosted web results")}
-        >
-          {resultLines.map((line) => {
-            const url = webUrl(line)
-            return (
-              <li key={line} className="break-all">
-                {url === undefined ? (
-                  line
-                ) : (
-                  <a
-                    href={url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline"
-                    onClick={(event) => {
-                      if (window.yakitoriDesktop === undefined) return
-                      event.preventDefault()
-                      void openUrlTarget({ kind: "url", url })
-                    }}
-                  >
-                    {line}
-                  </a>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      ) : tool.detail ? (
-        <pre className="tool-output mt-2 max-h-64">{tool.detail}</pre>
-      ) : null}
-    </details>
+      </CollapsibleTrigger>
+      <TranscriptDisclosureContent id={contentId} open={open}>
+        {tool.sourceCode === undefined
+          ? null
+          : (code ?? (
+              <pre className="tool-output mt-2 max-h-64">{tool.sourceCode}</pre>
+            ))}
+        {resultLines.length > 0 ? (
+          <ul
+            className="mt-2 max-h-64 space-y-1 overflow-auto text-detail"
+            aria-label={t("Hosted web results")}
+          >
+            {resultLines.map((line) => {
+              const url = webUrl(line)
+              return (
+                <li key={line} className="break-all">
+                  {url === undefined ? (
+                    line
+                  ) : (
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline"
+                      onClick={(event) => {
+                        if (window.yakitoriDesktop === undefined) return
+                        event.preventDefault()
+                        void openUrlTarget({ kind: "url", url })
+                      }}
+                    >
+                      {line}
+                    </a>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        ) : tool.detail ? (
+          <pre className="tool-output mt-2 max-h-64">{tool.detail}</pre>
+        ) : null}
+      </TranscriptDisclosureContent>
+    </Collapsible>
   )
 }
 

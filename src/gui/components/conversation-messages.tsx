@@ -788,7 +788,14 @@ const TurnBlock = memo(
                           }
                         >
                           {item.kind === "batch" ? (
-                            <ActivityBatch entries={item.entries} />
+                            <ActivityBatch entries={item.entries}>
+                              {item.entries.map((entry) => (
+                                <EntryCell
+                                  key={executionEntryKey(entry)}
+                                  entry={entry}
+                                />
+                              ))}
+                            </ActivityBatch>
                           ) : (
                             <EntryCell entry={item.entry} />
                           )}

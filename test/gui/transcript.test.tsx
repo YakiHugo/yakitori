@@ -10,11 +10,14 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
 import { ContextExcerpts } from "../../src/gui/components/context-excerpts.tsx"
+import { ConversationMessages } from "../../src/gui/components/conversation-messages.tsx"
+import { ConversationScopeContext } from "../../src/gui/components/conversation-scope.tsx"
 import { Transcript } from "../../src/gui/components/transcript.tsx"
 import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
 import {
   createExecutionViewState,
   type ExecutionEntry,
+  projectExecutionView,
   reduceExecutionView,
 } from "../../src/gui/execution-view.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
@@ -1169,6 +1172,177 @@ it("keeps narration and reasoning separate from adjacent tool batches", () => {
   expect(
     screen
       .getByRole("button", { name: "2 reads" })
+      .getAttribute("aria-expanded"),
+  ).toBe("true")
+})
+
+it("keeps tool batches collapsed during reasoning unless the reader opens them", () => {
+  const tools = [readTool("first", "one.ts"), readTool("second", "two.ts")]
+  const thought: ExecutionEntry = {
+    kind: "reasoning",
+    itemId: "between_reads",
+    turnId: "turn_1",
+    format: "raw",
+    text: "Check one more file.",
+    status: "streaming",
+    at,
+  }
+  const active = {
+    ...createExecutionViewState(),
+    activeTurnId: "turn_1",
+    turnTimings: { turn_1: { startedAt: at } },
+    entries: tools,
+  }
+  useSessionStore.setState({ execution: active })
+  render(<Transcript />)
+  const batch = () => screen.getByRole("button", { name: "2 reads" })
+  expect(batch().getAttribute("aria-expanded")).toBe("false")
+
+  act(() =>
+    useSessionStore.setState({
+      execution: { ...active, entries: [...tools, thought] },
+    }),
+  )
+  expect(batch().getAttribute("aria-expanded")).toBe("false")
+  expect(screen.queryByRole("region", { name: "Activity details" })).toBeNull()
+  fireEvent.click(batch())
+  expect(screen.getByText(thought.text)).toBeDefined()
+
+  act(() =>
+    useSessionStore.setState({
+      execution: {
+        ...active,
+        entries: [
+          ...tools,
+          { ...thought, status: "completed" },
+          readTool("third", "three.ts", "requested"),
+        ],
+      },
+    }),
+  )
+  expect(
+    screen
+      .getByRole("button", { name: "3 reads" })
+      .getAttribute("aria-expanded"),
+  ).toBe("true")
+})
+
+it("honors the last toggle of a single tool when the next call arrives", () => {
+  const first = readTool("first", "one.ts")
+  const active = {
+    ...createExecutionViewState(),
+    activeTurnId: "turn_1",
+    entries: [first],
+  }
+  useSessionStore.setState({ execution: active })
+  render(<Transcript />)
+  const tool = screen.getByRole("button", { name: /Read one.ts/ })
+  fireEvent.click(tool)
+  fireEvent.click(tool)
+  act(() =>
+    useSessionStore.setState({
+      execution: { ...active, entries: [first, readTool("second", "two.ts")] },
+    }),
+  )
+  expect(
+    screen
+      .getByRole("button", { name: "2 reads" })
+      .getAttribute("aria-expanded"),
+  ).toBe("false")
+})
+
+it("restores batch and detail choices only in their own thread as history grows", () => {
+  const tools = [readTool("first", "one.ts"), readTool("second", "two.ts")]
+  const active = {
+    ...createExecutionViewState(),
+    activeTurnId: "turn_1",
+    entries: tools,
+  }
+  useSessionStore.setState({ execution: active })
+  const { unmount } = render(<Transcript />)
+  fireEvent.click(screen.getByRole("button", { name: "2 reads" }))
+  fireEvent.click(screen.getByRole("button", { name: /Read two.ts/ }))
+  unmount()
+
+  useSessionStore.setState({ selection: { sessionId: "another_session" } })
+  render(<Transcript />)
+  expect(screen.queryByRole("region", { name: "Activity details" })).toBeNull()
+  act(() =>
+    useSessionStore.setState({
+      selection: { sessionId: "session_1" },
+      execution: {
+        ...active,
+        entries: [readTool("earlier", "earlier.ts"), ...tools],
+      },
+    }),
+  )
+  const details = screen.getByRole("region", { name: "Activity details" })
+  expect(within(details).getByText("two.ts contents")).toBeDefined()
+  fireEvent.click(screen.getByRole("button", { name: "3 reads" }))
+  act(() => useSessionStore.setState({ execution: active }))
+  expect(screen.queryByRole("region", { name: "Activity details" })).toBeNull()
+})
+
+it("reveals only the matched tool inside a completed activity group", () => {
+  const view = projectExecutionView({
+    ...useSessionStore.getState().execution,
+    entries: [readTool("other", "one.ts"), readTool("match", "two.ts")],
+  })
+  render(
+    <ConversationScopeContext.Provider
+      value={{
+        sessionId: "session_1",
+        threadId: "history-match:session_1:item_match",
+        focusItemId: "item_match",
+        apiBase: "",
+        workspaceRoot: undefined,
+        capabilities: {
+          editable: false,
+          supportsContextExcerpts: false,
+          historyOwnership: "canonical",
+        },
+        interactiveQuestions: false,
+      }}
+    >
+      <ConversationMessages view={view} />
+    </ConversationScopeContext.Provider>,
+  )
+  expect(screen.getByText("two.ts contents").closest("[hidden]")).toBeNull()
+  expect(screen.queryByText("one.ts contents")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "2 reads" }))
+  expect(screen.queryByRole("region", { name: "Activity details" })).toBeNull()
+})
+
+it("keeps a hosted tool opened through its custom presenter when a batch forms", () => {
+  const hosted: ExecutionEntry = {
+    kind: "hosted_tool",
+    itemId: "code",
+    turnId: "turn_1",
+    tool: {
+      type: "hosted_tool",
+      id: "hosted",
+      kind: "code_execution",
+      status: "completed",
+      sourceCode: "print(42)",
+    },
+  }
+  const active = {
+    ...createExecutionViewState(),
+    activeTurnId: "turn_1",
+    entries: [hosted],
+  }
+  useSessionStore.setState({ execution: active })
+  render(<Transcript />)
+  fireEvent.click(screen.getByRole("button", { name: /Run code/ }))
+  act(() =>
+    useSessionStore.setState({
+      execution: { ...active, entries: [hosted, readTool("read", "one.ts")] },
+    }),
+  )
+  const details = screen.getByRole("region", { name: "Activity details" })
+  expect(
+    within(details)
+      .getByRole("button", { name: /Run code/ })
       .getAttribute("aria-expanded"),
   ).toBe("true")
 })

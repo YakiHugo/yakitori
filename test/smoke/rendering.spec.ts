@@ -2090,6 +2090,35 @@ test("long tool groups bound details, fade scroll edges and retain opened output
   })
 })
 
+test("a reasoning preview between reads keeps the collapsed activity row at the same height", async ({
+  page,
+  renderingApp,
+}) => {
+  const prompt = "Compare several reads before answering."
+  const input = { path: "preview.ts" }
+  await writeFile(join(renderingApp.workspace, input.path), "Example source.\n")
+  await renderingApp.send(prompt)
+  await renderingApp.callTool(prompt, "read_file", [input, input])
+  const live = page.getByRole("region", { name: "Current response" })
+  const row = live.getByRole("listitem")
+  const height = () =>
+    row.evaluate((node) => node.getBoundingClientRect().height)
+  await expect(live.getByRole("button", { name: "2 reads" })).toBeVisible()
+  const initial = await height()
+  await renderingApp.think(prompt, "Compare these lines.\n".repeat(32))
+  await expect(row.getByText(/Compare these lines/)).toBeVisible()
+  await expect(
+    live.getByRole("region", { name: "Activity details" }),
+  ).toHaveCount(0)
+  expect(await height()).toBe(initial)
+  await renderingApp.callTool(prompt, "read_file", input)
+  await expect(live.getByRole("button", { name: "3 reads" })).toBeVisible()
+  await expect(row.getByText(/Compare these lines/)).toBeHidden()
+  expect(await height()).toBe(initial)
+  await renderingApp.append(prompt, "Done comparing.")
+  await renderingApp.finish(prompt)
+})
+
 test("short tool groups keep both edge rows fully visible without a fade", async ({
   page,
   renderingApp,
@@ -2294,6 +2323,9 @@ test("shows readable reasoning and hides encrypted reasoning live and after reop
     name: "Current response",
     exact: true,
   })
+  const liveBatch = live.getByRole("button", { name: "Reasoning", exact: true })
+  await expect(liveBatch).toHaveAttribute("aria-expanded", "false")
+  await liveBatch.click()
   await expect(
     live.getByRole("button", { name: "Reasoning…", exact: true }),
   ).toBeVisible()

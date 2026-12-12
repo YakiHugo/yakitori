@@ -15,7 +15,7 @@ import {
   Users,
   Wrench,
 } from "lucide-react"
-import { useEffect, useId, useState } from "react"
+import { useId, useState } from "react"
 import { parseUserQuestions } from "../../../protocol/user-interaction.ts"
 import type { ExecutionEntry } from "../../execution-view.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
@@ -26,7 +26,7 @@ import {
 } from "../../lib/open-resource.ts"
 import { cn } from "../../lib/utils.ts"
 import { useSessionStore } from "../../store/renderer-stores.ts"
-import { useThreadScopeState } from "../../store/thread-scope-store.ts"
+import { useActivityDetail } from "../activity-disclosure.ts"
 import { presentTool, type ToolTarget } from "../../tool-presentation.ts"
 import { useConversationScope } from "../conversation-scope.tsx"
 import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
@@ -43,14 +43,12 @@ export function ToolCell({
   entry,
   workspaceRoot,
   onOpenSession,
-  onExpandedChange,
   separateMedia = false,
   apiBase: apiBaseOverride,
 }: Readonly<{
   entry: ToolEntry
   workspaceRoot?: string | undefined
   onOpenSession?: ((sessionId: string) => Promise<void>) | undefined
-  onExpandedChange?: ((expanded: boolean) => void) | undefined
   separateMedia?: boolean
   apiBase?: string | undefined
 }>) {
@@ -65,15 +63,8 @@ export function ToolCell({
     presentation.detail?.kind === "collaboration"
       ? presentation.detail
       : undefined
-  const { threadId, interactiveQuestions, capabilities, focusItemId } =
-    useConversationScope()
-  const [open, setOpen] = useThreadScopeState(
-    threadId,
-    `tool:${entry.toolCallId}`,
-    entry.state === "failed" ||
-      entry.state === "interrupted" ||
-      entry.execution.itemId === focusItemId,
-  )
+  const { interactiveQuestions, capabilities } = useConversationScope()
+  const { open, onOpenChange } = useActivityDetail(entry)
   const active = entry.state === "requested"
   const contentId = useId()
   const failed = entry.state === "failed" || entry.resultError === true
@@ -116,12 +107,6 @@ export function ToolCell({
           dynamic_tool_call: Wrench,
         }[entry.execution.type]
 
-  useEffect(() => {
-    if (entry.state === "failed" || entry.state === "interrupted") {
-      setOpen(true)
-    }
-  }, [entry.state, setOpen])
-
   if (!entry.resultError && entry.output !== undefined) {
     if (
       interactiveQuestions &&
@@ -144,10 +129,7 @@ export function ToolCell({
   return (
     <Collapsible
       open={open}
-      onOpenChange={(expanded) => {
-        setOpen(expanded)
-        onExpandedChange?.(expanded)
-      }}
+      onOpenChange={onOpenChange}
       className={cn(
         "group/tool",
         "tool-cell",
