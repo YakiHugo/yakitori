@@ -14,7 +14,10 @@ export const zhCNTranscript = {
   Change: "变更",
   "Changes in {0}": "{0} 中的变更",
   "Child task is not available": "子任务不可用",
-  "Choose a suggestion or type your answer": "选择建议的答案或输入你的回答",
+  "Type your own answer…": "自己填写…",
+  "Select all that apply": "可多选",
+  Answered: "已回答",
+  Skipped: "已跳过",
   "Choose another model": "请重新选择模型",
   "Start a conversation first.": "请先开始一段对话。",
   "The engine is working…": "引擎正在工作…",
@@ -127,9 +130,9 @@ export const zhCNTranscript = {
   Response: "回复",
   "Retry details": "重试详情",
   "Retry same answers": "重新发送相同答案",
-  "Send answers": "发送答案",
+  "Send answers": "提交回答",
   "Sent as goal": "已作为目标发送",
-  "Skip questions": "跳过问题",
+  "Skip questions": "跳过",
   "The engine accepted this input. Its final outcome is unknown.":
     "引擎已接收这条消息，最终执行结果未知。",
   "The engine's outcome is unknown. This input will not be sent again automatically.":

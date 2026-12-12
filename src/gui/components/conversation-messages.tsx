@@ -44,6 +44,11 @@ import {
   revealContextSourceEvent,
 } from "./excerpt-source.tsx"
 import { reasoningSections } from "./reasoning-trace.tsx"
+import {
+  QuestionRecord,
+  type QuestionReply,
+  useQuestionRecords,
+} from "./question-choices.tsx"
 import { ResponseActions } from "./response-actions.tsx"
 import { TranscriptDisclosureContent } from "./transcript-disclosure.tsx"
 import { TranscriptPresenterSlot } from "./transcript-presenters.tsx"
@@ -124,6 +129,7 @@ export function ConversationMessages({
 }>) {
   const scope = useConversationScope()
   const sessionId = scope.sessionId
+  const [replies] = useQuestionRecords(scope.threadId, sessionId)
   const previousBlocks = useRef<readonly TranscriptBlock[]>([])
   const previousScope = useRef({ sessionId, historyRevision })
   const previousAnswers = useRef(new Map<string, FinalAnswer>())
@@ -144,16 +150,22 @@ export function ConversationMessages({
     previousBlocks.current = next
     const blocks = [...next]
     const responded = new Set(blocks.map(({ turnId }) => turnId))
+    // A successful ACP turn can end after the answer without emitting text.
+    const missing = new Set(replies.keys())
     for (const [turnId, page] of Object.entries(
       view.deferredTurnActivity ?? {},
     )) {
-      if (page === "loaded" || responded.has(turnId)) continue
+      if (page !== "loaded") missing.add(turnId)
+    }
+    for (const turnId of missing) {
+      if (responded.has(turnId)) continue
       const inputId = view.turnTimings[turnId]?.inputId
       const index = blocks.findIndex(
         ({ entries: [entry] }) =>
           (entry?.kind === "user_input" || entry?.kind === "agent_input") &&
           entry.inputId === inputId,
       )
+      if (index < 0 && !view.deferredTurnActivity?.[turnId]) continue
       blocks.splice(index < 0 ? blocks.length : index + 1, 0, {
         key: JSON.stringify([turnId, blocks[index]?.key ?? ""]),
         turnId,
@@ -164,6 +176,7 @@ export function ConversationMessages({
   }, [
     sessionId,
     historyRevision,
+    replies,
     view.entries,
     view.deferredTurnActivity,
     view.turnTimings,
@@ -258,6 +271,11 @@ export function ConversationMessages({
     view.finalAnswerItemIds,
   ])
   const queued = new Set(view.queuedInputIds)
+  const lastBlock = new Map<string, number>()
+  if (replies.size)
+    blocks.forEach(({ turnId }, index) => {
+      if (turnId && replies.has(turnId)) lastBlock.set(turnId, index)
+    })
   const messages = (
     <>
       {blocks.map((block, index) => {
@@ -299,6 +317,11 @@ export function ConversationMessages({
               index === activeBlockIndex && canPreviewUnmarkedAnswer
             }
             retry={index === activeBlockIndex ? view.activeRetry : undefined}
+            replies={
+              lastBlock.get(block.turnId) === index
+                ? replies.get(block.turnId)
+                : undefined
+            }
           />
         ) : (
           block.entries.map((entry) => (
@@ -319,6 +342,7 @@ export function ConversationMessages({
           presentLiveAnswer={false}
           canPreviewUnmarkedAnswer={false}
           retry={view.activeRetry}
+          replies={replies.get(view.activeTurnId)}
         />
       ) : null}
     </>
@@ -387,6 +411,7 @@ type TurnRun =
       entries: readonly ExecutionEntry[]
     }>
   | Readonly<{ kind: "output"; id: string; entry: ExecutionEntry | ToolMedia }>
+  | Readonly<{ kind: "replies"; id: string }>
 
 const TurnBlock = memo(
   function TurnBlock({
@@ -400,6 +425,7 @@ const TurnBlock = memo(
     presentLiveAnswer,
     canPreviewUnmarkedAnswer,
     retry,
+    replies,
   }: Readonly<{
     blockKey: string
     turnId: string
@@ -411,6 +437,7 @@ const TurnBlock = memo(
     presentLiveAnswer: boolean
     canPreviewUnmarkedAnswer: boolean
     retry: ActiveModelRetry | undefined
+    replies: readonly QuestionReply[] | undefined
   }>) {
     const { t } = useTranslation()
     const { threadId, sessionId, apiBase, loadTurnActivity, focusItemId } =
@@ -643,7 +670,21 @@ const TurnBlock = memo(
       firstActivity < 0 && hasDeferredActivity
         ? [{ kind: "activity", id: "deferred", entries: [] }, ...runs]
         : runs
-    const activityIds = layout.flatMap((run, index) =>
+    let rows = layout
+    if (replies) {
+      const finalIndex = layout.findIndex(
+        (run) => run.kind === "output" && run.entry === visibleAnswer,
+      )
+      rows = layout.toSpliced(
+        finalIndex === -1 ? layout.length : finalIndex,
+        0,
+        {
+          kind: "replies",
+          id: "replies",
+        },
+      )
+    }
+    const activityIds = rows.flatMap((run, index) =>
       run.kind === "activity" ? [`${contentId}-${index}`] : [],
     )
     const hasDisclosure = activityIds.length > 0
@@ -737,7 +778,18 @@ const TurnBlock = memo(
             </div>
           </div>
         ) : null}
-        {layout.map((run, index) => {
+        {rows.map((run, index) => {
+          if (run.kind === "replies")
+            return replies?.map(({ id, question, answer }) => (
+              <QuestionRecord
+                key={id}
+                status={answer === undefined ? t("Skipped") : t("Answered")}
+                preview={answer ?? question}
+              >
+                <p className="text-muted-foreground">{question}</p>
+                {answer !== undefined && <p>{answer}</p>}
+              </QuestionRecord>
+            ))
           if (run.kind === "output") {
             const entry = run.entry
             return entry.kind === "tool_media" ? (
@@ -753,7 +805,7 @@ const TurnBlock = memo(
             )
           }
           const activity = groupConversationActivity(run.entries)
-          const firstDisclosure = index === Math.max(0, firstActivity)
+          const firstDisclosure = activityIds[0] === `${contentId}-${index}`
           return (
             <TranscriptDisclosureContent
               key={run.id}
@@ -842,6 +894,7 @@ const TurnBlock = memo(
     previous.presentLiveAnswer === next.presentLiveAnswer &&
     previous.canPreviewUnmarkedAnswer === next.canPreviewUnmarkedAnswer &&
     previous.retry === next.retry &&
+    previous.replies === next.replies &&
     // Grouping creates new arrays on each delta; the reducer preserves entries
     // outside the changed item. Keep completed turns out of the render path.
     previous.entries.length === next.entries.length &&

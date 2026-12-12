@@ -122,12 +122,23 @@ for (const live of [false, true]) {
             ? "Invoke your built-in ask_question tool now. Ask me to choose between the two options Tea and Coffee. Use no other tools. After I answer, reply with just my chosen word."
             : "form",
         )
-        const choice = requests.getByRole("combobox")
+        const choice = transcript.getByRole("radio", {
+          name: "Coffee",
+          exact: true,
+        })
         await expect(choice).toBeVisible({ timeout: 75_000 })
+        if (!live) {
+          const custom = requests.getByRole("textbox")
+          await custom.fill("Hot cocoa")
+          await editor.fill("Unsent follow-up")
+          await expect(
+            requests.getByText("Other", { exact: true }),
+          ).toHaveCount(0)
+        }
         await choice.click()
-        await page.getByRole("option", { name: "Coffee", exact: true }).click()
+        await expect(choice).toBeChecked()
         await requests
-          .getByRole("button", { name: "Submit", exact: true })
+          .getByRole("button", { name: "Send answers", exact: true })
           .click()
         await expect(
           transcript.getByText(
@@ -136,7 +147,18 @@ for (const live of [false, true]) {
           ),
         ).toBeVisible({ timeout: 60_000 })
         if (live) return
-
+        await expect(editor).toHaveText("Unsent follow-up")
+        await expect(
+          transcript.getByText("Answered", { exact: true }),
+        ).toBeVisible()
+        await send("silent-form")
+        await requests.getByRole("button", { name: "Skip questions" }).click()
+        await expect(
+          page.getByRole("button", { name: "Send", exact: true }),
+        ).toBeVisible()
+        await expect(
+          transcript.getByText("Skipped", { exact: true }),
+        ).toBeVisible()
         await send("url")
         const authorize = requests.getByRole("button", {
           name: "Open example.test",

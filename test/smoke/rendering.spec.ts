@@ -1676,15 +1676,19 @@ test("async questions recover partial answers as editable references and reveal 
     name: "Questions from your Mate",
     exact: true,
   })
-  await expect(questions.getByText("Your input", { exact: true })).toBeVisible()
-  await questions
-    .getByRole("combobox", { name: "Which release?" })
-    .fill("Preview")
+  await expect(
+    questions.getByText("Which release?", { exact: true }),
+  ).toBeVisible()
+  await questions.getByRole("radio", { name: "Preview" }).click()
   await questions
     .getByRole("textbox", { name: "What should the notes say?" })
     .fill("Document the recovery behavior.")
   const composer = page.getByRole("textbox", { name: "Message the Mate" })
   await composer.fill("Keep my existing draft.")
+  await questions.screenshot({
+    path: testInfo.outputPath("async-question.png"),
+    animations: "disabled",
+  })
   await renderingApp.append(prompt, "Independent work is complete.")
   await renderingApp.finish(prompt)
 
@@ -1696,6 +1700,7 @@ test("async questions recover partial answers as editable references and reveal 
   await expect(questions.getByRole("button")).toHaveCount(0)
   await expect(questions.getByRole("status")).toHaveCount(0)
   await expect(questions).toContainText("Who should review it?")
+  await questions.getByText("Questions closed", { exact: true }).click()
   await expect(questions.getByRole("listitem")).toHaveText([
     "Stable",
     "Preview",
@@ -1814,6 +1819,7 @@ test("async questions recover partial answers as editable references and reveal 
   await expect(questions).toContainText("What should the notes say?")
   await expect(questions).toHaveAttribute("data-context-message-id", messageId)
   await expect(questions).toBeInViewport()
+  await questions.getByText("Questions closed", { exact: true }).click()
   await expect(questions.getByRole("listitem")).toHaveText([
     "Stable",
     "Preview",

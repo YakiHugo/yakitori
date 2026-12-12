@@ -234,6 +234,24 @@
   justify-content: flex-end;
   gap: 8px;
 }
+.question-options .ui-select-choice {
+  min-height: 34px;
+  font-size: var(--text-body);
+  border-radius: 8px;
+}
+.question-options .ui-select-choice:has(input:focus-visible) {
+  background: var(--accent);
+}
+.question-options .ui-select-choice:has(input:checked) {
+  font-weight: 500;
+}
+.question-options .ui-select-indicator {
+  pointer-events: none;
+}
+.question-options .ui-select-choice:has(input:disabled) {
+  opacity: 0.6;
+  cursor: default;
+}
 .approval-requests {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

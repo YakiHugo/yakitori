@@ -310,3 +310,28 @@ export function readElicitationValues(
   }
   return { content, errors }
 }
+
+// agy encodes its free response as an optional sibling of the enumerated
+// question. Do not merge general MCP fields or weaken a required choice.
+export function elicitationQuestion(fields: readonly ElicitationField[]) {
+  const choice = fields.find(
+    (field) => field.type === "string" && field.choices,
+  )
+  if (!choice?.choices || choice.description) return
+  if (fields.length === 1 && choice.name === "optionId" && choice.required)
+    return { choice, choices: choice.choices }
+  if (!/^q\d+$/.test(choice.name)) return
+  if (fields.length === 1) return { choice, choices: choice.choices }
+  if (fields.length !== 2 || choice.required) return
+  const custom = fields.find((field) => field.name === `${choice.name}_other`)
+  if (
+    custom?.type !== "string" ||
+    custom.choices ||
+    custom.required ||
+    custom.defaultValue !== undefined ||
+    custom.description ||
+    custom.format
+  )
+    return
+  return { choice, choices: choice.choices, custom }
+}

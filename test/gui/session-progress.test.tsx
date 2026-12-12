@@ -69,6 +69,49 @@ it.each([
   }
 })
 
+it("keeps the typed draft while switching to a suggestion and submits only the current answers", async () => {
+  useSessionStore.setState({
+    selection: { sessionId: "native" },
+    execution: {
+      ...createExecutionViewState(),
+      pendingQuestionIds: ["custom"],
+    },
+  })
+  request.mockResolvedValue({})
+  const user = userEvent.setup()
+  render(
+    <UserQuestionsCell
+      toolCallId="custom"
+      itemId="custom-item"
+      request={{
+        kind: "user_questions",
+        questions: [
+          { title: "Destination?", options: ["Local", "Remote"] },
+          { title: "Format?", options: ["Text", "HTML"] },
+        ],
+      }}
+    />,
+  )
+  const destination = screen.getByRole("textbox", { name: "Destination?" })
+  const send = screen.getByRole("button", { name: "Send answers" })
+  await user.type(destination, "Local")
+  const local = screen.getByRole("radio", { name: "Local" })
+  expect(local).toHaveProperty("checked", false)
+  await user.type(destination, " copy")
+  await user.click(local)
+  expect(destination).toHaveProperty("value", "Local copy")
+  expect(send).toHaveProperty("disabled", true)
+  await user.click(screen.getByRole("radio", { name: "Text" }))
+  await user.click(destination)
+  expect(local).toHaveProperty("checked", false)
+  await user.click(send)
+  expect(request).toHaveBeenCalledExactlyOnceWith("session/question/answer", {
+    sessionId: "native",
+    toolCallId: "custom",
+    answers: ["Local copy", "Text"],
+  })
+})
+
 it("retries the same correlated answer and waits for durable confirmation", async () => {
   useSessionStore.setState({
     selection: {
@@ -97,7 +140,7 @@ it("retries the same correlated answer and waits for durable confirmation", asyn
     />,
   )
   await user.type(
-    screen.getByRole("combobox", { name: "Destination?" }),
+    screen.getByRole("textbox", { name: "Destination?" }),
     "Custom directory",
   )
   await user.click(screen.getByRole("button", { name: "Send answers" }))
@@ -105,7 +148,7 @@ it("retries the same correlated answer and waits for durable confirmation", asyn
     "textContent",
     "Disconnected",
   )
-  expect(screen.getByRole("combobox", { name: "Destination?" })).toHaveProperty(
+  expect(screen.getByRole("textbox", { name: "Destination?" })).toHaveProperty(
     "disabled",
     true,
   )
@@ -186,7 +229,7 @@ it.each([
     />,
   )
   await user.type(
-    screen.getByRole("combobox", { name: "Destination?" }),
+    screen.getByRole("textbox", { name: "Destination?" }),
     "Custom directory",
   )
   await user.click(screen.getByRole("button", { name: "Send answers" }))
