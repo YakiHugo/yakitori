@@ -1,9 +1,22 @@
+.conversation-dock:has(> .new-session-welcome) {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+}
+
+/* Leave room for both pickers and the send button in short windows. */
+.new-session-welcome ~ [data-composer-surface] .prompt-editor .ProseMirror {
+  max-height: min(240px, 36dvh);
+}
+
 .new-session-welcome {
   container-type: inline-size;
   display: flex;
   flex-direction: column;
   align-items: center;
+  width: 100%;
   max-width: var(--conversation-width);
+  overflow-y: auto;
   margin-inline: auto;
   padding: 16px 20px 16px;
   text-align: center;
@@ -92,7 +105,7 @@
   inset: auto;
   margin: 12px 0;
   width: min(19rem, 100cqi);
-  max-height: min(23rem, 48dvh);
+  max-height: min(23rem, 48dvh, 100% - 24px);
   overflow: auto;
   padding: 6px;
   border: 1px solid var(--border);
@@ -176,5 +189,15 @@
 @media (max-height: 500px) {
   .new-session-welcome {
     padding-block: 8px 12px;
+  }
+
+  .new-session-project-picker {
+    position-try-order: most-height;
+    margin-block: 6px;
+    max-height: calc(100% - 12px);
+  }
+
+  .new-session-project-picker button {
+    min-height: 32px;
   }
 }

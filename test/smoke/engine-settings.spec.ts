@@ -8,6 +8,99 @@ import {
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import { createSmokeEnvironment } from "./fixtures.ts"
 
+test("previews an engine drag without switching drafts until release", async ({
+  page,
+}) => {
+  const environment = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: environment.root,
+      env: {
+        ...environment.env,
+        YAKITORI_GUI_DIR: resolve("dist/gui"),
+        YAKITORI_ACP_ENGINES: JSON.stringify(
+          [
+            { id: "codex", label: "Codex" },
+            { id: "claude-code", label: "Claude Code" },
+          ].map((entry) => ({
+            ...entry,
+            command: process.execPath,
+            args: [resolve("test/fixtures/acp/agent.mjs"), "resume"],
+          })),
+        ),
+      },
+    })
+    await page.goto(server.url)
+    const picker = page.getByRole("combobox", { name: "New session engine" })
+    const editor = page.getByRole("textbox", { name: "Message the Mate" })
+    const codex = page.getByRole("button", { name: "Switch to Codex" })
+    const claude = page.getByRole("button", { name: "Switch to Claude Code" })
+    await expect(picker).toHaveText("Yakitori")
+    await editor.fill("Native draft")
+    const center = await picker.boundingBox()
+    const right = await codex.boundingBox()
+    if (!center || !right) throw new Error("Missing engine controls")
+    const x = right.x + right.width / 2
+    const y = right.y + right.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x - 15, y)
+    await page.mouse.up()
+    await expect(picker).toHaveText("Yakitori")
+
+    await page.mouse.down()
+    await page.mouse.move(center.x + center.width / 2, y, { steps: 5 })
+    await expect(picker).toHaveText("Yakitori")
+    await expect(editor).toHaveText("Native draft")
+    expect((await codex.boundingBox())?.x).toBeLessThan(center.x)
+    await page.mouse.up()
+    await expect(picker).toHaveText("Codex")
+    await expect(editor).toBeEmpty()
+    await editor.fill("External draft")
+    await claude.click()
+    await expect(picker).toHaveText("Claude Code")
+    await expect(editor).toBeEmpty()
+    await page.getByRole("button", { name: "Switch to Yakitori" }).click()
+    await expect(editor).toHaveText("Native draft")
+    const replay = page.getByRole("button", {
+      name: "Replay Yakitori animation",
+    })
+    await replay.evaluate(async (button) => {
+      await Promise.all(
+        button
+          .getAnimations({ subtree: true })
+          .map((motion) => motion.finished),
+      )
+    })
+    await replay.click()
+    expect(
+      await replay.evaluate((button) =>
+        button
+          .getAnimations({ subtree: true })
+          .some(
+            (motion) =>
+              motion.effect instanceof KeyframeEffect &&
+              motion.effect.target instanceof SVGElement &&
+              motion.playState === "running",
+          ),
+      ),
+    ).toBe(true)
+    await expect(editor).toHaveText("Native draft")
+    await page.emulateMedia({ reducedMotion: "reduce" })
+    await expect(replay).toHaveCount(0)
+    await expect(picker).toHaveText("Yakitori")
+    await picker.click()
+    await page.getByRole("option", { name: "Codex", exact: true }).click()
+    await expect(editor).toHaveText("External draft")
+  } finally {
+    await server?.stop()
+    await environment.cleanup()
+  }
+})
+
 test("sets up an ACP engine, probes its executable and updates the engine picker live", async ({
   page,
 }) => {

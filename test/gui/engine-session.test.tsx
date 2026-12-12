@@ -10,8 +10,8 @@ import {
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { EngineSelector } from "../../src/gui/components/engine-selector.tsx"
 import { EngineConversation } from "../../src/gui/components/engine-session.tsx"
-import { EngineSelector } from "../../src/gui/components/new-session-welcome.tsx"
 import { SessionStatus } from "../../src/gui/components/session-status.tsx"
 import { useSessionRead } from "../../src/gui/hooks/use-session-read.ts"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
@@ -1608,6 +1608,45 @@ describe("external engine workspace", () => {
     )
     await cancelEngineTurn("turn")
     expect(useEngineStore.getState().stopping).toBe(true)
+  })
+
+  it("offers setup with only Yakitori and keeps unavailable engines out of the rotation", async () => {
+    const native = {
+      ...engine,
+      id: "yakitori",
+      kind: "native" as const,
+      label: "Yakitori",
+    }
+    useEngineStore.setState({ engines: [native] })
+    render(<EngineSelector />)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "Add engine" }))
+    expect(useUiOverlayStore.getState().settingsSection).toBe("engines")
+    act(() => {
+      useUiOverlayStore.getState().closeSettings()
+      useEngineStore.setState({
+        engines: [
+          native,
+          { ...engine, id: "gone", label: "Old agent", available: false },
+          engine,
+        ],
+      })
+    })
+    expect(
+      screen.queryByRole("button", { name: "Switch to Old agent" }),
+    ).toBeNull()
+    await user.click(
+      screen.getByRole("button", { name: "Switch to External Agent" }),
+    )
+    expect(useEngineStore.getState().engineId).toBe(engine.id)
+    await user.click(
+      screen.getByRole("combobox", { name: "New session engine" }),
+    )
+    expect(
+      screen
+        .getByRole("option", { name: "Old agent (unavailable)" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true")
   })
 
   it("does not create a native session when switching engine or selecting external history", async () => {
