@@ -64,6 +64,8 @@ export const providerServices: readonly ProviderPreset[] = [
       { id: "gpt-6.2-sol", displayName: "GPT-6.2 Sol" },
       // https://developers.openai.com/api/docs/models/gpt-6.2-astra
       { id: "gpt-6.2-astra", displayName: "GPT-6.2 Astra" },
+      // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+      { id: "gpt-6.3-astra", displayName: "GPT-6.3 Astra" },
     ],
     documentationURL: "https://developers.openai.com/api/docs/models/gpt-6-sol",
   },

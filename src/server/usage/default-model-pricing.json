@@ -1,7 +1,8 @@
 {
-  "updatedAt": "2026-12-11T00:00:00.000Z",
+  "updatedAt": "2026-12-12T00:00:00.000Z",
   "basis": "Standard text API prices in USD per million tokens. GPT-6 rates use short context and 30-minute cache writes. Claude cache writes use the five-minute rate.",
   "references": [
+    "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
     "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
     "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
     "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
@@ -10,6 +11,12 @@
     "https://aistudio.google.com/docs/pricing"
   ],
   "models": {
+    "gpt-6.3-astra": {
+      "inputPerMillion": 8,
+      "outputPerMillion": 40,
+      "cacheReadPerMillion": 0.4,
+      "cacheWritePerMillion": 10
+    },
     "gpt-6.2-astra": {
       "inputPerMillion": 8,
       "outputPerMillion": 40,

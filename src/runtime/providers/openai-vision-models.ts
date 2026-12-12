@@ -34,10 +34,12 @@ export function openAIVisionPolicy(model: string):
 // patch accounting rule. Use the common native format/resource guard only.
 // https://developers.openai.com/api/docs/models/gpt-6.1-sol
 // https://developers.openai.com/api/docs/models/gpt-6.1-terra
+// https://developers.openai.com/api/docs/models/gpt-6.3-astra
 export function hasOpenAIImagePreparation(model: string): boolean {
   return (
     openAIVisionPolicy(model) !== undefined ||
     model === "gpt-6.1-sol" ||
-    model === "gpt-6.1-terra"
+    model === "gpt-6.1-terra" ||
+    model === "gpt-6.3-astra"
   )
 }

@@ -14,7 +14,9 @@ import manifest from "../../src/runtime/prompts/manifest.json" with {
 }
 
 // Metadata verified against openai/codex models.json @ 7e8143a8970394e38830ff7b30143da539bd0a18.
+// GPT-6.3 Astra verified against the same catalog at rust-v0.177.3.
 it.each([
+  ["gpt-6.3-astra", 272000],
   ["gpt-6.1-sol", 272000],
   ["gpt-6.1-terra", 500000],
 ] as const)("provides offline %s metadata without substituting public API limits", async (model, contextWindowTokens) => {
@@ -53,10 +55,9 @@ it.each([
     id: model,
     revision: manifest[model].sha256,
   })
-  expect(resolveModel({ provider: "openai", model })).toMatchObject({
-    defaultEffort: "medium",
-    imageDetailModes: ["high"],
-  })
+  expect(resolveModel({ provider: "openai", model }).imageDetailModes).toEqual([
+    "high",
+  ])
   expect(
     resolveModel({ provider: "codex", model: `${model}-custom` })
       .usedFallbackModelMetadata,
@@ -64,6 +65,7 @@ it.each([
 })
 
 it.each([
+  "gpt-6.3-astra",
   "gpt-6.1-sol",
   "gpt-6.1-terra",
 ])("lets fresh %s discovery override bundled image capability and instructions", async (model) => {

@@ -238,7 +238,7 @@ it("respects exact account IDs and uses shared prices only when the matching acc
   expect(emptyDirect.estimate(turn, "yakitori").cost).toBeUndefined()
 })
 
-it("prices the published GPT-6.2 and Claude 5.5 SKUs at standard API rates", async () => {
+it("prices the published GPT-6 and Claude 5.5 SKUs at standard API rates", async () => {
   const { estimate } = await new PricingStore(directory).prices([])
   const turn = {
     ...event,
@@ -247,6 +247,10 @@ it("prices the published GPT-6.2 and Claude 5.5 SKUs at standard API rates", asy
     cacheWriteInputTokens: 10_000,
     outputTokens: 20_000,
   }
+  expect(
+    estimate({ ...turn, provider: "openai", model: "gpt-6.3-astra" }, "codex")
+      .cost,
+  ).toBe(1.316)
   expect(
     estimate({ ...turn, provider: "openai", model: "gpt-6.2-astra" }, "codex")
       .cost,
