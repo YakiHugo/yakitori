@@ -908,6 +908,7 @@ export async function sendEngineInput(
   const captured = revision
   useEngineStore.setState({ sending: true, error: undefined })
   let creatingReceiptKey: string | undefined
+  let newSubmission: { sessionId: string; requestId: string } | undefined
   try {
     let sessionId = state.sessionId
     if (sessionId === undefined) {
@@ -978,6 +979,7 @@ export async function sendEngineInput(
       ...(sendMode === undefined ? {} : { mode: sendMode }),
     }
     localStorage.setItem(pendingKey(sessionId), JSON.stringify(submission))
+    if (!retry) newSubmission = { sessionId, requestId }
     sendingRequests.add(requestId)
     useEngineStore.setState({ pendingRequestId: requestId })
     const result = await client()
@@ -1024,6 +1026,21 @@ export async function sendEngineInput(
     if (revision !== captured) return
     void refreshEngineSelection()
   } catch (error) {
+    if (error instanceof ApiRequestError && error.overloaded) {
+      // Only this attempt was refused. A prior lost send still needs its ID.
+      if (
+        newSubmission &&
+        pendingInput(newSubmission.sessionId)?.requestId ===
+          newSubmission.requestId
+      )
+        localStorage.removeItem(pendingKey(newSubmission.sessionId))
+      if (revision === captured)
+        useEngineStore.setState({
+          pendingRequestId: undefined,
+          error: translate("The server is busy. Try again in a moment."),
+        })
+      return
+    }
     if (creatingReceiptKey && isRejectedDraftConfig(error)) {
       sessionStorage.removeItem(creatingReceiptKey)
       const key = draftKey(

@@ -342,6 +342,10 @@ it("routes tool questions to their Yakitori session with the server name and tur
           }),
         )
       })
+    const changes: (string | undefined)[] = []
+    const unsubscribe = rpc.subscribeToElicitationChanges((id) =>
+      changes.push(id),
+    )
     const turnId = await send("ask")
     const question = await vi.waitFor(async () => {
       const [item] = await pending()
@@ -353,6 +357,7 @@ it("routes tool questions to their Yakitori session with the server name and tur
       if (!item) throw new Error("Missing witness question")
       return item
     })
+    expect(changes).toEqual([sessionId])
     const word = crypto.randomUUID()
     await rpc.request("session/elicitation/answer", {
       sessionId,
@@ -360,6 +365,7 @@ it("routes tool questions to their Yakitori session with the server name and tur
       result: { action: "accept", content: { word } },
     })
     await completed(turnId)
+    expect(changes).toEqual([sessionId, sessionId])
     expect(JSON.parse(await readFile(receipts, "utf8"))).toMatchObject({
       tool: "ask_witness",
       witness: word,
@@ -373,6 +379,8 @@ it("routes tool questions to their Yakitori session with the server name and tur
     await rpc.request("engineSession/cancel", { sessionId, turnId: next })
     expect(await pending()).toEqual([])
     await completed(next)
+    expect(changes).toEqual([sessionId, sessionId, sessionId, sessionId])
+    unsubscribe()
 
     for (const url of [
       "file:///not-an-elicitation-link",

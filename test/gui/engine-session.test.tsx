@@ -70,6 +70,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", async (original) => ({
       return request(method, params)
     },
     subscribeToEngineSessionChanges,
+    subscribeToElicitationChanges: () => () => {},
     subscribeToEngineEvents: () => () => {},
     subscribeToEngineSummaries: () => () => {},
   }),
@@ -148,6 +149,34 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe("external engine workspace", () => {
+  it.each([
+    false,
+    true,
+  ])("keeps only an earlier unconfirmed engine send after overload (retry %s)", async (retry) => {
+    const current = snapshot()
+    const key = `yakitori.enginePending:${current.session.id}`
+    const prior = JSON.stringify({ requestId: "lost", text: "Try this" })
+    if (retry) localStorage.setItem(key, prior)
+    useEngineStore.setState({
+      engineId: engine.id,
+      sessionId: current.session.id,
+      snapshot: current,
+      draft: textInputDraft("Try this"),
+    })
+    request.mockRejectedValue(
+      new ApiRequestError("Busy", undefined, undefined, -32001),
+    )
+    await sendEngineInput("Try this")
+    expect(request).toHaveBeenCalledOnce()
+    expect(useEngineStore.getState()).toMatchObject({
+      error: "The server is busy. Try again in a moment.",
+      draft: textInputDraft("Try this"),
+      pendingRequestId: undefined,
+      sending: false,
+    })
+    expect(localStorage.getItem(key)).toBe(retry ? prior : null)
+  })
+
   it("keeps the focused editor mounted when the first input binds the draft to a session", async () => {
     const created = Promise.withResolvers<EngineSessionSnapshot>()
     const accepted = Promise.withResolvers<{

@@ -23,6 +23,7 @@ import {
   goalChangedMethod,
   sessionCompletedMethod,
   sessionHistoryResetMethod,
+  sessionElicitationChangedMethod,
   sessionQueueChangedMethod,
   sessionsActivityMethod,
   sidebarChangedMethod,
@@ -165,7 +166,9 @@ export async function createYakitoriApplication(
   let threadManagerForCleanup: ThreadManager | undefined
   let agentRuntimeForCleanup: AgentRuntime | undefined
   let computerPreview: ComputerPreviewService | undefined
-  const elicitations = createElicitationBroker()
+  const elicitations = createElicitationBroker((sessionId) =>
+    broadcastNotification(sessionElicitationChangedMethod, { sessionId }),
+  )
   const mcpOAuth = createMcpOAuth({ storePath: join(rootDir, "mcp-auth") })
   const closeExtensions = async () => {
     const results = await Promise.allSettled([

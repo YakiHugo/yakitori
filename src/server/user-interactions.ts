@@ -27,7 +27,9 @@ import type {
 
 export class UserInteractionError extends Error {}
 
-export function createElicitationBroker() {
+export function createElicitationBroker(
+  notifyChanged?: (sessionId: string) => void,
+) {
   const pending = new Map<
     string,
     {
@@ -58,6 +60,7 @@ export function createElicitationBroker() {
           if (!pending.delete(requestId)) return
           signal.removeEventListener("abort", cancel)
           resolve(result)
+          notifyChanged?.(sessionId)
         }
         const cancel = () => finish({ action: "cancel" })
         pending.set(requestId, {
@@ -79,6 +82,7 @@ export function createElicitationBroker() {
         })
         signal.addEventListener("abort", cancel, { once: true })
         if (signal.aborted) cancel()
+        else notifyChanged?.(sessionId)
       })
     },
     list(sessionId: string): readonly PendingElicitation[] {

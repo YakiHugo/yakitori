@@ -1,4 +1,5 @@
 export const zhCNShell = {
+  "The server is busy. Try again in a moment.": "服务器繁忙，请稍后重试。",
   "Delivery is unconfirmed. The message hasn’t been resent.":
     "暂时无法确认消息是否送达，未自动重发。",
   Bypass: "跳过审批",

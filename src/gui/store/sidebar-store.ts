@@ -471,6 +471,7 @@ type SidebarHost = {
     tracksBusy?: boolean,
     options?: { preserveInputRecoveryNotice?: boolean },
   ): Promise<boolean>
+  confirmBackgroundRollout(session: ApiSessionSummary): void
   activeSessionDiscovered(id: string): void
   projectsLoaded(projectId: string | undefined): void
 }
@@ -759,6 +760,7 @@ export function createSidebarStore(
                 const goal = goalSnapshots.get(sessionId)
                 const summary =
                   goal === undefined ? response : withGoal(response, goal.goal)
+                host.confirmBackgroundRollout(summary)
                 summarySnapshots.set(sessionId, summary)
                 set((state) => ({
                   sessionsByProject: Object.fromEntries(
@@ -810,12 +812,16 @@ export function createSidebarStore(
       },
 
       loadSessions: async (projectId, input = {}) => {
+        const apiBase = host.read().apiBase
         const goalsAtRequest = new Map(goalSnapshots)
         const summariesAtRequest = new Map(summarySnapshots)
         const engineSummariesAtRequest = new Map(engineSummaries)
         const key = sessionListKey(projectId, input)
         const requestRevision = (sessionListRevisions[key] ?? 0) + 1
         sessionListRevisions[key] = requestRevision
+        const isCurrent = () =>
+          sessionListRevisions[key] === requestRevision &&
+          host.read().apiBase === apiBase
         const cursor = input.append
           ? get().sessionsByProject[key]?.nextCursor
           : undefined
@@ -834,7 +840,7 @@ export function createSidebarStore(
         let applied = false
         const completed = await runTask(
           async () => {
-            const response = await getAppRpcClient(host.read().apiBase).request(
+            const response = await getAppRpcClient(apiBase).request(
               "workbench/list",
               {
                 limit: sidebarSessionPageSize,
@@ -848,7 +854,7 @@ export function createSidebarStore(
                 ...(projectId === undefined ? {} : { projectId }),
               },
             )
-            if (sessionListRevisions[key] !== requestRevision) return
+            if (!isCurrent()) return
             const sessions = response.sessions.map((session) => {
               const latestGoal = goalSnapshots.get(session.id)
               return !("engineId" in session) &&
@@ -857,8 +863,11 @@ export function createSidebarStore(
                 ? withGoal(session, latestGoal.goal)
                 : session
             })
-            for (const session of sessions)
+            for (const session of sessions) {
+              if (!("engineId" in session))
+                host.confirmBackgroundRollout(session)
               unpublishedSessionIds.delete(session.id)
+            }
             set((state) => {
               const current = state.sessionsByProject[key]
               const { unsentSessionByProject, selection } = host.read()
@@ -919,12 +928,12 @@ export function createSidebarStore(
             }
             applied = true
           },
-          () => sessionListRevisions[key] === requestRevision,
+          isCurrent,
           true,
           true,
           { preserveInputRecoveryNotice: true },
         )
-        if (!completed && sessionListRevisions[key] === requestRevision) {
+        if (!completed && isCurrent()) {
           set((state) => ({
             sessionsByProject: {
               ...state.sessionsByProject,

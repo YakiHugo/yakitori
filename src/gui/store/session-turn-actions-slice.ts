@@ -5,6 +5,7 @@ import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import { reduceExecutionView } from "../execution-view.ts"
+import { translate } from "../i18n/use-translation.ts"
 import { trimInputDraft } from "../input-draft.ts"
 import {
   inputRecoveryMemory,
@@ -21,7 +22,10 @@ import {
   resolveEffectiveModel,
   type SessionStoreActions,
 } from "./session-state.ts"
-import { executionViewKey } from "./session-stream-cache.ts"
+import {
+  executionViewKey,
+  type SessionSelection,
+} from "./session-stream-cache.ts"
 import type { createSessionStream } from "./session-stream-slice.ts"
 export function createSessionTurnActions(
   context: SessionContext,
@@ -73,6 +77,42 @@ export function createSessionTurnActions(
     store,
     syncInputRecoveryNotice,
   } = context
+
+  // The server broadcasts a queue change before acknowledging the write.
+  // Reuse that read, even if it already finished, without suppressing changes
+  // from automatic dispatch or another window.
+  function refreshAfterQueueWrite(
+    selection: SessionSelection,
+    previous: Promise<void> | undefined,
+  ): Promise<void> | undefined {
+    if (!isCurrentSelection(selection)) return
+    return queueReads.notification === previous
+      ? get().refreshQueuedInputs()
+      : queueReads.notification
+  }
+
+  function applyQueue(
+    selection: SessionSelection,
+    items: RpcMethodResponses["session/queue/list"]["items"],
+    revision: number,
+  ): void {
+    projectQueuedInputs(items, revision)
+    for (const item of items) {
+      confirmAdmissionRequest(item.input.submissionId)
+      const admission = inputRecoveryMemory.readAdmissionByRequestId(
+        selection.apiBase,
+        selection.sessionId,
+        item.input.submissionId,
+      )
+      if (admission === undefined) continue
+      recordPromotedContent(admission.content, item.input.content)
+      if (admission.restored)
+        reconcileRecoveredInput(selection.sessionId, admission.content)
+      inputRecoveryMemory.acknowledgeAdmission(admission)
+    }
+    syncInputRecoveryNotice(selection.sessionId)
+  }
+
   return {
     admitInput: async (parts, mode = "auto") => {
       const excerpts = get().promptExcerpts
@@ -258,6 +298,7 @@ export function createSessionTurnActions(
                   }
                 : {}),
             }))
+            const notification = queueReads.notification
             let response: RpcMethodResponses["session/input"]
             try {
               // Every explicit send is a new input; old IDs remain for history checks.
@@ -286,8 +327,8 @@ export function createSessionTurnActions(
               )
               if (
                 !(error instanceof ApiRequestError) ||
-                error.code === undefined ||
-                error.code === "internal_error"
+                (!error.overloaded &&
+                  (error.code === undefined || error.code === "internal_error"))
               ) {
                 if (isCurrentSelection(selection))
                   set({ message: UNCONFIRMED_INPUT_NOTICE })
@@ -296,6 +337,10 @@ export function createSessionTurnActions(
               inputRecoveryMemory.acknowledgeAdmission(pendingAdmission)
               rejectedAdmissions.delete(pendingAdmission.requestId)
               syncInputRecoveryNotice(selection.sessionId)
+              if (error.overloaded)
+                throw new Error(
+                  translate("The server is busy. Try again in a moment."),
+                )
               throw error
             }
             if (!isCurrentHistory(selection)) return
@@ -372,7 +417,8 @@ export function createSessionTurnActions(
                 restoreUncommittedSteers(selection.sessionId, response.turnId)
             }
             if (!isCurrentSelection(selection)) return
-            if (queueAdmission) void get().refreshQueuedInputs()
+            if (queueAdmission)
+              void refreshAfterQueueWrite(selection, notification)
             void sidebarStore.getState().refreshSidebar()
           } finally {
             inFlightAdmissions.delete(pendingAdmission.requestId)
@@ -497,21 +543,7 @@ export function createSessionTurnActions(
         )
         if (!isCurrentSelection(selection) || revision !== queueReads.revision)
           return
-        projectQueuedInputs(items)
-        for (const item of items) {
-          confirmAdmissionRequest(item.input.submissionId)
-          const admission = inputRecoveryMemory.readAdmissionByRequestId(
-            get().apiBase,
-            selection.sessionId,
-            item.input.submissionId,
-          )
-          if (admission === undefined) continue
-          recordPromotedContent(admission.content, item.input.content)
-          if (admission.restored)
-            reconcileRecoveredInput(selection.sessionId, admission.content)
-          inputRecoveryMemory.acknowledgeAdmission(admission)
-        }
-        syncInputRecoveryNotice(selection.sessionId)
+        applyQueue(selection, items, revision)
       } catch (error) {
         if (
           isCurrentSelection(selection) &&
@@ -532,6 +564,7 @@ export function createSessionTurnActions(
       const requestId = createRequestId()
       return runTask(
         async () => {
+          const notification = queueReads.notification
           await getAppRpcClient(get().apiBase).request("session/queue/update", {
             sessionId: selection.sessionId,
             inputId,
@@ -541,7 +574,7 @@ export function createSessionTurnActions(
               ? {}
               : { modelSelection: item.input.modelSelection }),
           })
-          await get().refreshQueuedInputs()
+          await refreshAfterQueueWrite(selection, notification)
         },
         () => isCurrentSelection(selection),
       )
@@ -550,19 +583,31 @@ export function createSessionTurnActions(
     reorderQueuedInputs: async (inputIds) => {
       const selection = currentSelection()
       if (!selection) return
-      await runTask(
+      const pendingRead = queueReads.applied < queueReads.revision
+      const revision = ++queueReads.revision
+      const completed = await runTask(
         async () => {
-          await getAppRpcClient(get().apiBase).request(
+          const { items } = await getAppRpcClient(selection.apiBase).request(
             "session/queue/reorder",
             {
               sessionId: selection.sessionId,
               inputIds,
             },
           )
-          await get().refreshQueuedInputs()
+          // A notification read may already be in flight. Use this result
+          // immediately unless a newer snapshot has actually been applied.
+          if (isCurrentSelection(selection) && queueReads.applied < revision)
+            applyQueue(selection, items, revision)
         },
         () => isCurrentSelection(selection),
       )
+      if (
+        !completed &&
+        pendingRead &&
+        revision === queueReads.revision &&
+        isCurrentSelection(selection)
+      )
+        await get().refreshQueuedInputs()
     },
 
     startQueuedInput: async (inputId) => {
@@ -570,11 +615,12 @@ export function createSessionTurnActions(
       if (!selection) return
       await runTask(
         async () => {
+          const notification = queueReads.notification
           await getAppRpcClient(get().apiBase).request("session/queue/start", {
             sessionId: selection.sessionId,
             inputId,
           })
-          await get().refreshQueuedInputs()
+          await refreshAfterQueueWrite(selection, notification)
         },
         () => isCurrentSelection(selection),
       )
@@ -591,6 +637,7 @@ export function createSessionTurnActions(
       await runTask(
         async () => {
           try {
+            const notification = queueReads.notification
             await getAppRpcClient(get().apiBase).request(
               "session/input/cancel",
               {
@@ -599,7 +646,7 @@ export function createSessionTurnActions(
                 reason: "user_cancel",
               },
             )
-            await get().refreshQueuedInputs()
+            await refreshAfterQueueWrite(selection, notification)
           } catch (error) {
             if (
               !(error instanceof ApiRequestError && error.code === "conflict")

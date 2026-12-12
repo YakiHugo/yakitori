@@ -79,7 +79,6 @@ export function createSessionStores(
       pendingCreateIntents,
       pendingHistoryResets,
       queueReads,
-      reconcileRecoveryRollout,
       recoveredDrafts,
       recoveryRollouts,
       releaseUnsentSession,
@@ -160,8 +159,9 @@ export function createSessionStores(
           client.subscribeToSessionActivity((activeSessionIds) => {
             if (getAppRpcClient(get().apiBase) !== client) return
             if (activeSessionIds === undefined) {
+              // Reinitialization also invalidates navigation. Its sidebar
+              // listener owns the list refresh, including active sessions.
               stream.setRunningSessions(new Set())
-              void sidebarStore.getState().refreshSidebar()
               return
             }
             const active = new Set(activeSessionIds)
@@ -217,8 +217,9 @@ export function createSessionStores(
                 preloadRunningSession(sessionId)
           })
           client.subscribeToQueueChanges((sessionId) => {
+            if (getAppRpcClient(get().apiBase) !== client) return
             if (get().selection.sessionId === sessionId)
-              void get().refreshQueuedInputs()
+              queueReads.notification = get().refreshQueuedInputs()
           })
         }
         await Promise.all([
@@ -634,6 +635,9 @@ export function createSessionStores(
           options?.preserveRecovery,
         )
         if (get().selection.sessionId !== sessionId) {
+          // The reconnect page supplies background summaries. A targeted
+          // history reset still needs its own read without reloading the page.
+          if (options?.preserveRecovery) return
           if (
             findCachedSession(
               {
@@ -660,7 +664,6 @@ export function createSessionStores(
                 { sessionId },
               )
               if (!isCurrent()) return
-              if (!reconcileRecoveryRollout(response)) return
               const goal = goalSnapshots.get(sessionId)
               const summary =
                 goal === undefined ? response : withGoal(response, goal.goal)
@@ -947,6 +950,9 @@ export function createSessionStores(
           )
         const cached =
           storedView !== undefined &&
+          // A background stream can reopen before its refreshed sidebar page.
+          // Do not bypass snapshot reconciliation by activating it early.
+          !recoveryRollouts.has(key) &&
           get().streamCache.backgroundStreams.get(key)?.ready() === true &&
           storedView.execution.lastSeq > 0 &&
           !isOutdated &&
