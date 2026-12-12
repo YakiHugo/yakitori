@@ -40,6 +40,101 @@ export class ComputerUseUnavailableError extends Error {}
 export const computerModelTools: readonly string[] = ["observe", "input", "app"]
 export const computerInternalTool = "internal"
 
+function requestsComputerImage(name: string, input: JsonObject): boolean {
+  if (name === "observe") {
+    const mode = input.mode ?? (input.action === "observe" ? "both" : "ax")
+    return (
+      input.action === "zoom" ||
+      (["observe", "wait_for", "wait_for_change"].includes(
+        String(input.action),
+      ) &&
+        mode !== "ax")
+    )
+  }
+  if (name === "input")
+    return (
+      input.after === "both" ||
+      input.after === "vision" ||
+      (input.action === "sequence" &&
+        Array.isArray(input.steps) &&
+        input.steps.some(
+          (step) =>
+            isJsonObject(step) &&
+            (step.after === "both" ||
+              step.after === "vision" ||
+              (step.action === "wait_for" &&
+                (step.mode === "both" || step.mode === "vision"))),
+        ))
+    )
+  return (
+    name === "app" &&
+    input.action === "clipboard" &&
+    input.clipboard_action === "read" &&
+    Array.isArray(input.clipboard_formats) &&
+    input.clipboard_formats.includes("image")
+  )
+}
+
+// Show the operation and native target without echoing typed text, clipboard
+// contents or the field selectors that can contain private values.
+function computerSubject(name: string, input: unknown): string {
+  const prefix = `computer/${name}`
+  if (!isJsonObject(input) || !input.action) return prefix
+  const label = (value: JsonValue | undefined) =>
+    typeof value === "string" && /^[a-z_]{1,32}$/.test(value) ? value : "?"
+  const subject = [prefix, label(input.action)]
+  const addNumber = (key: string) => {
+    if (typeof input[key] === "number") subject.push(`${key}=${input[key]}`)
+  }
+  if (name === "input" && input.action !== "sequence") {
+    // Single inputs resolve only against a snapshot. Any supplied pid or
+    // window_id is ignored by the native helper and must not label approval.
+    if (input.delivery === "foreground") subject.push("foreground")
+    addNumber("element")
+    if (
+      typeof input.snapshot_id === "string" &&
+      /^snapshot_[a-f0-9-]{36}$/i.test(input.snapshot_id)
+    )
+      subject.push(input.snapshot_id)
+  } else if (name === "input" && Array.isArray(input.steps)) {
+    addNumber("pid")
+    addNumber("window_id")
+    // Match the helper's sequence limit before projecting the action list.
+    if (input.steps.length <= 64) {
+      const steps = input.steps.filter(isJsonObject)
+      if (steps.some((step) => step.delivery === "foreground"))
+        subject.push("foreground")
+      subject.push(steps.map((step) => label(step.action)).join(" → "))
+    }
+  } else if (name === "app") {
+    switch (input.action) {
+      case "window":
+        subject.push(label(input.window_action))
+        addNumber("pid")
+        if (!["activate", "hide", "show"].includes(String(input.window_action)))
+          addNumber("window_id")
+        break
+      case "launch":
+        if (input.delivery === "foreground") subject.push("foreground")
+        addNumber("pid")
+        if (
+          typeof input.bundle_id === "string" &&
+          /^[A-Za-z0-9.-]{1,255}$/.test(input.bundle_id)
+        )
+          subject.push(input.bundle_id)
+        break
+      case "isolation":
+        subject.push(label(input.isolation_action))
+        if (input.isolation_action === "conceal") addNumber("pid")
+        break
+      case "clipboard":
+        subject.push(label(input.clipboard_action))
+        break
+    }
+  }
+  return subject.join(" ")
+}
+
 export function bindComputerTool(
   tool: RuntimeTool,
   control: ComputerControl,
@@ -47,13 +142,19 @@ export function bindComputerTool(
   nativeHelper = false,
 ): RuntimeTool {
   const read = tool.toolName.name === "observe"
+  const requirement = tool.approvalRequirement
   return {
     ...tool,
     approvalRequirement:
-      typeof tool.approvalRequirement === "object" &&
-      tool.approvalRequirement.kind === "approval"
-        ? { ...tool.approvalRequirement, action: "computer_control" }
-        : tool.approvalRequirement,
+      typeof requirement === "object" && requirement.kind === "approval"
+        ? (input) => ({
+            ...requirement,
+            action: "computer_control",
+            ...(nativeHelper
+              ? { subject: computerSubject(tool.toolName.name, input) }
+              : {}),
+          })
+        : requirement,
     // Each native helper maintains one current observation ticket.
     supportsParallelToolCalls: false,
     async execute(input, context) {
@@ -62,31 +163,18 @@ export function bindComputerTool(
       if (!owner || owner.turnId !== context.turnId)
         throw new Error("Computer tool has no owning task.")
       if (
-        read &&
+        (read || nativeHelper) &&
         isJsonObject(input) &&
-        context.documentReading?.images !== true
+        context.documentReading?.images !== true &&
+        requestsComputerImage(tool.toolName.name, input)
       ) {
-        const mode =
-          input.mode === undefined
-            ? input.action === "observe"
-              ? "both"
-              : "ax"
-            : input.mode
-        if (
-          input.action === "zoom" ||
-          (["observe", "wait_for", "wait_for_change"].some(
-            (action) => action === input.action,
-          ) &&
-            mode !== "ax")
-        ) {
-          const message =
-            "This model cannot receive computer screenshots. Use an AX observation (mode=ax), list or query instead."
-          return {
-            ok: false,
-            code: "unsupported_model",
-            content: message,
-            message,
-          }
+        const message =
+          "No action was sent. This model cannot receive images. Use mode=ax for observations, after=ax for input, or read non-image clipboard formats."
+        return {
+          ok: false,
+          code: "unsupported_model",
+          content: message,
+          message,
         }
       }
       const refusal = control.acquire(owner, read ? "observe" : "input")

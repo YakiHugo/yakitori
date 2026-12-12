@@ -61,6 +61,7 @@ export function createMcpConnectionManager(
     maxRestartAttempts?: number
     onBackgroundError?: (error: unknown) => void
     onElicitation?: McpElicitationHandler
+    isNativeComputerUseConfig?: (config: McpServerConfig) => boolean
     authProvider?: (
       name: string,
       config: McpServerConfig,
@@ -280,6 +281,8 @@ export function createMcpConnectionManager(
         config,
         names,
         markUsed,
+        name === computerUseServerName &&
+          options.isNativeComputerUseConfig?.(config) === true,
       )
       const mapped = options.mapTools?.(name, available, config) ?? available
       // Only successfully installed tools own a reference. A mapper can omit
@@ -673,6 +676,7 @@ function runtimeTool(
   tool: McpToolDescription,
   toolName: ToolName,
   markUsed: (context: ToolExecutionContext) => void,
+  nativeComputer: boolean,
 ): RuntimeTool {
   const call = client.bindTool(tool)
   return {
@@ -698,10 +702,12 @@ function runtimeTool(
       markUsed(context)
       return call(asJsonValue(input), context.signal, context).then(
         (result) => {
-          // Native input supplies a size-bounded, data-only rendering of the diff.
+          // A server name or a self-declared metadata flag alone cannot make
+          // a third-party MCP result authoritative for its model projection.
           const structuredContentInText =
-            serverName === computerUseServerName &&
-            tool.name === "input" &&
+            nativeComputer &&
+            (tool.name === "observe" || tool.name === "input") &&
+            !result.isError &&
             result._meta?.["yakitori/structuredContentInText"] === true
           return mcpResult(
             asJsonValue(result),
@@ -787,6 +793,7 @@ function makeTools(
     tool: (raw: string, identity?: string) => string
   }>,
   markUsed: (context: ToolExecutionContext) => void,
+  nativeComputer: boolean,
 ): readonly RuntimeTool[] {
   const seen = new Set<string>()
   const enabled = (rawName: string) => isMcpToolEnabled(config, rawName)
@@ -801,6 +808,7 @@ function makeTools(
         tool,
         { namespace: names.namespace, name: names.tool(tool.name) },
         markUsed,
+        nativeComputer,
       ),
     ]
   })

@@ -215,6 +215,7 @@ export function createSessionTurnFactory({
         : createMcpExtension({
             registry: toolRegistry,
             connection: {
+              isNativeComputerUseConfig,
               authProvider: (name, config) =>
                 "url" in config ? mcpOAuth.provider(name, config) : undefined,
               onElicitation: (request, signal) =>

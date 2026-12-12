@@ -89,36 +89,65 @@ if(m.method==='tools/call')reply({content:[{type:'text',text:m.params.name}]});`
   )
 })
 
-it("projects native input's bounded diff while preserving structured output", async () => {
-  const summary = '<ax-diff data-only="true">\n~ AXButton "Ready"\n</ax-diff>'
-  const structuredContent = { ax_changed: true, observation: { diff: {} } }
+it("projects marked native AX results once and keeps the structured tree for scripts", async () => {
+  const summary = '<ax-tree data-only="true">\n[0] AXButton "Ready"\n</ax-tree>'
+  const structuredContent = {
+    snapshot_id: "fresh",
+    elements: [{ element: 0, title: "Ready" }],
+  }
   await withServer(
     `
-if(m.method==='tools/list')reply({tools:[{name:'input',inputSchema:{type:'object'}}]});
+if(m.method==='tools/list')reply({tools:['input','observe'].map(name=>({name,inputSchema:{type:'object'}}))});
 if(m.method==='tools/call')reply({content:[{type:'text',text:${JSON.stringify(summary)}}],
   structuredContent:${JSON.stringify(structuredContent)},
-  ...(m.params.arguments.after ? {} : {_meta:{'yakitori/structuredContentInText':true}})});`,
+  ...(m.params.arguments.unmarked ? {} : {_meta:{'yakitori/structuredContentInText':true}})});`,
     async ({ root, manager, config }) => {
       await manager.update({ ...config, computer: config.demo })
-      const computer = manager
-        .tools()
-        .find((tool) => tool.toolName.namespace === "computer")
-      const demo = manager
-        .tools()
-        .find((tool) => tool.toolName.namespace === "demo")
-      const result = await computer?.execute({}, { workspaceRoot: root })
-      expect(result).toMatchObject({ ok: true, output: { structuredContent } })
-      await expect(
-        result?.presentation?.toModelContent({ maxBytes: 4096, maxLines: 30 }),
-      ).resolves.toMatchObject({ content: [{ type: "text", text: summary }] })
+      const call = (namespace: string, name: string, input = {}) =>
+        manager
+          .tools()
+          .find(
+            (tool) =>
+              tool.toolName.namespace === namespace &&
+              tool.toolName.name === name,
+          )
+          ?.execute(input, { workspaceRoot: root })
+      for (const result of [
+        await call("computer", "observe", { action: "observe" }),
+        await call("computer", "input", { after: "ax" }),
+        await call("computer", "input"),
+      ]) {
+        expect(result).toMatchObject({
+          ok: true,
+          output: { structuredContent },
+          receipt: { scriptOutput: { structuredContent } },
+        })
+        await expect(
+          result?.presentation?.toModelContent({
+            maxBytes: 4096,
+            maxLines: 30,
+          }),
+        ).resolves.toMatchObject({ content: [{ type: "text", text: summary }] })
+      }
+      const unmarked = await call("computer", "observe", { unmarked: true })
+      const thirdParty = await call("demo", "observe")
+      await manager.update({
+        computer: { ...config.demo, args: [...config.demo.args, "custom"] },
+      })
       for (const fallback of [
-        await computer?.execute({ after: "ax" }, { workspaceRoot: root }),
-        await demo?.execute({}, { workspaceRoot: root }),
+        unmarked,
+        thirdParty,
+        await call("computer", "observe"),
+        await call("computer", "input"),
       ]) {
         expect(fallback?.content).toBe(
           `${summary}\n${JSON.stringify(structuredContent)}`,
         )
       }
+    },
+    {
+      isNativeComputerUseConfig: (config) =>
+        "command" in config && config.args?.length === 2,
     },
   )
 })
