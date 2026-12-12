@@ -430,7 +430,6 @@ export async function createYakitoriApplication(
       navigation: sidebar,
       getThreadManager: () => threadManager,
       store: threadStore,
-      onCreated: () => broadcastNotification(sidebarChangedMethod, {}),
     })
     const agentRuntime = createAgentRuntime({
       graphStore: agentGraphStore,

@@ -354,7 +354,7 @@ export async function compactLiveHistory(
     let result: Awaited<ReturnType<typeof compact>> | undefined
     while (result === undefined) {
       const messages = await prepareModelMedia(
-        completeToolCallHistory(source),
+        completeToolCallHistory(source, compactionStep.toolRouter.exposes),
         {
           target: compactionStep.target,
           imageCapabilities: compactionStep.modelInfo,

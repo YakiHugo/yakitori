@@ -193,7 +193,11 @@ describe("multi-agent tools", () => {
         required: ["task_name", "message"],
         properties: {
           agent_type: { enum: ["general", "explore"] },
-          fork_turns: { type: "string", default: "none" },
+          fork_turns: {
+            type: "string",
+            default: "none",
+            enum: ["none", "all"],
+          },
         },
       },
     })
@@ -232,6 +236,22 @@ describe("multi-agent tools", () => {
       action: "spawn",
       receivers: [{ sessionId: "agent_1", path: "/root/survey" }],
     })
+  })
+
+  it.each([
+    "3",
+    1,
+    "0",
+    "ALL",
+    null,
+  ])("rejects unsupported fork_turns %s before dispatch", async (fork_turns) => {
+    const spawn = vi.fn()
+    const result = await requireTool("spawn_agent").execute(
+      { task_name: "survey", message: "inspect", fork_turns },
+      context(control({ spawn })),
+    )
+    expect(result).toMatchObject({ ok: false, code: "invalid_tool_input" })
+    expect(spawn).not.toHaveBeenCalled()
   })
 
   it("keeps each collaboration Session paired with its task path", async () => {

@@ -6,6 +6,7 @@ import type { AgentStatus } from "../core/session-io.ts"
 import type { ThreadManager } from "../core/thread-manager.ts"
 import { createUserInput } from "../core/user-input.ts"
 import type { ModelSelection } from "../kernel/events.ts"
+import type { ModelMessage } from "./models/model.ts"
 import { createSessionId } from "../kernel/ids.ts"
 import {
   type AgentControl,
@@ -17,6 +18,7 @@ import {
   createAgentControl,
   type ForkTurns,
 } from "./agent-control.ts"
+import { inheritedModelMessage } from "./models/model-history.ts"
 import { estimateHistoryTokens } from "./models/model-request-budget.ts"
 import type { RolloutBudgetConfig } from "./rollout-budget.ts"
 
@@ -484,38 +486,41 @@ function captureForkContext(
   sourceSessionId: string,
   forkTurns: ForkTurns,
 ) {
-  if (thread === undefined || forkTurns === "none") return undefined
+  if (thread === undefined || forkTurns !== "all") return undefined
   const snapshot = thread.snapshot().context
-  const messages = snapshot.history.map((entry) => entry.item)
-  if (forkTurns === "all") {
-    return {
-      sourceSessionId,
-      messages,
-      ...(snapshot.previousModel === undefined
-        ? {}
-        : { previousModel: snapshot.previousModel }),
-      activeContextTokens:
-        snapshot.activeContextTokens ?? estimateHistoryTokens(messages),
-      ...(snapshot.worldStateBaseline === undefined
-        ? {}
-        : { worldState: snapshot.worldStateBaseline }),
-    }
-  }
-  const starts = snapshot.history.flatMap((entry, index) =>
-    entry.item.role === "user" && entry.item.context === undefined
-      ? [index]
-      : [],
-  )
-  const start = starts.at(-forkTurns) ?? starts[0]
-  const retained = start === undefined ? [] : messages.slice(start)
+  const messages = completedForkPrefix(snapshot.history.map(({ item }) => item))
   return {
     sourceSessionId,
-    messages: retained,
+    messages,
     ...(snapshot.previousModel === undefined
       ? {}
       : { previousModel: snapshot.previousModel }),
-    activeContextTokens: estimateHistoryTokens(retained),
+    activeContextTokens:
+      snapshot.activeContextTokens ?? estimateHistoryTokens(messages),
+    ...(snapshot.worldStateBaseline === undefined
+      ? {}
+      : { worldState: snapshot.worldStateBaseline }),
   }
+}
+
+// The parent is executing spawn_agent when this snapshot is taken. Keep a
+// replayable prefix, including native items, without inventing a failure for
+// the spawn or any other calls that are still running in the parent.
+function completedForkPrefix(
+  messages: readonly ModelMessage[],
+): ModelMessage[] {
+  const pending = new Set<string>()
+  let end = 0
+  for (const [index, message] of messages.entries()) {
+    if (message.role === "assistant") {
+      for (const block of message.content) {
+        if (block.type === "tool_call") pending.add(block.id)
+      }
+    } else if (message.role === "tool") pending.delete(message.toolCallId)
+    else pending.clear()
+    if (pending.size === 0) end = index + 1
+  }
+  return messages.slice(0, end).map(inheritedModelMessage)
 }
 
 function restoredCompletion(

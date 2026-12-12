@@ -42,7 +42,7 @@ export function createSpawnAgentTool(
   return {
     toolName: plainToolName("spawn_agent"),
     description:
-      "Spawn an agent subject to the current delegation policy for a concrete, bounded subtask that can run independently alongside useful local work. Keep the immediate blocking task local; delegate only when the result materially advances the task and you have useful non-overlapping work to do. The child inherits the current model and tools, can spawn descendants within the configured depth limit, and returns immediately with an agent id and canonical task path. It starts with a fresh conversation context by default and receives message as its assigned task. Set fork_turns to all or a positive integer string only when the child genuinely needs parent history." +
+      "Delegate a bounded task when you can make independent progress in parallel. Keep blocking work local. Give the child a clear assignment and scope. It shares the workspace and uses the tools available at its depth. Returns the agent id and task path immediately." +
       ` ${options.description}`,
     approvalRequirement: noToolApprovalRequired,
     // Keep spawn_agent exclusive so a later list_agents call in the same step
@@ -71,9 +71,10 @@ export function createSpawnAgentTool(
         },
         fork_turns: {
           type: "string",
+          enum: ["none", "all"],
           default: "none",
           description:
-            'Optional parent history to inherit: "none" (default), "all", or a positive integer string such as "3".',
+            'Use "none" (default) for a self-contained task. Use "all" when the child needs prior decisions, user constraints or evidence from this conversation. A shared workspace alone does not require history.',
         },
         ...options.properties,
       },
@@ -210,6 +211,11 @@ function createWaitAgentTool(): RuntimeTool {
 function createInterruptAgentTool(): RuntimeTool {
   return {
     toolName: plainToolName("interrupt_agent"),
+    exposure: "deferred",
+    search: {
+      source: "agents",
+      searchText: "停止子代理 中断智能体 取消子任务 stop cancel subagent",
+    },
     description:
       "Interrupt an agent's current turn, if any, and return its previous status. The agent remains available for messages and follow-up tasks.",
     approvalRequirement: noToolApprovalRequired,
@@ -239,6 +245,12 @@ function createInterruptAgentTool(): RuntimeTool {
 function createListAgentsTool(): RuntimeTool {
   return {
     toolName: plainToolName("list_agents"),
+    exposure: "deferred",
+    search: {
+      source: "agents",
+      searchText:
+        "列出子代理 查看智能体状态 查询子任务进度 list subagents status",
+    },
     description:
       "List agents in the current root tree, optionally filtered by a canonical task-path prefix.",
     approvalRequirement: noToolApprovalRequired,
@@ -340,9 +352,7 @@ function parseSpawnInput(input: unknown):
   }
   const forkTurns = parseForkTurns(record.fork_turns)
   if (forkTurns === undefined) {
-    return invalid(
-      'fork_turns must be "none", "all", or a positive integer string.',
-    )
+    return invalid('fork_turns must be "none" or "all".')
   }
   const model = optionalNonEmptyString(record.model)
   const reasoningEffort = optionalNonEmptyString(record.reasoning_effort)
@@ -432,11 +442,7 @@ function parseListInput(
 
 function parseForkTurns(value: unknown): ForkTurns | undefined {
   if (value === undefined || value === "none") return "none"
-  if (value === "all") return "all"
-  if (typeof value !== "string" || !/^[1-9][0-9]*$/.test(value)) {
-    return undefined
-  }
-  return Number(value)
+  return value === "all" ? "all" : undefined
 }
 
 function recordInput(input: unknown): Record<string, unknown> | undefined {
