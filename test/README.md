@@ -70,6 +70,22 @@ use generated/fixture credentials and local endpoints. These checks do not call
 paid models or establish live provider compatibility or model quality. Such a
 check needs separate explicit authorization, cost bounds and result reporting.
 
+## Comparing browser and computer runs
+
+For an existing native session export, run
+`node scripts/measure-desktop.ts session.jsonl` or pipe `session:export` JSONL
+to `node scripts/measure-desktop.ts -`. The script only reads the supplied
+stream. Keep the fixture, model, instructions and approval policy the same
+across runs. Check the expected application state independently, including
+which tab received input and how many times the form was submitted.
+
+Compare model calls, failed and unfinished tool calls, elapsed time and final
+model-visible result bytes per turn. A script with nested desktop calls counts
+once for the outer result. A same-target read immediately after input may be
+necessary verification. Inspect these cases before classifying them as wasted
+work. Unknown metrics are `null`. Measure CDP commands and internal waits in
+the browser fixture, since session exports do not include them.
+
 ## Changing coverage
 
 Before adding or replacing a case, name the observable loss it prevents and
