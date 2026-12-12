@@ -1619,6 +1619,72 @@ test("model preview prevents mixed-provider effort and image combinations before
   }
 })
 
+test("RPC traffic shows real calls and copies a private AI summary from settings", async ({
+  page,
+  context,
+}, testInfo) => {
+  const environment = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: environment.root,
+      env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+    })
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: server.url,
+    })
+    await page.goto(server.url)
+    await runFauxTurn(page)
+    await page.getByRole("button", { name: "Settings", exact: true }).click()
+    await page.getByRole("button", { name: "RPC traffic", exact: true }).click()
+    const dashboard = page.getByRole("region", {
+      name: "RPC traffic dashboard",
+    })
+    const copy = dashboard.getByRole("button", { name: "Copy for AI" })
+    await expect(copy).toBeEnabled()
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      expect(
+        await dashboard.evaluate(
+          (region) => region.scrollWidth <= region.clientWidth,
+        ),
+      ).toBe(true)
+      await page.screenshot({
+        path: testInfo.outputPath(`rpc-traffic-${width}.png`),
+      })
+    }
+    await copy.click()
+    const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
+    await expect.poll(clipboard).toContain('"totals"')
+    const text = await clipboard()
+    const report = JSON.parse(text) as { totals: { requests: number } }
+    expect(report.totals.requests).toBeGreaterThan(0)
+    expect(report).not.toHaveProperty("process")
+    expect(text).not.toContain("Check the CI smoke flow.")
+    expect(text).not.toContain("Hello from faux.")
+    expect(text).not.toContain("server/diagnostics")
+    expect(text).not.toContain(server.url)
+    await dashboard
+      .getByRole("button", { name: "Copy diagnostics command" })
+      .click()
+    await expect
+      .poll(clipboard)
+      .toBe(`pnpm --silent rpc:stats '${new URL(server.url).origin}' --summary`)
+    const methods = dashboard.getByRole("region", { name: "RPC methods" })
+    const showAll = methods.getByRole("button", { name: "Show all" })
+    if (await showAll.isVisible()) await showAll.click()
+    await methods.getByText("session/input", { exact: true }).click()
+    await expect(
+      methods.getByRole("term").filter({ hasText: "Mean wait" }),
+    ).toBeVisible()
+  } finally {
+    await server?.stop()
+    await environment.cleanup()
+  }
+})
+
 test("provider settings preserve settings navigation and restore chat panels", async ({
   page,
 }, testInfo) => {

@@ -9,6 +9,7 @@ export type SettingsSection =
   | "subscriptions"
   | "mcp"
   | "usage"
+  | "traffic"
 
 export type ProviderSettingsPage =
   | Readonly<{ kind: "accounts" | "catalog" }>

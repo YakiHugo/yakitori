@@ -1,4 +1,5 @@
 import {
+  Activity,
   ArrowLeft,
   Bell,
   ChartColumn,
@@ -18,6 +19,7 @@ import type { SettingsSection } from "../store/ui-overlay-store.ts"
 import { EngineSettings } from "./engine-settings.tsx"
 import { McpSettings } from "./mcp-settings.tsx"
 import { ProviderSettings } from "./provider-settings.tsx"
+import { RpcTrafficSection } from "./rpc-traffic-section.tsx"
 import { RuntimeSettings } from "./runtime-settings.tsx"
 import {
   GeneralSettingsSection,
@@ -35,6 +37,7 @@ const sections = [
   { id: "providers", label: "Providers & accounts", icon: Server },
   { id: "subscriptions", label: "Subscriptions", icon: CircleUserRound },
   { id: "usage", label: "Usage", icon: ChartColumn },
+  { id: "traffic", label: "RPC traffic", icon: Activity },
 ] as const satisfies readonly Readonly<{
   id: SettingsSection
   label: string
@@ -50,6 +53,7 @@ const sectionAria: Record<SettingsSection, Message> = {
   subscriptions: "Subscription settings",
   mcp: "MCP server settings",
   usage: "Usage dashboard",
+  traffic: "RPC traffic dashboard",
 }
 
 export function SettingsPage() {
@@ -134,7 +138,7 @@ export function SettingsPage() {
             aria-label={t(sectionAria[section])}
           >
             <div className="settings-content-inner" data-section={section}>
-              {section !== "usage" && current && (
+              {section !== "usage" && section !== "traffic" && current && (
                 <h2 className="settings-title">{t(current.label)}</h2>
               )}
               {section === "general" ? (
@@ -149,6 +153,8 @@ export function SettingsPage() {
                 <SubscriptionsSection />
               ) : section === "mcp" ? (
                 <McpSettings />
+              ) : section === "traffic" ? (
+                <RpcTrafficSection />
               ) : (
                 <UsageSection />
               )}
