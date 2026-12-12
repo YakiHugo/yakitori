@@ -137,7 +137,13 @@ export async function* executeToolCalls(
         const requirement = await input.toolPlan.approvalRequirement(
           invocation.name,
           invocation.input,
-          { workspaceRoot: input.workspaceRoot, signal: startSignal },
+          {
+            workspaceRoot: input.workspaceRoot,
+            signal: startSignal,
+            threadId: input.threadId,
+            turnId: input.turnId,
+            invocationKey: invocation,
+          },
         )
         const permission = resolveToolPermissionRequest(
           requirement,
@@ -549,6 +555,7 @@ async function executePreparedTool(
       const publish = input.publishToolOutput
       const context: ToolExecutionContext = {
         workspaceRoot: input.workspaceRoot,
+        invocationKey: prepared.invocation,
         threadId: input.threadId,
         rolloutId: input.rolloutId,
         toolCallId: prepared.call.id,

@@ -16,6 +16,7 @@ import {
   browserRequestMutates,
   parseBrowserWaitPattern,
   type BrowserOwner,
+  type BrowserTarget,
   type DesktopBrowser,
 } from "../protocol/desktop-browser.ts"
 import type { JsonObject } from "../protocol/events.ts"
@@ -41,6 +42,9 @@ type BrowserTab = {
   instanceId: string
   view: WebContentsView
   navigation: number
+  pageNavigation?: number
+  documentRevision: number
+  commit?: { url: string; inPage: boolean }
   layout: number
   preview?: { navigation: number; dataUrl: string }
   requestedUrl?: string
@@ -300,6 +304,7 @@ export function registerWorkspaceBrowser(
       view,
       instanceId: `browser_target_${randomUUID()}`,
       navigation: 0,
+      documentRevision: 0,
       layout: 0,
       telemetry: new BrowserTelemetry(view.webContents),
       ...(popup ? { openerTabId: popup.openerTabId } : {}),
@@ -344,18 +349,26 @@ export function registerWorkspaceBrowser(
     contents.on("did-start-loading", () => publish(tabId, tab))
     contents.on("did-stop-loading", () => publish(tabId, tab))
     contents.on("page-title-updated", () => publish(tabId, tab))
-    contents.on("did-navigate", () => {
+    contents.on("did-navigate", (_event, url) => {
+      tab.documentRevision++
+      tab.commit = { url, inPage: false }
       delete tab.requestedUrl
       delete tab.error
       publish(tabId, tab)
     })
-    contents.on("did-navigate-in-page", () => publish(tabId, tab))
+    contents.on("did-navigate-in-page", (_event, url, mainFrame) => {
+      if (mainFrame) {
+        tab.documentRevision++
+        tab.commit = { url, inPage: true }
+      }
+      publish(tabId, tab)
+    })
     contents.on("will-navigate", (event, target) => {
       if (!isBrowserNavigation(target)) {
         event.preventDefault()
         return
       }
-      tab.navigation += 1
+      tab.pageNavigation = ++tab.navigation
       tab.requestedUrl = target
       delete tab.error
     })
@@ -728,6 +741,7 @@ export function registerWorkspaceBrowser(
           },
           title: title.slice(0, 2048),
           url: url.slice(0, 8192),
+          ...(tab.openerTabId ? { openerTabId: tab.openerTabId } : {}),
           metadataTruncated: url.length > 8192 || title.length > 2048,
           loading: contents.isLoadingMainFrame(),
           active: tabId === activeTabId,
@@ -839,7 +853,7 @@ export function registerWorkspaceBrowser(
             "browser_target_changed",
             "Select an existing tab or provide its tabId.",
           )
-        return item(id, tab)
+        return { ...item(id, tab), documentRevision: tab.documentRevision }
       }
       if (input.action === "download_target")
         return { target: downloads.targetFor(input.downloadId, owner) }
@@ -869,6 +883,27 @@ export function registerWorkspaceBrowser(
       }
       const { target } = input
       const key = target.tabId
+      const matchesRevision = (tab: BrowserTab) =>
+        target.documentRevision === undefined ||
+        tab.documentRevision === target.documentRevision
+      const requireTarget = () => {
+        const tab = tabs.get(key)
+        if (
+          !tab ||
+          tab.view.webContents.isDestroyed() ||
+          tab.view.webContents.id !== target.webContentsId ||
+          tab.instanceId !== target.instanceId ||
+          !matchesRevision(tab)
+        )
+          throw new BrowserControlError(
+            "browser_target_changed",
+            "The tab or its document changed. Inspect the current target again.",
+          )
+        return tab
+      }
+      // Downloads can outlive their tab. All other operations must identify the
+      // approved target before retiring another owner's idle observation.
+      if (!("downloadId" in input)) requireTarget()
       let current = connections.get(key)
       if (
         current?.busy ||
@@ -900,7 +935,12 @@ export function registerWorkspaceBrowser(
         current = undefined
       }
       const exclusive = browserRequestMutates(input)
-      if (current && exclusive && !current.exclusive) {
+      if (
+        current &&
+        current.targetId === target.instanceId &&
+        exclusive &&
+        !current.exclusive
+      ) {
         current.exclusive = true
         current.contents.setIgnoreMenuShortcuts(true)
       }
@@ -947,17 +987,27 @@ export function registerWorkspaceBrowser(
           if (current) current.busy = false
         }
       }
-      const tab = tabs.get(target.tabId)
-      if (
-        !tab ||
-        tab.view.webContents.isDestroyed() ||
-        tab.view.webContents.id !== target.webContentsId ||
-        tab.instanceId !== target.instanceId
-      )
-        throw new BrowserControlError(
-          "browser_target_changed",
-          "The listed browser tab closed or was replaced. List targets again.",
+      const tab = requireTarget()
+      const targetAfterNavigation = (navigation: number): BrowserTarget => {
+        const { documentRevision, ...instance } = target
+        if (documentRevision === undefined) return target
+        // Only a page-initiated document load emits will-navigate. Ignore
+        // an older load finishing during a click, or a workspace takeover.
+        const expectedStart =
+          input.action === "navigate" || tab.commit?.inPage
+            ? tab.navigation === navigation
+            : tab.navigation === navigation + 1 &&
+              tab.pageNavigation === tab.navigation
+        // Preserve the receipt but withhold authority for another write if
+        // the main frame commit is missing or ambiguous (including subframes).
+        if (
+          !expectedStart ||
+          tab.documentRevision !== documentRevision + 1 ||
+          tab.commit?.url !== tab.view.webContents.getURL()
         )
+          return instance
+        return { ...instance, documentRevision: tab.documentRevision }
+      }
       if (input.action === "console")
         return { target, ...tab.telemetry.console(input.offset) }
       if (
@@ -1043,6 +1093,7 @@ export function registerWorkspaceBrowser(
           !window.isDestroyed() &&
           tabs.get(target.tabId) === tab &&
           !tab.view.webContents.isDestroyed() &&
+          matchesRevision(tab) &&
           tab.view.webContents.getURL() === input.fromUrl
         if (!isCurrent())
           throw new BrowserControlError(
@@ -1096,6 +1147,7 @@ export function registerWorkspaceBrowser(
           if (
             tabs.get(target.tabId) !== tab ||
             contents.isDestroyed() ||
+            !matchesRevision(tab) ||
             contents.getURL() !== input.fromUrl ||
             contents.isLoadingMainFrame()
           )
@@ -1139,6 +1191,7 @@ export function registerWorkspaceBrowser(
           if (
             !signal.aborted &&
             tab.navigation === navigation &&
+            matchesRevision(tab) &&
             contents.getURL() === input.fromUrl &&
             navigationEntry?.connection.allowNavigationUnload(input.fromUrl)
           )
@@ -1162,7 +1215,11 @@ export function registerWorkspaceBrowser(
               "browser_target_changed",
               "A later navigation or replacement superseded this load. Inspect the current tab.",
             )
-          return { target, url: contents.getURL(), loaded: true }
+          return {
+            target: targetAfterNavigation(navigation),
+            url: contents.getURL(),
+            loaded: true,
+          }
         } catch (cause) {
           if (
             cause instanceof Error &&
@@ -1194,6 +1251,7 @@ export function registerWorkspaceBrowser(
           entry.busy = false
         }
         entry = undefined
+        requireTarget()
       }
       if (
         !entry &&
@@ -1221,8 +1279,17 @@ export function registerWorkspaceBrowser(
       }
       entry.busy = true
       let observation: JsonObject
+      const navigation = tab.navigation
+      const previousTabs =
+        input.action === "click" || input.action === "press"
+          ? new Set(tabs.keys())
+          : undefined
       try {
-        if (waitForContent) await entry.connection.waitForPageContent(signal)
+        if (waitForContent && input.action !== "observe")
+          await entry.connection.waitForPageContent(
+            signal,
+            input.action === "text" ? input.frameReference : undefined,
+          )
         switch (input.action) {
           case "drag_prepare":
           case "drag_drop":
@@ -1331,7 +1398,21 @@ export function registerWorkspaceBrowser(
           "browser_target_changed",
           "The browser tab closed during observation.",
         )
-      return { target, ...observation }
+      const openedTabs = previousTabs
+        ? [...tabs].flatMap(([tabId, child]) =>
+            !previousTabs.has(tabId) && child.openerTabId === key
+              ? [{ tabId, openerTabId: key }]
+              : [],
+          )
+        : []
+      return {
+        target:
+          observation.effect === "navigated"
+            ? targetAfterNavigation(navigation)
+            : target,
+        ...observation,
+        ...(openedTabs.length ? { openedTabs } : {}),
+      }
     },
     finishTurn,
     async closeSession(sessionId) {

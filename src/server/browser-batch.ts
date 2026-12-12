@@ -2,6 +2,7 @@ import {
   BrowserControlError,
   type BrowserRequest,
   type BrowserTarget,
+  browserRequestMutates,
   parseBrowserRequest,
 } from "../protocol/desktop-browser.ts"
 import type { JsonObject } from "../protocol/events.ts"
@@ -133,11 +134,31 @@ export async function runBrowserBatch(
 
   const completed: JsonObject[] = []
   let snapshot: JsonObject | undefined
+  const { documentRevision, ...instance } = target
+  let boundDocument = documentRevision
+  let acted = false
   for (const step of requests) {
     let request = step.request
     const action = request.action === "observe" ? "snapshot" : request.action
     let waitOutcome: JsonObject | undefined
     try {
+      // A delayed navigation can begin after a click's sampling window.
+      // Follow it for verification, without relaxing the next input's guard.
+      const mutates = browserRequestMutates(request)
+      if (documentRevision !== undefined && "target" in request) {
+        if (mutates && boundDocument === undefined)
+          throw new BrowserControlError(
+            "browser_target_changed",
+            "The new document could not be identified. Inspect it before further input.",
+          )
+        request = {
+          ...request,
+          target:
+            (!mutates && acted) || boundDocument === undefined
+              ? instance
+              : { ...instance, documentRevision: boundDocument },
+        }
+      }
       if (request.action === "navigate" && step.refreshSource) {
         // Earlier input may have navigated or redirected. Keep the original
         // tab instance even when resolving the new source URL.
@@ -153,7 +174,27 @@ export async function runBrowserBatch(
           )
         request = { ...request, fromUrl: current.url }
       }
-      const data = browserModelResult(await client.request(request))
+      const receipt = await client.request(request)
+      const data = browserModelResult(receipt)
+      if (mutates && data.dispatched !== false) acted = true
+      // Only the mutation's own receipt can identify its successor. Never
+      // adopt the page that happens to be present after an intervening wait.
+      if (
+        mutates &&
+        (request.action === "navigate" || data.effect === "navigated")
+      ) {
+        const next = receipt.target
+        boundDocument =
+          isJsonObject(next) &&
+          next.tabId === target.tabId &&
+          next.instanceId === target.instanceId &&
+          next.webContentsId === target.webContentsId &&
+          typeof next.documentRevision === "number" &&
+          Number.isSafeInteger(next.documentRevision) &&
+          next.documentRevision >= 0
+            ? next.documentRevision
+            : undefined
+      }
       if (request.action === "wait" && data.matched !== true) {
         if (data.matched !== false || data.timedOut !== true)
           throw new Error("Missing browser wait result.")

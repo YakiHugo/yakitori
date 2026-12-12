@@ -49,13 +49,30 @@ const operations = [
   "batch",
 ]
 
+function needsApprovalTarget(input: JsonObject) {
+  return (
+    operations.includes(String(input.action)) &&
+    input.action !== "new_tab" &&
+    (input.action !== "dialog" || input.operation !== "inspect") &&
+    (input.action !== "download" || input.operation === "arm") &&
+    (input.action !== "upload" || typeof input.tabId === "string")
+  )
+}
+
 export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
   const upload = createBrowserUpload(browser)
   const download = createBrowserDownload(browser)
+  // Bind each action before the permission gate, including automatic approvals.
+  // A dismissed approval must not keep a tab or its contents alive.
+  const approvedTargets = new WeakMap<
+    object,
+    | { target: BrowserTarget; url: string }
+    | ReturnType<typeof browserToolFailure>
+  >()
   return {
     toolName: plainToolName("browser_act"),
     description:
-      "Operate a managed browser tab with approval. Use browser_inspect read for text and multiple URLs. Take a snapshot for input refs. tabId defaults to the active tab. Uploads require an explicit tabId. New tabs are selected unless background is true. Pin navigation with expectedUrl. Coordinates use viewport CSS pixels. Batch runs up to 32 navigation, wait and input steps on one tab and can finish with text or snapshot. It stops at the first failure. returnSnapshot adds follow-up refs. Input effect describes an immediate observation in the addressed document or control. none means the samples showed no change. The field is omitted when unavailable. Check browser_inspect tabs and snapshot before replaying an action. A link may have opened another tab.",
+      "Use tabId from browser_inspect and ref from snapshot. If omitted, tabId is fixed to the active tab before approval. Upload requires tabId. new_tab selects unless background=true. Pin navigation with expectedUrl. For Canvas use viewport CSS coordinates from the latest viewport screenshot. Batch up to 32 input, wait and navigation steps on one tab, ending with optional text or snapshot. Check completedSteps on failure. returnSnapshot adds fresh refs. Check openedTabs and scroll for observed outcomes. effect=none means no sampled change. If uncertain, inspect before retrying.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -111,7 +128,7 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
         "浏览器 操作网页 点击 输入 表单 下载 上传 navigate click type",
     },
     supportsParallelToolCalls: false,
-    approvalRequirement(input) {
+    async approvalRequirement(input, context) {
       if (
         isJsonObject(input) &&
         ((input.action === "dialog" && input.operation === "inspect") ||
@@ -119,11 +136,34 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
             (input.operation === "status" || input.operation === "wait")))
       )
         return { kind: "none" }
+      let source = ""
+      if (isJsonObject(input) && needsApprovalTarget(input)) {
+        try {
+          const selected = await browserTargetClient(browser, context).resolve(
+            input.tabId,
+            true,
+          )
+          approvedTargets.set(context.invocationKey ?? input, selected)
+          const origin = isBrowserNavigation(selected.url)
+            ? new URL(selected.url).origin
+            : "about:blank"
+          source = `${origin} tabId=${selected.target.tabId}`
+        } catch (cause) {
+          // Do not silently retry a failed resolution on a different active tab.
+          approvedTargets.set(
+            context.invocationKey ?? input,
+            browserToolFailure(cause),
+          )
+          return { kind: "none" }
+        }
+      }
       if (!isJsonObject(input) || input.action !== "upload") {
         const target = isJsonObject(input)
           ? [
               "operation",
-              "tabId",
+              ...(input.action === "download" && input.operation !== "arm"
+                ? ["downloadId", "tabId"]
+                : []),
               "ref",
               "fromRef",
               "toRef",
@@ -135,29 +175,37 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
                 : [],
             )
           : []
-        const destinations =
+        const steps =
           isJsonObject(input) &&
           input.action === "batch" &&
           Array.isArray(input.steps) &&
           input.steps.length <= browserBatchSchema.maxItems
-            ? input.steps.flatMap((step) => {
-                if (
-                  !isJsonObject(step) ||
-                  step.action !== "navigate" ||
-                  typeof step.url !== "string" ||
-                  step.url.length > 8192 ||
-                  !isBrowserNavigation(step.url)
-                )
-                  return []
-                const href = new URL(step.url).href
-                return href.length <= 8192 ? [href] : []
-              })
+            ? input.steps.filter(isJsonObject)
             : []
+        const actions = steps.map(({ action }) =>
+          typeof action === "string" &&
+          browserBatchSchema.items.properties.action.enum.includes(action)
+            ? action
+            : "?",
+        )
+        const destinations = steps.flatMap((step) => {
+          if (
+            step.action !== "navigate" ||
+            typeof step.url !== "string" ||
+            step.url.length > 8192 ||
+            !isBrowserNavigation(step.url)
+          )
+            return []
+          const href = new URL(step.url).href
+          return href.length <= 8192 ? [href] : []
+        })
         return {
           kind: "approval",
           action: "browser_action",
           subject: [
             `Browser: ${isJsonObject(input) ? String(input.action) : "operate"}`,
+            ...(source ? [source] : []),
+            ...(actions.length ? [actions.join(" → ")] : []),
             ...target,
           ].join(" "),
           ...(destinations.length
@@ -170,7 +218,7 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
       return {
         kind: "approval",
         action: "browser_file_upload",
-        subject: `Browser: provide local files to tab ${String(input.tabId).slice(0, 256)}, ref ${String(input.ref).slice(0, 32)}`,
+        subject: `Browser: provide local files to ${source}, ref ${String(input.ref).slice(0, 32)}`,
         ...(Array.isArray(input.paths)
           ? {
               reason:
@@ -256,10 +304,19 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
               "Upload requires the tabId from the listing or snapshot.",
             )
           if (action === "download") validateDownloadFields(fields)
+          const key = context.invocationKey ?? input
+          const approved = approvedTargets.get(key)
+          approvedTargets.delete(key)
+          if (approved && "ok" in approved) return approved
+          if (!approved && context.invocationKey && needsApprovalTarget(input))
+            throw new BrowserControlError(
+              "browser_target_changed",
+              "The approved browser target is no longer available.",
+            )
           ;({ target, url } =
             action === "download" && fields.operation !== "arm"
               ? await client.resolveDownload(fields.downloadId, tabId)
-              : await client.resolve(tabId))
+              : (approved ?? (await client.resolve(tabId))))
           if (action === "batch") {
             const batch = await runBrowserBatch(
               fields,
@@ -510,10 +567,13 @@ export function createBrowserActTool(browser: DesktopBrowser): RuntimeTool {
           !(action === "batch" && result.snapshot)
         ) {
           try {
+            // An approved action may itself have navigated. Keep the same
+            // tab instance for this read, but inspect the resulting document.
+            const { documentRevision: _revision, ...instance } = target
             const observed = browserModelResult(
               await client.request({
                 action: "observe",
-                target,
+                target: instance,
                 interactiveOnly: true,
                 ...(action === "navigate" ||
                 (action === "new_tab" && fields.url !== undefined) ||

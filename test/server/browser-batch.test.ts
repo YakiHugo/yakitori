@@ -66,13 +66,18 @@ it("navigates from the actual page after a click and returns the final snapshot 
   const afterClick = "https://redirected.test/"
   let url = start,
     observations = 0
+  const revisions: (number | undefined)[] = []
   const tool = fixture(async (request) => {
+    if ("target" in request) revisions.push(request.target.documentRevision)
     switch (request.action) {
       case "target":
-        return { target, url }
+        return { target, url, documentRevision: url === start ? 0 : 1 }
       case "click":
         url = afterClick
-        return { target, effect: "navigated" }
+        return {
+          target: { ...target, documentRevision: 1 },
+          effect: "navigated",
+        }
       case "navigate":
         if (
           request.target.instanceId !== target.instanceId ||
@@ -115,6 +120,7 @@ it("navigates from the actual page after a click and returns the final snapshot 
     reason: expect.stringContaining(destination),
   })
   const result = await tool.execute(input, context)
+  expect(revisions).toEqual([0, 1, undefined, undefined])
   expect(result).toMatchObject({
     ok: true,
     output: {
@@ -199,11 +205,87 @@ it("stops after an unmatched wait and preserves earlier successful input", async
   })
 })
 
+it.each([
+  true,
+  false,
+])("never adopts a replacement document between authorized navigations (receipt available %s)", async (confirmed) => {
+  let navigations = 0
+  const tool = fixture(async (request) => {
+    if (request.action === "target")
+      return { target, url: start, documentRevision: 0 }
+    if (request.action === "wait")
+      return { target, matched: true, url: destination }
+    if (request.action !== "navigate") throw new Error("Expected navigation.")
+    if (navigations) {
+      if (confirmed && request.target.documentRevision === 1)
+        throw new BrowserControlError(
+          "browser_target_changed",
+          "Same URL reloaded.",
+        )
+      throw new Error("The replacement document must not be authorized.")
+    }
+    navigations++
+    return {
+      target: confirmed ? { ...target, documentRevision: 1 } : target,
+      url: destination,
+    }
+  })
+  const input = {
+    action: "batch",
+    steps: [
+      { action: "navigate", url: destination },
+      { action: "wait", until: "url", value: destination },
+      { action: "navigate", expectedUrl: destination, url: start },
+    ],
+  }
+  if (typeof tool.approvalRequirement !== "function")
+    throw new Error("Missing approval.")
+  await tool.approvalRequirement(input, context)
+  expect(await tool.execute(input, context)).toMatchObject({
+    ok: false,
+    code: "browser_target_changed",
+    output: { completedSteps: 2, failedStep: { action: "navigate" } },
+  })
+})
+
+it("can observe delayed navigation after a click without authorizing input on a replacement document", async () => {
+  let changed = false
+  const tool = fixture(async (request) => {
+    if (request.action === "target")
+      return { target, url: start, documentRevision: 2 }
+    if ("target" in request && changed && request.target.documentRevision === 2)
+      throw new BrowserControlError(
+        "browser_target_changed",
+        "Document changed.",
+      )
+    if (request.action === "click" && !changed) {
+      changed = true
+      return { target, delivered: true, effect: "none" }
+    }
+    if (request.action === "wait")
+      return { target, matched: true, url: destination }
+    throw new Error("Input reached another document.")
+  })
+  const input = {
+    action: "batch",
+    steps: [click, { action: "wait", until: "url", value: destination }, click],
+  }
+  if (typeof tool.approvalRequirement !== "function")
+    throw new Error("Missing approval.")
+  await tool.approvalRequirement(input, context)
+  expect(await tool.execute(input, context)).toMatchObject({
+    ok: false,
+    code: "browser_target_changed",
+    output: { completedSteps: 2, failedStep: { action: "click" } },
+  })
+})
+
 it("keeps the original target when earlier input replaces a tab or invalidates a ref", async () => {
   let replaced = false
   const tool = fixture(async (request) => {
     if (request.action === "target")
       return {
+        documentRevision: 0,
         target: replaced
           ? {
               ...target,

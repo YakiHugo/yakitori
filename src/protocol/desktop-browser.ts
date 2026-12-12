@@ -16,6 +16,7 @@ export type BrowserTarget = Readonly<{
   tabId: string
   webContentsId: number
   instanceId: string
+  documentRevision?: number
 }>
 export type BrowserObservationRequest =
   | Readonly<{ action: "list"; offset?: number }>
@@ -1500,10 +1501,15 @@ export function parseBrowserObservationRequest(
   ) {
     const target = input.target as Record<string, unknown>
     if (
-      Object.keys(target).length === 3 &&
       Object.keys(target).every((key) =>
-        ["tabId", "webContentsId", "instanceId"].includes(key),
+        ["tabId", "webContentsId", "instanceId", "documentRevision"].includes(
+          key,
+        ),
       ) &&
+      (target.documentRevision === undefined ||
+        (typeof target.documentRevision === "number" &&
+          Number.isSafeInteger(target.documentRevision) &&
+          target.documentRevision >= 0)) &&
       typeof target.tabId === "string" &&
       /^[A-Za-z0-9_-]{1,256}$/.test(target.tabId) &&
       typeof target.webContentsId === "number" &&
@@ -1519,6 +1525,9 @@ export function parseBrowserObservationRequest(
           tabId: target.tabId,
           webContentsId: target.webContentsId,
           instanceId: target.instanceId,
+          ...(target.documentRevision === undefined
+            ? {}
+            : { documentRevision: target.documentRevision }),
         },
         ...(typeof input.frameReference === "string"
           ? { frameReference: input.frameReference }

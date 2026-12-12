@@ -3466,6 +3466,7 @@ describe("application composition", () => {
           async request(input) {
             if (input.action === "target")
               return {
+                documentRevision: 0,
                 target: {
                   tabId: "owned",
                   webContentsId: 17,
@@ -3604,6 +3605,7 @@ describe("application composition", () => {
           async request(input) {
             if (input.action === "target")
               return {
+                documentRevision: 0,
                 target: {
                   tabId: "owned",
                   webContentsId: 17,
@@ -3700,6 +3702,7 @@ describe("application composition", () => {
           async request(input, owner) {
             if (input.action === "target")
               return {
+                documentRevision: 0,
                 target: {
                   tabId: "owned",
                   webContentsId: 17,
