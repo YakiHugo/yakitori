@@ -1,13 +1,9 @@
 import { Check, ChevronDown, Folder, Plus, Search, X } from "lucide-react"
 import { useId, useLayoutEffect, useRef, useState } from "react"
-import {
-  chooseNewEngine,
-  startNewEngineSession,
-  useEngineStore,
-} from "../store/engine-store.ts"
-import { Select } from "./ui/select.tsx"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { startNewEngineSession } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import { EngineSelector } from "./engine-selector.tsx"
 import { CreateProjectDialog } from "./sidebar-add-project.tsx"
 import "./new-session-welcome.css"
 
@@ -48,6 +44,7 @@ export function NewSessionWelcome() {
 
   return (
     <div className="new-session-welcome">
+      <EngineSelector locked={hasSession} />
       <h2 className="new-session-heading" aria-label={heading}>
         {project ? beforeProject : heading}
         <span className="new-session-scope" data-project={!!project}>
@@ -159,39 +156,10 @@ export function NewSessionWelcome() {
           </button>
         </div>
       </div>
-      {!hasSession && <EngineSelector />}
       <CreateProjectDialog
         open={creatingProject}
         onClose={() => setCreatingProject(false)}
       />
     </div>
-  )
-}
-
-export function EngineSelector() {
-  const { t } = useTranslation()
-  const id = useId()
-  const engines = useEngineStore((state) => state.engines)
-  const engineId = useEngineStore((state) => state.engineId)
-  if (!engines.some((engine) => engine.kind === "acp")) return null
-  return (
-    <label htmlFor={id} className="text-xs text-muted-foreground">
-      {t("Engine")}{" "}
-      <Select
-        size="sm"
-        variant="ghost"
-        id={id}
-        aria-label={t("New session engine")}
-        value={engineId ?? "yakitori"}
-        onValueChange={(value) =>
-          chooseNewEngine(value === "yakitori" ? "" : value)
-        }
-        options={engines.map((engine) => ({
-          value: engine.id,
-          label: `${engine.label}${engine.available ? "" : " (unavailable)"}`,
-          disabled: !engine.available,
-        }))}
-      />
-    </label>
   )
 }

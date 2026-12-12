@@ -1,0 +1,310 @@
+@property --engine-offset {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.engine-stage {
+  container-type: size;
+  --hero: calc((100cqh - 28px) / 1.55);
+  --light: 245 163 57;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  width: min(100%, 432px);
+  height: calc(min(26cqi, clamp(54px, 14dvh - 8px, 104px)) * 1.55 + 28px);
+  min-height: 32px;
+  margin-bottom: clamp(6px, 3dvh - 6px, 22px);
+  overflow: clip;
+  user-select: none;
+}
+
+.dark .engine-stage {
+  --light: 255 213 139;
+}
+
+.engine-light[data-cool] {
+  --light: 118 164 255;
+}
+
+.dark .engine-light[data-cool] {
+  --light: 160 197 255;
+}
+
+.engine-stage[data-interactive] {
+  cursor: grab;
+  touch-action: pan-y pinch-zoom;
+}
+
+.engine-stage[data-interactive]:active,
+.engine-stage[data-interactive]:active * {
+  cursor: grabbing;
+}
+
+/* The light stays still while the cast moves beneath it. */
+.engine-light {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 28px;
+  width: calc(var(--hero) * 2);
+  margin-inline: auto;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      ellipse 35% 6% at 50% 85%,
+      rgb(var(--light) / 17%),
+      transparent
+    ),
+    radial-gradient(
+      ellipse 48% 55% at 50% 50%,
+      rgb(var(--light) / 8%),
+      transparent
+    );
+}
+
+.engine-light::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: conic-gradient(
+    from 145deg at 50% -30%,
+    transparent 6deg,
+    rgb(var(--light) / 7%) 11deg,
+    rgb(var(--light) / 21%) 35deg,
+    rgb(var(--light) / 7%) 59deg,
+    transparent 64deg
+  );
+  mask-image: linear-gradient(
+    transparent,
+    #000 28%,
+    #0009 83%,
+    transparent 95%
+  );
+}
+
+.engine-slot {
+  --distance: abs(var(--side) + var(--engine-offset));
+  --shade: min(var(--distance), 1);
+  display: flex;
+  grid-row: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: end;
+  min-width: 0;
+  padding-bottom: 2px;
+  border-radius: 14px;
+  translate: calc(var(--engine-offset) * 100%) 0;
+  opacity: calc(2 - var(--distance));
+}
+
+.engine-slot[data-side="-1"] {
+  --side: -1;
+  grid-column: 1;
+}
+
+.engine-slot[data-side="0"] {
+  --side: 0;
+  grid-column: 2;
+}
+
+.engine-slot[data-side="1"] {
+  --side: 1;
+  grid-column: 3;
+}
+
+button.engine-slot:not(:disabled),
+button.engine-caption:not(:disabled) {
+  cursor: pointer;
+}
+
+.engine-mark {
+  display: grid;
+  place-items: center;
+  width: var(--hero);
+  height: var(--hero);
+  margin-bottom: calc(var(--hero) * 0.18);
+  pointer-events: none;
+  translate: 0 calc(var(--shade) * 16%);
+  scale: calc(1 - var(--shade) * 0.46);
+  opacity: calc(1 - var(--shade) * 0.55);
+  filter: grayscale(calc(var(--shade) * 0.86)) drop-shadow(0 4px 5px #28140021);
+}
+
+@container (height < 72px) {
+  .engine-light,
+  .engine-action,
+  .engine-mark {
+    display: none;
+  }
+}
+
+.engine-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.engine-mark:is(
+    [data-brand="claude"],
+    [data-brand="gemini"],
+    [data-brand="opencode"]
+  )
+  img {
+  width: 72%;
+  height: 72%;
+}
+
+.dark .engine-mark[data-brand="opencode"] img {
+  filter: invert(1);
+}
+
+.engine-initial,
+.engine-mark .lucide-plus {
+  width: 76%;
+  height: 76%;
+  padding: 14%;
+  border: 3px dashed currentColor;
+  border-radius: 50%;
+}
+
+.engine-initial {
+  display: grid;
+  place-content: center;
+  border: 0;
+  background: var(--foreground);
+  color: var(--background);
+  font-size: calc(var(--hero) * 0.43);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.engine-caption {
+  max-width: 100%;
+  height: 28px;
+  padding-inline: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: 28px;
+}
+
+.engine-slot[data-side="0"] .engine-caption {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  border-radius: 8px;
+  font-size: var(--text-detail);
+  font-weight: 550;
+  color: var(--foreground);
+}
+
+.engine-action {
+  border-radius: 14px;
+  cursor: pointer;
+}
+
+.engine-stage[data-interactive] .engine-action {
+  cursor: grab;
+}
+
+.engine-action:focus-visible,
+.engine-slot:focus-visible,
+.engine-caption:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+button.engine-caption:hover {
+  background: var(--accent);
+}
+
+.engine-stage:not(:active)
+  button.engine-slot:is(:hover, :focus-visible):not(:disabled)
+  .engine-mark {
+  scale: 0.68;
+  opacity: 0.86;
+  filter: none;
+}
+
+.engine-stage:not(:active)
+  button.engine-slot:is(:hover, :focus-visible)
+  .engine-caption {
+  color: var(--foreground);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .engine-stage:not(:active) button.engine-slot:hover .engine-mark {
+    transition:
+      scale 160ms ease,
+      opacity 160ms ease,
+      filter 160ms ease;
+  }
+  .engine-action .engine-mark img,
+  .engine-action .engine-initial {
+    animation: engine-nod 670ms 110ms ease-in-out;
+  }
+
+  .engine-action [data-brand="claude"] img {
+    animation-name: engine-spin;
+  }
+
+  .engine-action [data-brand="antigravity"] img {
+    animation-name: engine-lift;
+  }
+
+  .engine-action [data-brand="gemini"] img {
+    animation-name: engine-rock;
+  }
+}
+
+@keyframes engine-nod {
+  24% {
+    transform: translateY(4%) rotate(-6deg);
+  }
+  53% {
+    transform: translateY(-13%) rotate(6deg);
+  }
+  82% {
+    transform: translateY(2%) rotate(-2deg);
+  }
+}
+
+@keyframes engine-spin {
+  18% {
+    transform: rotate(-18deg) scale(0.91);
+  }
+  74% {
+    transform: rotate(368deg) scale(1.08);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes engine-lift {
+  14% {
+    transform: translateY(5%);
+  }
+  45% {
+    transform: translateY(-20%);
+  }
+  80% {
+    transform: translateY(3%);
+  }
+}
+
+@keyframes engine-rock {
+  24% {
+    transform: rotate(12deg);
+  }
+  55% {
+    transform: rotate(-9deg);
+  }
+  80% {
+    transform: rotate(4deg);
+  }
+}
