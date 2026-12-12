@@ -26,7 +26,7 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { textInputDraft } from "../input-draft.ts"
 import { presentTool } from "../tool-presentation.ts"
-import { ApprovalPrompt, ApprovalValue } from "./approval-prompt.tsx"
+import { ApprovalPrompt, ApprovalTarget } from "./approval-prompt.tsx"
 import { ToolDetailView, ToolFileLocations } from "./cells/tool-detail.tsx"
 import type { ComposerCommand } from "./composer-suggestions.tsx"
 import { ComposerSurface } from "./composer-surface.tsx"
@@ -248,6 +248,71 @@ export function EngineConversationPane({
             historyOwnership: "observed",
           },
           interactiveQuestions: false,
+          renderApproval: (entry) => {
+            const permission = view?.permissions.find(
+              (pending) =>
+                pending.requestId === entry.permissionRequestId &&
+                pending.turnId === entry.turnId,
+            )
+            if (!permission) return null
+            const detail =
+              permission.tool && presentTool(permission.tool, t).detail
+            return (
+              <ApprovalPrompt
+                owner={[t(side ? "Side chat" : "Main chat"), session?.title]
+                  .filter(Boolean)
+                  .join(" · ")}
+                key={JSON.stringify([sessionId, permission.requestId])}
+                label={t("Permission · {0}", permission.description)}
+                activity={
+                  permission.background
+                    ? t("Background activity")
+                    : t("Current turn")
+                }
+                title={permission.description}
+                options={permission.options}
+                onChoose={(option) =>
+                  onRespondPermission(
+                    permission.turnId,
+                    permission.requestId,
+                    option,
+                  )
+                }
+              >
+                {permission.tool && (
+                  <>
+                    <ToolFileLocations
+                      locations={permission.tool.locations}
+                      workspaceRoot={cwd}
+                    />
+                    {detail?.kind === "command" &&
+                    !detail.resultText &&
+                    !detail.errorMessage ? (
+                      <ApprovalTarget
+                        entry={{
+                          ...entry,
+                          action: "command_execution",
+                          subject: entry.subject ?? detail.command,
+                        }}
+                      />
+                    ) : (
+                      <>
+                        {entry.workingDirectory && (
+                          <ApprovalTarget
+                            entry={{
+                              action: entry.action,
+                              workingDirectory: entry.workingDirectory,
+                            }}
+                          />
+                        )}
+                        <ToolDetailView detail={detail} workspaceRoot={cwd} />
+                      </>
+                    )}
+                  </>
+                )}
+              </ApprovalPrompt>
+            )
+          },
         }}
       >
         <TranscriptSurface
@@ -277,6 +342,12 @@ export function EngineConversationPane({
           emptyState={emptyState}
           emptyTranscript={emptyTranscript}
           beforeMessages={beforeMessages}
+          afterMessages={
+            active &&
+            sessionId && (
+              <SessionElicitation sessionId={sessionId} apiBase={apiBase} />
+            )
+          }
         >
           <div className="conversation-dock-notices">
             {unknownOutcomes.map((request) => (
@@ -321,57 +392,6 @@ export function EngineConversationPane({
               </p>
             )}
             {footerNotice}
-            {active && sessionId && (
-              <div className="max-h-[45vh] overflow-y-auto">
-                <SessionElicitation sessionId={sessionId} apiBase={apiBase} />
-              </div>
-            )}
-            {view?.permissions.map((permission) => {
-              const detail =
-                permission.tool && presentTool(permission.tool).detail
-              return (
-                <ApprovalPrompt
-                  owner={[t(side ? "Side chat" : "Main chat"), session?.title]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  key={JSON.stringify([sessionId, permission.requestId])}
-                  label={t("Permission · {0}", permission.description)}
-                  title={t("Permission · {0}", permission.description)}
-                  options={permission.options.map((option) => ({
-                    ...option,
-                    secondary: option.kind?.startsWith("reject") ?? false,
-                  }))}
-                  onChoose={(option) =>
-                    onRespondPermission(
-                      permission.turnId,
-                      permission.requestId,
-                      option,
-                    )
-                  }
-                >
-                  <p className="text-xs text-muted-foreground">
-                    {permission.background
-                      ? t("Background activity")
-                      : t("Current turn")}
-                  </p>
-                  {permission.tool && (
-                    <>
-                      <ToolFileLocations
-                        locations={permission.tool.locations}
-                        workspaceRoot={cwd}
-                      />
-                      {detail?.kind === "command" &&
-                      !detail.resultText &&
-                      !detail.errorMessage ? (
-                        <ApprovalValue kind="command" value={detail.command} />
-                      ) : (
-                        <ToolDetailView detail={detail} workspaceRoot={cwd} />
-                      )}
-                    </>
-                  )}
-                </ApprovalPrompt>
-              )
-            })}
           </div>
           {!composerReplacement && queue?.items.length ? (
             <QueuedInputsView

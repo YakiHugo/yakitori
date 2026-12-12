@@ -917,10 +917,13 @@ describe("external engine workspace", () => {
         : true,
     )
     render(<EngineConversation />)
-    expect(
-      screen.getByRole("group", { name: "Permission · Run command" })
-        .textContent,
-    ).toContain("printf safe")
+    const response = screen.getByRole("region", { name: "Current response" })
+    const approval = within(response).getByRole("group", {
+      name: "Permission · Run command",
+    })
+    expect(approval.textContent).toContain("printf safe")
+    expect(within(response).queryByText("awaiting approval")).toBeNull()
+    expect(within(response).queryByText("Running")).toBeNull()
     expect(
       screen.queryByRole("button", { name: "Select model and effort" }),
     ).toBeNull()

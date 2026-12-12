@@ -1,9 +1,9 @@
-import { ChevronRight, ShieldAlert } from "lucide-react"
+import { ChevronRight, Shield } from "lucide-react"
+import { destructiveMcpToolReason } from "../../../protocol/permissions.ts"
 import type { ExecutionEntry } from "../../execution-view.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
 import { permissionPresentation } from "../../permission-presentation.ts"
-import { ApprovalTarget } from "../approval-prompt.tsx"
-import { Badge } from "../ui/badge.tsx"
+import { approvalOptionLabel, ApprovalTarget } from "../approval-prompt.tsx"
 
 export function PermissionCell({
   entry,
@@ -12,34 +12,50 @@ export function PermissionCell({
 }) {
   const { t } = useTranslation()
   const { title } = permissionPresentation(entry.action, t)
-  const behavior =
-    entry.behavior === "allow" || entry.behavior === "deny"
-      ? t(entry.behavior)
-      : entry.behavior
+  let status = t("resolved")
+  if (entry.state === "requested") status = t("awaiting approval")
+  else if (entry.state === "resolving") status = `${t("resolving")}…`
+  else if (entry.behaviorLabel)
+    status = t("Selected “{0}”", approvalOptionLabel(entry.behaviorLabel, t))
+  else if (entry.behavior === "allow") status = t("Allowed once")
+  else if (entry.behavior === "deny") status = t("Denied")
+  else if (entry.behavior === "timeout") status = t("timed out")
+  else if (entry.behavior === "aborted") status = t("Cancelled")
+  const reason = entry.state === "resolved" ? entry.reason : undefined
+  const expandable =
+    entry.subject !== undefined ||
+    entry.workingDirectory !== undefined ||
+    reason !== undefined
   const heading = (
     <>
-      <ShieldAlert className="size-4 shrink-0" />
-      <span className="font-medium text-foreground">
+      <Shield aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className={expandable ? "truncate" : undefined} title={title}>
         {t("Permission · {0}", title)}
       </span>
-      <Badge variant={entry.state === "requested" ? "outline" : "secondary"}>
-        {entry.state === "requested"
-          ? t("awaiting approval")
-          : entry.state === "resolving"
-            ? `${behavior ?? t("resolving")}…`
-            : (behavior ?? t("resolved"))}
-      </Badge>
+      <span className="min-w-0">{status}</span>
     </>
   )
   return (
-    <div className="min-w-0 rounded-md border border-dashed px-3 py-2 text-detail wrap-anywhere">
-      {entry.subject !== undefined || entry.workingDirectory !== undefined ? (
-        <details className="group/permission space-y-1">
-          <summary className="flex cursor-pointer flex-wrap items-center gap-2">
+    <div className="min-w-0 py-1 text-detail wrap-anywhere text-muted-foreground">
+      {expandable ? (
+        <details className="group/permission space-y-2">
+          <summary className="flex cursor-pointer items-center gap-2 hover:text-foreground">
             {heading}
-            <ChevronRight className="ml-auto size-4 group-open/permission:rotate-90" />
+            <ChevronRight
+              aria-hidden="true"
+              className="size-3.5 shrink-0 group-open/permission:rotate-90"
+            />
           </summary>
-          <ApprovalTarget entry={entry} />
+          <div className="ml-1.5 space-y-2 border-l pl-3 text-foreground">
+            <ApprovalTarget entry={entry} />
+            {reason && (
+              <p className="whitespace-pre-wrap text-muted-foreground">
+                {reason === destructiveMcpToolReason
+                  ? t(destructiveMcpToolReason)
+                  : reason}
+              </p>
+            )}
+          </div>
         </details>
       ) : (
         <div className="flex flex-wrap items-center gap-2">{heading}</div>

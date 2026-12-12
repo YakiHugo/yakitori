@@ -65,7 +65,7 @@ export const zhCNShell = {
   "All engines": "全部引擎",
   "All projects": "全部项目",
   "All sessions": "所有会话",
-  Allow: "允许",
+  Allow: "允许一次",
   "App navigation": "应用导航",
   Archive: "归档",
   "Archive chats": "归档聊天",

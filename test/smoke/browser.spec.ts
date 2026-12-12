@@ -1989,7 +1989,7 @@ test("ACP negotiates image and quote input, configuration and available commands
 
 test("an ACP side command sends to its own conversation and reopens from its parent", async ({
   page,
-}) => {
+}, testInfo) => {
   const environment = await createSmokeEnvironment()
   let server: ServerProcess | undefined
   try {
@@ -2014,7 +2014,17 @@ test("an ACP side command sends to its own conversation and reopens from its par
     await main.fill("/side permission")
     await page.getByRole("button", { name: "Send", exact: true }).click()
     const side = page.locator("[data-side-chat-id]")
-    await side.getByRole("button", { name: "Allow this", exact: true }).click()
+    const messages = side.getByRole("region", { name: "Side chat messages" })
+    const allow = messages.getByRole("button", {
+      name: "Allow this",
+      exact: true,
+    })
+    await expect(allow).toBeInViewport()
+    await side.screenshot({
+      path: testInfo.outputPath("side-approval.png"),
+      animations: "disabled",
+    })
+    await allow.click()
     await expect(
       side.getByRole("region", { name: "Response", exact: true }),
     ).toContainText("opaque:allow/once")

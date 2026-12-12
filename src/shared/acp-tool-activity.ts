@@ -125,7 +125,8 @@ export function projectAcpTool(
         : {}),
     }
   } else if (wire.kind === "execute" || command !== undefined) {
-    const commandLine = command ?? title
+    // An approval title can arrive before the actual command.
+    const commandLine = command ?? (requiresPermission ? undefined : title)
     if (commandLine !== undefined)
       descriptor = {
         type: "command_execution",

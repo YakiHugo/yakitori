@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { StrictMode } from "react"
@@ -301,7 +302,7 @@ it("answers and interrupts the side turn while the main conversation stays selec
   )
   const user = userEvent.setup()
   expect(
-    screen
+    within(screen.getByRole("region", { name: "Side chat messages" }))
       .getByRole("group", { name: /Permission · file.write/ })
       .getAttribute("aria-description"),
   ).toMatch(/^Side chat/)

@@ -1,4 +1,5 @@
-import { createContext, useContext } from "react"
+import { createContext, type ReactNode, useContext } from "react"
+import type { ExecutionEntry } from "../execution-view.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 import { selectCurrentThreadId } from "../store/session-state.ts"
 
@@ -18,6 +19,9 @@ export type ConversationScope = {
   workspaceRoot: string | undefined
   capabilities: ConversationCapabilities
   interactiveQuestions: boolean
+  renderApproval?(
+    entry: Extract<ExecutionEntry, { kind: "permission" }>,
+  ): ReactNode
   focusItemId?: string | undefined
   loadTurnActivity?(turnId: string): Promise<void>
 }

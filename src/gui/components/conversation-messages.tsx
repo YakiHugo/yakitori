@@ -2,6 +2,7 @@ import { ChevronRight, Info } from "lucide-react"
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -529,6 +530,15 @@ const TurnBlock = memo(
         }
       }
       const runs: TurnRun[] = []
+      // The approval already contains the command. A requested tool hasn't
+      // started running while its corresponding permission is outstanding.
+      const awaitingApproval = new Set(
+        entries.flatMap((entry) =>
+          entry.kind === "permission" && entry.state === "requested"
+            ? [entry.toolCallId]
+            : [],
+        ),
+      )
       let activity: ExecutionEntry[] = []
       let prose: FinalAnswer["pieces"][number][] = []
       const flushActivity = () => {
@@ -559,6 +569,12 @@ const TurnBlock = memo(
       }
       for (const entry of entries) {
         if (entry.kind === "reasoning" && entry.format === "redacted") continue
+        if (
+          entry.kind === "tool" &&
+          entry.state === "requested" &&
+          awaitingApproval.has(entry.toolCallId)
+        )
+          continue
         if (entry.kind === "assistant" && answerItemIds.has(entry.itemId)) {
           flushActivity()
           prose.push(entry)
@@ -835,6 +851,11 @@ const TurnBlock = memo(
 const EntryCell = memo(function EntryCell({
   entry,
 }: Readonly<{ entry: ExecutionEntry }>) {
+  const scope = useContext(ConversationScopeContext)
+  if (entry.kind === "permission" && entry.state === "requested") {
+    const prompt = scope?.renderApproval?.(entry)
+    if (prompt != null) return prompt
+  }
   return (
     <TranscriptPresenterSlot
       name="entry"
