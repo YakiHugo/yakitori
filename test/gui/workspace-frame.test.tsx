@@ -14,11 +14,13 @@ import type { BrowserPanelProps } from "../../src/gui/components/browser-panel.t
 import { Composer } from "../../src/gui/components/composer.tsx"
 import { ConversationFind } from "../../src/gui/components/conversation-find.tsx"
 import { ModelSelector } from "../../src/gui/components/model-selector.tsx"
+import { GoalBar } from "../../src/gui/components/session-goal.tsx"
 import { SessionItems } from "../../src/gui/components/sidebar-sessions.tsx"
 import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
 import { WorkspaceFrame } from "../../src/gui/components/workspace-frame.tsx"
 import { contextSourceAttributes } from "../../src/gui/conversation-context.ts"
 import type { SessionStreamHandlers } from "../../src/gui/lib/rpc-client.ts"
+import { useEngineStore } from "../../src/gui/store/engine-store.ts"
 import {
   useSessionStore,
   useSidebarStore,
@@ -1323,18 +1325,122 @@ it("rebinds native shortcuts to the selected session and releases listeners on u
   }
 })
 
-it("a workspace shortcut reveals the requested tab while editing a goal", () => {
+it("a workspace shortcut leaves the goal draft in one refocusable tab", () => {
   setTestRendererState({
     selection: { sessionId: "session-two" },
     selectedSession: session("session-two", "/project/two"),
   })
   render(<WorkspaceFrame>Conversation</WorkspaceFrame>)
-  act(() => useUiOverlayStore.getState().openGoalDialog())
+  act(() => useWorkspaceStore.getState().openGoal("edit"))
   const goal = screen.getByRole("textbox", { name: "Goal" })
   expect(document.activeElement).toBe(goal)
+  fireEvent.change(goal, { target: { value: "Keep this goal draft" } })
   fireEvent.keyDown(goal, { key: "p", metaKey: true })
   expect(screen.queryByRole("textbox", { name: "Goal" })).toBeNull()
   expect(screen.getByText("Files at /project/two")).toBeTruthy()
+  act(() => useWorkspaceStore.getState().openGoal("edit"))
+  expect(screen.getAllByRole("tab", { name: "Goal" })).toHaveLength(1)
+  const restored = screen.getByRole("textbox", { name: "Goal" })
+  expect(restored).toHaveProperty("value", "Keep this goal draft")
+  screen.getByRole("tab", { name: "Goal" }).focus()
+  act(() => useWorkspaceStore.getState().openGoal("edit"))
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Goal" }),
+  )
+})
+
+it("keeps the goal draft in its native thread across conversation and engine switches", () => {
+  const select = (id: string) =>
+    setTestRendererState({
+      selection: { sessionId: id },
+      selectedSession: session(id, "/project/one"),
+    })
+  select("goal-origin")
+  render(<WorkspaceFrame>Conversation</WorkspaceFrame>)
+  act(() => useWorkspaceStore.getState().openGoal("edit"))
+  fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), {
+    target: { value: "Native draft" },
+  })
+  act(() => select("goal-other"))
+  expect(screen.queryByRole("tab", { name: "Goal" })).toBeNull()
+  act(() => select("goal-origin"))
+  act(() => useEngineStore.setState({ engineId: "external" }))
+  try {
+    expect(screen.queryByRole("tab", { name: "Goal" })).toBeNull()
+    expect(screen.queryByRole("textbox", { name: "Goal" })).toBeNull()
+  } finally {
+    act(() => useEngineStore.setState({ engineId: undefined }))
+  }
+  expect(screen.getByRole("textbox", { name: "Goal" })).toHaveProperty(
+    "value",
+    "Native draft",
+  )
+})
+
+it("Escape from goal details restores the previous side chat and its draft", async () => {
+  const user = userEvent.setup()
+  const main = session("goal-main", "/project/one")
+  setTestRendererState({
+    selection: { sessionId: main.id },
+    selectedSession: {
+      ...main,
+      goal: {
+        id: "goal-1",
+        threadId: main.id,
+        status: "active",
+        objective: "Verify the sidebar",
+        tokensUsed: 0,
+        timeUsedSeconds: 0,
+        createdAt: main.createdAt,
+        updatedAt: main.updatedAt,
+      },
+    },
+  })
+  render(
+    <WorkspaceFrame>
+      <GoalBar />
+    </WorkspaceFrame>,
+  )
+  await addView(user, "Side chat")
+  const side = screen.getByRole("textbox", { name: "Message side chat" })
+  await user.click(side)
+  await user.paste("Keep this message")
+  await addView(user, "Files")
+  await user.click(screen.getByRole("tab", { name: "Side chat" }))
+  const trigger = screen.getByRole("button", { name: /Verify the sidebar/ })
+  await user.click(trigger)
+  expect(screen.getByRole("tab", { name: "Goal", selected: true })).toBeDefined()
+  expect(screen.getAllByRole("tab", { name: /Side chat/ })).toHaveLength(1)
+  await user.keyboard("{Escape}")
+  expect(screen.queryByRole("tab", { name: "Goal" })).toBeNull()
+  expect(
+    screen.getByRole("tab", { name: "Side chat", selected: true }),
+  ).toBeDefined()
+  expect(
+    screen.getByRole("textbox", { name: "Message side chat" }).textContent,
+  ).toBe("Keep this message")
+  expect(document.activeElement).toBe(trigger)
+})
+
+it("closing a lone goal tab hides the workspace and returns focus to the composer", async () => {
+  const user = userEvent.setup()
+  useWorkspaceStore.getState().closeTab("changes")
+  useWorkspaceStore.getState().setOpen(false)
+  setTestRendererState({
+    selection: { sessionId: "goal-only" },
+    selectedSession: session("goal-only", "/project/one"),
+  })
+  render(
+    <WorkspaceFrame>
+      <Composer />
+    </WorkspaceFrame>,
+  )
+  act(() => useWorkspaceStore.getState().openGoal("edit"))
+  await user.click(screen.getByRole("button", { name: "Close Goal" }))
+  expect(screen.getByRole("button", { name: "Show workspace" })).toBeDefined()
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Message the Mate" }),
+  )
 })
 
 it("Escape closes the model picker before a narrow workspace and ignores key repeats", async () => {

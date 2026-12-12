@@ -264,7 +264,9 @@ function isRolloutItem(value: unknown): value is RolloutItem {
         "model",
         "usage",
       ]) &&
-      (value.source === "session_title" || value.source === "x_search") &&
+      (value.source === "session_title" ||
+        value.source === "x_search" ||
+        value.source === "goal_review") &&
       typeof value.occurredAt === "string" &&
       Number.isFinite(Date.parse(value.occurredAt)) &&
       typeof value.requestId === "string" &&

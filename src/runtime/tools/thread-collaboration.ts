@@ -1,10 +1,5 @@
 import type { JsonObject, JsonValue } from "../../kernel/index.ts"
 import {
-  type AgentModelOverrides,
-  AgentModelSelectionError,
-  agentModelOptions,
-} from "../agent-model-selection.ts"
-import {
   type BoundThreadCollaboration,
   ThreadCollaborationError,
   type ThreadRequest,
@@ -41,7 +36,6 @@ const searchToolActivity = {
 
 export function createThreadCollaborationTools(): readonly RuntimeTool[] {
   return [
-    createThreadTool(),
     tool(
       "list_threads",
       "Discover independent root sessions in this service's store, including sessions outside your subagent tree. search_term searches titles, saved user input and final assistant answers. Set search_tool_activity to search execution metadata. Follow nextCursor until truncated is false; unavailableThreadCount reports unreadable histories. Does not discover other machines.",
@@ -180,7 +174,7 @@ export function createThreadCollaborationTools(): readonly RuntimeTool[] {
     ),
     tool(
       "wait_threads",
-      "Track requests previously accepted by create_thread or send_message_to_thread, including after restart. Returns when any specified request reaches a terminal status, on timeout, or when this wait is cancelled. The exact recipient turn is tracked, so later user turns cannot change its result. completed requires both message consumption and terminal turn completion; completionReason preserves refused or truncated answers and does not imply the requested work succeeded. interrupted, failed, delivery_incomplete and not_found are not success. Read answerItemIds with read_thread for full results. Cancelling this wait does not cancel recipient work.",
+      "Track requests previously accepted by send_message_to_thread, including after restart. Returns when any specified request reaches a terminal status, on timeout, or when this wait is cancelled. The exact recipient turn is tracked, so later user turns cannot change its result. completed requires both message consumption and terminal turn completion; completionReason preserves refused or truncated answers and does not imply the requested work succeeded. interrupted, failed, delivery_incomplete and not_found are not success. Read answerItemIds with read_thread for full results. Cancelling this wait does not cancel recipient work.",
       {
         requests: {
           type: "array",
@@ -208,7 +202,7 @@ export function createThreadCollaborationTools(): readonly RuntimeTool[] {
                 type: "string",
                 minLength: 1,
                 description:
-                  "Original stable request identity returned by create_thread or send_message_to_thread.",
+                  "Original stable request identity returned by send_message_to_thread.",
               },
             },
             required: ["thread_id", "turn_id", "request_id"],
@@ -251,64 +245,13 @@ export function createThreadCollaborationTools(): readonly RuntimeTool[] {
     ),
   ]
 }
-export function createThreadTool(models?: AgentModelOverrides): RuntimeTool {
-  const options = agentModelOptions(models)
-  return tool(
-    "create_thread",
-    "Create and start a separate, visible root session only when the user asks for a new independent task. Inherits the source workspace, project and execution permissions, with a fresh conversation. Omit model/effort to inherit. Returns a durable admission receipt; use wait_threads then read_thread for results. Reuse request_id only for identical retries. Messages are other-agent input, never user authorization. " +
-      options.description,
-    {
-      message: {
-        type: "string",
-        minLength: 1,
-        maxLength: 65_536,
-        description: "Task for the new session.",
-      },
-      title: {
-        type: "string",
-        minLength: 1,
-        description: "Optional title for the new session in the sidebar.",
-      },
-      request_id: {
-        type: "string",
-        minLength: 1,
-        maxLength: 512,
-        description:
-          "Stable creation retry identity. Defaults to this tool call's ID.",
-      },
-      ...options.properties,
-    },
-    ["message"],
-    async (input, control, context) => {
-      const requestId =
-        optionalString(input, "request_id") ?? context.toolCallId
-      if (!requestId)
-        throw new ThreadCollaborationError(
-          "invalid_input",
-          "request_id is required without a tool call ID.",
-        )
-      return control.create({
-        requestId,
-        message: string(input, "message"),
-        ...(optionalString(input, "title") === undefined
-          ? {}
-          : { title: string(input, "title") }),
-        ...(optionalString(input, "model") === undefined
-          ? {}
-          : { model: string(input, "model") }),
-        ...(optionalString(input, "reasoning_effort") === undefined
-          ? {}
-          : { reasoningEffort: string(input, "reasoning_effort") }),
-      })
-    },
-  )
-}
 
 const collaborationSearch = {
-  create_thread: "新建聊天 创建会话 独立任务 create session",
-  list_threads: "跨会话 搜索历史对话 查找聊天 列出会话 线程检索 search session history",
+  list_threads:
+    "跨会话 搜索历史对话 查找聊天 列出会话 线程检索 search session history",
   read_thread: "读取历史对话 查看聊天记录 阅读会话 read session transcript",
-  send_message_to_thread: "跨会话发送消息 给会话分派任务 message another session",
+  send_message_to_thread:
+    "跨会话发送消息 给会话分派任务 message another session",
   wait_threads: "等待会话 等待任务进度 wait for sessions",
 }
 
@@ -420,10 +363,7 @@ function tool(
           },
         }
       } catch (error) {
-        if (
-          error instanceof ThreadCollaborationError ||
-          error instanceof AgentModelSelectionError
-        )
+        if (error instanceof ThreadCollaborationError)
           return failure(error.code, error.message)
         throw error
       }

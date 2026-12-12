@@ -1,14 +1,17 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadGoal } from "../../src/core/goal.ts"
 import { SqliteGoalStore } from "../../src/core/sqlite-goal-store.ts"
+import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
 import type {
   ModelRequest,
   ModelResponse,
   StreamFn,
 } from "../../src/runtime/models/model.ts"
+import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
 import type { UserShellEnv } from "../../src/runtime/user-shell-env.ts"
 import {
   createYakitoriApplication,
@@ -56,6 +59,7 @@ async function app(
   stream: StreamFn,
   existingRoot?: string,
   userShellEnv?: UserShellEnv,
+  reviewProvider?: StreamFn | "acp",
 ) {
   const rootDir =
     existingRoot ?? (await mkdtemp(join(tmpdir(), "yakitori-goal-runtime-")))
@@ -68,7 +72,56 @@ async function app(
     userConfigPath: join(rootDir, "config.toml"),
     provider: "faux",
     model: "scripted",
-    modelDirectory: { listModels: async () => [] },
+    ...(reviewProvider === "acp"
+      ? {
+          acpEngines: [
+            {
+              id: "fixture",
+              label: "Independent review",
+              command: process.execPath,
+              args: [
+                fileURLToPath(
+                  new URL("../fixtures/acp/goal-review.mjs", import.meta.url),
+                ),
+                "verdict",
+              ],
+              env: { REVIEW_TRACE: join(rootDir, "trace") },
+            },
+          ],
+        }
+      : {}),
+    ...(typeof reviewProvider === "function"
+      ? {
+          providerPlugins: [
+            {
+              id: "review",
+              createProviders: () => ({
+                independent: createModelProvider({
+                  info: {
+                    id: "independent",
+                    wireApi: "openai_chat_completions",
+                    capabilities: {},
+                    retry: { maxAttempts: 2 },
+                  },
+                  models: createConfiguredModelsManager({
+                    provider: "independent",
+                    serviceId: "tencent",
+                    models: [
+                      { id: "hy-vision-2.0-instruct" },
+                      {
+                        id: "review-model",
+                        efforts: ["high", "medium"],
+                        contextWindowTokens: 128_000,
+                      },
+                    ],
+                  }),
+                  stream: reviewProvider,
+                }),
+              }),
+            },
+          ],
+        }
+      : { modelDirectory: { listModels: async () => [] } }),
     stream,
     ...(userShellEnv === undefined ? {} : { userShellEnv }),
   })
@@ -95,18 +148,16 @@ const final = (
   content: [{ type: "text", text }],
   ...(usage === undefined ? {} : { usage }),
 })
-const complete: ModelResponse = {
-  stopReason: "tool_use",
-  content: [
-    {
-      type: "tool_call",
-      id: "complete_goal",
-      name: "update_goal",
-      input: { status: "complete" },
-    },
-  ],
-}
-
+const complete = final("Implemented and verified.")
+const accepted = final(
+  JSON.stringify({ verdict: "complete", reason: "All checks passed." }),
+)
+const more = final(
+  JSON.stringify({
+    verdict: "continue",
+    reason: "Run the missing regression test.",
+  }),
+)
 function step(
   response: ModelResponse,
   gate?: ReturnType<typeof deferred<void>>,
@@ -169,11 +220,315 @@ async function createSession(
 }
 
 describe("goal runtime", () => {
-  it("continues after a final answer until the model completes the goal, using developer context", async () => {
+  it("allows one worker turn to finish after a separately selected review and records physical attempts", async () => {
+    const response = step(final("Ready", { inputTokens: 7, outputTokens: 3 }))
+    const verdict = step({
+      ...accepted,
+      usage: { inputTokens: 20, cacheReadInputTokens: 15, outputTokens: 4 },
+    })
+    const provider = script(response, verdict)
+    let attempts = 0
+    const stream: StreamFn = async function* (request) {
+      if (request.system[0]?.id === "goal-review" && ++attempts === 1) {
+        yield {
+          type: "failure",
+          failure: {
+            kind: "rate_limited",
+            stage: "model_event",
+            provider: "independent",
+            wireApi: "openai_chat_completions",
+            message: "retry",
+            retryAfterMs: 0,
+          },
+          usage: { inputTokens: 8, cacheReadInputTokens: 6, outputTokens: 1 },
+        }
+        return
+      }
+      yield* provider.stream(request)
+    }
+    const { application, rootDir } = await app(
+      provider.stream,
+      undefined,
+      undefined,
+      stream,
+    )
+    const sessionId = await createSession(application)
+    const reviewer = {
+      kind: "native",
+      selection: {
+        provider: "independent",
+        model: "review-model",
+        effort: "high",
+      },
+    } as const
+    body(
+      await application.goals.set({
+        sessionId,
+        objective: "Verify the work",
+        reviewer,
+      }),
+    )
+    await response.entered.promise
+    await idle(application, sessionId)
+    const goal = await readGoal(application, sessionId)
+    expect(goal, goal?.reviews?.[0]?.reason).toMatchObject({
+      status: "complete",
+      tokensUsed: 22,
+      reviewer,
+      reviews: [{ verdict: "complete", model: "review-model", tokensUsed: 12 }],
+    })
+    expect(provider.requests.map((r) => r.target)).toMatchObject([
+      { provider: "faux", model: "scripted" },
+      { provider: "independent", model: "review-model", effort: "high" },
+    ])
+    expect(
+      (await application.threadStore.readRawUsageRecords()).turns
+        .filter((t) => t.sourceKind === "goal_review")
+        .sort((a, b) => a.inputTokens - b.inputTokens),
+    ).toMatchObject([
+      {
+        model: "review-model",
+        inputTokens: 8,
+        cacheReadInputTokens: 6,
+        outputTokens: 1,
+      },
+      {
+        model: "review-model",
+        inputTokens: 20,
+        cacheReadInputTokens: 15,
+        outputTokens: 4,
+      },
+    ])
+    await close(application)
+    const { application: reopened } = await app(script().stream, rootDir)
+    expect(await readGoal(reopened, sessionId)).toEqual(goal)
+    expect(
+      (await reopened.threadStore.readRawUsageRecords()).turns.filter(
+        (t) => t.sourceKind === "goal_review",
+      ),
+    ).toHaveLength(2)
+  })
+
+  it("routes review to the requested external model while keeping execution native", async () => {
+    const response = step(
+      final("All tasks done", { inputTokens: 1, outputTokens: 5 }),
+    )
+    const provider = script(response)
+    const { application } = await app(
+      provider.stream,
+      undefined,
+      undefined,
+      "acp",
+    )
+    const sessionId = await createSession(application)
+    body(
+      await application.goals.set({
+        sessionId,
+        objective: "Confirm the results",
+        reviewer: {
+          kind: "acp",
+          engineId: "fixture",
+          model: { configId: "brain", value: "flagship" },
+          effort: { configId: "depth", value: "high" },
+        },
+      }),
+    )
+    await response.entered.promise
+    await idle(application, sessionId)
+    expect(await readGoal(application, sessionId)).toMatchObject({
+      status: "complete",
+      tokensUsed: 20,
+      reviews: [{ reason: "Checked with flagship high", tokensUsed: 14 }],
+    })
+    expect(provider.requests).toHaveLength(1)
+    expect(
+      (await application.threadStore.readRawUsageRecords()).turns,
+    ).toContainEqual(
+      expect.objectContaining({
+        sourceKind: "goal_review",
+        provider: "fixture",
+        model: "flagship",
+        inputTokens: 12,
+        outputTokens: 5,
+      }),
+    )
+    const next = body(
+      await application.goals.set({
+        sessionId,
+        objective: "Review again later",
+        status: "paused",
+      }),
+    ).goal
+    expect(next.reviews).toBeUndefined()
+    expect(next.tokensUsed).toBe(0)
+  })
+
+  it("never offers or runs workspace inspections for a chat-only reviewer", async () => {
+    const review = step(
+      final(JSON.stringify({ inspect: { kind: "read", path: "result.txt" } })),
+    )
+    const reviewer = script(review, step(accepted))
+    const { application, rootDir } = await app(
+      script(step(complete)).stream,
+      undefined,
+      undefined,
+      reviewer.stream,
+    )
+    await writeFile(join(rootDir, "workspace", "result.txt"), "private result")
+    const sessionId = await createSession(application)
+    body(
+      await application.goals.set({
+        sessionId,
+        objective: "Verify result.txt",
+        reviewer: {
+          kind: "native",
+          selection: { provider: "independent", model: "hy-vision-2.0-instruct" },
+        },
+      }),
+    )
+    const request = await review.entered.promise
+    await idle(application, sessionId)
+    expect(request.system[0]?.text).not.toContain('"inspect"')
+    expect(reviewer.requests).toHaveLength(1)
+    expect(await readGoal(application, sessionId)).toMatchObject({
+      status: "blocked",
+      reviews: [{ verdict: "error" }],
+    })
+  })
+
+  it("checks the real workspace through read-only evidence requests without changing executor history", async () => {
+    const review = step(
+      final(JSON.stringify({ inspect: { kind: "read", path: "result.txt" } })),
+    )
+    const last = step(accepted)
+    const provider = script(step(complete), review, last)
+    const { application, rootDir } = await app(provider.stream)
+    await writeFile(
+      join(rootDir, "workspace", "result.txt"),
+      "artifact verified 4873",
+    )
+    const sessionId = await createSession(application)
+    body(
+      await application.goals.set({
+        sessionId,
+        objective: "Verify result.txt",
+      }),
+    )
+    await review.entered.promise
+    await idle(application, sessionId)
+    expect(await readGoal(application, sessionId)).toMatchObject({
+      status: "complete",
+      reviews: [{ inspections: ["read result.txt"] }],
+    })
+    expect(JSON.stringify(provider.requests[2]?.messages)).toContain(
+      "artifact verified 4873",
+    )
+    expect(provider.requests[2]?.tools).toEqual([])
+    const stored = await application.threadStore.readThread(sessionId)
+    expect(JSON.stringify(stored?.rollout)).not.toContain(
+      "artifact verified 4873",
+    )
+  })
+
+  it.each([
+    ["an invalid response", final("approved"), "blocked", "error"],
+    [
+      "waiting for user access",
+      final(
+        JSON.stringify({ verdict: "blocked", reason: "Needs user access." }),
+      ),
+      "blocked",
+      "blocked",
+    ],
+    [
+      "a review that spends the budget",
+      { ...more, usage: { inputTokens: 6, outputTokens: 4 } },
+      "budget_limited",
+      "continue",
+    ],
+    [
+      "an unauthorized write",
+      final(
+        JSON.stringify({
+          inspect: { kind: "write", path: "output", text: "bad" },
+        }),
+      ),
+      "blocked",
+      "error",
+    ],
+  ] as const)("stops instead of looping on %s", async (_case, review, status, verdict) => {
+    const response = step(complete)
+    const provider = script(response, step(review))
+    const { application } = await app(provider.stream)
+    const sessionId = await createSession(application)
+    body(
+      await application.goals.set({
+        sessionId,
+        objective: "Check status",
+        tokenBudget: 10,
+      }),
+    )
+    await response.entered.promise
+    await idle(application, sessionId)
+    expect(await readGoal(application, sessionId)).toMatchObject({
+      status,
+      reviews: [{ verdict, reason: expect.any(String) }],
+    })
+    expect(provider.requests).toHaveLength(2)
+  })
+
+  it("pauses a repeated dispute and never treats it as a completion", async () => {
+    const last = step(more)
+    const provider = script(
+      step(complete),
+      step(more),
+      step(complete),
+      step(more),
+      step(complete),
+      last,
+    )
+    const { application } = await app(provider.stream)
+    const sessionId = await createSession(application)
+    body(
+      await application.goals.set({ sessionId, objective: "Run regressions" }),
+    )
+    await last.entered.promise
+    await idle(application, sessionId)
+    expect(await readGoal(application, sessionId)).toMatchObject({
+      status: "blocked",
+    })
+    expect(provider.requests).toHaveLength(6)
+  })
+
+  it("does not silently fall back from an unavailable reviewer", async () => {
+    const response = step(complete)
+    const provider = script(response)
+    const { application } = await app(provider.stream)
+    const sessionId = await createSession(application)
+    body(
+      await application.goals.set({
+        sessionId,
+        objective: "Review tests",
+        reviewer: {
+          kind: "native",
+          selection: { provider: "missing-review", model: "requested" },
+        },
+      }),
+    )
+    await response.entered.promise
+    await idle(application, sessionId)
+    expect(await readGoal(application, sessionId)).toMatchObject({
+      status: "blocked",
+      reviews: [{ model: "requested", verdict: "error" }],
+    })
+    expect(provider.requests).toHaveLength(1)
+  })
+
+  it("sends evidence for independent review and delivers feedback as developer context", async () => {
     const first = step(final("Made progress"))
     const finish = step(complete)
-    const wrap = step(final("The goal is complete"))
-    const provider = script(first, finish, wrap)
+    const wrap = step(accepted)
+    const provider = script(first, step(more), finish, wrap)
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
@@ -215,14 +570,25 @@ describe("goal runtime", () => {
       body(await application.handlers.readSession({ sessionId })).session.counts
         .inputs,
     ).toBe(0)
-    expect(provider.requests).toHaveLength(3)
+    expect(provider.requests).toHaveLength(4)
+    expect(provider.requests[1]?.tools).toEqual([])
+    expect(provider.requests[1]?.system[0]?.id).toBe("goal-review")
+    expect(JSON.stringify(provider.requests[2]?.messages)).toContain(
+      "Run the missing regression test.",
+    )
+    expect(JSON.stringify(provider.requests[3]?.messages)).toContain(
+      "Made progress",
+    )
+    expect(
+      (await readGoal(application, sessionId))?.reviews?.map((r) => r.verdict),
+    ).toEqual(["continue", "complete"])
   })
 
   it("pauses continuation without aborting the running request and resumes from idle", async () => {
     const release = deferred<void>()
     const first = step(final("Current work finished"), release)
     const finish = step(complete)
-    const wrap = step(final("Done after resume"))
+    const wrap = step(accepted)
     const provider = script(first, finish, wrap)
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
@@ -247,10 +613,47 @@ describe("goal runtime", () => {
     expect(provider.requests).toHaveLength(3)
   })
 
+  it("keeps a chat started during a pause out of review when the goal resumes mid-reply", async () => {
+    const release = deferred<void>()
+    const chat = step(final("Private chat reply"), release)
+    const review = step(accepted)
+    const provider = script(chat, step(complete))
+    const reviewer = script(review)
+    const { application } = await app(provider.stream, undefined, undefined, reviewer.stream)
+    const sessionId = await createSession(application)
+    body(
+      await application.goals.set({
+        sessionId,
+        objective: "Verify the implementation",
+        status: "paused",
+        reviewer: {
+          kind: "native",
+          selection: { provider: "independent", model: "review-model" },
+        },
+      }),
+    )
+    body(
+      await application.handlers.admitInput({
+        sessionId,
+        requestId: "request_paused_chat",
+        content: inputFixture([{ type: "text", text: "Private chat question" }]),
+      }),
+    )
+    await chat.entered.promise
+    body(await application.goals.set({ sessionId, status: "active" }))
+    release.resolve()
+    const request = await review.entered.promise
+    await idle(application, sessionId)
+    const evidence = JSON.stringify(request.messages)
+    expect(evidence).not.toContain("Private chat")
+    expect(evidence).toContain("Implemented and verified.")
+    expect((await readGoal(application, sessionId))?.status).toBe("complete")
+  })
+
   it("continues an active goal when an idle loaded conversation is restored from the archive", async () => {
     const releaseWork = deferred<void>()
     const first = step(final("Progress before archiving"), releaseWork)
-    const provider = script(first, step(complete), step(final("Done")))
+    const provider = script(first, step(more), step(complete), step(accepted))
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
@@ -297,7 +700,7 @@ describe("goal runtime", () => {
       await archivedEligibilityRead.promise
       expect((await readGoal(application, sessionId))?.status).toBe("active")
       expect(thread?.status).toBe("idle")
-      expect(provider.requests).toHaveLength(1)
+      expect(provider.requests).toHaveLength(2)
       expect(application.threadManager.getThread(sessionId)).toBe(thread)
 
       body(
@@ -308,7 +711,7 @@ describe("goal runtime", () => {
         }),
       )
       await vi.waitFor(() => {
-        expect(provider.requests).toHaveLength(3)
+        expect(provider.requests).toHaveLength(4)
       })
       await idle(application, sessionId)
       expect((await readGoal(application, sessionId))?.status).toBe("complete")
@@ -363,9 +766,9 @@ describe("goal runtime", () => {
         content: [
           {
             type: "tool_call",
-            id: "inspect_goal",
-            name: "get_goal",
-            input: {},
+            id: "inspect_files",
+            name: "list_dir",
+            input: { dir_path: "." },
           },
         ],
         usage: { inputTokens: 90, cacheReadInputTokens: 70, outputTokens: 5 },
@@ -379,7 +782,7 @@ describe("goal runtime", () => {
         outputTokens: 3,
       }),
     )
-    const provider = script(first, second, wrap)
+    const provider = script(first, step(more), second, wrap)
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     body(
@@ -408,7 +811,7 @@ describe("goal runtime", () => {
       tokenBudget: 25,
     })
     expect(JSON.stringify(wrapRequest.messages)).toContain("budget")
-    expect(provider.requests).toHaveLength(3)
+    expect(provider.requests).toHaveLength(4)
     const stored = await application.threadStore.readThread(sessionId)
     expect(
       stored?.rollout.filter(({ item }) => item.type === "turn_started"),
@@ -416,7 +819,7 @@ describe("goal runtime", () => {
   })
 
   it("preserves completed goals across restart and resumes active goals only after their thread loads", async () => {
-    const completedWrap = step(final("Complete"))
+    const completedWrap = step(accepted)
     const activeWork = step(final("Still pursuing the goal"), deferred<void>())
     const provider = script(step(complete), completedWrap, activeWork)
     const { application, rootDir } = await app(provider.stream)
@@ -441,7 +844,7 @@ describe("goal runtime", () => {
     await close(application)
 
     const resumedFinish = step(complete)
-    const resumedWrap = step(final("Completed after reload"))
+    const resumedWrap = step(accepted)
     const resumedProvider = script(resumedFinish, resumedWrap)
     const { application: reopened } = await app(resumedProvider.stream, rootDir)
     expect(await readGoal(reopened, completedId)).toEqual(completed)
@@ -492,7 +895,7 @@ describe("goal runtime", () => {
     queue.enqueue(sessionId, input)
     queue.close()
 
-    const wrap = step(final("Recovered goal completed"))
+    const wrap = step(accepted)
     const resumedProvider = script(step(complete), wrap)
     const { application: reopened } = await app(resumedProvider.stream, rootDir)
     await reopened.threadManager.resumeThread(sessionId)
@@ -552,7 +955,7 @@ describe("goal runtime", () => {
   it("preserves the paused goal identity and usage through undo and explicit resume", async () => {
     const first = step(final("Original answer"))
     const finish = step(complete)
-    const wrap = step(final("Goal completed"))
+    const wrap = step(accepted)
     const provider = script(first, finish, wrap)
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
@@ -710,11 +1113,9 @@ describe("goal runtime", () => {
     ).toMatchObject({ completed: "One two three", reason: "truncated" })
   })
 
-  it("accepts completion established by the finishing turn after the budget is spent", async () => {
-    const wrap = step(final("Finished within the last turn"))
+  it("never starts review after the worker spends the remaining budget", async () => {
     const provider = script(
       step({ ...complete, usage: { inputTokens: 7, outputTokens: 3 } }),
-      wrap,
     )
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
@@ -725,13 +1126,13 @@ describe("goal runtime", () => {
         tokenBudget: 10,
       }),
     )
-    await wrap.entered.promise
+    await vi.waitFor(() => expect(provider.requests).toHaveLength(1))
     await idle(application, sessionId)
     expect(await readGoal(application, sessionId)).toMatchObject({
-      status: "complete",
+      status: "budget_limited",
       tokensUsed: 10,
     })
-    expect(provider.requests).toHaveLength(2)
+    expect(provider.requests).toHaveLength(1)
   })
 
   it("charges a real descendant's uncached usage to the active root goal", async () => {
@@ -800,6 +1201,13 @@ describe("goal runtime", () => {
     )
     expect(childId).toBeDefined()
     await idle(application, childId ?? "")
+    expect(
+      await application.goals.set({
+        sessionId: childId,
+        objective: "Do not give a child its own goal",
+        status: "paused",
+      }),
+    ).toMatchObject({ ok: false, error: { code: "conflict" } })
     expect((await readGoal(application, sessionId))?.tokensUsed).toBe(47)
     body(await application.goals.set({ sessionId, status: "paused" }))
     releaseRoot.resolve()
@@ -811,7 +1219,7 @@ describe("goal runtime", () => {
   it("keeps the active goal and usage after undo but defers continuation until new user input", async () => {
     const first = step(final("Original answer"))
     const active = step(final("Interrupted by undo"), deferred<void>())
-    const wrap = step(final("Goal completed"))
+    const wrap = step(accepted)
     const provider = script(
       first,
       step(
@@ -821,6 +1229,7 @@ describe("goal runtime", () => {
           outputTokens: 5,
         }),
       ),
+      step(more),
       active,
       step(complete),
       wrap,
@@ -872,7 +1281,7 @@ describe("goal runtime", () => {
     expect(revertedGoal?.timeUsedSeconds).toBeGreaterThanOrEqual(
       originalGoal?.timeUsedSeconds ?? 0,
     )
-    expect(provider.requests).toHaveLength(3)
+    expect(provider.requests).toHaveLength(4)
     body(
       await application.handlers.admitInput({
         sessionId: revertedId,
@@ -886,28 +1295,15 @@ describe("goal runtime", () => {
     await idle(application, revertedId)
     expect((await readGoal(application, revertedId))?.status).toBe("complete")
     expect((await readGoal(application, sessionId))?.id).toBe(originalGoal?.id)
-    expect(provider.requests).toHaveLength(5)
+    expect(provider.requests).toHaveLength(6)
   })
 
   it("preempts the old objective and completes only after the updated developer context is delivered", async () => {
     const release = deferred<void>()
     const first = step(complete, release)
     const finishRelease = deferred<void>()
-    const finish = step(
-      {
-        stopReason: "tool_use",
-        content: [
-          {
-            type: "tool_call",
-            id: "complete_updated_goal",
-            name: "update_goal",
-            input: { status: "complete" },
-          },
-        ],
-      },
-      finishRelease,
-    )
-    const wrap = step(final("Updated objective achieved"))
+    const finish = step(final("Updated objective achieved"), finishRelease)
+    const wrap = step(accepted)
     const provider = script(first, finish, wrap)
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
@@ -925,7 +1321,7 @@ describe("goal runtime", () => {
       }),
     )
     // Updating the objective steers the current turn. The old response must
-    // abort without releasing its gate or executing its stale completion call.
+    // abort without releasing its gate or submitting stale evidence.
     const request = await finish.entered.promise
     expect(active.signal?.aborted).toBe(true)
     expect((await readGoal(application, sessionId))?.status).toBe("active")
@@ -943,13 +1339,9 @@ describe("goal runtime", () => {
       ),
     ).toBe(true)
     const stored = await application.threadStore.readThread(sessionId)
-    const completedCalls = stored?.rollout.flatMap(({ item }) =>
-      item.type === "item_completed" && "toolCallId" in item.item
-        ? [item.item.toolCallId]
-        : [],
+    expect(JSON.stringify((await wrap.entered.promise).messages)).toContain(
+      "Updated objective",
     )
-    expect(completedCalls).not.toContain("complete_goal")
-    expect(completedCalls).toContain("complete_updated_goal")
     expect(
       stored?.rollout.filter(({ item }) => item.type === "turn_started"),
     ).toHaveLength(1)
@@ -967,8 +1359,8 @@ describe("goal runtime", () => {
     const first = step(final("First progress"), firstRelease)
     const second = step(final("Second progress"), secondRelease)
     const finish = step(complete, finishRelease)
-    const wrap = step(final("Done"))
-    const provider = script(first, second, finish, wrap)
+    const wrap = step(accepted)
+    const provider = script(first, step(more), second, finish, wrap)
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     let now = Date.now()
@@ -998,57 +1390,63 @@ describe("goal runtime", () => {
     expect((await readGoal(application, sessionId))?.timeUsedSeconds).toBe(2)
   })
 
-  it("lets the model create and complete a fresh goal in the same user turn", async () => {
-    const firstWrap = step(final("Original goal completed"))
-    const secondWrap = step(final("New goal completed"))
+  it("drops an obsolete verdict even when an objective edit keeps the goal id", async () => {
+    const stale = step(accepted, deferred<void>())
+    const current = step(accepted)
     const provider = script(
-      step(complete),
-      firstWrap,
-      step({
-        stopReason: "tool_use",
-        content: [
-          {
-            type: "tool_call",
-            id: "create_next_goal",
-            name: "create_goal",
-            input: { objective: "The explicitly requested next goal" },
-          },
-        ],
-      }),
-      step(complete),
-      secondWrap,
+      step(final("First submission")),
+      stale,
+      step(final("New submission")),
+      current,
     )
     const { application } = await app(provider.stream)
     const sessionId = await createSession(application)
     const original = body(
+      await application.goals.set({ sessionId, objective: "First objective" }),
+    ).goal
+    const inFlight = await stale.entered.promise
+    body(await application.goals.set({ sessionId, objective: "New objective" }))
+    expect(inFlight.signal?.aborted).toBe(true)
+    const review = await current.entered.promise
+    expect(JSON.stringify(review.messages)).not.toContain("First submission")
+    await idle(application, sessionId)
+    expect(await readGoal(application, sessionId)).toMatchObject({
+      id: original.id,
+      status: "complete",
+      reviews: [{ response: "New submission" }],
+    })
+  })
+
+  it("cancels an in-flight review on pause without committing a stale result", async () => {
+    const review = step(accepted, deferred<void>())
+    const provider = script(step(complete), review)
+    const { application } = await app(async function* (request) {
+      if (request.system[0]?.id === "goal-review")
+        request.onUsageSnapshot?.({
+          inputTokens: 11,
+          outputTokens: 3,
+          cacheReadInputTokens: 5,
+        })
+      yield* provider.stream(request)
+    })
+    const sessionId = await createSession(application)
+    body(
       await application.goals.set({
         sessionId,
-        objective: "First goal",
-      }),
-    ).goal
-    await firstWrap.entered.promise
-    await idle(application, sessionId)
-    body(
-      await application.handlers.admitInput({
-        sessionId,
-        requestId: "request_create_next_goal",
-        content: inputFixture([
-          {
-            type: "text" as const,
-            text: "Create and complete the next goal",
-          },
-        ]),
+        objective: "Review the change",
       }),
     )
-    await secondWrap.entered.promise
+    const request = await review.entered.promise
+    expect((await readGoal(application, sessionId))?.reviewing).toBe(true)
+    body(await application.goals.set({ sessionId, status: "paused" }))
+    expect(request.signal?.aborted).toBe(true)
     await idle(application, sessionId)
-    const current = await readGoal(application, sessionId)
-    expect(current).toMatchObject({
-      status: "complete",
-      objective: "The explicitly requested next goal",
-    })
-    expect(current?.id).not.toBe(original.id)
-    expect(provider.requests).toHaveLength(5)
+    const paused = await readGoal(application, sessionId)
+    expect(paused?.status).toBe("paused")
+    expect(paused?.reviews).toBeUndefined()
+    expect(paused?.tokensUsed).toBe(9)
+    expect(paused?.reviewing).toBeUndefined()
+    expect(provider.requests).toHaveLength(2)
   })
 
   it("stops elapsed accounting when the thread closes while preserving its active goal", async () => {
@@ -1092,10 +1490,20 @@ describe("goal runtime", () => {
     const provider = script(
       step(execute),
       step(final("First execution attempt failed")),
+      step(more),
       step(execute),
       step(final("Second execution attempt failed")),
+      step(more),
       step(execute),
       last,
+      step(
+        final(
+          JSON.stringify({
+            verdict: "continue",
+            reason: "Check a different command.",
+          }),
+        ),
+      ),
     )
     const { application } = await app(provider.stream, undefined, {
       commandEnvironment: async () => ({
@@ -1117,7 +1525,7 @@ describe("goal runtime", () => {
     await last.entered.promise
     await idle(application, sessionId)
     expect((await readGoal(application, sessionId))?.status).toBe("blocked")
-    expect(provider.requests).toHaveLength(6)
+    expect(provider.requests).toHaveLength(9)
     const stored = await application.threadStore.readThread(sessionId)
     const failures = stored?.rollout.filter(
       ({ item }) =>

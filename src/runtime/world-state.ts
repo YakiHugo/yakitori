@@ -221,10 +221,12 @@ function multiAgentSection(
   canSpawnAgent: boolean,
   configuration: ResolvedStepConfiguration,
 ): WorldStateSection {
-  const delegationInstructions = getDelegationInstructions(
-    configuration.modelInfo,
-    configuration.target.effort,
-  )
+  const delegationInstructions = canSpawnAgent
+    ? getDelegationInstructions(
+        configuration.modelInfo,
+        configuration.target.effort,
+      )
+    : "Earlier delegation instructions do not apply. Complete the assigned work locally."
   const snapshot: JsonObject = {
     path: context.path,
     taskName: context.taskName,
@@ -251,10 +253,10 @@ function multiAgentSection(
         context.agentType === "explore"
           ? "This is an exploration role. Inspect and report; do not modify files or run mutating commands."
           : "Complete the assigned task and report concrete results."
-      const delegation = !canSpawnAgent
-        ? "No descendant-delegation tool is available in this Step."
-        : context.depth >= context.maxDepth
-          ? `Delegation depth ${String(context.maxDepth)} has been reached. Do not retry spawn_agent; complete the work yourself.`
+      const delegation = context.depth >= context.maxDepth
+        ? `Delegation depth ${String(context.maxDepth)} has been reached.`
+        : !canSpawnAgent
+          ? "No descendant-delegation tool is available in this Step."
           : `Descendants may reach depth ${String(context.maxDepth)}, subject to the current delegation policy.`
       return [
         createWorldStateFragment(

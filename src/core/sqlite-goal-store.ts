@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { connectStateStore } from "../kernel/sqlite.ts"
+import { isGoalReview, isGoalReviewer } from "../protocol/goal.ts"
 import {
   createGoalId,
   GoalStatus,
@@ -18,6 +19,8 @@ type GoalRow = Readonly<{
   created_at: string
   updated_at: string
   input_id: string | null
+  reviewer: string | null
+  reviews: string | null
 }>
 
 // Goals are durable thread state, independent of sidebar presentation and
@@ -34,11 +37,26 @@ export class SqliteGoalStore {
 
   read(threadId: string): ThreadGoal | undefined {
     const row = this.#database
-      .prepare("SELECT * FROM thread_goals WHERE thread_id = ?")
+      .prepare(
+        "SELECT g.*, r.reviewer, r.reviews FROM thread_goals g LEFT JOIN goal_review_state r ON r.goal_id = g.id WHERE g.thread_id = ?",
+      )
       .get(threadId) as GoalRow | undefined
     if (row === undefined) return undefined
+    const reviewer: unknown =
+      row.reviewer === null ? undefined : JSON.parse(row.reviewer)
+    const reviews: unknown =
+      row.reviews === null ? undefined : JSON.parse(row.reviews)
+    if (
+      reviews !== undefined &&
+      (!Array.isArray(reviews) || !reviews.every(isGoalReview))
+    )
+      throw new Error("Invalid stored goal reviews.")
+    if (reviewer !== undefined && !isGoalReviewer(reviewer))
+      throw new Error("Invalid stored goal reviewer.")
     return {
       id: row.id,
+      ...(reviewer === undefined ? {} : { reviewer }),
+      ...(reviews === undefined ? {} : { reviews }),
       threadId: row.thread_id,
       objective: row.objective,
       status: row.status,
@@ -141,6 +159,7 @@ export class SqliteGoalStore {
     tokens: number,
     seconds: number,
     now: string,
+    source: "execution" | "review" = "execution",
   ): ThreadGoal | undefined {
     requireText(eventId, "eventId")
     requireNonnegativeInteger(tokens, "tokens")
@@ -153,11 +172,12 @@ export class SqliteGoalStore {
         this.#database.exec("COMMIT")
         return undefined
       }
-      // Budget-limited turns still spend tokens while wrapping up. Other stopped
-      // goals are flushed by the runtime before changing their status.
+      // A cancelled verifier may report its last physical request only after
+      // the pause. Keep that cost without applying its verdict or resuming.
       if (
         goal.status !== GoalStatus.Active &&
-        goal.status !== GoalStatus.BudgetLimited
+        goal.status !== GoalStatus.BudgetLimited &&
+        !(source === "review" && goal.status === GoalStatus.Paused)
       ) {
         this.#database.exec("COMMIT")
         return goal
@@ -173,7 +193,9 @@ export class SqliteGoalStore {
         requireNonnegativeInteger(tokensUsed, "tokensUsed")
         requireNonnegativeInteger(timeUsedSeconds, "timeUsedSeconds")
         const status =
-          goal.tokenBudget !== undefined && tokensUsed >= goal.tokenBudget
+          goal.status === GoalStatus.Active &&
+          goal.tokenBudget !== undefined &&
+          tokensUsed >= goal.tokenBudget
             ? GoalStatus.BudgetLimited
             : goal.status
         this.#database
@@ -223,6 +245,16 @@ export class SqliteGoalStore {
         goal.updatedAt,
         goal.inputId ?? null,
       )
+    this.#database
+      .prepare(`
+      INSERT INTO goal_review_state(goal_id, reviewer, reviews) VALUES (?, ?, ?)
+      ON CONFLICT(goal_id) DO UPDATE SET reviewer = excluded.reviewer, reviews = excluded.reviews
+    `)
+      .run(
+        goal.id,
+        goal.reviewer ? JSON.stringify(goal.reviewer) : null,
+        goal.reviews ? JSON.stringify(goal.reviews) : null,
+      )
   }
 }
 
@@ -231,6 +263,10 @@ function requireGoal(goal: ThreadGoal): void {
   requireText(goal.threadId, "threadId")
   requireText(goal.objective, "objective")
   if (!isGoalStatus(goal.status)) throw new Error("Invalid goal status.")
+  if (goal.reviewer && !isGoalReviewer(goal.reviewer))
+    throw new Error("Invalid goal reviewer.")
+  if (goal.reviews && !goal.reviews.every(isGoalReview))
+    throw new Error("Invalid goal reviews.")
   if (goal.tokenBudget !== undefined) {
     requireNonnegativeInteger(goal.tokenBudget, "tokenBudget")
     if (goal.tokenBudget === 0) throw new Error("tokenBudget must be positive.")
@@ -275,6 +311,11 @@ export function initializeGoalTables(database: DatabaseSync): void {
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
           input_id TEXT
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS goal_review_state (
+          goal_id TEXT PRIMARY KEY NOT NULL REFERENCES thread_goals(id) ON DELETE CASCADE,
+          reviewer TEXT,
+          reviews TEXT
         ) STRICT;
         CREATE TABLE IF NOT EXISTS goal_usage_receipts (
           goal_id TEXT NOT NULL REFERENCES thread_goals(id) ON DELETE CASCADE,

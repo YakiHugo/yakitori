@@ -120,7 +120,6 @@ export function createSessionTurnFactory({
     ...createDefaultTools({
       userShellEnv,
       includeMultiAgent,
-      ...(includeMultiAgent ? { goalService: goalRuntime } : {}),
       execCommandLog: (message) => console.log(message),
     }),
     createModelSourceTool(providerConfiguration),
@@ -192,7 +191,8 @@ export function createSessionTurnFactory({
     const toolRegistry = createToolRegistry([
       ...createTrustedTools(sessionShellEnv, !sideConversation).filter(
         (tool) =>
-          tool.toolName.name !== "request_user_input_async" ||
+          (tool.toolName.name !== "request_user_input_async" &&
+            tool.toolName.name !== "configure_model_sources") ||
           (!sideConversation && !isSubagentThread(stored)),
       ),
       ...(desktopBrowser
@@ -327,7 +327,7 @@ export function createSessionTurnFactory({
           ).agents,
         readModelTransport: () => publishedConfiguration.modelTransport,
         loadSessionGoal: async () =>
-          sideConversation ? undefined : goalRuntime.get(stored.metadata.id),
+          sideConversation ? undefined : goalRuntime.read(stored.metadata.id),
         modelClient: providerRegistry.createClient(),
         resolveModelRoute(selection, input, context) {
           // Embedders provide their own model contract. Subagents inherit

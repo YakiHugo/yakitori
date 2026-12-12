@@ -172,10 +172,6 @@
   display: flex;
   flex-direction: column;
   max-height: calc(100% - 4rem);
-  .conversation-goal {
-    max-height: 14cqh;
-    overflow-y: auto;
-  }
   .composer-draft-content {
     max-height: max(3.5rem, 18cqh);
     padding-top: 8px;
@@ -275,8 +271,154 @@
     var(--background) 34px
   );
 }
-.conversation-goal + .conversation-composer-footer {
-  padding-top: 8px;
+.conversation-goal {
+  flex: none;
+  max-width: var(--conversation-width);
+  container-type: inline-size;
+}
+.conversation-surface[data-empty] .conversation-goal {
+  max-width: 42rem;
+}
+.goal-strip {
+  display: flex;
+  align-items: center;
+  margin-inline: 28px;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding-inline: 7px;
+  color: var(--muted-foreground);
+  background: var(--muted);
+}
+/* Keep every hit target above the composer. Only the backing extends behind it. */
+.conversation-goal:has(+ .conversation-composer-footer) .goal-strip {
+  position: relative;
+  height: 34px;
+  border-radius: 16px 16px 0 0;
+  border-bottom: 0;
+}
+.conversation-goal:has(+ .conversation-composer-footer) .goal-strip::after {
+  content: "";
+  position: absolute;
+  inset: 100% -1px auto;
+  height: 12px;
+  background: inherit;
+  border-inline: inherit;
+  pointer-events: none;
+}
+.conversation-goal:has(.goal-strip) + .conversation-composer-footer {
+  padding-top: 0;
+  .prompt-editor .ProseMirror {
+    min-height: 48px;
+  }
+}
+.dark .conversation-goal:has(.goal-strip) + .conversation-composer-footer .composer-card {
+  background: color-mix(in oklab, var(--muted) 94%, var(--foreground));
+}
+.goal-strip-summary {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  height: 100%;
+  padding: 0 8px 0 5px;
+  font-size: var(--text-detail);
+  white-space: nowrap;
+  cursor: pointer;
+  border-radius: 12px;
+}
+.goal-strip-summary:is(:hover, :focus-visible) {
+  color: var(--foreground);
+}
+.goal-strip-state {
+  flex: none;
+}
+.goal-strip-usage {
+  flex: none;
+  max-width: 48%;
+}
+.goal-strip-usage::before {
+  content: "·";
+  padding-right: 6px;
+}
+.goal-action {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.goal-action svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.75;
+}
+.goal-action:enabled:hover {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+.goal-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@container (width < 28rem) {
+  .goal-strip-usage {
+    display: none;
+  }
+  .goal-strip-state {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 80%;
+  }
+}
+.goal-panel {
+  width: 100%;
+  max-width: 42rem;
+  margin-inline: auto;
+  padding: 16px 20px;
+  overflow-wrap: anywhere;
+}
+.goal-metadata {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+}
+.goal-metadata p {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.goal-metadata svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.goal-reviews summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.goal-reviews summary:hover {
+  color: var(--foreground);
+}
+.goal-reviews summary svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted-foreground);
+}
+.goal-reviews details[open] > summary svg {
+  transform: rotate(90deg);
 }
 .conversation-navigation {
   position: absolute;

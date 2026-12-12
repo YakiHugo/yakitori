@@ -19,6 +19,7 @@ import {
   reduceExecutionView,
 } from "../../src/gui/execution-view.ts"
 import { ConversationScrollContext } from "../../src/gui/hooks/conversation-scroll-context.ts"
+import { rememberGoalReviewer } from "../../src/gui/lib/goal-reviewer.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
   defaultPreferences,
@@ -31,6 +32,7 @@ import {
 } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { removeThreadScope } from "../../src/gui/store/thread-scope-store.ts"
+import { selectWorkspacePresentation, useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import {
   createEventEnvelope,
   EventType,
@@ -1948,6 +1950,8 @@ describe("slash command menu", () => {
 })
 
 describe("goal command", () => {
+  beforeEach(() => localStorage.clear())
+
   it.each([
     "/goal",
     "/goal Ship the feature",
@@ -2012,6 +2016,7 @@ describe("goal command", () => {
     expect(fakeRef.current.requestsFor("goal/set")[0]?.params).toEqual({
       sessionId: createdSession.id,
       objective: "Ship the feature",
+      reviewer: { kind: "self" },
       status: "active",
       inputId: null,
     })
@@ -2029,6 +2034,11 @@ describe("goal command", () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
     const setGoal = vi.fn().mockResolvedValue(true)
+    const reviewer = {
+      kind: "native",
+      selection: { provider: "test", model: "review", effort: "high" },
+    } as const
+    rememberGoalReviewer(useSessionStore.getState().apiBase, reviewer)
     useSessionStore.setState({
       admitInput,
       setGoal,
@@ -2051,11 +2061,50 @@ describe("goal command", () => {
     expect(setGoal).toHaveBeenCalledWith({
       sessionId: "session_1",
       objective: "ship the feature",
+      reviewer,
       status: "active",
       inputId: null,
     })
     expect(admitInput).not.toHaveBeenCalled()
     expect(useSessionStore.getState().promptDraft ?? []).toEqual(inputParts(""))
+  })
+
+  it.each([
+    ["complete", "native"],
+    ["budget_limited", "native"],
+    ["paused", "self"],
+  ] as const)("selects the reviewer for /goal text after a %s goal", async (status, expectedKind) => {
+    const setGoal = vi.fn().mockResolvedValue(true)
+    rememberGoalReviewer(useSessionStore.getState().apiBase, {
+      kind: "native",
+      selection: { provider: "test", model: "preferred" },
+    })
+    useSessionStore.setState({
+      setGoal,
+      promptDraft: inputParts("/goal Check the layout"),
+      selection: { sessionId: createdSession.id },
+      selectedSession: {
+        ...createdSession,
+        goal: {
+          id: "previous",
+          threadId: createdSession.id,
+          status,
+          objective: "Build the layout",
+          reviewer: { kind: "self" },
+          tokensUsed: 100,
+          timeUsedSeconds: 1,
+          createdAt: createdSession.createdAt,
+          updatedAt: createdSession.updatedAt,
+        },
+      },
+    })
+    render(<Composer />)
+    await userEvent.setup().click(screen.getByRole("button", { name: "Send" }))
+    expect(setGoal.mock.calls[0]?.[0]).toMatchObject({
+      objective: "Check the layout",
+      reviewer: { kind: expectedKind },
+      status: "active",
+    })
   })
 
   it("opens the goal editor on a bare /goal submit", async () => {
@@ -2073,7 +2122,13 @@ describe("goal command", () => {
     // second submits the bare directive.
     await user.keyboard("{Enter}")
     await user.keyboard("{Enter}")
-    expect(useUiOverlayStore.getState().goalDialogRevision).toBe(1)
+    const workspace = useWorkspaceStore.getState()
+    const { open, activeId } = selectWorkspacePresentation(workspace)
+    expect(open).toBe(true)
+    expect(workspace.tabs.find((tab) => tab.id === activeId)).toMatchObject({
+      kind: "goal",
+      mode: "edit",
+    })
     expect(admitInput).not.toHaveBeenCalled()
   })
 })

@@ -33,7 +33,6 @@ export const zhCNCommon = {
   "Goal usage limited": "目标达到用量限额",
   "Hide sidebar (⌘B)": "隐藏侧边栏 (⌘B)",
   High: "高",
-  "Just updated": "刚刚更新",
   Low: "低",
   "main conversation": "主聊",
   Max: "最高",
@@ -42,14 +41,13 @@ export const zhCNCommon = {
   message: "消息",
   Minimal: "最低",
   None: "无",
-  "Not saved yet": "尚未保存",
   "Open usage and billing": "查看用量和账单",
   "Partial results · {0} conversations could not be searched because saved history could not be read.":
     "仅显示部分结果 · {0} 个会话的历史记录无法读取，未纳入搜索。",
   "Partial results · 1 conversation could not be searched because saved history could not be read.":
     "仅显示部分结果 · 1 个会话的历史记录无法读取，未纳入搜索。",
   path: "路径",
-  "Paused goal": "目标已暂停",
+  "Paused goal": "已暂停的目标",
   "Permission · {0}: {1}": "权限请求 · {0}：{1}",
   "Pin or unpin this conversation": "固定或取消固定此会话",
   "Pursuing goal": "正在执行目标",
@@ -72,8 +70,6 @@ export const zhCNCommon = {
   "Turn failed": "本轮失败",
   "Turn interrupted": "本轮已中断",
   Ultra: "超高",
-  "Updated {0} minutes ago": "{0} 分钟前更新",
-  "Updated 1 minute ago": "1 分钟前更新",
   "Usage is incomplete: {0} conversation histories could not be read. You can retry loading them.":
     "用量统计不完整：无法读取 {0} 个会话的历史记录。你可以重试加载。",
   "Usage is incomplete: 1 conversation history could not be read. You can retry loading it.":

@@ -49,6 +49,8 @@ import { ComputerControl } from "./computer-control.ts"
 import { ComputerPreviewService } from "./computer-preview.ts"
 import { readAcpEngineConfiguration } from "./engine-configuration.ts"
 import { EngineRegistry } from "./engine-registry.ts"
+import { createAcpGoalReviewer } from "./engines/goal-review.ts"
+import { createGoalReviewer } from "./goal-review.ts"
 import { createSessionEventHub } from "./event-hub.ts"
 import { createThreadServerHandlers } from "./handlers.ts"
 import { createYakitoriHttpServer } from "./http.ts"
@@ -411,6 +413,17 @@ export async function createYakitoriApplication(
     const agentGraphStore = createSqliteAgentGraphStore(database)
     const goalRuntime = new GoalRuntime({
       store: new SqliteGoalStore(database),
+      review: createGoalReviewer({
+        store: threadStore,
+        providers: providerRegistry,
+        resolveNative: (selection) =>
+          injectedProviderNames.has(selection.provider)
+            ? selection
+            : modelRouter.route(selection),
+        reviewAcp: createAcpGoalReviewer((id, cwd) =>
+          engineRegistry.resolveGoalReviewCommand(id, cwd),
+        ),
+      }),
       notify: (sessionId, goal) =>
         broadcastNotification(goalChangedMethod, {
           sessionId,
@@ -430,7 +443,6 @@ export async function createYakitoriApplication(
       navigation: sidebar,
       getThreadManager: () => threadManager,
       store: threadStore,
-      onCreated: () => broadcastNotification(sidebarChangedMethod, {}),
     })
     const agentRuntime = createAgentRuntime({
       graphStore: agentGraphStore,

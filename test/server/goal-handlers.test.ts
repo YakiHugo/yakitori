@@ -181,6 +181,16 @@ describe("goal handlers", () => {
       { objective: "   " },
       { objective: 42 },
       { status: "finished" },
+      { status: "complete" },
+      { reviewer: { kind: "self", mateId: "unexpected" } },
+      { reviewer: { kind: "native", selection: { model: "test" } } },
+      {
+        reviewer: {
+          kind: "acp",
+          engineId: "test",
+          model: { configId: "model", value: "" },
+        },
+      },
       { status: null },
       { tokenBudget: 0 },
       { tokenBudget: -1 },
@@ -251,14 +261,15 @@ describe("goal handlers", () => {
     expect(provider.requests).toHaveLength(0)
   })
 
-  it("preserves the goal when a restored tool allowlist cannot complete it", async () => {
-    const provider = script()
+  it("allows user goals even with a restricted historical tool list", async () => {
+    const work = step(final("Worker response"), deferred<void>())
+    const provider = script(work)
     const { application, rootDir } = await app(provider.stream)
     const sessionId = await createSession(application)
     const paused = body(
       await application.goals.set({
         sessionId,
-        objective: "Wait for an enabled completion tool",
+        objective: "Work with limited tools",
         status: "paused",
       }),
     ).goal
@@ -285,14 +296,12 @@ describe("goal handlers", () => {
     )
     await application.threadStore.flushThread(sessionId)
     await application.threadManager.closeThread(sessionId)
-    for (const live of [false, true]) {
-      if (live) await application.threadManager.resumeThread(sessionId)
-      expect(
-        await application.goals.set({ sessionId, status: "active" }),
-      ).toMatchObject({ ok: false, error: { code: "conflict" } })
-      expect(await readGoal(application, sessionId)).toEqual(paused)
-    }
-    expect(provider.requests).toHaveLength(0)
+    const resumed = body(
+      await application.goals.set({ sessionId, status: "active" }),
+    ).goal
+    expect(resumed.id).toBe(paused.id)
+    const request = await work.entered.promise
+    expect(request.tools.map((tool) => tool.name)).not.toContain("get_goal")
   })
 
   it("durably clears only the requested goal and removes a deleted session's goal", async () => {

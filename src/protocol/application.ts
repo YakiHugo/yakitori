@@ -8,7 +8,7 @@ import type {
   RevertReason,
   TokenUsage,
 } from "./events.ts"
-import type { GoalStatus, ThreadGoal } from "./goal.ts"
+import type { GoalReviewer, ThreadGoal } from "./goal.ts"
 import type { SubscriptionConnection } from "./providers.ts"
 import type { GitInfo } from "./session-metadata.ts"
 import type { InputContent } from "./user-input.ts"
@@ -73,7 +73,8 @@ export type ApiReadGoalResponse = Readonly<{ goal: ThreadGoal | null }>
 export type ApiSetGoalRequest = Readonly<{
   sessionId: string
   objective?: string
-  status?: GoalStatus
+  reviewer?: GoalReviewer
+  status?: "active" | "paused"
   tokenBudget?: number | null
   inputId?: string | null
 }>

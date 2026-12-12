@@ -1,258 +1,485 @@
-import { PanelRight, Pause, Play, Target, Trash2, Undo2, X } from "lucide-react"
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import {
+  ArrowLeft,
+  ArrowUp,
+  ChevronRight,
+  CircleCheck,
+  CirclePause,
+  CirclePlay,
+  Clock3,
+  Pencil,
+  ShieldCheck,
+  Target,
+  Trash2,
+  Undo2,
+} from "lucide-react"
+import { type ReactNode, useEffect, useRef } from "react"
 import type { ApiSessionDetail } from "../../protocol/application.ts"
 import {
+  type GoalReview,
   GoalStatus,
   type GoalStatus as GoalStatusValue,
+  type ThreadGoal,
 } from "../../protocol/goal.ts"
 import type { Message, Translate } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { useSessionStore, useUiOverlayStore } from "../store/renderer-stores.ts"
+import { isTerminalGoal, reviewerForGoal } from "../lib/goal-reviewer.ts"
+import { useSessionStore } from "../store/renderer-stores.ts"
 import { selectCurrentThreadId } from "../store/session-state.ts"
-import { useThreadScopeState } from "../store/thread-scope-store.ts"
+import {
+  readThreadScopeValue,
+  useThreadScopeState,
+  writeThreadScopeValue,
+} from "../store/thread-scope-store.ts"
+import { useWorkspaceStore } from "../store/workspace-store.ts"
+import {
+  GoalReviewerLabel,
+  type ReviewerDraft,
+  useReviewerControls,
+} from "./goal-reviewer.tsx"
 import { Button } from "./ui/button.tsx"
 
 export function GoalBar() {
   const { locale, t } = useTranslation()
   const session = useSessionStore((state) => state.selectedSession)
   const setGoal = useSessionStore((state) => state.setGoal)
-  const openGoalEditor = useUiOverlayStore((state) => state.openGoalDialog)
+  const openGoal = useWorkspaceStore((state) => state.openGoal)
   const clearGoal = useSessionStore((state) => state.clearGoal)
   const saving = useSessionStore((state) =>
     state.inFlightActions.has(`goal:${session?.id}`),
   )
-  if (
-    session?.goal === undefined ||
-    session.goal.status === GoalStatus.Complete
-  )
-    return null
+  if (!session?.goal) return null
   const goal = session.goal
-  const status = goal.status
-  const nextStatus = goalToggleStatus(status)
+  if (goal.status === GoalStatus.Complete)
+    return goal.reviews?.length ? (
+      <div className="conversation-goal mx-auto w-full px-4 text-xs text-muted-foreground">
+        <button
+          type="button"
+          data-goal-trigger=""
+          onClick={() => openGoal("details")}
+          className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-accent hover:text-foreground"
+        >
+          <CircleCheck className="size-3.5" />
+          {t("Goal achieved")}
+          <span className="underline underline-offset-2">
+            {t("View reviews")}
+          </span>
+        </button>
+      </div>
+    ) : null
+  const nextStatus = goalToggleStatus(goal.status)
+  const running = nextStatus === GoalStatus.Paused
+  async function clear(sessionId: string) {
+    const initial = useSessionStore.getState()
+    const thread = selectCurrentThreadId(initial)
+    const workspace = useWorkspaceStore.getState()
+    const tab = workspace.tabs.find(
+      (item) => item.kind === "goal" && item.workspaceSessionId === thread,
+    )
+    if (!(await clearGoal(sessionId))) return
+    const current = useSessionStore.getState()
+    if (
+      current.apiBase !== initial.apiBase ||
+      current.selectedSession?.id !== sessionId ||
+      current.selectedSession.goal
+    )
+      return
+    writeThreadScopeValue(`${initial.apiBase}:${thread}`, "goal.edits", {})
+    if (tab && useWorkspaceStore.getState().tabs.includes(tab))
+      workspace.closeTab(tab.id)
+  }
   return (
     <section
       aria-label={t("Session goal")}
-      className="conversation-goal mx-auto w-full max-w-3xl px-4"
+      className="conversation-goal mx-auto w-full"
     >
-      <div className="flex min-w-0 flex-col gap-1 rounded-xl border bg-muted px-3 py-2 text-xs text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="goal-strip">
+        <button
+          type="button"
+          data-goal-trigger=""
+          className="goal-strip-summary"
+          title={goal.objective}
+          aria-controls="workspace-panel"
+          onClick={() => openGoal("details")}
+        >
           <Target className="size-3.5 shrink-0" />
-          <span className="text-foreground">{t(goalStatusLabel(status))}</span>
-          <span title={t("Goal execution usage")}>
-            {goal.tokenBudget === undefined
-              ? t("{0} active", formatGoalElapsed(goal.timeUsedSeconds, t))
-              : t(
-                  "{0} / {1} tokens",
-                  goal.tokensUsed.toLocaleString(locale),
-                  goal.tokenBudget.toLocaleString(locale),
-                )}
+          <span className="goal-strip-state text-foreground font-medium">
+            {goal.reviewing
+              ? t("Reviewing goal…")
+              : t(goalStatusLabel(goal.status))}
           </span>
-          <div className="ml-auto flex shrink-0 items-center">
-            <GoalIconButton
-              label={t("Clear goal")}
-              disabled={saving}
-              onClick={() => void clearGoal(session.id)}
-            >
-              <Trash2 className="size-3.5" />
-            </GoalIconButton>
-            {nextStatus === undefined ? null : (
-              <GoalIconButton
-                disabled={saving}
-                label={
-                  nextStatus === GoalStatus.Paused
-                    ? t("Pause goal")
-                    : t("Resume goal")
-                }
-                onClick={() =>
-                  void setGoal({ sessionId: session.id, status: nextStatus })
-                }
-              >
-                {nextStatus === GoalStatus.Paused ? (
-                  <Pause className="size-3.5" />
-                ) : (
-                  <Play className="size-3.5" />
-                )}
-              </GoalIconButton>
-            )}
-            <GoalIconButton label={t("Edit goal")} onClick={openGoalEditor}>
-              <PanelRight className="size-3.5" />
-            </GoalIconButton>
-          </div>
-        </div>
-        <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words leading-relaxed text-foreground">
-          {goal.objective}
-        </p>
+          <span className="goal-strip-objective truncate">
+            {goal.objective}
+          </span>
+          <span
+            className="goal-strip-usage truncate tabular-nums"
+            title={t("Goal execution usage")}
+          >
+            {goal.tokenBudget === undefined
+              ? formatGoalElapsed(goal.timeUsedSeconds, t)
+              : formatGoalTokens(goal, locale, t)}
+          </span>
+        </button>
+        <GoalIconButton
+          label={t("Clear goal")}
+          disabled={saving}
+          onClick={() => void clear(session.id)}
+        >
+          <Trash2 />
+        </GoalIconButton>
+        {nextStatus && (
+          <GoalIconButton
+            disabled={saving}
+            label={running ? t("Pause goal") : t("Resume goal")}
+            onClick={() =>
+              void setGoal({ sessionId: session.id, status: nextStatus })
+            }
+          >
+            {running ? <CirclePause /> : <CirclePlay />}
+          </GoalIconButton>
+        )}
+        <GoalIconButton label={t("Edit goal")} onClick={() => openGoal("edit")}>
+          <Pencil />
+        </GoalIconButton>
       </div>
     </section>
   )
 }
 
-export function useGoalEditor(enabled: boolean) {
-  const session = useSessionStore((state) =>
-    state.hydratingSessionId === undefined ? state.selectedSession : undefined,
-  )
-  const revision = useUiOverlayStore((state) => state.goalDialogRevision)
-  const [closed, setClosed] = useState(revision)
-  if (closed === revision) return
-  if (!enabled || !session) {
-    setClosed(revision)
-    return
-  }
-  const close = () => setClosed(revision)
-  return {
-    close,
-    view: <GoalForm key={session.id} session={session} close={close} />,
-  }
+function formatGoalTokens(goal: ThreadGoal, locale: string, t: Translate) {
+  const used = goal.tokensUsed.toLocaleString(locale)
+  return goal.tokenBudget === undefined
+    ? t("{0} tokens", used)
+    : t("{0} / {1} tokens", used, goal.tokenBudget.toLocaleString(locale))
 }
 
-function GoalForm({
-  session,
-  close,
-}: Readonly<{ session: ApiSessionDetail; close(): void }>) {
+export function GoalPanel({
+  mode,
+  revision,
+}: Readonly<{ mode: "details" | "edit"; revision: number }>) {
+  const session = useSessionStore((state) =>
+    state.hydratingSessionId === undefined &&
+    state.selection.sessionId === state.selectedSession?.id
+      ? state.selectedSession
+      : undefined,
+  )
+  if (!session) return null
+  if (mode === "details" && session.goal)
+    return <GoalDetails key={revision} goal={session.goal} />
+  return <GoalForm key={`${session.id}:${revision}`} session={session} />
+}
+
+function GoalDetails({ goal }: Readonly<{ goal: ThreadGoal }>) {
+  const { locale, t } = useTranslation()
+  const openGoal = useWorkspaceStore((state) => state.openGoal)
+  const panel = useRef<HTMLElement>(null)
+  useEffect(() => {
+    panel.current?.focus({ preventScroll: true })
+  }, [])
+  return (
+    <section
+      ref={panel}
+      tabIndex={-1}
+      aria-label={t("Goal details")}
+      className="goal-panel outline-none"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-medium">
+          {goal.status === GoalStatus.Complete ? (
+            <CircleCheck size={16} />
+          ) : (
+            <Target size={16} />
+          )}
+          {goal.reviewing
+            ? t("Reviewing goal…")
+            : t(goalStatusLabel(goal.status))}
+        </h2>
+        <GoalIconButton label={t("Edit goal")} onClick={() => openGoal("edit")}>
+          <Pencil />
+        </GoalIconButton>
+      </div>
+      <p className="mt-2 whitespace-pre-wrap text-body">{goal.objective}</p>
+      <div className="goal-metadata">
+        <p>
+          <Clock3 />
+          {formatGoalElapsed(goal.timeUsedSeconds, t)} ·{" "}
+          {formatGoalTokens(goal, locale, t)}
+        </p>
+        <p>
+          <ShieldCheck />
+          <span>
+            {t("Independent review")} ·{" "}
+            <GoalReviewerLabel reviewer={goal.reviewer} />
+          </span>
+        </p>
+      </div>
+      <ReviewHistory goal={goal} />
+    </section>
+  )
+}
+
+function GoalForm({ session }: Readonly<{ session: ApiSessionDetail }>) {
   const { t } = useTranslation()
   const apiBase = useSessionStore((state) => state.apiBase)
   const setGoal = useSessionStore((state) => state.setGoal)
+  const openGoal = useWorkspaceStore((state) => state.openGoal)
   const saving = useSessionStore((state) =>
     state.inFlightActions.has(`goal:${session.id}`),
   )
-  const [now, setNow] = useState(() => Date.now())
   const objective = useRef<HTMLTextAreaElement>(null)
-  // Restore focus after a single-column editor has revealed the conversation.
+  const budgetInput = useRef<HTMLInputElement>(null)
   useEffect(() => {
-    const trigger = document.activeElement
     objective.current?.focus({ preventScroll: true })
-    return () => {
-      if (trigger instanceof HTMLElement && trigger.isConnected)
-        trigger.focus({ preventScroll: true })
-    }
-  }, [])
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
-    return () => window.clearInterval(timer)
   }, [])
 
-  // Keep unsaved fields across layout changes without masking live updates.
+  // Only override edited fields so live accounting and reviews can still update.
   const threadId = useSessionStore(selectCurrentThreadId)
+  const scope = `${apiBase}:${threadId}`
   const [edits, setEdits] = useThreadScopeState<{
     objective?: string
     budget?: string
-  }>(`${apiBase}:${threadId}`, "goal.edits", {})
+    reviewer?: ReviewerDraft
+  }>(scope, "goal.edits", {})
   const savedObjective = session.goal?.objective ?? ""
   const savedBudget = session.goal?.tokenBudget?.toString() ?? ""
+  const savedReviewer = reviewerForGoal(apiBase, session.goal)
   const draft = edits.objective ?? savedObjective
   const budgetDraft = edits.budget ?? savedBudget
+  const requested = edits.reviewer ?? savedReviewer
+  const { controls, reviewer } = useReviewerControls(requested, (next) =>
+    setEdits({ ...edits, reviewer: next }),
+  )
+  const reviewerChanged =
+    JSON.stringify(requested) !== JSON.stringify(savedReviewer)
   const dirty =
     draft.trim() !== savedObjective.trim() ||
-    budgetDraft.trim() !== savedBudget.trim()
+    budgetDraft.trim() !== savedBudget.trim() ||
+    reviewerChanged
   const tokenBudget = budgetDraft.trim() === "" ? null : Number(budgetDraft)
   const validBudget =
     tokenBudget === null ||
     (Number.isSafeInteger(tokenBudget) && tokenBudget > 0)
-  const replaceTerminal =
-    session.goal?.status === GoalStatus.Complete ||
-    session.goal?.status === GoalStatus.BudgetLimited
+  const replaceTerminal = isTerminalGoal(session.goal)
+  const starting = !session.goal || replaceTerminal
+  const canSave =
+    !saving && !!draft.trim() && dirty && validBudget && !!reviewer
+  async function save() {
+    if (!canSave || !reviewer) return
+    // Browsers expose an incomplete number as "", which also means unlimited.
+    if (!budgetDraft && budgetInput.current?.validity.badInput) {
+      budgetInput.current.reportValidity()
+      return
+    }
+    const text = draft.trim()
+    const done = await setGoal({
+      sessionId: session.id,
+      objective: text,
+      ...(starting || reviewerChanged ? { reviewer } : {}),
+      ...(starting ? { status: GoalStatus.Active, inputId: null } : {}),
+      ...(budgetDraft.trim() === savedBudget.trim() && !replaceTerminal
+        ? {}
+        : { tokenBudget }),
+    })
+    const current = useSessionStore.getState()
+    if (
+      !done ||
+      current.apiBase !== apiBase ||
+      current.selection.sessionId !== session.id
+    )
+      return
+    const saved = current.selectedSession?.goal
+    if (
+      saved?.objective !== text ||
+      (saved.tokenBudget ?? null) !== tokenBudget ||
+      JSON.stringify(saved.reviewer ?? { kind: "self" }) !==
+        JSON.stringify(reviewer)
+    )
+      return
+    // A delayed save must not replace a new draft or pull a different tab into view.
+    if (readThreadScopeValue(scope, "goal.edits", edits) !== edits) return
+    setEdits({})
+    if (objective.current) openGoal("details")
+  }
   return (
-    <aside
+    <form
       aria-label={t("Goal editor")}
-      className="goal-editor flex min-w-0 flex-col border-l bg-background"
+      noValidate
+      className="goal-panel flex min-h-0 flex-1 flex-col"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void save()
+      }}
     >
-      <div className="goal-editor-header flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3">
-        <span className="truncate text-sm text-muted-foreground">
-          {updatedAgoLabel(session.goal?.updatedAt, now, t)}
-        </span>
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            aria-label={t("Close goal editor")}
-            onClick={close}
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+      <div className="flex items-center gap-2 pb-3">
+        {session.goal && (
+          <GoalIconButton
+            label={t("Back to goal")}
+            onClick={() => openGoal("details")}
           >
-            <X className="size-4" />
-          </button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={!dirty || saving}
-            onClick={() => setEdits({})}
+            <ArrowLeft />
+          </GoalIconButton>
+        )}
+        <h2 className="text-sm font-medium">
+          {t(starting ? "Set goal" : "Edit goal")}
+        </h2>
+      </div>
+      <div className="flex min-h-0 flex-col gap-5 overflow-y-auto p-1 -mx-1">
+        <textarea
+          ref={objective}
+          aria-label={t("Goal")}
+          value={draft}
+          onChange={(event) =>
+            setEdits({ ...edits, objective: event.target.value })
+          }
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              (event.metaKey || event.ctrlKey) &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault()
+              void save()
+            }
+          }}
+          placeholder={t("What should this conversation accomplish?")}
+          className="min-h-28 w-full shrink-0 resize-y rounded-xl border bg-card px-3 py-2 text-body outline-none focus-visible:border-ring"
+        />
+        {controls}
+        <div className="grid gap-2">
+          <label
+            htmlFor="goal-token-budget"
+            className="text-detail font-medium"
           >
-            <Undo2 />
-            {t("Revert")}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            disabled={saving || !draft.trim() || !dirty || !validBudget}
-            onClick={() => {
-              const text = draft.trim()
-              if (!text || !validBudget) return
-              void setGoal({
-                sessionId: session.id,
-                objective: text,
-                ...(session.goal === undefined || replaceTerminal
-                  ? { status: GoalStatus.Active, inputId: null }
-                  : {}),
-                ...(budgetDraft.trim() === savedBudget.trim() &&
-                !replaceTerminal
-                  ? {}
-                  : { tokenBudget }),
-              }).then((done) => {
-                if (
-                  !done ||
-                  useSessionStore.getState().selection.sessionId !== session.id
-                )
-                  return
-                const saved = useSessionStore.getState().selectedSession?.goal
-                if (
-                  saved?.objective === text &&
-                  (saved.tokenBudget ?? null) === tokenBudget
-                )
-                  setEdits((current) => (current === edits ? {} : current))
-              })
-            }}
-          >
-            {t("Save")}
-          </Button>
+            {t("Token budget (optional)")}
+          </label>
+          <input
+            ref={budgetInput}
+            id="goal-token-budget"
+            type="number"
+            min="1"
+            step="1"
+            value={budgetDraft}
+            onChange={(event) =>
+              setEdits({ ...edits, budget: event.target.value })
+            }
+            aria-invalid={!validBudget}
+            aria-describedby={
+              !validBudget ? "goal-token-budget-help" : undefined
+            }
+            placeholder={t("No token budget")}
+            className="h-9 min-w-0 rounded-lg border bg-background px-3 text-detail outline-none focus-visible:border-ring"
+          />
+          {!validBudget && (
+            <p
+              id="goal-token-budget-help"
+              role="alert"
+              className="text-xs text-destructive"
+            >
+              {t("Enter a positive whole number of tokens.")}
+            </p>
+          )}
         </div>
       </div>
-      <textarea
-        ref={objective}
-        aria-label={t("Goal")}
-        value={draft}
-        onChange={(event) =>
-          setEdits({ ...edits, objective: event.target.value })
-        }
-        placeholder={t("What should this conversation accomplish?")}
-        className="min-h-0 flex-1 resize-none bg-transparent px-4 py-3 text-sm outline-none"
-      />
-      <div className="flex flex-col gap-2 border-t p-4">
-        <label htmlFor="goal-token-budget" className="text-sm">
-          {t("Token budget (optional)")}
-        </label>
-        <input
-          id="goal-token-budget"
-          type="number"
-          min="1"
-          step="1"
-          value={budgetDraft}
-          onChange={(event) =>
-            setEdits({ ...edits, budget: event.target.value })
-          }
-          aria-invalid={!validBudget}
-          aria-describedby="goal-token-budget-help"
-          placeholder={t("No token budget")}
-          className="h-9 rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        />
-        <p
-          id="goal-token-budget-help"
-          className="text-xs text-muted-foreground"
+      <div className="flex shrink-0 items-center justify-end gap-2 pt-4">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="rounded-full text-muted-foreground"
+          disabled={!dirty || saving}
+          onClick={() => setEdits({})}
         >
-          {validBudget
-            ? t("Leave blank to run without a token budget.")
-            : t("Enter a positive whole number of tokens.")}
-        </p>
+          <Undo2 />
+          {t("Revert")}
+        </Button>
+        <Button
+          type="submit"
+          size="sm"
+          className="rounded-full px-4"
+          disabled={!canSave}
+        >
+          {t(
+            replaceTerminal
+              ? "Start new goal"
+              : starting
+                ? "Start goal"
+                : "Save",
+          )}
+          {starting && <ArrowUp />}
+        </Button>
       </div>
-    </aside>
+    </form>
+  )
+}
+
+const reviewLabels = {
+  complete: "Review passed",
+  continue: "More work needed",
+  blocked: "Review blocked",
+  error: "Review failed",
+} satisfies Record<GoalReview["verdict"], Message>
+
+function ReviewHistory({ goal }: { goal: ThreadGoal }) {
+  const { locale, t } = useTranslation()
+  const reviews = goal.reviews ?? []
+  if (!reviews.length) return null
+  const total = reviews.reduce((sum, review) => sum + review.tokensUsed, 0)
+  return (
+    <section
+      aria-label={t("Review history")}
+      className="goal-reviews mt-5 border-t pt-5 text-xs"
+    >
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">{t("Review history")}</h3>
+        {reviews.length > 1 && (
+          <span className="text-muted-foreground">
+            {t("{0} tokens", total.toLocaleString(locale))}
+          </span>
+        )}
+      </div>
+      {reviews.toReversed().map((review, index) => (
+        <details
+          key={review.createdAt}
+          open={index === 0}
+          className="border-b py-3 last:border-0"
+        >
+          <summary className="text-detail font-medium">
+            <ChevronRight />
+            {t(reviewLabels[review.verdict])}
+            <span className="ml-auto text-xs font-normal text-muted-foreground">
+              {t("{0} tokens", review.tokensUsed.toLocaleString(locale))}
+            </span>
+          </summary>
+          <p className="mt-1 break-words pl-5 text-muted-foreground">
+            {review.model} · {new Date(review.createdAt).toLocaleString(locale)}
+          </p>
+          <p className="mt-2 whitespace-pre-wrap break-words text-body">
+            {review.reason}
+          </p>
+          {review.inspections?.length ? (
+            <details className="mt-2 text-muted-foreground">
+              <summary>
+                <ChevronRight />
+                {t("Evidence reviewed ({0})", review.inspections.length)}
+              </summary>
+              <pre className="mt-1 whitespace-pre-wrap break-all rounded-md bg-muted p-2 leading-relaxed text-foreground">
+                {review.inspections.join("\n")}
+              </pre>
+            </details>
+          ) : null}
+          {review.response ? (
+            <details className="mt-2 text-muted-foreground">
+              <summary>
+                <ChevronRight />
+                {t("Submitted for review")}
+              </summary>
+              <p className="mt-1 whitespace-pre-wrap break-words leading-relaxed">
+                {review.response}
+              </p>
+            </details>
+          ) : null}
+        </details>
+      ))}
+    </section>
   )
 }
 
@@ -274,7 +501,7 @@ function GoalIconButton({
       title={label}
       disabled={disabled}
       onClick={onClick}
-      className="rounded-md p-1.5 hover:bg-accent hover:text-foreground disabled:opacity-50"
+      className="goal-action"
     >
       {children}
     </button>
@@ -300,7 +527,7 @@ function goalStatusLabel(status: GoalStatusValue): Message {
 
 function goalToggleStatus(
   status: GoalStatusValue,
-): GoalStatusValue | undefined {
+): "active" | "paused" | undefined {
   switch (status) {
     case GoalStatus.Active:
       return GoalStatus.Paused
@@ -321,19 +548,4 @@ function formatGoalElapsed(seconds: number, t: Translate): string {
   const hours = Math.floor(minutes / 60)
   const rest = minutes % 60
   return rest === 0 ? t("{0}h", hours) : t("{0}h {1}m", hours, rest)
-}
-
-function updatedAgoLabel(
-  updatedAt: string | undefined,
-  now: number,
-  t: Translate,
-): string {
-  if (updatedAt === undefined) return t("Not saved yet")
-  const updated = Date.parse(updatedAt)
-  if (!Number.isFinite(updated)) return t("Updated")
-  const minutes = Math.max(0, Math.floor((now - updated) / 60_000))
-  if (minutes === 0) return t("Just updated")
-  return minutes === 1
-    ? t("Updated 1 minute ago")
-    : t("Updated {0} minutes ago", minutes)
 }

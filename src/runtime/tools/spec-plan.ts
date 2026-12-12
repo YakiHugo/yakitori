@@ -41,8 +41,6 @@ export type StepContext = Readonly<{
 export function captureStepContext(
   input: Readonly<{
     skillTool?: import("./types.ts").RuntimeTool
-    hasActiveGoal?: boolean
-    threadModelOverrides?: AgentModelOverrides
     agentModelOverrides?: AgentModelOverrides
     registry: ToolRegistry
     configuration: ResolvedStepConfiguration
@@ -189,10 +187,6 @@ export function captureStepContext(
         : { toolPolicy: model.toolPolicy }),
       enabledTrustedTools,
       ...(input.skillTool ? { skillTool: input.skillTool } : {}),
-      hasActiveGoal: input.hasActiveGoal === true,
-      ...(input.threadModelOverrides === undefined
-        ? {}
-        : { threadModelOverrides: input.threadModelOverrides }),
       ...(input.agentModelOverrides === undefined
         ? {}
         : { agentModelOverrides: input.agentModelOverrides }),

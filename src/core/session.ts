@@ -2081,7 +2081,7 @@ export function agentStatusFromStoredThread(stored: StoredThread): AgentStatus {
   return status
 }
 
-function answerText(
+export function answerText(
   items: readonly ResponseItemEnvelope[],
   turnId: string,
   answerItemIds?: readonly string[],

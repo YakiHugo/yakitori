@@ -8,16 +8,12 @@ import { createEditFileTool } from "./edit-file.ts"
 import { dynamicToolExecution } from "./execution-descriptors.ts"
 import { createGlobTool } from "./glob.ts"
 import { createSkillTool } from "./skill.ts"
-import { createGoalTools, GOAL_TOOL_NAMES, type GoalToolService } from "./goal.ts"
 import { createGrepTool } from "./grep.ts"
 import { createMultiAgentTools, createSpawnAgentTool } from "./multi-agent.ts"
 import { createReadFileTool } from "./read-file.ts"
 import { createReadDocumentTool, createViewImageTool } from "./read-media.ts"
 import { createRunScriptTool } from "./run-script.ts"
-import {
-  createThreadCollaborationTools,
-  createThreadTool,
-} from "./thread-collaboration.ts"
+import { createThreadCollaborationTools } from "./thread-collaboration.ts"
 import { canonicalToolName, plainToolName, type ToolName } from "./tool-name.ts"
 import {
   createToolSearchIndex,
@@ -68,10 +64,8 @@ const RESERVED_EXTERNAL_DEFAULT_NAMES = new Set([
 
 export type ToolFinalizeOptions = Readonly<{
   toolPolicy?: "chat_only"
-  threadModelOverrides?: AgentModelOverrides
   agentModelOverrides?: AgentModelOverrides
   skillTool?: RuntimeTool
-  hasActiveGoal?: boolean
   enabledTrustedTools: ReadonlySet<string>
   customToolMode: "function" | "native"
   wireProtocol: ToolWireProtocol
@@ -86,6 +80,7 @@ export type ToolRouter = Readonly<{
     input: JsonValue,
   ): Readonly<{ name: string; input: JsonValue }>
   get(name: string): RuntimeTool | undefined
+  exposes(name: string): boolean
   supportsParallelToolCalls(name: string): boolean
   search(query: string, limit?: number): ReadonlyArray<ModelToolDefinition>
   describeExecution(name: string, input: JsonValue): ToolExecutionDescriptor
@@ -243,15 +238,11 @@ export function createToolRegistry(
       for (let index = 0; index < eligible.length; index++) {
         const entry = eligible[index]
         if (entry === undefined || entry[1].source.kind !== "trusted") continue
-        if (options.hasActiveGoal && GOAL_TOOL_NAMES.has(entry[0]))
-          eligible[index] = [entry[0], { ...entry[1], exposure: "direct" }]
         const runtime =
           entry[0] === "skill"
             ? options.skillTool
             : entry[0] === "spawn_agent"
-            ? createSpawnAgentTool(options.agentModelOverrides)
-            : entry[0] === "create_thread"
-              ? createThreadTool(options.threadModelOverrides)
+              ? createSpawnAgentTool(options.agentModelOverrides)
               : undefined
         if (runtime !== undefined)
           eligible[index] = [entry[0], { ...entry[1], runtime }]
@@ -375,6 +366,10 @@ export function createToolRegistry(
         },
         get(name) {
           return snapshot.get(name)?.runtime
+        },
+        exposes(name) {
+          const entry = snapshot.get(name)
+          return entry !== undefined && entry.exposure !== "hidden"
         },
         supportsParallelToolCalls(name) {
           const entry = snapshot.get(name)
@@ -848,7 +843,6 @@ export function createDefaultTools(
     userShellEnv?: UserShellEnv
     execCommandLog?: (message: string) => void
     includeMultiAgent?: boolean
-    goalService?: GoalToolService
   }> = {},
 ): ReadonlyArray<RuntimeTool> {
   return [
@@ -873,9 +867,6 @@ export function createDefaultTools(
     createWebFetchTool(),
     createWebSearchTool(),
     createUserQuestionsTool(),
-    ...(input.goalService === undefined
-      ? []
-      : createGoalTools(input.goalService)),
     ...(input.includeMultiAgent === false
       ? []
       : [...createMultiAgentTools(), ...createThreadCollaborationTools()]),

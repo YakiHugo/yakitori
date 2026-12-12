@@ -12,6 +12,7 @@ import {
   type StoredSteer,
   UNCONFIRMED_INPUT_NOTICE,
 } from "../input-recovery-memory.ts"
+import { rememberGoalReviewer } from "../lib/goal-reviewer.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
 import type { SessionContext } from "./session-context.ts"
 import {
@@ -682,11 +683,20 @@ export function createSessionTurnActions(
             "goal/set",
             input,
           )
+          if (!isCurrent()) return
+          const latest = goalSnapshots.get(input.sessionId)
+          // The goal/changed notification for this save may arrive first.
           if (
-            !isCurrent() ||
-            goalSnapshots.get(input.sessionId) !== goalAtRequest
+            input.objective !== undefined &&
+            (latest === goalAtRequest ||
+              (latest?.goal?.id === response.goal.id &&
+                latest.goal.objective === response.goal.objective))
           )
-            return
+            rememberGoalReviewer(
+              apiBase,
+              response.goal.reviewer ?? { kind: "self" },
+            )
+          if (latest !== goalAtRequest) return
           goalSnapshots.set(input.sessionId, { goal: response.goal })
           applyGoal(input.sessionId, response.goal)
         },

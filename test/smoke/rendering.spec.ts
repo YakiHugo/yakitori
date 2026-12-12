@@ -637,7 +637,8 @@ test("conversation scrolls at the page edge while the project overview stays on 
   await mainInput.fill("Keep this conversation draft.")
   for (const width of [960, 1100, 1440]) {
     await page.setViewportSize({ width, height: 600 })
-    await expect(workspace).toBeHidden()
+    await expect(workspace).toBeVisible()
+    await expect(page.getByRole("tab", {name: "Goal", selected: true})).toBeVisible()
     await expect(goalInput).toHaveValue("Keep this goal draft.")
     await expect(mainInput).toHaveText("Keep this conversation draft.")
     await expect
@@ -645,7 +646,7 @@ test("conversation scrolls at the page edge while the project overview stays on 
       .toBeGreaterThanOrEqual(480)
     await expect(goalInput).toBeInViewport({ ratio: 1 })
     await expect(
-      page.getByRole("button", { name: "Save", exact: true }),
+      page.getByRole("button", { name: "Start goal", exact: true }),
     ).toBeInViewport({ ratio: 1 })
     if (width === 1100)
       await page.screenshot({
@@ -661,17 +662,18 @@ test("conversation scrolls at the page edge while the project overview stays on 
   await page.getByRole("button", { name: "Hide workspace" }).click()
   await page.getByRole("textbox", { name: "Message the Mate" }).fill("/goal")
   await page.getByRole("button", { name: "Send", exact: true }).click()
-  const goalEditor = page.getByRole("complementary", { name: "Goal editor" })
+  const goalEditor = page.getByRole("form", { name: "Goal editor" })
   await expect(goalEditor).toBeVisible()
   await expect(goalInput).toHaveValue("Keep this goal draft.")
-  const goalBox = await goalEditor.boundingBox()
+  const goalBox = await workspace.boundingBox()
   const transcriptBox = await viewport.boundingBox()
   if (!goalBox || !transcriptBox) throw new Error("Session panels are missing.")
   await expect(overview).toHaveCount(0)
   expect(
     Math.abs(transcriptBox.x + transcriptBox.width - goalBox.x),
   ).toBeLessThan(1)
-  await page.getByRole("button", { name: "Close goal editor" }).click()
+  await page.getByRole("button", { name: "Close Goal", exact: true }).click()
+  await expect(workspace).toBeHidden()
   await viewport.hover()
   const sidebarList = page.locator("[data-sidebar-scroll-viewport]")
   const thumb = page.locator(

@@ -56,14 +56,8 @@
   isolation: isolate;
 }
 .workspace-shell[data-main-hidden="true"] > .workspace-main,
-.workspace-shell[data-settings-open="true"] > :is(.sidebar-frame, .goal-editor) {
+.workspace-shell[data-settings-open="true"] > .sidebar-frame {
   display: none;
-}
-.workspace-shell > .goal-editor {
-  width: var(--goal-editor-width);
-}
-.workspace-shell[data-main-hidden="true"] > .goal-editor {
-  flex: 1;
 }
 .workspace-frame[data-expanded="true"] {
   position: relative;

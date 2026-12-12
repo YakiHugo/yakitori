@@ -57,7 +57,7 @@ import {
 } from "./excerpt-source.tsx"
 import { DiscardFileDialog } from "./file-editor.tsx"
 import { SelectionActions } from "./selection-actions.tsx"
-import { useGoalEditor } from "./session-goal.tsx"
+import { GoalPanel } from "./session-goal.tsx"
 import { SideChatPanel } from "./side-chat-panel.tsx"
 import { SidebarFrame } from "./sidebar-frame.tsx"
 import { SubagentsWorkspace } from "./subagents-workspace.tsx"
@@ -135,15 +135,8 @@ export function WorkspaceFrame({
   const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
   )
-  const goal = useGoalEditor(!external)
-  // Temporary surfaces replace the workspace without changing its saved layout.
-  const open = workspaceOpen && !settingsOpen && !goal
+  const open = workspaceOpen && !settingsOpen
   const toggleWorkspace = useEffectEvent(() => setOpen(!open))
-  // Shortcuts and links can request a tab even while the editor occupies its slot.
-  const revealRequestedTab = useEffectEvent(() => goal?.close())
-  useLayoutEffect(() => {
-    if (presentation.open) revealRequestedTab()
-  }, [presentation])
   const selectedSession = useSessionStore((state) => state.selectedSession)
   const projects = useSidebarStore((state) => state.projects)
   const currentProject = useSidebarStore((state) => state.currentProject)
@@ -167,7 +160,12 @@ export function WorkspaceFrame({
   const isActiveTab = (tab: WorkspaceTab) =>
     open && tab.workspaceSessionId === workspaceSessionId && activeId === tab.id
   const visibleTabs = tabs.filter(
-    (tab) => tab.workspaceSessionId === workspaceSessionId,
+    (tab) =>
+      tab.workspaceSessionId === workspaceSessionId &&
+      (!external || tab.kind !== "goal"),
+  )
+  const activeGoal = visibleTabs.find(
+    (tab) => open && tab.kind === "goal" && tab.id === activeId,
   )
   const contentTabs = tabs.filter((tab) => tab.kind !== "launcher")
   const newTab = visibleTabs.find((tab) => tab.kind === "launcher")
@@ -272,11 +270,7 @@ export function WorkspaceFrame({
   }
   const openSide = () => addTab("chat", sourceSessionId, sideOrigin())
   const openSideEvent = useEffectEvent(openSide)
-  // Reuse a docked workspace's actual width, otherwise reserve the editor's
-  // usual 352px only if the chat still fits beside it.
-  const goalWidth = workspaceOpen && !expanded ? width : 352
-  const goalOnly = !!goal && available < mainConversationMinWidth + goalWidth
-  const mainVisible = settingsOpen || (!goalOnly && !(open && expanded))
+  const mainVisible = !(open && expanded)
   useSessionRead(mainVisible)
   const canOpenOverview = Boolean(cwd) && !settingsOpen && mainVisible
   const showOverview = overviewOpen && canOpenOverview
@@ -324,6 +318,17 @@ export function WorkspaceFrame({
       return
     }
     flushSync(() => closeTab(tab.id))
+    if (tab === activeGoal) {
+      const trigger =
+        shell.current?.querySelector<HTMLElement>("[data-goal-trigger]") ??
+        shell.current?.querySelector<HTMLElement>(
+          '.workspace-main [data-composer-surface] [role="textbox"][contenteditable="true"]',
+        )
+      if (trigger) {
+        trigger.focus({ preventScroll: true })
+        return
+      }
+    }
     focusSelectedTab()
   }
   const projectOverviewTrigger = canOpenOverview ? (
@@ -513,9 +518,9 @@ export function WorkspaceFrame({
       event.preventDefault()
       setSidebarDrawerOpen(false)
       sidebarToggle.current?.focus()
-    } else if (goal) {
+    } else if (activeGoal) {
       event.preventDefault()
-      goal.close()
+      requestClose(activeGoal)
     } else if (open && !expanded && workspaceOverlay) {
       event.preventDefault()
       setOpen(false)
@@ -573,7 +578,6 @@ export function WorkspaceFrame({
           "--main-conversation-min-width": `${mainConversationMinWidth}px`,
           "--workspace-min-width": `${workspaceMinWidth}px`,
           "--workspace-width": `${width}px`,
-          "--goal-editor-width": `${goalWidth}px`,
         } as CSSProperties
       }
     >
@@ -596,8 +600,7 @@ export function WorkspaceFrame({
           </>
         }
         workspaceToolbar={
-          !settingsOpen &&
-          !goal && (
+          !settingsOpen && (
             <div
               className="workspace-header"
               data-open={open}
@@ -754,7 +757,6 @@ export function WorkspaceFrame({
             </aside>
           )}
         </div>
-        {goal?.view}
         <aside
           id="workspace-panel"
           aria-label={t("Workspace")}
@@ -814,7 +816,11 @@ export function WorkspaceFrame({
                 data-kind={tab.kind}
                 hidden={!isActiveTab(tab)}
               >
-                {tab.workspaceSessionId !== workspaceSessionId &&
+                {tab.kind === "goal" ? (
+                  !external && isActiveTab(tab) && (
+                    <GoalPanel mode={tab.mode} revision={tab.revision} />
+                  )
+                ) : tab.workspaceSessionId !== workspaceSessionId &&
                 (tab.kind === "changes" ||
                   tab.kind === "files" ||
                   tab.kind === "computer") ? null : tab.kind === "agents" ? (

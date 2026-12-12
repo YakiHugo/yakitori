@@ -8,11 +8,6 @@ import {
   type ThreadNavigation,
   ThreadCollaborationError,
 } from "./thread-collaboration-read.ts"
-import {
-  createThreadCreator,
-  type ThreadCreateRequest,
-  type ThreadCreationContext,
-} from "./thread-creation.ts"
 import { threadMessageSubmissionId } from "./thread-message-identity.ts"
 
 export type {
@@ -49,15 +44,11 @@ export function createThreadCollaboration(input: {
   navigation: ThreadNavigation
   store: ThreadStore
   getThreadManager: () => ThreadManager
-  onCreated?: (threadId: string) => void
 }) {
   const reader = createThreadReader(input)
-  const create = createThreadCreator(input)
   return {
-    bind(sourceThreadId: string, creation?: ThreadCreationContext) {
+    bind(sourceThreadId: string) {
       return {
-        create: (request: ThreadCreateRequest) =>
-          create(sourceThreadId, request, creation),
         list: reader.list,
         read: reader.read,
         async send(request: {

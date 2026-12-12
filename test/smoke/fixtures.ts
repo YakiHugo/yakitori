@@ -244,7 +244,8 @@ export async function runIndependentSessionFlow(
     body: Record<string, unknown>
   }[] = []
   const workerMayFinish = Promise.withResolvers<void>()
-  let creationRequested = false
+  let workerId: string | undefined
+  let messageRequested = false
   const endpoint = createServer((request, response) => {
     if (request.method === "GET") {
       response.writeHead(200, { "content-type": "application/json" })
@@ -262,14 +263,17 @@ export async function runIndependentSessionFlow(
       const worker = request.url?.startsWith("/worker/") === true
       const first =
         !worker &&
-        !creationRequested &&
+        !messageRequested &&
         Array.isArray(sent.tools) &&
         sent.tools.length > 0 &&
         JSON.stringify(sent.messages).includes(
-          "Create a separate independent task",
+          "Send a task to the independent worker",
         )
-      if (first) creationRequested = true
-      if (worker) await workerMayFinish.promise
+      if (first) messageRequested = true
+      const delegated = JSON.stringify(sent.messages).includes(
+        "Work in a fresh session",
+      )
+      if (worker && delegated) await workerMayFinish.promise
       response.writeHead(200, { "content-type": "text/event-stream" })
       response.end(
         `data: ${JSON.stringify({
@@ -286,15 +290,16 @@ export async function runIndependentSessionFlow(
                     tool_calls: [
                       {
                         index: 0,
-                        id: "new_independent_task",
+                        id: "send_independent_task",
                         type: "function",
                         function: {
-                          name: "create_thread",
+                          name: "use_tool",
                           arguments: JSON.stringify({
-                            title: "Independent worker",
-                            message: "Work in a fresh session",
-                            model: "worker-vendor/coder",
-                            reasoning_effort: "medium",
+                            tool_name: "send_message_to_thread",
+                            tool_input: {
+                              thread_id: workerId,
+                              message: "Work in a fresh session",
+                            },
                           }),
                         },
                       },
@@ -305,8 +310,10 @@ export async function runIndependentSessionFlow(
                     content: !Array.isArray(sent.tools)
                       ? JSON.stringify({ title: "Source task" })
                       : worker
-                        ? "Independent worker result"
-                        : "Created independent task",
+                        ? delegated
+                          ? "Independent worker result"
+                          : "Worker ready"
+                        : "Sent independent task",
                   },
               finish_reason: first ? "tool_calls" : "stop",
             },
@@ -343,14 +350,37 @@ export async function runIndependentSessionFlow(
         },
       })
     }
-    const snapshot = await client.request("config/read", {})
-    const user = snapshot.layers.find((layer) => layer.source === "user")
-    if (user === undefined) throw new Error("User configuration is missing")
-    await client.request("config/write", {
-      keyPath: ["model_context_window"],
-      value: 600_000,
-      expectedVersion: user.version,
+    // Initialize the recipient through the same user APIs as the app. A
+    // subsequent agent message must use this session's own model and effort.
+    const [project] = (await client.request("project/list", {})).projects
+    if (!project) throw new Error("Missing smoke project")
+    const { session } = await client.request("session/create", {
+      title: "Independent worker",
+      projectId: project.id,
     })
+    workerId = session.id
+    await client.request("session/input", {
+      sessionId: session.id,
+      requestId: "initialize-worker",
+      content: {
+        kind: "input",
+        text: "Stand by",
+        attachments: [],
+        elements: [],
+      },
+      modelSelection: {
+        provider: "worker-vendor",
+        model: "coder",
+        effort: "medium",
+      },
+    })
+    await expect
+      .poll(async () =>
+        (await client.request("session/list", {})).sessions.some(
+          (item) => item.id === workerId && (item.latestCompletionSeq ?? 0) > 0,
+        ),
+      )
+      .toBe(true)
     await client.request("userPreference/write", {
       provider: "source-vendor",
       model: "coder",
@@ -362,29 +392,20 @@ export async function runIndependentSessionFlow(
       .click()
     await page
       .getByRole("textbox", { name: "Message the Mate" })
-      .fill("Create a separate independent task")
+      .fill("Send a task to the independent worker")
     await page.getByRole("button", { name: "Send", exact: true }).click()
     await expect(
       page
         .getByRole("main")
-        .getByText("Created independent task", { exact: true }),
+        .getByText("Sent independent task", { exact: true }),
     ).toBeVisible()
-    // Sidebar notification must reveal the new root without reloading the app.
-    await expect
-      .poll(async () =>
-        (await client.request("session/list", {})).sessions.some(
-          (session) => session.title === "Independent worker",
-        ),
-      )
-      .toBe(true)
     // Reload opens the most recently updated session. Finish the worker last
     // regardless of how quickly either provider or the store commits.
     await expect
       .poll(async () =>
         (await client.request("session/list", {})).sessions.some(
           (session) =>
-            session.title !== "Independent worker" &&
-            (session.latestCompletionSeq ?? 0) > 0,
+            session.id !== workerId && (session.latestCompletionSeq ?? 0) > 0,
         ),
       )
       .toBe(true)
@@ -394,7 +415,7 @@ export async function runIndependentSessionFlow(
       .click()
     await expect(
       page
-        .getByRole("main")
+        .getByRole("region", { name: "Response", exact: true })
         .getByText("Independent worker result", { exact: true }),
     ).toBeVisible()
     await expect(
@@ -405,9 +426,7 @@ export async function runIndependentSessionFlow(
     })
     await expect(selector).toContainText("shared")
     const sessions = (await client.request("session/list", {})).sessions
-    const child = sessions.find(
-      (session) => session.title === "Independent worker",
-    )
+    const child = sessions.find((session) => session.id === workerId)
     if (child === undefined) throw new Error("Independent session is missing")
     expect(child.conversationId).toBe(child.id)
     expect(
@@ -425,12 +444,12 @@ export async function runIndependentSessionFlow(
       reasoning_effort: "medium",
     })
     expect(JSON.stringify(workerRequests[0]?.body.messages)).not.toContain(
-      "Create a separate independent task",
+      "Send a task to the independent worker",
     )
     await page.reload()
     await expect(
       page
-        .getByRole("main")
+        .getByRole("region", { name: "Response", exact: true })
         .getByText("Independent worker result", { exact: true }),
     ).toBeVisible()
     await expect(
@@ -465,8 +484,11 @@ export async function runBudgetedGoal(page: Page): Promise<void> {
   await page
     .getByRole("spinbutton", { name: "Token budget (optional)" })
     .fill("1")
-  await page.getByRole("button", { name: "Save", exact: true }).click()
-  await expect(page.getByText("Goal limited", { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Start goal", exact: true }).click()
+  await expect(
+    page.getByRole("region", { name: "Goal details" })
+      .getByText("Goal limited", { exact: true }),
+  ).toBeVisible()
   await expect(
     page
       .getByRole("region", { name: "Session goal" })
@@ -480,8 +502,15 @@ export async function runBudgetedGoal(page: Page): Promise<void> {
   await expect(
     page.getByText("Verify the persistent goal runtime", { exact: true }),
   ).toBeVisible()
+  await page.getByRole("button", { name: "Edit goal", exact: true }).click()
+  await page.getByRole("textbox", { name: "Goal", exact: true }).fill("Unsent edit")
   await page.getByRole("button", { name: "Clear goal", exact: true }).click()
   await expect(page.getByText("Goal limited", { exact: true })).toHaveCount(0)
+  await expect(page.getByRole("tab", { name: "Goal" })).toHaveCount(0)
+  await composer.fill("/goal")
+  await page.getByRole("button", { name: "Send", exact: true }).click()
+  await expect(page.getByRole("textbox", { name: "Goal", exact: true })).toHaveValue("")
+  await page.getByRole("button", { name: "Close Goal", exact: true }).click()
 }
 
 export const smokePdfBytes = pdfFixture(["Ordered PDF smoke original"])

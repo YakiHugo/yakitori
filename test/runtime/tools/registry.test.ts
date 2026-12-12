@@ -31,6 +31,20 @@ describe("finalized tool router", () => {
     expect(router.modelDefinitions.map(({ name }) => name)).toEqual(
       expect.arrayContaining(collaborationTools),
     )
+    expect(router.get("create_thread")).toBeUndefined()
+    expect(
+      router.search("create_thread").map(({ name }) => name),
+    ).not.toContain("create_thread")
+    for (const [query, name] of [
+      ["list subagents", "list_agents"],
+      ["查看子代理状态", "list_agents"],
+      ["stop subagent", "interrupt_agent"],
+      ["中断子代理", "interrupt_agent"],
+    ] as const) {
+      expect(router.search(query)[0]?.name).toBe(name)
+      expect(router.definitions.map((tool) => tool.name)).not.toContain(name)
+      expect(router.deferredDefinitions.map((tool) => tool.name)).toContain(name)
+    }
     expect(router.search("帮我查找历史对话")[0]?.name).toBe("list_threads")
     expect(router.definitions.some(({ name }) => name === "list_threads")).toBe(false)
     expect(router.deferredDefinitions.some(({ name }) => name === "read_document")).toBe(true)
@@ -755,7 +769,6 @@ describe("finalized tool router", () => {
       wait_agent: "none",
       interrupt_agent: "none",
       list_agents: "none",
-      create_thread: "none",
       list_threads: "none",
       read_thread: "none",
       send_message_to_thread: "none",

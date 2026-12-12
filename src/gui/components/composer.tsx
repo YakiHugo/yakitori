@@ -25,6 +25,7 @@ import {
   textInputDraft,
   trimInputDraft,
 } from "../input-draft.ts"
+import { isTerminalGoal, reviewerForGoal } from "../lib/goal-reviewer.ts"
 import {
   useExecutionView,
   useSessionStore,
@@ -33,6 +34,7 @@ import {
 } from "../store/renderer-stores.ts"
 import { selectCurrentThreadId } from "../store/session-state.ts"
 import { useThreadScopeState } from "../store/thread-scope-store.ts"
+import { useWorkspaceStore } from "../store/workspace-store.ts"
 import type { ComposerCommand } from "./composer-suggestions.tsx"
 import { NativeComposer } from "./native-conversation-pane.tsx"
 import { SessionCommandPanel } from "./session-command-panel.tsx"
@@ -137,7 +139,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const resumeTurn = useSessionStore((state) => state.resumeTurn)
   const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const setGoal = useSessionStore((state) => state.setGoal)
-  const openGoalDialog = useUiOverlayStore((state) => state.openGoalDialog)
+  const openGoal = useWorkspaceStore((state) => state.openGoal)
   const view = useExecutionView()
   const lastTurn = Object.entries(view.turnTimings).at(-1)
   const [attachmentError, setAttachmentError] = useThreadScopeState<
@@ -297,13 +299,19 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
               sessionId ?? (await useSessionStore.getState().createSession())
             if (goalSessionId === undefined) return
             if (goalCommand === "") {
+              if (useSessionStore.getState().selection.sessionId !== goalSessionId)
+                return
               setPromptDraft(attachmentInputDraft(parts.attachments))
-              openGoalDialog()
+              openGoal("edit")
               return
             }
             const saved = await setGoal({
               sessionId: goalSessionId,
               objective: goalCommand,
+              reviewer: reviewerForGoal(
+                apiBase,
+                isTerminalGoal(selected?.goal) ? undefined : selected?.goal,
+              ),
               status: "active",
               inputId: null,
             })

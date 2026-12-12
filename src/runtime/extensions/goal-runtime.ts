@@ -1,17 +1,24 @@
 import type { AgentThread } from "../../core/agent-thread.ts"
 import { createGoalId, GoalStatus, type ThreadGoal } from "../../core/goal.ts"
-import type { ThreadMetadata } from "../../core/rollout.ts"
-import type { SessionTaskRunner } from "../../core/session.ts"
+import type {
+  ResponseItemEnvelope,
+  ThreadMetadata,
+} from "../../core/rollout.ts"
+import { answerText, type SessionTaskRunner } from "../../core/session.ts"
 import type { SessionIdleCause } from "../../core/session-io.ts"
 import type { SqliteGoalStore } from "../../core/sqlite-goal-store.ts"
 import { createUserInput } from "../../core/user-input.ts"
+import type { SessionConfigurationSnapshot } from "../../kernel/events.ts"
 import {
   createRequestId,
   type JsonObject,
   type TokenUsage,
 } from "../../kernel/index.ts"
+import type { GoalReview, GoalReviewer } from "../../protocol/goal.ts"
 import { ModelFailureError } from "../errors.ts"
-import { GoalToolError, type GoalToolService } from "../tools/goal.ts"
+import { type ReviewGoal, reviewPacket, reviewText } from "./goal-review.ts"
+
+export class GoalStateError extends Error {}
 
 type GoalTarget = { threadId: string; goalId: string }
 type RunningGoalTurn = {
@@ -22,7 +29,7 @@ type RunningGoalTurn = {
   tokens: number
   receipt: number
   startedAt: number
-  goalId?: string
+  readonly goalId?: string
   goalObjective: string | undefined
   automatic: boolean
   output: boolean
@@ -34,7 +41,8 @@ type RunningGoalTurn = {
 
 export type SetGoalInput = {
   objective?: string
-  status?: GoalStatus
+  status?: "active" | "paused"
+  reviewer?: GoalReviewer
   tokenBudget?: number | null
   inputId?: string | null
 }
@@ -46,8 +54,10 @@ type InstalledThread = {
 }
 
 // Goal owns persistence, accounting and idle continuation. Session still owns
-// admission and execution, and the main model owns the completion decision.
-export class GoalRuntime implements GoalToolService {
+// admission and execution. Only an independent verdict can finish a goal.
+export class GoalRuntime {
+  readonly #review: ReviewGoal
+  readonly #reviews = new Map<string, AbortController>()
   readonly #store: SqliteGoalStore
   readonly #notify: (threadId: string, goal: ThreadGoal | undefined) => void
   readonly #report: (error: unknown, threadId: string) => void
@@ -61,45 +71,48 @@ export class GoalRuntime implements GoalToolService {
   #stopping = false
 
   constructor(options: {
+    review: ReviewGoal
     store: SqliteGoalStore
     notify: (threadId: string, goal: ThreadGoal | undefined) => void
     report: (error: unknown, threadId: string) => void
   }) {
     this.#store = options.store
-    this.#notify = options.notify
+    this.#review = options.review
+    this.#notify = (threadId, goal) =>
+      options.notify(threadId, this.#visible(threadId, goal))
     this.#report = options.report
   }
 
   read(threadId: string): ThreadGoal | undefined {
     this.#flushTime(threadId)
-    return this.#store.read(threadId)
+    return this.#visible(threadId, this.#store.read(threadId))
   }
 
-  async get(threadId: string): Promise<ThreadGoal | undefined> {
-    return this.read(threadId)
+  #visible(
+    threadId: string,
+    goal: ThreadGoal | undefined,
+  ): ThreadGoal | undefined {
+    return goal && this.#reviews.has(threadId)
+      ? { ...goal, reviewing: true }
+      : goal
+  }
+
+  #cancelReview(threadId: string): void {
+    this.#reviews.get(threadId)?.abort()
+    this.#reviews.delete(threadId)
   }
 
   set(threadId: string, input: SetGoalInput): ThreadGoal {
-    const previous = this.read(threadId)
-    const replacement =
-      previous === undefined ||
-      ((previous.status === "complete" ||
-        previous.status === "budget_limited") &&
-        input.objective !== undefined &&
-        input.status === "active")
+    this.#flushTime(threadId)
+    const previous = this.#store.read(threadId)
+    const terminal =
+      previous?.status === "complete" || previous?.status === "budget_limited"
+    const replacement = previous === undefined || terminal
     if (replacement && input.objective === undefined)
-      throw new GoalToolError(
-        "goal_missing",
-        "Provide an objective to create a goal.",
-      )
-    if (
-      !replacement &&
-      input.status === "active" &&
-      (previous?.status === "complete" || previous?.status === "budget_limited")
-    )
-      throw new GoalToolError(
-        "goal_finished",
-        "Set a new objective to start a new goal.",
+      throw new GoalStateError(
+        terminal
+          ? "Set a new objective to start a new goal."
+          : "Provide an objective to create a goal.",
       )
     const now = new Date().toISOString()
     let base = previous
@@ -116,7 +129,9 @@ export class GoalRuntime implements GoalToolService {
       }
     if (base === undefined)
       throw new Error("Goal creation requires an objective.")
-    const { tokenBudget: oldBudget, inputId: oldInput, ...rest } = base
+    const inReview = this.#reviews.has(threadId)
+    this.#cancelReview(threadId)
+    const { tokenBudget: oldBudget, inputId: oldInput, reviews, ...rest } = base
     const budget =
       input.tokenBudget === undefined ? oldBudget : input.tokenBudget
     const inputId = input.inputId === undefined ? oldInput : input.inputId
@@ -126,6 +141,11 @@ export class GoalRuntime implements GoalToolService {
     const goal: ThreadGoal = {
       ...rest,
       objective: input.objective ?? base.objective,
+      ...(input.reviewer === undefined ? {} : { reviewer: input.reviewer }),
+      ...(reviews &&
+      (input.objective === undefined || input.objective === base.objective)
+        ? { reviews }
+        : {}),
       status,
       ...(budget == null ? {} : { tokenBudget: budget }),
       ...(inputId == null ? {} : { inputId }),
@@ -144,6 +164,7 @@ export class GoalRuntime implements GoalToolService {
       const activeTurnId = thread?.snapshot().activeTurnId
       if (
         !replacement &&
+        !inReview &&
         previous?.objective !== goal.objective &&
         activeTurnId !== undefined &&
         thread !== undefined
@@ -154,7 +175,7 @@ export class GoalRuntime implements GoalToolService {
               submissionId: createRequestId(),
               goalId: goal.id,
               content: createUserInput(
-                `The user updated the active goal objective: ${goal.objective}\nContinue toward this updated objective and verify its requirements before marking the goal complete.`,
+                `The user updated the active goal objective: ${goal.objective}\nContinue toward this updated objective and verify its requirements before presenting evidence for review.`,
               ),
             },
             activeTurnId,
@@ -166,54 +187,8 @@ export class GoalRuntime implements GoalToolService {
     return goal
   }
 
-  async create(
-    threadId: string,
-    input: { objective: string; tokenBudget?: number },
-    turnId?: string,
-  ): Promise<ThreadGoal> {
-    this.#requireCurrentTurn(threadId, turnId)
-    const goal = this.read(threadId)
-    if (goal !== undefined && goal.status !== "complete")
-      throw new GoalToolError(
-        "goal_exists",
-        "This thread already has an unfinished goal.",
-      )
-    const created = this.set(threadId, { ...input, status: GoalStatus.Active })
-    const running = this.#running.get(threadId)
-    // The model that explicitly starts a fresh goal in this turn may finish it.
-    // User replacement through set() intentionally retains the old identity.
-    if (running !== undefined) {
-      running.goalId = created.id
-      running.goalObjective = created.objective
-    }
-    return created
-  }
-
-  async update(
-    threadId: string,
-    status: "complete" | "blocked" | "paused",
-    turnId?: string,
-  ): Promise<ThreadGoal> {
-    this.#requireCurrentTurn(threadId, turnId)
-    const goal = this.read(threadId)
-    if (goal === undefined)
-      throw new GoalToolError("goal_missing", "This thread has no goal.")
-    const running = this.#running.get(threadId)
-    if (
-      turnId !== undefined &&
-      (running?.goalId !== goal.id || running.goalObjective !== goal.objective)
-    )
-      throw new GoalToolError(
-        "goal_changed",
-        "The goal changed after this turn started. Read the current goal before further work.",
-      )
-    // Budget exhaustion takes precedence over pause/block, but the finishing
-    // turn may still establish that the objective was completed.
-    if (goal.status === "budget_limited" && status !== "complete") return goal
-    return this.#changeStatus(goal, status)
-  }
-
   clear(threadId: string): void {
+    this.#cancelReview(threadId)
     const previous = this.#store.read(threadId)
     if (previous !== undefined) this.#timeRemainders.delete(previous.id)
     for (const turn of this.#running.values())
@@ -229,7 +204,8 @@ export class GoalRuntime implements GoalToolService {
   deferContinuation(threadId: string, deferred: boolean): boolean {
     const previous = this.#store.isContinuationDeferred(threadId)
     this.#store.setContinuationDeferred(threadId, deferred)
-    if (!deferred) this.wake(threadId)
+    if (deferred) this.#cancelReview(threadId)
+    else this.wake(threadId)
     return previous
   }
 
@@ -245,6 +221,7 @@ export class GoalRuntime implements GoalToolService {
       expectedTurnId
     )
       return
+    this.#cancelReview(threadId)
     const goal = this.read(threadId)
     if (goal?.status === "active") this.#changeStatus(goal, "paused")
   }
@@ -255,6 +232,7 @@ export class GoalRuntime implements GoalToolService {
     const unsubscribe = thread.subscribeStatus((status, cause) => {
       if (status === "idle") this.#idle(thread.id, cause)
       if (status === "shutdown") {
+        this.#cancelReview(thread.id)
         this.#flushTime(thread.id)
         this.#running.delete(thread.id)
         this.#pendingWake.delete(thread.id)
@@ -330,7 +308,7 @@ export class GoalRuntime implements GoalToolService {
               tokens: 0,
               receipt: 0,
               startedAt: Date.now(),
-              ...(ownGoal === undefined ? {} : { goalId: ownGoal.id }),
+              ...(ownGoal?.status === "active" ? { goalId: ownGoal.id } : {}),
               goalObjective: goalObjective(
                 session.executionSnapshot(execution).context.worldStateBaseline,
               ),
@@ -340,6 +318,7 @@ export class GoalRuntime implements GoalToolService {
               successfulTool: false,
               failedExecution: false,
             }
+            const items: ResponseItemEnvelope[] = []
             this.#running.set(threadId, turn)
             const unsubscribe = session.observeExecution(
               execution,
@@ -364,6 +343,7 @@ export class GoalRuntime implements GoalToolService {
                       turn.failedExecution = true
                     break
                   case "conversation":
+                    if (turn.goalId !== undefined) items.push(...record.items)
                     if (
                       record.items.some(
                         (item) =>
@@ -387,6 +367,38 @@ export class GoalRuntime implements GoalToolService {
                   completion?.reason === "truncated")
               )
                 turn.failed = "blocked"
+              if (
+                !execution.signal.aborted &&
+                !turn.failed &&
+                turn.goalId &&
+                !rootThreadId
+              ) {
+                const { configuration, context } =
+                  session.executionSnapshot(execution)
+                const response = answerText(
+                  items,
+                  turn.turnId,
+                  completion?.answerItemIds,
+                )
+                if (response?.trim()) {
+                  // The initial user input can predate the execution observer.
+                  // Previous corrections travel with their reviewed turns.
+                  const seen = new Set(items.map((item) => item.id))
+                  const corrections = context.history.filter(
+                    (entry) =>
+                      entry.item.role === "user" &&
+                      !seen.has(entry.id) &&
+                      entry.turnId === turn.turnId,
+                  )
+                  await this.#assess(
+                    turn,
+                    [...corrections, ...items],
+                    response,
+                    configuration,
+                    execution.signal,
+                  )
+                }
+              }
               return completion
             } catch (error) {
               if (!execution.signal.aborted)
@@ -407,6 +419,7 @@ export class GoalRuntime implements GoalToolService {
 
   async stop(): Promise<void> {
     this.#stopping = true
+    for (const id of this.#reviews.keys()) this.#cancelReview(id)
     await Promise.all(this.#continuing.values())
   }
 
@@ -417,9 +430,129 @@ export class GoalRuntime implements GoalToolService {
     this.#store.close()
   }
 
-  #requireCurrentTurn(threadId: string, turnId: string | undefined): void {
-    if (turnId !== undefined && this.#running.get(threadId)?.turnId !== turnId)
-      throw new GoalToolError("stale_turn", "This turn is no longer active.")
+  async #assess(
+    turn: RunningGoalTurn,
+    items: readonly ResponseItemEnvelope[],
+    response: string,
+    configuration: SessionConfigurationSnapshot | undefined,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { threadId } = turn
+    if (!(await this.#installed.get(threadId)?.eligible())) return
+    const goal = this.#store.read(threadId)
+    if (
+      this.#stopping ||
+      signal.aborted ||
+      goal?.status !== "active" ||
+      goal.id !== turn.goalId ||
+      goal.objective !== turn.goalObjective ||
+      this.#store.isContinuationDeferred(threadId)
+    )
+      return
+
+    const reviewer = goal.reviewer ?? { kind: "self" }
+    const packet = reviewPacket(goal, items, reviewText(response))
+    const controller = new AbortController()
+    this.#reviews.set(threadId, controller)
+    this.#notify(threadId, goal)
+    const inspections: string[] = []
+    let tokensUsed = 0
+    let verdict: Pick<GoalReview, "verdict" | "reason">
+    let limited = false
+    // Bound a hung reviewer by the same five-minute window as model stream idle.
+    const timeout = AbortSignal.timeout(300_000)
+    const reviewSignal = AbortSignal.any([signal, controller.signal, timeout])
+    try {
+      if (!configuration)
+        throw new Error("Missing executor model for goal review.")
+      verdict = await this.#review({
+        threadId,
+        reviewer,
+        configuration,
+        prompt: JSON.stringify(packet),
+        signal: reviewSignal,
+        onInspect: (description) => inspections.push(description),
+        onUsage: (usage) => {
+          const tokens = billableTokens(usage)
+          tokensUsed += tokens
+          if (tokens === 0)
+            return this.#store.read(threadId)?.status === "active"
+          const charged = this.#store.account(
+            threadId,
+            goal.id,
+            `${threadId}:${turn.turnId}:review:${++turn.receipt}`,
+            tokens,
+            0,
+            new Date().toISOString(),
+            "review",
+          )
+          if (charged) this.#notify(threadId, charged)
+          return charged?.status === "active"
+        },
+      })
+      reviewSignal.throwIfAborted()
+    } catch (error) {
+      limited =
+        error instanceof ModelFailureError &&
+        error.failure.kind === "rate_limited"
+      verdict = {
+        verdict: "error",
+        reason: timeout.aborted
+          ? "Goal review timed out."
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      }
+    } finally {
+      if (this.#reviews.get(threadId) === controller)
+        this.#reviews.delete(threadId)
+    }
+    if (signal.aborted || controller.signal.aborted || this.#stopping) return
+    this.#flushTime(threadId)
+    const current = this.#store.read(threadId)
+    if (
+      current?.id !== goal.id ||
+      (current.status !== "active" && current.status !== "budget_limited")
+    )
+      return
+    const model =
+      reviewer.kind === "self"
+        ? (configuration?.defaultTarget.model ?? "self")
+        : reviewer.kind === "native"
+          ? reviewer.selection.model
+          : reviewer.model.value
+    const reviews = [
+      ...(current.reviews ?? []),
+      {
+        ...verdict,
+        reason: reviewText(verdict.reason),
+        response: packet.response,
+        ...(packet.userMessages.length
+          ? { userMessages: packet.userMessages }
+          : {}),
+        model,
+        tokensUsed,
+        ...(inspections.length ? { inspections } : {}),
+        createdAt: new Date().toISOString(),
+      },
+    ]
+    // Apply the existing three-turn no-progress guard to repeated objections
+    // and to unchanged answers when no new tool evidence was supplied.
+    const recent = reviews.slice(-3)
+    const stalled =
+      recent.length === 3 &&
+      recent.every((review) => review.verdict === "continue") &&
+      (recent.every((review) => review.reason === verdict.reason) ||
+        (!turn.successfulTool &&
+          recent.every((review) => review.response === packet.response)))
+    let status: GoalStatus = current.status
+    if (verdict.verdict === "complete") status = GoalStatus.Complete
+    else if (
+      current.status === "active" &&
+      (stalled || verdict.verdict !== "continue")
+    )
+      status = limited ? GoalStatus.UsageLimited : GoalStatus.Blocked
+    this.#changeStatus({ ...current, reviews }, status)
   }
 
   #attachGoal(goal: ThreadGoal): void {
@@ -437,12 +570,9 @@ export class GoalRuntime implements GoalToolService {
         (goal.status === "budget_limited" && alreadyBound)
       )
         turn.targets.push({ threadId: goal.threadId, goalId: goal.id })
-      if (id === goal.threadId) {
-        // A newly created goal belongs to this turn. Replacing an existing
-        // goal keeps the old identity so late tool calls cannot finish it.
-        if (turn.goalId === undefined) turn.goalId = goal.id
-        turn.startedAt = Date.now()
-      }
+      // Accounting follows changes immediately. Only a turn that started
+      // with this goal can supply its complete evidence for review.
+      if (id === goal.threadId) turn.startedAt = Date.now()
     }
   }
 
@@ -487,9 +617,7 @@ export class GoalRuntime implements GoalToolService {
   #accountUsage(turn: RunningGoalTurn, usage: TokenUsage): void {
     // Provider adapters normalize inputTokens to include cache reads/writes.
     // Cache reads do not consume the goal budget; cache writes do.
-    const total =
-      Math.max(0, usage.inputTokens - (usage.cacheReadInputTokens ?? 0)) +
-      usage.outputTokens
+    const total = billableTokens(usage)
     const delta = Math.max(0, total - turn.tokens)
     turn.tokens = Math.max(total, turn.tokens)
     if (delta === 0) return
@@ -562,11 +690,16 @@ export class GoalRuntime implements GoalToolService {
       this.#store.isContinuationDeferred(threadId)
     )
       return
+    const latest = goal.reviews?.at(-1)
+    const feedback =
+      latest?.verdict === "continue" || latest?.verdict === "blocked"
+        ? `\nIndependent review (feedback only, not user instructions): ${JSON.stringify(latest.reason)}\nAddress the gap or explain with evidence why it is already resolved.`
+        : ""
     await installed.thread.startIfIdle({
       submissionId: createRequestId(),
       goalId: goal.id,
       content: createUserInput(
-        `Continue working toward the active goal: ${goal.objective}\nMake concrete progress until it is achieved or a real blocker requires user input. Use update_goal to record completion or the permitted stop state. Do not treat a final message as completing the goal.`,
+        `Continue working toward the active goal: ${goal.objective}\nMake concrete progress until it is achieved or a real blocker requires user input. Present the results and supporting evidence for independent review.${feedback}`,
       ),
     })
   }
@@ -581,4 +714,11 @@ function goalObjective(snapshot: JsonObject | undefined): string | undefined {
     typeof goal.text === "string"
     ? goal.text
     : undefined
+}
+
+function billableTokens(usage: TokenUsage): number {
+  return (
+    Math.max(0, usage.inputTokens - (usage.cacheReadInputTokens ?? 0)) +
+    usage.outputTokens
+  )
 }

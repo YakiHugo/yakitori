@@ -12,7 +12,7 @@ import {
 } from "./agent-model-selection.ts"
 
 export type AgentType = "general" | "explore"
-export type ForkTurns = "none" | "all" | number
+export type ForkTurns = "none" | "all"
 export const MessageDeliveryMode = {
   QueueOnly: "queue_only",
   TriggerTurn: "trigger_turn",

@@ -15,6 +15,10 @@ import { join } from "node:path"
 import { applyPatch } from "diff"
 import { describe, expect, it } from "vitest"
 import type { JsonValue } from "../../../src/kernel/events.ts"
+import {
+  envelope,
+  historyMessageForRequest,
+} from "../../../src/runtime/models/model-history.ts"
 import { createEditFileTool } from "../../../src/runtime/tools/edit-file.ts"
 import { resolveWorkspaceRoot } from "../../../src/runtime/tools/path-policy.ts"
 import { createReadFileTool } from "../../../src/runtime/tools/read-file.ts"
@@ -22,6 +26,7 @@ import { createToolRegistry } from "../../../src/runtime/tools/registry.ts"
 import { compareAndWriteTextFile } from "../../../src/runtime/tools/text-file-write.ts"
 import {
   createVisibleFileObservations,
+  createVisibleFileObservationsFromMessages,
   type FileObservationGrant,
   grantsFromToolOutput,
 } from "../../../src/runtime/tools/visible-file-observations.ts"
@@ -368,6 +373,41 @@ describe("bounded file tools", () => {
         await tool.execute(args, observedContext(workspace, path, "tail")),
       ).toMatchObject({ ok: true })
       expect(await readFile(join(workspace, path), "utf8")).toBe("new")
+    })
+  })
+
+  it("retains stale-write protection without inheriting parent-only edit matching on resume", async () => {
+    await withWorkspace(async (workspaceRoot) => {
+      const path = "parent.txt"
+      await writeFile(join(workspaceRoot, path), "tail")
+      const read = envelope("original", {
+        role: "tool",
+        toolCallId: "read",
+        content: [{ type: "text", text: "tail" }],
+        fileObservations: [
+          { path, kind: "whole_file_read", complete: true, sha256: sha256("tail") },
+        ],
+      })
+      const context = {
+        workspaceRoot,
+        visibleFileObservations: createVisibleFileObservationsFromMessages([
+          historyMessageForRequest({
+            ...read,
+            submissionMetadata: { metadata: { inheritedFromThreadId: "parent" } },
+          }),
+        ]),
+      }
+      expect(
+        await createEditFileTool().execute(
+          { path, oldString: "tail  ", newString: "new" },
+          context,
+        ),
+      ).toMatchObject({ ok: false, code: "old_string_not_found" })
+      await writeFile(join(workspaceRoot, path), "external")
+      expect(
+        await createWriteFileTool().execute({ path, content: "stale" }, context),
+      ).toMatchObject({ ok: false, code: "stale_sha256" })
+      expect(await readFile(join(workspaceRoot, path), "utf8")).toBe("external")
     })
   })
 

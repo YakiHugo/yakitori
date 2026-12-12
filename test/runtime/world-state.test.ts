@@ -328,9 +328,7 @@ describe("world state", () => {
     expect(instruction?.text).toContain("Do not start further substantive work")
     expect(instruction?.text).toContain("Wrap up this turn")
     expect(instruction?.text).toContain("remaining work or blockers")
-    expect(instruction?.text).toContain(
-      "Only mark complete if all required work is actually finished",
-    )
+    expect(instruction?.text).not.toContain("mark complete")
   })
 
   it("tells the model a paused goal is not being pursued, then that it was resumed", () => {
