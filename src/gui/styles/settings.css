@@ -17,6 +17,10 @@
   color: var(--muted-foreground);
 }
 
+.settings-nav button:is([data-section="runtime"], [data-section="providers"]) {
+  margin-block-start: 14px;
+}
+
 .settings-nav button:hover,
 .settings-nav button[aria-current="page"] {
   color: var(--foreground);
@@ -33,6 +37,7 @@
 .settings-content {
   width: 100%;
   min-width: 0;
+  container: settings / inline-size;
 }
 
 .settings-row p {
@@ -57,7 +62,8 @@
 }
 
 .settings-row .ui-select-trigger {
-  max-width: 190px;
+  max-width: min(100%, 200px);
+  flex-shrink: 0;
 }
 
 .settings-switch {
@@ -81,11 +87,11 @@
   transition: transform 120ms ease;
 }
 
-.settings-switch:checked {
+.settings-switch:is(:checked, [aria-checked="true"]) {
   background: var(--foreground);
 }
 
-.settings-switch:checked::before {
+.settings-switch:is(:checked, [aria-checked="true"])::before {
   transform: translateX(14px);
 }
 
@@ -94,6 +100,8 @@
   cursor: default;
 }
 
+.settings-switch:focus-visible,
+.settings-back:focus-visible,
 .settings-content :is(button, input):focus-visible,
 .settings-nav button:focus-visible {
   outline: 2px solid var(--ring);
@@ -107,7 +115,7 @@
   border-radius: 8px;
   background: var(--muted);
   padding: 12px;
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.6;
   color: var(--muted-foreground);
 }
@@ -119,7 +127,7 @@
 .settings-notification-check {
   margin-top: 16px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.6;
 }
 
@@ -141,20 +149,35 @@
   cursor: default;
 }
 
+.window-shell:has(.settings-page),
+.settings-page {
+  --settings-nav-width: clamp(200px, 22vw, 224px);
+}
+
+@media (width >= 768px) {
+  .window-shell:has(.settings-page) .window-titlebar .window-navigation {
+    width: calc(var(--settings-nav-width) - 14px);
+  }
+  html[data-desktop="macos"]
+    .window-shell:has(.settings-page)
+    .window-titlebar
+    .window-navigation {
+    width: calc(var(--settings-nav-width) - 46px);
+  }
+}
+
 .settings-page {
   display: grid;
-  grid-template-columns:
-    clamp(240px, var(--sidebar-width, 275px), 520px)
-    minmax(0, 1fr);
+  --settings-gutter: clamp(24px, 3vw, 40px);
+  --settings-top: 32px;
+  --settings-wide: 1180px;
+  grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
   flex: 1;
   background: var(--background);
   overflow: hidden;
-}
-
-.app-shell:has(.settings-page) > :is(.sidebar-frame, .workspace-frame) {
-  display: none;
 }
 
 .settings-sidebar {
@@ -164,6 +187,7 @@
   border-right: 1px solid var(--border);
   background: color-mix(in oklab, var(--muted) 52%, var(--background));
   padding: 20px 12px;
+  overflow-y: auto;
 }
 
 .settings-back {
@@ -183,13 +207,13 @@
 }
 
 .settings-nav-group {
-  margin-top: 35px;
+  margin-top: 24px;
 }
 
 .settings-page-body {
   min-width: 0;
   overflow-y: auto;
-  padding: 64px clamp(32px, 7vw, 112px);
+  padding: var(--settings-top) var(--settings-gutter) 48px;
 }
 
 .settings-page-body.settings-provider-body {
@@ -200,8 +224,24 @@
 }
 
 .settings-content-inner {
+  max-width: var(--settings-wide);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.settings-content-inner:not([data-section="usage"]) > * {
   max-width: 900px;
-  margin: 0 auto;
+}
+
+.settings-title {
+  font-size: 24px;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.settings-content-inner > .settings-title {
+  margin-bottom: 24px;
 }
 
 .settings-group {
@@ -219,50 +259,55 @@
   margin-top: 14px;
 }
 
-@media (max-width: 620px) {
-  .settings-page:has(.settings-provider-body) {
-    grid-template-rows: auto minmax(0, 1fr);
-    overflow: hidden;
+@container settings (width < 500px) {
+  .settings-row {
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 16px;
   }
+
+  .settings-row > div:first-child {
+    flex: 1 1 230px;
+    min-width: 0;
+  }
+
+  .settings-row:has(.ui-select-trigger) > div:first-child {
+    flex-basis: 100%;
+  }
+}
+
+@media (width < 768px) {
   .settings-page {
+    --settings-top: 20px;
+    --settings-gutter: 16px;
     grid-template-columns: minmax(0, 1fr);
-    overflow-y: auto;
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .settings-sidebar {
-    position: sticky;
-    top: 0;
-    z-index: 2;
     border-right: 0;
     border-bottom: 1px solid var(--border);
-    padding: 10px 12px;
+    padding: 8px 12px;
   }
 
   .settings-nav-group {
-    margin-top: 8px;
-  }
-
-  .settings-nav-group > p {
-    display: none;
+    margin-top: 4px;
   }
 
   .settings-nav {
     flex-direction: row;
-    gap: 4px;
     overflow-x: auto;
+    padding: 4px;
   }
 
   .settings-nav button {
     width: auto;
     flex: none;
+    white-space: nowrap;
   }
 
-  .settings-page-body {
-    overflow: visible;
-    padding: 28px 18px 48px;
-  }
-
-  .settings-row {
-    gap: 10px;
+  .settings-nav
+    button:is([data-section="runtime"], [data-section="providers"]) {
+    margin-block-start: 0;
   }
 }

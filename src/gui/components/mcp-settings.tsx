@@ -4,19 +4,76 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
+import { mcpStatusLabel, mcpToolCount } from "./mcp-presentation.ts"
 import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
 
 type McpServers = RpcMethodResponses["mcp/status"]["servers"]
 type McpAction = "login" | "logout" | "reconnect"
 
-const stateLabels = {
-  ready: "Connected",
-  stopped: "Stopped",
-  failed: "Connection failed",
-  unconnected: "Not connected",
-  connecting: "Connecting…",
-} as const
+function ConfigurationSources({ apiBase }: Readonly<{ apiBase: string }>) {
+  const { t } = useTranslation()
+  const cwd = useSessionStore(
+    (state) => state.selectedSession?.workingDirectory,
+  )
+  const [expanded, setExpanded] = useState(false)
+  const [layers, setLayers] =
+    useState<RpcMethodResponses["config/read"]["layers"]>()
+  const [error, setError] = useState<string>()
+  useEffect(() => {
+    if (!expanded) return
+    let current = true
+    setLayers(undefined)
+    setError(undefined)
+    void getAppRpcClient(apiBase)
+      .request("config/read", cwd ? { cwd } : {})
+      .then(
+        ({ layers }) => {
+          if (current) setLayers(layers)
+        },
+        (cause: unknown) => {
+          if (current) setError(cause instanceof Error ? cause.message : "")
+        },
+      )
+    return () => {
+      current = false
+    }
+  }, [apiBase, cwd, expanded])
+  return (
+    <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-foreground">
+        {t("View configuration sources")}
+      </summary>
+      <p className="mt-2">
+        {t("MCP servers are defined in the mcp_servers table in config.toml.")}
+      </p>
+      {error !== undefined ? (
+        <p role="alert">
+          {t("Could not load configuration sources.")} {error}
+        </p>
+      ) : !layers ? (
+        <p role="status">{t("Locating configuration…")}</p>
+      ) : layers.length === 0 ? (
+        <p>{t("No configuration files found.")}</p>
+      ) : (
+        <ul>
+          {layers.map((layer) => (
+            <li key={layer.path} className="mt-2">
+              {t(
+                layer.source === "user"
+                  ? "User configuration"
+                  : "Project configuration",
+              )}
+              {layer.disabledReason &&
+                ` · ${t("Disabled")} · ${layer.disabledReason}`}
+              <code className="block select-text">{layer.path}</code>
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
+  )
+}
 
 export function McpSettings() {
   const apiBase = useSessionStore((state) => state.apiBase)
@@ -158,7 +215,10 @@ function McpServerList({
           <p role="status">{t("Loading MCP servers…")}</p>
         )
       ) : servers.length === 0 ? (
-        <p className="settings-hint">{t("No MCP servers configured.")}</p>
+        <div className="settings-hint flex-col">
+          <p>{t("No MCP servers configured.")}</p>
+          <ConfigurationSources apiBase={apiBase} />
+        </div>
       ) : (
         <ul
           className="settings-group flex flex-col"
@@ -174,7 +234,7 @@ function McpServerList({
                       server.state === "failed" ? "destructive" : "secondary"
                     }
                   >
-                    {t(server.enabled ? stateLabels[server.state] : "Disabled")}
+                    {mcpStatusLabel(server, t)}
                   </Badge>
                   {server.required ? (
                     <Badge variant="outline">{t("Required")}</Badge>
@@ -182,7 +242,7 @@ function McpServerList({
                 </div>
                 <p>
                   {server.transport === "http" ? "HTTP" : t("Local process")} ·{" "}
-                  {server.toolCount} {server.toolCount === 1 ? "tool" : "tools"}
+                  {mcpToolCount(server.toolCount, t)}
                   {server.authenticated ? ` ${t("· Signed in")}` : ""}
                 </p>
                 {server.loginState === "pending" ? (
@@ -202,7 +262,10 @@ function McpServerList({
                     type="button"
                     variant="outline"
                     size="sm"
-                    aria-label={`${server.authenticated ? "Log out of" : "Log in to"} ${server.name}`}
+                    aria-label={t(
+                      server.authenticated ? "Log out of {0}" : "Log in to {0}",
+                      server.name,
+                    )}
                     disabled={
                       pendingAction !== undefined ||
                       (!server.authenticated &&

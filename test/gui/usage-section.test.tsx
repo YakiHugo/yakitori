@@ -77,7 +77,7 @@ it("filters every card by agent without reading again, and uses one metric for r
   )
   const calendar = screen.getByRole("group", { name: "Calendar days" })
   const firstActive = within(calendar).getByRole("button", {
-    name: /2026-10-02 · 50 tokens/,
+    name: /Oct 2, 2026 · 50 tokens · 1 turn ·/,
   })
   expect(firstActive.getAttribute("data-level")).toBe("1")
   fireEvent.click(screen.getByRole("button", { name: "Cost" }))
@@ -188,7 +188,9 @@ it("reads the selected range and civil day while preserving the full heatmap, ro
   expect(cells.filter((cell) => cell.tabIndex === 0)).toEqual([cells[7]])
   fireEvent.click(first)
   await waitFor(() =>
-    expect(screen.getByText(/0 sessions · 0 messages · 0 tokens/)).toBeTruthy(),
+    expect(
+      screen.getByText("No usage recorded for this selection."),
+    ).toBeTruthy(),
   )
   expect(request).toHaveBeenLastCalledWith("usage/read", {
     range: 366,
@@ -198,7 +200,7 @@ it("reads the selected range and civil day while preserving the full heatmap, ro
   expect(first.getAttribute("aria-pressed")).toBe("true")
   const daily = screen.getByRole("group", { name: "Daily bars" })
   expect(
-    within(daily).getByRole("button", { name: /^2025-10-03/, pressed: true }),
+    within(daily).getByRole("button", { name: /^Oct 3, 2025/, pressed: true }),
   ).toBeTruthy()
   expect(within(heat).getAllByRole("button")).toHaveLength(366)
   expect(screen.getByText("This month").nextElementSibling?.textContent).toBe(
@@ -220,18 +222,18 @@ it("reads the selected range and civil day while preserving the full heatmap, ro
 it("keeps days already shown in the current chart and reveals an unrecorded heatmap day in a covering period", async () => {
   render(<UsageSection />)
   const daily = within(screen.getByRole("group", { name: "Daily bars" }))
-  fireEvent.click(daily.getByRole("button", { name: /^2026-10-02/ }))
+  fireEvent.click(daily.getByRole("button", { name: /^Oct 2, 2026/ }))
   expect(request).toHaveBeenLastCalledWith("usage/read", {
     range: 30,
     date: "2026-10-02",
     timeZone: localZone,
   })
-  await daily.findByRole("button", { name: /^2026-10-02/, pressed: true })
+  await daily.findByRole("button", { name: /^Oct 2, 2026/, pressed: true })
   const periods = within(screen.getByRole("group", { name: "Usage period" }))
   fireEvent.click(periods.getByRole("button", { name: "All time" }))
   await screen.findByText("2 recorded days")
   const heat = within(screen.getByRole("group", { name: "Calendar days" }))
-  fireEvent.click(heat.getByRole("button", { name: /^2026-10-02/ }))
+  fireEvent.click(heat.getByRole("button", { name: /^Oct 2, 2026/ }))
   expect(request).toHaveBeenLastCalledWith("usage/read", {
     range: "all",
     date: "2026-10-02",
@@ -240,14 +242,14 @@ it("keeps days already shown in the current chart and reveals an unrecorded heat
   fireEvent.click(await daily.findByRole("button", { pressed: true }))
   await periods.findByRole("button", { name: "All time", pressed: true })
   expect(screen.queryByRole("button", { name: "Clear day filter" })).toBeNull()
-  fireEvent.click(heat.getByRole("button", { name: /^2026-08-15/ }))
+  fireEvent.click(heat.getByRole("button", { name: /^Aug 15, 2026/ }))
   expect(request).toHaveBeenLastCalledWith("usage/read", {
     range: 90,
     date: "2026-08-15",
     timeZone: localZone,
   })
   expect(
-    await daily.findByRole("button", { name: /^2026-08-15/, pressed: true }),
+    await daily.findByRole("button", { name: /^Aug 15, 2026/, pressed: true }),
   ).toBeTruthy()
 })
 
@@ -279,7 +281,7 @@ it("keeps exact model, agent, project, day and top-session rows available with t
   for (const [tab, row] of [
     ["Models", "Lark"],
     ["Agents", "Yakitori"],
-    ["Days", "2026-10-03"],
+    ["Days", "Oct 3, 2026"],
     ["Top sessions", "Build the renderer"],
   ] as const) {
     fireEvent.click(screen.getByRole("button", { name: tab }))
@@ -325,7 +327,7 @@ it("reports refresh failures, then re-reads the active window with the updated p
     range: 90,
     timeZone: localZone,
   })
-  expect(await screen.findByText("Prices updated 2026-10-04")).toBeTruthy()
+  expect(await screen.findByText("Prices updated Oct 4, 2026")).toBeTruthy()
   expect(screen.queryByText("Pricing may be outdated.")).toBeNull()
 })
 
@@ -380,4 +382,37 @@ it("does not show a zero-dollar estimate for a completed turn with no reported t
   expect(
     screen.getByText("2 turns have no reported usage or cost."),
   ).toBeTruthy()
+})
+
+it("keeps sources and period controls available without empty charts or fabricated totals", () => {
+  useProvidersStore.setState({
+    usage: { loading: false, summary: emptyDashboard },
+  })
+  render(<UsageSection />)
+  expect(screen.getByText("No usage recorded for this selection.")).toBeTruthy()
+  expect(screen.getByRole("button", { name: "View data sources" })).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Last 7 days" })).toBeTruthy()
+  expect(screen.queryByRole("group", { name: "Daily bars" })).toBeNull()
+  expect(screen.queryByText("Estimated cost")).toBeNull()
+  expect(screen.queryByText(/0 sessions/)).toBeNull()
+})
+
+it("uses singular counts and distinguishes a known zero from missing cost", () => {
+  useProvidersStore.setState({
+    usage: {
+      loading: false,
+      summary: {
+        ...dashboardFixture,
+        totalsBySource: [
+          { ...native, sessions: 1, messages: 1, estimatedCostUsd: 0 },
+        ],
+        dailyBySource: [{ ...native, date: "2026-10-03", estimatedCostUsd: 0 }],
+      },
+    },
+  })
+  render(<UsageSection />)
+  expect(
+    screen.getByText(/1 session · 1 message · 120 tokens · Est. \$0.00/),
+  ).toBeTruthy()
+  expect(screen.getByText("1 active day")).toBeTruthy()
 })

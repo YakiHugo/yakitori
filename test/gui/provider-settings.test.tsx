@@ -295,20 +295,20 @@ it("opens provider settings and saves a preset connection with an API key", asyn
   const user = userEvent.setup()
   useUiOverlayStore.setState({ settingsSection: "general" })
   render(<SettingsPage />)
-  await user.click(screen.getByRole("button", { name: "Providers" }))
+  await user.click(screen.getByRole("button", { name: "Providers & accounts" }))
   const navigation = screen.getByRole("complementary", {
     name: "Settings navigation",
   })
   expect(
     within(navigation)
-      .getByRole("button", { name: "Providers" })
+      .getByRole("button", { name: "Providers & accounts" })
       .getAttribute("aria-current"),
   ).toBe("page")
   expect(screen.getAllByRole("button", { name: "Back to app" })).toHaveLength(1)
   expect(screen.queryByText("Use your ChatGPT plan")).toBeNull()
   await user.click(within(navigation).getByRole("button", { name: "General" }))
   await user.click(
-    within(navigation).getByRole("button", { name: "Providers" }),
+    within(navigation).getByRole("button", { name: "Providers & accounts" }),
   )
   expect(await screen.findByText("Add account")).toBeDefined()
   expect(

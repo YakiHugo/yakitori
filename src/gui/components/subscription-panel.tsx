@@ -1,4 +1,5 @@
 import type {
+  ApiRateLimits,
   ApiSubscriptionProvider,
   ApiSubscriptionSummary,
 } from "../../protocol/application.ts"
@@ -6,22 +7,30 @@ import type { Locale } from "../i18n/locale.ts"
 import { type Translate, translators } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import type { SubscriptionUsageState } from "../store/providers-store.ts"
-import { useProvidersStore } from "../store/renderer-stores.ts"
+import {
+  useProvidersStore,
+  useUiOverlayStore,
+} from "../store/renderer-stores.ts"
+import { Button } from "./ui/button.tsx"
 import { AccountFinancials } from "./account-financials.tsx"
 
 export function SubscriptionsSection() {
   const { t } = useTranslation()
+  const navigate = useUiOverlayStore((state) => state.setProviderSettingsPage)
   const states = useProvidersStore((state) => state.subscriptionsByProvider)
   const error = useProvidersStore((state) => state.subscriptionsError)
   return (
     <div className="subscription-list">
       {error ? <p role="alert">{error}</p> : null}
       {!error && Object.keys(states).length === 0 ? (
-        <p className="subscription-note">
-          {t(
-            "Add an account in Providers to view its balance or subscription limits.",
-          )}
-        </p>
+        <div className="subscription-card space-y-3">
+          <p className="text-sm text-muted-foreground">
+            {t("Add an account to view its balance or subscription limits.")}
+          </p>
+          <Button onClick={() => navigate({ kind: "catalog" })}>
+            {t("Add an account")}
+          </Button>
+        </div>
       ) : null}
       {Object.keys(states).map((provider) => (
         <ProviderUsageCard
@@ -89,14 +98,14 @@ export function SubscriptionUsageCard({
           className="subscription-note"
           role={state.error ? "alert" : undefined}
         >
-          {state.error ?? t("Usage has not been checked yet.")}
+          {t(state.error ?? "Usage has not been checked yet.")}
         </p>
       ) : (
         <>
           <ProviderUsage provider={summary} />
           {state.error === undefined ? null : (
             <p className="subscription-card-error" role="alert">
-              {state.error} {t("Showing the previous result.")}
+              {t(state.error)} {t("Showing the previous result.")}
             </p>
           )}
           {state.updatedAt === undefined ? null : (
@@ -113,7 +122,7 @@ export function SubscriptionUsageCard({
 function ProviderUsage({
   provider,
 }: Readonly<{ provider: ApiSubscriptionSummary }>) {
-  const { locale, t } = useTranslation()
+  const { t } = useTranslation()
   const connected = provider.availability === "available"
   const usage = provider.usage
   const financials = provider.financials ? (
@@ -160,45 +169,12 @@ function ProviderUsage({
     <>
       {financials}
       <div className="subscription-buckets">
-        {usage.buckets.map((bucket) => {
-          const percent = Math.max(0, Math.min(100, bucket.usedPercent))
-          const nearLimit = percent >= 90
-          const reset = validDate(bucket.resetsAt)
-          return (
-            <div
-              className="subscription-bucket"
-              key={`${bucket.name}-${bucket.resetsAt ?? "no-reset"}`}
-            >
-              <div className="subscription-bucket-label">
-                <span>{bucket.name}</span>
-                <strong>
-                  {Math.round(bucket.usedPercent)}
-                  {t("% used")}
-                  {nearLimit ? ` ${t("· Near limit")}` : ""}
-                </strong>
-              </div>
-              <progress
-                className="subscription-progress"
-                data-near-limit={nearLimit}
-                max={100}
-                value={percent}
-                aria-label={t(
-                  "{0}: {1}% used",
-                  bucket.name,
-                  Math.round(bucket.usedPercent),
-                )}
-              />
-              {reset === undefined ? null : (
-                <time
-                  className="subscription-reset"
-                  dateTime={reset.toISOString()}
-                >
-                  {t("Resets")} {formatResetTime(reset, locale)}
-                </time>
-              )}
-            </div>
-          )
-        })}
+        {usage.buckets.map((bucket) => (
+          <QuotaMeter
+            key={`${bucket.name}-${bucket.resetsAt ?? ""}`}
+            bucket={bucket}
+          />
+        ))}
       </div>
     </>
   )
@@ -252,7 +228,7 @@ function validDate(timestamp: number | undefined): Date | undefined {
   return Number.isFinite(date.getTime()) ? date : undefined
 }
 
-export function formatResetTime(reset: Date, locale: Locale): string {
+function formatResetTime(reset: Date, locale: Locale): string {
   const now = new Date()
   const time = new Intl.DateTimeFormat(locale, {
     hour: "numeric",
@@ -269,4 +245,43 @@ export function formatResetTime(reset: Date, locale: Locale): string {
     hour: "numeric",
     minute: "2-digit",
   }).format(reset)
+}
+
+export function remainingPercent(usedPercent: number): number {
+  return Math.round(Math.min(100, Math.max(0, 100 - usedPercent)))
+}
+
+export function QuotaMeter({
+  bucket,
+}: Readonly<{
+  bucket: Extract<ApiRateLimits, { status: "available" }>["buckets"][number]
+}>) {
+  const { locale, t } = useTranslation()
+  const reset = validDate(bucket.resetsAt)
+  const remaining = remainingPercent(bucket.usedPercent)
+  const nearLimit = bucket.usedPercent >= 90
+  const label = t("{0}% remaining", remaining)
+  return (
+    <div>
+      <div className="subscription-bucket-label">
+        <span>{bucket.name}</span>
+        <strong>
+          {label}
+          {nearLimit && ` ${t("· Near limit")}`}
+        </strong>
+      </div>
+      <progress
+        className="subscription-progress"
+        data-near-limit={nearLimit}
+        max={100}
+        value={remaining}
+        aria-label={t("{0}: {1}", bucket.name, label)}
+      />
+      {reset && (
+        <time className="subscription-reset" dateTime={reset.toISOString()}>
+          {t("Resets {0}", formatResetTime(reset, locale))}
+        </time>
+      )}
+    </div>
+  )
 }

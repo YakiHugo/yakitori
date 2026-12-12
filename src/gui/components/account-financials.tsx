@@ -1,10 +1,11 @@
 import { useTranslation } from "../i18n/use-translation.ts"
 import type { ApiAccountFinancials } from "../../protocol/application.ts"
 
-const amountFormat = new Intl.NumberFormat("en", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 20,
-})
+const resets = {
+  daily: "API key budget resets daily.",
+  weekly: "API key budget resets weekly.",
+  monthly: "API key budget resets monthly.",
+} as const
 
 const metricLabels = {
   balance: "Account balance",
@@ -20,7 +21,11 @@ export function AccountFinancials({
 }: Readonly<{
   financials: ApiAccountFinancials
 }>) {
-  const { t } = useTranslation()
+  const { t, locale } = useTranslation()
+  const amountFormat = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 20,
+  })
   if (financials.status === "unavailable") {
     return (
       <p className="text-xs text-muted-foreground">
@@ -40,7 +45,7 @@ export function AccountFinancials({
             className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"
           >
             <dt className="text-muted-foreground">
-              {metricLabels[metric.kind]}
+              {t(metricLabels[metric.kind])}
             </dt>
             <dd className="font-medium tabular-nums">
               {metric.currency} {amountFormat.format(metric.amount)}
@@ -56,7 +61,7 @@ export function AccountFinancials({
       </dl>
       {financials.keyLimitReset ? (
         <p className="text-muted-foreground">
-          {t("API key budget resets")} {financials.keyLimitReset}.
+          {t(resets[financials.keyLimitReset])}
         </p>
       ) : null}
       {financials.unlimited ||

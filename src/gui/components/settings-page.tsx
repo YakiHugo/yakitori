@@ -9,9 +9,10 @@ import {
   Plug,
   Server,
 } from "lucide-react"
-import { useEffect } from "react"
+import { useEffect, useLayoutEffect, useRef } from "react"
 import type { Message } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { useUiOverlayStore } from "../store/renderer-stores.ts"
 import type { SettingsSection } from "../store/ui-overlay-store.ts"
 import { EngineSettings } from "./engine-settings.tsx"
@@ -27,12 +28,12 @@ import { UsageSection } from "./usage-section.tsx"
 
 const sections = [
   { id: "general", label: "General", icon: Monitor },
+  { id: "notifications", label: "Notifications", icon: Bell },
   { id: "runtime", label: "Runtime", icon: Cpu },
   { id: "engines", label: "Engines", icon: Layers },
-  { id: "notifications", label: "Notifications", icon: Bell },
-  { id: "providers", label: "Providers", icon: Server },
-  { id: "subscriptions", label: "Subscriptions", icon: CircleUserRound },
   { id: "mcp", label: "MCP servers", icon: Plug },
+  { id: "providers", label: "Providers & accounts", icon: Server },
+  { id: "subscriptions", label: "Subscriptions", icon: CircleUserRound },
   { id: "usage", label: "Usage", icon: ChartColumn },
 ] as const satisfies readonly Readonly<{
   id: SettingsSection
@@ -58,11 +59,29 @@ export function SettingsPage() {
   const openSettings = useUiOverlayStore((state) => state.openSettings)
   const closeSettings = useUiOverlayStore((state) => state.closeSettings)
 
+  const nav = useRef<HTMLElement>(null)
+  const current = sections.find(({ id }) => id === section)
+  useLayoutEffect(() => {
+    const strip = nav.current
+    const selected = strip?.querySelector(`[data-section="${section}"]`)
+    if (!strip || !selected) return
+    const reveal = () =>
+      selected.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+    reveal()
+    const resize = new ResizeObserver(reveal)
+    resize.observe(strip)
+    return () => resize.disconnect()
+  }, [section])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.key !== "Escape" || event.isComposing)
+      if (!isUnmodifiedEscape(event)) return
+      if (
+        document.querySelector(
+          "dialog[open], [popover]:popover-open, [role=listbox]",
+        )
+      )
         return
-      if (document.querySelector("dialog[open], [popover]:popover-open")) return
       closeSettings()
     }
     window.addEventListener("keydown", onKeyDown)
@@ -83,11 +102,16 @@ export function SettingsPage() {
           <span>{t("Back to app")}</span>
         </button>
         <div className="settings-nav-group">
-          <nav aria-label={t("Settings sections")} className="settings-nav">
+          <nav
+            ref={nav}
+            aria-label={t("Settings sections")}
+            className="settings-nav"
+          >
             {sections.map(({ id, label, icon: Icon }) => (
               <button
                 type="button"
                 key={id}
+                data-section={id}
                 aria-current={section === id ? "page" : undefined}
                 onClick={() => openSettings(id)}
               >
@@ -99,6 +123,7 @@ export function SettingsPage() {
         </div>
       </aside>
       <main
+        key={section}
         className={`settings-page-body${section === "providers" ? " settings-provider-body" : ""}`}
       >
         {section === "providers" ? (
@@ -108,7 +133,10 @@ export function SettingsPage() {
             className="settings-content"
             aria-label={t(sectionAria[section])}
           >
-            <div className="settings-content-inner">
+            <div className="settings-content-inner" data-section={section}>
+              {section !== "usage" && current && (
+                <h2 className="settings-title">{t(current.label)}</h2>
+              )}
               {section === "general" ? (
                 <GeneralSettingsSection />
               ) : section === "runtime" ? (

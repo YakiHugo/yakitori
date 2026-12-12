@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react"
 import { useState } from "react"
 import { afterEach, expect, it, vi } from "vitest"
+import { ContextWindowIndicator } from "../../src/gui/components/context-window-indicator.tsx"
 import { ProviderModels } from "../../src/gui/components/provider-models.tsx"
 import type { ConfiguredModel } from "../../src/protocol/providers.ts"
 
@@ -280,4 +281,33 @@ it("shows the current title model without exposing actions when selection is una
   expect(
     screen.queryByRole("button", { name: /^Model actions for / }),
   ).toBeNull()
+})
+
+it("uses the same units for catalog and effective windows and counts matching models", () => {
+  render(
+    <>
+      <ProviderModels
+        configuration={{ models: [] }}
+        available={[
+          { id: "coding", contextWindowTokens: 262144 },
+          {
+            id: "text",
+            contextWindowTokens: 272000,
+            contextWindowScope: "input",
+          },
+        ]}
+        onChange={vi.fn()}
+        fetchingModels={false}
+      />
+      <ContextWindowIndicator usedTokens={4096} capacity={262144} />
+    </>,
+  )
+  expect(screen.getByText("256k model context")).toBeTruthy()
+  expect(screen.getByText("272k input limit")).toBeTruthy()
+  expect(screen.getByRole("tooltip").textContent).toContain("256k total")
+  expect(screen.getByText("2 models")).toBeTruthy()
+  fireEvent.input(screen.getByRole("searchbox"), {
+    target: { value: "coding" },
+  })
+  expect(screen.getByText("1 model")).toBeTruthy()
 })

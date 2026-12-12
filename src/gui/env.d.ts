@@ -2,6 +2,7 @@
 
 type YakitoriDesktopBridge = {
   platform: string
+  setLocale?(locale: import("./i18n/locale.ts").Locale): void
   voice?: import("../protocol/voice-dictation.ts").VoiceDictationBridge
   updates: import("../protocol/desktop-update.ts").DesktopUpdateBridge
   focusWindow(): Promise<void>

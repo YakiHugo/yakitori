@@ -53,23 +53,21 @@ export function UsageDayChart({
     (max, day) => Math.max(max, metricValue(day, metric)),
     0,
   )
+  const partial = metric === "cost" && days.some(hasIncompleteCost)
   const peakLabel =
-    metric === "cost"
-      ? format.coveredCost(peak, days.some(hasIncompleteCost))
-      : format.compact(peak)
+    metric === "cost" ? format.coveredCost(peak, partial) : format.compact(peak)
   const tabStop =
     [focused, selectedDate].find(
       (date) => date && days.some((day) => day.date === date),
     ) ?? last
   const title = calendar ? t("Activity heatmap") : t("Daily activity & cost")
   const label = (day: UsageDay) =>
-    t(
-      "{0} · {1} tokens · {2} turns · Est. {3}",
-      day.date,
-      format.exact(totalTokens(day)),
-      format.exact(day.turns),
-      format.cost(day),
-    )
+    [
+      format.date(day.date),
+      format.count("tokens", totalTokens(day)),
+      format.count("turns", day.turns),
+      format.estimate(day),
+    ].join(" · ")
   const inspected = days.find((day) => day.date === hovered)
   const valueLabel = metric === "cost" ? t("Cost") : t("Tokens")
   // A partial first month needs three week columns to fit its label.
@@ -96,8 +94,8 @@ export function UsageDayChart({
         calendar
           ? t("366 days")
           : allTime
-            ? t("{0} recorded days", days.length)
-            : t("{0} days", days.length)
+            ? format.count("recordedDays", days.length)
+            : format.count("days", days.length)
       }
       help={t(
         "Select a day to inspect its usage across the dashboard. Calendar cells use local dates. Hatched marks have incomplete pricing.",
@@ -218,6 +216,12 @@ export function UsageDayChart({
               </>
             )}
           </div>
+          {partial && (
+            <div className="usage-scale-key usage-muted">
+              <i data-partial aria-hidden="true" />
+              {t("Hatching indicates incomplete pricing.")}
+            </div>
+          )}
         </>
       )}
     </UsageCard>

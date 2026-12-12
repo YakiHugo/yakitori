@@ -55,11 +55,16 @@ export function UsageSection() {
     void loadUsage(
       window.date === date ? { range: window.range } : { range, date },
     )
-  const period =
-    displayed.date ??
-    (displayed.range === "all"
+  const period = displayed.date
+    ? f.date(displayed.date)
+    : displayed.range === "all"
       ? t("All time")
-      : t("Last {0} days", displayed.range))
+      : t("Last {0} days", displayed.range)
+  const empty = view?.agents.length === 0
+  // Keep day navigation mounted when a user inspects a blank date in a populated range.
+  const showCharts =
+    !empty ||
+    (displayed.date && view?.chartDays.some((day) => day.sessions > 0))
   const unavailable =
     activeSource === "all" || activeSource === "yakitori"
       ? (summary?.unavailableThreads ?? 0)
@@ -73,7 +78,7 @@ export function UsageSection() {
       >
         <header className="usage-header">
           <div className="usage-header-line">
-            <h2>{t("Usage")}</h2>
+            <h2 className="settings-title">{t("Usage")}</h2>
             {summary && (
               <fieldset
                 className="usage-source-pills"
@@ -99,15 +104,18 @@ export function UsageSection() {
               </fieldset>
             )}
           </div>
-          {view && (
+          {view && !empty && (
             <>
               <p className="usage-summary">
+                {[
+                  f.count("sessions", view.totals.sessions),
+                  f.count("messages", view.totals.messages),
+                  f.count("tokens", totalTokens(view.totals), "compact"),
+                  f.estimate(view.totals),
+                ].join(" · ")}{" "}
+                (
                 {t(
-                  "{0} sessions · {1} messages · {2} tokens · Est. {3} ({4} / active day)",
-                  f.exact(view.totals.sessions),
-                  f.exact(view.totals.messages),
-                  f.compact(totalTokens(view.totals)),
-                  f.cost(view.totals),
+                  "{0} / active day",
                   view.activeDays
                     ? f.coveredCost(
                         view.totals.estimatedCostUsd / view.activeDays,
@@ -115,13 +123,14 @@ export function UsageSection() {
                       )
                     : "—",
                 )}
+                )
               </p>
               <p className="usage-summary-meta">
                 {period}
                 {view.models[0] && (
                   <> · {t("Primary model: {0}", view.models[0].model)}</>
                 )}{" "}
-                · {t("{0} projects", f.exact(view.projects.length))}
+                · {f.count("projects", view.projects.length)}
               </p>
             </>
           )}
@@ -152,28 +161,34 @@ export function UsageSection() {
                 aria-label={t("Clear day filter")}
                 onClick={() => void loadUsage({ range: window.range })}
               >
-                {window.date}
+                {f.date(window.date)}
                 <X size={13} />
               </button>
             )}
-            <fieldset
-              className="usage-segment usage-metric"
-              aria-label={t("Chart metric")}
-            >
-              {(["tokens", "cost"] as const).map((value) => (
-                <button
-                  type="button"
-                  key={value}
-                  aria-pressed={metric === value}
-                  onClick={() => setMetric(value)}
-                >
-                  {value === "tokens" ? t("Tokens") : t("Cost")}
-                </button>
-              ))}
-            </fieldset>
+            {showCharts && (
+              <fieldset
+                className="usage-segment usage-metric"
+                aria-label={t("Chart metric")}
+              >
+                {(["tokens", "cost"] as const).map((value) => (
+                  <button
+                    type="button"
+                    key={value}
+                    aria-pressed={metric === value}
+                    onClick={() => setMetric(value)}
+                  >
+                    {value === "tokens" ? t("Tokens") : t("Cost")}
+                  </button>
+                ))}
+              </fieldset>
+            )}
             {summary && (
               <>
-                <UsageSources sources={summary.sources} busy={usage.loading} />
+                <UsageSources
+                  empty={empty}
+                  sources={summary.sources}
+                  busy={usage.loading}
+                />
                 <span className="usage-timezone" title={summary.timeZone}>
                   <Clock3 size={12} aria-hidden="true" />
                   {t("Local · {0}", summary.timeZone)}
@@ -196,7 +211,9 @@ export function UsageSection() {
                 </>
               ) : (
                 t(
-                  "Usage is incomplete: {0} conversation histories could not be read. You can retry loading them.",
+                  unavailable === 1
+                    ? "Usage is incomplete: 1 conversation history could not be read. You can retry loading it."
+                    : "Usage is incomplete: {0} conversation histories could not be read. You can retry loading them.",
                   unavailable,
                 )
               )}
@@ -211,9 +228,14 @@ export function UsageSection() {
             </button>
           </div>
         )}
-        {summary && view && (
+        {empty && !usage.loading && !usage.error && unavailable === 0 && (
+          <p className="usage-card usage-muted" role="status">
+            {t("No usage recorded for this selection.")}
+          </p>
+        )}
+        {summary && view && showCharts && (
           <>
-            <UsageKpiStrip view={view} />
+            {!empty && <UsageKpiStrip view={view} />}
             <div className="usage-grid">
               <UsageDayChart
                 days={view.chartDays}
@@ -222,39 +244,43 @@ export function UsageSection() {
                 allTime={displayed.range === "all"}
                 onSelect={selectDay}
               />
-              <UsageHourlyChart hours={view.hours} />
+              {!empty && <UsageHourlyChart hours={view.hours} />}
               <UsageCostPacing pacing={view.pacing} />
-              {activeSource === "all" ? (
-                <UsageBreakdownBars
-                  view={view}
-                  metric={metric}
-                  kind="agents"
-                  onSource={setSource}
-                />
-              ) : (
-                <UsageTokenBreakdown view={view} />
+              {!empty && (
+                <>
+                  {activeSource === "all" ? (
+                    <UsageBreakdownBars
+                      view={view}
+                      metric={metric}
+                      kind="agents"
+                      onSource={setSource}
+                    />
+                  ) : (
+                    <UsageTokenBreakdown view={view} />
+                  )}
+                  <UsageBreakdownBars
+                    view={view}
+                    metric={metric}
+                    kind="models"
+                    onSource={setSource}
+                  />
+                  <UsageProjects
+                    view={view}
+                    timeZone={summary.timeZone}
+                    generatedAt={summary.generatedAt}
+                    selected={project}
+                    onSelect={(key) => {
+                      // Mount the destination before moving focus to its row header.
+                      flushSync(() => {
+                        setProject(key)
+                        setTab("projects")
+                        setDetailsOpen(true)
+                      })
+                      projectHeader.current?.focus()
+                    }}
+                  />
+                </>
               )}
-              <UsageBreakdownBars
-                view={view}
-                metric={metric}
-                kind="models"
-                onSource={setSource}
-              />
-              <UsageProjects
-                view={view}
-                timeZone={summary.timeZone}
-                generatedAt={summary.generatedAt}
-                selected={project}
-                onSelect={(key) => {
-                  // Mount the destination before moving focus to its row header.
-                  flushSync(() => {
-                    setProject(key)
-                    setTab("projects")
-                    setDetailsOpen(true)
-                  })
-                  projectHeader.current?.focus()
-                }}
-              />
               <UsageDayChart
                 calendar
                 days={view.calendar}
@@ -275,17 +301,21 @@ export function UsageSection() {
                 }}
               />
             </div>
-            <UsageDetails
-              view={view}
-              tab={tab}
-              onTab={setTab}
-              open={detailsOpen}
-              onOpenChange={setDetailsOpen}
-              selectedProject={project}
-              projectHeader={projectHeader}
-              onDay={selectDay}
-            />
-            <UsagePricing pricing={summary.pricing} view={view} />
+            {!empty && (
+              <>
+                <UsageDetails
+                  view={view}
+                  tab={tab}
+                  onTab={setTab}
+                  open={detailsOpen}
+                  onOpenChange={setDetailsOpen}
+                  selectedProject={project}
+                  projectHeader={projectHeader}
+                  onDay={selectDay}
+                />
+                <UsagePricing pricing={summary.pricing} view={view} />
+              </>
+            )}
           </>
         )}
       </div>

@@ -1,10 +1,23 @@
 import { openCompletion } from "../completion-navigation.ts"
-import { useEffect } from "react"
+import { useEffect, useLayoutEffect } from "react"
 import { startCompletionNotifications } from "../completion-notifications.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { usePreferencesStore } from "../store/preferences-store.ts"
+import {
+  type Preferences,
+  usePreferencesStore,
+} from "../store/preferences-store.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
+
+export function applyAppearance(
+  appearance: Preferences["appearance"],
+  darkSystem: boolean,
+) {
+  document.documentElement.classList.toggle(
+    "dark",
+    appearance === "dark" || (appearance === "system" && darkSystem),
+  )
+}
 
 export function PreferencesEffects() {
   const { locale, t } = useTranslation()
@@ -24,8 +37,9 @@ export function PreferencesEffects() {
       ),
     [apiBase],
   )
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.lang = locale
+    window.yakitoriDesktop?.setLocale?.(locale)
     void window.yakitoriDesktop?.browser
       ?.setContextMenuLabels({
         add: t("Add to conversation"),
@@ -39,13 +53,9 @@ export function PreferencesEffects() {
         console.error("Could not update the browser context menu", cause),
       )
   }, [locale, t])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)")
-    const apply = () =>
-      document.documentElement.classList.toggle(
-        "dark",
-        appearance === "dark" || (appearance === "system" && media.matches),
-      )
+    const apply = () => applyAppearance(appearance, media.matches)
     apply()
     media.addEventListener("change", apply)
     return () => media.removeEventListener("change", apply)

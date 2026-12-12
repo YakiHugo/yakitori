@@ -5,6 +5,7 @@ import type {
   UsageSourceStatus,
 } from "../../../protocol/usage.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
+import { usageFormat } from "../../usage-format.ts"
 import { getAppRpcClient } from "../../lib/rpc-client.ts"
 import {
   useProvidersStore,
@@ -20,8 +21,13 @@ const statuses = {
 export function UsageSources({
   sources,
   busy,
-}: Readonly<{ sources: readonly UsageSourceStatus[]; busy: boolean }>) {
-  const { t } = useTranslation()
+  empty,
+}: Readonly<{
+  sources: readonly UsageSourceStatus[]
+  busy: boolean
+  empty: boolean
+}>) {
+  const { locale, t } = useTranslation()
   const apiBase = useSessionStore((state) => state.apiBase)
   const loadUsage = useProvidersStore((state) => state.loadUsage)
   const [open, setOpen] = useState(false)
@@ -73,7 +79,7 @@ export function UsageSources({
         aria-controls={id}
       >
         <Settings2 size={14} aria-hidden="true" />
-        {t("Sources")}
+        {empty ? t("View data sources") : t("Sources")}
       </button>
       <div
         id={id}
@@ -110,7 +116,7 @@ export function UsageSources({
                 <strong>{source.label}</strong>
                 <small title={source.dataPaths.join("\n")}>
                   {t(statuses[source.status])} ·{" "}
-                  {t("{0} sessions", source.sessions)}
+                  {usageFormat(locale).count("sessions", source.sessions)}
                 </small>
                 {source.warning && (
                   <small className="usage-warning">{source.warning}</small>

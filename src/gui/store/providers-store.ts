@@ -7,13 +7,14 @@ import type {
   ApiUserModelPreference,
 } from "../../protocol/application.ts"
 import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
+import type { Message } from "../i18n/messages.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
 import type { UsageWindow } from "../usage-view.ts"
 
 export type SubscriptionUsageState = Readonly<{
   subscription?: ApiSubscriptionSummary
   loading: boolean
-  error?: string
+  error?: Message
   updatedAt?: number
 }>
 
@@ -191,7 +192,7 @@ export function createProvidersStore(readApiBase: () => string) {
                   [provider]: {
                     ...state.subscriptionsByProvider[provider],
                     loading: false,
-                    error: "Could not update usage.",
+                    error: "Could not update usage." as const,
                   },
                 },
               }))

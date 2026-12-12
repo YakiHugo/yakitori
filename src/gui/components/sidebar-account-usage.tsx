@@ -15,7 +15,11 @@ import {
 } from "../store/renderer-stores.ts"
 import { AccountFinancials } from "./account-financials.tsx"
 import { ChatGPTUsageLink } from "./chatgpt-usage-link.tsx"
-import { formatPlan, formatResetTime } from "./subscription-panel.tsx"
+import {
+  formatPlan,
+  QuotaMeter,
+  remainingPercent,
+} from "./subscription-panel.tsx"
 import {
   Tooltip,
   TooltipContent,
@@ -47,7 +51,7 @@ function AccountUsagePopover({
   apiBase,
   currentAccountId,
 }: Readonly<{ apiBase: string; currentAccountId: string | undefined }>) {
-  const { locale, t } = useTranslation()
+  const { t } = useTranslation()
   const accounts = useProvidersStore((state) => state.accounts)
   const openSettings = useUiOverlayStore((state) => state.openSettings)
   const [open, setOpen] = useState(false)
@@ -195,37 +199,12 @@ function AccountUsagePopover({
             </p>
           ) : (
             <>
-              {buckets.map((bucket) => {
-                const remaining = remainingPercent(bucket.usedPercent)
-                const reset =
-                  bucket.resetsAt === undefined
-                    ? undefined
-                    : new Date(bucket.resetsAt)
-                return (
-                  <div
-                    className="account-usage-meter"
-                    key={`${bucket.name}-${bucket.resetsAt ?? ""}`}
-                  >
-                    <div>
-                      <span>{bucket.name}</span>
-                      <strong>
-                        {remaining}
-                        {t("% remaining")}
-                      </strong>
-                    </div>
-                    <progress
-                      max={100}
-                      value={remaining}
-                      aria-label={t("{0} remaining", bucket.name)}
-                    />
-                    {reset && Number.isFinite(reset.getTime()) && (
-                      <time dateTime={reset.toISOString()}>
-                        {t("Resets")} {formatResetTime(reset, locale)}
-                      </time>
-                    )}
-                  </div>
-                )
-              })}
+              {buckets.map((bucket) => (
+                <QuotaMeter
+                  key={`${bucket.name}-${bucket.resetsAt ?? ""}`}
+                  bucket={bucket}
+                />
+              ))}
               {subscription?.financials && (
                 <AccountFinancials financials={subscription.financials} />
               )}
@@ -288,8 +267,4 @@ function AccountUsagePopover({
       </div>
     </>
   )
-}
-
-function remainingPercent(usedPercent: number) {
-  return Math.round(Math.min(100, Math.max(0, 100 - usedPercent)))
 }

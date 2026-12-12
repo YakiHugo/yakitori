@@ -1,9 +1,3 @@
-.settings-content-inner:has(.usage-dashboard) {
-  max-width: 1180px;
-}
-.settings-page-body:has(.usage-dashboard) {
-  padding: 32px clamp(18px, 3vw, 52px) 48px;
-}
 .usage-dashboard {
   container: usage / inline-size;
   --usage-green: color-mix(in oklab, #389080 83%, var(--foreground));
@@ -47,12 +41,6 @@
 .usage-header-line {
   justify-content: space-between;
   gap: 12px;
-}
-.usage-header h2 {
-  font-size: 32px;
-  font-weight: 600;
-  letter-spacing: -0.045em;
-  line-height: 1.25;
 }
 .usage-source-pills,
 .usage-segment {
@@ -100,6 +88,7 @@
   color: var(--foreground);
 }
 .usage-summary {
+  text-wrap: balance;
   margin-top: 12px;
   font-size: 15px;
   font-weight: 500;
@@ -127,7 +116,7 @@
   margin-left: auto;
 }
 .usage-timezone {
-  font-size: 11px;
+  font-size: 12px;
   gap: 5px;
 }
 .usage-action,
@@ -203,7 +192,7 @@
 .usage-details small,
 .usage-projection span,
 .usage-pacing dt {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 .usage-grid {
@@ -252,7 +241,7 @@
   border: 1px solid var(--border);
   padding: 1px 6px;
   border-radius: 12px;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 .usage-info {
@@ -283,13 +272,14 @@
 .usage-plot-caption {
   justify-content: space-between;
   gap: 8px;
-  font-size: 10px;
+  font-size: 12px;
   min-height: 16px;
 }
 .usage-plot-label {
   margin-bottom: 6px;
 }
 .usage-plot-caption {
+  flex-wrap: wrap;
   margin-top: 6px;
 }
 .usage-trend,
@@ -322,12 +312,13 @@
 .usage-hour-bars button span {
   width: 80%;
   max-width: 36px;
-  min-height: 2px;
   border-radius: 3px 3px 0 0;
   background: var(--usage-ink);
 }
-.usage-trend button[data-level="0"] span {
-  opacity: 0.35;
+.usage-trend button[data-level="0"][data-partial]::after {
+  content: "";
+  width: 100%;
+  height: 8px;
 }
 .usage-trend button:hover,
 .usage-trend button[aria-pressed="true"],
@@ -357,11 +348,11 @@
   margin-top: 6px;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  font-size: 10px;
+  font-size: 12px;
 }
 .usage-hour-readout {
   margin-top: 5px;
-  font-size: 10px;
+  font-size: 12px;
 }
 .usage-pacing {
   display: grid;
@@ -492,7 +483,7 @@
 }
 .usage-projects b,
 .usage-projects time {
-  font-size: 11px;
+  font-size: 12px;
 }
 .usage-projects time {
   color: var(--muted-foreground);
@@ -515,7 +506,7 @@
   gap: 3px;
 }
 .usage-calendar-year {
-  min-width: 530px;
+  min-width: 600px;
 }
 .usage-calendar,
 .usage-calendar-months {
@@ -537,26 +528,28 @@
 }
 .usage-calendar [data-level],
 .usage-scale-key i {
-  background: var(--muted);
+  background-color: var(--muted);
 }
 .usage-dashboard :is(.usage-calendar, .usage-scale-key) [data-level="1"] {
-  background: color-mix(in oklab, var(--usage-ink) 28%, var(--card));
+  background-color: color-mix(in oklab, var(--usage-ink) 28%, var(--card));
 }
 .usage-dashboard :is(.usage-calendar, .usage-scale-key) [data-level="2"] {
-  background: color-mix(in oklab, var(--usage-ink) 50%, var(--card));
+  background-color: color-mix(in oklab, var(--usage-ink) 50%, var(--card));
 }
 .usage-dashboard :is(.usage-calendar, .usage-scale-key) [data-level="3"] {
-  background: color-mix(in oklab, var(--usage-ink) 75%, var(--card));
+  background-color: color-mix(in oklab, var(--usage-ink) 75%, var(--card));
 }
 .usage-dashboard :is(.usage-calendar, .usage-scale-key) [data-level="4"] {
-  background: var(--usage-ink);
+  background-color: var(--usage-ink);
 }
+.usage-scale-key [data-partial],
+.usage-trend button[data-level="0"][data-partial]::after,
 .usage-calendar button[data-partial],
 .usage-trend button[data-partial] span {
   background-image: repeating-linear-gradient(
     135deg,
     transparent 0 2px,
-    var(--muted-foreground) 2px 3px
+    color-mix(in oklab, var(--foreground) 80%, transparent) 2px 3px
   );
 }
 .usage-calendar button:is([aria-pressed="true"], :hover) {
@@ -564,11 +557,17 @@
   outline-offset: 0;
 }
 .usage-calendar-months {
+  white-space: nowrap;
   margin-top: 3px;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
+.usage-calendar-months span:last-child {
+  /* The final month may occupy only one date column. */
+  justify-self: end;
+}
 .usage-scale-key {
+  font-size: 12px;
   gap: 3px;
 }
 .usage-scale-key i {
@@ -636,7 +635,7 @@
 }
 .usage-pricing {
   margin-top: 16px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }
 .usage-pricing-row {
@@ -698,7 +697,7 @@
 }
 .usage-sources-panel li small {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
 }
 .usage-sources-panel [role="alert"],
 .usage-pricing [role="alert"] {
@@ -716,9 +715,6 @@
   .usage-header-line {
     align-items: start;
     flex-direction: column;
-  }
-  .usage-header h2 {
-    font-size: 28px;
   }
   .usage-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));

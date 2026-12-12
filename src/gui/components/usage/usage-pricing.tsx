@@ -51,7 +51,9 @@ export function UsagePricing({
             {view.totals.pricedTokens < total && (
               <p>
                 {t(
-                  "Partial pricing · {0} of {1} tokens priced.",
+                  total === 1
+                    ? "Partial pricing · {0} of {1} token priced."
+                    : "Partial pricing · {0} of {1} tokens priced.",
                   f.exact(view.totals.pricedTokens),
                   f.exact(total),
                 )}{" "}
@@ -61,7 +63,9 @@ export function UsagePricing({
             {view.totals.unmeteredTurns ? (
               <p>
                 {t(
-                  "{0} turns have no reported usage or cost.",
+                  view.totals.unmeteredTurns === 1
+                    ? "{0} turn has no reported usage or cost."
+                    : "{0} turns have no reported usage or cost.",
                   f.exact(view.totals.unmeteredTurns),
                 )}
               </p>
@@ -73,7 +77,7 @@ export function UsagePricing({
       <div className="usage-pricing-row">
         <div>
           <strong>
-            {t("Prices updated {0}", pricing.updatedAt.slice(0, 10))}
+            {t("Prices updated {0}", f.date(pricing.updatedAt.slice(0, 10)))}
           </strong>
           <p>
             {t(

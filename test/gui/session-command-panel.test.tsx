@@ -57,7 +57,7 @@ it("shows the selected session's MCP servers and their connection state", async 
   render(<SessionCommandPanel />)
 
   expect(await screen.findByText("docs")).toBeDefined()
-  expect(screen.getByText("disabled")).toBeDefined()
+  expect(screen.getByText("Disabled")).toBeDefined()
   expect(screen.getByText("search")).toBeDefined()
   expect(screen.getByText(/3 tools · Signed in/)).toBeDefined()
   expect(request).toHaveBeenCalledWith("mcp/status", {
@@ -132,6 +132,9 @@ it("uses the last model context and the provider's reported quota window", async
   ).toBeDefined()
   expect(screen.getByText(/50% remaining/)).toBeDefined()
   expect(await screen.findByText(/98% remaining/)).toBeDefined()
+  expect(
+    screen.getByRole("progressbar", { name: "7-day limit: 98% remaining" }),
+  ).toHaveProperty("value", 98)
   expect(request).toHaveBeenCalledWith("subscription/read", {
     provider: "codex",
   })

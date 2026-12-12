@@ -70,7 +70,9 @@ test("title model selection persists across reloads and resets without losing mo
       parse(await readFile(user.path, "utf8"))
     const openAccount = async () => {
       await page.getByRole("button", { name: "Settings", exact: true }).click()
-      await page.getByRole("button", { name: "Providers", exact: true }).click()
+      await page
+        .getByRole("button", { name: "Providers & accounts", exact: true })
+        .click()
       await page.getByRole("button", { name: /^Title smoke/ }).click()
     }
     await page.goto(server.url)

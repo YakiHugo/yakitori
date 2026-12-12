@@ -1,3 +1,4 @@
+import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 
@@ -5,6 +6,7 @@ import { useSessionStore } from "../store/renderer-stores.ts"
 export const chatGPTUsageURL = "https://chatgpt.com/settings/usage"
 
 export function ChatGPTUsageLink() {
+  const { t } = useTranslation()
   return (
     <a
       href={chatGPTUsageURL}
@@ -14,12 +16,14 @@ export function ChatGPTUsageLink() {
         event.preventDefault()
         void openUrlTarget({ kind: "url", url: chatGPTUsageURL }).catch(() => {
           useSessionStore.setState({
-            message: "Could not open ChatGPT usage settings. Try again.",
+            message: translate(
+              "Could not open ChatGPT usage settings. Try again.",
+            ),
           })
         })
       }}
     >
-      Manage usage ↗
+      {t("Manage usage")} ↗
     </a>
   )
 }

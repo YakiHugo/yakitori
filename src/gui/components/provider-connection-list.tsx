@@ -103,8 +103,8 @@ export function ProviderConnectionList({
               <span className="provider-connection-info">
                 <strong>{config.name}</strong>
                 <span>
-                  {new URL(config.baseURL).host} · {count}{" "}
-                  {count === 1 ? "model" : "models"}
+                  {new URL(config.baseURL).host} ·{" "}
+                  {count === 1 ? t("1 model") : t("{0} models", count)}
                 </span>
               </span>
             </button>
@@ -121,14 +121,12 @@ export function ProviderConnectionList({
             <button
               type="button"
               role="switch"
-              className="provider-switch"
+              className="settings-switch"
               aria-label={t("Enable {0}", config.name)}
               aria-checked={config.enabled !== false}
               disabled={pending}
               onClick={() => onEnabled(provider, config.enabled === false)}
-            >
-              <span />
-            </button>
+            />
             <button
               type="button"
               className="provider-connection-open"

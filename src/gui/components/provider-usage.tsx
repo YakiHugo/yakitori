@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import type { ApiConfiguredProvider } from "../../protocol/providers.ts"
 import type { UsageRange } from "../../protocol/usage.ts"
 import { useNativeUsage } from "../hooks/use-native-usage.ts"
-import { translate, useTranslation } from "../i18n/use-translation.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { providerUsageView } from "../provider-usage-view.ts"
 import type { SubscriptionUsageState } from "../store/providers-store.ts"
@@ -50,9 +50,7 @@ export function ProviderUsage({
           if (current)
             setSubscription({
               loading: false,
-              error: translate(
-                "Could not update this account's subscription usage.",
-              ),
+              error: "Could not update this account's subscription usage.",
             })
         },
       )
@@ -95,7 +93,7 @@ export function ProviderUsage({
       {view && (
         <p className="provider-field-hint">
           {t("Recorded in Yakitori ·")}{" "}
-          {t("{0} tokens", format.compact(view.tokens))} ·{" "}
+          {format.count("tokens", view.tokens, "compact")} ·{" "}
           {view.incomplete && view.cost === 0
             ? t("Cost unknown")
             : t("Est. {0}", format.coveredCost(view.cost, view.incomplete))}
@@ -143,7 +141,7 @@ export function ProviderUsage({
                   <td>{format.compact(row.inputTokens)}</td>
                   <td>{format.compact(row.outputTokens)}</td>
                   <td>{format.compact(row.cacheReadInputTokens)}</td>
-                  <td>{row.turns}</td>
+                  <td>{format.exact(row.turns)}</td>
                   <td>{format.cost(row)}</td>
                 </tr>
               ))}
