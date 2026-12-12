@@ -1,6 +1,5 @@
-import { restoredSessionConfiguration } from "../core/session.ts"
-import { isGoalStatus } from "../core/goal.ts"
 import { PersistContext } from "../core/thread-store.ts"
+import { isGoalReviewer } from "../protocol/goal.ts"
 import type { SetGoalInput } from "../runtime/extensions/goal-runtime.ts"
 import type { ApplicationResult } from "./application-result.ts"
 import type {
@@ -11,6 +10,7 @@ import type {
 import { requireStoredThread } from "./session-dto.ts"
 import type { SessionEventCoordinator } from "./session-event-coordinator.ts"
 import type { ThreadServerHandlerOptions } from "./session-handler-contract.ts"
+import { isUserSession } from "./session-navigation.ts"
 import {
   fail,
   notFound,
@@ -24,10 +24,7 @@ export type SessionGoalService = {
   clear(input: unknown): Promise<ApplicationResult<ApiClearGoalResponse>>
 }
 export function createSessionGoalService(
-  options: Pick<
-    ThreadServerHandlerOptions,
-    "goals" | "store" | "sidebar" | "manager"
-  >,
+  options: Pick<ThreadServerHandlerOptions, "goals" | "store" | "sidebar">,
   coordinator: Pick<SessionEventCoordinator, "reporter" | "resumeRequired">,
 ): SessionGoalService {
   const { reporter, resumeRequired } = coordinator
@@ -47,6 +44,8 @@ export function createSessionGoalService(
       try {
         const { sessionId } = requireDeleteSessionRequest(input)
         const stored = await requireStoredThread(options.store, sessionId)
+        if (!isUserSession(stored.metadata))
+          throw conflict("Set the goal on the parent conversation.")
         if (stored.metadata.placement === "side")
           throw conflict(
             "Move this side chat to the main session list before setting a goal.",
@@ -60,6 +59,7 @@ export function createSessionGoalService(
               ![
                 "sessionId",
                 "objective",
+                "reviewer",
                 "status",
                 "tokenBudget",
                 "inputId",
@@ -72,8 +72,16 @@ export function createSessionGoalService(
           (typeof value.objective !== "string" || !value.objective.trim())
         )
           throw invalidInput("objective must be nonempty text.")
-        if (value.status !== undefined && !isGoalStatus(value.status))
-          throw invalidInput("Invalid goal status.")
+        if (
+          value.status !== undefined &&
+          value.status !== "active" &&
+          value.status !== "paused"
+        )
+          throw invalidInput(
+            "Only active and paused are user-selectable goal states.",
+          )
+        if (value.reviewer !== undefined && !isGoalReviewer(value.reviewer))
+          throw invalidInput("Invalid goal reviewer.")
         if (
           value.tokenBudget !== undefined &&
           value.tokenBudget !== null &&
@@ -94,7 +102,8 @@ export function createSessionGoalService(
           ...(typeof value.objective === "string"
             ? { objective: value.objective.trim() }
             : {}),
-          ...(isGoalStatus(value.status) ? { status: value.status } : {}),
+          ...(value.status !== undefined ? { status: value.status } : {}),
+          ...(value.reviewer !== undefined ? { reviewer: value.reviewer } : {}),
           ...(value.tokenBudget === null ||
           typeof value.tokenBudget === "number"
             ? { tokenBudget: value.tokenBudget }
@@ -103,25 +112,17 @@ export function createSessionGoalService(
             ? { inputId: value.inputId }
             : {}),
         }
+        const status = options.goals.read(sessionId)?.status
         const desiredStatus =
-          change.status ?? options.goals.read(sessionId)?.status ?? "active"
+          change.status ??
+          (status === "complete" || status === "budget_limited"
+            ? "active"
+            : (status ?? "active"))
         if (
           desiredStatus === "active" &&
           (await options.sidebar.presentation(sessionId)).archived
         )
           throw conflict("Restore this conversation before starting a goal.")
-        const configuration =
-          options.manager.getThread(sessionId)?.snapshot().configuration ??
-          restoredSessionConfiguration(stored)
-        const enabledTools = configuration?.enabledTools
-        if (
-          desiredStatus === "active" &&
-          enabledTools !== undefined &&
-          !enabledTools.includes("update_goal")
-        )
-          throw conflict(
-            "Goal tools are unavailable in this session's tool configuration. Start a new session to pursue a goal.",
-          )
         // A goal can be meaningful before the first user Turn. Persist its
         // owning thread before writing the independent goal database.
         await options.store.persistThread(sessionId, PersistContext.GoalSet)

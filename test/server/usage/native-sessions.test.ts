@@ -6,7 +6,7 @@ import { expect, it } from "vitest"
 import { readNativeUsageSessions } from "../../../src/server/usage/adapters/native-sessions.ts"
 import { openTestSqliteThreadStore } from "../../support/sqlite-thread-store.ts"
 
-it("keeps title and X search usage separate from authored messages and turns across a journal rebuild", async () => {
+it("keeps title, X search and goal review usage separate from authored messages and turns across a journal rebuild", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-native-usage-"))
   try {
     const store = await openTestSqliteThreadStore(root)
@@ -48,6 +48,15 @@ it("keeps title and X search usage separate from authored messages and turns acr
         provider: "search-account",
         model: "grok-4.7",
         usage: { inputTokens: 73, outputTokens: 12, cacheReadInputTokens: 30 },
+      },
+      {
+        type: "auxiliary_usage",
+        requestId: "request",
+        source: "goal_review",
+        occurredAt: "1970-01-02T02:04:00+01:00",
+        provider: "review-account",
+        model: "review-model",
+        usage: { inputTokens: 32, outputTokens: 6, cacheReadInputTokens: 10 },
       },
       {
         type: "turn_completed",
@@ -96,6 +105,16 @@ it("keeps title and X search usage separate from authored messages and turns acr
             outputTokens: 12,
             cacheReadInputTokens: 30,
           },
+          {
+            at: 90_240_000,
+            turns: 0,
+            messages: 0,
+            provider: "review-account",
+            model: "review-model",
+            inputTokens: 32,
+            outputTokens: 6,
+            cacheReadInputTokens: 10,
+          },
           { turns: 1, messages: 0, inputTokens: 100, outputTokens: 10 },
         ],
       },
@@ -104,7 +123,7 @@ it("keeps title and X search usage separate from authored messages and turns acr
       new Set(
         sessions.flatMap((session) => session.events.map((event) => event.key)),
       ).size,
-    ).toBe(4)
+    ).toBe(5)
     await store.close()
     {
       using db = new DatabaseSync(join(root, "sessions.sqlite"))

@@ -108,7 +108,6 @@ export function createTurnProcessor(
       const goal = await loadSessionGoal?.()
       return {
         ...(preparedSkills.skillTool ? { skillTool: preparedSkills.skillTool } : {}),
-        hasActiveGoal: goal !== undefined && (goal.status ?? "active") === "active",
         ...(configuration.agents === undefined
           ? {}
           : { agents: configuration.agents }),

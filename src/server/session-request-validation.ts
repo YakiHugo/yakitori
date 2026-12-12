@@ -15,7 +15,7 @@ import {
   YakitoriErrorCode,
 } from "../kernel/index.ts"
 import type { RuntimePermissionReason } from "../runtime/permission-gate.ts"
-import { GoalToolError } from "../runtime/tools/goal.ts"
+import { GoalStateError } from "../runtime/extensions/goal-runtime.ts"
 import type { ApplicationResult } from "./application-result.ts"
 import { ModelRouteError } from "./model-router.ts"
 import {
@@ -769,7 +769,7 @@ function mapError(error: unknown): ApiBoundaryError {
   if (error instanceof ModelRouteError)
     return invalidInput(error.message, { field: "modelSelection" })
   if (error instanceof ApiBoundaryError) return error
-  if (error instanceof GoalToolError) return conflict(error.message)
+  if (error instanceof GoalStateError) return conflict(error.message)
   if (!isYakitoriError(error)) {
     return internalError("Unexpected server error.")
   }

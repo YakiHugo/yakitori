@@ -189,11 +189,11 @@ function goalFragment(
       previousStatus !== undefined &&
       previousStatus !== GoalStatus.Active
     ) {
-      return `<session_goal_update>\nThe user resumed this session goal. Keep working toward it across turns until it is met or the user changes it.\n\nGoal: ${goal}\n</session_goal_update>`
+      return `<session_goal_update>\nThe user resumed this session goal. Work until the requirements are satisfied or genuinely blocked. Provide concrete evidence in your final response for independent review. Only the user can change the goal.\n\nGoal: ${goal}\n</session_goal_update>`
     }
     return previousMayContainGoal
-      ? `<session_goal_update>\nThis goal replaces the previous session goal. Keep working toward it across turns until it is met or the user changes it.\n\nGoal: ${goal}\n</session_goal_update>`
-      : `<session_goal>\nThe user has set a goal for this session. Keep working toward it across turns until it is met or the user changes it.\n\nGoal: ${goal}\n</session_goal>`
+      ? `<session_goal_update>\nThis goal replaces the previous session goal. Work until the requirements are satisfied or genuinely blocked. Provide concrete evidence in your final response for independent review. Only the user can change the goal.\n\nGoal: ${goal}\n</session_goal_update>`
+      : `<session_goal>\nThe user has set a goal for this session. Work until the requirements are satisfied or genuinely blocked. Provide concrete evidence in your final response for independent review. Only the user can change the goal.\n\nGoal: ${goal}\n</session_goal>`
   }
   const reason =
     status === GoalStatus.Paused
@@ -204,7 +204,7 @@ function goalFragment(
           ? "This session goal is stalled. Do not keep working toward it until the user resumes it."
           : status === GoalStatus.UsageLimited
             ? "This session goal is usage limited. Do not keep working toward it until the user resumes it."
-            : "This session goal has reached its token budget. Do not start further substantive work for it. Wrap up this turn soon: summarize useful progress, remaining work or blockers, and the next step for the user. Only mark complete if all required work is actually finished. A budget limit takes precedence over a requested pause."
+            : "This session goal has reached its token budget. Do not start further substantive work for it. Wrap up this turn soon: summarize useful progress, remaining work or blockers, and the next step for the user. A budget limit takes precedence over a requested pause."
   return `<session_goal_update>\n${reason}\n\nGoal: ${goal}\n</session_goal_update>`
 }
 

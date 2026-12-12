@@ -8,7 +8,6 @@ import { createEditFileTool } from "./edit-file.ts"
 import { dynamicToolExecution } from "./execution-descriptors.ts"
 import { createGlobTool } from "./glob.ts"
 import { createSkillTool } from "./skill.ts"
-import { createGoalTools, GOAL_TOOL_NAMES, type GoalToolService } from "./goal.ts"
 import { createGrepTool } from "./grep.ts"
 import { createMultiAgentTools, createSpawnAgentTool } from "./multi-agent.ts"
 import { createReadFileTool } from "./read-file.ts"
@@ -67,7 +66,6 @@ export type ToolFinalizeOptions = Readonly<{
   toolPolicy?: "chat_only"
   agentModelOverrides?: AgentModelOverrides
   skillTool?: RuntimeTool
-  hasActiveGoal?: boolean
   enabledTrustedTools: ReadonlySet<string>
   customToolMode: "function" | "native"
   wireProtocol: ToolWireProtocol
@@ -240,8 +238,6 @@ export function createToolRegistry(
       for (let index = 0; index < eligible.length; index++) {
         const entry = eligible[index]
         if (entry === undefined || entry[1].source.kind !== "trusted") continue
-        if (options.hasActiveGoal && GOAL_TOOL_NAMES.has(entry[0]))
-          eligible[index] = [entry[0], { ...entry[1], exposure: "direct" }]
         const runtime =
           entry[0] === "skill"
             ? options.skillTool
@@ -847,7 +843,6 @@ export function createDefaultTools(
     userShellEnv?: UserShellEnv
     execCommandLog?: (message: string) => void
     includeMultiAgent?: boolean
-    goalService?: GoalToolService
   }> = {},
 ): ReadonlyArray<RuntimeTool> {
   return [
@@ -872,9 +867,6 @@ export function createDefaultTools(
     createWebFetchTool(),
     createWebSearchTool(),
     createUserQuestionsTool(),
-    ...(input.goalService === undefined
-      ? []
-      : createGoalTools(input.goalService)),
     ...(input.includeMultiAgent === false
       ? []
       : [...createMultiAgentTools(), ...createThreadCollaborationTools()]),

@@ -30,7 +30,11 @@ import type {
   EngineSessionSummary,
 } from "../protocol/engine.ts"
 import type { UserShellEnv } from "../runtime/user-shell-env.ts"
-import { AcpRpcError, AcpStdioConnection } from "./engines/acp/stdio.ts"
+import {
+  type AcpCommand,
+  AcpRpcError,
+  AcpStdioConnection,
+} from "./engines/acp/stdio.ts"
 import { probeAcpConnection } from "./engines/acp/probe.ts"
 import { ConfigurationError } from "./config-errors.ts"
 import type { AcpEngineConfiguration } from "./engine-configuration.ts"
@@ -341,6 +345,29 @@ export class EngineRegistry {
           : undefined,
       ),
       settings,
+    }
+  }
+
+  async resolveGoalReviewCommand(
+    engineId: string,
+    cwd: string,
+  ): Promise<AcpCommand> {
+    const entry = this.#availableEngine(engineId)
+    const { settings } = entry
+    if (!settings || this.#closed)
+      throw new EngineRegistryError("Goal review engine is unavailable.")
+    const env = await this.#environment(cwd, settings)
+    if (
+      this.#closed ||
+      !entry.available ||
+      this.#entries.get(engineId) !== entry
+    )
+      throw new EngineRegistryError("Goal review engine changed during setup.")
+    return {
+      command: settings.command,
+      args: engineLaunchArgs(settings),
+      cwd,
+      env,
     }
   }
 

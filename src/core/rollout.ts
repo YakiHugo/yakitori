@@ -153,7 +153,7 @@ export type ThreadMessageConsumption = Readonly<{
   inputItemId: string
 }>
 
-export type AuxiliaryUsageSource = "session_title" | "x_search"
+export type AuxiliaryUsageSource = "session_title" | "x_search" | "goal_review"
 
 export type RolloutItem =
   | ThreadMessageAdmission

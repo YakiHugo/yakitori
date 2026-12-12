@@ -120,7 +120,6 @@ export function createSessionTurnFactory({
     ...createDefaultTools({
       userShellEnv,
       includeMultiAgent,
-      ...(includeMultiAgent ? { goalService: goalRuntime } : {}),
       execCommandLog: (message) => console.log(message),
     }),
     createModelSourceTool(providerConfiguration),
@@ -328,7 +327,7 @@ export function createSessionTurnFactory({
           ).agents,
         readModelTransport: () => publishedConfiguration.modelTransport,
         loadSessionGoal: async () =>
-          sideConversation ? undefined : goalRuntime.get(stored.metadata.id),
+          sideConversation ? undefined : goalRuntime.read(stored.metadata.id),
         modelClient: providerRegistry.createClient(),
         resolveModelRoute(selection, input, context) {
           // Embedders provide their own model contract. Subagents inherit
