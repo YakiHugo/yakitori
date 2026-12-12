@@ -6,6 +6,19 @@ export type ActivityBatchEntry = Extract<
   { kind: "reasoning" | "tool" | "hosted_tool" }
 >
 
+export function rawReasoningPreview(
+  entry: ActivityBatchEntry,
+): string | undefined {
+  if (
+    entry.kind !== "reasoning" ||
+    entry.status !== "streaming" ||
+    (entry.format !== undefined && entry.format !== "raw") ||
+    !entry.text.trim()
+  )
+    return undefined
+  return entry.text.length > 360 ? `…${entry.text.slice(-360)}` : entry.text
+}
+
 export type ConversationActivity =
   | Readonly<{ kind: "entry"; entry: ExecutionEntry }>
   | Readonly<{

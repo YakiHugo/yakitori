@@ -3,8 +3,8 @@ import { ChevronRight } from "lucide-react"
 import { useId } from "react"
 import type { ExecutionEntry } from "../../execution-view.ts"
 import { formatElapsed } from "../../lib/format.ts"
-import { useThreadScopeState } from "../../store/thread-scope-store.ts"
-import { useConversationScope } from "../conversation-scope.tsx"
+import { rawReasoningPreview } from "../../conversation-activity.ts"
+import { useActivityDetail } from "../activity-disclosure.ts"
 import { ReasoningTrace, reasoningSections } from "../reasoning-trace.tsx"
 import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
 import { Collapsible, CollapsibleTrigger } from "../ui/collapsible.tsx"
@@ -13,20 +13,14 @@ export function ReasoningCell({
   entry,
   workspaceRoot,
   apiBase,
-  onExpandedChange,
 }: Readonly<{
   entry: Extract<ExecutionEntry, { kind: "reasoning" }>
   workspaceRoot?: string | undefined
   apiBase?: string | undefined
-  onExpandedChange?: (open: boolean) => void
 }>) {
   const { t } = useTranslation()
-  const { threadId } = useConversationScope()
-  const [open, setOpen] = useThreadScopeState(
-    threadId,
-    `reasoning:${entry.itemId}`,
-    false,
-  )
+  const { open, onOpenChange } = useActivityDetail(entry)
+  const preview = open ? undefined : rawReasoningPreview(entry)
   const contentId = useId()
   if (!entry.incomplete && !entry.text.trim()) return null
   const summary = entry.format === "summary"
@@ -64,10 +58,7 @@ export function ReasoningCell({
   return (
     <Collapsible
       open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        onExpandedChange?.(next)
-      }}
+      onOpenChange={onOpenChange}
       className="group/reasoning"
     >
       <CollapsibleTrigger
@@ -77,9 +68,9 @@ export function ReasoningCell({
         <span>{label}</span>
         <ChevronRight className="size-3 transition-transform group-data-[state=open]/reasoning:rotate-90" />
       </CollapsibleTrigger>
-      {!summary && streaming && !open && entry.text.trim() ? (
+      {preview ? (
         <p className="line-clamp-2 max-w-prose break-words whitespace-pre-wrap text-detail text-muted-foreground [mask-image:linear-gradient(#000_65%,transparent)]">
-          {entry.text.length > 360 ? `…${entry.text.slice(-360)}` : entry.text}
+          {preview}
         </p>
       ) : null}
       <TranscriptDisclosureContent

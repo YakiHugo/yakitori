@@ -1,34 +1,39 @@
 import { Brain, ChevronRight, LoaderCircle, Wrench } from "lucide-react"
-import { useId, useState } from "react"
+import { type ReactNode, useId } from "react"
 import {
   type ActivityBatchEntry,
+  rawReasoningPreview,
   summarizeToolBatch,
 } from "../conversation-activity.ts"
-import { executionEntryKey } from "../execution-view.ts"
 import { cn } from "../lib/utils.ts"
-import { HostedToolCell } from "./cells/hosted-tool-cell.tsx"
-import { ReasoningCell } from "./cells/reasoning-cell.tsx"
-import { ToolCell } from "./cells/tool-cell.tsx"
-import { useConversationScope } from "./conversation-scope.tsx"
+import {
+  SingleActivityToggle,
+  useActivityBatchDisclosure,
+} from "./activity-disclosure.ts"
 import { TranscriptDisclosureContent } from "./transcript-disclosure.tsx"
-import { TranscriptPresenterSlot } from "./transcript-presenters.tsx"
 import { Collapsible, CollapsibleTrigger } from "./ui/collapsible.tsx"
 
 export function ActivityBatch({
   entries,
+  children,
 }: Readonly<{
+  children: ReactNode
   entries: readonly [ActivityBatchEntry, ...ActivityBatchEntry[]]
 }>) {
-  const { workspaceRoot, apiBase } = useConversationScope()
-  const [expanded, setExpanded] = useState<boolean>()
+  const { grouped, open, onOpenChange, explicitlyClosed } =
+    useActivityBatchDisclosure(entries)
   const contentId = useId()
   const tools = entries.filter((entry) => entry.kind === "tool")
   const hosted = entries.filter((entry) => entry.kind === "hosted_tool")
-  const streamingReasoning = entries.some(
+  const streamingReasoning = entries.findLast(
     (entry) => entry.kind === "reasoning" && entry.status === "streaming",
   )
+  const preview =
+    !open && !explicitlyClosed && streamingReasoning
+      ? rawReasoningPreview(streamingReasoning)
+      : undefined
   const active =
-    streamingReasoning ||
+    streamingReasoning !== undefined ||
     tools.some((entry) => entry.state === "requested") ||
     hosted.some(({ tool }) => tool.status === "running")
   const failed =
@@ -39,14 +44,6 @@ export function ActivityBatch({
     tools.some((entry) => entry.state === "interrupted") ||
     hosted.some(({ tool }) => tool.status === "interrupted")
   const hasProblem = failed || interrupted
-  const grouped = entries.length > 1
-  const streamingRaw = entries.some(
-    (entry) =>
-      entry.kind === "reasoning" &&
-      entry.status === "streaming" &&
-      (entry.format === undefined || entry.format === "raw"),
-  )
-  const open = !grouped || (expanded ?? streamingRaw)
   const summary =
     [
       tools.length > 0 ? summarizeToolBatch(tools) : undefined,
@@ -65,7 +62,7 @@ export function ActivityBatch({
   return (
     <Collapsible
       open={open}
-      onOpenChange={setExpanded}
+      onOpenChange={onOpenChange}
       className="activity-batch group/activity-batch"
       data-grouped={grouped}
     >
@@ -82,7 +79,11 @@ export function ActivityBatch({
             className={cn("size-4 shrink-0", active && "animate-spin")}
           />
           <span
-            className={cn("min-w-0 truncate", active && "tool-running-label")}
+            className={cn(
+              "min-w-0 truncate",
+              preview && "max-w-1/2 shrink-0",
+              active && "tool-running-label",
+            )}
           >
             {summary}
           </span>
@@ -95,6 +96,14 @@ export function ActivityBatch({
             aria-hidden="true"
             className="size-3.5 shrink-0 transition-transform group-data-[state=open]/activity-batch:rotate-90"
           />
+          {preview ? (
+            <span
+              aria-hidden="true"
+              className="min-w-0 truncate text-muted-foreground"
+            >
+              {preview}
+            </span>
+          ) : null}
         </CollapsibleTrigger>
       ) : null}
       <TranscriptDisclosureContent
@@ -107,37 +116,11 @@ export function ActivityBatch({
           aria-label={grouped ? "Activity details" : undefined}
           tabIndex={grouped ? 0 : undefined}
         >
-          {entries.map((entry) => (
-            <TranscriptPresenterSlot
-              key={executionEntryKey(entry)}
-              name="entry"
-              context={{ entry }}
-              fallback={
-                entry.kind === "reasoning" ? (
-                  <ReasoningCell
-                    entry={entry}
-                    workspaceRoot={workspaceRoot}
-                    apiBase={apiBase}
-                    onExpandedChange={(next) => {
-                      if (next) setExpanded(true)
-                    }}
-                  />
-                ) : entry.kind === "hosted_tool" ? (
-                  <HostedToolCell entry={entry} />
-                ) : (
-                  <ToolCell
-                    entry={entry}
-                    workspaceRoot={workspaceRoot}
-                    apiBase={apiBase}
-                    separateMedia
-                    onExpandedChange={(next) => {
-                      if (next) setExpanded(true)
-                    }}
-                  />
-                )
-              }
-            />
-          ))}
+          <SingleActivityToggle.Provider
+            value={grouped ? undefined : onOpenChange}
+          >
+            {children}
+          </SingleActivityToggle.Provider>
         </section>
       </TranscriptDisclosureContent>
     </Collapsible>
