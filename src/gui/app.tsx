@@ -10,7 +10,7 @@ import { HistoryMatchDialog } from "./components/history-match-dialog.tsx"
 import { NewSessionWelcome } from "./components/new-session-welcome.tsx"
 import { PreferencesEffects } from "./components/preferences-effects.tsx"
 import { QueuedInputs } from "./components/queued-inputs.tsx"
-import { GoalBar, GoalEditor } from "./components/session-goal.tsx"
+import { GoalBar } from "./components/session-goal.tsx"
 import {
   EngineSessionSummary,
   SessionSummary,
@@ -172,19 +172,14 @@ export function App() {
           ) : externalSession !== undefined ? (
             <EngineConversation key={externalThreadId} />
           ) : (
-            <div className="flex min-h-0 flex-1">
-              <div className="flex min-w-0 flex-1 flex-col">
-                <Transcript
-                  loading={hydrating}
-                  emptyState={emptySession ? <NewSessionWelcome /> : undefined}
-                >
-                  {hydrating ? null : <QueuedInputs />}
-                  {hydrating ? null : <GoalBar />}
-                  <SessionComposer route={route} />
-                </Transcript>
-              </div>
-              {hasSession && !hydrating ? <GoalEditor /> : null}
-            </div>
+            <Transcript
+              loading={hydrating}
+              emptyState={emptySession ? <NewSessionWelcome /> : undefined}
+            >
+              {hydrating ? null : <QueuedInputs />}
+              {hydrating ? null : <GoalBar />}
+              <SessionComposer route={route} />
+            </Transcript>
           )}
         </main>
       </WorkspaceFrame>

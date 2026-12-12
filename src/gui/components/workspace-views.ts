@@ -5,6 +5,7 @@ import {
   MessageCirclePlus,
   Monitor,
   Plus,
+  Target,
   Users,
 } from "lucide-react"
 import type { Message, Translate } from "../i18n/messages.ts"
@@ -29,6 +30,7 @@ export const workspaceViews = {
 
 export function workspaceTabPresentation(tab: WorkspaceTab, t: Translate) {
   if (tab.kind === "launcher") return { label: t("New tab"), icon: Plus }
+  if (tab.kind === "goal") return { label: t("Goal"), icon: Target }
   if (tab.kind === "skill")
     return { label: tab.name, icon: Files, title: tab.path }
   if (tab.kind === "file")
