@@ -684,6 +684,152 @@ describe("external app session persistence", () => {
     }
   })
 
+  it("publishes and replays only queue edits after an older snapshot, including a restart pause", async () => {
+    const database = await databasePath()
+    const external = testEngine()
+    const live: EngineSessionChange[] = []
+    const publish = (change: EngineSessionChange) => live.push(change)
+    let service = createExternalSessionService({
+      database,
+      engine: external.engine,
+      publish,
+    })
+    try {
+      const { id } = await service.create({ cwd: "/project" })
+      external.emit({ type: "turn.status", turnId: "turn", status: "running" })
+      const text = "unchanged draft ".repeat(1024)
+      const first = await service.send(id, { requestId: "first", text })
+      if (first.status !== "queued") throw new Error("Expected queued input")
+      const snapshot = service.read(id)?.queue
+      if (!snapshot) throw new Error("Expected queue snapshot")
+      const cursor = service.cursor(id)
+      // Simulate the last full snapshot written by a previous release.
+      using writer = new DatabaseSync(database)
+      writer
+        .prepare(
+          "UPDATE external_changes SET queue=? WHERE session_id=? AND seq=?",
+        )
+        .run(JSON.stringify(snapshot), id, cursor)
+      const second = await service.send(id, { requestId: "next", text: "old" })
+      if (second.status !== "queued") throw new Error("Expected queued input")
+      const { queueId } = second
+      const queueIds = [queueId, first.queueId]
+      await service.queue(id, { action: "reorder", queueIds })
+      await service.queue(id, { action: "update", queueId, text: "new" })
+      await service.queue(id, { action: "cancel", queueId })
+      await service.close()
+      service = createExternalSessionService({
+        database,
+        engine: testEngine().engine,
+        publish,
+      })
+      const [legacy, ...changes] = service.changes(id, cursor - 1).changes
+      expect(legacy?.queue).toEqual(snapshot)
+      expect(changes).toEqual(live.filter((change) => change.seq > cursor))
+      expect(JSON.stringify(changes)).not.toContain(text)
+      const item = {
+        id: queueId,
+        requestId: "next",
+        createdAt: expect.any(Number),
+      }
+      expect(changes.map((change) => change.queueDelta)).toEqual([
+        {
+          op: "upsert",
+          item: { ...item, text: "old" },
+          index: 1,
+          paused: false,
+        },
+        { op: "reorder", queueIds, paused: false },
+        {
+          op: "upsert",
+          item: { ...item, text: "new" },
+          index: 0,
+          paused: false,
+        },
+        { op: "remove", queueId, paused: false },
+        { op: "state", paused: true },
+      ])
+      const rows = writer
+        .prepare(
+          "SELECT queue FROM external_changes WHERE session_id=? AND seq>? ORDER BY seq",
+        )
+        .all(id, cursor)
+      expect(rows.map(({ queue }) => JSON.parse(String(queue)))).toEqual(
+        changes.map((change) => change.queueDelta),
+      )
+      expect(service.read(id)?.queue).toEqual({ ...snapshot, paused: true })
+    } finally {
+      await service.close()
+    }
+  })
+
+  it("reports the edited prompt after a lost queue dispatch and retains its original retry identity across restart", async () => {
+    const database = await databasePath()
+    const external = testEngine()
+    const live: EngineSessionChange[] = []
+    let service = createExternalSessionService({
+      database,
+      engine: external.engine,
+      publish: (change) => live.push(change),
+    })
+    try {
+      const { id } = await service.create({ cwd: "/project" })
+      const cursor = service.cursor(id)
+      const original = { requestId: "one", text: "original" }
+      const queued = await service.send(id, original, "queue")
+      if (queued.status !== "queued") throw new Error("Missing queued input")
+      const { queueId } = queued
+      const content = createUserInput("edited")
+      const edited = { requestId: "one", text: content.text, content }
+      await service.queue(id, {
+        action: "update",
+        queueId,
+        text: content.text,
+        content,
+      })
+      external.failNext()
+      await expect(
+        service.queue(id, { action: "start", queueId }),
+      ).rejects.toThrow("Connection lost")
+      expect(external.sends).toEqual([edited])
+      const receipts = live.flatMap((change) => change.receipts ?? [])
+      expect(receipts).toEqual([
+        { requestId: "one", status: "queued", queueId, input: original },
+        { requestId: "one", status: "pending", input: edited },
+        {
+          requestId: "one",
+          status: "unknown",
+          reason: "Connection lost after write",
+          input: edited,
+        },
+      ])
+      await service.close()
+      const next = testEngine()
+      service = createExternalSessionService({ database, engine: next.engine })
+      const saved = service.read(id)
+      if (!saved) throw new Error("Missing session")
+      expect(saved.queue).toBeUndefined()
+      expect(
+        projectEngineSession({ ...saved, session: service.summary(id) })
+          .uncertain,
+      ).toEqual([receipts.at(-1)])
+      expect(service.changes(id, cursor).changes).toEqual(
+        live.filter((change) => change.seq > cursor),
+      )
+      expect(await service.send(id, original)).toEqual({
+        status: "rejected",
+        reason: "outcome_unknown",
+      })
+      expect(await service.send(id, edited)).toEqual({
+        status: "rejected",
+        reason: "request_conflict",
+      })
+      expect(next.sends).toHaveLength(0)
+    } finally {
+      await service.close()
+    }
+  })
+
   it("records real terminal and permission resolution events and deduplicates concurrent admission", async () => {
     const external = testEngine()
     const notifications: string[] = []
@@ -1058,11 +1204,16 @@ it("shows the authored prompt once in the transcript and search after a promoted
         },
       ],
     )
-    await service.send(child.id, {
-      requestId: "quoted",
+    const original = { requestId: "quoted", text: "old draft" }
+    const queued = await service.send(child.id, original, "queue")
+    if (queued.status !== "queued") throw new Error("Missing queued input")
+    await service.queue(child.id, {
+      action: "update",
+      queueId: queued.queueId,
       text: content.text,
       content,
     })
+    await service.queue(child.id, { action: "start", queueId: queued.queueId })
     const prefix = external.sends.at(-1)?.sidePromptPrefix
     if (!prefix) throw new Error("Expected side chat context on the wire")
     expect(prefix).toContain("quoted-context-only")
@@ -1118,6 +1269,16 @@ it("shows the authored prompt once in the transcript and search after a promoted
     ])
     const saved = service.read(child.id)
     if (!saved) throw new Error("Missing promoted session")
+    expect(saved.requests[0]).toMatchObject({
+      status: "terminal",
+      input: { text: "Explain this", content },
+    })
+    expect(await service.send(child.id, original)).toEqual({
+      status: "accepted",
+      turnId: "turn-quoted",
+      replayed: true,
+    })
+    expect(external.sends).toHaveLength(1)
     const entries = projectEngineSession({
       ...saved,
       session: { ...service.summary(child.id), ...saved.session },

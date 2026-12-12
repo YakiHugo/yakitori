@@ -1,7 +1,11 @@
 import type {
+  EngineQueueDelta,
+  EngineQueuedInput,
   EngineSessionChange,
+  EngineSessionQueue,
   EngineSessionSnapshot,
 } from "../../protocol/engine.ts"
+import { isInputContent } from "../../protocol/user-input.ts"
 import { createEngineSessionProjection } from "../../shared/acp-execution-view.ts"
 import type { AppRpcClient } from "../lib/rpc-client.ts"
 
@@ -11,6 +15,80 @@ type EngineStreamClient = Pick<
 >
 
 const owners = new WeakMap<EngineStreamClient, Map<string, number>>()
+
+function applyQueueDelta(
+  queue: EngineSessionQueue | undefined,
+  delta: EngineQueueDelta,
+): EngineSessionQueue | undefined {
+  if (typeof delta?.paused !== "boolean") return
+  let items = queue?.items ?? []
+  if (!items.length && delta.op !== "upsert") return
+  switch (delta.op) {
+    case "upsert": {
+      const { item, index } = delta
+      if (
+        typeof item?.id !== "string" ||
+        !item.id ||
+        typeof item.requestId !== "string" ||
+        !item.requestId ||
+        typeof item.text !== "string" ||
+        !Number.isSafeInteger(item.createdAt) ||
+        (item.content !== undefined && !isInputContent(item.content)) ||
+        !Number.isSafeInteger(index) ||
+        index < 0
+      )
+        return
+      const previous = items.find(
+        (entry) => entry.id === item.id || entry.requestId === item.requestId,
+      )
+      if (
+        previous &&
+        (previous.id !== item.id || previous.requestId !== item.requestId)
+      )
+        return
+      const updated = items.filter(({ id }) => id !== item.id)
+      if (index > updated.length) return
+      updated.splice(index, 0, item)
+      items = updated
+      break
+    }
+    case "remove": {
+      const index = items.findIndex(({ id }) => id === delta.queueId)
+      if (index < 0) return
+      items = items.toSpliced(index, 1)
+      break
+    }
+    case "reorder": {
+      if (
+        !Array.isArray(delta.queueIds) ||
+        delta.queueIds.length !== items.length
+      )
+        return
+      const remaining = new Map(items.map((item) => [item.id, item]))
+      const ordered: EngineQueuedInput[] = []
+      for (const id of delta.queueIds) {
+        const item = remaining.get(id)
+        if (!item) return
+        remaining.delete(id)
+        ordered.push(item)
+      }
+      items = ordered
+      break
+    }
+    case "state":
+      break
+    default:
+      return
+  }
+  const { paused, failure } = delta
+  if (
+    failure !== undefined &&
+    (typeof failure?.reason !== "string" ||
+      !items.some(({ id }) => id === failure.queueId))
+  )
+    return
+  return { items, paused, ...(failure ? { failure } : {}) }
+}
 
 export function openEngineSessionStream(
   rpc: EngineStreamClient,
@@ -42,6 +120,14 @@ export function openEngineSessionStream(
     if (!next) return
     let { session, requests, queue } = snapshot
     while (next) {
+      // An inapplicable delta is a gap. Leave its cursor and receipt pending
+      // for catch-up and the same bounded snapshot recovery as a missing frame.
+      if (next.queueDelta !== undefined) {
+        const updated = applyQueueDelta(queue, next.queueDelta)
+        if (!updated) break
+        queue = updated.items.length ? updated : undefined
+      } else if (next.queue)
+        queue = next.queue.items.length ? next.queue : undefined
       pending.delete(next.seq)
       cursor = next.seq
       if (next.event) {
@@ -60,9 +146,9 @@ export function openEngineSessionStream(
           updated.set(receipt.requestId, receipt)
         requests = [...updated.values()]
       }
-      if (next.queue) queue = next.queue
       next = pending.get(cursor + 1)
     }
+    if (cursor === (snapshot.cursor ?? 0)) return
     // The renderer consumes the projection. Materialize an immutable raw transcript
     // only when a caller explicitly requests one, at this snapshot's watermark.
     const captured = log
@@ -167,7 +253,9 @@ export function openEngineSessionStream(
     if (closed || change.sessionId !== id || change.seq <= cursor) return
     pending.set(change.seq, change)
     apply([])
-    if (snapshot && pending.size) void refresh()
+    // A failed snapshot read leaves the stream unseeded. The next push is
+    // also a recovery signal, without a tight retry loop while the server is busy.
+    if (!sync && pending.size) void refresh()
   })
   if (initialSnapshot) seed(initialSnapshot)
   return {

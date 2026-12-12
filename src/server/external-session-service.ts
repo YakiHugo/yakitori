@@ -4,6 +4,7 @@ import type {
   EngineInheritedContext,
   EngineQueueAction,
   EngineQueuedInput,
+  EngineQueueOperation,
   EngineSendResult,
   EngineSessionChange,
   EngineSessionQueue,
@@ -102,6 +103,18 @@ export type ExternalRequest = Readonly<{
   queueId?: string
   reason?: string
 }>
+
+// Queue edits and captured attachments can change what we send. Only the
+// original admission owns retry identity, and it stays out of the public view.
+type StoredRequest = ExternalRequest & Readonly<{ originalInput?: EngineInput }>
+type PendingRequest = StoredRequest & Readonly<{ status: "pending" }>
+
+function publicReceipt(request: StoredRequest): ExternalRequest {
+  if (!request.originalInput) return request
+  const { originalInput: _, ...receipt } = request
+  return receipt
+}
+
 export type ExternalSessionRead = Readonly<{
   session: ExternalAppSession
   cursor: number
@@ -208,9 +221,7 @@ export class ExternalSessionService {
       // A process restart is not evidence that the external engine stopped. Keep
       // unfinished submissions explicitly unknown rather than automatically retry.
       for (const session of this.list()) {
-        const queue = this.#readQueue(session.id)
-        if (queue?.items.length && !queue.paused)
-          this.#saveQueue(session.id, { ...queue, paused: true })
+        this.#pauseQueue(session.id)
         for (const request of this.#requests(session.id)) {
           if (request.status !== "pending" && request.status !== "accepted")
             continue
@@ -711,7 +722,7 @@ export class ExternalSessionService {
       session,
       cursor: this.cursor(id),
       events,
-      requests: this.#requests(id),
+      requests: this.#requests(id).map(publicReceipt),
       history: "observed",
       ...this.#queueSnapshot(id),
     }
@@ -807,10 +818,10 @@ export class ExternalSessionService {
       )
       .get(id, input.requestId)
     const existing = row
-      ? (JSON.parse(String(row.data)) as ExternalRequest)
+      ? (JSON.parse(String(row.data)) as StoredRequest)
       : undefined
     if (existing !== undefined) {
-      if (!isDeepStrictEqual(existing.input, input))
+      if (!isDeepStrictEqual(existing.originalInput ?? existing.input, input))
         return { status: "rejected", reason: "request_conflict" }
       if (existing.status === "queued" && existing.queueId)
         return { status: "queued", queueId: existing.queueId }
@@ -854,19 +865,18 @@ export class ExternalSessionService {
       return this.#enqueue(id, input, running || starting)
     // Persist the intent before crossing the process boundary. Any exception
     // after this fence leaves an unknown outcome which cannot be blindly sent.
-    if (
-      !this.#saveRequest(id, {
-        requestId: input.requestId,
-        input,
-        status: "pending",
-      })
-    )
+    const pending: PendingRequest = {
+      requestId: input.requestId,
+      input,
+      status: "pending",
+    }
+    if (!this.#saveRequest(id, pending))
       return {
         status: "rejected",
         reason: "Restore this conversation before sending a message.",
       }
     this.#queueReady.delete(id)
-    return this.#send(id, input)
+    return this.#send(id, pending)
   }
 
   #readQueue(id: string): EngineSessionQueue | undefined {
@@ -884,9 +894,11 @@ export class ExternalSessionService {
   #writeQueue(
     id: string,
     queue: EngineSessionQueue,
-    receipt?: ExternalRequest,
+    operation: EngineQueueOperation,
+    receipt?: StoredRequest,
   ): EngineSessionChange {
-    if (queue.items.length)
+    const { items, ...state } = queue
+    if (items.length)
       this.#database
         .prepare(`
         INSERT INTO external_input_queues VALUES (?,?)
@@ -902,17 +914,22 @@ export class ExternalSessionService {
       this.#database,
       id,
       undefined,
-      receipt ? [receipt] : undefined,
+      receipt ? [publicReceipt(receipt)] : undefined,
       undefined,
-      queue,
+      { ...state, ...operation },
     )
   }
 
-  #saveQueue(id: string, queue: EngineSessionQueue, receipt?: ExternalRequest) {
+  #saveQueue(
+    id: string,
+    queue: EngineSessionQueue,
+    operation: EngineQueueOperation,
+    receipt?: StoredRequest,
+  ) {
     this.#database.exec("BEGIN IMMEDIATE")
     let change: EngineSessionChange
     try {
-      change = this.#writeQueue(id, queue, receipt)
+      change = this.#writeQueue(id, queue, operation, receipt)
       this.#database.exec("COMMIT")
     } finally {
       if (this.#database.isTransaction) this.#database.exec("ROLLBACK")
@@ -976,6 +993,7 @@ export class ExternalSessionService {
             !(followsTurn && (active || this.#queueReady.has(id))),
           ...(queue?.failure ? { failure: queue.failure } : {}),
         },
+        { op: "upsert", item, index: queue?.items.length ?? 0 },
         { input, requestId: input.requestId, queueId, status: "queued" },
       )
       saved = true
@@ -997,12 +1015,16 @@ export class ExternalSessionService {
           queue.items.some(({ id }) => !order.has(id))
         )
           return false
-        this.#saveQueue(id, {
-          ...queue,
-          items: queue.items.toSorted(
-            (a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0),
-          ),
-        })
+        this.#saveQueue(
+          id,
+          {
+            ...queue,
+            items: queue.items.toSorted(
+              (a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0),
+            ),
+          },
+          { op: "reorder", queueIds: action.queueIds },
+        )
         return true
       }
       const item = queue.items.find(({ id }) => id === action.queueId)
@@ -1019,6 +1041,7 @@ export class ExternalSessionService {
             items: queue.items.filter(({ id }) => id !== item.id),
             ...(failure && failure.queueId !== item.id ? { failure } : {}),
           },
+          { op: "remove", queueId: item.id },
           { ...receipt, status: "rejected", reason: "queue_cancelled" },
         )
         return true
@@ -1034,7 +1057,9 @@ export class ExternalSessionService {
       try {
         this.#checkAccepting(id)
         const current = this.#readQueue(id)
-        if (!current?.items.some((entry) => entry.id === item.id)) return false
+        if (!current) return false
+        const index = current.items.findIndex((entry) => entry.id === item.id)
+        if (index < 0) return false
         const { content: _content, ...metadata } = item
         const content =
           prepared && action.content
@@ -1046,13 +1071,15 @@ export class ExternalSessionService {
           ...(content === undefined ? {} : { content }),
         }
         const { failure, ...remaining } = current
-        this.#saveQueue(id, {
-          ...remaining,
-          ...(failure && failure.queueId !== item.id ? { failure } : {}),
-          items: current.items.map((entry) =>
-            entry.id === item.id ? updated : entry,
-          ),
-        })
+        this.#saveQueue(
+          id,
+          {
+            ...remaining,
+            ...(failure && failure.queueId !== item.id ? { failure } : {}),
+            items: current.items.with(index, updated),
+          },
+          { op: "upsert", item: updated, index },
+        )
         saved = true
         return true
       } finally {
@@ -1087,25 +1114,35 @@ export class ExternalSessionService {
       this.#requests(id).some(({ status }) => status === "pending")
     )
       return false
-    const { input, requestId } = this.#queuedReceipt(id, item)
+    const receipt = this.#queuedReceipt(id, item)
+    const input = {
+      requestId: receipt.requestId,
+      text: item.text,
+      ...(item.content === undefined ? {} : { content: item.content }),
+    }
+    const pending: PendingRequest = {
+      requestId: receipt.requestId,
+      input,
+      status: "pending",
+      ...(isDeepStrictEqual(input, receipt.input)
+        ? {}
+        : { originalInput: receipt.input }),
+    }
     // Retire the queue item and persist its send intent in the same transaction.
     // A crash beyond this point leaves a receipt to reconcile without replaying.
     this.#saveQueue(
       id,
       { items: queue.items.filter(({ id }) => id !== item.id), paused: false },
-      { input, requestId, status: "pending" },
+      { op: "remove", queueId: item.id },
+      pending,
     )
     try {
-      const result = await this.#send(
-        id,
-        {
-          requestId,
-          text: item.text,
-          ...(item.content === undefined ? {} : { content: item.content }),
-        },
-        input,
-        { item, index: queue.items.indexOf(item), paused: queue.paused },
-      )
+      const result = await this.#send(id, pending, {
+        item,
+        receipt,
+        index: queue.items.indexOf(item),
+        paused: queue.paused,
+      })
       if (result.status === "accepted") {
         this.#scheduleQueue(id)
         return true
@@ -1129,7 +1166,7 @@ export class ExternalSessionService {
     this.#queueReady.delete(id)
     const queue = this.#readQueue(id)
     if (queue?.items.length && !queue.paused)
-      this.#saveQueue(id, { ...queue, paused: true })
+      this.#saveQueue(id, { ...queue, paused: true }, { op: "state" })
   }
 
   #scheduleQueue(id: string) {
@@ -1167,20 +1204,25 @@ export class ExternalSessionService {
 
   async #send(
     id: string,
-    input: EngineInput,
-    receiptInput = input,
-    queued?: { item: EngineQueuedInput; index: number; paused: boolean },
+    pending: PendingRequest,
+    queued?: {
+      item: EngineQueuedInput
+      receipt: ExternalRequest
+      index: number
+      paused: boolean
+    },
   ): Promise<EngineSendResult> {
+    const { input } = pending
     let prepared: PreparedAttachments | undefined
     let dispatched = false
     const reject = (reason: string): EngineSendResult => {
-      const receipt = { requestId: input.requestId, input: receiptInput }
       if (queued) {
         const deferred = reason === "pending_interaction"
         if (!deferred) this.#queueReady.delete(id)
         const current = this.#readQueue(id)
         const items = [...(current?.items ?? [])]
-        items.splice(queued.index, 0, queued.item)
+        const index = Math.min(queued.index, items.length)
+        items.splice(index, 0, queued.item)
         this.#saveQueue(
           id,
           {
@@ -1194,9 +1236,10 @@ export class ExternalSessionService {
               ? { failure: { queueId: queued.item.id, reason } }
               : {}),
           },
-          { ...receipt, status: "queued", queueId: queued.item.id },
+          { op: "upsert", item: queued.item, index },
+          queued.receipt,
         )
-      } else this.#saveRequest(id, { ...receipt, status: "rejected", reason })
+      } else this.#saveRequest(id, { ...pending, status: "rejected", reason })
       return { status: "rejected", reason }
     }
     try {
@@ -1289,8 +1332,7 @@ export class ExternalSessionService {
             ? "terminal"
             : "accepted"
       this.#saveRequest(id, {
-        requestId: input.requestId,
-        input: receiptInput,
+        ...pending,
         status,
         turnId: result.turnId,
       })
@@ -1311,8 +1353,7 @@ export class ExternalSessionService {
         reject(reason)
       } else
         this.#saveRequest(id, {
-          requestId: input.requestId,
-          input: receiptInput,
+          ...pending,
           status: "unknown",
           reason,
         })
@@ -1677,7 +1718,11 @@ export class ExternalSessionService {
       if (queueOutcome === "paused") {
         const queue = this.#readQueue(id)
         if (queue?.items.length && !queue.paused)
-          queueChange = this.#writeQueue(id, { ...queue, paused: true })
+          queueChange = this.#writeQueue(
+            id,
+            { ...queue, paused: true },
+            { op: "state" },
+          )
       }
       this.#database.exec("COMMIT")
     } finally {
@@ -1784,10 +1829,10 @@ export class ExternalSessionService {
           )
           .all(id, event.turnId)
         for (const row of matching) {
-          const request = JSON.parse(String(row.data)) as ExternalRequest
-          const updated: ExternalRequest = { ...request, status }
+          const request = JSON.parse(String(row.data)) as StoredRequest
+          const updated: StoredRequest = { ...request, status }
           this.#writeRequest(id, updated)
-          receipts.push(updated)
+          receipts.push(publicReceipt(updated))
         }
       }
     }
@@ -1859,13 +1904,13 @@ export class ExternalSessionService {
     }
   }
 
-  #requests(id: string): ExternalRequest[] {
+  #requests(id: string): StoredRequest[] {
     return this.#database
       .prepare(
         "SELECT data FROM external_requests WHERE session_id = ? ORDER BY rowid",
       )
       .all(id)
-      .map((row) => JSON.parse(String(row.data)) as ExternalRequest)
+      .map((row) => JSON.parse(String(row.data)) as StoredRequest)
   }
 
   #presentation(id: string) {
@@ -1880,7 +1925,7 @@ export class ExternalSessionService {
       .get(id)
   }
 
-  #saveRequest(id: string, request: ExternalRequest): boolean {
+  #saveRequest(id: string, request: StoredRequest): boolean {
     this.#database.exec("BEGIN IMMEDIATE")
     let change: EngineSessionChange
     try {
@@ -1892,7 +1937,9 @@ export class ExternalSessionService {
       )
         return false
       this.#writeRequest(id, request)
-      change = recordExternalChange(this.#database, id, undefined, [request])
+      change = recordExternalChange(this.#database, id, undefined, [
+        publicReceipt(request),
+      ])
       this.#database.exec("COMMIT")
     } finally {
       if (this.#database.isTransaction) this.#database.exec("ROLLBACK")
@@ -1901,7 +1948,7 @@ export class ExternalSessionService {
     return true
   }
 
-  #writeRequest(id: string, request: ExternalRequest): void {
+  #writeRequest(id: string, request: StoredRequest): void {
     this.#database
       .prepare(
         "INSERT INTO external_requests (session_id, request_id, data) VALUES (?, ?, ?) ON CONFLICT(session_id, request_id) DO UPDATE SET data = excluded.data",

@@ -190,6 +190,17 @@ export type EngineSessionQueue = Readonly<{
   failure?: Readonly<{ queueId: string; reason: string }>
 }>
 
+// Apply in session change order. Each delta replaces the pause and failure
+// state; an upsert's index is the item's position in the resulting queue.
+export type EngineQueueOperation =
+  | Readonly<{ op: "upsert"; item: EngineQueuedInput; index: number }>
+  | Readonly<{ op: "remove"; queueId: string }>
+  | Readonly<{ op: "reorder"; queueIds: readonly string[] }>
+  | Readonly<{ op: "state" }>
+
+export type EngineQueueDelta = Omit<EngineSessionQueue, "items"> &
+  EngineQueueOperation
+
 export type EngineQueueAction =
   | Readonly<{
       action: "update"
@@ -234,6 +245,8 @@ export type EngineSessionChange = Readonly<{
   event?: EngineSessionSnapshot["events"][number]
   receipts?: EngineSessionSnapshot["requests"]
   session?: EngineSessionSummary
+  queueDelta?: EngineQueueDelta
+  // Existing journals may contain a full replacement at this cursor.
   queue?: EngineSessionQueue
 }>
 export type EngineChangePage = Readonly<{

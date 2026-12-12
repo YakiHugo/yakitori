@@ -1,15 +1,17 @@
 import type { DatabaseSync } from "node:sqlite"
 import type {
   EngineChangePage,
+  EngineQueueDelta,
   EngineSessionActivity,
   EngineSessionChange,
-  EngineSessionSnapshot,
   EngineSessionQueue,
+  EngineSessionSnapshot,
   EngineSessionSummary,
 } from "../protocol/engine.ts"
 
 type Observed = EngineSessionSnapshot["events"][number]
 type Receipt = EngineSessionSnapshot["requests"][number]
+type ReceiptPatch = Omit<Receipt, "input"> | Receipt
 
 export function initializeExternalSessionChanges(db: DatabaseSync): void {
   db.exec(`
@@ -220,7 +222,7 @@ export function recordExternalChange(
   event?: Observed,
   receipts?: readonly Receipt[],
   session?: EngineSessionSummary,
-  queue?: EngineSessionQueue,
+  queueDelta?: EngineQueueDelta,
 ): EngineSessionChange {
   // Catalog-only changes can be written in autocommit mode. Selecting the head
   // inside INSERT serializes allocation with the trigger that advances it.
@@ -233,10 +235,18 @@ export function recordExternalChange(
       id,
       event?.seq ?? null,
       receipts?.length
-        ? JSON.stringify(receipts.map(({ input: _, ...receipt }) => receipt))
+        ? JSON.stringify(
+            // A rejected dequeue may be edited and dispatched again. Preserve
+            // each attempt at its own cursor, even if the final receipt changes.
+            receipts.map(({ input, ...receipt }) =>
+              queueDelta && receipt.status === "pending"
+                ? { ...receipt, input }
+                : receipt,
+            ),
+          )
         : null,
       session ? JSON.stringify(session) : null,
-      queue === undefined ? null : JSON.stringify(queue),
+      queueDelta === undefined ? null : JSON.stringify(queueDelta),
       id,
     )
   if (!row) throw new Error("External change was not recorded.")
@@ -248,7 +258,7 @@ export function recordExternalChange(
     ...(event ? { event } : {}),
     ...(receipts?.length ? { receipts } : {}),
     ...(session ? { session } : {}),
-    ...(queue ? { queue } : {}),
+    ...(queueDelta ? { queueDelta } : {}),
   }
 }
 
@@ -265,23 +275,33 @@ export function readExternalChanges(
     WHERE c.session_id=? AND c.seq>? ORDER BY c.seq LIMIT 128`)
     .all(id, afterSeq)
   const changes = rows.map((row) => {
+    // Earlier rows in this column contain the entire queue at that cursor.
+    const queue =
+      row.queue === null
+        ? undefined
+        : (JSON.parse(String(row.queue)) as
+            | EngineQueueDelta
+            | EngineSessionQueue)
     const receipts =
       row.receipts === null
         ? undefined
-        : (JSON.parse(String(row.receipts)) as Omit<Receipt, "input">[]).map(
-            (patch) => {
-              const data = db
-                .prepare(
-                  "SELECT json_extract(data,'$.input') AS input FROM external_requests WHERE session_id=? AND request_id=?",
-                )
-                .get(id, patch.requestId)
-              if (!data) throw new Error("Missing external request for change")
-              return {
-                ...patch,
-                input: JSON.parse(String(data.input)) as Receipt["input"],
-              }
-            },
-          )
+        : (JSON.parse(String(row.receipts)) as ReceiptPatch[]).map((patch) => {
+            if ("input" in patch) return patch
+            const data = db
+              .prepare(
+                "SELECT coalesce(json_extract(data,?),json_extract(data,'$.input')) AS input FROM external_requests WHERE session_id=? AND request_id=?",
+              )
+              .get(
+                patch.status === "queued" ? "$.originalInput" : "$.input",
+                id,
+                patch.requestId,
+              )
+            if (!data) throw new Error("Missing external request for change")
+            return {
+              ...patch,
+              input: JSON.parse(String(data.input)) as Receipt["input"],
+            }
+          })
     return {
       sessionId: id,
       seq: Number(row.seq),
@@ -292,9 +312,7 @@ export function readExternalChanges(
         ? {}
         : { session: JSON.parse(String(row.summary)) as EngineSessionSummary }),
       ...(receipts ? { receipts } : {}),
-      ...(row.queue === null
-        ? {}
-        : { queue: JSON.parse(String(row.queue)) as EngineSessionQueue }),
+      ...(queue && ("op" in queue ? { queueDelta: queue } : { queue })),
     }
   })
   return { changes, watermark }
