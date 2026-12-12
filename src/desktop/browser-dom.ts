@@ -248,8 +248,8 @@ export function readBrowserTextPage(input: {
   }
 }
 
-export function sampleBrowserPageContent() {
-  const text = document.body?.innerText.trim() ?? ""
+export function sampleBrowserPageContent(includeText: boolean) {
+  const text = includeText ? (document.body?.innerText.trim() ?? "") : ""
   return {
     state: document.readyState,
     length: text.length,

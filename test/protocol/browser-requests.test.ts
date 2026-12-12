@@ -14,6 +14,17 @@ const target = {
   instanceId: "browser_target_00000000-0000-4000-8000-000000000001",
 }
 
+it("preserves a pinned document, including revision zero, and rejects invalid revisions", () => {
+  const click = (documentRevision: unknown) => ({
+    action: "click",
+    reference: "e1",
+    target: { ...target, documentRevision },
+  })
+  expect(parseBrowserRequest(click(0))).toEqual(click(0))
+  for (const value of [-1, 0.5, null, "0", Number.MAX_SAFE_INTEGER + 1])
+    expect(() => parseBrowserRequest(click(value))).toThrow(BrowserControlError)
+})
+
 it.each([
   {
     name: "drag action",

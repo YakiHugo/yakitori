@@ -207,6 +207,46 @@ describe("world state", () => {
     expect(disabledRouting).not.toContain("untrusted external data")
   })
 
+  it("updates desktop guidance when image support changes with the same tools", () => {
+    const session = SessionConfiguration.create({
+      promptCacheKey: "session-cache",
+      selection: { provider: "codex", model: "gpt-5.6-sol" },
+      workspaceRoot: "/workspace",
+      enabledTools: ["computer__observe", "computer__input", "browser_act"],
+      approvalPolicy: "always_approve",
+    })
+    const step = session.resolveStep(session.snapshot.defaultTarget)
+    const state = (images: boolean) =>
+      buildWorldState({
+        configuration: {
+          ...step,
+          modelInfo: {
+            ...step.modelInfo,
+            inputModalities: images ? ["text", "image"] : ["text"],
+          },
+        },
+        environment: {
+          workspaceRoot: "/workspace",
+          workingDirectory: "/workspace",
+          isGitRepository: true,
+          platform: "darwin",
+          osVersion: "test",
+          currentDate: "2026-08-21",
+          timezone: "Asia/Shanghai",
+        },
+      })
+    const textOnly = diffWorldState(undefined, state(false))
+    const guidance = textOnly?.fragments.find(
+      (fragment) => fragment.id === "tools",
+    )?.text
+    expect(guidance).toContain("mode=ax")
+    expect(guidance).not.toContain("Use screenshots")
+    const vision = diffWorldState(textOnly?.snapshot, state(true))
+    expect(
+      vision?.fragments.find((fragment) => fragment.id === "tools")?.text,
+    ).toContain("Use screenshots")
+  })
+
   it("updates delegation guidance when the exposed spawn tool changes", () => {
     const context = {
       rootSessionId: "session_1",

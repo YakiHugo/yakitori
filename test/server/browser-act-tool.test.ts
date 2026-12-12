@@ -6,6 +6,11 @@ import {
 } from "../../src/protocol/desktop-browser.ts"
 import type { JsonObject } from "../../src/protocol/events.ts"
 import { RepeatedToolCalls } from "../../src/runtime/repeated-tool-calls.ts"
+import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
+import { executeToolCalls } from "../../src/runtime/tool-execution.ts"
+import { createToolExecutionGate } from "../../src/runtime/tool-execution-gate.ts"
+import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
+import { createVisibleFileObservations } from "../../src/runtime/tools/visible-file-observations.ts"
 import { createBrowserActTool } from "../../src/server/browser-act-tool.ts"
 import { createBrowserWaitTool } from "../../src/server/browser-wait-tool.ts"
 
@@ -150,7 +155,10 @@ it("waits for content only when a navigation or batch needs a follow-up snapshot
   const tool = createBrowserActTool({
     async request(request) {
       if (request.action === "target")
-        return { target, url: "https://page.test/" }
+        return {
+          target: { ...target, tabId: request.tabId ?? target.tabId },
+          url: "https://page.test/",
+        }
       if (request.action === "observe")
         return { outline: request.waitForContent ? "settled" : "immediate" }
       return { target }
@@ -201,10 +209,153 @@ it("reports an unavailable history action as having no effect and preserves obse
   })
 })
 
+it("keeps the approved document even if another tab becomes active while the permission gate is open", async () => {
+  let active = target
+  const actions: BrowserRequest[] = []
+  const browser = createBrowserActTool({
+    async request(request) {
+      if (request.action === "target")
+        return {
+          target: active,
+          url: "https://a.test/private?token=secret",
+          documentRevision: 5,
+        }
+      actions.push(request)
+      return { delivered: true }
+    },
+    async finishTurn() {},
+    async closeSession() {},
+  })
+  const registry = createToolRegistry([browser])
+  const toolPlan = registry.finalize({
+    enabledTrustedTools: new Set(["browser_act"]),
+    customToolMode: "function",
+    wireProtocol: "meta_dispatch",
+  })
+  const gate = createPermissionGate()
+  let subject: string | undefined
+  try {
+    const results = await Array.fromAsync(
+      executeToolCalls({
+        ...context,
+        rolloutId: "rollout",
+        signal: new AbortController().signal,
+        historyOutputBudget: { maxBytes: 12000, maxLines: 2000 },
+        documentReading: { nativePdf: false, images: true },
+        toolPlan,
+        permissionGate: gate,
+        recordToolStarted: async () => {},
+        recordNestedToolResult: async () => {},
+        publishPermissionEvent(event) {
+          if (event.type !== "permission.requested") return
+          subject = event.subject
+          active = { ...target, tabId: "second", webContentsId: 23 }
+          const { sessionId, turnId, permissionRequestId } = event
+          gate.resolve({
+            sessionId,
+            turnId,
+            permissionRequestId,
+            behavior: "allow",
+          })
+        },
+        permissionTimeoutMs: 5_000,
+        approvalPolicy: "auto_file_tools",
+        rolloutAssets: undefined,
+        visibleFileObservations: createVisibleFileObservations(),
+        toolExecutionGate: createToolExecutionGate(),
+        reportOperationalFailure(cause) {
+          throw cause
+        },
+        calls: [
+          {
+            type: "tool_call",
+            id: "click",
+            name: "use_tool",
+            input: {
+              tool_name: "browser_act",
+              tool_input: { action: "click", ref: "e1" },
+            },
+          },
+        ],
+      }),
+    )
+    expect(results[0]?.result.ok).toBe(true)
+    expect(subject).toContain("https://a.test")
+    expect(subject).not.toContain("secret")
+    expect(actions).toEqual([
+      {
+        action: "click",
+        target: { ...target, documentRevision: 5 },
+        reference: "e1",
+      },
+    ])
+  } finally {
+    await toolPlan.release()
+    await registry.dispose()
+  }
+})
+
+it("keeps separate close approvals when calls reuse one argument object", async () => {
+  let active = target
+  const closed: string[] = []
+  const tool = createBrowserActTool({
+    async request(request) {
+      if (request.action === "target")
+        return { target: active, url: "https://same.test/", documentRevision: 3 }
+      if (request.action !== "close") throw new Error("Expected a close.")
+      closed.push(request.target.tabId)
+      return { closed: true }
+    },
+    async finishTurn() {},
+    async closeSession() {},
+  })
+  const input = { action: "close_tab" }
+  const first = { ...context, invocationKey: {} }
+  const second = { ...context, invocationKey: {} }
+  if (typeof tool.approvalRequirement !== "function")
+    throw new Error("Missing approval.")
+  await tool.approvalRequirement(input, first)
+  active = { ...target, tabId: "other", webContentsId: 23 }
+  await tool.approvalRequirement(input, second)
+  await tool.execute(input, first)
+  await tool.execute(input, second)
+  expect(await tool.execute(input, first)).toMatchObject({
+    ok: false,
+    code: "browser_target_changed",
+  })
+  expect(closed).toEqual(["selected", "other"])
+})
+
+it("never retries a missing target against a later active tab", async () => {
+  let available = false
+  const tool = createBrowserActTool({
+    async request(request) {
+      if (available)
+        return request.action === "target"
+          ? { target, url: "https://unrelated.test/", documentRevision: 0 }
+          : { closed: true }
+      throw new BrowserControlError("browser_target_changed", "No active tab.")
+    },
+    async finishTurn() {},
+    async closeSession() {},
+  })
+  const input = { action: "close_tab" }
+  if (typeof tool.approvalRequirement !== "function")
+    throw new Error("Missing approval.")
+  await tool.approvalRequirement(input, context)
+  available = true
+  expect(await tool.execute(input, context)).toMatchObject({
+    ok: false,
+    code: "browser_target_changed",
+  })
+})
+
 it("names local-file disclosures in browser approval and refuses a context-dependent upload target", async () => {
   const tool = createBrowserActTool({
-    async request() {
-      throw new Error("An unspecified upload target must not be resolved.")
+    async request(request) {
+      if (request.action === "target")
+        return { target, url: "https://page.test/", documentRevision: 1 }
+      throw new Error("An unspecified upload target must not be operated.")
     },
     async finishTurn() {},
     async closeSession() {},
@@ -216,7 +367,7 @@ it("names local-file disclosures in browser approval and refuses a context-depen
   ).toMatchObject({
     kind: "approval",
     action: "browser_action",
-    subject: "Browser: click ref=e1",
+    subject: "Browser: click https://page.test tabId=selected ref=e1",
   })
   for (const [action, operation] of [
     ["dialog", "inspect"],

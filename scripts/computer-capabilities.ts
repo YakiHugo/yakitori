@@ -6,6 +6,8 @@ type Result = Awaited<ReturnType<Control>>
 type FixtureState = {
   count: number
   rich: string
+  field_value: string
+  value_writes: number
   rich_bold: boolean
   changes: number
   hidden: boolean
@@ -187,6 +189,7 @@ export async function verifyComputerCapabilities(context: {
         element: element(observed, "Secondary increment"),
       })
       assert.equal(again.structuredContent?.code, "stale_snapshot")
+      assert.equal(again.structuredContent?.mutation_dispatched, false)
       assert.equal((await state()).count, before + 1)
       const fresh = await observe()
       const subtree = await call({
@@ -259,7 +262,7 @@ export async function verifyComputerCapabilities(context: {
       ]) {
         await setText("")
         const observed = await observe()
-        await input("paste", observed, {
+        const receipt = await input("paste", observed, {
           element: element(observed, "Rich input"),
           text: args.text,
           format: args.format,
@@ -268,6 +271,58 @@ export async function verifyComputerCapabilities(context: {
         })
         await waitFor(async () => (await state()).rich.trim() === args.expected)
         assert.equal((await state()).rich_bold, args.bold)
+        assert.equal(
+          receipt.structuredContent?.readback,
+          args.format === "text" ? "matched" : "unavailable",
+        )
+      }
+    },
+  )
+  await check(
+    "a paste batch verifies the destination field before submitting",
+    async () => {
+      const target = (await observe("ax")).structuredContent
+      const selector = { description: "Rich input" }
+      for (const [format, readback, submit] of [
+        ["text", "matched", true],
+        ["markdown", "unavailable", false],
+        ["markdown", "expected_value", true],
+      ] as const) {
+        await setText("A😀B")
+        const before = await state()
+        const result = await call({
+          action: "sequence",
+          pid,
+          window_id: windowID,
+          launch_time: target?.launch_time,
+          steps: [
+            { action: "select_text", selector, text: "😀" },
+            {
+              action: "paste",
+              selector,
+              format,
+              text: format === "text" ? "X" : "**X**",
+              delivery: "foreground",
+              ...(readback === "expected_value"
+                ? { expect: { ...selector, value: "AXB" } }
+                : {}),
+            },
+            { action: "press", selector: { title: "Secondary increment" } },
+          ],
+        })
+        const receipt = result.structuredContent
+        const steps = receipt?.completed_steps as { readback?: string }[]
+        assert.equal(steps?.[1]?.readback, readback, JSON.stringify(receipt))
+        if (submit) {
+          assert(!result.isError, JSON.stringify(receipt))
+          await waitFor(async () => (await state()).count === before.count + 1)
+        } else {
+          assert.equal(receipt?.code, "sequence_stopped")
+          assert.equal(receipt?.stopped_at, 1)
+        }
+        const current = await state()
+        assert.equal(current.rich, "AXB")
+        assert.equal(current.count, before.count + Number(submit))
       }
     },
   )
@@ -297,6 +352,31 @@ export async function verifyComputerCapabilities(context: {
         observation.snapshot_id,
         observed.structuredContent?.snapshot_id,
       )
+    },
+  )
+  await check(
+    "expect and after=ax return the same verified, actionable observation",
+    async () => {
+      const before = await observe("ax")
+      const changes = (await state()).changes
+      const result = await input("press", before, {
+        element: element(before, "Change later"),
+        expect: { value: `Later-${changes + 1}` },
+        after: "ax",
+      })
+      const checked = result.structuredContent?.observation as {
+        matched: boolean
+        snapshot_id: string
+      }
+      assert.equal(checked.matched, true)
+      assert.equal(result._meta?.["yakitori/structuredContentInText"], true)
+      const page = await call({
+        action: "query",
+        snapshot_id: checked.snapshot_id,
+        query: "Rich input",
+      })
+      assert.equal(page.structuredContent?.input_available, true)
+      assert.equal((await state()).changes, changes + 1)
     },
   )
   await check(
@@ -449,7 +529,66 @@ export async function verifyComputerCapabilities(context: {
         1,
       )
       assert.equal(stopped.structuredContent?.stopped_at, 1)
+      assert.equal(
+        (
+          stopped.structuredContent?.stopped_step as {
+            mutation_dispatched: boolean
+          }
+        ).mutation_dispatched,
+        false,
+      )
       await waitFor(async () => (await state()).count === before + 1)
+    },
+  )
+  await check(
+    "a batch submits only confirmed field values and never replays a write",
+    async () => {
+      await setText("other field")
+      const target = (await observe("ax")).structuredContent
+      const selector = { description: "Submission field" }
+      for (const [value, stored, readback, submit, expect] of [
+        ["12345", "123", "mismatch", false],
+        ["write-only", "write-only", "unavailable", false],
+        ["delayed", "delayed", "matched", true],
+        ["12345", "123", "mismatch", false, { value: "other field" }],
+        ["7", "7.00", "expected_value", true, { ...selector, value: "7.00" }],
+      ] as const) {
+        const before = await state()
+        const result = await call({
+          action: "sequence",
+          pid,
+          window_id: windowID,
+          launch_time: target?.launch_time,
+          steps: [
+            {
+              action: "set_value",
+              selector,
+              value,
+              ...(expect ? { expect } : {}),
+            },
+            { action: "press", selector: { title: "Secondary increment" } },
+          ],
+        })
+        const receipt = result.structuredContent
+        const completed = receipt?.completed_steps as { readback: string }[]
+        assert.equal(
+          completed?.[0]?.readback,
+          readback,
+          JSON.stringify(receipt),
+        )
+        if (submit) {
+          assert(!result.isError, JSON.stringify(receipt))
+          await waitFor(async () => (await state()).count === before.count + 1)
+        } else {
+          assert.equal(receipt?.code, "sequence_stopped")
+          assert.equal(receipt?.stopped_at, 0)
+          assert.equal(completed.length, 1)
+        }
+        const current = await state()
+        assert.equal(current.count, before.count + Number(submit))
+        assert.equal(current.field_value, stored)
+        assert.equal(current.value_writes, before.value_writes + 1)
+      }
     },
   )
   await check(

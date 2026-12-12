@@ -40,7 +40,7 @@ export function browserTargetClient(
         )
       return { target: selected.target, url: "" }
     },
-    async resolve(tabId: unknown) {
+    async resolve(tabId: unknown, pinDocument = false) {
       if (
         tabId !== undefined &&
         (typeof tabId !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(tabId))
@@ -53,11 +53,23 @@ export function browserTargetClient(
         action: "target",
         ...(tabId === undefined ? {} : { tabId }),
       })
+      if (pinDocument && data.documentRevision === undefined)
+        throw new BrowserControlError(
+          "browser_target_changed",
+          "The desktop could not identify the document for approval.",
+        )
       const selected = parseBrowserObservationRequest({
         action: "observe",
-        target: data.target,
+        target:
+          pinDocument && isJsonObject(data.target)
+            ? { ...data.target, documentRevision: data.documentRevision }
+            : data.target,
       })
-      if (selected.action !== "observe" || typeof data.url !== "string")
+      if (
+        selected.action !== "observe" ||
+        typeof data.url !== "string" ||
+        (tabId !== undefined && selected.target.tabId !== tabId)
+      )
         throw new Error("Desktop did not identify the resolved tab.")
       return { target: selected.target, url: data.url }
     },

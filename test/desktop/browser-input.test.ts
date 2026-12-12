@@ -109,6 +109,13 @@ function fixture(
       },
       async sendCommand(method: string, params: Record<string, unknown>) {
         if (
+          method === "Runtime.callFunctionOn" &&
+          String(params.functionDeclaration).includes(
+            "document.scrollingElement",
+          )
+        )
+          return { result: { value: [] } }
+        if (
           (method === "Runtime.evaluate" ||
             method === "Runtime.callFunctionOn") &&
           String(params.expression ?? params.functionDeclaration).includes(
@@ -363,6 +370,22 @@ it("reuses a text reference within the same document and verifies each insertion
     expect(f.value()).toBe("first你好 🌍 again")
   } finally {
     await f.connection.close()
+  }
+})
+
+it("rejects another tab's ref even when both observations point at the same URL and backend id", async () => {
+  const first = fixture({ pointer: true }),
+    second = fixture({ pointer: true })
+  const signal = new AbortController().signal
+  try {
+    const foreign = await first.clickRequest()
+    await second.clickRequest()
+    await expect(
+      second.connection.inputPointer(foreign, signal),
+    ).rejects.toMatchObject({ code: "browser_reference_stale" })
+    expect(second.mouseEvents).toEqual([])
+  } finally {
+    await Promise.all([first.connection.close(), second.connection.close()])
   }
 })
 
@@ -775,7 +798,11 @@ it("aims a wheel event at the hit-tested element without changing its CSS-pixel 
     }
     expect(
       await f.connection.inputPointer(request, new AbortController().signal),
-    ).toMatchObject({ delivered: true, action: "scroll" })
+    ).toMatchObject({
+      delivered: true,
+      action: "scroll",
+      scroll: { target: "unknown" },
+    })
     expect(f.mouseEvents).toEqual([
       { type: "mouseMoved", x: 20, y: 30, buttons: 0 },
       {

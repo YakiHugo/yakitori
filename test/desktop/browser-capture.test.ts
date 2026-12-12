@@ -40,6 +40,9 @@ function commands(
     block?: Promise<void>
     navigate?: boolean
     zoomAfterCapture?: number
+    pageY?: number
+    viewportWidth?: number
+    zoom?: number
   } = {},
 ) {
   const calls: { method: string; params: Record<string, unknown> }[] = []
@@ -61,6 +64,10 @@ function commands(
     },
     async sendCommand(method: string, params: Record<string, unknown> = {}) {
       calls.push({ method, params })
+      if (method === "Page.createIsolatedWorld")
+        return { executionContextId: 1 }
+      if (method === "Runtime.evaluate") return { result: { value: 1 } }
+      if (method === "Runtime.releaseObjectGroup") return {}
       if (method === "Page.getFrameTree")
         return {
           frameTree: {
@@ -81,8 +88,8 @@ function commands(
           },
           cssVisualViewport: {
             pageX: 0,
-            pageY: 100,
-            clientWidth: 800,
+            pageY: options.pageY ?? 100,
+            clientWidth: options.viewportWidth ?? 800,
             clientHeight: 600,
           },
         }
@@ -100,7 +107,7 @@ function commands(
     debugger: debug,
     isDestroyed: () => false,
     isLoadingMainFrame: () => false,
-    getZoomFactor: () => zoom,
+    getZoomFactor: () => options.zoom ?? zoom,
     isDevToolsOpened: () => false,
     getURL: () => "https://owned.test/",
   }
@@ -183,6 +190,10 @@ it("bounds encoded output dimensions and retains the captured pixels", async () 
   if (typeof result.imageBase64 !== "string")
     throw new Error("Missing encoded image")
   const bytes = Buffer.from(result.imageBase64, "base64")
+  expect(result.capture.cssPixelsPerImagePixel).toEqual({
+    x: 800 / 1600,
+    y: 600 / 800,
+  })
   expect(inspectImageBytes(bytes)).toEqual({
     mediaType: "image/jpeg",
     width: 1600,
@@ -195,6 +206,63 @@ it("bounds encoded output dimensions and retains the captured pixels", async () 
   expect(Math.abs((pixel[0] ?? 0) - 18)).toBeLessThan(5)
   expect(Math.abs((pixel[1] ?? 0) - 160)).toBeLessThan(5)
   expect(Math.abs((pixel[2] ?? 0) - 91)).toBeLessThan(5)
+})
+
+it.each([
+  { zoom: 1.25 },
+  { pageY: 300 },
+  { viewportWidth: 700 },
+])("refuses coordinates before pointer delivery after a viewport change %o", async (change) => {
+  const options = {}
+  const f = commands(await sample(), options)
+  const connection = new BrowserDocumentConnection(f.contents)
+  const signal = new AbortController().signal
+  try {
+    await connection.capture(input, signal)
+    Object.assign(options, change)
+    await expect(
+      connection.inputPointer(
+        { action: "click", target, x: 42, y: 40 },
+        signal,
+      ),
+    ).rejects.toMatchObject({
+      code: "browser_target_changed",
+    })
+    expect(
+      f.calls.some(({ method }) => method === "Input.dispatchMouseEvent"),
+    ).toBe(false)
+  } finally {
+    await connection.close()
+  }
+})
+
+it("does not grant viewport input from full-page or clip pixels", async () => {
+  const f = commands(await sample())
+  const connection = new BrowserDocumentConnection(f.contents)
+  const signal = new AbortController().signal
+  try {
+    for (const request of [
+      { ...input, mode: "page" },
+      {
+        ...input,
+        mode: "clip",
+        clip: { x: 20, y: 40, width: 120, height: 60 },
+      },
+    ] as const) {
+      await connection.capture(request, signal)
+      await expect(
+        connection.inputPointer(
+          { action: "click", target, x: 42, y: 40 },
+          signal,
+        ),
+      ).rejects.toMatchObject({ code: "browser_reference_stale" })
+    }
+    expect(
+      f.calls.some(({ method }) => method === "Input.dispatchMouseEvent"),
+    ).toBe(false)
+  } finally {
+    await connection.close()
+  }
 })
 
 it("refuses oversized full-page paint but permits a bounded clip on that same document", async () => {

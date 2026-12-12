@@ -24,12 +24,14 @@ function fixture(
     devTools?: boolean
     url?: string
     stalledText?: boolean
+    emptyReadyPage?: boolean
     failDetach?: boolean
   } = {},
 ) {
   let attached = false,
     frames = 0,
-    detached = 0
+    detached = 0,
+    samples = 0
   const started = Promise.withResolvers<void>(),
     events = new EventEmitter()
   const contents = {
@@ -62,8 +64,22 @@ function fixture(
               },
             },
           }
-        if (options.stalledText && method === "Page.createIsolatedWorld")
+        if (
+          (options.stalledText || options.emptyReadyPage) &&
+          method === "Page.createIsolatedWorld"
+        )
           return { executionContextId: 1 }
+        if (options.emptyReadyPage && method === "Runtime.evaluate") {
+          if (++samples > 1)
+            throw new Error(
+              "Already ready, waiting for body text would stall the snapshot",
+            )
+          return {
+            result: {
+              value: { state: "complete", length: 0, placeholder: false },
+            },
+          }
+        }
         if (options.stalledText && method === "Runtime.evaluate")
           return new Promise(() => {})
         if (method === "Accessibility.getFullAXTree") {
@@ -257,6 +273,23 @@ it("offers input references only for text controls, including when a label has t
     ref: expect.stringMatching(/^e[1-9][0-9]*$/),
     role: "textbox",
   })
+})
+
+it("returns controls on the first ready document even with no rendered text", async () => {
+  const f = fixture({ emptyReadyPage: true })
+  const connection = new BrowserDocumentConnection(f.contents)
+  try {
+    const result = await connection.observe(
+      new AbortController().signal,
+      undefined,
+      {
+        waitForContent: true,
+      },
+    )
+    expect(result.outline).toContain("Owned field")
+  } finally {
+    await connection.close()
+  }
 })
 
 it("releases a provisional blank tab when its content wait is cancelled", async () => {

@@ -42,6 +42,8 @@ export type ToolApprovalRequirement =
 
 export type ToolExecutionContext = Readonly<{
   workspaceRoot: string
+  // Unique per prepared call, including nested calls that reuse one input.
+  invocationKey?: object
   threadId?: string
   rolloutId?: string
   toolCallId?: string
@@ -81,7 +83,8 @@ export type ToolPermissionRequest = Readonly<{
   reason?: string
 }>
 
-export type ToolPermissionContext = ToolReadinessContext
+export type ToolPermissionContext = ToolReadinessContext &
+  Pick<ToolExecutionContext, "threadId" | "turnId" | "invocationKey">
 
 export type ToolOutputBudget = Readonly<{ maxBytes: number; maxLines: number }>
 export type ToolModelContent = Pick<ModelToolResultMessage, "content"> &

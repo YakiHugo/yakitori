@@ -8,7 +8,7 @@ func renderObservationText(_ data: inout [String: Any], bodyLimit: Int? = nil) t
     let snapshotID = data["snapshot_id"] as? String
     guard data["diff"] != nil || (snapshotID != nil && data["elements"] != nil) else { return nil }
     let fields = ["scope", "mode", "pid", "launch_time", "window_id", "display_id", "image_width", "image_height", "frame",
-                  "tree_truncated", "accessibility_error", "accessibility_error_code", "input_available", "total_matches", "next_offset", "matched", "changed", "timed_out"]
+                  "tree_truncated", "accessibility", "accessibility_error", "accessibility_error_code", "input_available", "total_matches", "next_offset", "matched", "changed", "timed_out"]
     let diff = data["diff"] as? [String: Any]
     let start = diff == nil ? "<ax-tree data-only=\"true\">" : "<ax-diff data-only=\"true\">"
     let end = diff == nil ? "</ax-tree>" : "</ax-diff>"
@@ -30,13 +30,29 @@ func renderObservationText(_ data: inout [String: Any], bodyLimit: Int? = nil) t
         return true
     }
 
+    let windowScope = data["scope"] as? String == "window"
     func appendRows(_ rows: [[String: Any]], prefix: String = "") throws {
         for row in rows {
             guard let index = row["element"] as? Int else { continue }
+            // A single query result can expose the full cached attribute
+            // behind a clipped label without appending the entire tree again.
+            if data["total_matches"] != nil, rows.count == 1 {
+                let detail = try axTextLiteral(row)
+                if detail.utf8.count + 1 <= bodyBudget {
+                    _ = append(detail)
+                    renderedRows += 1
+                    continue
+                }
+            }
             let depth = row["parent"].flatMap { $0 as? Int }.map { (depths[$0] ?? 0) + 1 } ?? 0
             depths[index] = depth
             var line = String(repeating: "  ", count: min(depth, 24)) + prefix
             if snapshotID != nil { line += "[\(index)]" }
+            if !windowScope {
+                for key in ["pid", "window_id", "anchor_window_id"] {
+                    if let value = row[key] { line += " \(key)=\(try axTextLiteral(value))" }
+                }
+            }
             if let role = row["role"] as? String {
                 let token = role.utf8.count <= 64 && role.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) }
                 line += " " + (token ? role : try axTextLiteral(role))
@@ -57,6 +73,7 @@ func renderObservationText(_ data: inout [String: Any], bodyLimit: Int? = nil) t
             if row["enabled"] as? Bool == false { flags.append("disabled") }
             if let incomplete = row["children_incomplete"] as? String { flags.append("children_incomplete=\(incomplete)") }
             if let errors = row["unreadable_attributes"] as? [String], !errors.isEmpty { flags.append("unreadable=\(errors.joined(separator: ","))") }
+            if let clipped = row["truncated_attributes"] as? [String], !clipped.isEmpty { flags.append("truncated=\(clipped.joined(separator: ","))") }
             if !flags.isEmpty { line += " [\(flags.joined(separator: ","))]" }
             if !append(line) { break }
             renderedRows += 1
@@ -87,6 +104,21 @@ func renderObservationText(_ data: inout [String: Any], bodyLimit: Int? = nil) t
     var header = snapshotID.map { "snapshot_id: \($0)\n" } ?? ""
     for field in fields {
         if let value = data[field] { header += "\(field): \(try axTextLiteral(value))\n" }
+    }
+    // AX rows can be missing even for visible windows. Preserve WindowServer
+    // order and process identity in the space already reserved for the header.
+    if !windowScope, data["mode"] as? String != "vision", let windows = data["windows"] as? [[String: Any]] {
+        header += "windows (front to back, \(windows.count)):\n"
+        let omitted = "More windows omitted. Use list for the current window inventory.\n"
+        for window in windows {
+            let identity = window.filter { ["pid", "window_id", "launch_time", "frame"].contains($0.key) }
+            let line = try axTextLiteral(identity) + "\n"
+            guard header.utf8.count + line.utf8.count + omitted.utf8.count <= headerBudget else {
+                header += omitted
+                break
+            }
+            header += line
+        }
     }
     let notice = data["tree_truncated"] as? Bool == true ? "\n" + clipped : ""
     return header + start + "\n" + body + end + notice

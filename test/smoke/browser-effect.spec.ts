@@ -57,8 +57,24 @@ test("viewport scroll reports a changed position and reports no change at the bo
       { action: "scroll", target, deltaX: 0, deltaY: 2000 },
       signal,
     )
-  expect(await scroll()).toMatchObject({ effect: "changed" })
-  expect(await scroll()).toMatchObject({ effect: "none" })
+  const first = await scroll()
+  const actual = await page.evaluate(() => window.scrollY)
+  expect(actual).toBeGreaterThan(0)
+  expect(actual).toBeLessThan(2000)
+  expect(first).toMatchObject({
+    effect: "changed",
+    scroll: {
+      target: "viewport",
+      deltaY: actual,
+      deltaX: 0,
+      atBottom: true,
+      atTop: false,
+    },
+  })
+  expect(await scroll()).toMatchObject({
+    effect: "none",
+    scroll: { target: "viewport", deltaY: 0, atBottom: true },
+  })
 })
 
 test("press observes a focus transition, and filling an identical value leaves the control unchanged", async ({
@@ -142,13 +158,20 @@ test("wheel input observes movement in the addressed scroll container", async ({
     (node) => node.name === "Item",
   )
   if (!node?.ref) throw new Error("Missing Item reference")
-  expect(
-    await connection.inputPointer(
-      { action: "scroll", target, reference: node.ref, deltaX: 0, deltaY: 80 },
-      signal,
-    ),
-  ).toMatchObject({ effect: "changed" })
-  expect(
-    await page.locator("section").evaluate((el) => el.scrollTop),
-  ).toBeGreaterThan(0)
+  const result = await connection.inputPointer(
+    { action: "scroll", target, reference: node.ref, deltaX: 0, deltaY: 80 },
+    signal,
+  )
+  const actual = await page.locator("section").evaluate((el) => el.scrollTop)
+  expect(actual).toBeGreaterThan(0)
+  expect(result).toMatchObject({
+    effect: "changed",
+    scroll: {
+      target: "container",
+      deltaY: actual,
+      deltaX: 0,
+      atTop: false,
+      atBottom: false,
+    },
+  })
 })

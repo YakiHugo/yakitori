@@ -80,6 +80,41 @@ final class HoverTarget: NSView {
     }
 }
 
+// Model an AX provider that accepts writes but controls how and when the
+// value becomes visible. The fixture records the application state separately.
+final class ValueField: NSView {
+    var stored = ""
+    var writes = 0
+    var changed: (() -> Void)?
+    private var pending: String?
+
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        if selector == #selector(setAccessibilityValue(_:)) { return true }
+        return super.isAccessibilitySelectorAllowed(selector)
+    }
+    override func setAccessibilityValue(_ value: Any?) {
+        guard let text = value as? String else { return }
+        writes += 1
+        pending = nil
+        switch text {
+        case "delayed": pending = text
+        case "12345": stored = String(text.prefix(3))
+        case "7": stored = "7.00"
+        default: stored = text
+        }
+        changed?()
+    }
+    override func accessibilityValue() -> Any? {
+        let previous = stored
+        if let pending {
+            stored = pending
+            self.pending = nil
+            changed?()
+        }
+        return previous == "write-only" ? nil : previous
+    }
+}
+
 final class Fixture: NSObject, NSTextFieldDelegate, NSMenuDelegate, NSApplicationDelegate {
     let window = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 500, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
     let first = NSTextField(frame: NSRect(x: 30, y: 230, width: 420, height: 28))
@@ -88,6 +123,7 @@ final class Fixture: NSObject, NSTextFieldDelegate, NSMenuDelegate, NSApplicatio
     let canvas = DragTarget(frame: NSRect(x: 250, y: 30, width: 200, height: 100))
     let output: URL
     let rich = NSTextView(frame: NSRect(x: 20, y: 15, width: 180, height: 35))
+    let field = ValueField(frame: NSRect(x: 20, y: 142, width: 180, height: 16))
     var changes = 0
     var pointerDown = 0
     var pointerUp = 0
@@ -155,6 +191,11 @@ final class Fixture: NSObject, NSTextFieldDelegate, NSMenuDelegate, NSApplicatio
             let later = NSButton(title: "Change later", target: self, action: #selector(changeLater))
             later.frame = NSRect(x: 20, y: 110, width: 180, height: 30)
             extra.contentView!.addSubview(later)
+            field.setAccessibilityElement(true)
+            field.setAccessibilityRole(.textField)
+            field.setAccessibilityLabel("Submission field")
+            field.changed = { [weak self] in self?.save() }
+            extra.contentView!.addSubview(field)
             extra.orderBack(nil)
             secondary = extra
         }
@@ -223,6 +264,7 @@ final class Fixture: NSObject, NSTextFieldDelegate, NSMenuDelegate, NSApplicatio
                 "interaction_window_id": interaction?.windowNumber ?? 0, "hover_alternate": hover.alternate,
                 "hover_moves": pointerHover.moves, "hover_transitions": hover.transitions, "menu_count": menuCount, "menus_open": menusOpen,
                 "rich": rich.string, "changes": changes, "hidden": NSApp.isHidden,
+                "field_value": field.stored, "value_writes": field.writes,
                 "rich_selection": ["location": rich.selectedRange().location, "length": rich.selectedRange().length],
                 "pointer_down": pointerDown, "pointer_up": pointerUp,
                 "secondary_minimized": secondary?.isMiniaturized ?? false,

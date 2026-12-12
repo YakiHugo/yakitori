@@ -19,10 +19,12 @@ import type { JsonObject } from "../protocol/events.ts"
 import { isBrowserNavigation } from "../protocol/workspace-browser-url.ts"
 import {
   type BrowserControlReference,
+  type BrowserDocumentIdentity,
   browserAccessibility,
+  browserSnapshotNodeLimit,
   documentIdentity,
 } from "./browser-accessibility.ts"
-import { captureBrowserPage } from "./browser-capture.ts"
+import { type BrowserPageImage, captureBrowserPage } from "./browser-capture.ts"
 import { BrowserFileChooser } from "./browser-chooser.ts"
 import { BrowserDialogs } from "./browser-dialogs.ts"
 import {
@@ -39,6 +41,8 @@ import { BrowserFrames } from "./browser-frames.ts"
 import {
   BrowserInteractionEffects,
   type BrowserObservedInteraction,
+  browserScrollReceipt,
+  sampleBrowserScroll,
 } from "./browser-interaction-effect.ts"
 import { browserKeyStroke } from "./browser-key.ts"
 import { BrowserPendingMutations } from "./browser-mutations.ts"
@@ -66,7 +70,41 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-const referenceSequences = new WeakMap<WebContents, number>()
+// A reference from a different tab must never resolve in this one, even when
+// both tabs are showing the same page under the same turn.
+let nextElementReference = 0
+
+function sameDocument(
+  left: BrowserDocumentIdentity,
+  right: BrowserDocumentIdentity,
+): boolean {
+  return (
+    left.frameId === right.frameId &&
+    left.documentId === right.documentId &&
+    left.url === right.url
+  )
+}
+
+type ObservedViewport = Pick<BrowserPageImage["capture"], "zoom" | "source">
+
+function checkViewport(
+  observed: ObservedViewport,
+  current: Record<string, unknown>,
+  zoom: number,
+) {
+  const { x, y, width, height } = observed.source
+  if (
+    observed.zoom !== zoom ||
+    current.pageX !== x ||
+    current.pageY !== y ||
+    current.clientWidth !== width ||
+    current.clientHeight !== height
+  )
+    throw new BrowserControlError(
+      "browser_target_changed",
+      "The viewport moved, resized or changed zoom. Capture it again before using coordinates.",
+    )
+}
 
 export class BrowserDocumentConnection {
   #closed = false
@@ -77,7 +115,9 @@ export class BrowserDocumentConnection {
     params: Record<string, unknown>
   }>[] = []
   #references = new Map<string, BrowserControlReference>()
-  #mainObservation: BrowserControlReference["document"] | undefined
+  #mainObservation:
+    | { document: BrowserDocumentIdentity; viewport?: ObservedViewport }
+    | undefined
   readonly #contents: WebContents
   readonly #debug: WebContents["debugger"]
   readonly #sessions: BrowserFrameSessions
@@ -198,9 +238,7 @@ export class BrowserDocumentConnection {
   }
 
   #issueReference(): string {
-    const sequence = (referenceSequences.get(this.#contents) ?? 0) + 1
-    referenceSequences.set(this.#contents, sequence)
-    return `e${sequence}`
+    return `e${++nextElementReference}`
   }
   allowNavigationUnload(fromUrl: string): boolean {
     return this.#dialogs.allowNavigationUnload(fromUrl)
@@ -474,9 +512,7 @@ export class BrowserDocumentConnection {
             .document
         : documentIdentity(await command("Page.getFrameTree"))
       if (
-        before.frameId !== after.frameId ||
-        before.documentId !== after.documentId ||
-        before.url !== after.url ||
+        !sameDocument(before, after) ||
         this.#contents.isDestroyed() ||
         this.#contents.getURL() !== root.url
       )
@@ -535,7 +571,11 @@ export class BrowserDocumentConnection {
     }
   }
 
-  async #pageContentSample(signal: AbortSignal) {
+  async #pageContentSample(
+    signal: AbortSignal,
+    frameReference: string | undefined,
+    includeText: boolean,
+  ) {
     const contents = this.#contents
     if (contents.isDestroyed())
       throw new BrowserControlError(
@@ -551,8 +591,9 @@ export class BrowserDocumentConnection {
       )
     try {
       const { value, document } = await this.#readDocumentText(
-        `(${sampleBrowserPageContent.toString()})()`,
+        `(${sampleBrowserPageContent.toString()})(${includeText})`,
         signal,
+        frameReference,
       )
       const { state, length, placeholder } = value
       if (
@@ -566,7 +607,7 @@ export class BrowserDocumentConnection {
         state === "interactive" ||
         (state === "complete" && !contents.isLoadingMainFrame())
       )
-        return { documentId: document.documentId, length, placeholder }
+        return { document, length, placeholder }
     } catch (cause) {
       // Chromium can replace the sampled frame or world between CDP commands.
       if (
@@ -583,7 +624,11 @@ export class BrowserDocumentConnection {
     }
   }
 
-  async waitForPageContent(signal: AbortSignal): Promise<void> {
+  async waitForPageContent(
+    signal: AbortSignal,
+    frameReference?: string,
+    purpose: "text" | "snapshot" = "text",
+  ): Promise<BrowserDocumentIdentity> {
     const contents = this.#contents
     const timeoutMs = 5000,
       pollMs = 150
@@ -597,19 +642,27 @@ export class BrowserDocumentConnection {
       while (!timeout.aborted) {
         signal.throwIfAborted()
         const finalProbe = performance.now() >= finalProbeAt
-        const sample = await this.#pageContentSample(probeSignal)
+        const sample = await this.#pageContentSample(
+          probeSignal,
+          frameReference,
+          purpose === "text",
+        )
         if (
           sample &&
-          (finalProbe ||
+          (purpose === "snapshot" ||
+            finalProbe ||
             (sample.length > 0 &&
               !sample.placeholder &&
               (sample.length >= 256 ||
-                (previous?.documentId === sample.documentId &&
+                (previous?.documentId === sample.document.documentId &&
                   previous.length === sample.length))))
         )
-          return
+          return sample.document
         if (finalProbe) break
-        previous = sample
+        previous = sample && {
+          documentId: sample.document.documentId,
+          length: sample.length,
+        }
         await delay(
           Math.max(0, Math.min(pollMs, finalProbeAt - performance.now())),
           undefined,
@@ -735,8 +788,15 @@ export class BrowserDocumentConnection {
         "The snapshot scope reference is no longer available.",
       )
     frameReference ??= scoped?.frame?.reference
-    this.#references.clear()
+    const previous = scoped ? this.#references : undefined
+    const lastObservation = this.#mainObservation
+    this.#references = new Map()
     this.#mainObservation = undefined
+    // A canvas, icon-only form or embedded application can be interactive
+    // without ever having rendered text in the main document.
+    const ready = options.waitForContent
+      ? await this.waitForPageContent(signal, frameReference, "snapshot")
+      : undefined
     const contents = this.#contents
     return this.#read(signal, async (command) => {
       const selected = frameReference
@@ -746,15 +806,15 @@ export class BrowserDocumentConnection {
         selected?.frame.document ??
         documentIdentity(await command("Page.getFrameTree"))
       const root = selected?.root ?? before
-      if (options.waitForContent && !isBrowserNavigation(root.url))
+      if (ready && !sameDocument(ready, before))
         throw new BrowserControlError(
-          "browser_unready",
-          "Snapshot requires a loaded HTTP(S) page.",
+          "browser_target_changed",
+          "The ready document changed before the snapshot.",
         )
       if (
         scoped &&
-        (scoped.document.frameId !== before.frameId ||
-          scoped.document.documentId !== before.documentId)
+        (!sameDocument(scoped.document, before) ||
+          scoped.frame?.sessionId !== selected?.frame.sessionId)
       )
         throw new BrowserControlError(
           "browser_reference_stale",
@@ -798,10 +858,19 @@ export class BrowserDocumentConnection {
             )
         }
       }
+      const priorTokens = new Map<number, string>()
+      if (previous) {
+        for (const [token, ref] of previous)
+          if (
+            sameDocument(ref.document, before) &&
+            ref.frame?.sessionId === selected?.frame.sessionId
+          )
+            priorTokens.set(ref.backendNodeId, token)
+      }
       const { nodes, references, outline, truncated } = browserAccessibility(
         axTree,
         before,
-        () => this.#issueReference(),
+        (id) => priorTokens.get(id) ?? this.#issueReference(),
         {
           ...(options.interactiveOnly === undefined
             ? {}
@@ -815,9 +884,7 @@ export class BrowserDocumentConnection {
             .document
         : documentIdentity(await command("Page.getFrameTree"))
       if (
-        before.frameId !== after.frameId ||
-        before.documentId !== after.documentId ||
-        before.url !== after.url ||
+        !sameDocument(before, after) ||
         contents.isDestroyed() ||
         contents.getURL() !== root.url
       )
@@ -836,8 +903,25 @@ export class BrowserDocumentConnection {
         for (const [token, reference] of references)
           references.set(token, { ...reference, frame })
       }
+      // Keep the current scope plus at most one snapshot's worth of siblings.
+      // Input still resolves the exact backend node and rechecks its document.
+      if (previous) {
+        let retained = 0
+        for (const token of priorTokens.values()) {
+          if (references.has(token)) continue
+          const reference = previous.get(token)
+          if (reference) references.set(token, reference)
+          if (++retained === browserSnapshotNodeLimit) break
+        }
+      }
       this.#references = references
-      this.#mainObservation = root
+      // A fresh AX outline carries no pixel geometry. Preserve the bounds of
+      // an earlier viewport screenshot until a new image replaces it.
+      this.#mainObservation =
+        lastObservation?.viewport &&
+        sameDocument(lastObservation.document, root)
+          ? lastObservation
+          : { document: root }
       return {
         document: { ...after, url: after.url.slice(0, 8192) },
         ...(frameReference
@@ -878,11 +962,13 @@ export class BrowserDocumentConnection {
         input.mode === "ref"
           ? await this.#captureReference(input, command, signal, zoom)
           : await captureBrowserPage(input, command, zoom)
+      if (input.mode === "viewport") {
+        const metrics = object(await command("Page.getLayoutMetrics"))
+        checkViewport(image.capture, object(metrics.cssVisualViewport), zoom)
+      }
       const after = documentIdentity(await command("Page.getFrameTree"))
       if (
-        before.frameId !== after.frameId ||
-        before.documentId !== after.documentId ||
-        before.url !== after.url ||
+        !sameDocument(before, after) ||
         contents.isDestroyed() ||
         contents.getURL() !== after.url ||
         contents.getZoomFactor() !== zoom
@@ -891,6 +977,10 @@ export class BrowserDocumentConnection {
           "browser_target_changed",
           "The browser document or zoom changed during capture. Inspect the current document before capturing again.",
         )
+      if (input.mode === "viewport") {
+        const { zoom, source } = image.capture
+        this.#mainObservation = { document: after, viewport: { zoom, source } }
+      }
       return {
         ...image,
         document: { ...after, url: after.url.slice(0, 8192) },
@@ -904,7 +994,7 @@ export class BrowserDocumentConnection {
     command: BrowserProtocolCommand,
     signal: AbortSignal,
     zoom: number,
-  ): Promise<JsonObject> {
+  ): Promise<BrowserPageImage> {
     const reference = this.#references.get(input.reference)
     if (!reference)
       throw new BrowserControlError(
@@ -1016,7 +1106,7 @@ export class BrowserDocumentConnection {
       return {
         ...image,
         capture: {
-          ...object(image.capture),
+          ...image.capture,
           mode: "ref",
           ref: input.reference,
         },
@@ -1427,9 +1517,7 @@ export class BrowserDocumentConnection {
         await this.#inputReadCommand("Page.getFrameTree", {}, signal),
       )
     if (
-      current.frameId !== expected.frameId ||
-      current.documentId !== expected.documentId ||
-      current.url !== expected.url ||
+      !sameDocument(current, expected) ||
       this.#contents.isDestroyed() ||
       this.#contents.getURL() !== (frame?.root.url ?? current.url) ||
       (frame !== undefined &&
@@ -1519,15 +1607,16 @@ export class BrowserDocumentConnection {
         (dialog.dialog === undefined || after.state !== dialog.state)
       // Chromium acknowledges a wheel event before its compositor applies scroll offsets.
       if (action === "scroll") await delay(50, undefined, { signal })
-      const effect = openedDialog ? "changed" : await compare()
+      const receipt = openedDialog ? { effect: "changed" } : await compare()
       const change = await this.#documentChange(address, signal)
       return {
         documentChanged: change !== undefined,
+        ...(action === "scroll" ? { scroll: { target: "unknown" } } : {}),
         ...(change === "navigated"
           ? { effect: change }
-          : change !== "stale" && effect
-            ? { effect }
-            : {}),
+          : change
+            ? {}
+            : receipt),
       }
     }
   }
@@ -2454,13 +2543,12 @@ export class BrowserDocumentConnection {
     const reference = input.reference
       ? this.#consumeReference(input.reference, "element")
       : undefined
-    const address =
-      reference ??
-      (this.#mainObservation ? { document: this.#mainObservation } : undefined)
+    const address = reference ?? this.#mainObservation
+    const viewport = reference ? undefined : this.#mainObservation?.viewport
     if (!address)
       throw new BrowserControlError(
         "browser_reference_stale",
-        "Observe this tab before using viewport coordinates or scrolling it.",
+        "Take a snapshot or viewport screenshot before using coordinates or scrolling.",
       )
     const group = `yakitori_${randomUUID()}`
     let pointer: BrowserPointerTarget | undefined
@@ -2495,25 +2583,29 @@ export class BrowserDocumentConnection {
             {
               contextId: world.executionContextId,
               returnByValue: true,
-              expression: `(() => { const {scrollX:x,scrollY:y}=window; window.scrollBy({left:${input.deltaX},top:${input.deltaY},behavior:'instant'}); return window.scrollX !== x || window.scrollY !== y; })()`,
+              expression: `(() => {
+                const sample = (${sampleBrowserScroll.toString()});
+                const before = sample();
+                window.scrollBy({left:${input.deltaX},top:${input.deltaY},behavior:'instant'});
+                return {before, after:sample()};
+              })()`,
             },
             signal,
           ),
         )
         const change = await this.#documentChange(address, signal)
-        const changed = object(scroll.result).value
-        if (typeof changed !== "boolean")
-          throw new Error(
-            "Chromium returned an invalid viewport scroll receipt.",
-          )
+        const { before, after } = object(object(scroll.result).value)
         result = {
           delivered: true,
           action: "scroll",
           route: "viewport",
           documentChanged: change !== undefined,
-          ...(change === "stale"
-            ? {}
-            : { effect: change ?? (changed ? "changed" : "none") }),
+          ...(change
+            ? {
+                scroll: { target: "unknown" },
+                ...(change === "navigated" ? { effect: change } : {}),
+              }
+            : browserScrollReceipt(before, after)),
         }
       } else {
         let objectId: string | undefined
@@ -2532,9 +2624,10 @@ export class BrowserDocumentConnection {
           const metrics = object(
             await this.#inputReadCommand("Page.getLayoutMetrics", {}, signal),
           )
-          const { clientWidth, clientHeight } = object(
-            metrics.cssVisualViewport,
-          )
+          const current = object(metrics.cssVisualViewport)
+          if (viewport)
+            checkViewport(viewport, current, this.#contents.getZoomFactor())
+          const { clientWidth, clientHeight } = current
           if (
             typeof clientWidth !== "number" ||
             typeof clientHeight !== "number" ||

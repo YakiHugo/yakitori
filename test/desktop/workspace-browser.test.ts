@@ -42,6 +42,7 @@ const electron = vi.hoisted(() => ({
       reload: ReturnType<typeof vi.fn>
       close: ReturnType<typeof vi.fn>
       setIgnoreMenuShortcuts: ReturnType<typeof vi.fn>
+      setWindowOpenHandler: ReturnType<typeof vi.fn>
       isFocused: ReturnType<typeof vi.fn>
       capturePage: ReturnType<typeof vi.fn>
     }
@@ -765,6 +766,50 @@ it("requires an exact browser source URL and the existing HTTP(S) destination po
     expect(() => parseBrowserNavigationRequest(input)).toThrow()
 })
 
+it("refuses an approved close after a same-URL reload and ignores subframe history changes", async () => {
+  const { call, browser } = setup()
+  const url = "https://owned.test/"
+  call("create", { tabId: "owned", url })
+  const contents = electron.views[0]?.webContents
+  if (!contents) throw new Error("Missing view")
+  const receipt = await browser.request({ action: "target", tabId: "owned" })
+  expect(receipt.documentRevision).toBe(0)
+  const target = { ...(receipt.target as BrowserTarget), documentRevision: 0 }
+  contents.emit("did-navigate-in-page", {}, url, false)
+  await browser.request({ action: "stop", target, fromUrl: url })
+  expect(contents.stop).toHaveBeenCalledOnce()
+  contents.emit("did-navigate", {}, url)
+  await expect(
+    browser.request({ action: "close", target, fromUrl: url }),
+  ).rejects.toMatchObject({ code: "browser_target_changed" })
+  expect(contents.close).not.toHaveBeenCalled()
+  expect(
+    (await browser.request({ action: "target", tabId: "owned" }))
+      .documentRevision,
+  ).toBe(1)
+})
+
+it("refuses a pending display claim when the main frame changes route and returns to the approved URL", async () => {
+  const { call, browser, sent } = setup()
+  const url = "https://owned.test/"
+  call("create", { tabId: "owned", url })
+  const contents = electron.views[0]?.webContents
+  if (!contents) throw new Error("Missing view")
+  const receipt = await browser.request({ action: "target", tabId: "owned" })
+  const target = { ...(receipt.target as BrowserTarget), documentRevision: 0 }
+  const pending = browser.request({ action: "show", target, fromUrl: url })
+  const request = sent.mock.calls.find(
+    ([channel]) => channel === "yakitori:browser-show-request",
+  )?.[1]
+  if (!request) throw new Error("Missing display claim")
+  contents.emit("did-navigate-in-page", {}, `${url}#other`, true)
+  contents.emit("did-navigate-in-page", {}, url, true)
+  expect(call("show-claim", { requestId: request.requestId })).toBe(false)
+  await expect(pending).rejects.toMatchObject({
+    code: "browser_target_changed",
+  })
+})
+
 it("navigates a blank owned tab without requiring an attached debugger", async () => {
   const { call, browser } = setup()
   call("create", { tabId: "blank" })
@@ -792,8 +837,42 @@ it("navigates a blank owned tab without requiring an attached debugger", async (
       fromUrl: "",
       url: "https://destination.test/",
     }),
-  ).toMatchObject({ target, url: "https://redirected.test/", loaded: true })
+  ).toEqual({ target, url: "https://redirected.test/", loaded: true })
   expect(contents.loadURL).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  "redirect",
+  "missing commit",
+  "second commit",
+])("renews a pinned navigation only on one confirmed main document (%s)", async (scenario) => {
+  const { call, browser } = setup()
+  call("create", { tabId: "blank" })
+  const receipt = await browser.request({ action: "target", tabId: "blank" })
+  const target = receipt.target as BrowserTarget
+  const contents = electron.views[0]?.webContents
+  if (!contents) throw new Error("Missing blank contents")
+  const redirected = "https://redirected.test/"
+  contents.loadURL = async () => {
+    contents.emit("will-redirect", {}, redirected, false, true)
+    contents.url = redirected
+    if (scenario !== "missing commit")
+      contents.emit("did-navigate", {}, redirected)
+    if (scenario === "second commit")
+      contents.emit("did-navigate", {}, redirected)
+  }
+  const result = await browser.request({
+    action: "navigate",
+    target: { ...target, documentRevision: 0 },
+    fromUrl: "",
+    url: "https://destination.test/",
+  })
+  expect(result).toEqual({
+    target:
+      scenario === "redirect" ? { ...target, documentRevision: 1 } : target,
+    url: redirected,
+    loaded: true,
+  })
 })
 
 it("cancels only its own load and waits for Electron to acknowledge cancellation", async () => {
@@ -927,11 +1006,10 @@ it("retains logical page geometry when an unmounted browser panel sends an empty
   expect(view.setVisible).toHaveBeenLastCalledWith(false)
 })
 
-it("isolates host menus and workspace shortcuts during agent ownership and restores them after cleanup", async () => {
-  const { call, browser, controller, sent } = setup(englishMenuLabels)
-  call("create", { tabId: "owned", url: "https://owned.test/" })
-  const view = electron.views[0]
-  if (!view) throw new Error("Missing owned view")
+function attachButtonPage(
+  view: (typeof electron.views)[number],
+  onClick?: () => void,
+) {
   const events = new EventEmitter()
   let attached = false
   Object.assign(view.webContents, {
@@ -947,8 +1025,22 @@ it("isolates host menus and workspace shortcuts during agent ownership and resto
         attached = false
         events.emit("detach")
       },
-      async sendCommand(method: string) {
+      async sendCommand(method: string, params: Record<string, unknown> = {}) {
         if (method === "Page.enable" || method === "Network.enable") return {}
+        if (method === "Page.createIsolatedWorld")
+          return { executionContextId: 1 }
+        if (method === "Runtime.evaluate") return { result: { value: 1 } }
+        if (
+          method === "Emulation.setFocusEmulationEnabled" ||
+          method === "Runtime.releaseObjectGroup"
+        )
+          return {}
+        if (method === "Page.getLayoutMetrics")
+          return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } }
+        if (method === "Input.dispatchMouseEvent") {
+          if (params.type === "mouseReleased") onClick?.()
+          return {}
+        }
         if (method === "Page.getFrameTree")
           return {
             frameTree: {
@@ -974,6 +1066,92 @@ it("isolates host menus and workspace shortcuts during agent ownership and resto
       },
     },
   })
+  return () => attached
+}
+
+it.each([
+  "link",
+  "hash",
+  "workspace",
+  "older load",
+])("only grants the next write to the navigation observed from a click (%s)", async (scenario) => {
+  const { call, browser } = setup()
+  call("create", { tabId: "owned", url: "https://owned.test/" })
+  const view = electron.views[0]
+  if (!view) throw new Error("Missing view")
+  const contents = view.webContents
+  const url =
+    scenario === "hash" ? "https://owned.test/#next" : "https://next.test/"
+  attachButtonPage(view, () => {
+    if (scenario === "workspace") call("navigate", { tabId: "owned", url })
+    if (scenario === "link") contents.emit("will-navigate", {}, url)
+    contents.url = url
+    if (scenario === "hash")
+      contents.emit("did-navigate-in-page", {}, url, true)
+    else contents.emit("did-navigate", {}, url)
+  })
+  const receipt = await browser.request({ action: "target", tabId: "owned" })
+  const target = receipt.target as BrowserTarget
+  await browser.request({ action: "observe", target })
+  const clicked = await browser.request({
+    action: "click",
+    target: { ...target, documentRevision: 0 },
+    x: 50,
+    y: 50,
+  })
+  expect(clicked).toMatchObject({ delivered: true, effect: "navigated" })
+  expect(clicked.target).toEqual(
+    scenario === "link" || scenario === "hash"
+      ? { ...target, documentRevision: 1 }
+      : target,
+  )
+  await browser.finishTurn({ sessionId: "session_owned", turnId: "turn_owned" })
+})
+
+it("reports newly observed child tabs on click and retains opener identity for delayed popups", async () => {
+  const { call, browser } = setup()
+  call("create", { tabId: "owned", url: "https://owned.test/" })
+  const view = electron.views[0]
+  if (!view) throw new Error("Missing owned view")
+  const open = view.webContents.setWindowOpenHandler.mock
+    .calls[0]?.[0] as (input: { url: string }) => {
+    createWindow(options: object): void
+  }
+  const popup = () => open({ url: "https://child.test/" }).createWindow({})
+  attachButtonPage(view, popup)
+  const { target } = (await browser.request({
+    action: "target",
+    tabId: "owned",
+  })) as { target: BrowserTarget }
+  await browser.request({ action: "observe", target })
+  popup()
+  const clicked = await browser.request({
+    action: "click",
+    target,
+    x: 50,
+    y: 50,
+  })
+  popup()
+  const { tabs } = (await browser.request({ action: "list" })) as {
+    tabs: { target: BrowserTarget; openerTabId?: string }[]
+  }
+  expect(tabs.slice(1).map((tab) => tab.openerTabId)).toEqual([
+    "owned",
+    "owned",
+    "owned",
+  ])
+  expect(clicked.openedTabs).toEqual([
+    { tabId: tabs[2]?.target.tabId, openerTabId: "owned" },
+  ])
+  await browser.finishTurn({ sessionId: "session_owned", turnId: "turn_owned" })
+})
+
+it("isolates host menus and workspace shortcuts during agent ownership and restores them after cleanup", async () => {
+  const { call, browser, controller, sent } = setup(englishMenuLabels)
+  call("create", { tabId: "owned", url: "https://owned.test/" })
+  const view = electron.views[0]
+  if (!view) throw new Error("Missing owned view")
+  const attached = attachButtonPage(view)
   const listed = await browser.request({ action: "list" })
   const target = (listed.tabs as { target: BrowserTarget }[])[0]?.target
   if (!target) throw new Error("Missing owned target")
@@ -1002,7 +1180,7 @@ it("isolates host menus and workspace shortcuts during agent ownership and resto
   ).rejects.toMatchObject({ code: "browser_reference_stale" })
   await browser.request({ action: "observe", target })
   await controller.finishTurn(otherOwner)
-  expect(attached).toBe(true)
+  expect(attached()).toBe(true)
   await browser.request({
     action: "stop",
     target,

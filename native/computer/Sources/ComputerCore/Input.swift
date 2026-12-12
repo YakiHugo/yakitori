@@ -3,6 +3,19 @@ import ApplicationServices
 
 extension Computer {
     func input(_ action: String, _ args: [String: Any], compareChanges: Bool = true) async throws -> [String: Any] {
+        let initialTicket = snapshot?.id
+        do { return try await performInput(action, args, compareChanges: compareChanges) }
+        catch let failure as ComputerFailure where snapshot?.id == initialTicket {
+            // performInput consumes the original ticket before any mutation.
+            // After that point a failure alone cannot prove non-delivery.
+            var evidence = failure.evidence
+            evidence["mutation_dispatched"] = false
+            evidence["effect"] = "none"
+            throw ComputerFailure(failure.code, failure.message, evidence: evidence)
+        }
+    }
+
+    private func performInput(_ action: String, _ args: [String: Any], compareChanges: Bool) async throws -> [String: Any] {
         let (duration, modifiers, chords) = try validateInput(action, args)
         let foreground = args["delivery"] as? String == "foreground"
         try requireIdleForeground(foreground)
@@ -305,15 +318,21 @@ extension Computer {
                 if !foreground, modifiers.isEmpty, duration == 0, let window {
                     pasteItem = try await runAccessibilityWork { cancellation in try pasteMenuItem(window, cancellation: cancellation) }
                 } else { pasteItem = nil }
-                try await withPasteContent(content, onSkippedFormats: { evidence["clipboard_warnings"] = $0 }) {
-                    try checkpoint()
+                try checkpoint()
+                let expected = try await withPasteContent(content, onSkippedFormats: { evidence["clipboard_warnings"] = $0 }) { () async throws -> String? in
+                    // The destination can choose among rich representations.
+                    // Only a plain paste has a predictable replacement string.
+                    let plain = (args["format"] as? String ?? "text") == "text"
+                    let expected = try plain ? text.flatMap { try expectedTextAfterInsertion($0, element: element) } : nil
                     if let item = pasteItem {
                         guard (attribute(item, kAXMenuItemCmdCharAttribute) as? String)?.lowercased() == "v",
                               (attribute(item, kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.doubleValue == 0,
                               attribute(item, kAXEnabledAttribute) as? Bool == true else {
                             throw ComputerFailure("menu_structure_changed", "The native paste command changed; no paste was issued.")
                         }
-                        try checkMenuDispatch()
+                        // As with key posting, verify focus after any clipboard
+                        // work and menu lookups immediately before dispatch.
+                        try checkpoint()
                         let error = AXUIElementPerformAction(item, kAXPressAction as CFString)
                         guard error == .success else { throw ComputerFailure("paste_refused", "The native paste command was refused (\(error.rawValue)); observe before retrying.") }
                         evidence["paste_route"] = "accessibility_menu"
@@ -321,7 +340,11 @@ extension Computer {
                         evidence["paste_route"] = "keyboard"
                         try await sendKey(9, flags: modifiers.union(.maskCommand))
                     }
+                    return expected
                 }
+                let receipt = try await valueDeliveryReceipt(expected: expected, element: element, matchKey: "readback_matched",
+                    formattedValue: (args["expect"] as? [String: Any])?["value"] as? String)
+                evidence.merge(receipt) { _, value in value }
             }
             try await withHeldChord(["click", "drag"].contains(action) ? chord?.code : nil,
                 flags: ["click", "scroll", "drag"].contains(action) ? chord?.flags ?? modifiers : [],
@@ -383,18 +406,7 @@ extension Computer {
                         }
                         try await confirmSelection(CFRange(location: 0, length: value.utf16.count), element: element)
                     }
-                    var expected: String?
-                    // Verification depends on the control's readable state, not
-                    // the language or Unicode plane of the inserted text.
-                    if let element, let value = attribute(element, kAXValueAttribute) as? String,
-                       let encoded = attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(encoded) == AXValueGetTypeID() {
-                        var range = CFRange()
-                        guard AXValueGetValue(encoded as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0,
-                              range.location <= value.utf16.count, range.length <= value.utf16.count - range.location else {
-                            throw ComputerFailure("selection_unconfirmed", "The target exposed an invalid text selection; no characters were sent.")
-                        }
-                        expected = (value as NSString).replacingCharacters(in: NSRange(location: range.location, length: range.length), with: text)
-                    }
+                    let expected = try expectedTextAfterInsertion(text, element: element)
                     for (index, scalar) in text.unicodeScalars.enumerated() {
                         try Task.checkCancellation()
                         if index % 16 == 0 || scalar == "\n" || scalar == "\r" { try checkpoint() }
@@ -421,9 +433,10 @@ extension Computer {
         }
         // Delivery/AX readback is not proof that the application committed a
         // business operation. Return that uncertainty rather than a fake success.
-        evidence.merge(["effect": "unverified", "delivery": axAction || alternateHover ? "accessibility" : foreground ? "foreground" : "background",
-            "message": "Verify the application result before continuing or retrying."]) { _, value in value }
-        return try await completeInput(evidence, args: args, ticket: ticket, compareTo: compareChanges ? ticket : nil)
+        evidence["effect"] = "unverified"
+        evidence["delivery"] = axAction || alternateHover ? "accessibility" : foreground ? "foreground" : "background"
+        return try await completeInput(evidence, args: args, ticket: ticket, compareTo: compareChanges ? ticket : nil,
+            writeElement: evidence["readback"] == nil ? nil : element)
     }
 }
 
