@@ -11,6 +11,7 @@ import {
   type EngineAdapter,
 } from "./engines/engine.ts"
 import type { ExternalSessionService } from "./external-session-service.ts"
+import { isGoalReviewDirectory } from "./engines/goal-review.ts"
 
 type CatalogEntry = {
   historyId: string
@@ -97,6 +98,7 @@ export class EngineHistory {
     if (this.#generation !== generation) return uncached
     const sessions: EngineHistorySession[] = []
     for (const row of page.sessions) {
+      if (isGoalReviewDirectory(row.cwd)) continue
       const bindings = this.#service.historyBindings(row.engineSessionId)
       if (bindings.some((binding) => binding.placement !== null)) continue
       const existing = bindings.length === 1 ? bindings[0] : undefined

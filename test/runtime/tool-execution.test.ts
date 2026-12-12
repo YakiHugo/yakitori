@@ -3,7 +3,6 @@ import type { HookRunner } from "../../src/runtime/extensions/hooks.ts"
 import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
 import { executeToolCalls } from "../../src/runtime/tool-execution.ts"
 import { createToolExecutionGate } from "../../src/runtime/tool-execution-gate.ts"
-import type { GoalToolService } from "../../src/runtime/tools/goal.ts"
 import {
   createDefaultTools,
   createToolRegistry,
@@ -107,20 +106,9 @@ describe("tool execution dispatch and concurrency contracts", () => {
     expect(receivedInputs).toEqual([{ value: "rewritten" }])
   })
 
-  it("marks read-only collaboration and goal queries parallel while keeping spawn_agent exclusive", async () => {
-    const goalService: GoalToolService = {
-      async get() {
-        return undefined
-      },
-      async create() {
-        throw new Error("unused")
-      },
-      async update() {
-        throw new Error("unused")
-      },
-    }
+  it("marks read-only collaboration queries parallel while keeping spawn_agent exclusive", async () => {
     const registry = createToolRegistry(
-      createDefaultTools({ goalService, includeMultiAgent: true }),
+      createDefaultTools({ includeMultiAgent: true }),
     )
     const toolPlan = registry.finalize({
       enabledTrustedTools: new Set(registry.trustedToolNames()),
@@ -129,7 +117,6 @@ describe("tool execution dispatch and concurrency contracts", () => {
     })
     try {
       expect(toolPlan.supportsParallelToolCalls("list_agents")).toBe(true)
-      expect(toolPlan.supportsParallelToolCalls("get_goal")).toBe(true)
       expect(toolPlan.supportsParallelToolCalls("list_threads")).toBe(true)
       expect(toolPlan.supportsParallelToolCalls("read_thread")).toBe(true)
       expect(toolPlan.supportsParallelToolCalls("spawn_agent")).toBe(false)

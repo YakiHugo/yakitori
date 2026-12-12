@@ -1,5 +1,11 @@
 import { isJsonObject } from "./json.ts"
 
+export type EngineConfigChoice = Readonly<{
+  configId: string
+  value: string
+  explicit?: boolean
+}>
+
 export type AcpSlashCommand = Readonly<{ name: string; description: string }>
 
 export function applyAcpCommands(
@@ -53,6 +59,15 @@ export function isAcpModelControl(control: AcpConfigControl): boolean {
   )
 }
 
+export function isAcpEffortControl(control: AcpConfigControl): boolean {
+  return (
+    control.category === "thought_level" ||
+    control.category === "thinking" ||
+    control.id === "thought_level" ||
+    control.id === "reasoning_effort"
+  )
+}
+
 export function acpModelDependencies(controls: readonly AcpConfigControl[]) {
   return controls.filter(
     (control) => !isAcpModelControl(control) && !isAcpModeControl(control),
@@ -64,7 +79,7 @@ export function resolveDraftControls(
     controls: readonly AcpConfigControl[]
     modelOptions: Readonly<Record<string, readonly AcpConfigControl[]>>
   }>,
-  overrides: readonly Readonly<{ configId: string; value: string }>[],
+  overrides: readonly EngineConfigChoice[],
 ): readonly AcpConfigControl[] {
   const choices = new Map(
     overrides.map(({ configId, value }) => [configId, value]),

@@ -52,11 +52,7 @@ export type EngineDescriptor = Readonly<{
   catalog?: EngineCatalog
 }>
 
-export type EngineConfigChoice = Readonly<{
-  configId: string
-  value: string
-  explicit?: boolean
-}>
+export type { EngineConfigChoice } from "./acp-config.ts"
 
 export type EngineCatalog = Readonly<{
   status: "ready" | "stale"
@@ -348,7 +344,11 @@ export type EngineRpcResponses = {
 }
 
 import type { ApiSideChatSummary } from "./application.ts"
-import type { AcpConfigControl, AcpSlashCommand } from "./acp-config.ts"
+import type {
+  AcpConfigControl,
+  AcpSlashCommand,
+  EngineConfigChoice,
+} from "./acp-config.ts"
 import type { InputContent } from "./user-input.ts"
 
 export type EnginePromptCapabilities = Readonly<{

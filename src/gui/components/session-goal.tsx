@@ -301,7 +301,7 @@ function goalStatusLabel(status: GoalStatusValue): Message {
 
 function goalToggleStatus(
   status: GoalStatusValue,
-): GoalStatusValue | undefined {
+): "active" | "paused" | undefined {
   switch (status) {
     case GoalStatus.Active:
       return GoalStatus.Paused

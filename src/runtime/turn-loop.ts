@@ -686,7 +686,6 @@ async function executeTurnModelLoop(
           : undefined
       step = captureStepContext({
         ...(preparedContext.skillTool ? { skillTool: preparedContext.skillTool } : {}),
-        hasActiveGoal: preparedContext.hasActiveGoal === true,
         ...(modelCatalog === undefined
           ? {}
           : { agentModelOverrides: modelCatalog }),
