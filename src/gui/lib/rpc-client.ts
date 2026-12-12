@@ -209,7 +209,8 @@ const clients = new Map<string, AppRpcClient>()
 export function getAppRpcClient(apiBase: string): AppRpcClient {
   const existing = clients.get(apiBase)
   if (existing !== undefined) return existing
-  const client = createAppRpcClient({ apiBase })
+  // The settings dashboard reads server/diagnostics on this same connection.
+  const client = createAppRpcClient({ apiBase, experimentalApi: true })
   clients.set(apiBase, client)
   return client
 }
@@ -217,6 +218,8 @@ export function getAppRpcClient(apiBase: string): AppRpcClient {
 export function createAppRpcClient(options: {
   readonly apiBase: string
   readonly version?: string
+  readonly clientName?: string
+  readonly experimentalApi?: boolean
 }): AppRpcClient {
   const url = rpcUrl(options.apiBase)
   let socket: WebSocket | undefined
@@ -390,10 +393,12 @@ export function createAppRpcClient(options: {
         method: "initialize",
         params: {
           clientInfo: {
-            name: "yakitori-gui",
+            name: options.clientName ?? "yakitori-gui",
             version: options.version ?? packageJson.version,
           },
-          capabilities: {},
+          capabilities: options.experimentalApi
+            ? { experimentalApi: true }
+            : {},
         },
       }),
     )

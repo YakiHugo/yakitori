@@ -295,6 +295,48 @@ export type ApiUpdateUserModelPreferenceResponse = {
   readonly userPreference: ApiUserModelPreference
 }
 
+type RpcMessageCounts = Readonly<{ messages: number; bytes: number }>
+
+// Server-side timings and UTF-8 JSON sizes, before WebSocket framing.
+// Reading server/diagnostics does not add to these measurements.
+export type ApiRpcDiagnostics = Readonly<{
+  startedAt: number
+  sampledAt: number
+  p95Ms: number
+  bucketMs: number
+  // Wall-clock intervals in Unix milliseconds, oldest first. The first and
+  // last intervals may cover only part of a bucket.
+  history: readonly Readonly<{
+    startedAt: number
+    receivedBytes: number
+    sentBytes: number
+    requests: number
+    errors: number
+  }>[]
+  received: RpcMessageCounts
+  sent: RpcMessageCounts
+  pushes: Readonly<Record<string, RpcMessageCounts>>
+  methods: Readonly<
+    Record<
+      string,
+      Readonly<{
+        requests: number
+        requestBytes: number
+        responses: number
+        responseBytes: number
+        errors: number
+        overloaded: number
+        discarded: number
+        meanMs: number
+        p95Ms: number
+        maxMs: number
+        meanWaitMs: number
+        maxWaitMs: number
+      }>
+    >
+  >
+}>
+
 export type ApiServerDiagnostics = Readonly<{
   process: Readonly<{
     id: number
@@ -303,6 +345,7 @@ export type ApiServerDiagnostics = Readonly<{
     heapUsedBytes: number
   }>
   gauges: Readonly<Record<string, number>>
+  rpc: ApiRpcDiagnostics
 }>
 
 export type ApiAdmitInputRequest = {

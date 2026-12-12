@@ -30,6 +30,12 @@ type QueueState = {
 export class RequestSerializationQueues {
   private readonly queues = new Map<string, QueueState>()
 
+  get pendingCount(): number {
+    let pending = 0
+    for (const state of this.queues.values()) pending += state.pending.length
+    return pending
+  }
+
   enqueue(
     scope: RequestSerializationScope,
     task: () => Promise<void>,

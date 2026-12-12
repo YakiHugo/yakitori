@@ -411,7 +411,7 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
             residentMemoryBytes: memory.rss,
             heapUsedBytes: memory.heapUsed,
           },
-          gauges: context.diagnostics(),
+          ...context.diagnostics(),
         } satisfies ApiServerDiagnostics,
       }
     },

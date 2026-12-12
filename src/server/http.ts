@@ -173,15 +173,17 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
       ...(options.userAgent === undefined
         ? {}
         : { userAgent: options.userAgent }),
-      ...(options.diagnostics === undefined
-        ? {}
-        : { diagnostics: options.diagnostics }),
+      diagnostics: () => ({
+        ...options.diagnostics?.(),
+        ws_peak_queued_frames: transport.peakQueuedFrames,
+        ws_queue_overflows: transport.queueOverflows,
+      }),
     })
   server.on("listening", () => {
     const unsubscribe = options.subscribeNotifications?.(messageProcessor)
     if (unsubscribe) server.once("close", unsubscribe)
   })
-  attachWebsocketRpcTransport(server, {
+  const transport = attachWebsocketRpcTransport(server, {
     processor: messageProcessor,
     reportOperationalFailure: reporter,
   })

@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import type { ApiServerDiagnostics } from "../../../src/protocol/application.ts"
 import {
   INTERNAL_ERROR,
   INVALID_PARAMS,
@@ -127,7 +128,130 @@ describe("initialize handshake", () => {
 })
 
 describe("method dispatch", () => {
-  it("returns process-local content-free diagnostics", async () => {
+  it("counts UTF-8 bytes at the RPC boundary without retaining untrusted names or content", async () => {
+    const { processor } = createTestProcessor({
+      handlers: createFakeHandlers(),
+    })
+    const observer = openTestConnection(processor)
+    const sender = openTestConnection(processor)
+    await initializeConnection(observer, {
+      experimentalApi: true,
+      optOutNotificationMethods: ["engineSession/event"],
+    })
+    await initializeConnection(sender)
+    const read = async () => {
+      const response = await observer.sendRequest("server/diagnostics", {})
+      if (!("result" in response)) throw new Error(response.error.message)
+      return response.result as ApiServerDiagnostics
+    }
+    const before = await read()
+    const params = { text: "私密消息🍣" }
+    const request = {
+      id: "private-id",
+      method: "unknown-private-method",
+      params,
+    }
+    const raw = JSON.stringify(request, null, 2)
+    sender.sendRaw(raw)
+    const error = sender.frames.at(-1)
+    const push = { method: "engineSession/event", params }
+    processor.broadcastNotification(push.method, push.params)
+    const after = await read()
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
+    expect(after.rpc.methods["(unknown)"]).toMatchObject({
+      requests: 1,
+      responses: 1,
+      requestBytes: Buffer.byteLength(raw),
+      responseBytes: bytes(error),
+      errors: 1,
+      overloaded: 0,
+    })
+    expect(after.rpc.pushes).toEqual({
+      [push.method]: { messages: 1, bytes: bytes(push) },
+    })
+    expect(after.rpc.received.messages - before.rpc.received.messages).toBe(1)
+    expect(after.rpc.received.bytes - before.rpc.received.bytes).toBe(
+      Buffer.byteLength(raw),
+    )
+    expect(after.rpc.sent.messages - before.rpc.sent.messages).toBe(2)
+    expect(after.rpc.sent.bytes - before.rpc.sent.bytes).toBe(
+      bytes(error) + bytes(push),
+    )
+    expect(JSON.stringify(after)).not.toMatch(
+      /私密消息|private-id|unknown-private-method/,
+    )
+    await expect(
+      sender.sendRequest("server/diagnostics", {}),
+    ).resolves.toMatchObject({
+      error: { code: INVALID_REQUEST },
+    })
+  })
+
+  it("separates time waiting for exclusive session access from the full request time", async () => {
+    const gate = deferred<void>()
+    const entered = deferred<void>()
+    const { processor } = createTestProcessor({
+      handlers: createFakeHandlers({
+        readSession: async () => {
+          entered.resolve()
+          await gate.promise
+          return okResult({ session: makeSessionDetail("session_1") })
+        },
+      }),
+    })
+    const connection = openTestConnection(processor)
+    await initializeConnection(connection, { experimentalApi: true })
+    const clock = vi.spyOn(performance, "now").mockReturnValue(10)
+    try {
+      const first = connection.sendRequest("session/read", {
+        sessionId: "session_1",
+      })
+      await entered.promise
+      clock.mockReturnValue(12)
+      const next = connection.sendRequest("session/read", {
+        sessionId: "session_1",
+      })
+      expect(
+        await connection.sendRequest("server/diagnostics", {}),
+      ).toMatchObject({
+        result: {
+          gauges: {
+            rpc_queued_requests: 1,
+            rpc_inflight_requests: 2,
+            rpc_peak_inflight_requests: 2,
+          },
+        },
+      })
+      clock.mockReturnValue(20)
+      gate.resolve()
+      await Promise.all([first, next])
+      expect(
+        await connection.sendRequest("server/diagnostics", {}),
+      ).toMatchObject({
+        result: {
+          gauges: { rpc_queued_requests: 0 },
+          rpc: {
+            methods: {
+              "session/read": {
+                requests: 2,
+                responses: 2,
+                meanWaitMs: 4,
+                maxWaitMs: 8,
+                meanMs: expect.closeTo(9, 1),
+                p95Ms: expect.closeTo(10, 1),
+                maxMs: expect.closeTo(10, 1),
+              },
+            },
+          },
+        },
+      })
+    } finally {
+      gate.resolve()
+      clock.mockRestore()
+    }
+  })
+
+  it("excludes concurrent diagnostic reads from traffic and concurrency measurements", async () => {
     const { processor } = createTestProcessor({
       handlers: createFakeHandlers(),
       diagnostics: () => ({ resident_threads: 2, active_turns: 1 }),
@@ -135,7 +259,10 @@ describe("method dispatch", () => {
     const connection = openTestConnection(processor)
     await initializeConnection(connection, { experimentalApi: true })
 
-    const response = await connection.sendRequest("server/diagnostics", {})
+    const [response, concurrent] = await Promise.all([
+      connection.sendRequest("server/diagnostics", {}),
+      connection.sendRequest("server/diagnostics", {}),
+    ])
 
     expect(response).toMatchObject({
       result: {
@@ -149,11 +276,23 @@ describe("method dispatch", () => {
           resident_threads: 2,
           active_turns: 1,
           rpc_connections: 1,
-          rpc_inflight_requests: 1,
+          rpc_inflight_requests: 0,
+          rpc_peak_inflight_requests: 1,
           pending_server_requests: 0,
         },
       },
     })
+    const later = await connection.sendRequest("server/diagnostics", {})
+    for (const snapshot of [response, concurrent, later]) {
+      if (!("result" in snapshot)) throw new Error(snapshot.error.message)
+      const { rpc } = snapshot.result as ApiServerDiagnostics
+      expect(Object.keys(rpc.methods)).toEqual(["initialize"])
+      expect(rpc.received.messages).toBe(1)
+      expect(rpc.sent.messages).toBe(1)
+      expect(
+        rpc.history.reduce((sum, sample) => sum + sample.requests, 0),
+      ).toBe(1)
+    }
   })
 
   it("maps handler validation failures to INVALID_PARAMS keeping the api code", async () => {
@@ -926,7 +1065,19 @@ describe("inbound overload bound", () => {
       await expect(
         replacement.sendRequest("server/diagnostics", {}),
       ).resolves.toMatchObject({
-        result: { gauges: { rpc_inflight_requests: 2 } },
+        result: {
+          gauges: {
+            rpc_inflight_requests: 1,
+            rpc_peak_inflight_requests: 128,
+            rpc_queued_requests: 0,
+          },
+          rpc: {
+            methods: {
+              "session/read": { requests: 128, responses: 0, discarded: 127 },
+              "session/list": { requests: 1, errors: 1, overloaded: 1 },
+            },
+          },
+        },
       })
       expect(calls).toEqual(["session_1"])
     } finally {
@@ -970,7 +1121,7 @@ describe("inbound overload bound", () => {
     await expect(
       replacement.sendRequest("server/diagnostics", {}),
     ).resolves.toMatchObject({
-      result: { gauges: { rpc_inflight_requests: 1 } },
+      result: { gauges: { rpc_inflight_requests: 0 } },
     })
     expect(calls).toBe(0)
   })
@@ -996,6 +1147,10 @@ describe("inbound overload bound", () => {
       connection.sendRequest("session/read", { sessionId: "session_1" }),
     )
     await waitForCondition(() => started === 1)
+
+    await expect(
+      connection.sendRequest("server/diagnostics", {}),
+    ).resolves.toMatchObject({ error: { code: SERVER_OVERLOADED } })
 
     const overflow = await connection.sendRequest("session/read", {
       sessionId: "session_1",

@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process"
 import { createServer, type Server } from "node:http"
 import { type AddressInfo, createConnection, type Socket } from "node:net"
+import { promisify } from "node:util"
 import { describe, expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 import { createSessionEventHub } from "../../../src/server/event-hub.ts"
@@ -35,6 +37,44 @@ type RpcClient = Readonly<{
 }>
 
 describe("websocket RPC transport", () => {
+  it("reports traffic across connections through the diagnostics command", async () => {
+    const server = createYakitoriHttpServer({ handlers: createFakeHandlers() })
+    const port = await listen(server)
+    try {
+      const client = connect(port)
+      await client.open
+      try {
+        await client.request("initialize", {
+          clientInfo: { name: "test-client", version: "0.0.0" },
+        })
+        await client.request("server/ping", {})
+        const { stdout } = await promisify(execFile)(process.execPath, [
+          "scripts/rpc-stats.ts",
+          `http://127.0.0.1:${port}`,
+          "--json",
+        ])
+        expect(JSON.parse(stdout)).toMatchObject({
+          gauges: {
+            rpc_connections: 2,
+            ws_queue_overflows: 0,
+            ws_peak_queued_frames: 0,
+          },
+          rpc: {
+            methods: {
+              initialize: { responses: 2 },
+              "server/ping": { requests: 1, responses: 1, errors: 0 },
+            },
+          },
+        })
+      } finally {
+        client.ws.close()
+        await client.closed
+      }
+    } finally {
+      await closeServer(server)
+    }
+  })
+
   it("serves initialize and session/list over a real WebSocket alongside REST", async () => {
     const server = createYakitoriHttpServer({
       handlers: createFakeHandlers(),
@@ -161,7 +201,7 @@ describe("websocket RPC transport", () => {
       eventHub,
     })
     const server = createServer()
-    attachWebsocketRpcTransport(server, {
+    const transport = attachWebsocketRpcTransport(server, {
       processor,
       maxOutboundQueueFrames: 8,
     })
@@ -190,6 +230,8 @@ describe("websocket RPC transport", () => {
 
       const close = await client.closed
       expect(close.code).toBe(1008)
+      expect(transport.peakQueuedFrames).toBe(8)
+      expect(transport.queueOverflows).toBe(1)
     } finally {
       await closeServer(server)
     }
