@@ -63,7 +63,11 @@ export function createSessionContext(
     string,
     { sessionId: string; finish(): void }
   >()
-  const queueReads = { revision: 0 }
+  const queueReads: {
+    revision: number
+    applied: number
+    notification?: Promise<void>
+  } = { revision: 0, applied: 0 }
   const recovery = createInputRecovery(
     store,
     inFlightAdmissions,
@@ -157,7 +161,11 @@ export function createSessionContext(
     get().sessionSelectionIntentRevision === selection.revision &&
     get().selection.sessionId === selection.sessionId
 
-  const projectQueuedInputs = (items: readonly QueuedInput[]): void => {
+  const projectQueuedInputs = (
+    items: readonly QueuedInput[],
+    revision = queueReads.revision,
+  ): void => {
+    queueReads.applied = revision
     const pendingInputs = items.map((item) => ({
       id: item.id,
       text: inputContentText(item.input.content),
@@ -172,6 +180,44 @@ export function createSessionContext(
         ),
       },
     }))
+  }
+
+  const retireRolloutRecovery = (apiBase: string, sessionId: string) => {
+    const cacheKey = executionViewKey(apiBase, sessionId)
+    recoveryRollouts.delete(cacheKey)
+    recoveredDrafts.delete(cacheKey)
+    const retiredRequests = new Set(
+      inputRecoveryMemory
+        .readSteers(apiBase, sessionId)
+        .map((steer) => steer.requestId),
+    )
+    for (const admission of inputRecoveryMemory.listAdmissionsForSession(
+      apiBase,
+      sessionId,
+    )) {
+      retiredRequests.add(admission.requestId)
+      inputRecoveryMemory.acknowledgeAdmission(admission)
+    }
+    inputRecoveryMemory.updateSteers(apiBase, sessionId, () => [])
+    for (const requestId of retiredRequests) {
+      inFlightAdmissions.delete(requestId)
+      rejectedAdmissions.delete(requestId)
+      admissionRequests.get(requestId)?.release()
+      admissionRequests.delete(requestId)
+    }
+    const state = get()
+    removeThreadScope(state.sessionThreadIds[sessionId] ?? sessionId)
+    return {
+      pendingSteers: { ...state.pendingSteers, [sessionId]: [] },
+      restoredSteerRequestIds: Object.fromEntries(
+        Object.entries(state.restoredSteerRequestIds).filter(
+          ([requestId]) => !retiredRequests.has(requestId),
+        ),
+      ),
+      ...(state.recoveredAdmission?.sessionId === sessionId
+        ? { recoveredAdmission: undefined }
+        : {}),
+    }
   }
 
   const invalidateSessionHistory = (
@@ -195,30 +241,10 @@ export function createSessionContext(
     providersStore.getState().invalidateUsage()
     authoritativeTurns.delete(sessionId)
     authoritativeTurnRevisions.delete(sessionId)
-    if (!preserveRecovery) {
-      recoveryRollouts.delete(cacheKey)
-      recoveredDrafts.delete(cacheKey)
-    }
-    const steers = preserveRecovery
-      ? []
-      : inputRecoveryMemory.readSteers(apiBase, sessionId)
-    const retiredRequests = new Set(steers.map((steer) => steer.requestId))
-    for (const admission of preserveRecovery
-      ? []
-      : inputRecoveryMemory.listAdmissionsForSession(apiBase, sessionId)) {
-      retiredRequests.add(admission.requestId)
-      inputRecoveryMemory.acknowledgeAdmission(admission)
-    }
-    if (!preserveRecovery)
-      inputRecoveryMemory.updateSteers(apiBase, sessionId, () => [])
-    for (const requestId of retiredRequests) {
-      inFlightAdmissions.delete(requestId)
-      rejectedAdmissions.delete(requestId)
-      admissionRequests.get(requestId)?.release()
-      admissionRequests.delete(requestId)
-    }
+    const retired = preserveRecovery
+      ? undefined
+      : retireRolloutRecovery(apiBase, sessionId)
     const threadId = get().sessionThreadIds[sessionId] ?? sessionId
-    if (!preserveRecovery) removeThreadScope(threadId)
     // The namespaced scope also owns the editor's undo history. Retire only
     // history-derived state so reverting a rollout cannot erase a human draft.
     writeThreadScopeValue(
@@ -277,34 +303,24 @@ export function createSessionContext(
               key !== `resume:${sessionId}`,
           ),
         ),
-        ...(!preserveRecovery
-          ? { pendingSteers: { ...state.pendingSteers, [sessionId]: [] } }
-          : {}),
-        restoredSteerRequestIds: Object.fromEntries(
-          Object.entries(state.restoredSteerRequestIds).filter(
-            ([requestId]) => !retiredRequests.has(requestId),
-          ),
-        ),
-        ...(!preserveRecovery &&
-        state.recoveredAdmission?.sessionId === sessionId
-          ? { recoveredAdmission: undefined }
-          : {}),
+        ...retired,
       }
     })
   }
 
-  const reconcileRecoveryRollout = (session: ApiSessionSummary): boolean => {
+  const confirmRecoveryRollout = (session: ApiSessionSummary): boolean => {
     const key = executionViewKey(get().apiBase, session.id)
     const previousRollout = recoveryRollouts.get(key)
     recoveryRollouts.delete(key)
-    if (
-      previousRollout !== undefined &&
-      previousRollout !== session.rolloutId
-    ) {
-      get().resetSessionHistory(session.id)
-      return false
-    }
-    return true
+    return (
+      previousRollout === undefined || previousRollout === session.rolloutId
+    )
+  }
+
+  const reconcileRecoveryRollout = (session: ApiSessionSummary): boolean => {
+    if (confirmRecoveryRollout(session)) return true
+    get().resetSessionHistory(session.id)
+    return false
   }
 
   const loadSkills = (
@@ -371,6 +387,16 @@ export function createSessionContext(
         return { inFlightActions }
       }),
     runTask,
+    confirmBackgroundRollout(session) {
+      // The foreground uses its open snapshot. Background histories were
+      // already invalidated on reconnect, so retiring their old input must
+      // not invalidate the other sidebar pages still in flight.
+      if (
+        session.id !== get().selection.sessionId &&
+        !confirmRecoveryRollout(session)
+      )
+        set(retireRolloutRecovery(get().apiBase, session.id))
+    },
     activeSessionDiscovered: preloadRunningSession,
     projectsLoaded: (id) => {
       if (get().selection.sessionId === undefined) loadDraftSkills(id)

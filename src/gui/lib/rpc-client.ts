@@ -9,10 +9,12 @@ import type { BrowserOwner } from "../../protocol/desktop-browser.ts"
 import type { AppSessionEventEnvelope } from "../../protocol/events.ts"
 import type { LiveSessionEvent } from "../../protocol/live-events.ts"
 import {
+  type JsonRpcErrorObject,
   type JsonRpcMessage,
   JsonRpcParseError,
   parseJsonRpcMessage,
   type RequestId,
+  SERVER_OVERLOADED,
 } from "../../protocol/rpc-messages.ts"
 import type {
   BrowserOwnerChangedNotification,
@@ -36,6 +38,7 @@ import {
   projectChangedMethod,
   providerConfigurationChangedMethod,
   sessionCompletedMethod,
+  sessionElicitationChangedMethod,
   sessionEventMethod,
   sessionPermissionRequestedMethod,
   sessionPermissionRequestMethod,
@@ -51,12 +54,23 @@ import type { SessionStreamSnapshot } from "./session-turn-history.ts"
 export class ApiRequestError extends Error {
   readonly code: ApiErrorCode | undefined
   readonly data: unknown
+  readonly rpcCode: number | undefined
 
-  constructor(message: string, code?: ApiErrorCode, data?: unknown) {
+  constructor(
+    message: string,
+    code?: ApiErrorCode,
+    data?: unknown,
+    rpcCode?: number,
+  ) {
     super(message)
     this.name = "ApiRequestError"
     this.code = code
     this.data = data
+    this.rpcCode = rpcCode
+  }
+
+  get overloaded(): boolean {
+    return this.rpcCode === SERVER_OVERLOADED
   }
 }
 
@@ -144,6 +158,9 @@ export type AppRpcClient = {
     listener: (activeSessionIds: readonly string[] | undefined) => void,
   ): () => void
   subscribeToQueueChanges(listener: (sessionId: string) => void): () => void
+  subscribeToElicitationChanges(
+    listener: (sessionId: string | undefined) => void,
+  ): () => void
   subscribeToSessionHistoryChanges(
     listener: (sessionId: string | undefined) => void,
   ): () => void
@@ -192,7 +209,8 @@ const clients = new Map<string, AppRpcClient>()
 export function getAppRpcClient(apiBase: string): AppRpcClient {
   const existing = clients.get(apiBase)
   if (existing !== undefined) return existing
-  const client = createAppRpcClient({ apiBase })
+  // The settings dashboard reads server/diagnostics on this same connection.
+  const client = createAppRpcClient({ apiBase, experimentalApi: true })
   clients.set(apiBase, client)
   return client
 }
@@ -200,6 +218,8 @@ export function getAppRpcClient(apiBase: string): AppRpcClient {
 export function createAppRpcClient(options: {
   readonly apiBase: string
   readonly version?: string
+  readonly clientName?: string
+  readonly experimentalApi?: boolean
 }): AppRpcClient {
   const url = rpcUrl(options.apiBase)
   let socket: WebSocket | undefined
@@ -247,6 +267,9 @@ export function createAppRpcClient(options: {
     (activeSessionIds: readonly string[] | undefined) => void
   >()
   const queueChangeListeners = new Set<(sessionId: string) => void>()
+  const elicitationChangeListeners = new Set<
+    (sessionId: string | undefined) => void
+  >()
   const sessionHistoryListeners = new Set<
     (sessionId: string | undefined) => void
   >()
@@ -350,6 +373,7 @@ export function createAppRpcClient(options: {
           for (const record of previousStreams) resetStreamHistory(record)
           for (const listener of providerChangeListeners) listener()
           for (const listener of goalChangeListeners) listener(undefined)
+          for (const listener of elicitationChangeListeners) listener(undefined)
           for (const listener of sidebarChangeListeners) listener({})
           for (const listener of sessionActivityListeners) listener(undefined)
           for (const listener of engineSessionListeners) listener(undefined)
@@ -369,10 +393,12 @@ export function createAppRpcClient(options: {
         method: "initialize",
         params: {
           clientInfo: {
-            name: "yakitori-gui",
+            name: options.clientName ?? "yakitori-gui",
             version: options.version ?? packageJson.version,
           },
-          capabilities: {},
+          capabilities: options.experimentalApi
+            ? { experimentalApi: true }
+            : {},
         },
       }),
     )
@@ -419,15 +445,17 @@ export function createAppRpcClient(options: {
       heartbeatTimer = undefined
       if (socket !== ws || !ready) return
       heartbeatDeadline = setTimeout(() => dropSocket(ws), heartbeatTimeoutMs)
-      void request("server/ping", {}).then(
-        () => {
-          if (socket !== ws) return
-          if (heartbeatDeadline !== undefined) clearTimeout(heartbeatDeadline)
-          heartbeatDeadline = undefined
-          scheduleHeartbeat(ws)
-        },
-        () => dropSocket(ws),
-      )
+      const answered = () => {
+        if (socket !== ws) return
+        if (heartbeatDeadline !== undefined) clearTimeout(heartbeatDeadline)
+        heartbeatDeadline = undefined
+        scheduleHeartbeat(ws)
+      }
+      void request("server/ping", {}).then(answered, (error: unknown) => {
+        // A busy server still answered. Keep existing requests on this socket.
+        if (error instanceof ApiRequestError && error.overloaded) answered()
+        else dropSocket(ws)
+      })
     }, heartbeatIntervalMs)
   }
 
@@ -591,6 +619,12 @@ export function createAppRpcClient(options: {
             ) as readonly string[])
           : []
       for (const listener of sessionActivityListeners) listener(ids)
+    }
+    if (message.method === sessionElicitationChangedMethod) {
+      const sessionId = (message.params as { sessionId?: unknown } | undefined)
+        ?.sessionId
+      if (typeof sessionId === "string")
+        for (const listener of elicitationChangeListeners) listener(sessionId)
     }
     if (message.method === sessionQueueChangedMethod) {
       const sessionId = (message.params as { sessionId?: unknown } | undefined)
@@ -830,6 +864,10 @@ export function createAppRpcClient(options: {
       queueChangeListeners.add(listener)
       return () => queueChangeListeners.delete(listener)
     },
+    subscribeToElicitationChanges(listener) {
+      elicitationChangeListeners.add(listener)
+      return () => elicitationChangeListeners.delete(listener)
+    },
     subscribeToSessionHistoryChanges(listener) {
       sessionHistoryListeners.add(listener)
       return () => sessionHistoryListeners.delete(listener)
@@ -913,17 +951,11 @@ export function createAppRpcClient(options: {
   }
 }
 
-function toApiRequestError(error: unknown): ApiRequestError {
-  if (typeof error !== "object" || error === null) {
-    return new ApiRequestError("Request failed.")
-  }
-  const record = error as { message?: unknown; data?: unknown }
-  const message =
-    typeof record.message === "string" ? record.message : "Request failed."
-  const data = record.data
+function toApiRequestError(error: JsonRpcErrorObject): ApiRequestError {
+  const data = error.data
   const code =
     typeof data === "object" && data !== null && "code" in data
       ? (data.code as ApiErrorCode)
       : undefined
-  return new ApiRequestError(message, code, data)
+  return new ApiRequestError(error.message, code, data, error.code)
 }

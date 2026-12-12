@@ -10,6 +10,7 @@ import {
   inputContent,
   inputContentText,
 } from "../../protocol/user-input.ts"
+import { translate } from "../i18n/use-translation.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
 import {
   hasInputDraft,
@@ -21,7 +22,7 @@ import {
   inputRecoveryMemory,
   type PendingAdmission,
 } from "../input-recovery-memory.ts"
-import type { AppRpcClient } from "../lib/rpc-client.ts"
+import { ApiRequestError, type AppRpcClient } from "../lib/rpc-client.ts"
 import {
   ensureDraftApprovalMode,
   isRejectedDraftConfig,
@@ -180,6 +181,7 @@ export function useSideChatSubmission({
       parts,
       tab.excerpts.length ? tab.excerpts : undefined,
     )
+    const previousAttempt = attempt.current
     if (
       !attempt.current ||
       JSON.stringify(attempt.current.content) !== JSON.stringify(content) ||
@@ -283,6 +285,15 @@ export function useSideChatSubmission({
         }
       }
     } catch (cause) {
+      if (cause instanceof ApiRequestError && cause.overloaded) {
+        if (attempt.current === request && previousAttempt !== request) {
+          inputRecoveryMemory.acknowledgeAdmission(request)
+          attempt.current = undefined
+        }
+        if (mounted.current)
+          setError(translate("The server is busy. Try again in a moment."))
+        return
+      }
       if (isRejectedDraftConfig(cause)) {
         onRejectedConfig?.(cause)
         void reloadEngineDescriptors().catch(console.error)

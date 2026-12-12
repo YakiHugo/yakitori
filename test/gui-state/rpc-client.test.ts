@@ -1,10 +1,16 @@
+import "./setup-store-environment.ts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   ApiRequestError,
   createAppRpcClient,
+  getAppRpcClient,
   type SessionStreamHandlers,
 } from "../../src/gui/lib/rpc-client.ts"
 import { sessionDisplayEvents } from "../../src/gui/lib/session-turn-history.ts"
+import {
+  useSessionStore,
+  useSidebarStore,
+} from "../../src/gui/store/renderer-stores.ts"
 
 type Listener = (event: { data?: string }) => void
 
@@ -134,6 +140,72 @@ describe("app RPC client", () => {
     socket.emitClose()
     expect(page).toHaveBeenLastCalledWith(null)
     client.close()
+  })
+
+  it("refreshes one sidebar page and reopens only the selected idle session on reconnect", async () => {
+    vi.useFakeTimers()
+    const client = getAppRpcClient(useSessionStore.getState().apiBase)
+    const sessions = Array.from({ length: 30 }, (_, index) => ({
+      id: `session_${index + 1}`,
+      rolloutId: `rollout_${index + 1}`,
+      seq: 1,
+    }))
+    function answer(socket: FakeWebSocket, method: string, result: unknown) {
+      const frames = socket
+        .sentFrames()
+        .filter((frame) => frame.method === method)
+      expect(frames, method).toHaveLength(1)
+      socket.emitMessage({ id: frames[0]?.id, result })
+    }
+    function answerOpen(socket: FakeWebSocket, seq: number) {
+      answer(socket, "session/open", {
+        session: {
+          ...sessions[0],
+          seq,
+          pendingInputs: [],
+          pendingPermissions: [],
+        },
+        watermarkSeq: seq,
+        history: { view: "summary", rolloutId: "rollout_1", seq, turns: [] },
+      })
+    }
+    try {
+      const boot = useSessionStore.getState().boot()
+      const first = completeHandshake(FakeWebSocket.instances[0])
+      await flushMicrotasks()
+      answer(first, "provider/list", { providers: [], accounts: [] })
+      answer(first, "project/list", { projects: [] })
+      answer(first, "sidebar/read", { sections: [], entries: {} })
+      await flushMicrotasks()
+      answer(first, "workbench/list", { sessions })
+      await boot
+      await flushMicrotasks()
+      answerOpen(first, 1)
+      await flushMicrotasks()
+      expect(useSessionStore.getState().selectedSession?.seq).toBe(1)
+      first.emitClose()
+      await vi.advanceTimersToNextTimerAsync()
+      const second = completeHandshake(FakeWebSocket.instances[1])
+      await flushMicrotasks()
+      answerOpen(second, 10)
+      answer(second, "sidebar/read", { sections: [], entries: {} })
+      await flushMicrotasks()
+      answer(second, "workbench/list", {
+        sessions: sessions.map((session) => ({ ...session, seq: 10 })),
+      })
+      await flushMicrotasks()
+      const methods = second.sentFrames().map((frame) => frame.method)
+      expect(methods).not.toContain("session/summary")
+      expect(useSessionStore.getState().selectedSession).toMatchObject({
+        id: "session_1",
+        seq: 10,
+      })
+      expect(
+        useSidebarStore.getState().sessionsByProject[""]?.sessions.at(-1),
+      ).toMatchObject({ id: "session_30", seq: 10 })
+    } finally {
+      client.close()
+    }
   })
 
   it("invalidates model sources on external changes and after reconnect", async () => {
@@ -432,6 +504,8 @@ describe("app RPC client", () => {
     vi.useFakeTimers()
     const snapshots: number[] = []
     const client = createAppRpcClient({ apiBase: "http://api.test" })
+    const refreshRequests = vi.fn()
+    client.subscribeToElicitationChanges(refreshRequests)
     client.openSessionStream("session_1", 0, {
       onSnapshot: () => snapshots.push(1),
       onEvent: () => {},
@@ -459,6 +533,7 @@ describe("app RPC client", () => {
     await flushMicrotasks()
 
     // A reset could have happened while offline, even beyond the old cursor.
+    expect(refreshRequests).toHaveBeenCalledExactlyOnceWith(undefined)
     const resubscribe = second
       ?.sentFrames()
       .find((frame) => frame.method === "session/open")
@@ -690,6 +765,37 @@ describe("app RPC client", () => {
     })
     await replyLiveView(second, subscribe?.id, 1)
     expect(onSnapshot).toHaveBeenCalledTimes(2)
+    client.close()
+  })
+
+  it("preserves pending reads and keeps pinging when the server rejects requests under load", async () => {
+    vi.useFakeTimers()
+    const client = createAppRpcClient({ apiBase: "http://api.test" })
+    const pending = client.request("provider/list", {})
+    const socket = completeHandshake(FakeWebSocket.instances[0])
+    await flushMicrotasks()
+    const error = { code: -32001, message: "Busy" }
+    const rejected = client.request("project/list", {})
+    await flushMicrotasks()
+    socket.emitMessage({ id: socket.sentFrames().at(-1)?.id, error })
+    await expect(rejected).rejects.toMatchObject({
+      message: "Busy",
+      rpcCode: -32001,
+      overloaded: true,
+    })
+
+    await vi.advanceTimersByTimeAsync(15_000)
+    const ping = socket.sentFrames().at(-1)
+    expect(ping?.method).toBe("server/ping")
+    socket.emitMessage({ id: ping?.id, error })
+    await vi.advanceTimersByTimeAsync(15_000)
+    const next = socket.sentFrames().at(-1)
+    expect(next?.method).toBe("server/ping")
+    expect(next?.id).not.toBe(ping?.id)
+    socket.emitMessage({ id: next?.id, result: {} })
+    socket.emitMessage({ id: 1, result: { providers: [] } })
+    await expect(pending).resolves.toEqual({ providers: [] })
+    expect(FakeWebSocket.instances).toHaveLength(1)
     client.close()
   })
 

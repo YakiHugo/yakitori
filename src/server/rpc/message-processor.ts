@@ -43,9 +43,11 @@ import {
   INTERNAL_ERROR,
   INVALID_PARAMS,
   INVALID_REQUEST,
+  type JsonRpcErrorResponse,
   type JsonRpcMessage,
   JsonRpcParseError,
   type JsonRpcRequest,
+  type JsonRpcResponse,
   METHOD_NOT_FOUND,
   parseJsonRpcMessage,
   type RequestId,
@@ -69,6 +71,9 @@ import {
   createSessionSubscriptions,
   type SessionSubscriptions,
 } from "./subscriptions.ts"
+import { RpcTraffic } from "./traffic.ts"
+
+type Reply = (message: JsonRpcResponse | JsonRpcErrorResponse) => void
 
 export type MessageProcessorOptions = Readonly<{
   computerControl?: ComputerControl
@@ -156,7 +161,10 @@ export class MessageProcessor {
   private readonly methods: ReadonlyMap<string, RpcMethodDefinition>
   private readonly connections = new Map<number, ConnectionRecord>()
   private nextConnectionId = 1
+  private admittedRequests = 0
   private inflightClientRequests = 0
+  private peakInflightClientRequests = 0
+  private readonly traffic = new RpcTraffic()
 
   constructor(options: MessageProcessorOptions) {
     this.goals = options.goals
@@ -243,31 +251,31 @@ export class MessageProcessor {
   private receive(connectionId: number, text: string): void {
     const connection = this.connections.get(connectionId)
     if (connection === undefined) return
+    const receivedAt = performance.now()
     let message: JsonRpcMessage
     try {
       message = parseJsonRpcMessage(text)
     } catch (error) {
       if (error instanceof JsonRpcParseError) {
         // The id is unknowable on malformed input; JSON-RPC reports it as null.
-        this.emit(
-          connection,
-          JSON.stringify({
-            id: null,
-            error: { code: error.code, message: error.message },
-          }),
-        )
+        const response = JSON.stringify({
+          id: null,
+          error: { code: error.code, message: error.message },
+        })
+        this.traffic.receive(text)
+        this.traffic.send(response)
+        this.emit(connection, response)
         return
       }
       throw error
     }
-    if ("method" in message) {
-      if ("id" in message) {
-        this.dispatchRequest(connectionId, connection, message)
-        return
-      }
-      // Client notifications need no answer. Unknown notifications are ignored.
+    if ("method" in message && "id" in message) {
+      this.dispatchRequest(connectionId, connection, message, receivedAt, text)
       return
     }
+    this.traffic.receive(text)
+    // Client notifications need no answer. Unknown notifications are ignored.
+    if ("method" in message) return
     // Responses resolve process-wide pending server→client requests; any
     // connection may answer.
     if ("error" in message) {
@@ -281,13 +289,37 @@ export class MessageProcessor {
     connectionId: number,
     connection: ConnectionRecord,
     request: JsonRpcRequest,
+    receivedAt: number,
+    raw: string,
   ): void {
+    const entry = this.methods.get(request.method)
+    // Only registered method names may enter telemetry. Diagnostic reads
+    // share admission limits but must not create their own dashboard traffic.
+    const name =
+      request.method === "initialize"
+        ? "initialize"
+        : (entry?.method ?? "(unknown)")
+    const traffic =
+      name === "server/diagnostics"
+        ? undefined
+        : this.traffic.receive(raw, name)
+    const reply: Reply = (message) => {
+      const text = serializeJsonRpcMessage(message)
+      if (traffic) {
+        this.traffic.respond(
+          traffic,
+          text,
+          performance.now() - receivedAt,
+          "error" in message ? message.error.code : undefined,
+        )
+      }
+      this.emit(connection, text)
+    }
     // A request counts until its handler settles or queued work is discarded.
     // Past the bound, new requests are rejected immediately so a flood cannot
     // queue without limit.
-    if (this.inflightClientRequests >= maxInflightClientRequests) {
-      this.emitMessage(
-        connection,
+    if (this.admittedRequests >= maxInflightClientRequests) {
+      reply(
         errorResponse(
           request.id,
           SERVER_OVERLOADED,
@@ -296,27 +328,34 @@ export class MessageProcessor {
       )
       return
     }
-    this.inflightClientRequests += 1
+    this.admittedRequests++
+    if (traffic) {
+      this.inflightClientRequests++
+      this.peakInflightClientRequests = Math.max(
+        this.peakInflightClientRequests,
+        this.inflightClientRequests,
+      )
+    }
     const settle = (): void => {
-      this.inflightClientRequests -= 1
+      this.admittedRequests--
+      if (traffic) this.inflightClientRequests--
+    }
+    const discard = (): void => {
+      if (traffic) traffic.discarded++
+      settle()
     }
     if (request.method === "initialize") {
-      this.handleInitialize(connectionId, connection, request)
+      this.handleInitialize(connectionId, connection, request, reply)
       settle()
       return
     }
     if (!connection.state.initialized) {
-      this.emitMessage(
-        connection,
-        errorResponse(request.id, INVALID_REQUEST, "Not initialized"),
-      )
+      reply(errorResponse(request.id, INVALID_REQUEST, "Not initialized"))
       settle()
       return
     }
-    const entry = this.methods.get(request.method)
     if (entry === undefined) {
-      this.emitMessage(
-        connection,
+      reply(
         errorResponse(
           request.id,
           METHOD_NOT_FOUND,
@@ -330,8 +369,7 @@ export class MessageProcessor {
       entry.experimental === true &&
       connection.state.capabilities?.experimentalApi !== true
     ) {
-      this.emitMessage(
-        connection,
+      reply(
         errorResponse(
           request.id,
           INVALID_REQUEST,
@@ -373,28 +411,35 @@ export class MessageProcessor {
         : { computerPreview: this.computerPreview }),
       availableProviders: this.availableProviders,
       diagnostics: () => ({
-        ...this.diagnosticsSource(),
-        rpc_connections: this.connections.size,
-        rpc_inflight_requests: this.inflightClientRequests,
-        pending_server_requests: this.pendingServerRequests.size,
+        gauges: {
+          ...this.diagnosticsSource(),
+          rpc_connections: this.connections.size,
+          rpc_inflight_requests: this.inflightClientRequests,
+          rpc_peak_inflight_requests: this.peakInflightClientRequests,
+          rpc_inflight_limit: maxInflightClientRequests,
+          rpc_queued_requests: this.serializationQueues.pendingCount,
+          pending_server_requests: this.pendingServerRequests.size,
+        },
+        rpc: this.traffic.snapshot(),
       }),
       broadcastNotification: (method, params) =>
         this.broadcastNotification(method, params),
     }
+    const queuedAt = performance.now()
     const runUnderGate = async (): Promise<void> => {
+      traffic?.start(performance.now() - queuedAt)
       try {
         if (entry.shutdownContinuation && !this.requestGate.accepting) {
           // Still owned and drained by the connection gate below. Closing new
           // work must not prevent an admitted Turn from receiving its replies.
-          await this.invoke(entry, request, context, connection)
+          await this.invoke(entry, request, context, reply)
           return
         }
         const admitted = await this.requestGate.run(() =>
-          this.invoke(entry, request, context, connection),
+          this.invoke(entry, request, context, reply),
         )
         if (!admitted.accepted)
-          this.emitMessage(
-            connection,
+          reply(
             errorResponse(
               request.id,
               INTERNAL_ERROR,
@@ -409,7 +454,7 @@ export class MessageProcessor {
     if (scope === undefined) {
       // Unserialized methods spawn directly under the connection gate
       // (Codex's message_processor: no scope, no queue).
-      if (!connection.gate.submit(runUnderGate)) settle()
+      if (!connection.gate.submit(runUnderGate)) discard()
       return
     }
     // The gate admits the request when the serialization queue polls it:
@@ -427,14 +472,14 @@ export class MessageProcessor {
             }
           })
           if (!admitted) {
-            settle()
+            discard()
             resolve()
           }
         }),
       connection.gate,
       // Rust drops the queued future's request guard without polling it.
       // JavaScript needs an explicit release for the same ownership boundary.
-      settle,
+      discard,
     )
   }
 
@@ -442,19 +487,16 @@ export class MessageProcessor {
     entry: RpcMethodDefinition,
     request: JsonRpcRequest,
     context: RpcMethodContext,
-    connection: ConnectionRecord,
+    reply: Reply,
   ): Promise<void> {
     let outcome: RpcMethodOutcome
     try {
       outcome = await entry.invoke(request.params, context)
     } catch (error) {
-      this.emitMessage(
-        connection,
-        this.errorMessageFor(request.id, request.method, error),
-      )
+      reply(this.errorMessageFor(request.id, request.method, error))
       return
     }
-    this.emitMessage(connection, resultResponse(request.id, outcome.result))
+    reply(resultResponse(request.id, outcome.result))
     if (outcome.afterResponse === undefined) return
     // The replay chain runs detached from the gate and the serialization
     // queue: a multi-page replay must not block same-session methods behind
@@ -476,12 +518,10 @@ export class MessageProcessor {
     connectionId: number,
     connection: ConnectionRecord,
     request: JsonRpcRequest,
+    reply: Reply,
   ): void {
     if (connection.state.initialized) {
-      this.emitMessage(
-        connection,
-        errorResponse(request.id, INVALID_REQUEST, "Already initialized"),
-      )
+      reply(errorResponse(request.id, INVALID_REQUEST, "Already initialized"))
       return
     }
     let params: InitializeParams
@@ -489,8 +529,7 @@ export class MessageProcessor {
       params = parseInitializeParams(request.params)
     } catch (error) {
       if (error instanceof RpcMethodError) {
-        this.emitMessage(
-          connection,
+        reply(
           errorResponse(request.id, error.rpcCode, error.message, error.data),
         )
         return
@@ -503,8 +542,7 @@ export class MessageProcessor {
         params.capabilities?.optOutNotificationMethods ?? [],
       ),
     })
-    this.emitMessage(
-      connection,
+    reply(
       resultResponse(request.id, {
         userAgent: this.userAgent,
         platformFamily: process.platform === "win32" ? "windows" : "unix",
@@ -582,9 +620,11 @@ export class MessageProcessor {
 
   private emitMessage(
     connection: ConnectionRecord,
-    message: JsonRpcMessage,
+    message: Extract<JsonRpcMessage, { method: string }>,
   ): void {
-    this.emit(connection, serializeJsonRpcMessage(message))
+    const text = serializeJsonRpcMessage(message)
+    this.traffic.send(text, message.method)
+    this.emit(connection, text)
   }
 
   private emit(connection: ConnectionRecord, text: string): void {

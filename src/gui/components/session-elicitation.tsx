@@ -52,36 +52,39 @@ function SessionRequests({
   // Prevent a list response already in flight from restoring an answered card.
   const answered = useRef(new Set<string>())
   useEffect(() => {
-    let current = true
+    const client = getAppRpcClient(apiBase)
+    let revision = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     const refresh = async () => {
-      let delay = 2_000
+      clearTimeout(timer)
+      const read = ++revision
       try {
-        const response = await getAppRpcClient(apiBase).request(
-          "session/elicitation/list",
-          { sessionId },
-        )
-        if (!current) return
+        const response = await client.request("session/elicitation/list", {
+          sessionId,
+        })
+        if (read !== revision) return
         const pending = response.requests.filter(
           (request) => !answered.current.has(request.requestId),
         )
         setRequests(pending)
         setError(undefined)
-        if (pending.length) delay = 1_000
       } catch (error) {
-        if (current)
-          setError(
-            error instanceof Error
-              ? error.message
-              : translate("Could not load input requests."),
-          )
-      } finally {
-        if (current) timer = setTimeout(() => void refresh(), delay)
+        if (read !== revision) return
+        setError(
+          error instanceof Error
+            ? error.message
+            : translate("Could not load input requests."),
+        )
+        timer = setTimeout(() => void refresh(), 2_000)
       }
     }
+    const unsubscribe = client.subscribeToElicitationChanges((changed) => {
+      if (changed === undefined || changed === sessionId) void refresh()
+    })
     void refresh()
     return () => {
-      current = false
+      revision++
+      unsubscribe()
       clearTimeout(timer)
     }
   }, [apiBase, sessionId])

@@ -86,7 +86,7 @@ type Session = {
   parentHistoryAvailable?: boolean
   active?: ActiveTurn
   connected: boolean
-  loading?: boolean
+  loadUpdates?: Record<string, unknown>[]
   controls: readonly AcpConfigControl[]
   controlsObserved?: true
   unrestoredModel?: string
@@ -612,7 +612,9 @@ export class AcpEngine implements EngineAdapter {
           capabilities.load && (observeHistory || !capabilities.resume)
             ? "session/load"
             : "session/resume"
-        session.loading = method === "session/load"
+        // A reconnect still has listeners. Publish only a verified load, so
+        // a failed attempt cannot contribute a partial transcript to the journal.
+        if (method === "session/load") session.loadUpdates = []
         result = object(
           await connection.request(method, {
             ...params,
@@ -658,6 +660,7 @@ export class AcpEngine implements EngineAdapter {
       }
       if (this.closed || session.connection !== connection)
         throw new Error("ACP connection closed before binding")
+      const replayedUpdateCount = session.loadUpdates?.length ?? 0
       for (const pending of session.startupUpdates) {
         if (pending.sessionId === session.binding.engineSessionId)
           this.sessionUpdate(session, pending.update)
@@ -669,20 +672,31 @@ export class AcpEngine implements EngineAdapter {
         result.configOptions === undefined &&
         result.models === undefined &&
         result.modes === undefined &&
-        session.startupConfigOptions === undefined
+        session.startupConfigOptions === undefined &&
+        !session.loadUpdates?.some((update) =>
+          Array.isArray(update.configOptions),
+        )
       ) {
         await delay(80)
         if (this.closed || session.connection !== connection)
           throw new Error("ACP connection closed before binding")
       }
+      // Updates received after the load response are live, even if we waited
+      // for startup controls. Release them after the history boundary.
+      const loadUpdates = session.loadUpdates
+      delete session.loadUpdates
+      if (loadUpdates)
+        for (const update of loadUpdates.slice(0, replayedUpdateCount))
+          this.sessionUpdate(session, update, true)
       // Preserve initial modes/configuration without leaking the transport binding.
       const initialState = { ...result }
       delete initialState.sessionId
       if (session.startupConfigOptions)
         initialState.configOptions = session.startupConfigOptions
       const update = {
-        sessionUpdate: "session_initialized",
         ...initialState,
+        sessionUpdate: "session_initialized",
+        replayedUpdateCount,
         ...(capabilities.prompt === undefined
           ? {}
           : { promptCapabilities: capabilities.prompt }),
@@ -700,6 +714,9 @@ export class AcpEngine implements EngineAdapter {
         type: "session.update",
         update,
       })
+      if (loadUpdates)
+        for (const update of loadUpdates.slice(replayedUpdateCount))
+          this.sessionUpdate(session, update)
       delete session.bypassToolApproval
       delete session.unrestoredPermissionMode
       if (session.antigravity && input.selectedPermissionMode) {
@@ -744,7 +761,7 @@ export class AcpEngine implements EngineAdapter {
       if (!old) this.sessions.delete(input.appSessionId)
       throw error
     } finally {
-      delete session.loading
+      delete session.loadUpdates
       delete session.startupConfigOptions
       session.startupUpdates.length = 0
     }
@@ -1281,23 +1298,22 @@ export class AcpEngine implements EngineAdapter {
       session.startupUpdates.push({ sessionId: params.sessionId, update })
       return
     }
-    if (session.binding.engineSessionId === params.sessionId)
-      this.sessionUpdate(session, update)
+    if (session.binding.engineSessionId !== params.sessionId) return
+    if (session.loadUpdates) session.loadUpdates.push(update)
+    else this.sessionUpdate(session, update)
   }
 
   private sessionUpdate(
     session: Session,
     update: Record<string, unknown>,
+    replayed = false,
   ): void {
     // Some agents publish the new connection's controls before returning from load/resume.
     if (!session.connected && Array.isArray(update.configOptions))
       session.startupConfigOptions = update.configOptions
     let turnId: string | undefined
     const kind = update.sessionUpdate
-    if (
-      !session.loading &&
-      (kind === "tool_call" || kind === "tool_call_update")
-    ) {
+    if (!replayed && (kind === "tool_call" || kind === "tool_call_update")) {
       const id =
         typeof update.toolCallId === "string" ? update.toolCallId : undefined
       const owner = id === undefined ? undefined : session.tools.get(id)
@@ -1315,7 +1331,7 @@ export class AcpEngine implements EngineAdapter {
         session.tools.set(id, tool)
       }
     } else if (
-      !session.loading &&
+      !replayed &&
       (kind === "agent_message_chunk" || kind === "agent_thought_chunk")
     ) {
       const id = typeof update.messageId === "string" && update.messageId
@@ -1323,7 +1339,7 @@ export class AcpEngine implements EngineAdapter {
       turnId = owner ?? session.active?.turnId ?? this.backgroundTurn(session)
       if (id && !owner) session.messageTurns.set(id, turnId)
     } else if (
-      !session.loading &&
+      !replayed &&
       (kind === "user_message_chunk" || kind === "plan")
     ) {
       turnId = session.active?.turnId ?? this.backgroundTurn(session)
@@ -1340,7 +1356,7 @@ export class AcpEngine implements EngineAdapter {
       type: "session.update",
       update,
       ...(turnId ? { turnId } : {}),
-      ...(session.loading ? { replayed: true } : {}),
+      ...(replayed ? { replayed: true } : {}),
     })
   }
 

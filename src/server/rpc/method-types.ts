@@ -10,6 +10,7 @@ import {
   ApiErrorCode,
   type ApiListProvidersResponse,
   type ApiReadSubscriptionResponse,
+  type ApiServerDiagnostics,
   type ApiSubscriptionProvider,
 } from "../protocol.ts"
 import type { ProviderService } from "../provider-service.ts"
@@ -57,7 +58,7 @@ export type RpcMethodContext = Readonly<{
     | undefined
   userConfig: UserConfigStore | undefined
   availableProviders: readonly string[] | undefined
-  diagnostics(): Readonly<Record<string, number>>
+  diagnostics(): Pick<ApiServerDiagnostics, "gauges" | "rpc">
   // Emits a server→client notification to every initialized connection.
   broadcastNotification(method: string, params: unknown): void
 }>

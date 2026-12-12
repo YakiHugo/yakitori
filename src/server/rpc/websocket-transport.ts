@@ -33,6 +33,8 @@ export type WebsocketRpcTransportOptions = Readonly<{
 
 export type WebsocketRpcTransport = Readonly<{
   readonly connectionCount: number
+  readonly peakQueuedFrames: number
+  readonly queueOverflows: number
   disconnectAll(): Promise<void>
 }>
 
@@ -63,6 +65,8 @@ export function attachWebsocketRpcTransport(
     options.maxOutboundQueueFrames ?? defaultMaxOutboundQueueFrames
   const wss = new WebSocketServer({ noServer: true })
   const sockets = new Set<WebSocket>()
+  let peakQueuedFrames = 0
+  let queueOverflows = 0
   // Processor-side teardown of closed connections, so disconnectAll waits for
   // in-flight handlers instead of tearing them down mid-write.
   const teardowns = new Set<Promise<void>>()
@@ -148,11 +152,14 @@ export function attachWebsocketRpcTransport(
       if (closing) return
       outbound.push(text)
       if (outbound.length > maxOutboundQueueFrames) {
+        queueOverflows++
         closing = true
         closeSocket(ws, 1008, "Outbound queue full.")
         return
       }
       flush()
+      // Exclude frames immediately handed to the socket.
+      peakQueuedFrames = Math.max(peakQueuedFrames, outbound.length)
     })
 
     ws.on("message", (data) => {
@@ -240,6 +247,12 @@ export function attachWebsocketRpcTransport(
   const transport: WebsocketRpcTransport = {
     get connectionCount() {
       return sockets.size
+    },
+    get peakQueuedFrames() {
+      return peakQueuedFrames
+    },
+    get queueOverflows() {
+      return queueOverflows
     },
     disconnectAll,
   }

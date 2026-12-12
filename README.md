@@ -75,6 +75,36 @@ pnpm dev:web
 - When `dist/gui` exists, the server also serves the built GUI. After
   `pnpm build:gui`, open `http://127.0.0.1:4141` directly.
 
+### Inspect RPC traffic
+
+Open **Settings → RPC traffic** to inspect request timings, server pushes,
+and queue pressure. Expand a method to compare its response time with the
+time spent waiting for dispatch. The chart shows the last minute or five
+minutes in five-second intervals. The first and last intervals can be partial.
+The dashboard refreshes only while visible and can be paused.
+
+**Copy for AI** copies a compact JSON report to the clipboard. It includes
+totals, recent activity, and the leading contributors to traffic, latency,
+queueing and errors. It sends nothing to a model. For repeatable queries from
+the repository, use the command at the bottom of the panel. It includes the
+current local port, which can change between desktop launches.
+
+- `pnpm rpc:stats` prints a table for the web development server.
+- `pnpm --silent rpc:stats http://127.0.0.1:4142 --summary` prints the same
+  report format for the desktop development server.
+- `pnpm --silent rpc:stats --json` prints the full snapshot with all methods,
+  time intervals, and process gauges.
+
+Totals cover all clients since server startup and reset on restart. Reading
+`server/diagnostics` does not count towards RPC traffic, latency or concurrency.
+Normal heartbeats and connection handshakes, including a new CLI connection,
+do count. Bytes measure UTF-8 JSON before WebSocket framing and compression.
+Latency covers server receipt through reply encoding, including queue wait.
+The approximate P95 uses all completed responses. Errors include overload
+rejections. Discarded requests lost their connection before dispatch. Server
+pushes count each recipient separately. Counters retain no message text,
+request IDs or session IDs.
+
 ### Environment variables
 
 Both `pnpm dev:server` and the desktop shell load a gitignored `.env` from the

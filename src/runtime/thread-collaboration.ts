@@ -225,31 +225,43 @@ export function createThreadCollaboration(input: {
             )
             for (;;) {
               const observed = generation
+              // A status change starts a new pass. Never reuse a snapshot across passes.
+              const histories = new Map<
+                string,
+                {
+                  activeTurnId: string | undefined
+                  current: Promise<StoredThread | undefined>
+                  versions?: Promise<readonly StoredThread[]>
+                }
+              >()
               const results = await Promise.all(
                 requests.map(async (request) => {
-                  // Observe liveness before the history read. A Turn can finish
-                  // while storage is resolving; a stale read must stay running
-                  // until the status notification forces a fresh terminal read.
-                  const activeTurnId = manager
-                    .getThread(request.threadId)
-                    ?.snapshot().activeTurnId
-                  const stored = await input.store.readThread(request.threadId)
+                  const { threadId } = request
+                  let history = histories.get(threadId)
+                  if (!history) {
+                    // Observe liveness first so a turn finishing during the
+                    // read forces another pass instead of a stale terminal result.
+                    history = {
+                      activeTurnId: manager.getThread(threadId)?.snapshot()
+                        .activeTurnId,
+                      current: input.store.readThread(threadId),
+                    }
+                    histories.set(threadId, history)
+                  }
                   const result = requestResult(
-                    stored,
+                    await history.current,
                     request,
                     sourceThreadId,
-                    activeTurnId,
+                    history.activeTurnId,
                   )
                   if (result.status !== "not_found") return result
-                  const versions = await input.store.readThreadVersions(
-                    request.threadId,
-                  )
-                  for (const version of versions) {
+                  history.versions ??= input.store.readThreadVersions(threadId)
+                  for (const version of await history.versions) {
                     const historical = requestResult(
                       version,
                       request,
                       sourceThreadId,
-                      activeTurnId,
+                      history.activeTurnId,
                     )
                     if (historical.status !== "not_found") return historical
                   }

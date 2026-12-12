@@ -1512,6 +1512,153 @@ describe("app store event stream", () => {
   })
 })
 
+describe("queue change notifications", () => {
+  const sessionId = sessionDetail.id
+  const queued = (text: string) => ({
+    id: `input_${text}`,
+    sessionId,
+    input: {
+      submissionId: `request_${text}`,
+      content: inputFixture(inputParts(text)),
+    },
+    createdAt: sessionDetail.createdAt,
+  })
+  const first = queued("first")
+  const second = queued("second")
+
+  beforeEach(async () => {
+    await useSessionStore.getState().boot()
+    useSessionStore.setState({
+      selection: { sessionId },
+      queuedItems: [first, second],
+    })
+  })
+
+  it("applies a reorder immediately and lets a later dequeue win with one list read", async () => {
+    const refresh = deferredResponse()
+    fakeRef.current.respond = (method) => {
+      if (method === "session/queue/reorder") {
+        fakeRef.current.emitQueueChanged(sessionId)
+        return { items: [second, first] }
+      }
+      if (method === "session/queue/list") return refresh.promise
+      return notFound()
+    }
+    const reorder = useSessionStore
+      .getState()
+      .reorderQueuedInputs([second.id, first.id])
+    try {
+      await vi.waitFor(() =>
+        expect(useSessionStore.getState().queuedItems).toEqual([second, first]),
+      )
+      expect(fakeRef.current.requestsFor("session/queue/list")).toHaveLength(1)
+    } finally {
+      refresh.resolve({ items: [first] })
+      await reorder
+    }
+    await vi.waitFor(() =>
+      expect(useSessionStore.getState().queuedItems).toEqual([first]),
+    )
+  })
+
+  it("does not overwrite another window's newer queue with a late reorder", async () => {
+    const response = deferredResponse()
+    fakeRef.current.respond = (method) => {
+      if (method === "session/queue/reorder") return response.promise
+      if (method === "session/queue/list") return { items: [second] }
+      return notFound()
+    }
+    const reorder = useSessionStore
+      .getState()
+      .reorderQueuedInputs([second.id, first.id])
+    fakeRef.current.emitQueueChanged(sessionId)
+    try {
+      await vi.waitFor(() =>
+        expect(useSessionStore.getState().queuedItems).toEqual([second]),
+      )
+    } finally {
+      response.resolve({ items: [second, first] })
+      await reorder
+    }
+    expect(useSessionStore.getState().queuedItems).toEqual([second])
+    expect(fakeRef.current.requestsFor("session/queue/list")).toHaveLength(1)
+  })
+
+  it.each([
+    "success",
+    "conflict",
+  ])("ignores a pre-reorder read after %s", async (outcome) => {
+    const previous = deferredResponse()
+    fakeRef.current.respond = (method) => {
+      if (method === "session/queue/list")
+        return fakeRef.current.requestsFor(method).length === 1
+          ? previous.promise
+          : { items: [first] }
+      if (method === "session/queue/reorder") {
+        if (outcome === "conflict")
+          throw new ApiRequestError("Queue changed.", "conflict")
+        return { items: [second, first] }
+      }
+      return notFound()
+    }
+    const read = useSessionStore.getState().refreshQueuedInputs()
+    try {
+      await useSessionStore
+        .getState()
+        .reorderQueuedInputs([second.id, first.id])
+    } finally {
+      previous.resolve({ items: [first, second] })
+      await read
+    }
+    expect(useSessionStore.getState().queuedItems).toEqual(
+      outcome === "success" ? [second, first] : [first],
+    )
+    if (outcome === "conflict")
+      expect(useSessionStore.getState().message).toBe("Queue changed.")
+  })
+
+  it("does not apply a late reorder or refetch the newly selected queue", async () => {
+    const response = deferredResponse()
+    const next = { ...first, sessionId: "session_2" }
+    fakeRef.current.respond = (method) => {
+      if (method === "session/queue/reorder") return response.promise
+      if (method === "session/queue/list") return { items: [next] }
+      return notFound()
+    }
+    const reorder = useSessionStore
+      .getState()
+      .reorderQueuedInputs([second.id, first.id])
+    try {
+      await useSessionStore.getState().selectSession(next.sessionId)
+    } finally {
+      response.resolve({ items: [second, first] })
+      await reorder
+    }
+    expect(useSessionStore.getState().queuedItems).toEqual([next])
+    expect(fakeRef.current.requestsFor("session/queue/list")).toHaveLength(1)
+  })
+
+  it("shares the notification read with a cancellation and still observes later changes", async () => {
+    let items = [second]
+    fakeRef.current.respond = (method) => {
+      if (method === "session/input/cancel") {
+        fakeRef.current.emitQueueChanged(sessionId)
+        return { sessionId, inputId: first.id }
+      }
+      if (method === "session/queue/list") return { items }
+      return notFound()
+    }
+    await useSessionStore.getState().cancelQueuedInput(first.id)
+    expect(useSessionStore.getState().queuedItems).toEqual([second])
+    expect(fakeRef.current.requestsFor("session/queue/list")).toHaveLength(1)
+    items = []
+    fakeRef.current.emitQueueChanged(sessionId)
+    await vi.waitFor(() =>
+      expect(useSessionStore.getState().queuedItems).toEqual([]),
+    )
+  })
+})
+
 describe("cancel queued input", () => {
   it("removes a cancelled item from the separate queue view", async () => {
     let items = [
@@ -2317,6 +2464,59 @@ describe("revert session", () => {
     expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("parked human draft"),
     )
+  })
+
+  it("retires unconfirmed background input only when the accepted sidebar page confirms a new rollout", async () => {
+    const changed = { ...sessionDetail, id: "changed" }
+    const unchanged = { ...sessionDetail, id: "unchanged" }
+    const offPage = { ...sessionDetail, id: "off_page" }
+    const sessions = [sessionDetail, changed, unchanged, offPage]
+    const client = fakeRef.current
+    client.respond = (method) =>
+      method === "workbench/list" ? { sessions } : notFound()
+    await useSessionStore.getState().boot()
+    for (const { id } of sessions.slice(1))
+      inputRecoveryMemory.reserveAdmission({
+        apiBase: "http://api.test",
+        sessionId: id,
+        content: inputFixture(inputParts("unconfirmed")),
+      })
+    const pending = () =>
+      inputRecoveryMemory
+        .listAdmissionsForApiBase("http://api.test")
+        .map((request) => request.sessionId)
+        .sort()
+    const stale = deferredResponse()
+    client.respond = (method) =>
+      method === "workbench/list" ? stale.promise : notFound()
+    const oldPage = useSidebarStore.getState().loadSessions(undefined)
+    client.emitHistoryReset()
+    stale.resolve({ sessions: [{ ...unchanged, rolloutId: "stale" }] })
+    expect(await oldPage).toBe(false)
+    expect(pending()).toEqual(["changed", "off_page", "unchanged"])
+    // Activity may preload the replacement before the first page arrives.
+    client.emitSessionActivity([offPage.id])
+    const background = client.streams.at(-1)
+    const replacement = { ...offPage, rolloutId: "replacement_off_page" }
+    emitSnapshot(background, replacement)
+    background?.emitReady()
+    client.respond = (method) =>
+      method === "workbench/list"
+        ? {
+            sessions: [
+              sessionDetail,
+              { ...changed, rolloutId: "replacement", seq: 10 },
+              unchanged,
+            ],
+            nextCursor: "second",
+          }
+        : notFound()
+    await useSidebarStore.getState().refreshSidebar()
+    expect(pending()).toEqual(["off_page", "unchanged"])
+    await useSessionStore.getState().selectSession(offPage.id)
+    const reopened = client.streams.at(-1)
+    if (reopened !== background) emitSnapshot(reopened, replacement)
+    expect(pending()).toEqual(["unchanged"])
   })
 
   it("invalidates every cached history on reconnect without changing drafts or navigation versions", async () => {
@@ -7586,6 +7786,35 @@ it.each([
       text: "same",
     }),
   ])
+})
+
+it.each([
+  "auto",
+  "queue",
+] as const)("restores the draft without a pending admission when overload rejects %s input", async (mode) => {
+  fakeRef.current.respond = () => {
+    throw new ApiRequestError("Busy", undefined, undefined, -32001)
+  }
+  useSessionStore.setState({
+    selection: { sessionId: "session_1" },
+    promptDraft: inputParts("hello"),
+    execution: {
+      ...createExecutionViewState(),
+      ...(mode === "queue" ? { activeTurnId: "turn_1" } : {}),
+    },
+  })
+  await useSessionStore.getState().admitInput(inputParts("hello"), mode)
+  const { apiBase, message, promptDraft } = useSessionStore.getState()
+  expect(message).toBe("The server is busy. Try again in a moment.")
+  expect(promptDraft).toEqual(inputParts("hello"))
+  expect(
+    inputRecoveryMemory.listAdmissionsForSession(apiBase, "session_1"),
+  ).toEqual([])
+  expect(
+    fakeRef.current.requestsFor(
+      mode === "queue" ? "session/input/queue" : "session/input",
+    ),
+  ).toHaveLength(1)
 })
 
 it("replay queue publication releases a pending queue send before its late failure", async () => {

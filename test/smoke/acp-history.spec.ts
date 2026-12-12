@@ -74,6 +74,9 @@ test("opens a paginated engine history, continues the original conversation and 
     await expect(
       transcript.getByText("Continued original history", { exact: true }),
     ).toBeVisible()
+    await expect(transcript).toContainText(
+      /Saved history reply.*Continued original history/s,
+    )
     const { sessions } = await client.request("workbench/list", {
       projectId: project.id,
     })

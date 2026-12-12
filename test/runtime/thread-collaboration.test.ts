@@ -228,6 +228,41 @@ describe("independent session collaboration", () => {
     }
   })
 
+  it("shares current and retained histories per recipient while preserving the requested result order", async () => {
+    const f = await fixture([{ content: [{ type: "text", text: "done" }] }])
+    try {
+      const control = f.service.bind(f.source.id)
+      const sent = await control.send({
+        threadId: f.target.id,
+        requestId: "accepted",
+        message: "work",
+      })
+      await expect.poll(() => f.target.status).toBe("idle")
+      const current = vi.spyOn(f.store, "readThread")
+      const versions = vi.spyOn(f.store, "readThreadVersions")
+      const { results } = await control.wait(
+        [
+          { ...sent, requestId: "before" },
+          sent,
+          { ...sent, requestId: "after" },
+        ],
+        0,
+      )
+      expect(
+        results.map(({ requestId, status }) => [requestId, status]),
+      ).toEqual([
+        ["before", "not_found"],
+        ["accepted", "completed"],
+        ["after", "not_found"],
+      ])
+      expect(current).toHaveBeenCalledOnce()
+      expect(versions).toHaveBeenCalledOnce()
+    } finally {
+      vi.restoreAllMocks()
+      await f.cleanup()
+    }
+  })
+
   it("rechecks a stale history read when the target finishes during that read", async () => {
     const entered = Promise.withResolvers<void>(),
       release = Promise.withResolvers<void>()

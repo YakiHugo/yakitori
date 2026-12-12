@@ -307,6 +307,16 @@ export class FakeRpcClient {
     for (const listener of this.queueChangeListeners) listener(sessionId)
   }
 
+  readonly elicitationChangeListeners = new Set<
+    (sessionId: string | undefined) => void
+  >()
+  subscribeToElicitationChanges(
+    listener: (sessionId: string | undefined) => void,
+  ): () => void {
+    this.elicitationChangeListeners.add(listener)
+    return () => this.elicitationChangeListeners.delete(listener)
+  }
+
   readonly sessionHistoryListeners = new Set<
     (sessionId: string | undefined) => void
   >()

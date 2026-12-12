@@ -406,6 +406,10 @@ it("edits and reorders durable follow-ups, automatically dispatching after succe
         event.type === "input.submitted" ? [event.text] : [],
       ),
     ).toEqual(["permission", "edited", "first queued"])
+    expect(
+      snapshot.requests.find(({ requestId }) => requestId === "second")?.input
+        .text,
+    ).toBe("edited")
     expect(snapshot.queue?.items ?? []).toEqual([])
     expect(snapshot.requests.map(({ status }) => status)).toEqual([
       "terminal",
@@ -512,10 +516,19 @@ it("defers a queued prompt when background permission arrives during attachment 
           event.type === "input.submitted" ? [event.requestId] : [],
         ),
       ).toEqual(["active", "image"])
-      expect(
-        snapshot.requests.find(({ requestId }) => requestId === "image")
-          ?.status,
-      ).toBe("terminal")
+      const receipt = snapshot.requests.find(
+        ({ requestId }) => requestId === "image",
+      )
+      expect(receipt?.status).toBe("terminal")
+      const submitted = snapshot.events.find(
+        ({ event }) =>
+          event.type === "input.submitted" && event.requestId === "image",
+      )?.event
+      if (submitted?.type !== "input.submitted" || !submitted.content)
+        throw new Error("Missing submitted attachment")
+      expect(receipt?.input.content?.attachments).toEqual(
+        submitted.content.attachments,
+      )
     })
   } finally {
     resume.resolve()
@@ -604,6 +617,43 @@ it("keeps a queued input and its reason when automatic dispatch is explicitly re
       text: "Inspect this without an excerpt",
     }),
   )
+  const { changes } = await rpc.call("engineSession/changes", {
+    sessionId,
+    afterSeq: 0,
+  })
+  const deltas = changes.flatMap(({ queueDelta }) => queueDelta ?? [])
+  const { queueId } = followup
+  expect(deltas).toMatchObject([
+    { op: "upsert", index: 0, paused: false },
+    { op: "remove", queueId, paused: false },
+    {
+      op: "upsert",
+      item: { id: queueId, text: "Inspect this" },
+      index: 0,
+      paused: true,
+      failure: {
+        queueId,
+        reason: "This engine does not accept embedded context.",
+      },
+    },
+    {
+      op: "upsert",
+      item: { id: queueId, text: "Inspect this without an excerpt" },
+      index: 0,
+      paused: true,
+    },
+    { op: "remove", queueId, paused: false },
+  ])
+  expect(deltas[3]?.failure).toBeUndefined()
+  expect(
+    changes
+      .flatMap(({ receipts }) => receipts ?? [])
+      .filter(
+        (receipt) =>
+          receipt.requestId === "follow-up" && receipt.status === "pending",
+      )
+      .map(({ input }) => input.text),
+  ).toEqual(["Inspect this", "Inspect this without an excerpt"])
 })
 
 it("keeps queued input paused after cancellation and restart until explicitly sent", async () => {

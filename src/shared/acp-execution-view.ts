@@ -41,6 +41,7 @@ type Turn = {
   entries: ExecutionEntry[]
   openText?: number
 }
+type ReplayedTurn = Readonly<{ turn: Turn; observedBefore: number }>
 
 export function engineInputAwaitingAcknowledgement(
   receipt: EngineSessionSnapshot["requests"][number],
@@ -65,7 +66,8 @@ export function createEngineSessionProjection() {
   let prompt: EnginePromptCapabilities | undefined
   const observed = createObservedProjection()
   let replayed = createObservedProjection(true)
-  let collecting = false
+  const pendingReplay: ObservedEvent[] = []
+  let history: ReplayedTurn[] = []
   let orderChanged = true
   let ordered: Turn[] = []
   let entries: ExecutionEntry[] = []
@@ -81,65 +83,93 @@ export function createEngineSessionProjection() {
     EngineSessionSnapshot["requests"][number]
   >()
 
+  function commitReplay(count: unknown) {
+    // Pages can split a load, and an interrupted journal write can leave a
+    // prefix of an older attempt. Only the completed load owns the last N frames.
+    const length = count === undefined ? pendingReplay.length : count
+    if (
+      typeof length === "number" &&
+      Number.isSafeInteger(length) &&
+      length > 0 &&
+      length <= pendingReplay.length
+    ) {
+      const batch = pendingReplay.slice(-length)
+      replayed = createObservedProjection(true)
+      replayed.append(batch)
+      for (const { event } of batch)
+        if (event.type === "session.update") applyChrome(event.update)
+      replayMarkers.clear()
+      replayInputs.clear()
+      // A repeated prefix still predates prompts sent since the earlier load.
+      // Only the newly loaded suffix can overlap those prompts.
+      let samePrefix = true
+      history = [...replayed.turns.values()].map((turn, index) => {
+        const prior = history[index]
+        if (samePrefix && prior && sameReplayedTurn(prior.turn, turn))
+          return { turn, observedBefore: prior.observedBefore }
+        samePrefix = false
+        return { turn, observedBefore: observed.turns.size }
+      })
+      orderChanged = true
+    }
+    pendingReplay.length = 0
+  }
+
   function append(envelopes: readonly ObservedEvent[]) {
     for (const envelope of envelopes) {
       const { event } = envelope
       if (event.type === "session.update" && event.replayed) {
-        if (!collecting) {
-          replayed = createObservedProjection(true)
-          replayMarkers.clear()
-          replayInputs.clear()
-        }
-        collecting = true
-        orderChanged = true
-        replayed.append([envelope])
-      } else {
-        const oldCount = observed.turns.size
-        observed.append([envelope])
-        // Reconcile loaded history when its identities or the turn order may
-        // have changed. An ordinary active text chunk only edits its own turn.
-        if (
-          observed.turns.size !== oldCount ||
-          (replayed.turns.size &&
-            (event.type === "input.submitted" ||
-              event.type === "turn.status" ||
-              (event.type === "session.update" &&
-                (event.update.sessionUpdate === "user_message_chunk" ||
-                  (event.turnId &&
-                    observed.turns.get(event.turnId)?.completedAt !==
-                      undefined)))))
-        )
-          orderChanged = true
+        pendingReplay.push(envelope)
+        continue
       }
+      const oldCount = observed.turns.size
+      observed.append([envelope])
+      // Reconcile loaded history when its identities or the turn order may
+      // have changed. An ordinary active text chunk only edits its own turn.
+      if (
+        observed.turns.size !== oldCount ||
+        (history.at(-1)?.observedBefore &&
+          (event.type === "input.submitted" ||
+            event.type === "turn.status" ||
+            (event.type === "session.update" &&
+              (event.update.sessionUpdate === "user_message_chunk" ||
+                (event.turnId &&
+                  observed.turns.get(event.turnId)?.completedAt !==
+                    undefined)))))
+      )
+        orderChanged = true
       if (event.type !== "session.update") continue
       if (event.update.sessionUpdate === "session_initialized")
-        collecting = false
-      const { update } = event
-      controls = applyAcpConfig(controls, update)
-      if (
-        update.sessionUpdate === "session_initialized" &&
-        update.promptCapabilities !== undefined
-      ) {
-        const capabilities = acpRecord(update.promptCapabilities)
-        prompt = {
-          ...(capabilities.image === true ? { image: true } : {}),
-          ...(capabilities.embeddedContext === true
-            ? { embeddedContext: true }
-            : {}),
-        }
-      }
-      commands = applyAcpCommands(commands, update)
-      if (
-        update.sessionUpdate === "usage_update" &&
-        typeof update.used === "number" &&
-        Number.isSafeInteger(update.used) &&
-        update.used >= 0 &&
-        typeof update.size === "number" &&
-        Number.isSafeInteger(update.size) &&
-        update.size > 0
-      )
-        usage = { used: update.used, size: update.size }
+        commitReplay(event.update.replayedUpdateCount)
+      applyChrome(event.update)
     }
+  }
+
+  function applyChrome(update: Record<string, unknown>) {
+    controls = applyAcpConfig(controls, update)
+    if (
+      update.sessionUpdate === "session_initialized" &&
+      update.promptCapabilities !== undefined
+    ) {
+      const capabilities = acpRecord(update.promptCapabilities)
+      prompt = {
+        ...(capabilities.image === true ? { image: true } : {}),
+        ...(capabilities.embeddedContext === true
+          ? { embeddedContext: true }
+          : {}),
+      }
+    }
+    commands = applyAcpCommands(commands, update)
+    if (
+      update.sessionUpdate === "usage_update" &&
+      typeof update.used === "number" &&
+      Number.isSafeInteger(update.used) &&
+      update.used >= 0 &&
+      typeof update.size === "number" &&
+      Number.isSafeInteger(update.size) &&
+      update.size > 0
+    )
+      usage = { used: update.used, size: update.size }
   }
 
   function renderTurn(turn: Turn) {
@@ -204,7 +234,7 @@ export function createEngineSessionProjection() {
     }
     const dirty = new Set([...observed.dirty, ...replayed.dirty])
     if (orderChanged) {
-      ordered = orderEngineTurns(observed, replayed, replayInputs)
+      ordered = orderEngineTurns(observed, history, replayInputs)
       ranges.clear()
       entries = []
       timings = {}
@@ -279,12 +309,14 @@ export function createEngineSessionProjection() {
 
 function orderEngineTurns(
   observed: ReturnType<typeof createObservedProjection>,
-  replayed: ReturnType<typeof createObservedProjection>,
+  history: readonly ReplayedTurn[],
   replayInputs: ReadonlyMap<Turn, UserInput>,
 ): Turn[] {
   const turns: Turn[] = []
   const liveTurns = [...observed.turns.values()]
-  if (!replayed.turns.size) return liveTurns
+  if (!history.length) return liveTurns
+  if (!history.at(-1)?.observedBefore)
+    return history.map(({ turn }) => turn).concat(liveTurns)
   const liveKeys = liveTurns.map((turn) =>
     turn.completedAt === undefined ? undefined : turnIdentity(turn),
   )
@@ -301,22 +333,39 @@ function orderEngineTurns(
     ),
   )
   let precedingExact = -1
-  const replayMatches = [...replayed.turns.values()].map((turn) => {
+  const replayMatches = history.map(({ turn, observedBefore }) => {
     const authored = replayInputs.get(turn)
-    const exact =
+    const candidate =
       (authored?.requestId
         ? liveRequestIds.get(authored.requestId)
         : undefined) ??
       (turn.inputMessageId === undefined
         ? undefined
         : liveMessageIds.get(turn.inputMessageId))
+    const exact =
+      candidate !== undefined && candidate < observedBefore
+        ? candidate
+        : undefined
     const after = precedingExact
     if (exact !== undefined) precedingExact = exact
-    return { turn, authored, exact, after }
+    return { turn, authored, exact, after, observedBefore }
   })
   let liveEnd = liveTurns.length
+  const takeLiveSuffix = (start: number) => {
+    if (start >= liveEnd) return
+    for (const turn of liveTurns.slice(start, liveEnd).reverse())
+      turns.push(turn)
+    liveEnd = start
+  }
   // Prefer the newest suffix when text repeats, without crossing an exact ID.
-  for (const { turn, authored, exact, after } of replayMatches.reverse()) {
+  for (const {
+    turn,
+    authored,
+    exact,
+    after,
+    observedBefore,
+  } of replayMatches.reverse()) {
+    takeLiveSuffix(observedBefore)
     const key = turnIdentity(turn, authored)
     const match =
       exact !== undefined
@@ -334,14 +383,19 @@ function orderEngineTurns(
                   liveTurns[index]?.inputMessageId === undefined),
             )
     if (match < 0) turns.push(turn)
-    else {
-      turns.push(...liveTurns.slice(match, liveEnd).reverse())
-      liveEnd = match
-    }
+    else takeLiveSuffix(match)
   }
-  turns.push(...liveTurns.slice(0, liveEnd).reverse())
-  turns.reverse()
-  return turns
+  takeLiveSuffix(0)
+  return turns.reverse()
+}
+
+function sameReplayedTurn(left: Turn, right: Turn): boolean {
+  if (left.inputMessageId !== undefined && right.inputMessageId !== undefined)
+    return left.inputMessageId === right.inputMessageId
+  return (
+    left.input?.text === right.input?.text &&
+    turnIdentity(left) === turnIdentity(right)
+  )
 }
 
 function turnIdentity(turn: Turn, input = turn.input): string | undefined {

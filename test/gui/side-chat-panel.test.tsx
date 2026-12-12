@@ -12,7 +12,10 @@ import { userEvent } from "@testing-library/user-event"
 import { StrictMode } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SideChatPanel } from "../../src/gui/components/side-chat-panel.tsx"
-import type { SessionStreamHandlers } from "../../src/gui/lib/rpc-client.ts"
+import {
+  ApiRequestError,
+  type SessionStreamHandlers,
+} from "../../src/gui/lib/rpc-client.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
@@ -39,6 +42,7 @@ const rpc = vi.hoisted(() => ({
   ),
   answerPermission: vi.fn(),
   subscribeToEngineSessionChanges: vi.fn(() => () => {}),
+  subscribeToElicitationChanges: () => () => {},
   subscribeToEngineEvents: vi.fn(
     (_listener: (change: EngineSessionChange) => void) => () => {},
   ),
@@ -211,6 +215,45 @@ it("reuses its fork and first input identities after losing a creation acknowled
   expect(calls("session/forkSide")).toHaveLength(2)
   expect(calls("session/forkSide")[1]).toEqual(calls("session/forkSide")[0])
   expect(calls("session/input")).toHaveLength(1)
+})
+
+it("keeps the side draft on overload and protects a prior lost send across retries", async () => {
+  const tab = useWorkspaceStore.getState().tabs[0]
+  if (!tab) throw new Error("Missing tab")
+  useWorkspaceStore.getState().bindSideChat(tab.id, child)
+  rpc.request.mockImplementation(async (name, params) => {
+    if (name === "session/input") {
+      const count = calls(name).length
+      if (count === 2) throw new Error("Connection lost")
+      if (count !== 4)
+        throw new ApiRequestError("Busy", undefined, undefined, -32001)
+      return { requestId: params.requestId, content: params.content }
+    }
+    if (name === "session/elicitation/list") return { requests: [] }
+    return {}
+  })
+  render(<Panel />)
+  act(() =>
+    rpc.openSessionStream.mock.calls.at(-1)?.[2].onSnapshot({
+      session: detail,
+      completedTurns: [],
+    }),
+  )
+  const user = userEvent.setup()
+  const send = () =>
+    user.click(screen.getByRole("button", { name: "Send side chat message" }))
+  await send()
+  expect(await screen.findByText(/server is busy/)).toBeTruthy()
+  await send()
+  expect(await screen.findByText(/Connection lost/)).toBeTruthy()
+  await send()
+  expect(await screen.findByText(/server is busy/)).toBeTruthy()
+  await send()
+  const inputs = calls("session/input")
+  expect(inputs).toHaveLength(4)
+  expect(inputs[0]).not.toEqual(inputs[1])
+  expect(inputs[2]).toEqual(inputs[1])
+  expect(inputs[3]).toEqual(inputs[1])
 })
 
 it("settles a lost input acknowledgement from durable history while retaining new draft edits", async () => {

@@ -8,7 +8,8 @@ import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 
-const { request, openUrlTarget } = vi.hoisted(() => ({
+const { request, openUrlTarget, listeners } = vi.hoisted(() => ({
+  listeners: new Set<(sessionId: string | undefined) => void>(),
   request:
     vi.fn<
       (method: string, params: Record<string, unknown>) => Promise<unknown>
@@ -17,7 +18,13 @@ const { request, openUrlTarget } = vi.hoisted(() => ({
     vi.fn<(target: { kind: "url"; url: string }) => Promise<void>>(),
 }))
 vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
-  getAppRpcClient: () => ({ request }),
+  getAppRpcClient: () => ({
+    request,
+    subscribeToElicitationChanges(listener: (id: string | undefined) => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }),
 }))
 vi.mock("../../src/gui/lib/open-resource.ts", () => ({ openUrlTarget }))
 
@@ -312,7 +319,7 @@ it("keeps unsupported URL requests cancellable without opening or accepting them
   })
 })
 
-it("polls outside active turns, preserves edits, and cannot resurrect an answered request", async () => {
+it("refreshes on changes and reconnect without polling, losing edits or restoring answered cards", async () => {
   vi.useFakeTimers()
   const response = formResponse({
     type: "object",
@@ -333,16 +340,27 @@ it("polls outside active turns, preserves edits, and cannot resurrect an answere
   expect(
     screen.queryByRole("region", { name: "Requests for input" }),
   ).toBeNull()
-  await act(async () => vi.advanceTimersByTimeAsync(2_000))
+  const notify = (id?: string) =>
+    act(async () => {
+      for (const listener of listeners) listener(id)
+    })
+  await act(async () => vi.advanceTimersByTimeAsync(60_000))
+  await notify("other")
+  expect(reads).toBe(1)
+  await notify("work")
   fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
     target: { value: "Edited" },
   })
-  await act(async () => vi.advanceTimersByTimeAsync(1_000))
+  await act(async () => vi.advanceTimersByTimeAsync(60_000))
+  expect(reads).toBe(2)
+  await notify()
+  expect(reads).toBe(3)
   expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(
     "value",
     "Edited",
   )
-  await act(async () => vi.advanceTimersByTimeAsync(1_000))
+  await notify("work")
+  expect(reads).toBe(4)
   await act(async () =>
     fireEvent.click(screen.getByRole("button", { name: "Submit" })),
   )
@@ -350,9 +368,26 @@ it("polls outside active turns, preserves edits, and cannot resurrect an answere
   await act(async () => resolveStale(response))
   expect(screen.queryByText("Choose your preferences")).toBeNull()
   view.unmount()
+  expect(listeners.size).toBe(0)
   const calls = request.mock.calls.length
   await act(async () => vi.advanceTimersByTimeAsync(10_000))
   expect(request.mock.calls).toHaveLength(calls)
+})
+
+it("does not restore a cancelled card when an older list arrives late", async () => {
+  const old = Promise.withResolvers<unknown>()
+  request
+    .mockReturnValueOnce(old.promise)
+    .mockResolvedValueOnce({ requests: [] })
+  render(<SessionElicitation />)
+  await act(async () => {
+    for (const listener of listeners) listener("work")
+  })
+  await act(async () =>
+    old.resolve(formResponse({ type: "object", properties: {} })),
+  )
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(screen.queryByText("Choose your preferences")).toBeNull()
 })
 
 it("ignores old session requests and reports list failures until a later refresh succeeds", async () => {
