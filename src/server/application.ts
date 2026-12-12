@@ -471,6 +471,7 @@ export async function createYakitoriApplication(
       options,
       workspace,
       projectStore,
+      threadStore,
       createSessionUserConfig,
       goalRuntime,
       providerConfiguration,

@@ -5,11 +5,12 @@ import { modelSettingsFromConfig } from "./model-settings.ts"
 import type { ConfigurationSnapshot as WireConfigurationSnapshot } from "../protocol/configuration.ts"
 export type ConfigurationSnapshot = WireConfigurationSnapshot<UserConfiguration>
 
-import type {
-  AgentConfiguration,
-  ApplicationConfiguration,
-  ConfigLayerSource,
-  ConfigOrigin,
+import {
+  type AgentConfiguration,
+  type ApplicationConfiguration,
+  type ConfigLayerSource,
+  type ConfigOrigin,
+  xSearchModels,
 } from "../protocol/configuration.ts"
 import { isUsageSourceId } from "../protocol/usage.ts"
 
@@ -63,6 +64,7 @@ import { mcpServersFromConfig } from "./mcp-configuration.ts"
 import type { ApiUserModelPreference } from "./protocol.ts"
 import {
   providersFromConfig,
+  requireProviderId,
   type StoredProviderConfiguration,
 } from "./provider-configuration.ts"
 
@@ -92,6 +94,7 @@ export class ConfigVersionConflictError extends Error {
 
 export type UserConfiguration = Readonly<{
   agents?: AgentConfiguration
+  plugins?: NonNullable<ApplicationConfiguration["plugins"]>
   usage?: NonNullable<ApplicationConfiguration["usage"]>
   engines?: Readonly<Record<string, AcpEngineSettings>>
   models?: ModelSettingsConfiguration
@@ -204,6 +207,11 @@ async function writeConfigValue(
     throw new ConfigurationError(
       "Engines must be configured in the user configuration.",
       { keyPath: "engines" },
+    )
+  if (input.cwd !== undefined && input.keyPath[0] === "plugins")
+    throw new ConfigurationError(
+      "Plugins must be configured in the user configuration.",
+      { keyPath: "plugins" },
     )
   const document = await readConfigDocument(configPath)
   const version = document?.version ?? fingerprint("")
@@ -501,6 +509,11 @@ async function readProjectLayer(
       "Engines must be configured in the user configuration.",
       { path, keyPath: "engines" },
     )
+  if (value.plugins !== undefined)
+    throw new ConfigurationError(
+      "Plugins must be configured in the user configuration.",
+      { path, keyPath: "plugins" },
+    )
   return {
     source: "project",
     path,
@@ -635,6 +648,7 @@ async function configurationFromConfig(
   skillDirectories = { paths: baseDirectory, config: baseDirectory },
 ): Promise<UserConfiguration> {
   const agents = agentsFromConfig(value.agents)
+  const plugins = pluginsFromConfig(value.plugins)
   const engines = enginesFromConfig(value.engines)
   const usage = usageFromConfig(value.usage)
   const preference = preferenceFromConfig(value)
@@ -690,6 +704,7 @@ async function configurationFromConfig(
     ...(usage === undefined ? {} : { usage }),
     ...(engines === undefined ? {} : { engines }),
     ...(agents === undefined ? {} : { agents }),
+    ...(plugins === undefined ? {} : { plugins }),
     ...(value.models === undefined
       ? {}
       : { models: modelSettingsFromConfig(value.models) }),
@@ -732,6 +747,61 @@ function usageFromConfig(
       { keyPath: "usage.disabled_sources" },
     )
   return { disabledSources: [...new Set(disabled)] }
+}
+
+function pluginsFromConfig(
+  value: TomlValue | undefined,
+): UserConfiguration["plugins"] {
+  if (value === undefined) return undefined
+  if (
+    !isTomlTable(value) ||
+    Object.keys(value).some((key) => key !== "x_search")
+  )
+    throw new ConfigurationError("plugins accepts only x_search.", {
+      keyPath: "plugins",
+    })
+  const search = value.x_search
+  if (search === undefined) return {}
+  if (!isTomlTable(search))
+    throw new ConfigurationError("plugins.x_search must be a table.", {
+      keyPath: "plugins.x_search",
+    })
+  for (const key of Object.keys(search)) {
+    if (!["enabled", "account_id", "model"].includes(key))
+      throw new ConfigurationError(`Unknown plugins.x_search field: ${key}.`, {
+        code: "unknown_field",
+        keyPath: `plugins.x_search.${key}`,
+      })
+  }
+  const { enabled = false, account_id, model } = search
+  if (typeof enabled !== "boolean")
+    throw new ConfigurationError(
+      "plugins.x_search.enabled must be a boolean.",
+      {
+        keyPath: "plugins.x_search.enabled",
+      },
+    )
+  if (enabled && account_id === undefined)
+    throw new ConfigurationError("X search requires a Grok account.", {
+      keyPath: "plugins.x_search.account_id",
+    })
+  if (
+    model !== undefined &&
+    (typeof model !== "string" || !xSearchModels.some((id) => id === model))
+  )
+    throw new ConfigurationError(
+      `plugins.x_search.model must be one of ${xSearchModels.join(", ")}.`,
+      { keyPath: "plugins.x_search.model" },
+    )
+  return {
+    xSearch: {
+      enabled,
+      ...(account_id === undefined
+        ? {}
+        : { accountId: requireProviderId(account_id) }),
+      ...(model === undefined ? {} : { model }),
+    },
+  }
 }
 
 function agentsFromConfig(

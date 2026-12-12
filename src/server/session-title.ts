@@ -1,6 +1,6 @@
 import type { SessionSidebarStore } from "./session-sidebar-store.ts"
 import type { ThreadStore } from "../core/thread-store.ts"
-import { createRequestId } from "../kernel/ids.ts"
+import { recordAuxiliaryUsage } from "./auxiliary-usage.ts"
 import type { ModelSelection } from "../kernel/index.ts"
 import type {
   ModelStreamEvent,
@@ -233,29 +233,14 @@ export function createSessionTitleGenerator(options: {
             target,
             [...text].slice(0, TITLE_INPUT_MAX_CHARS).join(""),
             controller.signal,
-            async (usage) => {
-              await options.store.appendItems(input.sessionId, [
-                {
-                  type: "auxiliary_usage",
-                  source: "session_title",
-                  occurredAt: new Date().toISOString(),
-                  requestId: createRequestId(),
-                  provider: target.provider,
-                  model: target.model,
-                  usage: {
-                    inputTokens: usage.inputTokens ?? 0,
-                    outputTokens: usage.outputTokens ?? 0,
-                    ...(usage.cacheReadInputTokens === undefined
-                      ? {}
-                      : { cacheReadInputTokens: usage.cacheReadInputTokens }),
-                    ...(usage.cacheWriteInputTokens === undefined
-                      ? {}
-                      : { cacheWriteInputTokens: usage.cacheWriteInputTokens }),
-                  },
-                },
-              ])
-              await options.store.flushThread(input.sessionId)
-            },
+            (usage) =>
+              recordAuxiliaryUsage(
+                options.store,
+                input.sessionId,
+                "session_title",
+                target,
+                usage,
+              ),
           )
           if (title === undefined || controller.signal.aborted) return
           if (!(await untitled())) return

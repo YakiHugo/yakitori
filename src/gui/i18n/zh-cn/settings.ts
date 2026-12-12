@@ -383,6 +383,15 @@ export const zhCNSettings = {
   "Stored on this machine, separately from your configuration.":
     "密钥保存在本机，与配置分开存储。",
   "Subagent model selection": "子代理模型选择",
+  "X search": "X 搜索",
+  "Let native sessions and subagents search public X posts. Queries go to Grok and may use subscription credits or incur extra charges.":
+    "允许原生会话和子代理搜索 X 上的公开帖子。查询会发送给 Grok，可能会消耗订阅额度或产生额外费用。",
+  "Grok account": "Grok 账号",
+  "Connect a Grok CLI account in Providers to enable X search.":
+    "请先在服务商设置中连接 Grok CLI 账号，再开启 X 搜索。",
+  "Account unavailable": "账号不可用",
+  "Choose an account": "选择账号",
+  "Search model": "搜索模型",
   "Subscription settings": "订阅设置",
   Subscriptions: "订阅",
   System: "跟随系统",

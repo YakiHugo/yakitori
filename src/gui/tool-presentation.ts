@@ -78,6 +78,7 @@ export type ToolDetail =
   | {
       readonly kind: "links"
       readonly links: readonly WebLink[]
+      readonly summary?: string
       readonly fallbackText?: string
     }
   | {
@@ -462,9 +463,11 @@ function presentWebSearch(
 ): ToolPresentation {
   const query = execution.query
   const links = execution.result?.links ?? []
+  const xSearch = execution.name === "x_search"
+  const summary = xSearch ? stringOf(recordOf(entry.output)?.summary) : undefined
   return {
-    verb: t("Search web"),
-    activeVerb: t("Searching web"),
+    verb: xSearch ? t("Search X") : t("Search web"),
+    activeVerb: xSearch ? t("Searching X") : t("Searching web"),
     subject: `“${truncateLine(query, 110)}”`,
     subjectTone: "text",
     meta:
@@ -477,6 +480,7 @@ function presentWebSearch(
           detail: {
             kind: "links" as const,
             links,
+            ...(summary === undefined ? {} : { summary }),
             ...(links.length === 0 ? { fallbackText: entry.resultText } : {}),
           },
         }),

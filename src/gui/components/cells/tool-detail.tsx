@@ -157,6 +157,7 @@ export function ToolDetailView({
         <TextOutput text={detail.fallbackText ?? t("No links returned.")} />
       ) : (
         <div className="space-y-2">
+          {detail.summary ? <TextOutput text={detail.summary} /> : null}
           {detail.links.map((link) => (
             <UrlLink key={link.url} title={link.title} url={link.url} />
           ))}

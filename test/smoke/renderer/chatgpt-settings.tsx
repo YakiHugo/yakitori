@@ -8,6 +8,19 @@ import "../../../src/gui/styles/globals.css"
 setTestRendererState({
   apiBase: window.location.origin,
   settingsSection: "providers",
+  accounts:
+    window.location.search === "?grok"
+      ? [
+          {
+            name: "account_grok",
+            displayName: "My Grok",
+            availability: "available",
+            cliSubscription: "grok",
+            credentialKind: "oauth",
+            models: [],
+          },
+        ]
+      : [],
   providers: [
     {
       name: "chatgpt-personal",

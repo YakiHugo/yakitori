@@ -147,6 +147,29 @@ must be recreated with an explicit service and authentication source.
 Never commit API key values. `pnpm test` and `pnpm check` never require network
 access or credentials.
 
+### Optional X search
+
+Connect a Grok CLI subscription under Settings → Providers, then select the
+account and search model in Settings → Runtime and enable **X search**. It is
+off by default. You can also use the account ID from `[model_providers]` in
+your user configuration (`~/.yakitori/config.toml`):
+
+```toml
+[plugins.x_search]
+enabled = true
+account_id = "account_example"
+model = "grok-4.7"
+```
+
+Changes apply at the next model step in native sessions and subagents with
+tools enabled, without a separate approval prompt for each search.
+Any such model can use `x_search` to find public posts or read an X thread.
+Each search sends the query and optional handle and date filters to Grok.
+Yakitori returns a summary with post links and records reported token usage
+separately. If the selected CLI login expires or changes accounts, search
+becomes unavailable. There is no API key fallback. Searches may consume
+subscription credits or incur extra charges.
+
 ## Verification and Development Commands
 
 Run the full local check:

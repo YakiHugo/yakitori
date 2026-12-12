@@ -34,6 +34,44 @@ afterEach(() => {
 })
 
 describe("tool cell", () => {
+  it("shows the X summary and opens a cited post from its search result", async () => {
+    const user = userEvent.setup()
+    const open = vi.spyOn(window, "open").mockReturnValue(null)
+    const url = "https://x.com/example/status/123"
+    const summary = "The build is available."
+    const query = "release announcement"
+    try {
+      render(
+        <ToolCell
+          entry={{
+            kind: "tool",
+            toolCallId: "search",
+            turnId: "turn_1",
+            state: "completed",
+            output: { summary },
+            resultText: `${summary}\n${url}`,
+            execution: {
+              itemId: "x_post_result",
+              toolCallId: "search",
+              name: "x_search",
+              type: "web_search",
+              query,
+              input: { query },
+              result: { links: [{ title: url, url }] },
+              requiresPermission: false,
+            },
+          }}
+        />,
+      )
+      await user.click(screen.getByRole("button", { name: /Search X/ }))
+      expect(screen.getByText(summary)).toBeDefined()
+      await user.click(screen.getByText(url))
+      expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer")
+    } finally {
+      open.mockRestore()
+    }
+  })
+
   it("shows a short file label and copies its full location without opening output", async () => {
     const user = userEvent.setup()
     const writeText = vi.spyOn(navigator.clipboard, "writeText")

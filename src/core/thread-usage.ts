@@ -1,3 +1,5 @@
+import type { AuxiliaryUsageSource } from "./rollout.ts"
+
 export type RawThreadUsageRecords = Readonly<{
   threads: readonly Readonly<{
     threadId: string
@@ -10,7 +12,7 @@ export type RawThreadUsageRecords = Readonly<{
   turns: readonly Readonly<{
     threadId: string
     originRolloutId: string
-    sourceKind: "turn" | "session_title"
+    sourceKind: "turn" | AuxiliaryUsageSource
     accountingId: string
     occurredAt: string
     provider: string

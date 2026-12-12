@@ -379,6 +379,12 @@ export async function createProviderRuntime(
                 ? "OpenAI"
                 : (modelService?.name ?? config?.name ?? name)
             const available = providerRegistry.providers.includes(name)
+            const cliSubscription =
+              config?.authentication === "grok_cli"
+                ? "grok"
+                : config?.authentication === "codex_cli"
+                  ? "codex"
+                  : undefined
             let summary: ApiProviderSummary
             try {
               summary = await providerSummary(
@@ -389,9 +395,8 @@ export async function createProviderRuntime(
                   : undefined,
                 {
                   displayName: config?.name ?? chatGPTAccount?.label ?? name,
-                  ...(chatGPTAccount ||
-                  config?.authentication === "codex_cli" ||
-                  config?.authentication === "grok_cli"
+                  ...(cliSubscription ? { cliSubscription } : {}),
+                  ...(chatGPTAccount || cliSubscription
                     ? { credentialKind: "oauth" as const }
                     : config?.authentication === "stored" ||
                         config?.authentication === "environment"
@@ -532,7 +537,11 @@ async function providerSummary(
   configuredModel: string | undefined,
   state: Pick<
     ApiProviderSummary,
-    "availability" | "credentialKind" | "rateLimits" | "displayName"
+    | "availability"
+    | "credentialKind"
+    | "cliSubscription"
+    | "rateLimits"
+    | "displayName"
   > = {},
 ): Promise<ApiProviderSummary> {
   const models: ApiProviderModel[] = (await directory.listModels(name)).map(
