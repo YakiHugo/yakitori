@@ -281,7 +281,9 @@ for (const mode of ["config", "steering"] as const) {
         await editor.fill("steer with permission")
         await editor.press("Enter")
         await expect(
-          page.getByText("steer with permission", { exact: true }),
+          page
+            .getByRole("region", { name: "Engine conversation" })
+            .getByText("steer with permission", { exact: true }),
         ).toBeVisible()
         await page.getByRole("button", { name: "Allow this" }).click()
         await expect(
