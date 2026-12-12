@@ -46,6 +46,11 @@ function isPersistedModelsCache(value: unknown): value is PersistedModelsCache {
   }
   const record = value as Record<string, unknown>
   if (
+    record.clientVersion !== undefined &&
+    typeof record.clientVersion !== "string"
+  )
+    return false
+  if (
     record.catalogVersion !== undefined &&
     typeof record.catalogVersion !== "string"
   )

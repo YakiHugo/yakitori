@@ -84,6 +84,25 @@ describe("provider model discovery", () => {
     )
   })
 
+  it("rejects contradictory Codex effort metadata before publishing a catalog", async () => {
+    await expect(
+      discoverCodexModels({
+        baseUrl: "https://chatgpt.example/backend-api/codex",
+        accessToken: "test",
+        fetchFn: async () =>
+          Response.json({
+            models: [
+              {
+                slug: "gpt-new-coder",
+                default_reasoning_level: "medium",
+                supported_reasoning_levels: [{ effort: "low" }],
+              },
+            ],
+          }),
+      }),
+    ).rejects.toThrow("unsupported default effort")
+  })
+
   it("uses discovered capabilities to plan tools for a new Codex model", async () => {
     const manager = createDiscoveringModelsManager({
       provider: "custom-codex",

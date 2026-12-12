@@ -1,7 +1,10 @@
-import codexRelease from "../providers/codex-client-version.json" with { type: "json" }
-import type {
-  ModelCapabilities,
-  ModelToolOutputTruncation,
+import codexRelease from "../providers/codex-client-version.json" with {
+  type: "json",
+}
+import {
+  type ModelCapabilities,
+  type ModelToolOutputTruncation,
+  resolveModel,
 } from "./model-catalog.ts"
 import { discoveredModelKind } from "./model-kind.ts"
 import type { DiscoveredModel } from "./models-manager.ts"
@@ -179,17 +182,15 @@ function grokDisplayName(modelId: string): string | undefined {
   return parts.join(" ")
 }
 
-// Update the bundled client version with pnpm codex:sync.
-export const CODEX_CATALOG_CLIENT_VERSION = codexRelease.clientVersion
-
 export async function discoverCodexModels(input: {
   baseUrl: string
   accessToken: string
+  clientVersion?: string
   accountId?: string
   fetchFn?: typeof fetch
 }): Promise<readonly DiscoveredModel[]> {
   const response = await (input.fetchFn ?? fetch)(
-    `${input.baseUrl.replace(/\/$/, "")}/models?client_version=${CODEX_CATALOG_CLIENT_VERSION}`,
+    `${input.baseUrl.replace(/\/$/, "")}/models?client_version=${input.clientVersion ?? codexRelease.clientVersion}`,
     {
       headers: {
         authorization: `Bearer ${input.accessToken}`,
@@ -260,21 +261,32 @@ function parseCodexModel(value: unknown): readonly DiscoveredModel[] {
     value.auto_compact_token_limit ?? value.autoCompactTokenLimit,
   )
   const compactionHash = stringValue(value.comp_hash)
+  // Persistent requires a turn budget and a separate reasoning mode. Sending
+  // it as a fixed reasoning.effort would advertise a workflow we don't run.
   const efforts = Array.isArray(value.supported_reasoning_levels)
     ? value.supported_reasoning_levels.flatMap((level) =>
-        isRecord(level) && typeof level.effort === "string"
+        isRecord(level) &&
+        typeof level.effort === "string" &&
+        level.effort !== "persistent"
           ? [level.effort]
           : [],
       )
     : undefined
+  const defaultEffort = stringValue(value.default_reasoning_level)
+  if (defaultEffort && defaultEffort !== "persistent") {
+    const supported =
+      efforts ?? resolveModel({ provider: "codex", model: id }).efforts
+    if (supported && !supported.includes(defaultEffort))
+      throw new Error(`Codex returned an unsupported default effort for ${id}.`)
+  }
   return [
     {
       id,
       ...(typeof value.visibility === "string"
         ? { defaultVisible: value.visibility === "list" }
         : {}),
-      ...(typeof value.default_reasoning_level === "string"
-        ? { defaultEffort: value.default_reasoning_level }
+      ...(defaultEffort && defaultEffort !== "persistent"
+        ? { defaultEffort }
         : {}),
       ...(Array.isArray(value.service_tiers) &&
       value.service_tiers.some(

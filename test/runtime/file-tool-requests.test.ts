@@ -15,7 +15,7 @@ import { createConfiguredProvider } from "../../src/server/configured-provider.t
 import { createSubscriptionProvider } from "../../src/server/subscription-provider.ts"
 import { MemoryThreadStore } from "../core/memory-thread-store.ts"
 
-const models = ["gpt-6.2-sol", "gpt-6.2-astra"]
+const models = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"]
 const openAI = "https://api.openai.com/v1"
 const codex = "https://chatgpt.com/backend-api/codex"
 

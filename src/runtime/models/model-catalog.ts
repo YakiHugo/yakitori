@@ -185,11 +185,14 @@ export function resolveModel(input: {
   // ID-only catalogs omit the Codex editing format. Discovery can override
   // these defaults with the subscription account's actual capabilities.
   // https://github.com/openai/codex/blob/bb5b9c6240136de8ff4d30215e2341c44559aa04/codex-rs/models-manager/models.json
+  // https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/models-manager/models.json
   if (
     (provider === "openai" ||
       provider === "codex" ||
       provider === "chatgpt-plan") &&
-    (input.model === "gpt-6.2-sol" || input.model === "gpt-6.2-astra")
+    (input.model === "gpt-6.2-sol" ||
+      input.model === "gpt-6.2-astra" ||
+      input.model === "gpt-6.3-astra")
   ) {
     return {
       ...fallback,

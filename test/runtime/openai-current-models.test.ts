@@ -8,8 +8,9 @@ import type { ProviderConfiguration } from "../../src/server/provider-configurat
 
 afterEach(() => vi.restoreAllMocks())
 
-// Public model pages verified 2026-11-03; these differ from Codex metadata.
+// Public model pages and Codex catalogs have distinct capacity and effort contracts.
 it.each([
+  "gpt-6.3-astra",
   "gpt-6.1-sol",
   "gpt-6.1-terra",
 ])("resolves native %s from ID-only discovery without borrowing Codex limits or image accounting", async (model) => {
@@ -36,12 +37,14 @@ it.each([
     instructionProfileId: model,
     inputModalities: ["text", "image"],
     imageDetailModes: ["high"],
-    defaultEffort: "medium",
     maxOutputTokens: 128000,
     supportsCustomTools: true,
     supportsNativeToolSearch: true,
     usedFallbackModelMetadata: false,
   })
+  expect(info.defaultEffort).toBe(
+    model === "gpt-6.3-astra" ? undefined : "medium",
+  )
   expect(provider.models.capacity(target)).toEqual({
     contextWindowTokens: 1050000,
     maxContextWindowTokens: 1050000,

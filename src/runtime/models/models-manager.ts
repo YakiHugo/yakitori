@@ -63,6 +63,7 @@ export type DiscoveredModel = Omit<
 // revalidating; entries for a different identity are evicted before use.
 export type PersistedModelsCache = Readonly<{
   catalogVersion?: string
+  clientVersion?: string
   identity: string | undefined
   fetchedAt: number
   models: readonly DiscoveredModel[]
@@ -85,7 +86,8 @@ export type ModelsCacheStore = {
 export function createDiscoveringModelsManager(input: {
   provider: string
   catalogProvider?: string
-  discover(): Promise<readonly DiscoveredModel[]>
+  discover(clientVersion?: string): Promise<readonly DiscoveredModel[]>
+  clientVersion?(confirmed?: string): string
   identity(): Promise<string | undefined>
   cacheStore?: ModelsCacheStore
   catalogVersion?: string
@@ -98,19 +100,24 @@ export function createDiscoveringModelsManager(input: {
   )
   const listeners = new Set<() => void>()
   let error: string | undefined
+  let failedUpgrade: { version: string; at: number } | undefined
   const now = input.now ?? Date.now
   const ttlMs = input.ttlMs ?? 5 * 60 * 1_000
   let cache:
     | Readonly<{
         identity: string | undefined
         fetchedAt: number
+        clientVersion: string | undefined
         models: Map<string, DiscoveredModel>
         effective: Map<string, EffectiveModel>
       }>
     | undefined
   const refreshTasks = new Map<
-    string | undefined,
-    Promise<{ saveTask: Promise<void> } | undefined>
+    string,
+    {
+      version: string | undefined
+      task: Promise<{ saveTask: Promise<void> } | undefined>
+    }
   >()
   let diskLoadTask: Promise<void> | undefined
   let saveTask = Promise.resolve()
@@ -168,31 +175,43 @@ export function createDiscoveringModelsManager(input: {
       cache = {
         identity: persisted.identity,
         fetchedAt: persisted.fetchedAt,
+        clientVersion: persisted.clientVersion,
         ...indexModels(persisted.models),
       }
     })())
 
-  const refreshRemotely = async (before: string | undefined) => {
+  const refreshRemotely = async (
+    before: string,
+    clientVersion: string | undefined,
+  ) => {
     let models: readonly DiscoveredModel[]
     try {
-      models = await input.discover()
+      models = await input.discover(clientVersion)
     } catch (cause) {
       if (!(cause instanceof Error)) throw cause
+      if (
+        clientVersion &&
+        cache?.identity === before &&
+        clientVersion !== cache.clientVersion
+      )
+        failedUpgrade = { version: clientVersion, at: now() }
       error = cause.message
       return
     }
     const after = await currentIdentity()
-    if (before === undefined || before !== after) {
+    if (before !== after) {
       // The account changed mid-flight; the result belongs to the old account.
       if (cache !== undefined && cache.identity !== after) cache = undefined
       return
     }
     const previous = JSON.stringify([...(cache?.models.values() ?? [])])
     error = undefined
+    failedUpgrade = undefined
     const fetchedAt = now()
     cache = {
       identity: before,
       fetchedAt,
+      clientVersion,
       ...indexModels(models),
     }
     if (previous !== JSON.stringify(models))
@@ -205,6 +224,7 @@ export function createDiscoveringModelsManager(input: {
           identity: before,
           fetchedAt,
           models,
+          ...(clientVersion === undefined ? {} : { clientVersion }),
           ...(input.catalogVersion === undefined
             ? {}
             : { catalogVersion: input.catalogVersion }),
@@ -222,23 +242,40 @@ export function createDiscoveringModelsManager(input: {
     if (
       cache !== undefined &&
       (identity === undefined || cache.identity !== identity)
-    )
+    ) {
       cache = undefined
+      failedUpgrade = undefined
+    }
     if (identity === undefined) return
+    const version = input.clientVersion?.(cache?.clientVersion)
     if (
       !options?.force &&
       cache !== undefined &&
-      now() - cache.fetchedAt < ttlMs
+      ((cache.clientVersion === version && now() - cache.fetchedAt < ttlMs) ||
+        (failedUpgrade &&
+          failedUpgrade.version === version &&
+          now() - failedUpgrade.at < ttlMs))
     )
       return
-    let task = refreshTasks.get(identity)
-    if (task === undefined) {
-      task = refreshRemotely(identity).finally(() => {
-        refreshTasks.delete(identity)
+    let pending = refreshTasks.get(identity)
+    if (!pending || pending.version !== version) {
+      // Queue a new version behind any older request without making readers
+      // wait for either one when they already have a usable catalog.
+      const refresh = pending
+        ? pending.task.then(async () => {
+            if ((await currentIdentity()) !== identity) return
+            return refreshRemotely(identity, version)
+          })
+        : refreshRemotely(identity, version)
+      const task = refresh.finally(() => {
+        if (refreshTasks.get(identity)?.task === task)
+          refreshTasks.delete(identity)
       })
-      refreshTasks.set(identity, task)
+      pending = { task, version }
+      refreshTasks.set(identity, pending)
     }
-    if (cache === undefined || options?.force) await (await task)?.saveTask
+    if (cache === undefined || options?.force)
+      await (await pending.task)?.saveTask
   }
   const readManager = (snapshot: typeof cache): ModelsManager => {
     const resolve = (selection: ModelSelection) => {

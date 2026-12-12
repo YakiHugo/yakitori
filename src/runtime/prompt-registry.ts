@@ -32,13 +32,19 @@ export function getInstructionProfile(
 }
 
 export function getModelInstructions(model: ResolvedModel): InstructionProfile {
-  if (model.instructions === undefined)
-    return getInstructionProfile(model.instructionProfileId)
-  return {
-    id: model.instructionProfileId,
-    revision: createHash("sha256").update(model.instructions).digest("hex"),
-    text: model.instructions,
-  }
+  const { instructionProfileId: id, instructions } = model
+  if (instructions === undefined) return getInstructionProfile(id)
+  const revision = createHash("sha256").update(instructions).digest("hex")
+  const entry = instructionManifest[id]
+  // Only substitute a reviewed template. Account-specific instructions and
+  // new upstream revisions must still reach the next Turn unchanged.
+  if (
+    "adaptation" in entry &&
+    entry.adaptation === "yakitori-codex-profile-v1" &&
+    entry.upstreamSha256 === revision
+  )
+    return getInstructionProfile(id)
+  return { id, revision, text: instructions }
 }
 
 export function getDelegationInstructions(

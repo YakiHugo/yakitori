@@ -53,6 +53,9 @@ export async function createProviderRuntime(
   broadcastNotification: (method: string, params: unknown) => void,
 ) {
   let providerRegistryForCleanup: ProviderRegistry | undefined
+  let providerServiceForCleanup:
+    | ReturnType<typeof createProviderService>
+    | undefined
   let modelsRefreshTimer: ReturnType<typeof setInterval> | undefined
   let subscriptionConnections: SubscriptionConnections | undefined
   let chatgpt: ChatGPTConnections | undefined
@@ -67,6 +70,7 @@ export async function createProviderRuntime(
   }
   async function closeConnections() {
     await providerConfigPending
+    await providerServiceForCleanup?.close()
     await subscriptionConnections?.close()
     await chatgpt?.close()
   }
@@ -157,6 +161,7 @@ export async function createProviderRuntime(
         broadcastNotification?.("provider/configuration/changed", {})
       },
     })
+    providerServiceForCleanup = providerConfiguration
     await providerConfiguration.reload()
     const providerRegistry = createProviderRegistry(
       {},
@@ -249,9 +254,19 @@ export async function createProviderRuntime(
       importAccount: connectSubscription,
       loginCompleted: (id) => connectSubscription(id),
     })
+    const checkCodexVersion = () => {
+      void providerConfiguration.checkCodexVersion().catch((cause: unknown) =>
+        reportOperationalFailure(reporter, {
+          component: "models-manager",
+          operation: "codex-version-check",
+          cause,
+        }),
+      )
+    }
     applyConfigured = async (configured) => {
       configuredProviders = configured
       publishAccounts("configured", configured)
+      checkCodexVersion()
       await refreshModelRouting()
     }
     // The configuration file is also a model-editable interface. Observe
@@ -292,6 +307,7 @@ export async function createProviderRuntime(
     }, 1_000)
     providerConfigTimer.unref()
     const refreshModelsCatalogs = () => {
+      checkCodexVersion()
       for (const name of providerRegistry.providers) {
         void providerRegistry
           .models(name)

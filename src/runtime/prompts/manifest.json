@@ -250,5 +250,16 @@
     "upstreamSha256": "8e5e8f9a863bb360482e4d9fc000f1e4f1a85b1fdab7301dba58b36d1185b707",
     "adaptation": "yakitori-host-compatibility-v1",
     "adaptationNotes": "Uses the current Yakitori skill catalog and reader for on-demand instructions and the injected body for explicit invocations."
+  },
+  "gpt-6.3-astra": {
+    "file": "codex-gpt-6.3-astra.md",
+    "agent": "codex",
+    "source": "https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/models-manager/models.json",
+    "version": "rust-v0.177.3",
+    "selection": "Yakitori-authored profile informed by the GPT-6.3 Astra instructions_template. The reviewed template and offline fallback use the same profile.",
+    "sha256": "d1521b160a65fc4edcbb56fd6a59a6875a106b7f3e0f52011a64d8f126b7ab26",
+    "upstreamSha256": "6e6fec53f844610a8e2283eb363f6796ac96ae04a6ac9cdbaab04edc1b968655",
+    "adaptation": "yakitori-codex-profile-v1",
+    "adaptationNotes": "Use Yakitori's tool names and skill catalog. Leave permissions, enabled tools and effort-dependent delegation to the live session. Preserve other discovered templates verbatim."
   }
 }

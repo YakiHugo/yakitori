@@ -23,7 +23,7 @@ afterEach(async () => {
   )
 })
 
-async function fixture(registryResponse = "stable") {
+async function fixture() {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "yakitori-installer-test-")),
   )
@@ -95,15 +95,7 @@ fs.rename = async (from, to) => {
   return rename(from, to);
 };
 syncBuiltinESMExports();
-globalThis.fetch = async (input) => {
-  if (String(input) !== "https://registry.npmjs.org/@openai%2Fcodex/latest")
-    throw new Error("Unexpected URL: " + input);
-  const mode = process.env.CODEX_REGISTRY_RESPONSE;
-  if (mode === "offline") throw new TypeError("fetch failed");
-  if (mode === "unavailable") return new Response(null, { status: 503 });
-  if (mode === "invalid JSON") return new Response("unavailable");
-  return Response.json({ name: "@openai/codex", version: mode === "prerelease" ? "1.2.0-beta.1" : "1.1.0" });
-};
+globalThis.fetch = async () => { throw new Error("Installation must not fetch catalog metadata"); };
 `,
   )
   const run = (
@@ -122,7 +114,6 @@ globalThis.fetch = async (input) => {
           ...process.env,
           TMPDIR: root,
           COMMAND_LOG: commands,
-          CODEX_REGISTRY_RESPONSE: registryResponse,
           FAIL_BUILD: failBuild ? "1" : "0",
           PATH: `${tools}:/usr/bin:/bin`,
           XDG_CACHE_HOME: join(root, "cache"),
@@ -227,13 +218,17 @@ it("installs a prepared application when no previous application exists", async 
   expect(await readdir(applications)).toEqual(["Yakitori.app"])
 })
 
-it("syncs the Codex version before packaging the current workspace", async () => {
-  const { run, commands, root, target } = await fixture()
+it("packages the current workspace without editing its bundled Codex version", async () => {
+  const { run, commands, root, target, catalogVersionPath } = await fixture()
   const { stdout } = await run("success", false, false, ["workspace"])
   expect(stdout).toContain("including local changes")
   const calls = await commands()
   expect(calls.filter((call) => call.command === "pnpm")).toEqual([
-    { command: "pnpm", args: ["package"], cwd: root },
+    {
+      command: "pnpm",
+      args: ["package"],
+      cwd: root,
+    },
   ])
   expect(
     calls.some((call) => call.command === "git" || call.command === "gh"),
@@ -241,37 +236,13 @@ it("syncs the Codex version before packaging the current workspace", async () =>
   expect(await readFile(join(target, "Contents/MacOS/Yakitori"), "utf8")).toBe(
     "new executable",
   )
-  expect(
-    JSON.parse(
-      await readFile(
-        join(target, "Contents/codex-client-version.json"),
-        "utf8",
-      ),
-    ),
-  ).toEqual({ clientVersion: "1.1.0" })
-})
-
-it.each([
-  "offline",
-  "unavailable",
-  "invalid JSON",
-  "prerelease",
-])("installs with the checkout's Codex version when the registry response is %s", async (registryResponse) => {
-  const { run, target, catalogVersionPath } = await fixture(registryResponse)
-  const { stderr } = await run("success", false, false, ["workspace"])
-  expect(stderr).toContain(
-    "Building with the workspace's Codex catalog client version.",
+  expect(await readFile(catalogVersionPath, "utf8")).toBe(
+    '{"clientVersion":"1.0.0"}\n',
   )
-  const savedVersion = await readFile(catalogVersionPath, "utf8")
-  expect(savedVersion).toBe('{"clientVersion":"1.0.0"}\n')
-  expect(
-    await readFile(join(target, "Contents/codex-client-version.json"), "utf8"),
-  ).toBe(savedVersion)
 })
 
 it("updates from committed main while retaining build outputs across updates", async () => {
-  const { run, commands, root, git, catalogVersionPath, target } =
-    await fixture()
+  const { run, commands, root, git, catalogVersionPath, target } = await fixture()
   await run("success")
   const worktree = (await commands()).find(
     (call) => call.args[0] === "package",
@@ -285,11 +256,8 @@ it("updates from committed main while retaining build outputs across updates", a
   await git("commit", "-qam", "Updated catalog")
   await writeFile(catalogVersionPath, "uncommitted")
   await run("success")
-  expect(
-    (await commands())
-      .filter((call) => call.args[0] === "package")
-      .map((call) => call.cwd),
-  ).toEqual([worktree, worktree])
+  const builds = (await commands()).filter((call) => call.args[0] === "package")
+  expect(builds.map((call) => call.cwd)).toEqual([worktree, worktree])
   expect(await readFile(join(cache, "object"), "utf8")).toBe("compiled")
   expect(
     await readFile(join(target, "Contents/codex-client-version.json"), "utf8"),

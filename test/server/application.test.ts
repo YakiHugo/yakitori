@@ -5373,6 +5373,11 @@ describe("provider login registration", () => {
               (input instanceof Request ? input.headers : undefined),
           )
           requests.push({ url, authorization: headers.get("authorization") })
+          if (url === "https://registry.npmjs.org/@openai%2Fcodex/latest")
+            return Response.json({
+              name: "@openai/codex",
+              version: codexRelease.clientVersion,
+            })
           if (url === "https://auth.openai.com/oauth/token")
             return Response.json({
               access_token: "imported-access",
@@ -5526,6 +5531,7 @@ describe("provider login registration", () => {
         ).toHaveLength(1)
         expect(new Set(requests.map(({ url }) => url))).toEqual(
           new Set([
+            "https://registry.npmjs.org/@openai%2Fcodex/latest",
             "https://auth.openai.com/oauth/token",
             `https://chatgpt.com/backend-api/codex/models?client_version=${codexRelease.clientVersion}`,
             "https://chatgpt.com/backend-api/wham/usage",

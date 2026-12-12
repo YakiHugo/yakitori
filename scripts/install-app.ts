@@ -13,10 +13,6 @@ import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { isMissing, withBuildCacheLock } from "./lib/build-cache.ts"
 import { capture } from "./lib/build-process.ts"
-import {
-  CodexVersionLookupError,
-  syncCodexVersion,
-} from "./sync-codex-version.ts"
 
 const installTarget =
   process.env.YAKITORI_INSTALL_TARGET ?? "/Applications/Yakitori.app"
@@ -27,19 +23,10 @@ if ((source !== "workspace" && source !== "main") || options.length !== 0) {
 
 try {
   if (source === "workspace") {
-    try {
-      await syncCodexVersion(process.cwd())
-    } catch (error) {
-      if (!(error instanceof CodexVersionLookupError)) throw error
-      console.warn(
-        `${error.message} Building with the workspace's Codex catalog client version.`,
-      )
-    }
     console.log(
       `Building current workspace at ${process.cwd()} (including local changes)…`,
     )
-    await run("pnpm", ["package"])
-    await install(join(process.cwd(), "release", "mac-arm64", "Yakitori.app"))
+    await packageAndInstall(process.cwd())
   } else await buildAndInstallFromMain()
   console.log(`Installed ${installTarget}. Restart Yakitori to run it.`)
 } catch (error) {
@@ -113,9 +100,13 @@ async function buildAndInstallFromMain(): Promise<void> {
     }
     console.log(`Building origin/main@${commit.slice(0, 7)} in ${worktree}…`)
     await run("pnpm", ["install", "--frozen-lockfile"], worktree)
-    await run("pnpm", ["package"], worktree)
-    await install(join(worktree, "release", "mac-arm64", "Yakitori.app"))
+    await packageAndInstall(worktree)
   })
+}
+
+async function packageAndInstall(workspace: string): Promise<void> {
+  await run("pnpm", ["package"], workspace)
+  await install(join(workspace, "release", "mac-arm64", "Yakitori.app"))
 }
 
 async function install(app: string): Promise<void> {
