@@ -1,212 +1,165 @@
-# AGENTS.md
+# Yakitori agent instructions
 
-## Project
+Yakitori is a local coding-agent harness and GUI built from scratch. Prioritize
+one reliable Mate with tools, persistence and bounded subagents. Keep messaging
+between independent sessions separate from parent control of subagents.
+Shared task Rooms and persistent Mate memory are future work.
 
-This repository is a from-scratch coding-agent harness and GUI. The current
-goal is a reliable single-Mate coding agent with solid tools, persistence, and
-bounded subagents. Persistent-memory Mates collaborating in shared task Rooms
-remain a later product direction and become relevant only after the coding
-agent itself works well.
+Propose updates when repeated work establishes a durable convention. Edit
+`AGENTS.md` only at the user's request.
 
-Work in small, reviewable modules. When repeated work establishes a durable
-project convention, propose an `AGENTS.md` update; edit this file only when the
-user asks for it.
+## Working with the user
 
-This project is under rapid iteration. Large breaking changes and broad
-refactors are reasonable, but keep them reviewable in coherent stages. Do not
-add compatibility layers or data migrations unless an explicit requirement
-establishes a real compatibility obligation.
+- Answer in the user's language. Lead with the observable behavior and use
+  a concrete example to explain unfamiliar terms, causes and trade-offs.
+  For a diagnosis, review or plan alone, leave the implementation untouched.
+- Check plans and handoffs against the current checkout. Raise concrete
+  objections before building. Respect decisions the user has already made.
+- When asked to implement, finish the requested stages and verify each as
+  you go. Before reporting completion, check each agreed requirement and
+  acceptance criterion against the result. Close unintended gaps. Explain
+  necessary deviations, their impact and any missing verification. Be clear
+  when only one stage of a larger plan is complete.
+- Check the branch, worktree and existing diff before editing. Preserve
+  concurrent work and keep unrelated changes out of commits. When asked to
+  merge, follow required checks, resolve issues in scope and confirm the
+  merge on the target branch.
 
-## References
+## Design and review
 
-Reference material lives under `.references/` and is intentionally gitignored.
-Do not make source code, tests, build scripts, or runtime behavior depend on
-files in `.references/`.
+- Trace symptoms to the owner of the state and check its callers. For a
+  flickering activity panel, for example, check event ordering and item
+  identity before adding a timer to the renderer.
+- Review the requested diff against the agreed plan. Separate new defects
+  from pre-existing ones. Identify boundary problems, implementation defects,
+  incomplete migrations and unused code. For non-obvious findings, explain
+  the trigger, impact, adjacent contract and whether a local fix suffices.
+- Split large changes at boundaries that can land independently. Prefer fewer
+  than 500 lines of complex logic and explain non-mechanical changes over 800
+  lines. Breaking changes are fine. Add compatibility layers or migrations
+  only for an explicit requirement. If existing data would become inaccessible,
+  flag that before switching formats and distinguish a local repair from
+  automatic upgrade behavior.
 
-Choose relevant local references independently according to the question,
-implementation boundary, and currency of the available evidence. There is no
-fixed project ranking, default architecture target, or excluded-project list.
-Do not ask for permission merely to inspect a relevant local reference.
+## Execution and UI
 
-- Inspect the relevant implementation and its surrounding contracts. Use
-  documentation to understand intent, and distinguish it from implemented
-  behavior. Do not use project size or popularity as a substitute for evidence.
-- Check and identify the revision, release, or date of the material used. A
-  local checkout is not necessarily the latest upstream implementation; state
-  that limitation when it matters to the comparison.
-- Evaluate applicability to Yakitori's current requirements, product scope,
-  execution ownership, and dependencies. Minimal runtimes and complete coding
-  agents may be useful references for different boundaries.
-- Label unofficial reconstructions and historical releases explicitly. Use
-  them for the behavior they actually demonstrate, not to infer current
-  product behavior.
-- Ignore legacy compatibility paths unless Yakitori has the same explicit
-  historical compatibility obligation.
+- **Native execution.** `src/core/` owns session lifecycle and persistence.
+  `src/runtime/` runs the model and tool loop. Keep orchestration in Yakitori.
+  New runtime dependencies need a concrete reason. Do not use LangGraph,
+  AutoGen, OpenAI Agents SDK, Claude Agent SDK or equivalent frameworks.
+  Ordinary frontend libraries are fine.
+- **External engines.** An external engine connected over the Agent Client
+  Protocol (ACP) owns its loop and context. Integrate it through
+  `src/server/engines/`. Model providers supply inference within a loop.
+- **History.** The SQLite journal is authoritative for native session history.
+  Keep live display updates separate from durable records. When changing a
+  derived view such as search or usage, check both incremental updates and
+  rebuilds from the journal.
+- **Conversation UI.** Share behavior between main and side chats. Separate
+  differences in placement from differences in engine capabilities. Check
+  each affected combination of pane and engine, especially for shared controls.
+- **Tools.** Check whether an existing tool can express a proposed action.
+  Keep its actual effect, permission decision, model instructions and approval
+  UI consistent. Distinguish dispatching an action from observing its effect.
+- **GUI copy.** Use the existing translator with English text as the key.
+  Update the matching dictionary in `src/gui/i18n/zh-cn/` and preserve numbered
+  placeholders.
 
-Compare materially different approaches by their concrete mechanisms,
-constraints, and consequences for Yakitori. Recommend an approach with its
-evidence and rationale rather than automatically adopting a reference's whole
-architecture. Ask the user when an unresolved product preference or requirement
-is needed to decide, not merely because reference implementations differ.
+## Local verification
 
-Respect explicitly adopted project decisions unless the user requests their
-reevaluation. Explain design choices and deviations in terms of Yakitori's
-requirements. Record the rationale in module-local notes or code comments only
-when it affects an implementation boundary. Do not copy large blocks of code
-or prose from reference repositories.
+Use pnpm. Check `package.json` for tool versions and scripts. Follow
+`test/README.md` for test ownership, fixtures and coverage changes.
 
-Product limits, model capabilities, defaults, and quotas must come from an
-explicit requirement or an authoritative first-party source. Locally chosen
-resource-safety limits must be named as implementation safety boundaries and
-have a concrete rationale; do not present them as product quotas.
+| Change | Local checks |
+| --- | --- |
+| Routine changes | Run `pnpm lint`, `pnpm typecheck` and `pnpm test <path>` for affected Vitest files. |
+| Cross-module dependencies | Run `pnpm test test/architecture/module-boundaries.test.ts`. Keep dependency rules and diagnostics in that test. |
+| Renderer or browser interactions | If the spec serves `dist/gui`, run `pnpm build:gui` first to avoid a stale bundle. Run only the affected headless spec with `pnpm test:browser <spec>`. |
 
-## Documentation
+Use `.test.ts` for new Node contracts and `.test.tsx` for happy-dom interactions.
+Register new `test/smoke/*.spec.ts` files in the appropriate project's
+`testMatch` in `playwright.config.ts` or Playwright will skip them.
+For visual changes, inspect the rendered result in the affected state and
+viewport. When asked to show the result, capture the actual UI.
 
-- Treat code as the authority for current implementation behavior
-- Do not maintain prose that duplicates behavior already expressed clearly by
-  public types, focused tests, or code.
+CI runs both Vitest projects and the full Chromium suite. The macOS Desktop
+workflow covers native contracts, packaging, Electron bridges, sidecars,
+filesystem integration, native dialogs and app lifecycle. Changes spanning
+renderer and desktop need both lanes. Report the exact UI verification command
+or URL and distinguish local results from pending or skipped checks.
 
-## Reviews and Design Work
+Run `pnpm package`, `pnpm test:desktop-smoke`, `pnpm test:computer`,
+`pnpm test:computer:live`, `pnpm test:computer:web` or `pnpm bench:computer`
+locally only when the user explicitly requests local acceptance.
+Use isolated homes, fixture credentials and loopback endpoints for tests.
+Live provider checks need separate authorization, cost bounds and reporting.
 
-- When reviewing a change, first separate defects introduced by the current
-  change from pre-existing defects. Then identify the root cause as one or more
-  of: an architecture-boundary problem, an implementation defect, an incomplete
-  migration, or genuinely unused code.
-- Explain every non-obvious finding with a concrete trigger scenario or
-  maintenance failure mode, its impact, the owning module and adjacent contract,
-  and why a local fix is or is not sufficient.
-- Before proposing a design, describe the current behavior and place the
-  problem within its owning module and adjacent contracts. Define project-local
-  or unfamiliar terms in plain language.
-- If the user has already adopted a plan and asks for review, evaluate the
-  implementation against that plan. 
+For requested local installs, `pnpm app:install` builds the current checkout
+including uncommitted edits. `pnpm app:update` builds the latest `origin/main`
+locally in a separate worktree. Both replace the installed app.
 
-## Branches, Commits, and PRs
+## Test design
 
-Use a conventional type prefix and a short branch slug of at most three
-hyphen-separated words. The prefix does not count toward the three-word limit.
+- Test new or changed contracts at the lowest boundary that observes the
+  failure. Prioritize event ordering, session and turn lifecycle, tool effects,
+  permissions, recovery, projection consistency and concurrent file changes.
+- Use integration tests for contracts spanning modules, storage, processes,
+  network, Electron or concurrency. For restart recovery, reopen a real
+  temporary SQLite store with a fresh manager. Coordinate races with explicit
+  signals or bounded polling instead of sleeps.
+- Derive expectations independently. Assert visible output, durable state or
+  external effects. Assert interactions only when required by the contract,
+  such as a retry budget, a persistence barrier or preventing duplicate effects.
+- Name tests for the invariant. Add regression coverage for plausible
+  recurrences that types, structure and existing tests do not already prevent
+  or detect. Avoid duplicating the same failure mode at the same boundary.
+- Remove or rewrite tests that would pass if the behavior broke, mock away
+  the boundary, repeat a fixture, cover dead paths or freeze incidental
+  implementation details. Preserve coverage of every distinct failure mode.
 
-Examples: `feat/session-kernel`, `fix/event-log`, `chore/tool-permissions`.
+## Implementation style
 
-Use conventional commit-style messages and PR titles: `type(scope): summary`.
-Valid types are `feat`, `fix`, `docs`, `chore`, `refactor`, and `test`. Scopes
-are optional; use the affected package or area when helpful.
+- Use narrow public interfaces and explicit names. Share code across modules
+  only for multiple real callers or a durable domain concept. Prefer inline
+  logic unless a helper enables reuse, names a concept or clarifies complex
+  validation. Place helpers near the caller so the happy path is easy to follow.
+- Catch expected operational failures where they map to an established error
+  path. At a top-level boundary, report and clean up before rethrowing or
+  exiting. Let unexpected errors and invariant violations surface.
+- Avoid `any`. Infer local types and annotate exports and cross-module contracts.
+  Use `readonly` for meaningful guarantees. When all fields are readonly, use
+  `Readonly<T>`. Keep IDs as plain strings with descriptive fields, prefixed
+  generators and validation at boundaries.
+- Prefer `map`, `filter` and `flatMap` when clearer. Avoid star imports. Use
+  aliases only to resolve collisions or clarify meaning. Load heavy optional
+  modules with dynamic imports using literal paths.
+- Comment on surprising constraints. Document rationale near the affected
+  boundary and avoid duplicating behavior clear from code, types or tests.
 
-Examples: `feat(core): add event log`, `docs: update agent instructions`,
-`test(runtime): cover session lifecycle`.
+## References and evidence
 
-## Repository Rules
+- Inspect local material in gitignored `.references/` without asking. Choose
+  by relevance and currency, with no fixed ranking, exclusions or default
+  architecture. Keep source, tests, builds and runtime independent of these
+  files. Do not copy large blocks of code or prose.
+- Code is authoritative for current behavior. Use docs for intent. For a
+  comparison, explain what the reference actually does before proposing changes.
+  Identify the revision, release or date. Flag stale checkouts when relevant.
+  Label unofficial reconstructions and historical releases and limit claims to
+  the behavior they demonstrate.
+- Compare mechanisms, constraints, dependencies and execution ownership against
+  Yakitori's needs. Ignore legacy paths unless we share the obligation.
+  Support recommendations and deviations with implementation evidence. Project
+  size and popularity cannot substitute for it. Ask only when an unresolved
+  product preference or requirement affects the decision.
+- Ground product limits, model capabilities, defaults and quotas in explicit
+  requirements or authoritative first-party sources. For local safety limits
+  such as cache sizes or timeouts, state the risk and justify the value with
+  measurements, a relevant reference or a concrete resource bound.
 
-- Keep public interfaces and name narrow and explicit.
-- Prefer module-local code until a shared abstraction has more than one real
-  caller or names a durable domain concept.
-- The harness must own its execution and orchestration loop. New runtime
-  dependencies require a concrete need and must not take ownership of that
-  loop. Do not use LangGraph, AutoGen, OpenAI Agents SDK, Claude Agent SDK, or
-  equivalent orchestration frameworks. The GUI may use ordinary frontend
-  libraries.
+## Git
 
-## Style Guide
-
-### General Principles
-
-- Keep logic inline until extraction names a reusable or durable concept, or
-  makes multi-branch validation materially clearer. Keep supporting helpers
-  close to their caller and make the main function read as the happy path. Do
-  not extract single-use helpers merely to shorten a function.
-- Catch an error only when it is an expected operational outcome that can be
-  translated into the module's established error path, or at a top-level
-  boundary to report and clean up before rethrowing or exiting. Do not catch
-  unknown errors merely to keep the application running, return a fallback, or
-  hide an invariant violation; let unexpected errors fail visibly.
-- Avoid `any`.
-- Rely on type inference when possible. Add explicit types for exports,
-  cross-module contracts, and clarity.
-- Do not apply `readonly` mechanically to every object field. Use it when
-  immutability is a meaningful exported or cross-module contract; prefer
-  ordinary inferred mutable types for local construction and implementation
-  details.
-- When an object type touched by a change makes every property `readonly`, use
-  the `Readonly<T>` utility type instead of repeating `readonly` on each
-  property.
-- Keep IDs as plain `string` values. Use clear field names, prefixed ID
-  generators, and boundary validation instead of branded ID types.
-- Prefer functional array methods such as `map`, `filter`, and `flatMap` when
-  they make the code clearer.
-- Add comments for non-obvious constraints and surprising behavior, not for
-  obvious assignments or control flow.
-
-### Imports
-
-- Avoid aliased imports unless they resolve a real name collision or make the
-  domain meaning clearer.
-- Avoid star imports. If a namespace-style value is needed, prefer an
-  explicitly exported namespace from the module itself.
-- Prefer dynamic imports for heavy modules used only in selected code paths.
-
-## Testing
-
-For routine local changes, run `pnpm lint`, `pnpm typecheck`, and focused
-Vitest files for the affected modules with `pnpm test <path>`. GitHub Actions
-runs the full validation lanes.
-
-Run `pnpm test:desktop-smoke`, `pnpm package`, `pnpm test:computer`,
-`pnpm test:computer:live`, or `pnpm test:computer:web` locally only when
-the user explicitly requests local acceptance. Use the `macos-latest`
-Desktop workflow for routine packaged and native contract verification.
-
-Add focused tests when a behavior change creates or changes a durable contract.
-Prioritize event ordering and persistence, Session and Turn lifecycle, tool
-execution and permission decisions, recovery behavior, cached projection
-consistency, and file-change concurrency. Add collaboration and memory tests
-when those capabilities have real implementations.
-
-Testing rules:
-
-- Test observable behavior and stable contracts. Derive expected values
-  independently of the implementation; never compute an expectation with the
-  implementation's own formula or code path.
-- Test at the lowest stable boundary that exposes the contract. Use an
-  integration test when the contract crosses modules or depends on persistence,
-  process, network, Electron, or concurrency behavior.
-- Assert an interaction only when that interaction is itself a boundary
-  contract, such as preventing duplicate side effects, enforcing a retry
-  budget, or issuing a required persistence barrier. Otherwise assert the
-  resulting output, durable state, recovery behavior, or external effect.
-- A test has no durable value when it would still pass after its claimed
-  behavior breaks; only proves that a value can be constructed or a mock returns
-  its fixture; mocks away the boundary it claims to cover; exercises an
-  unreachable or deleted path; duplicates an existing contract without adding
-  a boundary or failure mode; or locks down an internal shape that is not a
-  contract. Remove or rewrite such tests.
-- The same domain behavior may have unit and integration coverage when they
-  protect different boundaries. Do not duplicate the same case at the same
-  boundary.
-- Add a regression test only when a bug exposes a durable behavior contract, a
-  plausible future change could reintroduce it, and existing tests do not
-  already protect that contract. When an architectural change makes the old
-  failure state unrepresentable, test the new boundary only if its invariant is
-  not already enforced by types, structure, or existing tests.
-- Name tests after the behavior or invariant they protect, not the incident
-  that revealed it.
-
-## Change Size
-
-Keep non-mechanical changes reviewable. Prefer changes under 500 lines of
-complex logic, and explain changes over 800 lines. Split larger work at the
-smallest coherent ownership boundary that can land independently.
-
-## Commands
-
-Use pnpm for package management and repository scripts. Scripts for format,
-typecheck, test, check, build, development, and desktop packaging live in
-`package.json`; inspect its `scripts` section instead of guessing commands.
-
-## UI Changes
-
-For local renderer and browser interaction changes, run only the affected
-headless Playwright spec with `pnpm test:browser <spec>`. CI runs the full
-Chromium suite and verifies Electron bridges, sidecars, filesystem integration,
-native dialogs, and desktop lifecycle in the packaged app. Use both lanes for
-changes spanning both boundaries. Record the exact verification command or URL
-in the final response.
+Use `type/slug` branches with at most three hyphen-separated words after the
+slash, e.g. `fix/event-log`. Use `type(scope): summary` for commits and PR
+titles. Scope is optional. Valid types are `feat`, `fix`, `docs`, `chore`,
+`refactor` and `test`.
