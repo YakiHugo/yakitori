@@ -155,14 +155,8 @@
 }
 
 @media (width >= 768px) {
-  .window-shell:has(.settings-page) .window-titlebar .window-navigation {
-    width: calc(var(--settings-nav-width) - 14px);
-  }
-  html[data-desktop="macos"]
-    .window-shell:has(.settings-page)
-    .window-titlebar
-    .window-navigation {
-    width: calc(var(--settings-nav-width) - 46px);
+  .window-shell:has(.settings-page) .window-navigation {
+    width: var(--settings-nav-width);
   }
 }
 

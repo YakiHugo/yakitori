@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, House, PanelLeft, Settings } from "lucide-react"
+import { ChevronLeft, ChevronRight, PanelLeft } from "lucide-react"
 import { type ReactNode, type Ref, useEffect } from "react"
 import { useNavigationHistory } from "../hooks/use-navigation-history.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
@@ -13,6 +13,7 @@ export function WindowChrome({
   heading,
   workspaceToolbar,
   usageAccountId,
+  updateSlot,
 }: Readonly<{
   sidebarOpen: boolean
   sidebarToggle: Ref<HTMLButtonElement>
@@ -20,13 +21,13 @@ export function WindowChrome({
   heading?: ReactNode
   workspaceToolbar?: ReactNode
   usageAccountId?: string | undefined
+  updateSlot: HTMLSpanElement | null
 }>) {
   const { t } = useTranslation()
   const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
   )
   const openSettings = useUiOverlayStore((state) => state.openSettings)
-  const closeSettings = useUiOverlayStore((state) => state.closeSettings)
   const history = useNavigationHistory()
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -71,76 +72,51 @@ export function WindowChrome({
     return () => window.removeEventListener("keydown", keydown)
   }, [history, openSettings])
   return (
-    <>
-      <header className="window-titlebar" data-sidebar-open={sidebarOpen}>
-        <nav
-          className="window-navigation"
-          aria-label={t("History and sidebar")}
-        >
-          <button
-            type="button"
-            className="sidebar-icon"
-            aria-label={t("Go back")}
-            title={t("Go back (⌘[)")}
-            disabled={!history.canGoBack}
-            onClick={history.back}
-          >
-            <ArrowLeft size={16} />
-          </button>
-          <button
-            type="button"
-            className="sidebar-icon"
-            aria-label={t("Go forward")}
-            title={t("Go forward (⌘])")}
-            disabled={!history.canGoForward}
-            onClick={history.forward}
-          >
-            <ArrowRight size={16} />
-          </button>
+    <header
+      className="window-titlebar"
+      data-sidebar-open={sidebarOpen && !settingsOpen}
+    >
+      <nav className="window-navigation" aria-label={t("History and sidebar")}>
+        {!settingsOpen && (
           <button
             ref={sidebarToggle}
             type="button"
-            className="sidebar-icon"
+            className="sidebar-icon sidebar-toggle"
             aria-label={sidebarOpen ? t("Hide sidebar") : t("Show sidebar")}
             title={
               sidebarOpen ? t("Hide sidebar (⌘B)") : t("Show sidebar (⌘B)")
             }
             aria-expanded={sidebarOpen}
             onClick={onToggleSidebar}
-            disabled={settingsOpen}
           >
             <PanelLeft size={16} />
           </button>
-        </nav>
-        <div className="window-heading">{heading}</div>
-        {workspaceToolbar}
-      </header>
-      <nav className="window-rail" aria-label={t("App navigation")}>
+        )}
         <button
           type="button"
-          className="window-rail-button"
-          aria-label={t("Chats")}
-          title={t("Chats")}
-          aria-current={!settingsOpen ? "page" : undefined}
-          onClick={closeSettings}
+          className="sidebar-icon"
+          aria-label={t("Go back")}
+          title={t("Go back (⌘[)")}
+          disabled={!history.canGoBack}
+          onClick={history.back}
         >
-          <House size={20} />
+          <ChevronLeft size={17} />
         </button>
-        <div className="window-rail-settings app-update-rail">
-          <AppUpdate />
-          <SidebarAccountUsage currentAccountId={usageAccountId} />
-          <button
-            type="button"
-            className="window-rail-button"
-            aria-label={t("Settings")}
-            title={t("Settings")}
-            aria-current={settingsOpen ? "page" : undefined}
-            onClick={() => openSettings()}
-          >
-            <Settings size={19} />
-          </button>
-        </div>
+        <button
+          type="button"
+          className="sidebar-icon"
+          aria-label={t("Go forward")}
+          title={t("Go forward (⌘])")}
+          disabled={!history.canGoForward}
+          onClick={history.forward}
+        >
+          <ChevronRight size={17} />
+        </button>
       </nav>
-    </>
+      <div className="window-heading">{heading}</div>
+      <AppUpdate sidebarTarget={updateSlot} />
+      {settingsOpen && <SidebarAccountUsage currentAccountId={usageAccountId} />}
+      {workspaceToolbar}
+    </header>
   )
 }

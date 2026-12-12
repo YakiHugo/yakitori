@@ -14,18 +14,19 @@ import "../styles/app-update.css"
 type UpdateAction = "getState" | "check" | "download" | "install"
 type TransportError = { message: string; retry: UpdateAction }
 
-export function AppUpdate() {
+export function AppUpdate({
+  sidebarTarget,
+}: Readonly<{ sidebarTarget?: HTMLElement | null }>) {
   const { t } = useTranslation()
   const bridge = window.yakitoriDesktop?.updates
   const [state, setState] = useState<DesktopUpdateState>()
   const [error, setError] = useState<TransportError>()
   const [pending, setPending] = useState<UpdateAction>()
-  const [anchor, setAnchor] = useState<{ left: number; bottom: number }>()
+  const [open, setOpen] = useState(false)
   const revision = useRef(0)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const titleId = useId()
-  const open = anchor !== undefined
 
   useEffect(() => {
     if (!bridge) return
@@ -66,7 +67,7 @@ export function AppUpdate() {
         state.phase !== "unavailable"))
 
   useEffect(() => {
-    if (!visible) setAnchor(undefined)
+    if (!visible) setOpen(false)
   }, [visible])
 
   useEffect(() => {
@@ -78,16 +79,16 @@ export function AppUpdate() {
         !panel.current?.contains(event.target) &&
         !trigger.current?.contains(event.target)
       )
-        setAnchor(undefined)
+        setOpen(false)
     }
     const dismissEscape = (event: KeyboardEvent) => {
       if (!isUnmodifiedEscape(event)) return
       event.preventDefault()
       event.stopPropagation()
-      setAnchor(undefined)
+      setOpen(false)
       trigger.current?.focus()
     }
-    const dismissResize = () => setAnchor(undefined)
+    const dismissResize = () => setOpen(false)
     document.addEventListener("pointerdown", dismissOutside)
     document.addEventListener("focusin", dismissOutside)
     document.addEventListener("keydown", dismissEscape)
@@ -165,42 +166,36 @@ export function AppUpdate() {
         )
       : undefined
 
+  // Move just the button so a layout change preserves pending requests and retries.
+  const button = (
+    <button
+      ref={trigger}
+      type="button"
+      className="sidebar-icon app-update-trigger"
+      data-error={failed}
+      aria-label={title}
+      title={title}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      disabled={state?.phase === "installing"}
+      onClick={() => setOpen(!open)}
+    >
+      {failed ? (
+        <TriangleAlert size={17} />
+      ) : busy ? (
+        <span className="app-update-spinner">
+          <LoaderCircle size={17} />
+        </span>
+      ) : ready ? (
+        <RotateCw size={17} />
+      ) : (
+        <ArrowDownToLine size={17} />
+      )}
+    </button>
+  )
   return (
     <>
-      <button
-        ref={trigger}
-        type="button"
-        className="window-rail-button app-update-trigger"
-        data-error={failed}
-        aria-label={title}
-        title={title}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        disabled={state?.phase === "installing"}
-        onClick={() => {
-          if (open) setAnchor(undefined)
-          else {
-            const rect = trigger.current?.getBoundingClientRect()
-            if (rect)
-              setAnchor({
-                left: rect.right + 10,
-                bottom: Math.max(12, window.innerHeight - rect.bottom),
-              })
-          }
-        }}
-      >
-        {failed ? (
-          <TriangleAlert size={19} />
-        ) : busy ? (
-          <span className="app-update-spinner">
-            <LoaderCircle size={19} />
-          </span>
-        ) : ready ? (
-          <RotateCw size={19} />
-        ) : (
-          <ArrowDownToLine size={19} />
-        )}
-      </button>
+      {sidebarTarget ? createPortal(button, sidebarTarget) : button}
       {open &&
         createPortal(
           <div
@@ -209,7 +204,6 @@ export function AppUpdate() {
             aria-labelledby={titleId}
             tabIndex={-1}
             className="app-update-popover"
-            style={anchor}
           >
             <h2 id={titleId}>{title}</h2>
             {current && (

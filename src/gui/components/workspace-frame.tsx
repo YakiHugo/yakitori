@@ -28,7 +28,6 @@ import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import {
   mainConversationMinWidth,
   sidebarIsDrawer,
-  workbenchRailWidth,
   workspaceDockMinWidth,
   workspaceMinWidth,
 } from "../lib/workbench-layout.ts"
@@ -198,11 +197,10 @@ export function WorkspaceFrame({
   const addPromptExcerpt = useSessionStore((state) => state.addPromptExcerpt)
   const shell = useRef<HTMLDivElement>(null)
   const sidebarToggle = useRef<HTMLButtonElement>(null)
+  const [updateSlot, setUpdateSlot] = useState<HTMLSpanElement | null>(null)
   const workspaceToggle = useRef<HTMLButtonElement>(null)
   const launcherInput = useRef<HTMLInputElement>(null)
-  const [shellWidth, setShellWidth] = useState(() =>
-    Math.max(1, window.innerWidth - workbenchRailWidth),
-  )
+  const [shellWidth, setShellWidth] = useState(() => window.innerWidth)
   const [sidebarWidth, setSidebarWidth] = useState(275)
   const sidebarOverlay = sidebarIsDrawer(shellWidth, workspaceOpen && !expanded)
   const sidebarOpen = sidebarOverlay ? sidebarDrawerOpen : dockedSidebarOpen
@@ -574,7 +572,6 @@ export function WorkspaceFrame({
       data-sidebar-overlay={sidebarOverlay}
       style={
         {
-          "--workbench-rail-width": `${workbenchRailWidth}px`,
           "--main-conversation-min-width": `${mainConversationMinWidth}px`,
           "--workspace-min-width": `${workspaceMinWidth}px`,
           "--workspace-width": `${width}px`,
@@ -583,6 +580,7 @@ export function WorkspaceFrame({
     >
       <WindowChrome
         usageAccountId={usageAccountId}
+        updateSlot={sidebarOpen && !settingsOpen ? updateSlot : null}
         sidebarToggle={sidebarToggle}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
@@ -683,7 +681,12 @@ export function WorkspaceFrame({
         data-workspace-expanded={open && expanded}
         data-workspace-docked={workspaceOpen && !expanded && !workspaceOverlay}
       >
-        <SidebarFrame open={sidebarOpen} setOpen={setSidebarOpen} />
+        <SidebarFrame
+          open={sidebarOpen}
+          setOpen={setSidebarOpen}
+          usageAccountId={usageAccountId}
+          updateSlot={setUpdateSlot}
+        />
         <div className="workspace-main">
           {children}
           {showOverview && cwd && (

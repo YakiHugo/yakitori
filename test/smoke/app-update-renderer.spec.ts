@@ -17,7 +17,7 @@ type UpdateSmoke = {
   emit(state: DesktopUpdateState): void
 }
 
-test("desktop update rail guides download, retry, and explicit restart in the browser renderer", async ({
+test("desktop update control guides download, retry, and explicit restart in the browser renderer", async ({
   page,
 }, testInfo) => {
   const environment = await createSmokeEnvironment()
@@ -58,8 +58,13 @@ test("desktop update rail guides download, retry, and explicit restart in the br
         for (const listener of listeners) listener(state)
       },
     }
+    let firstRead = true
     const updates: DesktopUpdateBridge = {
       async getState() {
+        if (firstRead) {
+          firstRead = false
+          throw new Error("Could not reach the desktop updater")
+        }
         return state
       },
       async check() {
@@ -101,25 +106,47 @@ test("desktop update rail guides download, retry, and explicit restart in the br
       env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
     })
     await page.goto(server.url)
-    const rail = page.getByRole("navigation", { name: "App navigation" })
-    const available = rail.getByRole("button", {
+    const footer = page
+      .getByRole("complementary", { name: "Sidebar" })
+      .getByRole("navigation", { name: "App navigation" })
+    const available = footer.getByRole("button", {
       name: "Update available",
       exact: true,
     })
-    const settings = rail.getByRole("button", { name: "Settings", exact: true })
-    await expect(available).toBeVisible()
-    const updateBounds = await available.boundingBox()
-    const settingsBounds = await settings.boundingBox()
-    if (!updateBounds || !settingsBounds)
-      throw new Error("Rail buttons have no layout")
-    expect(updateBounds.y + updateBounds.height).toBeLessThan(settingsBounds.y)
-    expect(Math.abs(updateBounds.x - settingsBounds.x)).toBeLessThan(2)
-    await available.click()
+    const settings = footer.getByRole("button", {
+      name: "Settings",
+      exact: true,
+    })
+    // A bridge error belongs to the window and isn't in the next state snapshot.
+    await expect(
+      footer.getByRole("button", { name: "Update failed" }),
+    ).toBeVisible()
+    await page.getByRole("button", { name: "Hide sidebar" }).click()
+    await page
+      .getByRole("banner")
+      .getByRole("button", { name: "Update failed" })
+      .click()
+    await expect(page.getByRole("alert")).toHaveText(
+      "Could not reach the desktop updater",
+    )
+    await page.getByRole("button", { name: "Retry" }).click()
     const popover = page.getByRole("dialog", {
       name: "Update available",
       exact: true,
     })
+    await expect(popover).toBeInViewport({ ratio: 1 })
+    await page.getByRole("button", { name: "Show sidebar" }).click()
+    await expect(popover).toHaveCount(0)
+    await expect(available).toBeVisible()
+    const updateBounds = await available.boundingBox()
+    const settingsBounds = await settings.boundingBox()
+    if (!updateBounds || !settingsBounds)
+      throw new Error("Sidebar controls have no layout")
+    expect(updateBounds.x + updateBounds.width).toBeLessThan(settingsBounds.x)
+    expect(Math.abs(updateBounds.y - settingsBounds.y)).toBeLessThan(2)
+    await available.click()
     await expect(popover).toBeFocused()
+    await expect(popover).toBeInViewport({ ratio: 1 })
     await expect(popover).toContainText("abcdef0 · Local build")
     await expect(popover).toContainText("1234567 · Build 42")
     await expect(popover).toContainText("Updating replaces this local build.")
@@ -133,9 +160,6 @@ test("desktop update rail guides download, retry, and explicit restart in the br
     await page.keyboard.press("Escape")
     await expect(popover).toHaveCount(0)
     await expect(available).toBeFocused()
-    await available.click()
-    await rail.getByRole("button", { name: "Chats", exact: true }).click()
-    await expect(popover).toHaveCount(0)
     await available.click()
     await page
       .getByRole("button", { name: "Download update", exact: true })
@@ -204,7 +228,7 @@ test("desktop update rail guides download, retry, and explicit restart in the br
       })
     })
     await expect(
-      rail.getByRole("button", { name: "Restart to update", exact: true }),
+      footer.getByRole("button", { name: "Restart to update", exact: true }),
     ).toBeVisible()
     await expect(
       page.getByRole("dialog", { name: "Restart to update", exact: true }),
@@ -233,7 +257,7 @@ test("desktop update rail guides download, retry, and explicit restart in the br
       )
       .toEqual(["download", "download", "install"])
     await expect(
-      rail.getByRole("button", { name: "Installing update", exact: true }),
+      footer.getByRole("button", { name: "Installing update", exact: true }),
     ).toBeDisabled()
     await expect(
       page.getByRole("button", { name: "Restart and update", exact: true }),

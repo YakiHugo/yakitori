@@ -2418,7 +2418,7 @@ test("window history restores sessions and drafts without creating duplicate con
     await back.click()
     await expect(composer).toHaveText("Keep the second unfinished draft")
     await forward.click()
-    await page.getByRole("button", { name: "Chats", exact: true }).click()
+    await page.getByRole("button", { name: "Back to app", exact: true }).click()
     await expect(forward).toBeDisabled()
     // Global navigation must not consume editor selection/cursor shortcuts.
     await composer.focus()

@@ -706,11 +706,45 @@ test("conversation scrolls at the page edge while the project overview stays on 
   await expect(sidebarList).toHaveCSS("scrollbar-color", "auto")
 })
 
+test("the sidebar docks at the left edge and releases its full width when hidden or overlaid", async ({
+  page,
+  renderingApp: _renderingApp,
+}) => {
+  const sidebar = page.getByRole("complementary", {
+    name: "Sidebar",
+    exact: true,
+  })
+  const conversation = page.getByRole("main")
+  const showSidebar = page.getByRole("button", { name: "Show sidebar" })
+  const hideSidebar = page.getByRole("button", { name: "Hide sidebar" })
+
+  await page.setViewportSize({ width: 720, height: 700 })
+  await expect
+    .poll(() => sidebar.boundingBox())
+    .toMatchObject({ x: 0, width: 240 })
+  await expect
+    .poll(() => conversation.boundingBox())
+    .toMatchObject({ x: 240, width: 480 })
+  await hideSidebar.click()
+  await expect
+    .poll(() => conversation.boundingBox())
+    .toMatchObject({ x: 0, width: 720 })
+  await showSidebar.click()
+  await expect(hideSidebar).toBeVisible()
+
+  await page.setViewportSize({ width: 719, height: 700 })
+  await showSidebar.click()
+  await expect(sidebar).toBeVisible()
+  await expect
+    .poll(() => conversation.boundingBox())
+    .toMatchObject({ x: 0, width: 719 })
+})
+
 test("the workspace drawer remains clickable over the new conversation", async ({
   page,
   renderingApp: _renderingApp,
 }) => {
-  await page.setViewportSize({ width: 800, height: 677 })
+  await page.setViewportSize({ width: 799, height: 677 })
   await page.getByRole("button", { name: "Show workspace", exact: true }).click()
   const workspace = page.getByRole("complementary", {
     name: "Workspace",
@@ -750,7 +784,7 @@ test("Escape dismisses the foremost drawer and leaves docked panes intact", asyn
   })
   await page.setViewportSize({ width: 1024, height: 700 })
   await showWorkspace.click()
-  for (const width of [1024, 1087, 848, 847]) {
+  for (const width of [1024, 1039, 800, 799]) {
     await page.setViewportSize({ width, height: 700 })
     await showSidebar.click()
     await hideSidebar.dispatchEvent("keydown", {
@@ -762,14 +796,14 @@ test("Escape dismisses the foremost drawer and leaves docked panes intact", asyn
     await expect(showSidebar).toBeFocused()
     await expect(workspace).toBeVisible()
     await page.keyboard.press("Escape")
-    if (width === 847) {
+    if (width === 799) {
       await expect(showWorkspace).toBeFocused()
       await expect(workspace).toBeHidden()
     } else await expect(workspace).toBeVisible()
   }
-  await page.setViewportSize({ width: 1088, height: 700 })
+  await page.setViewportSize({ width: 1040, height: 700 })
   await showWorkspace.click()
-  for (const width of [1088, 1179, 1180]) {
+  for (const width of [1040, 1179, 1180]) {
     await page.setViewportSize({ width, height: 700 })
     await expect(hideSidebar).toBeVisible()
     await page.keyboard.press("Escape")
@@ -916,7 +950,7 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
   await header.getByRole("button", { name: "Restore workspace size" }).click()
 
   const conversation = page.getByRole("main")
-  await page.setViewportSize({ width: 1088, height: 800 })
+  await page.setViewportSize({ width: 1040, height: 800 })
   await expect.poll(async () => (await conversation.boundingBox())?.width).toBe(480)
   await expect(workspace).toHaveCSS("position", "relative")
   await page.setViewportSize({ width: 1024, height: 800 })

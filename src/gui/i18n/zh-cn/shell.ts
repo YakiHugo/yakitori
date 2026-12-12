@@ -81,7 +81,6 @@ export const zhCNShell = {
   "Could not update the queued message.": "无法更新排队中的消息。",
   "Change source folder": "更换源文件夹",
   Changes: "变更",
-  Chats: "会话",
   "Choose a project": "选择项目",
   "Choose…": "请选择…",
   "Remove read chats from Priority": "从优先事项移出已读会话",

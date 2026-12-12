@@ -100,7 +100,7 @@ it("temporarily fits the viewport without replacing the preferred width and rest
   expectWidth(500, 520)
 
   resizeViewport(1100)
-  expectWidth(252, 252)
+  expectWidth(300, 300)
   expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("500")
 
   resizeViewport(1400)
@@ -114,11 +114,11 @@ it("reserves room when the split workspace opens and restores the preferred widt
   expectWidth(500, 520)
 
   act(() => useWorkspaceStore.getState().setOpen(true))
-  expectWidth(252, 252)
+  expectWidth(300, 300)
   act(() => useWorkspaceStore.getState().setExpanded(true))
   expectWidth(500, 520)
   act(() => useWorkspaceStore.getState().setExpanded(false))
-  expectWidth(252, 252)
+  expectWidth(300, 300)
   act(() => useWorkspaceStore.getState().setOpen(false))
   expectWidth(500, 520)
   expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("500")
@@ -127,18 +127,18 @@ it("reserves room when the split workspace opens and restores the preferred widt
 it("reserves the minimum chat width beside docked panels and releases the budget for drawers", () => {
   localStorage.setItem("yakitori.sidebarWidth", "500")
   useWorkspaceStore.getState().setOpen(true)
-  resizeViewport(1088)
+  resizeViewport(1040)
   render(<Frame />)
   expectWidth(240, 240)
 
-  resizeViewport(1087)
+  resizeViewport(1039)
   expectWidth(500, 520)
   resizeViewport(1000)
   expectWidth(500, 520)
   resizeViewport(750)
   expectWidth(500, 520)
   resizeViewport(470)
-  expectWidth(422, 422)
+  expectWidth(470, 470)
   expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("500")
 })
 
@@ -166,16 +166,16 @@ it("limits keyboard resizing to the space available beside the split workspace",
   render(<Frame />)
   const divider = screen.getByRole("separator", { name: "Sidebar width" })
   fireEvent.keyDown(divider, { key: "ArrowRight" })
-  expectWidth(252, 252)
+  expectWidth(300, 300)
   fireEvent.keyDown(divider, { key: "ArrowRight" })
-  expectWidth(252, 252)
-  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("252")
+  expectWidth(300, 300)
+  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("300")
 })
 
 it("resets the preferred width to 275 while constrained and reveals that default when space returns", () => {
   localStorage.setItem("yakitori.sidebarWidth", "500")
   useWorkspaceStore.getState().setOpen(true)
-  resizeViewport(1088)
+  resizeViewport(1040)
   render(<Frame />)
   expectWidth(240, 240)
 

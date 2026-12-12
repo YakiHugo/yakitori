@@ -1,10 +1,5 @@
-.app-update-rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
 .app-update-trigger {
+  anchor-name: --app-update;
   color: var(--foreground);
 }
 .app-update-trigger[data-error="true"] {
@@ -19,9 +14,15 @@
 }
 .app-update-popover {
   position: fixed;
+  position-anchor: --app-update;
+  position-area: block-start span-all;
+  position-try-fallbacks: flip-block;
+  justify-self: anchor-center;
+  inset: auto;
+  margin: 6px 8px;
   z-index: 100;
-  width: min(280px, calc(100vw - 64px));
-  max-height: calc(100dvh - 24px);
+  width: min(280px, calc(100vw - 16px));
+  max-height: calc(100dvh - 56px);
   overflow: auto;
   padding: 16px;
   border: 1px solid var(--border);

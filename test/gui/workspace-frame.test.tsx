@@ -1447,7 +1447,7 @@ it("Escape closes the model picker before a narrow workspace and ignores key rep
   measuredWidth = 799
   Object.defineProperty(window, "innerWidth", {
     configurable: true,
-    value: 847,
+    value: measuredWidth,
   })
   render(
     <WorkspaceFrame>
@@ -1491,7 +1491,7 @@ it("Escape dismisses conversation find before a narrow workspace", () => {
   measuredWidth = 799
   Object.defineProperty(window, "innerWidth", {
     configurable: true,
-    value: 847,
+    value: measuredWidth,
   })
   const containerRef = createRef<HTMLDivElement>()
   const contentRef = createRef<HTMLDivElement>()

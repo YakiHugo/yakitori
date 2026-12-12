@@ -1,10 +1,16 @@
-import { type CSSProperties, useEffect, useLayoutEffect, useState } from "react"
+import { Settings } from "lucide-react"
+import {
+  type CSSProperties,
+  type Ref,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
 import {
   mainConversationMinWidth,
   sidebarIsDrawer,
   sidebarMinWidth,
-  workbenchRailWidth,
   workspaceMinWidth,
 } from "../lib/workbench-layout.ts"
 import { startNewEngineSession } from "../store/engine-store.ts"
@@ -15,13 +21,25 @@ import {
 } from "../store/workspace-store.ts"
 import { SessionSearch } from "./session-search.tsx"
 import { Sidebar } from "./sidebar.tsx"
+import { SidebarAccountUsage } from "./sidebar-account-usage.tsx"
 import { SidebarDragSurface } from "./sidebar-drag.tsx"
 
 export function SidebarFrame({
   open,
   setOpen,
-}: Readonly<{ open: boolean; setOpen(value: boolean): void }>) {
+  usageAccountId,
+  updateSlot,
+}: Readonly<{
+  open: boolean
+  setOpen(value: boolean): void
+  usageAccountId?: string | undefined
+  updateSlot?: Ref<HTMLSpanElement>
+}>) {
   const { t } = useTranslation()
+  const settingsOpen = useUiOverlayStore(
+    (state) => state.settingsSection !== undefined,
+  )
+  const openSettings = useUiOverlayStore((state) => state.openSettings)
   const [preferredWidth, setPreferredWidth] = useState(() => {
     const saved = Number(localStorage.getItem("yakitori.sidebarWidth"))
     return Number.isFinite(saved) && saved >= 240 && saved <= 520 ? saved : 275
@@ -31,14 +49,13 @@ export function SidebarFrame({
     const { open, expanded } = selectWorkspacePresentation(state)
     return open && !expanded
   })
-  const available = Math.max(0, windowWidth - workbenchRailWidth)
-  const minimumWidth = Math.min(sidebarMinWidth, available)
-  const reserved = sidebarIsDrawer(available, split)
+  const minimumWidth = Math.min(sidebarMinWidth, windowWidth)
+  const reserved = sidebarIsDrawer(windowWidth, split)
     ? 0
     : mainConversationMinWidth + (split ? workspaceMinWidth : 0)
   const maximumWidth = Math.max(
     minimumWidth,
-    Math.min(520, available - reserved),
+    Math.min(520, windowWidth - reserved),
   )
   const width = Math.min(preferredWidth, maximumWidth)
   const setWidth = (value: number) =>
@@ -116,6 +133,21 @@ export function SidebarFrame({
           <SidebarDragSurface>
             <Sidebar onSearch={() => setSearching(true)} />
           </SidebarDragSurface>
+          <nav className="sidebar-footer" aria-label={t("App navigation")}>
+            {open && !settingsOpen && (
+              <SidebarAccountUsage currentAccountId={usageAccountId} />
+            )}
+            <span className="contents" ref={updateSlot} />
+            <button
+              type="button"
+              className="sidebar-icon"
+              aria-label={t("Settings")}
+              title={t("Settings")}
+              onClick={() => openSettings()}
+            >
+              <Settings size={17} />
+            </button>
+          </nav>
         </div>
         <hr
           tabIndex={open ? 0 : -1}
