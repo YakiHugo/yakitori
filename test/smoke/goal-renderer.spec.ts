@@ -123,14 +123,14 @@ test("a completed goal keeps its independent review and earlier feedback accessi
     await expect(editor.getByText(/Check the narrow layout/)).toBeVisible()
     await expect(editor.getByText(/Evidence reviewed/)).toHaveCount(1)
     const workspace = page.getByRole("complementary", { name: "Workspace" })
-    for (const width of [1280, 848, 847, 800, 390]) {
+    for (const width of [1280, 848, 800, 799, 390]) {
       await page.setViewportSize({ width, height: 800 })
       await expect(
         page.getByRole("tab", { name: "Goal", selected: true }),
       ).toBeVisible()
       await expect(workspace).toHaveCSS(
         "position",
-        width >= 848 ? "relative" : "absolute",
+        width >= 800 ? "relative" : "absolute",
       )
       await expect(
         editor.getByRole("button", { name: "Edit goal" }),

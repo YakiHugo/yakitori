@@ -123,17 +123,18 @@ function AccountUsagePopover({
         <TooltipTrigger asChild>
           <button
             type="button"
-            className="window-rail-button account-usage-trigger"
+            className="sidebar-icon account-usage-trigger"
             aria-label={t("Account usage")}
             aria-haspopup="dialog"
             aria-expanded={open}
             aria-controls={id}
             popoverTarget={id}
           >
-            <ChartNoAxesColumnIncreasing size={18} aria-hidden="true" />
+            <ChartNoAxesColumnIncreasing size={16} aria-hidden="true" />
+            <span className="truncate">{currentName ?? t("Account usage")}</span>
           </button>
         </TooltipTrigger>
-        <TooltipContent side="right" sideOffset={9}>
+        <TooltipContent side="top" sideOffset={6} collisionPadding={8}>
           {currentName ?? t("Account usage")}
           {tightest && viewed?.name === current?.name
             ? ` ${t(

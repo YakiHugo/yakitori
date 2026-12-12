@@ -1,3 +1,24 @@
+.sidebar-footer .account-usage-trigger {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 8px;
+  padding-inline: 8px;
+  font-size: 14px;
+}
+
+.account-usage-trigger svg {
+  flex: none;
+}
+
+.window-titlebar .account-usage-trigger {
+  margin-right: 10px;
+}
+
+.window-titlebar .account-usage-trigger span {
+  display: none;
+}
+
 .account-usage-trigger[aria-expanded="true"] {
   color: var(--foreground);
   background: color-mix(in oklab, var(--foreground) 7%, transparent);
@@ -5,9 +26,9 @@
 
 .account-usage-popover {
   position: fixed;
-  inset: auto auto 54px 51px;
-  width: min(298px, calc(100vw - 63px));
-  max-height: calc(100dvh - 66px);
+  inset: auto auto 48px 8px;
+  width: min(298px, calc(100vw - 16px));
+  max-height: calc(100dvh - 56px);
   margin: 0;
   padding: 0;
   overflow: auto;
@@ -17,6 +38,10 @@
   border-radius: 14px;
   box-shadow: 0 8px 28px #0002;
   font-size: 12px;
+}
+
+.window-titlebar .account-usage-popover {
+  inset: 40px 10px auto auto;
 }
 
 .account-usage-heading,
