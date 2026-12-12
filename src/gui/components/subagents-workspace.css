@@ -77,11 +77,11 @@
 .subagent-list-name small {
   margin-top: 4px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .subagent-list-status {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   flex-shrink: 0;
 }
 .subagents-list button > svg {
@@ -96,21 +96,21 @@
   border-radius: 50%;
   background: var(--muted-foreground);
 }
-.subagent-status-dot[data-status="Working"],
-.subagent-status-dot[data-status="Starting"] {
+.subagent-status-dot[data-status="running"],
+.subagent-status-dot[data-status="pending_init"] {
   background: var(--foreground);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--foreground) 6%, transparent);
 }
-.subagent-status-dot[data-status="Completed"] {
+.subagent-status-dot[data-status="completed"] {
   background: transparent;
   border: 1px solid var(--muted-foreground);
 }
-.subagent-status-dot[data-status="Failed"],
-.subagent-status-dot[data-status="Unavailable"] {
+.subagent-status-dot[data-status="failed"],
+.subagent-status-dot[data-status="not_found"] {
   background: var(--destructive);
 }
-.subagent-list-status[data-status="Failed"],
-.subagent-list-status[data-status="Unavailable"] {
+.subagent-list-status[data-status="failed"],
+.subagent-list-status[data-status="not_found"] {
   color: var(--destructive);
 }
 .subagents-list-empty,

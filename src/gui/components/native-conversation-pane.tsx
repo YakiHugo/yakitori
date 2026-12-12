@@ -52,6 +52,7 @@ function containsMessageSource(
 
 export function NativeConversationPane({
   scope,
+  sessionTitle,
   view,
   historyRevision = 0,
   selectionRevision = 0,
@@ -76,6 +77,7 @@ export function NativeConversationPane({
   loading = false,
 }: Readonly<{
   scope: ConversationScope
+  sessionTitle?: string | undefined
   view?: ExecutionView | undefined
   historyRevision?: number
   selectionRevision?: number
@@ -483,6 +485,9 @@ export function NativeConversationPane({
               {footerNotice}
               {!loading && onResolve && isResolving && (
                 <ApprovalRequests
+                  owner={[t(side ? "Side chat" : "Main chat"), sessionTitle]
+                    .filter(Boolean)
+                    .join(" · ")}
                   pending={
                     view?.entries.flatMap((entry) =>
                       entry.kind === "permission" && entry.state === "requested"

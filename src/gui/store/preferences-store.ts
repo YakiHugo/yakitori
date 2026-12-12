@@ -48,7 +48,9 @@ export function readPreferences(): Preferences {
         : defaultPreferences.dictationLanguage,
     appearance:
       "appearance" in value &&
-      (value.appearance === "dark" || value.appearance === "system")
+      (value.appearance === "light" ||
+        value.appearance === "dark" ||
+        value.appearance === "system")
         ? value.appearance
         : defaultPreferences.appearance,
     sendShortcut:

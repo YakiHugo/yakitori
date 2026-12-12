@@ -1,7 +1,17 @@
+import { EventEmitter } from "node:events"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
+class FakeWebContents extends EventEmitter {
+  ipc = new EventEmitter()
+  mainFrame = {}
+  setWindowOpenHandler = vi.fn()
+  session = { setPermissionRequestHandler: vi.fn() }
+}
+
+let contents: FakeWebContents
 const shell = vi.hoisted(() => ({
   load: vi.fn(),
+  showMessageBox: vi.fn(),
   exit: vi.fn(),
   stop: vi.fn(),
   forceStop: vi.fn(),
@@ -19,14 +29,11 @@ vi.mock("electron", async () => {
       quit: vi.fn(),
     }),
     BrowserWindow: class extends EventEmitter {
-      webContents = Object.assign(new EventEmitter(), {
-        setWindowOpenHandler: vi.fn(),
-        session: { setPermissionRequestHandler: vi.fn() },
-      })
+      webContents = contents
       isDestroyed = () => false
       loadURL = shell.load
     },
-    dialog: {},
+    dialog: { showMessageBoxSync: shell.showMessageBox },
   }
 })
 vi.mock("../../src/kernel/env-file.ts", () => ({
@@ -79,6 +86,7 @@ vi.mock("../../src/desktop/workspace-browser.ts", () => ({
 beforeEach(async () => {
   vi.resetModules()
   vi.resetAllMocks()
+  contents = new FakeWebContents()
   const { app } = await import("electron")
   app.removeAllListeners()
 })
@@ -86,6 +94,38 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllEnvs()
+})
+
+it("uses the main frame language for unsaved edits and unloads only on discard", async () => {
+  vi.stubEnv("YAKITORI_WORKSPACE", "/tmp")
+  vi.spyOn(console, "log").mockImplementation(() => {})
+  shell.load.mockResolvedValue(undefined)
+  shell.cancelUpdate.mockResolvedValue(undefined)
+  shell.showMessageBox.mockReturnValueOnce(0).mockReturnValueOnce(1)
+  await import("../../src/desktop/main.ts")
+  await vi.waitFor(() => expect(shell.load).toHaveBeenCalled())
+
+  const event = { preventDefault: vi.fn() }
+  const senderFrame = contents.mainFrame
+  contents.ipc.emit("yakitori:locale", { senderFrame }, "zh-CN")
+  contents.ipc.emit("yakitori:locale", { senderFrame: {} }, "en")
+  contents.emit("will-prevent-unload", event)
+  expect(shell.showMessageBox).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      buttons: ["继续编辑", "放弃更改"],
+      cancelId: 0,
+    }),
+  )
+  expect(event.preventDefault).not.toHaveBeenCalled()
+
+  contents.ipc.emit("yakitori:locale", { senderFrame }, "en")
+  contents.emit("will-prevent-unload", event)
+  expect(shell.showMessageBox).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ buttons: ["Keep editing", "Discard changes"] }),
+  )
+  expect(event.preventDefault).toHaveBeenCalledOnce()
 })
 
 it("cancels an unarmed update before a forced shutdown exits", async () => {

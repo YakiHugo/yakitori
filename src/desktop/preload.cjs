@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron")
 
 contextBridge.exposeInMainWorld("yakitoriDesktop", {
   platform: process.platform,
+  setLocale: (locale) => ipcRenderer.send("yakitori:locale", locale),
   ...(process.platform === "darwin"
     ? {
         voice: {

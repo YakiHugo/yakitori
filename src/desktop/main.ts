@@ -318,13 +318,25 @@ async function openMainWindow(
     else window.show()
   })
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
+  let locale = "en"
+  window.webContents.ipc.on("yakitori:locale", (event, value: unknown) => {
+    if (event.senderFrame !== window.webContents.mainFrame) return
+    if (value === "zh-CN" || value === "en") locale = value
+  })
   window.webContents.on("will-prevent-unload", (event) => {
+    const chinese = locale === "zh-CN"
     const choice = dialog.showMessageBoxSync(window, {
       type: "warning",
-      title: "Unsaved file changes",
-      message: "Discard unsaved file changes?",
-      detail: "Your edits have not been saved to disk.",
-      buttons: ["Keep editing", "Discard changes"],
+      title: chinese ? "文件有未保存的更改" : "Unsaved file changes",
+      message: chinese
+        ? "要放弃尚未保存的文件更改吗？"
+        : "Discard unsaved file changes?",
+      detail: chinese
+        ? "这些更改尚未写入磁盘。"
+        : "Your edits have not been saved to disk.",
+      buttons: chinese
+        ? ["继续编辑", "放弃更改"]
+        : ["Keep editing", "Discard changes"],
       defaultId: 0,
       cancelId: 0,
     })

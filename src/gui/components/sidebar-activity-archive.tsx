@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react"
 import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import { sessionTaskError } from "../store/session-state.ts"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
 import { Button } from "./ui/button.tsx"
 
@@ -39,7 +40,7 @@ export function ActivityArchiveDialog({
         if (!completed) {
           failed.set(
             id,
-            useSessionStore.getState().message ??
+            sessionTaskError(useSessionStore.getState()) ??
               t("Could not archive this chat."),
           )
         }

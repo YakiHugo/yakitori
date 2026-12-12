@@ -117,6 +117,21 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
+it("identifies the side chat above the draft and in the empty editor", () => {
+  const [tab] = useWorkspaceStore.getState().tabs
+  if (tab?.kind !== "chat") throw new Error("Expected the side chat draft")
+  useWorkspaceStore.setState({
+    tabs: [{ ...tab, title: "Review the patch", draft: inputParts("") }],
+  })
+  render(<Panel />)
+  expect(screen.getByText("Send to side chat · Review the patch")).toBeDefined()
+  expect(
+    screen
+      .getByRole("textbox", { name: "Message side chat" })
+      .getAttribute("data-placeholder"),
+  ).toBe("Ask in this side chat")
+})
+
 it("searches the side conversation's workspace without offering main workbench commands", async () => {
   render(<Panel />)
   const editor = screen.getByRole("textbox", { name: "Message side chat" })
@@ -285,6 +300,11 @@ it("answers and interrupts the side turn while the main conversation stays selec
     }),
   )
   const user = userEvent.setup()
+  expect(
+    screen
+      .getByRole("group", { name: /Permission · file.write/ })
+      .getAttribute("aria-description"),
+  ).toMatch(/^Side chat/)
   await user.click(screen.getByRole("button", { name: "Allow" }))
   expect(rpc.answerPermission).toHaveBeenCalledWith("approval", {
     behavior: "allow",

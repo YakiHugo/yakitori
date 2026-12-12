@@ -28,12 +28,12 @@ export function UsageKpiStrip({ view }: Readonly<{ view: UsageView }>) {
     [
       t("Sessions"),
       f.exact(row.sessions),
-      t("{0} projects", f.exact(view.projects.length)),
+      f.count("projects", view.projects.length),
     ],
     [
       t("Messages"),
       f.exact(row.messages),
-      t("{0} active days", f.exact(view.activeDays)),
+      f.count("activeDays", view.activeDays),
     ],
     [
       t("Cache hit"),

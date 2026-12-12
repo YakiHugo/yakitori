@@ -1,7 +1,8 @@
-import { ShieldAlert } from "lucide-react"
+import { ChevronRight, ShieldAlert } from "lucide-react"
 import type { ExecutionEntry } from "../../execution-view.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
 import { permissionPresentation } from "../../permission-presentation.ts"
+import { ApprovalTarget } from "../approval-prompt.tsx"
 import { Badge } from "../ui/badge.tsx"
 
 export function PermissionCell({
@@ -15,15 +16,12 @@ export function PermissionCell({
     entry.behavior === "allow" || entry.behavior === "deny"
       ? t(entry.behavior)
       : entry.behavior
-  return (
-    <div className="flex items-center gap-2 rounded-md border border-dashed px-3 py-2 text-detail text-muted-foreground">
+  const heading = (
+    <>
       <ShieldAlert className="size-4 shrink-0" />
-      <span className="shrink-0 font-medium text-foreground">
+      <span className="font-medium text-foreground">
         {t("Permission · {0}", title)}
       </span>
-      {entry.subject !== undefined && (
-        <span className="min-w-0 flex-1 truncate">{entry.subject}</span>
-      )}
       <Badge variant={entry.state === "requested" ? "outline" : "secondary"}>
         {entry.state === "requested"
           ? t("awaiting approval")
@@ -31,6 +29,21 @@ export function PermissionCell({
             ? `${behavior ?? t("resolving")}…`
             : (behavior ?? t("resolved"))}
       </Badge>
+    </>
+  )
+  return (
+    <div className="min-w-0 rounded-md border border-dashed px-3 py-2 text-detail wrap-anywhere">
+      {entry.subject !== undefined || entry.workingDirectory !== undefined ? (
+        <details className="group/permission space-y-1">
+          <summary className="flex cursor-pointer flex-wrap items-center gap-2">
+            {heading}
+            <ChevronRight className="ml-auto size-4 group-open/permission:rotate-90" />
+          </summary>
+          <ApprovalTarget entry={entry} />
+        </details>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">{heading}</div>
+      )}
     </div>
   )
 }

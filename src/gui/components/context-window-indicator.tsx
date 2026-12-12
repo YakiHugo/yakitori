@@ -1,21 +1,5 @@
 import { useTranslation } from "../i18n/use-translation.ts"
-const compactTokens = new Intl.NumberFormat("en", {
-  notation: "compact",
-  maximumFractionDigits: 0,
-})
-
-// Model windows come in decimal (272000) and binary (262144 = 256K) sizes.
-// Format binary-round values on a 1024 base so a 256K window reads "256k",
-// not the decimal-compact "262k".
-function formatTokens(tokens: number): string {
-  if (tokens >= 1024 * 1024 && tokens % (1024 * 1024) === 0) {
-    return `${tokens / (1024 * 1024)}m`
-  }
-  if (tokens >= 1024 && tokens % 1024 === 0) {
-    return `${tokens / 1024}k`
-  }
-  return compactTokens.format(tokens).toLowerCase()
-}
+import { formatContextTokens } from "../usage-format.ts"
 
 export function ContextWindowIndicator({
   usedTokens,
@@ -36,9 +20,9 @@ export function ContextWindowIndicator({
   const remainingPercent =
     usedPercent === undefined ? undefined : 100 - usedPercent
   const usedLabel =
-    usedTokens === undefined ? undefined : formatTokens(usedTokens)
+    usedTokens === undefined ? undefined : formatContextTokens(usedTokens)
   const capacityLabel =
-    capacity === undefined ? undefined : formatTokens(capacity)
+    capacity === undefined ? undefined : formatContextTokens(capacity)
   const circumference = 2 * Math.PI * 9
   const label =
     usedPercent === undefined || remainingPercent === undefined
@@ -88,12 +72,15 @@ export function ContextWindowIndicator({
         role="tooltip"
         className="pointer-events-none invisible absolute bottom-full left-1/2 z-30 mb-2.5 w-[13.75rem] max-w-[80vw] -translate-x-1/2 rounded-[16px] bg-[#191b1d] px-3 py-2 text-center text-[13px] leading-[1.5] font-normal text-white opacity-0 shadow-[0_12px_30px_-10px_#0007] transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
       >
-        <div className="text-white/60">{t("Context window")}</div>
+        <div className="text-white/60">{t("Effective context window")}</div>
         {usedPercent === undefined ? (
           <>
             <div>
               {validUsage && usedLabel !== undefined
-                ? t("{0} tokens used", usedLabel)
+                ? t(
+                    usedTokens === 1 ? "{0} token used" : "{0} tokens used",
+                    usedLabel,
+                  )
                 : t("Usage available after a model response")}
             </div>
             {validCapacity && capacityLabel !== undefined ? (
@@ -107,7 +94,13 @@ export function ContextWindowIndicator({
             </div>
             {usedLabel !== undefined && capacityLabel !== undefined ? (
               <div>
-                {t("{0} tokens used, {1} total", usedLabel, capacityLabel)}
+                {t(
+                  usedTokens === 1
+                    ? "{0} token used, {1} total"
+                    : "{0} tokens used, {1} total",
+                  usedLabel,
+                  capacityLabel,
+                )}
               </div>
             ) : null}
           </>

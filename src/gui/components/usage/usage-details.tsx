@@ -125,7 +125,7 @@ function DetailTable({
     rows = view.days.toReversed().map((data) => ({
       data,
       key: data.date,
-      label: data.date,
+      label: f.date(data.date),
       sessions: data.sessions,
     }))
   else

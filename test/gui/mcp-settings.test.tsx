@@ -110,6 +110,22 @@ it("opens MCP settings with global status when no conversation is selected", asy
   expect(request).toHaveBeenCalledWith("mcp/status", {})
 })
 
+it("shows only the current project's configuration sources on request", async () => {
+  useSessionStore.setState({ selectedSession: session("work") })
+  request.mockResolvedValueOnce({ servers: [] }).mockResolvedValueOnce({
+    layers: [
+      { source: "project", path: "/repo/.yakitori/config.toml", version: "1" },
+    ],
+    effective: { privateValue: "not for display" },
+  })
+  render(<McpSettings />)
+  const summary = await screen.findByText("View configuration sources")
+  await userEvent.setup().click(summary)
+  expect(await screen.findByText("/repo/.yakitori/config.toml")).toBeDefined()
+  expect(request).toHaveBeenCalledWith("config/read", { cwd: "/repo" })
+  expect(screen.queryByText(/not for display/)).toBeNull()
+})
+
 it("refreshes immediately on a status-changed push for the visible session", async () => {
   request.mockResolvedValueOnce({ servers: [docsServer] }).mockResolvedValue({
     servers: [{ ...docsServer, state: "ready", toolCount: 3 }],

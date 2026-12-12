@@ -113,7 +113,8 @@ export function ComposerSurface({
   onAttachmentError,
   fileSearchRoot,
   label,
-  placeholder,
+  sideChatTarget,
+  canSteer = true,
   className = "conversation-composer-footer pt-3 pb-3",
   commands = NO_COMMANDS,
   allowAttachments = true,
@@ -154,7 +155,8 @@ export function ComposerSurface({
   onAttachmentError(error: string | undefined): void
   fileSearchRoot?: string | undefined
   label?: string
-  placeholder?: string
+  sideChatTarget?: string
+  canSteer?: boolean
   className?: string
   commands?: readonly ComposerCommand[]
   allowAttachments?: boolean
@@ -165,6 +167,18 @@ export function ComposerSurface({
   const searchFiles = useWorkspaceFileSearch(apiBase, fileSearchRoot)
   const suggestionsId = useId()
   const sendShortcut = usePreferencesStore((state) => state.sendShortcut)
+  const placeholder =
+    activeTurnId !== undefined
+      ? !canSteer
+        ? t("Queue a follow-up for after this reply")
+        : sendShortcut === "enter"
+          ? t("Steer this turn · ⌘ / Ctrl + Enter queues for the next")
+          : t("⌘ / Ctrl + Enter steers · Shift + ⌘ / Ctrl + Enter queues")
+      : sideChatTarget
+        ? t("Ask in this side chat")
+        : sessionId === undefined
+          ? t("Describe what you want to work on")
+          : t("Ask anything")
   const draft = promptPartsText(parts)
   const attachments = inputContentAttachments(parts)
   const composerScopeId = `${apiBase}:${editorKey ?? sessionId}`
@@ -701,6 +715,14 @@ export function ComposerSurface({
           void addFiles(Array.from(event.dataTransfer.files))
         }}
       >
+        {sideChatTarget && (
+          <p
+            className="mb-1.5 w-fit max-w-full truncate rounded bg-background px-1 text-xs text-muted-foreground"
+            title={sideChatTarget}
+          >
+            {sideChatTarget}
+          </p>
+        )}
         <div className="composer-card relative overflow-visible rounded-[18px] border bg-card shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_7%,transparent),0_8px_24px_-10px_color-mix(in_oklab,var(--foreground)_14%,transparent)] transition-shadow focus-within:shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_8%,transparent),0_10px_30px_-10px_color-mix(in_oklab,var(--foreground)_20%,transparent)]">
           <div
             ref={contextPanelRef}
@@ -873,7 +895,7 @@ export function ComposerSurface({
                 isCurrentDraft={isCurrentDraft}
                 parkedParts={historyNavigation?.savedDraft}
                 apiBase={apiBase}
-                placeholder={placeholder ?? t("Ask anything")}
+                placeholder={placeholder}
                 disabled={sending && !editableWhileSending}
                 readOnly={dictating}
                 onChange={(text, provisional) => {

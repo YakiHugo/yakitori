@@ -240,6 +240,31 @@ for (const mode of ["config", "steering"] as const) {
         await expect(
           page.getByRole("button", { name: "Cancel queued input" }),
         ).toBeVisible()
+        await page.setViewportSize({ width: 960, height: 600 })
+        for (let i = 1; i <= 13; i++) {
+          await editor.fill(`Follow-up ${i}`)
+          await editor.press("Enter")
+          await expect(
+            page.getByRole("button", {
+              name:
+                i === 1 ? "1 more message queued" : `${i} more messages queued`,
+              exact: true,
+            }),
+          ).toBeVisible()
+        }
+        await page
+          .getByRole("button", { name: "13 more messages queued" })
+          .press("Enter")
+        await editor.fill("Keep this draft\n".repeat(12))
+        await page
+          .getByText("Follow-up 13", { exact: true })
+          .scrollIntoViewIfNeeded()
+        for (const name of ["Allow this", "Reject", "Interrupt"]) {
+          await expect(
+            page.getByRole("button", { name, exact: true }),
+          ).toBeInViewport({ ratio: 1 })
+        }
+        await page.getByRole("button", { name: "Collapse queue" }).click()
         await page.getByRole("button", { name: "Allow this" }).click()
         await expect(
           page.getByRole("button", { name: "Cancel queued input" }),
@@ -256,7 +281,9 @@ for (const mode of ["config", "steering"] as const) {
         await editor.fill("steer with permission")
         await editor.press("Enter")
         await expect(
-          page.getByText("steer with permission", { exact: true }),
+          page
+            .getByRole("region", { name: "Engine conversation" })
+            .getByText("steer with permission", { exact: true }),
         ).toBeVisible()
         await page.getByRole("button", { name: "Allow this" }).click()
         await expect(

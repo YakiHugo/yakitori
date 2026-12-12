@@ -131,7 +131,7 @@ function ChangesBrowser({ cwd, apiBase, active = true, target }: ChangesProps) {
         </div>
         <div className="changes-scope-row">
           <span className="changes-count">
-            {count} changed {count === 1 ? "file" : "files"}
+            {count === 1 ? t("1 changed file") : t("{0} changed files", count)}
           </span>
           <span
             title={

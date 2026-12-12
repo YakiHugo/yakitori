@@ -26,7 +26,6 @@ import {
   type ComposerRoute,
   useComposerRoute,
 } from "./hooks/use-composer-route.ts"
-import { useSessionRead } from "./hooks/use-session-read.ts"
 import { useTranslation } from "./i18n/use-translation.ts"
 import { UNCONFIRMED_INPUT_NOTICE } from "./input-recovery-memory.ts"
 import { useEngineStore } from "./store/engine-store.ts"
@@ -40,7 +39,6 @@ import {
 
 export function App() {
   const { t } = useTranslation()
-  useSessionRead()
   const externalSession = useEngineStore((state) => state.engineId)
   const externalThreadId = useEngineStore((state) => state.threadId)
   const taskMessage = useSessionStore((state) => state.message)
@@ -150,7 +148,13 @@ export function App() {
               role="alert"
               className="border-b bg-destructive/10 px-4 py-2 text-sm text-destructive"
             >
-              <span>{message}</span>
+              <span>
+                {message === UNCONFIRMED_INPUT_NOTICE
+                  ? t(
+                      "Delivery is unconfirmed. The message hasn’t been resent.",
+                    )
+                  : message}
+              </span>
               {message === UNCONFIRMED_INPUT_NOTICE && (
                 <button
                   type="button"
@@ -246,12 +250,14 @@ function SessionHeader() {
             onClick={() =>
               void selectSession(session.parentSessionId as string)
             }
-            className="inline-flex max-w-64 shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="parent-session-link inline-flex max-w-64 shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
             title={t("Open parent session")}
           >
             <GitFork className="size-3" />
             <span className="truncate">
-              {t("fork from")} {parent?.title ?? "parent"}
+              {parent?.title
+                ? t("Forked from {0}", parent.title)
+                : t("Open parent session")}
             </span>
           </button>
         ) : null}

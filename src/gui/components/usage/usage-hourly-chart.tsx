@@ -19,14 +19,13 @@ export function UsageHourlyChart({
   const [hour, setHour] = useState<number>()
   const inspected = hours[hour ?? -1]
   const label = (index: number, row: UsageCounts) =>
-    t(
-      "{0} · {1} messages · {2} turns · {3} tokens · Est. {4}",
+    [
       `${String(index).padStart(2, "0")}:00`,
-      format.exact(row.messages),
-      format.exact(row.turns),
-      format.exact(totalTokens(row)),
-      format.cost(row),
-    )
+      format.count("messages", row.messages),
+      format.count("turns", row.turns),
+      format.count("tokens", totalTokens(row)),
+      format.estimate(row),
+    ].join(" · ")
   return (
     <UsageCard
       size="side"

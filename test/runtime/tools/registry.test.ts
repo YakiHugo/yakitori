@@ -733,7 +733,7 @@ describe("finalized tool router", () => {
       kind: "approval",
       action: "command_execution",
       subject: "git status",
-      reason: expect.stringContaining(process.cwd()),
+      workingDirectory: process.cwd(),
     })
 
     const requirements = await Promise.all(

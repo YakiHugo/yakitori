@@ -6,7 +6,7 @@ const actions = new Map<string, { title: Message; reason: Message }>([
     {
       title: "Command execution",
       reason:
-        "Runs a command with the host user’s access to files, processes, and the network.",
+        "Runs as the current user with access to files, processes, environment variables and the network.",
     },
   ],
   [

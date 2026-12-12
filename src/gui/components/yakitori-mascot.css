@@ -1,6 +1,7 @@
 .yakitori-mascot {
-  width: 100%;
-  height: 100%;
+  align-self: end;
+  width: 85%;
+  height: 85%;
   overflow: visible;
 }
 

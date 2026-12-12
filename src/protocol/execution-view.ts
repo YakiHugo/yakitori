@@ -140,6 +140,7 @@ export type ExecutionEntry =
       readonly toolCallId: string
       readonly action: string
       readonly subject?: string
+      readonly workingDirectory?: string
       readonly reason?: string
       readonly state: "requested" | "resolving" | "resolved"
       readonly behavior?: string

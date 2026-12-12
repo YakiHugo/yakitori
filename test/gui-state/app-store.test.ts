@@ -7,7 +7,10 @@ import {
   executionEntries,
   projectExecutionView,
 } from "../../src/gui/execution-view.ts"
-import { inputRecoveryMemory } from "../../src/gui/input-recovery-memory.ts"
+import {
+  inputRecoveryMemory,
+  UNCONFIRMED_INPUT_NOTICE,
+} from "../../src/gui/input-recovery-memory.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
   useProvidersStore,
@@ -6893,9 +6896,7 @@ it.each([
   }
   await sending
   if (failure === "transport failure") {
-    expect(useSessionStore.getState().message).toBe(
-      "Sending status is unconfirmed. This input has not been resent.",
-    )
+    expect(useSessionStore.getState().message).toBe(UNCONFIRMED_INPUT_NOTICE)
     stream.emitReady()
   }
   await vi.waitFor(() =>
@@ -6937,15 +6938,13 @@ it("keeps an unconfirmed delivery notice when older background requests fail", a
     new ApiRequestError("The connection to the server was lost."),
   )
   await sending
-  const notice =
-    "Sending status is unconfirmed. This input has not been resent."
-  expect(useSessionStore.getState().message).toBe(notice)
+  expect(useSessionStore.getState().message).toBe(UNCONFIRMED_INPUT_NOTICE)
   list.reject(new ApiRequestError("The connection to the server was lost."))
   await loading
   stream?.disconnect(
     new ApiRequestError("The connection to the server was lost."),
   )
-  expect(useSessionStore.getState().message).toBe(notice)
+  expect(useSessionStore.getState().message).toBe(UNCONFIRMED_INPUT_NOTICE)
   expect(useSessionStore.getState().promptDraft).toEqual(
     inputParts("Unconfirmed input"),
   )
@@ -6978,9 +6977,7 @@ it("keeps an unconfirmed notice across replay and preserves a later draft with i
   useSessionStore.setState({ message: undefined })
   stream.emitReady()
   await vi.waitFor(() =>
-    expect(useSessionStore.getState().message).toBe(
-      "Sending status is unconfirmed. This input has not been resent.",
-    ),
+    expect(useSessionStore.getState().message).toBe(UNCONFIRMED_INPUT_NOTICE),
   )
   useSessionStore.getState().setPromptDraft(inputParts("Same text"))
   stream.emitEvent(
@@ -7697,7 +7694,7 @@ it("dismisses an old reminder without resending or losing late acknowledgement r
   emitSnapshot(stream)
   stream?.emitReady()
   await vi.waitFor(() =>
-    expect(useSessionStore.getState().message).toContain("unconfirmed"),
+    expect(useSessionStore.getState().message).toBe(UNCONFIRMED_INPUT_NOTICE),
   )
   useSessionStore.getState().dismissInputRecoveryNotice()
   expect(useSessionStore.getState().message).toBeUndefined()
@@ -7752,7 +7749,7 @@ it.each([
     },
   })
   await useSessionStore.getState().admitInput(inputParts("hello"))
-  expect(useSessionStore.getState().message).toContain("unconfirmed")
+  expect(useSessionStore.getState().message).toBe(UNCONFIRMED_INPUT_NOTICE)
   const records = inputRecoveryMemory.listAdmissionsForSession(
     useSessionStore.getState().apiBase,
     "session_1",

@@ -157,7 +157,7 @@ export function ComposerSuggestions({
                     ? skillDisplayName(item.name)
                     : item.name}
               </span>
-              <span className="composer-suggestion-description min-w-0 flex-1 truncate leading-5 text-muted-foreground/65">
+              <span className="composer-suggestion-description min-w-0 flex-1 truncate leading-5 text-muted-foreground">
                 {item.description}
               </span>
             </span>

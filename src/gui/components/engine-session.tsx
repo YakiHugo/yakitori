@@ -42,12 +42,16 @@ export function EngineSessionHeading() {
   )
   return (
     <div className="window-session-heading">
-      <h2 className="truncate text-sm font-semibold">
-        {state.sessionId === undefined
-          ? t("New session")
-          : (title ?? summary?.title ?? t("Untitled session"))}
-      </h2>
-      {summary && <SessionStatus session={externalWorkbenchSession(summary)} />}
+      <div className="flex min-w-0 items-center gap-2">
+        {summary && (
+          <SessionStatus session={externalWorkbenchSession(summary)} />
+        )}
+        <h2 className="truncate text-sm font-semibold">
+          {state.sessionId === undefined
+            ? t("New session")
+            : (title ?? summary?.title ?? t("Untitled session"))}
+        </h2>
+      </div>
       <span className="window-engine-label">
         {descriptor?.label ?? state.engineId}
       </span>

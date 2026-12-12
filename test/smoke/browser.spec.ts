@@ -809,7 +809,9 @@ test("new Kimi, OpenAI and xAI accounts default to Responses and persist Kimi K3
     })
     await page.goto(server.url)
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await page.getByRole("button", { name: "Providers", exact: true }).click()
+    await page
+      .getByRole("button", { name: "Providers & accounts", exact: true })
+      .click()
     await page.getByRole("button", { name: "Add account", exact: true }).click()
     for (const [name, defaultBaseURL] of [
       ["OpenAI", "https://api.openai.com/v1"],
@@ -847,7 +849,9 @@ test("new Kimi, OpenAI and xAI accounts default to Responses and persist Kimi K3
     }
     await page.reload()
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await page.getByRole("button", { name: "Providers", exact: true }).click()
+    await page
+      .getByRole("button", { name: "Providers & accounts", exact: true })
+      .click()
     await page.getByRole("button", { name: /^Smoke Kimi/ }).click()
     await expect(page.getByText("kimi-k3", { exact: true })).toBeVisible()
     await page
@@ -1075,8 +1079,24 @@ test("shared selects keep preferences, keyboard focus and popup bounds", async (
       cwd: environment.root,
       env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
     })
+    await page.setViewportSize({ width: 960, height: 600 })
     await page.goto(server.url)
-    await page.getByRole("button", { name: "Settings", exact: true }).click()
+    const sidebar = page.getByRole("separator", { name: "Sidebar width" })
+    const settings = page.getByRole("button", { name: "Settings", exact: true })
+    const form = page.getByRole("region", { name: "General settings" })
+    await settings.click()
+    await expect(form).toBeVisible()
+    const initialWidth = await form.evaluate((node) => node.clientWidth)
+    await page.getByRole("button", { name: "Back to app" }).click()
+    const previousWidth = await sidebar.getAttribute("aria-valuenow")
+    await sidebar.press("ArrowRight")
+    await expect(sidebar).not.toHaveAttribute(
+      "aria-valuenow",
+      previousWidth ?? "",
+    )
+    await settings.click()
+    await expect(form).toBeVisible()
+    expect(await form.evaluate((node) => node.clientWidth)).toBe(initialWidth)
     const appearance = page.getByRole("combobox", { name: "Appearance" })
     await appearance.focus()
     await page.keyboard.press("ArrowDown")
@@ -1091,6 +1111,7 @@ test("shared selects keep preferences, keyboard focus and popup bounds", async (
     await expect(appearance).toHaveText("Dark")
     await expect(appearance).toBeFocused()
     await expect(page.locator("html")).toHaveClass(/dark/)
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
 
     await page
       .getByRole("button", { name: "Notifications", exact: true })
@@ -1111,6 +1132,7 @@ test("shared selects keep preferences, keyboard focus and popup bounds", async (
     ).toBeDisabled()
 
     await page.reload()
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
     await page.getByRole("button", { name: "Settings", exact: true }).click()
     await expect(appearance).toHaveText("Dark")
     await page
@@ -1628,7 +1650,7 @@ test("provider settings preserve settings navigation and restore chat panels", a
       name: "Settings navigation",
     })
     await navigation
-      .getByRole("button", { name: "Providers", exact: true })
+      .getByRole("button", { name: "Providers & accounts", exact: true })
       .click()
     await expect(
       page.getByText("No accounts connected yet.", { exact: true }),
@@ -1651,7 +1673,10 @@ test("provider settings preserve settings navigation and restore chat panels", a
       await page.setViewportSize({ width, height: 800 })
       await expect(navigation).toBeVisible()
       await expect(
-        navigation.getByRole("button", { name: "Providers", exact: true }),
+        navigation.getByRole("button", {
+          name: "Providers & accounts",
+          exact: true,
+        }),
       ).toHaveAttribute("aria-current", "page")
       await expect(page.getByRole("tab")).toHaveCount(0)
       await expect(
@@ -1671,7 +1696,7 @@ test("provider settings preserve settings navigation and restore chat panels", a
       .getByRole("button", { name: "General", exact: true })
       .click()
     await navigation
-      .getByRole("button", { name: "Providers", exact: true })
+      .getByRole("button", { name: "Providers & accounts", exact: true })
       .click()
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.getByRole("button", { name: "Back to app", exact: true }).click()
@@ -2233,7 +2258,7 @@ test("reconnect confirms a lost input acknowledgement without resending or clear
     await page.getByRole("button", { name: "Send", exact: true }).click()
     await expect(
       page.getByText(
-        "Sending status is unconfirmed. This input has not been resent.",
+        "Delivery is unconfirmed. The message hasn’t been resent.",
         { exact: true },
       ),
     ).toBeVisible()
@@ -2256,7 +2281,7 @@ test("reconnect confirms a lost input acknowledgement without resending or clear
     await expect(composer).toHaveText("A later draft must survive reconnect.")
     await expect(
       page.getByText(
-        "Sending status is unconfirmed. This input has not been resent.",
+        "Delivery is unconfirmed. The message hasn’t been resent.",
         { exact: true },
       ),
     ).toHaveCount(0)
@@ -2436,7 +2461,9 @@ test("Nova setup discloses buffered API-key limitations without making a paid re
     })
     await page.goto(server.url)
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await page.getByRole("button", { name: "Providers", exact: true }).click()
+    await page
+      .getByRole("button", { name: "Providers & accounts", exact: true })
+      .click()
     await page.getByRole("button", { name: "Add account", exact: true }).click()
     await page
       .getByRole("button", {

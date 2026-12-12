@@ -158,12 +158,13 @@ export function ChatGPTAccountDialogs({
               ) : null}
               {connection.reconnectingAccountId ? (
                 <p className="provider-field-hint">
-                  {t("Reconnect")}{" "}
-                  {accounts.find(
-                    (account) =>
-                      account.id === connection.reconnectingAccountId,
-                  )?.label ?? "this saved account"}{" "}
-                  in your system browser.
+                  {t(
+                    "Reconnect {0} in your system browser.",
+                    accounts.find(
+                      (account) =>
+                        account.id === connection.reconnectingAccountId,
+                    )?.label ?? t("this saved account"),
+                  )}
                 </p>
               ) : (
                 <Field>
@@ -287,7 +288,12 @@ export function ChatGPTAccountActions({
           variant="outline"
           size="sm"
           disabled={blocked}
-          aria-label={`${account.state === "identity_only" ? "Enable plan usage for" : "Reconnect"} ${account.label}`}
+          aria-label={t(
+            account.state === "identity_only"
+              ? "Enable plan usage for {0}"
+              : "Reconnect {0}",
+            account.label,
+          )}
           onClick={() => void connection.signIn({ accountId })}
         >
           {account.state === "identity_only"

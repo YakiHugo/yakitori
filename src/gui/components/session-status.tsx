@@ -105,7 +105,7 @@ export function SessionStatus({
   }[status]
   return (
     <span
-      className="sidebar-session-status"
+      className="session-status"
       data-status={status}
       aria-hidden={status === "idle" ? true : undefined}
       title={label}

@@ -2,7 +2,10 @@ import "./setup-store-environment.ts"
 import { afterEach, expect, it, vi } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createExecutionViewState } from "../../src/gui/execution-view.ts"
-import { inputRecoveryMemory } from "../../src/gui/input-recovery-memory.ts"
+import {
+  inputRecoveryMemory,
+  UNCONFIRMED_INPUT_NOTICE,
+} from "../../src/gui/input-recovery-memory.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
@@ -150,9 +153,7 @@ it("reconciles a committed queued input by ID without resending after its RPC ac
     await useSessionStore
       .getState()
       .admitInput(inputParts("Follow up"), "queue")
-    expect(useSessionStore.getState().message).toBe(
-      "Sending status is unconfirmed. This input has not been resent.",
-    )
+    expect(useSessionStore.getState().message).toBe(UNCONFIRMED_INPUT_NOTICE)
     const queued = await handlers.listQueuedInputs({ sessionId })
     if (!queued.ok) throw new Error(queued.error.message)
     expect(queued.value.items).toHaveLength(1)

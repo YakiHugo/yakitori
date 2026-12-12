@@ -916,7 +916,7 @@ export async function runProviderFlow(
     await expect(search).toHaveValue("")
     await page.getByRole("button", { name: "Go back", exact: true }).click()
     await expect(
-      page.getByRole("heading", { name: "Accounts", exact: true }),
+      page.getByRole("heading", { name: "Providers & accounts", exact: true }),
     ).toBeVisible()
     await page.getByRole("button", { name: "Go forward", exact: true }).click()
     await page.getByRole("button", { name: /^Custom provider/ }).click()
@@ -1343,6 +1343,9 @@ async function runApprovalAndInterruption(
   await expect(interrupt).toBeVisible()
   await page.reload()
   await expect(permission).toBeVisible()
+  await expect(
+    permission.getByRole("button", { name: "Copy working directory" }),
+  ).toBeVisible()
   await permission.getByRole("button", { name: "Allow", exact: true }).click()
   await expect(permission).toHaveCount(0)
   const streamed = page
@@ -1397,7 +1400,9 @@ async function runApprovalAndInterruption(
 
 async function openProviderSettings(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Settings", exact: true }).click()
-  await page.getByRole("button", { name: "Providers", exact: true }).click()
+  await page
+    .getByRole("button", { name: "Providers & accounts", exact: true })
+    .click()
   await expect(
     page.getByRole("button", { name: "Add account", exact: true }),
   ).toBeEnabled()

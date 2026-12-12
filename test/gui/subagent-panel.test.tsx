@@ -643,6 +643,7 @@ it("answers child permissions on its own connection and reports an unavailable a
     })
   })
   expect(screen.getByText("Awaiting approval")).toBeDefined()
+  expect(screen.getByText("Subagent · Inspect renderer")).toBeDefined()
   rpc.answerError = new Error("Permission channel unavailable")
   fireEvent.click(screen.getByRole("button", { name: "Allow" }))
   expect(screen.getByRole("alert").textContent).toBe(

@@ -1,8 +1,15 @@
 import { createRoot } from "react-dom/client"
+import { applyAppearance } from "./components/preferences-effects.tsx"
+import { usePreferencesStore } from "./store/preferences-store.ts"
 import { App } from "./app.tsx"
 import { initializeEngineSessions } from "./store/engine-store.ts"
 import { useSessionStore } from "./store/renderer-stores.ts"
 import "./styles/globals.css"
+
+applyAppearance(
+  usePreferencesStore.getState().appearance,
+  window.matchMedia("(prefers-color-scheme: dark)").matches,
+)
 
 const root = document.querySelector<HTMLDivElement>("#app")
 if (!root) throw new Error("Missing app root.")

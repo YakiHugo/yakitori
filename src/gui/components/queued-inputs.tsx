@@ -1,5 +1,5 @@
-import { ArrowDown, ArrowUp, Pencil, Play, X } from "lucide-react"
-import { useRef, useState } from "react"
+import { ArrowDown, ArrowUp, ChevronDown, Pencil, Play, X } from "lucide-react"
+import { useId, useRef, useState } from "react"
 import type { InputContent, InputDraft } from "../../protocol/user-input.ts"
 import {
   inputContentAttachments,
@@ -25,8 +25,11 @@ export function QueuedInputs() {
     (state) => state.reorderQueuedInputs,
   )
   const startQueuedInput = useSessionStore((state) => state.startQueuedInput)
+  if (queued.length === 0) return null
+
   return (
     <QueuedInputsView
+      key={queued[0]?.sessionId}
       apiBase={apiBase}
       queued={queued}
       cancelQueuedInput={cancelQueuedInput}
@@ -60,6 +63,8 @@ export function QueuedInputsView({
   startQueuedInput(id: string): Promise<unknown>
 }>) {
   const { t } = useTranslation()
+  const [expanded, setExpanded] = useState(false)
+  const listId = useId()
   const [editingId, setEditingId] = useState<string>()
   const [openError, setOpenError] = useState<string>()
   const [editingParts, setEditingParts] = useState<InputDraft>(
@@ -93,137 +98,158 @@ export function QueuedInputsView({
 
   if (queued.length === 0) return null
 
+  const preview = (content: InputContent) => {
+    const text = inputContentText(content)
+    const count = inputContentAttachments(content).length
+    if (!count) return text || t("Attachment")
+    const attachments =
+      count === 1 ? t("1 attachment") : t("{0} attachments", count)
+    return text ? `${text} · ${attachments}` : attachments
+  }
+
   return (
-    <div className="space-y-1 border-t bg-muted/40 px-4 py-2">
-      {openError === undefined ? null : <p role="alert">{openError}</p>}
-      {queued.map((item, index) => (
-        <div
-          key={item.id}
-          className="flex items-center gap-2 text-xs text-muted-foreground"
+    <div className="queued-inputs">
+      {queued.length > 1 && (
+        <button
+          type="button"
+          className="flex min-h-6 shrink-0 items-center gap-1 self-start text-caption font-medium"
+          aria-controls={listId}
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
         >
-          <Badge variant="secondary">
-            {paused ? t("Queue paused") : "queued"}
-          </Badge>
-          {editingId === item.id ? (
-            <form
-              className="flex min-w-0 flex-1 gap-1"
-              onSubmit={(event) => {
-                event.preventDefault()
-                saveEdit(item.id)
-              }}
-            >
-              <PromptEditor
-                label={t("Edit queued input")}
-                apiBase={apiBase}
-                className="min-w-0 flex-1 rounded border bg-background px-2 py-1 text-foreground"
-                value={editingParts}
-                disabled={saving}
-                onChange={setEditingParts}
-                onOpenDocument={(document) => {
-                  void openPdfAttachment(document, apiBase).catch(
-                    (error: unknown) =>
-                      setOpenError(
-                        error instanceof Error
-                          ? error.message
-                          : t("Could not open PDF."),
-                      ),
-                  )
+          <ChevronDown className={expanded ? "size-4 rotate-180" : "size-4"} />
+          {expanded
+            ? t("Collapse queue")
+            : queued.length === 2
+              ? t("1 more message queued")
+              : t("{0} more messages queued", queued.length - 1)}
+        </button>
+      )}
+      <div id={listId} className="min-h-0 space-y-1 overflow-y-auto">
+        {openError === undefined ? null : <p role="alert">{openError}</p>}
+        {(expanded ? queued : queued.slice(0, 1)).map((item, index) => (
+          <div
+            key={item.id}
+            className="queued-input-row flex items-center gap-1 text-caption"
+          >
+            <Badge variant="secondary">
+              {paused ? t("Queue paused") : t("queued")}
+            </Badge>
+            {editingId === item.id ? (
+              <form
+                className="flex min-w-0 flex-1 flex-wrap items-center gap-1"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  saveEdit(item.id)
                 }}
-                onKeyDown={(event) => {
-                  if (isUnmodifiedEscape(event)) {
-                    event.preventDefault()
-                    closeEditor()
-                    return true
-                  }
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault()
-                    saveEdit(item.id)
-                    return true
-                  }
-                  return false
-                }}
-              />
-              <Button type="submit" size="sm" disabled={saving}>
-                {t("Save")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={closeEditor}
               >
-                {t("Cancel")}
-              </Button>
-            </form>
-          ) : (
-            <>
-              <span className="min-w-0 flex-1 truncate">
-                {inputContentText(item.input.content) || t("Attachment")}
-                {inputContentAttachments(item.input.content).length > 0
-                  ? t(
-                      "· {0} attachment(s)",
-                      inputContentAttachments(item.input.content).length,
+                <PromptEditor
+                  label={t("Edit queued input")}
+                  apiBase={apiBase}
+                  className="min-w-0 flex-auto basis-full rounded border bg-background px-2 py-1 text-foreground"
+                  value={editingParts}
+                  disabled={saving}
+                  onChange={setEditingParts}
+                  onOpenDocument={(document) => {
+                    void openPdfAttachment(document, apiBase).catch(
+                      (error: unknown) =>
+                        setOpenError(
+                          error instanceof Error
+                            ? error.message
+                            : t("Could not open PDF."),
+                        ),
                     )
-                  : ""}
-              </span>
-              <QueueButton
-                label={t("Edit queued input")}
-                onClick={() => {
-                  editRevision.current += 1
-                  pendingSave.current = undefined
-                  setSaving(false)
-                  setEditingId(item.id)
-                  setEditingParts(item.input.content)
-                }}
-              >
-                <Pencil />
-              </QueueButton>
-              <QueueButton
-                label={t("Move queued input up")}
-                disabled={index === 0}
-                onClick={() => {
-                  const ids = queued.map((entry) => entry.id)
-                  const [moved] = ids.splice(index, 1)
-                  if (moved !== undefined) {
-                    ids.splice(index - 1, 0, moved)
-                    void reorderQueuedInputs(ids)
-                  }
-                }}
-              >
-                <ArrowUp />
-              </QueueButton>
-              <QueueButton
-                label={t("Move queued input down")}
-                disabled={index === queued.length - 1}
-                onClick={() => {
-                  const ids = queued.map((entry) => entry.id)
-                  const [moved] = ids.splice(index, 1)
-                  if (moved !== undefined) {
-                    ids.splice(index + 1, 0, moved)
-                    void reorderQueuedInputs(ids)
-                  }
-                }}
-              >
-                <ArrowDown />
-              </QueueButton>
-              <QueueButton
-                label={t("Start queued input")}
-                disabled={startDisabled}
-                onClick={() => void startQueuedInput(item.id)}
-              >
-                <Play />
-              </QueueButton>
-              <QueueButton
-                label={t("Cancel queued input")}
-                disabled={cancelPending?.(item.id) === true}
-                onClick={() => void cancelQueuedInput(item.id)}
-              >
-                <X />
-              </QueueButton>
-            </>
-          )}
-        </div>
-      ))}
+                  }}
+                  onKeyDown={(event) => {
+                    if (isUnmodifiedEscape(event)) {
+                      event.preventDefault()
+                      closeEditor()
+                      return true
+                    }
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault()
+                      saveEdit(item.id)
+                      return true
+                    }
+                    return false
+                  }}
+                />
+                <Button type="submit" size="sm" disabled={saving}>
+                  {t("Save")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={closeEditor}
+                >
+                  {t("Cancel")}
+                </Button>
+              </form>
+            ) : (
+              <>
+                <span className="queued-input-preview min-w-0 flex-1 truncate">
+                  {preview(item.input.content)}
+                </span>
+                <QueueButton
+                  label={t("Edit queued input")}
+                  onClick={() => {
+                    editRevision.current += 1
+                    pendingSave.current = undefined
+                    setSaving(false)
+                    setEditingId(item.id)
+                    setEditingParts(item.input.content)
+                  }}
+                >
+                  <Pencil />
+                </QueueButton>
+                <QueueButton
+                  label={t("Move queued input up")}
+                  disabled={index === 0}
+                  onClick={() => {
+                    const ids = queued.map((entry) => entry.id)
+                    const [moved] = ids.splice(index, 1)
+                    if (moved !== undefined) {
+                      ids.splice(index - 1, 0, moved)
+                      void reorderQueuedInputs(ids)
+                    }
+                  }}
+                >
+                  <ArrowUp />
+                </QueueButton>
+                <QueueButton
+                  label={t("Move queued input down")}
+                  disabled={index === queued.length - 1}
+                  onClick={() => {
+                    const ids = queued.map((entry) => entry.id)
+                    const [moved] = ids.splice(index, 1)
+                    if (moved !== undefined) {
+                      ids.splice(index + 1, 0, moved)
+                      void reorderQueuedInputs(ids)
+                    }
+                  }}
+                >
+                  <ArrowDown />
+                </QueueButton>
+                <QueueButton
+                  label={t("Start queued input")}
+                  disabled={startDisabled}
+                  onClick={() => void startQueuedInput(item.id)}
+                >
+                  <Play />
+                </QueueButton>
+                <QueueButton
+                  label={t("Cancel queued input")}
+                  disabled={cancelPending?.(item.id) === true}
+                  onClick={() => void cancelQueuedInput(item.id)}
+                >
+                  <X />
+                </QueueButton>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

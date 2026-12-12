@@ -177,7 +177,7 @@ export function SidebarSessionRow({
             <span className="sidebar-session-meta">{secondaryLabel}</span>
           )}
           {"engineId" in session && (
-            <span className="max-w-24 truncate rounded border border-border px-1 text-[10px] text-muted-foreground">
+            <span className="max-w-24 truncate rounded border border-border px-1 text-caption text-muted-foreground">
               {engines.find((engine) => engine.id === session.engineId)
                 ?.label ?? session.engineId}
             </span>

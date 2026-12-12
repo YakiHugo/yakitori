@@ -1,4 +1,5 @@
 import { useTranslation } from "../i18n/use-translation.ts"
+import { formatContextTokens } from "../usage-format.ts"
 import { Type } from "lucide-react"
 import { useState } from "react"
 import { sortModelCatalog } from "../../protocol/model-catalog-order.ts"
@@ -58,7 +59,9 @@ export function ProviderModels({
           onChange={(event) => setQuery(event.target.value)}
         />
         <span>
-          {choices.length} {choices.length === 1 ? "model" : "models"}
+          {filtered.length === 1
+            ? t("1 model")
+            : t("{0} models", filtered.length)}
         </span>
       </div>
       {fetchingModels ? <p role="status">{t("Loading models…")}</p> : null}
@@ -68,7 +71,12 @@ export function ProviderModels({
             titleModel?.toLowerCase() === model.id.toLowerCase()
           const facts = [
             model.contextWindowTokens
-              ? `${new Intl.NumberFormat("en", { notation: "compact" }).format(model.contextWindowTokens)} ${model.contextWindowScope === "input" ? "input" : "context"}`
+              ? t(
+                  model.contextWindowScope === "input"
+                    ? "{0} input limit"
+                    : "{0} model context",
+                  formatContextTokens(model.contextWindowTokens),
+                )
               : undefined,
             model.inputModalities?.includes("image") ? t("Images") : undefined,
             model.efforts?.length ? t("Reasoning") : undefined,
@@ -114,7 +122,7 @@ export function ProviderModels({
                 role="switch"
                 aria-label={t("Enable {0}", model.displayName ?? model.id)}
                 aria-checked={model.visible !== false}
-                className="provider-switch provider-model-switch"
+                className="settings-switch"
                 onClick={() =>
                   onChange({
                     models: [
@@ -131,9 +139,7 @@ export function ProviderModels({
                     ],
                   })
                 }
-              >
-                <span />
-              </button>
+              />
             </>
           )
           return (

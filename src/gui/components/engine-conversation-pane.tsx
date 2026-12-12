@@ -25,9 +25,8 @@ import { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { textInputDraft } from "../input-draft.ts"
-import { usePreferencesStore } from "../store/preferences-store.ts"
 import { presentTool } from "../tool-presentation.ts"
-import { ApprovalPrompt } from "./approval-prompt.tsx"
+import { ApprovalPrompt, ApprovalValue } from "./approval-prompt.tsx"
 import { ToolDetailView, ToolFileLocations } from "./cells/tool-detail.tsx"
 import type { ComposerCommand } from "./composer-suggestions.tsx"
 import { ComposerSurface } from "./composer-surface.tsx"
@@ -91,6 +90,7 @@ export function EngineConversationPane({
     ComponentProps<typeof ComposerSurface>,
     | "draft"
     | "excerpts"
+    | "sideChatTarget"
     | "excerptOwnerId"
     | "focusRevision"
     | "isCurrentDraft"
@@ -127,7 +127,6 @@ export function EngineConversationPane({
   >
 }>) {
   const { t } = useTranslation()
-  const sendShortcut = usePreferencesStore((state) => state.sendShortcut)
   const [configuring, setConfiguring] = useState(false)
   const [readingAttachments, setReadingAttachments] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string>()
@@ -314,42 +313,52 @@ export function EngineConversationPane({
                 <SessionElicitation sessionId={sessionId} apiBase={apiBase} />
               </div>
             )}
-            {view?.permissions.map((permission) => (
-              <ApprovalPrompt
-                key={JSON.stringify([sessionId, permission.requestId])}
-                label={t("Permission · {0}", permission.description)}
-                title={t("Permission · {0}", permission.description)}
-                options={permission.options.map((option) => ({
-                  ...option,
-                  secondary: option.kind?.startsWith("reject") ?? false,
-                }))}
-                onChoose={(option) =>
-                  onRespondPermission(
-                    permission.turnId,
-                    permission.requestId,
-                    option,
-                  )
-                }
-              >
-                <p className="text-xs text-muted-foreground">
-                  {permission.background
-                    ? t("Background activity")
-                    : t("Current turn")}
-                </p>
-                {permission.tool && (
-                  <>
-                    <ToolFileLocations
-                      locations={permission.tool.locations}
-                      workspaceRoot={cwd}
-                    />
-                    <ToolDetailView
-                      detail={presentTool(permission.tool).detail}
-                      workspaceRoot={cwd}
-                    />
-                  </>
-                )}
-              </ApprovalPrompt>
-            ))}
+            {view?.permissions.map((permission) => {
+              const detail =
+                permission.tool && presentTool(permission.tool).detail
+              return (
+                <ApprovalPrompt
+                  owner={[t(side ? "Side chat" : "Main chat"), session?.title]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  key={JSON.stringify([sessionId, permission.requestId])}
+                  label={t("Permission · {0}", permission.description)}
+                  title={t("Permission · {0}", permission.description)}
+                  options={permission.options.map((option) => ({
+                    ...option,
+                    secondary: option.kind?.startsWith("reject") ?? false,
+                  }))}
+                  onChoose={(option) =>
+                    onRespondPermission(
+                      permission.turnId,
+                      permission.requestId,
+                      option,
+                    )
+                  }
+                >
+                  <p className="text-xs text-muted-foreground">
+                    {permission.background
+                      ? t("Background activity")
+                      : t("Current turn")}
+                  </p>
+                  {permission.tool && (
+                    <>
+                      <ToolFileLocations
+                        locations={permission.tool.locations}
+                        workspaceRoot={cwd}
+                      />
+                      {detail?.kind === "command" &&
+                      !detail.resultText &&
+                      !detail.errorMessage ? (
+                        <ApprovalValue kind="command" value={detail.command} />
+                      ) : (
+                        <ToolDetailView detail={detail} workspaceRoot={cwd} />
+                      )}
+                    </>
+                  )}
+                </ApprovalPrompt>
+              )
+            })}
           </div>
           {!composerReplacement && queue?.items.length ? (
             <QueuedInputsView
@@ -502,23 +511,7 @@ export function EngineConversationPane({
                     stopLabel: "Stop side chat",
                   }
                 : {})}
-              placeholder={
-                activeTurnId === undefined
-                  ? t(
-                      sessionId === undefined && !side
-                        ? "Describe what you want to work on"
-                        : "Ask anything",
-                    )
-                  : descriptor?.capabilities.steer
-                    ? sendShortcut === "enter"
-                      ? t(
-                          "Steer this turn · ⌘ / Ctrl + Enter queues for the next",
-                        )
-                      : t(
-                          "⌘ / Ctrl + Enter steers · Shift + ⌘ / Ctrl + Enter queues",
-                        )
-                    : t("Queue a follow-up for after this reply")
-              }
+              canSteer={descriptor?.capabilities.steer === true}
               allowAttachments={
                 prompt?.image === true || prompt?.embeddedContext === true
               }

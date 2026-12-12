@@ -38,7 +38,7 @@ export function UsageBreakdownBars({
           row,
           key: row.source,
           label: row.label,
-          subtitle: t("{0} sessions", format.exact(row.sessions)),
+          subtitle: format.count("sessions", row.sessions),
           source: row.source,
         }))
   ).sort((a, b) => metricValue(b.row, metric) - metricValue(a.row, metric))
@@ -89,9 +89,10 @@ export function UsageBreakdownBars({
                     <small>
                       {metric === "tokens"
                         ? format.cost(row)
-                        : t(
-                            "{0} tokens",
-                            format.compact(totalTokens(row)),
+                        : format.count(
+                            "tokens",
+                            totalTokens(row),
+                            "compact",
                           )}{" "}
                       · {share}
                     </small>
@@ -103,7 +104,7 @@ export function UsageBreakdownBars({
                   </span>
                 </>
               )
-              const title = `${label} · ${t("{0} tokens", format.exact(totalTokens(row)))} · ${t("Est. {0}", format.cost(row))}`
+              const title = `${label} · ${format.count("tokens", totalTokens(row))} · ${format.estimate(row)}`
               return (
                 <li key={key}>
                   {source ? (
@@ -216,12 +217,12 @@ export function UsageProjects({
                 onClick={() => onSelect(row.key)}
                 title={[
                   row.path ?? row.name,
-                  t("{0} tokens", format.exact(totalTokens(row))),
-                  t("Est. {0}", format.cost(row)),
+                  format.count("tokens", totalTokens(row)),
+                  format.estimate(row),
                 ].join(" · ")}
               >
                 <span>{row.name}</span>
-                <b>{t("{0} sessions", format.compact(row.sessions))}</b>
+                <b>{format.count("sessions", row.sessions, "compact")}</b>
                 <time dateTime={row.lastActiveAt}>
                   {format.lastActive(row.lastActiveAt, generatedAt, timeZone)}
                 </time>

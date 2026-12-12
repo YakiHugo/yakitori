@@ -22,7 +22,7 @@ export function commandApprovalRequirement(input: {
     kind: "approval",
     action: "command_execution",
     subject: input.command,
-    reason: `Runs in ${input.cwd} with the host user's filesystem, process, environment, and network authority.`,
+    workingDirectory: input.cwd,
   }
 }
 

@@ -1,4 +1,4 @@
-import { Ellipsis, Plus, X } from "lucide-react"
+import { CircleAlert, Ellipsis, LoaderCircle, Plus, X } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { ApiSideChatSummary } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
@@ -96,12 +96,13 @@ export function WorkspaceTabStrip({
             ? sideChats.find((item) => item.id === child)
             : undefined
           const label = activity?.title ?? fallback
-          const status =
+          const running =
             activity?.running || (tab.kind === "chat" && tab.running)
-              ? t("Running")
-              : activity?.lastTurnStatus === "failed"
-                ? t("Failed")
-                : undefined
+          const status = running
+            ? t("Running")
+            : activity?.lastTurnStatus === "failed"
+              ? t("Failed")
+              : undefined
           const unread =
             activity && !status && hasUnreadReply(reads, apiBase, activity)
           const selected = id === activeId
@@ -152,12 +153,22 @@ export function WorkspaceTabStrip({
                 {unread && <UnreadDot />}
                 {status && (
                   <span
-                    className="side-chat-status-dot"
+                    className={
+                      running ? "text-muted-foreground" : "text-destructive"
+                    }
                     role="img"
                     aria-label={status}
                     title={status}
                   >
-                    ●
+                    {running ? (
+                      <LoaderCircle
+                        size={13}
+                        className="motion-safe:animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <CircleAlert size={13} aria-hidden />
+                    )}
                   </span>
                 )}
                 <span>

@@ -47,7 +47,7 @@ export function ProviderCatalog({
   return (
     <section className="provider-catalog" aria-label={t("Add account")}>
       <div className="provider-catalog-toolbar">
-        <h2>{t("Add account")}</h2>
+        <h2 className="settings-title">{t("Add account")}</h2>
         <div className="provider-search">
           <Search size={16} aria-hidden="true" />
           <Input
@@ -166,7 +166,7 @@ export function ProviderCatalog({
       })}
       {!count ? (
         <p className="provider-catalog-empty">
-          No provider matches “{query}”. Connect it as a custom provider.
+          {t("No matches for “{0}”. Add a custom provider.", query)}
         </p>
       ) : null}
       <button

@@ -10,12 +10,12 @@ import {
   useSessionStore,
   useUiOverlayStore,
 } from "../store/renderer-stores.ts"
+import { QuotaMeter } from "./subscription-panel.tsx"
+import { mcpStatusLabel, mcpToolCount } from "./mcp-presentation.ts"
 import { AccountFinancials } from "./account-financials.tsx"
 
 type McpServers = RpcMethodResponses["mcp/status"]["servers"]
 type Subscription = RpcMethodResponses["subscription/read"]["subscription"]
-
-const number = new Intl.NumberFormat()
 
 export function SessionCommandPanel() {
   const panel = useUiOverlayStore((state) => state.commandPanel)
@@ -31,6 +31,7 @@ export function SessionCommandPanel() {
 
 function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
   const { locale, t } = useTranslation()
+  const number = new Intl.NumberFormat(locale)
   const apiBase = useSessionStore((state) => state.apiBase)
   const session = useSessionStore((state) => state.selectedSession)
   const selectedId = useSessionStore((state) => state.selection.sessionId)
@@ -63,8 +64,8 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
       ?.effectiveContextWindowTokens
   const activeTokens = contextTokens?.activeContextTokens
   const usedPercent =
-    capacity !== undefined && activeTokens !== undefined
-      ? Math.min(100, (activeTokens / capacity) * 100)
+    capacity !== undefined && capacity > 0 && activeTokens !== undefined
+      ? Math.min(100, Math.round((activeTokens / capacity) * 100))
       : undefined
   const subscriptionProvider =
     view.lastModel?.provider &&
@@ -200,12 +201,12 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
                     {server.name}
                   </span>
                   <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                    {server.enabled ? server.state : "disabled"}
+                    {mcpStatusLabel(server, t)}
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {server.transport === "http" ? "HTTP" : t("Local process")} ·{" "}
-                  {server.toolCount} tools
+                  {mcpToolCount(server.toolCount, t)}
                   {server.authenticated ? ` ${t("· Signed in")}` : ""}
                   {server.loginState === "pending"
                     ? ` ${t("· Sign-in pending")}`
@@ -232,7 +233,9 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
               {activeTokens === undefined
                 ? t("Available after a model response")
                 : t(
-                    "{0} tokens in the last model context",
+                    activeTokens === 1
+                      ? "{0} token in the last model context"
+                      : "{0} tokens in the last model context",
                     number.format(activeTokens),
                   )}
               {capacity !== undefined && (
@@ -240,10 +243,7 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
                   {" "}
                   / {number.format(capacity)} {t("model window")}
                   {usedPercent !== undefined &&
-                    t(
-                      "· {0}% remaining",
-                      Math.max(0, Math.round(100 - usedPercent)),
-                    )}
+                    ` · ${t("{0}% used ({1}% remaining)", usedPercent, 100 - usedPercent)}`}
                 </span>
               )}
               {usedPercent !== undefined && (
@@ -294,31 +294,11 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
               )
             ) : (
               <ul className="space-y-3">
-                {subscription.usage.buckets.map((bucket) => {
-                  const remaining = Math.max(0, 100 - bucket.usedPercent)
-                  return (
-                    <li key={bucket.name}>
-                      <div className="mb-1 flex justify-between gap-3 text-xs">
-                        <span>{bucket.name}</span>
-                        <span className="text-right text-muted-foreground">
-                          {Math.round(remaining)}
-                          {t("% remaining")}
-                          {bucket.resetsAt
-                            ? ` · resets ${new Date(bucket.resetsAt).toLocaleString(locale)}`
-                            : ""}
-                        </span>
-                      </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full bg-primary"
-                          style={{
-                            width: `${Math.min(100, bucket.usedPercent)}%`,
-                          }}
-                        />
-                      </div>
-                    </li>
-                  )
-                })}
+                {subscription.usage.buckets.map((bucket) => (
+                  <li key={`${bucket.name}-${bucket.resetsAt ?? ""}`}>
+                    <QuotaMeter bucket={bucket} />
+                  </li>
+                ))}
               </ul>
             )}
             {subscription?.financials &&

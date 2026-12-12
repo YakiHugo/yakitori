@@ -11,6 +11,8 @@ import {
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SidebarChange } from "../../src/protocol/sidebar.ts"
+import { UNCONFIRMED_INPUT_NOTICE } from "../../src/gui/input-recovery-memory.ts"
+import { usePreferencesStore } from "../../src/gui/store/preferences-store.ts"
 import { App } from "../../src/gui/app.tsx"
 import {
   createExecutionViewState,
@@ -142,6 +144,37 @@ describe("app shell", () => {
     )
   })
 
+  it("translates a pending delivery reminder without confusing server errors with recovery state", () => {
+    const previous = usePreferencesStore.getState().language
+    try {
+      render(<App />)
+      act(() => {
+        usePreferencesStore.setState({ language: "en" })
+        useSessionStore.setState({
+          selection: { sessionId },
+          message: UNCONFIRMED_INPUT_NOTICE,
+        })
+      })
+      const reminder =
+        "Delivery is unconfirmed. The message hasn’t been resent."
+      expect(screen.getByText(reminder)).toBeDefined()
+      act(() => usePreferencesStore.setState({ language: "zh-CN" }))
+      expect(
+        screen.getByText("暂时无法确认消息是否送达，未自动重发。"),
+      ).toBeDefined()
+      fireEvent.click(screen.getByRole("button", { name: "关闭提醒" }))
+      expect(useSessionStore.getState().message).toBeUndefined()
+      expect(
+        screen.queryByText("暂时无法确认消息是否送达，未自动重发。"),
+      ).toBeNull()
+      act(() => useSessionStore.setState({ message: reminder }))
+      expect(screen.getByText(reminder)).toBeDefined()
+      expect(screen.queryByRole("button", { name: "关闭提醒" })).toBeNull()
+    } finally {
+      act(() => usePreferencesStore.setState({ language: previous }))
+    }
+  })
+
   it("keeps model catalog failures visible while unrelated tasks clear their messages", () => {
     setTestRendererState({
       providersError: "The model catalog is unavailable.",
@@ -240,7 +273,9 @@ describe("app shell", () => {
     })
     render(<App />)
 
-    await user.click(screen.getByRole("button", { name: "fork from parent" }))
+    await user.click(
+      screen.getByRole("button", { name: "Open parent session" }),
+    )
 
     expect(selectSession).toHaveBeenCalledWith("session_parent")
   })

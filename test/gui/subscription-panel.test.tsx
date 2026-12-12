@@ -1,6 +1,17 @@
-import { cleanup, render, screen, within } from "@testing-library/react"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react"
 import { afterEach, describe, expect, it } from "vitest"
-import { SubscriptionUsageCard } from "../../src/gui/components/subscription-panel.tsx"
+import { usePreferencesStore } from "../../src/gui/store/preferences-store.ts"
+import { useUiOverlayStore } from "../../src/gui/store/renderer-stores.ts"
+import {
+  SubscriptionUsageCard,
+  SubscriptionsSection,
+} from "../../src/gui/components/subscription-panel.tsx"
 import type { ApiSubscriptionSummary } from "../../src/protocol/application.ts"
 
 const subscription: ApiSubscriptionSummary = {
@@ -161,7 +172,73 @@ describe("account financial reporting", () => {
     expect(screen.getByText("USD 7.00")).toBeDefined()
     expect(screen.getAllByRole("progressbar")).toHaveLength(1)
     expect(
-      screen.getByRole("progressbar", { name: "Monthly quota: 40% used" }),
+      screen.getByRole("progressbar", { name: "Monthly quota: 60% remaining" }),
     ).toBeDefined()
   })
+})
+
+it("takes an empty subscription directly to the provider catalog", () => {
+  render(<SubscriptionsSection />)
+  fireEvent.click(screen.getByRole("button", { name: "Add an account" }))
+  expect(useUiOverlayStore.getState()).toMatchObject({
+    settingsSection: "providers",
+    providerSettingsPage: { kind: "catalog" },
+  })
+})
+
+it.each([
+  [0, 100],
+  [20, 80],
+  [80, 20],
+  [100, 0],
+])("shows %i%% used as %i%% remaining in the label and meter without inventing a reset", (usedPercent, remaining) => {
+  render(
+    card({
+      ...subscription,
+      usage: {
+        status: "available",
+        buckets: [{ name: "Daily", usedPercent }],
+      },
+    }),
+  )
+  expect(screen.getByText(new RegExp(`^${remaining}% remaining`))).toBeDefined()
+  expect(
+    screen.getByRole("progressbar", { name: `Daily: ${remaining}% remaining` }),
+  ).toHaveProperty("value", remaining)
+  expect(screen.queryByText(/Resets/)).toBeNull()
+})
+
+it("localizes remaining quota, reset time and balances independently of the account name", () => {
+  const { language } = usePreferencesStore.getState()
+  usePreferencesStore.setState({ language: "zh-CN" })
+  try {
+    render(
+      card({
+        ...subscription,
+        usage: {
+          status: "available",
+          buckets: [
+            {
+              name: "Weekly",
+              usedPercent: 80,
+              resetsAt: new Date().setHours(15, 0, 0, 0),
+            },
+          ],
+        },
+        financials: {
+          status: "available",
+          metrics: [{ kind: "balance", amount: 1, currency: "USD" }],
+        },
+      }),
+    )
+    expect(screen.getByText("剩余 20%")).toBeDefined()
+    expect(screen.getByText("账号余额")).toBeDefined()
+    expect(screen.getByText("今天 15:00 重置")).toBeDefined()
+    expect(
+      screen.getByRole("progressbar", { name: "Weekly：剩余 20%" }),
+    ).toHaveProperty("value", 20)
+  } finally {
+    cleanup()
+    usePreferencesStore.setState({ language })
+  }
 })

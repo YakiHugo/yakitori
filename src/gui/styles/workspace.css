@@ -55,7 +55,8 @@
   .workspace-shell:has(> .sidebar-frame[data-open="true"]) > .workspace-main {
   isolation: isolate;
 }
-.workspace-shell[data-workspace-expanded="true"] > .workspace-main {
+.workspace-shell[data-main-hidden="true"] > .workspace-main,
+.workspace-shell[data-settings-open="true"] > .sidebar-frame {
   display: none;
 }
 .workspace-frame[data-expanded="true"] {
@@ -249,10 +250,6 @@
 .side-chat-history-toggle:hover,
 .side-chat-tab-menu button:hover {
   background: var(--muted);
-}
-.side-chat-status-dot {
-  color: var(--primary);
-  font-size: 9px;
 }
 .side-chat-tab-menu {
   position: fixed;

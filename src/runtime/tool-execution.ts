@@ -512,6 +512,9 @@ async function executePreparedTool(
         ...(prepared.permission.subject === undefined
           ? {}
           : { subject: prepared.permission.subject }),
+        ...(prepared.permission.workingDirectory === undefined
+          ? {}
+          : { workingDirectory: prepared.permission.workingDirectory }),
         ...(prepared.permission.reason === undefined
           ? {}
           : { reason: prepared.permission.reason }),

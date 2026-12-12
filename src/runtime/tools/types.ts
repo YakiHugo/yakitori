@@ -36,6 +36,7 @@ export type ToolApprovalRequirement =
       kind: "approval"
       action: ToolApprovalAction
       subject?: string
+      workingDirectory?: string
       reason?: string
     }>
 
@@ -76,6 +77,7 @@ export type ToolPermissionRequest = Readonly<{
   kind: "tool"
   action: ToolApprovalAction
   subject?: string
+  workingDirectory?: string
   reason?: string
 }>
 

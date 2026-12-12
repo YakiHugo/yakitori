@@ -18,7 +18,8 @@
   --user-message-foreground: #ffffff;
 }
 .dark {
-  --user-message-background: rgb(50 50 50 / 85%);
+  --user-message-background: #2a2c30;
+  --user-message-foreground: #f0f1f3;
 }
 .conversation-surface {
   min-width: 0;
@@ -123,21 +124,143 @@
 }
 .conversation-dock-notices {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
   width: 100%;
+  min-height: 0;
   max-width: var(--conversation-width);
   gap: 8px;
   margin-inline: auto;
   padding-inline: 16px;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: 45vh;
+}
+.conversation-dock-notices > * {
+  min-width: 0;
 }
 .conversation-dock-notices:empty,
 .conversation-dock-notices > div:empty {
   display: none;
 }
-/* Goal controls share the overlay dock with the composer. Back the entire
-   dock so scrolling output cannot show through the card or their gap. */
-.conversation-dock:has(> .conversation-goal) {
+/* History scrolls underneath the entire dock, including its rounded corners. */
+.conversation-dock:has(
+  > .conversation-goal,
+  > .queued-inputs,
+  > .conversation-dock-notices > :not(:empty)
+) {
   padding-top: 8px;
   background: var(--background);
+}
+.queued-input-row .prompt-editor .ProseMirror {
+  min-height: 0;
+  padding: 4px;
+}
+/* Keep a strip of transcript visible. Scroll pending work and the draft
+   separately so the send controls and their popovers stay outside scrollers. */
+.conversation-surface:not([data-empty]):has(
+  .queued-inputs,
+  .conversation-dock-notices > :not(:empty)
+) {
+  container-type: size;
+}
+.conversation-surface:not([data-empty])
+  > .conversation-dock:has(
+    > .queued-inputs,
+    > .conversation-dock-notices > :not(:empty)
+  ) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 4rem);
+  .composer-draft-content {
+    max-height: max(3.5rem, 18cqh);
+    padding-top: 8px;
+    overflow-y: auto;
+  }
+  .composer-draft-content .ProseMirror {
+    max-height: calc(max(3.5rem, 18cqh) - 8px);
+    min-height: calc(min(5rem, 18cqh) - 8px);
+    padding-top: 6px;
+  }
+}
+.queued-inputs {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: var(--conversation-width);
+  max-height: 25cqh;
+  margin: 0 auto;
+  padding: 4px 16px;
+  overflow-wrap: anywhere;
+  flex-shrink: 2;
+}
+.queued-inputs:has(> button) {
+  min-height: min(4.5rem, 18cqh);
+}
+.queued-input-row {
+  padding: 2px 4px;
+  border-radius: 8px;
+  background: var(--muted);
+}
+@container (width < 22rem) {
+  .queued-input-row {
+    flex-wrap: wrap;
+  }
+  .queued-input-preview {
+    flex-basis: calc(100% - 7rem);
+  }
+}
+.approval-requests {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.subagent-panel > .approval-requests {
+  max-height: 50%;
+  overflow-y: auto;
+}
+.approval-prompt {
+  min-width: 0;
+  border-radius: 12px;
+  border: 1px solid
+    color-mix(in oklab, var(--color-amber-600) 45%, var(--background));
+  background: color-mix(in oklab, var(--color-amber-500) 7%, var(--background));
+  overflow-wrap: anywhere;
+}
+.approval-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 10px 12px 0;
+}
+.approval-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-radius: 0 0 12px 12px;
+  padding: 8px 12px;
+  background: inherit;
+}
+.approval-value {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 6px;
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+}
+.approval-value code {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  user-select: text;
+}
+.approval-value [role="status"] {
+  grid-column: 1 / -1;
+  color: var(--destructive);
 }
 .conversation-composer-footer {
   flex: none;

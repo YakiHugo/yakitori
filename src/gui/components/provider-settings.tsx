@@ -461,9 +461,7 @@ function ProviderConnections({ apiBase }: Readonly<{ apiBase: string }>) {
           <>
             {!showCatalog ? (
               <div className="provider-page-heading">
-                <div>
-                  <h2>{t("Accounts")}</h2>
-                </div>
+                <h2 className="settings-title">{t("Providers & accounts")}</h2>
                 <Button
                   type="button"
                   disabled={providers === undefined}

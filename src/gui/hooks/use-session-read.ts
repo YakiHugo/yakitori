@@ -32,7 +32,7 @@ export function useVisibleSessionRead(
   }, [apiBase, sessionId, rolloutId, completionSeq, visible])
 }
 
-export function useSessionRead(): void {
+export function useSessionRead(visible = true): void {
   const apiBase = useSessionStore((state) => state.apiBase)
   const nativeId = useSessionStore((state) => state.selection.sessionId)
   const nativeRollout = useSessionStore(
@@ -75,7 +75,7 @@ export function useSessionRead(): void {
     engine ? externalId : nativeId,
     engine ? externalId : nativeRollout,
     engine ? externalSeq : nativeSeq,
-    !settingsOpen && !workspaceExpanded,
+    visible && !settingsOpen && !workspaceExpanded,
   )
 
   useEffect(() => {

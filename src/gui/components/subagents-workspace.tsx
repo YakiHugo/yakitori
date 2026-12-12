@@ -1,6 +1,7 @@
 import { useTranslation } from "../i18n/use-translation.ts"
 import { ChevronRight, RefreshCw, Users } from "lucide-react"
 import {
+  agentStatus,
   agentStatusLabel,
   useSessionAgents,
 } from "../hooks/use-session-agents.ts"
@@ -90,13 +91,15 @@ export function SubagentsWorkspace({
             <>
               <p className="subagents-list-caption">
                 {workingCount > 0
-                  ? `${workingCount} ${workingCount === 1 ? "agent" : "agents"} working`
+                  ? workingCount === 1
+                    ? t("1 agent working")
+                    : t("{0} agents working", workingCount)
                   : t("Delegated work")}
                 <span>{t("Open an agent to follow its progress.")}</span>
               </p>
               <ul className="subagents-list" aria-label={t("Delegated agents")}>
                 {agents.map((agent) => {
-                  const status = agentStatusLabel(agent.status)
+                  const status = agentStatus(agent.status)
                   return (
                     <li key={agent.agentId}>
                       <button
@@ -118,7 +121,7 @@ export function SubagentsWorkspace({
                           className="subagent-list-status"
                           data-status={status}
                         >
-                          {status}
+                          {t(agentStatusLabel(agent.status))}
                         </span>
                         <ChevronRight size={14} />
                       </button>

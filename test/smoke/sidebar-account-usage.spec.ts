@@ -102,6 +102,9 @@ test("account usage follows the session route and browsing other accounts expire
     await expect(work.getByText("Pro plan")).toBeVisible()
     await expect(work.getByText("27% remaining")).toBeVisible()
     await expect(work.getByText("42% remaining")).toBeVisible()
+    await expect(
+      work.getByRole("progressbar", { name: "Weekly: 27% remaining" }),
+    ).toHaveJSProperty("value", 27)
     await expect(work.locator("time").first()).toHaveAttribute(
       "datetime",
       new Date(reset).toISOString(),
