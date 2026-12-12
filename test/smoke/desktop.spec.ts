@@ -296,65 +296,62 @@ test("embedded browser context menu commands attach editable excerpts to main an
     await page
       .getByRole("button", { name: "Show workspace", exact: true })
       .click()
+    const embedded = application.context().waitForEvent("page")
     await page.getByRole("button", { name: "Browser", exact: true }).click()
     await page.getByRole("textbox", { name: "Browser address" }).fill(url)
     await page.getByRole("textbox", { name: "Browser address" }).press("Enter")
     await expect(
       page.getByRole("tab", { name: "Excerpt source", exact: true }),
     ).toBeVisible()
-    const chooseSelectionCommand = (label: string) =>
-      application.evaluate(
-        async ({ Menu, webContents }, { url, label }) => {
+    const source = await embedded
+    await source.waitForURL(url)
+    const quote = source.locator("#quote")
+    const chooseSelectionCommand = async (label: string) => {
+      await quote.selectText()
+      const menu = await application.evaluateHandle(
+        ({ Menu, webContents }, { url, label }) => {
           const contents = webContents
             .getAllWebContents()
             .find((contents) => contents.getURL() === url)
           if (!contents) throw new Error("Missing embedded browser")
-          contents.focus()
-          const point: { x: number; y: number } =
-            await contents.executeJavaScript(`(() => {
-              const range = document.createRange()
-              range.selectNodeContents(document.getElementById("quote"))
-              const selection = window.getSelection()
-              selection.removeAllRanges()
-              selection.addRange(range)
-              const rect = range.getClientRects()[0]
-              return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
-            })()`)
-          const command = Promise.withResolvers<() => void>()
+          // Only intercept AppKit presentation. Choose the enabled item from
+          // the real menu built in response to Chromium's context-menu event.
           const originalPopup = Menu.prototype.popup
-          const timeout = setTimeout(
-            () =>
-              command.reject(new Error("The page did not open a context menu")),
-            10_000,
-          )
-          try {
-            // Playwright targets Chromium. At the AppKit presentation boundary,
-            // choose the enabled item from the menu Electron actually built.
-            Menu.prototype.popup = function (options) {
-              Menu.prototype.popup = originalPopup
-              const item = this.items.find(
-                (item) => item.label === label && item.enabled && item.visible,
-              )
-              if (!item) {
-                command.reject(
-                  new Error(`Missing context menu command: ${label}`),
-                )
-                return
-              }
-              command.resolve(() => item.click({}, options?.window, contents))
-            }
-            const click = { ...point, button: "right" as const }
-            contents.sendInputEvent({ ...click, type: "mouseDown" })
-            contents.sendInputEvent({ ...click, type: "mouseUp" })
-            const choose = await command.promise
-            choose()
-          } finally {
-            clearTimeout(timeout)
+          let choose: (() => void) | undefined
+          Menu.prototype.popup = function (options) {
             Menu.prototype.popup = originalPopup
+            const item = this.items.find(
+              (item) => item.label === label && item.enabled && item.visible,
+            )
+            choose = () => {
+              if (!item)
+                throw new Error(`Missing context menu command: ${label}`)
+              item.click({}, options?.window, contents)
+            }
+          }
+          return {
+            opened: () => !!choose,
+            choose: () => choose?.(),
+            restore: () => {
+              Menu.prototype.popup = originalPopup
+            },
           }
         },
         { url, label },
       )
+      try {
+        // Target the embedded renderer directly. Electron's sendInputEvent
+        // depends on the host window having OS focus at dispatch time.
+        await quote.click({ button: "right" })
+        await expect
+          .poll(() => menu.evaluate((popup) => popup.opened()))
+          .toBe(true)
+        await menu.evaluate((popup) => popup.choose())
+      } finally {
+        await menu.evaluate((popup) => popup.restore())
+        await menu.dispose()
+      }
+    }
     await chooseSelectionCommand("Add to conversation")
     const main = page
       .locator("main")
