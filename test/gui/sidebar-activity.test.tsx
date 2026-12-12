@@ -254,7 +254,7 @@ describe("sidebar Activity View UI", () => {
     expect(screen.getByText("Projects")).toBeDefined()
   })
 
-  it("keeps read chats sticky in Priority until Clear read chats sweeps them into date buckets", async () => {
+  it("keeps read chats sticky in Priority until Remove read chats from Priority sweeps them into date buckets", async () => {
     const now = new Date()
     const yesterday = new Date(
       now.getFullYear(),
@@ -295,9 +295,9 @@ describe("sidebar Activity View UI", () => {
     const user = userEvent.setup()
     render(<App />)
 
-    // Before reading, Clear read chats button is not shown.
+    // Before reading, Remove read chats from Priority button is not shown.
     expect(
-      screen.queryByRole("button", { name: "Clear read chats" }),
+      screen.queryByRole("button", { name: "Remove read chats from Priority" }),
     ).toBeNull()
     const prioritySection = screen.getByRole("region", { name: "Priority" })
     expect(
@@ -306,7 +306,7 @@ describe("sidebar Activity View UI", () => {
       }),
     ).toBeDefined()
 
-    // Clicking marks it read; it stays in Priority and reveals Clear read chats.
+    // Clicking marks it read; it stays in Priority and reveals Remove read chats from Priority.
     await user.click(
       within(prioritySection).getByRole("button", {
         name: "Unread from yesterday",
@@ -319,7 +319,7 @@ describe("sidebar Activity View UI", () => {
       ),
     ).toBeDefined()
     const clearButton = screen.getByRole("button", {
-      name: "Clear read chats",
+      name: "Remove read chats from Priority",
     })
 
     // Switching to another chat still keeps it in Priority until explicitly cleared.
@@ -331,10 +331,10 @@ describe("sidebar Activity View UI", () => {
       ),
     ).toBeDefined()
 
-    // Clicking Clear read chats sweeps it into Yesterday and shows empty Priority note.
+    // Clicking Remove read chats from Priority sweeps it into Yesterday and shows empty Priority note.
     await user.click(clearButton)
     expect(
-      screen.queryByRole("button", { name: "Clear read chats" }),
+      screen.queryByRole("button", { name: "Remove read chats from Priority" }),
     ).toBeNull()
     expect(
       within(screen.getByRole("region", { name: "Priority" })).getByText(
@@ -385,8 +385,10 @@ describe("sidebar Activity View UI", () => {
     )
     await user.click(screen.getByRole("menuitem", { name: "Mark all as read" }))
 
-    // Both chats stay in Priority as read until Clear read chats is clicked.
-    const clearButton = screen.getByRole("button", { name: "Clear read chats" })
+    // Both chats stay in Priority as read until Remove read chats from Priority is clicked.
+    const clearButton = screen.getByRole("button", {
+      name: "Remove read chats from Priority",
+    })
     await user.click(clearButton)
     expect(screen.getByText("Nothing needs attention")).toBeDefined()
 
@@ -411,12 +413,12 @@ describe("sidebar Activity View UI", () => {
       ),
     ).toBeDefined()
     expect(
-      screen.queryByRole("button", { name: "Clear read chats" }),
+      screen.queryByRole("button", { name: "Remove read chats from Priority" }),
     ).toBeNull()
 
     fireEvent.keyDown(window, { key: "Escape", shiftKey: true })
     expect(
-      screen.getByRole("button", { name: "Clear read chats" }),
+      screen.getByRole("button", { name: "Remove read chats from Priority" }),
     ).toBeDefined()
   })
 
@@ -586,7 +588,9 @@ describe("sidebar Activity View UI", () => {
           { sessionId: "b1", rolloutId: "rollout_b1", completionSeq: 5 },
         ]),
     )
-    await user.click(screen.getByRole("button", { name: "Clear read chats" }))
+    await user.click(
+      screen.getByRole("button", { name: "Remove read chats from Priority" }),
+    )
     await user.click(
       screen.getByRole("button", { name: "Activity view options" }),
     )

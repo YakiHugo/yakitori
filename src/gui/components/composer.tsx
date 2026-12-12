@@ -25,7 +25,6 @@ import {
   textInputDraft,
   trimInputDraft,
 } from "../input-draft.ts"
-import { usePreferencesStore } from "../store/preferences-store.ts"
 import {
   useExecutionView,
   useSessionStore,
@@ -123,7 +122,6 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
     (state) => state.restoringModelSelectionFor,
   )
   const inFlightActions = useSessionStore((state) => state.inFlightActions)
-  const sendShortcut = usePreferencesStore((state) => state.sendShortcut)
   const sessionId = useSessionStore((state) => state.selection.sessionId)
   const commandPanel = useUiOverlayStore((state) => state.commandPanel)
   const closeCommandPanel = useUiOverlayStore(
@@ -340,15 +338,6 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       onAttachmentError={setAttachmentError}
       fileSearchRoot={fileSearchCwd}
       commands={nativeComposerCommands(t)}
-      placeholder={
-        sessionId === undefined
-          ? t("Describe what you want to work on")
-          : activeTurnId !== undefined
-            ? sendShortcut === "enter"
-              ? t("Steer this turn · ⌘ / Ctrl + Enter queues for the next")
-              : t("⌘ / Ctrl + Enter steers · Shift + ⌘ / Ctrl + Enter queues")
-            : t("Ask anything")
-      }
     />
   )
 }

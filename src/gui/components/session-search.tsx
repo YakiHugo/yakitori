@@ -144,7 +144,7 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
             setArchived(event.target.checked)
           }}
         />
-        {t("Search archived conversations")}
+        {t("Include archived sessions")}
       </label>
       <section
         ref={list}

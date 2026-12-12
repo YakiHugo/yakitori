@@ -61,8 +61,8 @@
 .conversation-surface[data-empty] .composer-card {
   box-shadow: 0 1px 3px rgb(0 0 0 / 6%);
 }
-.conversation-surface[data-empty] .composer-card:focus-within {
-  border-color: var(--input);
+.composer-card:focus-within {
+  border-color: var(--ring);
 }
 .conversation-surface[data-empty] .prompt-editor .ProseMirror {
   min-height: 56px;
@@ -78,7 +78,7 @@
   float: left;
   height: 0;
   pointer-events: none;
-  color: color-mix(in oklab, var(--muted-foreground) 65%, transparent);
+  color: var(--muted-foreground);
 }
 .prompt-skill {
   display: inline;

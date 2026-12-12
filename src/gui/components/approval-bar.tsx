@@ -2,16 +2,23 @@ import { destructiveMcpToolReason } from "../../protocol/permissions.ts"
 import type { ExecutionEntry } from "../execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { permissionPresentation } from "../permission-presentation.ts"
-import { ApprovalPrompt } from "./approval-prompt.tsx"
+import { ApprovalPrompt, ApprovalTarget } from "./approval-prompt.tsx"
 
 export function ApprovalRequests({
+  owner,
   pending,
   isResolving,
   onResolve,
 }: Readonly<{
+  owner: string
   pending: readonly Pick<
     Extract<ExecutionEntry, { kind: "permission" }>,
-    "permissionRequestId" | "turnId" | "action" | "subject" | "reason"
+    | "permissionRequestId"
+    | "turnId"
+    | "action"
+    | "subject"
+    | "workingDirectory"
+    | "reason"
   >[]
   isResolving(id: string): boolean
   onResolve(turnId: string, id: string, behavior: "allow" | "deny"): void
@@ -20,7 +27,7 @@ export function ApprovalRequests({
   if (pending.length === 0) return null
 
   return (
-    <div>
+    <div className="approval-requests">
       {pending.map((entry) => {
         const busy = isResolving(entry.permissionRequestId)
         const { title, defaultReason } = permissionPresentation(entry.action, t)
@@ -37,6 +44,7 @@ export function ApprovalRequests({
                 : t("Permission · {0}: {1}", title, entry.subject)
             }
             title={t("Permission · {0}", title)}
+            owner={owner}
             resolving={busy}
             options={[
               { id: "allow" as const, label: t("Allow") },
@@ -46,13 +54,9 @@ export function ApprovalRequests({
               onResolve(entry.turnId, entry.permissionRequestId, behavior)
             }
           >
-            {entry.subject !== undefined && (
-              <p className="truncate text-xs text-muted-foreground">
-                {entry.subject}
-              </p>
-            )}
+            <ApprovalTarget entry={entry} />
             {reason !== undefined && (
-              <p className="text-xs text-muted-foreground">{reason}</p>
+              <p className="whitespace-pre-wrap text-caption">{reason}</p>
             )}
           </ApprovalPrompt>
         )

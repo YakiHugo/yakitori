@@ -214,6 +214,10 @@ export function ContextExcerpts({
       150,
     )
   }
+  const label =
+    excerpts.length === 1
+      ? t("1 annotation")
+      : t("{0} annotations", excerpts.length)
   return (
     <div
       data-excerpt-ui=""
@@ -224,7 +228,7 @@ export function ContextExcerpts({
         type="button"
         ref={trigger}
         className="context-excerpt-pill"
-        aria-label={`${excerpts.length} ${excerpts.length === 1 ? "annotation" : "annotations"}`}
+        aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={Boolean(summary && open)}
         onMouseEnter={() => {
@@ -239,7 +243,7 @@ export function ContextExcerpts({
         }}
       >
         <MessageSquareQuote size={14} />
-        {excerpts.length} {excerpts.length === 1 ? "annotation" : "annotations"}
+        {label}
       </button>
       {open
         ? createPortal(

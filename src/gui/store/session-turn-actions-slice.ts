@@ -288,7 +288,9 @@ export function createSessionTurnActions(
                 error.code === undefined ||
                 error.code === "internal_error"
               ) {
-                throw new Error(UNCONFIRMED_INPUT_NOTICE, { cause: error })
+                if (isCurrentSelection(selection))
+                  set({ message: UNCONFIRMED_INPUT_NOTICE })
+                return
               }
               inputRecoveryMemory.acknowledgeAdmission(pendingAdmission)
               rejectedAdmissions.delete(pendingAdmission.requestId)

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import type { AgentSummary } from "../../protocol/agents.ts"
+import { translate } from "../i18n/use-translation.ts"
 import { executionEntries } from "../execution-view.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
@@ -58,7 +59,7 @@ export function useSessionAgents(
               error:
                 error instanceof Error
                   ? error.message
-                  : "Could not load subagents.",
+                  : translate("Could not load subagents."),
             }))
         },
       )
@@ -83,23 +84,25 @@ export function useSessionAgents(
   }
 }
 
-export function agentStatusLabel(status: AgentSummary["status"]): string {
-  if (typeof status === "object")
-    return "completed" in status
-      ? status.reason === undefined
-        ? "Completed"
-        : `Completed · ${status.reason}`
-      : "Failed"
-  switch (status) {
-    case "pending_init":
-      return "Starting"
-    case "running":
-      return "Working"
-    case "interrupted":
-      return "Interrupted"
-    case "shutdown":
-      return "Closed"
-    case "not_found":
-      return "Unavailable"
-  }
+export function agentStatus(status: AgentSummary["status"]) {
+  if (typeof status !== "object") return status
+  return "completed" in status ? "completed" : "failed"
+}
+
+export function agentStatusLabel(status: AgentSummary["status"]) {
+  if (typeof status === "object" && "completed" in status && status.reason)
+    return status.reason === "truncated"
+      ? "Completed · truncated"
+      : "Completed · refused"
+  return (
+    {
+      pending_init: "Starting",
+      running: "Working",
+      interrupted: "Interrupted",
+      shutdown: "Closed",
+      not_found: "Unavailable",
+      completed: "Completed",
+      failed: "Failed",
+    } as const
+  )[agentStatus(status)]
 }

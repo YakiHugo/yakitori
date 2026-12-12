@@ -1,5 +1,6 @@
 import { PanelRight, Pause, Play, Target, Trash2, Undo2, X } from "lucide-react"
-import { type ReactNode, useEffect, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
+import type { ApiSessionDetail } from "../../protocol/application.ts"
 import {
   GoalStatus,
   type GoalStatus as GoalStatusValue,
@@ -7,6 +8,8 @@ import {
 import type { Message, Translate } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useSessionStore, useUiOverlayStore } from "../store/renderer-stores.ts"
+import { selectCurrentThreadId } from "../store/session-state.ts"
+import { useThreadScopeState } from "../store/thread-scope-store.ts"
 import { Button } from "./ui/button.tsx"
 
 export function GoalBar() {
@@ -84,65 +87,60 @@ export function GoalBar() {
   )
 }
 
-export function GoalEditor() {
+export function useGoalEditor(enabled: boolean) {
+  const session = useSessionStore((state) =>
+    state.hydratingSessionId === undefined ? state.selectedSession : undefined,
+  )
+  const revision = useUiOverlayStore((state) => state.goalDialogRevision)
+  const [closed, setClosed] = useState(revision)
+  if (closed === revision) return
+  if (!enabled || !session) {
+    setClosed(revision)
+    return
+  }
+  const close = () => setClosed(revision)
+  return {
+    close,
+    view: <GoalForm key={session.id} session={session} close={close} />,
+  }
+}
+
+function GoalForm({
+  session,
+  close,
+}: Readonly<{ session: ApiSessionDetail; close(): void }>) {
   const { t } = useTranslation()
-  const session = useSessionStore((state) => state.selectedSession)
+  const apiBase = useSessionStore((state) => state.apiBase)
   const setGoal = useSessionStore((state) => state.setGoal)
-  const goalDialogRevision = useUiOverlayStore(
-    (state) => state.goalDialogRevision,
-  )
-  const [open, setOpen] = useState(false)
-  const [seenRevision, setSeenRevision] = useState(goalDialogRevision)
-  const [draft, setDraft] = useState(session?.goal?.objective ?? "")
-  const [savedObjective, setSavedObjective] = useState(
-    session?.goal?.objective ?? "",
-  )
-  const [budgetDraft, setBudgetDraft] = useState(
-    session?.goal?.tokenBudget?.toString() ?? "",
-  )
-  const [savedBudget, setSavedBudget] = useState(budgetDraft)
   const saving = useSessionStore((state) =>
-    state.inFlightActions.has(`goal:${session?.id}`),
+    state.inFlightActions.has(`goal:${session.id}`),
   )
   const [now, setNow] = useState(() => Date.now())
-  const [editorSessionId, setEditorSessionId] = useState(session?.id)
-  const [lastSyncedGoal, setLastSyncedGoal] = useState(session?.goal)
-  if (session?.id !== editorSessionId) {
-    setEditorSessionId(session?.id)
-    setLastSyncedGoal(session?.goal)
-    setDraft(session?.goal?.objective ?? "")
-    setSavedObjective(session?.goal?.objective ?? "")
-    setBudgetDraft(session?.goal?.tokenBudget?.toString() ?? "")
-    setSavedBudget(session?.goal?.tokenBudget?.toString() ?? "")
-  }
-  // Follow clears and replacements that arrive from the goal bar or another
-  // client while the editor is open, unless the user has unsaved edits.
-  if (session?.goal !== lastSyncedGoal) {
-    setLastSyncedGoal(session?.goal)
-    if (
-      draft.trim() === savedObjective.trim() &&
-      budgetDraft.trim() === savedBudget.trim()
-    ) {
-      setDraft(session?.goal?.objective ?? "")
-      setSavedObjective(session?.goal?.objective ?? "")
-      setBudgetDraft(session?.goal?.tokenBudget?.toString() ?? "")
-      setSavedBudget(session?.goal?.tokenBudget?.toString() ?? "")
-    }
-  }
-  if (goalDialogRevision !== seenRevision) {
-    setSeenRevision(goalDialogRevision)
-    setOpen(true)
-    setDraft(session?.goal?.objective ?? "")
-    setSavedObjective(session?.goal?.objective ?? "")
-    setBudgetDraft(session?.goal?.tokenBudget?.toString() ?? "")
-    setSavedBudget(session?.goal?.tokenBudget?.toString() ?? "")
-  }
+  const objective = useRef<HTMLTextAreaElement>(null)
+  // Restore focus after a single-column editor has revealed the conversation.
   useEffect(() => {
-    if (!open) return
+    const trigger = document.activeElement
+    objective.current?.focus({ preventScroll: true })
+    return () => {
+      if (trigger instanceof HTMLElement && trigger.isConnected)
+        trigger.focus({ preventScroll: true })
+    }
+  }, [])
+  useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(timer)
-  }, [open])
-  if (!open || session === undefined) return null
+  }, [])
+
+  // Keep unsaved fields across layout changes without masking live updates.
+  const threadId = useSessionStore(selectCurrentThreadId)
+  const [edits, setEdits] = useThreadScopeState<{
+    objective?: string
+    budget?: string
+  }>(`${apiBase}:${threadId}`, "goal.edits", {})
+  const savedObjective = session.goal?.objective ?? ""
+  const savedBudget = session.goal?.tokenBudget?.toString() ?? ""
+  const draft = edits.objective ?? savedObjective
+  const budgetDraft = edits.budget ?? savedBudget
   const dirty =
     draft.trim() !== savedObjective.trim() ||
     budgetDraft.trim() !== savedBudget.trim()
@@ -156,9 +154,9 @@ export function GoalEditor() {
   return (
     <aside
       aria-label={t("Goal editor")}
-      className="goal-editor flex w-[22rem] shrink-0 flex-col border-l bg-background"
+      className="goal-editor flex min-w-0 flex-col border-l bg-background"
     >
-      <div className="goal-editor-header flex h-12 items-center justify-between gap-2 border-b px-3">
+      <div className="goal-editor-header flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3">
         <span className="truncate text-sm text-muted-foreground">
           {updatedAgoLabel(session.goal?.updatedAt, now, t)}
         </span>
@@ -166,7 +164,7 @@ export function GoalEditor() {
           <button
             type="button"
             aria-label={t("Close goal editor")}
-            onClick={() => setOpen(false)}
+            onClick={close}
             className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <X className="size-4" />
@@ -176,10 +174,7 @@ export function GoalEditor() {
             variant="ghost"
             size="sm"
             disabled={!dirty || saving}
-            onClick={() => {
-              setDraft(savedObjective)
-              setBudgetDraft(savedBudget)
-            }}
+            onClick={() => setEdits({})}
           >
             <Undo2 />
             {t("Revert")}
@@ -208,12 +203,11 @@ export function GoalEditor() {
                 )
                   return
                 const saved = useSessionStore.getState().selectedSession?.goal
-                setSavedObjective(saved?.objective ?? "")
-                setSavedBudget(
-                  saved?.tokenBudget === tokenBudget
-                    ? budgetDraft.trim()
-                    : (saved?.tokenBudget?.toString() ?? ""),
+                if (
+                  saved?.objective === text &&
+                  (saved.tokenBudget ?? null) === tokenBudget
                 )
+                  setEdits((current) => (current === edits ? {} : current))
               })
             }}
           >
@@ -222,9 +216,12 @@ export function GoalEditor() {
         </div>
       </div>
       <textarea
+        ref={objective}
         aria-label={t("Goal")}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) =>
+          setEdits({ ...edits, objective: event.target.value })
+        }
         placeholder={t("What should this conversation accomplish?")}
         className="min-h-0 flex-1 resize-none bg-transparent px-4 py-3 text-sm outline-none"
       />
@@ -238,7 +235,9 @@ export function GoalEditor() {
           min="1"
           step="1"
           value={budgetDraft}
-          onChange={(event) => setBudgetDraft(event.target.value)}
+          onChange={(event) =>
+            setEdits({ ...edits, budget: event.target.value })
+          }
           aria-invalid={!validBudget}
           aria-describedby="goal-token-budget-help"
           placeholder={t("No token budget")}

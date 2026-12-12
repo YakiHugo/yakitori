@@ -168,7 +168,6 @@
   padding: 6px 8px;
   font-size: 13px;
   color: var(--muted-foreground);
-  opacity: 0.7;
   user-select: none;
 }
 .sidebar-session-meta {
@@ -246,21 +245,27 @@
 .sidebar-list-more {
   padding-left: 32px;
 }
-.sidebar-session-status {
-  position: absolute;
-  left: 8px;
-  top: 50%;
+.session-status {
   display: grid;
   place-items: center;
   width: 16px;
   height: 16px;
-  transform: translateY(-50%);
+  flex: none;
   pointer-events: none;
 }
-.sidebar-session-status[data-status="waiting"] {
-  color: light-dark(oklch(0.61 0.15 70), oklch(0.8 0.15 80));
+.sidebar-session .session-status {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
 }
-.sidebar-session-status[data-status="failed"] {
+.session-status[data-status="idle"] {
+  display: none;
+}
+.session-status[data-status="waiting"] {
+  color: light-dark(oklch(0.51 0.13 65), oklch(0.8 0.15 80));
+}
+.session-status[data-status="failed"] {
   color: var(--destructive);
 }
 .sidebar-project .sidebar-row:hover,
@@ -384,6 +389,7 @@
   gap: 10px;
 }
 .subscription-card {
+  overflow-wrap: anywhere;
   padding: 14px;
   border: 1px solid var(--border);
   border-radius: 13px;
@@ -409,7 +415,7 @@
 .subscription-card-header p {
   margin-top: 2px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
 }
 .subscription-note {
   padding: 16px 0 3px;
@@ -458,12 +464,14 @@
   margin-top: 16px;
 }
 .subscription-bucket-label {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 6px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .subscription-bucket-label strong {
   color: var(--muted-foreground);
@@ -501,17 +509,17 @@
   display: block;
   margin-top: 5px;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: 12px;
 }
 .subscription-card-error {
   margin-top: 11px;
   color: var(--destructive);
-  font-size: 10px;
+  font-size: 12px;
 }
 .subscription-card-updated {
   margin-top: 9px;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: 12px;
 }
 .search-result {
   display: block;

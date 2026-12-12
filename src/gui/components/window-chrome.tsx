@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, House, PanelLeft, Settings } from "lucide-react"
-import { type ReactNode, useEffect } from "react"
+import { type ReactNode, type Ref, useEffect } from "react"
 import { useNavigationHistory } from "../hooks/use-navigation-history.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useUiOverlayStore } from "../store/renderer-stores.ts"
@@ -8,12 +8,14 @@ import { SidebarAccountUsage } from "./sidebar-account-usage.tsx"
 
 export function WindowChrome({
   sidebarOpen,
+  sidebarToggle,
   onToggleSidebar,
   heading,
   workspaceToolbar,
   usageAccountId,
 }: Readonly<{
   sidebarOpen: boolean
+  sidebarToggle: Ref<HTMLButtonElement>
   onToggleSidebar(): void
   heading?: ReactNode
   workspaceToolbar?: ReactNode
@@ -96,6 +98,7 @@ export function WindowChrome({
             <ArrowRight size={16} />
           </button>
           <button
+            ref={sidebarToggle}
             type="button"
             className="sidebar-icon"
             aria-label={sidebarOpen ? t("Hide sidebar") : t("Show sidebar")}

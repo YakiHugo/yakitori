@@ -20,7 +20,11 @@ import {
   textInputDraft,
   trimInputDraft,
 } from "../input-draft.ts"
-import type { PendingAdmission, StoredSteer } from "../input-recovery-memory.ts"
+import type {
+  PendingAdmission,
+  StoredSteer,
+  UNCONFIRMED_INPUT_NOTICE,
+} from "../input-recovery-memory.ts"
 import type { SessionStream } from "../lib/rpc-client.ts"
 import { createSessionStreamCache } from "./session-stream-cache.ts"
 
@@ -48,7 +52,7 @@ export type SessionStoreData = {
   composerFocusRevision: number
   execution: ExecutionViewState
   inFlightActions: ReadonlySet<string>
-  message: string | undefined
+  message: string | typeof UNCONFIRMED_INPUT_NOTICE | undefined
   modelSelections: Record<string, ModelSelection>
   restoringModelSelectionFor: string | undefined
   // The active session's live composer state. Drafts of inactive sessions
@@ -264,6 +268,13 @@ function initialModelSelections(): Record<string, ModelSelection> {
   } catch {
     return {}
   }
+}
+
+// Recovery reminders belong to the composer, never to a failed sidebar action.
+export function sessionTaskError({
+  message,
+}: Pick<SessionStoreData, "message">) {
+  return typeof message === "string" ? message : undefined
 }
 
 export function errorMessage(error: unknown, fallback: string): string {

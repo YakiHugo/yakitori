@@ -22,6 +22,7 @@ import type { SessionStreamHandlers } from "../../src/gui/lib/rpc-client.ts"
 import {
   useSessionStore,
   useSidebarStore,
+  useUiOverlayStore,
 } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
@@ -29,6 +30,10 @@ import {
   useWorkspaceStore,
 } from "../../src/gui/store/workspace-store.ts"
 import type { ApiProject, ApiSessionDetail } from "../../src/server/protocol.ts"
+import {
+  computerPreviewCatalog,
+  computerPreviewFrame,
+} from "../fixtures/computer-preview.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
 
@@ -41,6 +46,7 @@ const rpc = vi.hoisted(() => ({
   subscribeToSidebarChanges: () => () => {},
   subscribeToEngineSessionChanges: () => () => {},
   subscribeToEngineSummaries: () => () => {},
+  subscribeToComputerStatusChanges: () => () => {},
   openSessionStream: vi.fn(
     (_id: string, _after: number, _handlers: SessionStreamHandlers) => ({
       close() {},
@@ -76,9 +82,6 @@ vi.mock("../../src/gui/components/workspace-files.tsx", () => ({
 }))
 vi.mock("../../src/gui/components/workspace-changes.tsx", () => ({
   WorkspaceChanges: ({ cwd }: { cwd: string }) => <p>Changes at {cwd}</p>,
-}))
-vi.mock("../../src/gui/components/computer-panel.tsx", () => ({
-  ComputerPanel: () => <p>Computer view</p>,
 }))
 vi.mock("../../src/gui/components/browser-panel.tsx", () => ({
   BrowserPanel: ({ tabId, onSelection }: BrowserPanelProps) => {
@@ -183,6 +186,7 @@ beforeEach(() => {
   })
   setTestRendererState({
     ...createInitialSessionState(),
+    settingsSection: undefined,
     projects: [project("project-one", "/project/one")],
     currentProject: "project-one",
   })
@@ -399,11 +403,11 @@ it("moves tab selection and focus with arrow, Home, and End keys", async () => {
 
   for (const [key, name, content] of [
     ["{ArrowRight}", "Files", "Files at /project/one"],
-    ["{ArrowRight}", "Computer", "Computer view"],
+    ["{ArrowRight}", "Computer", "Computer use"],
     ["{ArrowRight}", "Changes", "Changes at /project/one"],
-    ["{ArrowLeft}", "Computer", "Computer view"],
+    ["{ArrowLeft}", "Computer", "Computer use"],
     ["{Home}", "Changes", "Changes at /project/one"],
-    ["{End}", "Computer", "Computer view"],
+    ["{End}", "Computer", "Computer use"],
   ] as const) {
     await user.keyboard(key)
     const selected = screen.getByRole("tab", { name, selected: true })
@@ -418,6 +422,38 @@ it("moves tab selection and focus with arrow, Home, and End keys", async () => {
         .every((tab) => tab.tabIndex === -1),
     ).toBe(true)
   }
+})
+
+it("releases a live preview while settings cover the selected computer tab", async () => {
+  rpc.request.mockImplementation(async (method: string) => {
+    if (method === "computer/status")
+      return {
+        available: true,
+        connected: true,
+        permissions: { accessibility: true, screenRecording: true },
+      }
+    if (method === "computer/preview/catalog") return computerPreviewCatalog
+    if (method === "computer/preview/capture") return computerPreviewFrame()
+    return {}
+  })
+  useWorkspaceStore.getState().addTab("computer")
+  render(
+    <WorkspaceFrame>
+      <main />
+    </WorkspaceFrame>,
+  )
+  await screen.findByText("Owned fixture window")
+  fireEvent.click(screen.getByRole("button", { name: "Start preview" }))
+  await screen.findByRole("img", { name: "Live computer preview" })
+  const capture = rpc.request.mock.calls.find(
+    ([method]) => method === "computer/preview/capture",
+  )
+  act(() => useUiOverlayStore.getState().openSettings())
+  expect(rpc.request).toHaveBeenCalledWith("computer/preview/stop", {
+    viewerId: capture?.[1].viewerId,
+  })
+  act(() => useUiOverlayStore.getState().closeSettings())
+  await screen.findByRole("img", { name: "Live computer preview" })
 })
 
 it("restores each session's workspace tabs and roots across selection changes", async () => {
@@ -764,6 +800,33 @@ it("clears the localized unread indicator from the parent, tab and history when 
     within(sidebar).queryByRole("status", { name: "有未读回复" }),
   ).toBeNull()
   expect(within(tab).queryByRole("status", { name: "有未读回复" })).toBeNull()
+  act(() => useUiOverlayStore.getState().openSettings())
+  act(() => {
+    stream.onSnapshot({
+      session: { ...child, latestCompletionSeq: 9, seq: 9 },
+      completedTurns: [],
+    })
+    useSidebarStore.setState({
+      sessionsByProject: {
+        "": {
+          sessions: [
+            {
+              ...parent,
+              title: "代码审阅",
+              sideChats: [{ ...summary, latestCompletionSeq: 9 }],
+            },
+          ],
+        },
+      },
+    })
+  })
+  expect(
+    within(sidebar).getByRole("status", { name: "有未读回复" }),
+  ).toBeDefined()
+  act(() => useUiOverlayStore.getState().closeSettings())
+  expect(
+    within(sidebar).queryByRole("status", { name: "有未读回复" }),
+  ).toBeNull()
   await user.click(screen.getByRole("tab", { name: "新建标签页" }))
   expect(
     within(screen.getByRole("group", { name: child.title })).queryByRole(
@@ -1260,10 +1323,25 @@ it("rebinds native shortcuts to the selected session and releases listeners on u
   }
 })
 
+it("a workspace shortcut reveals the requested tab while editing a goal", () => {
+  setTestRendererState({
+    selection: { sessionId: "session-two" },
+    selectedSession: session("session-two", "/project/two"),
+  })
+  render(<WorkspaceFrame>Conversation</WorkspaceFrame>)
+  act(() => useUiOverlayStore.getState().openGoalDialog())
+  const goal = screen.getByRole("textbox", { name: "Goal" })
+  expect(document.activeElement).toBe(goal)
+  fireEvent.keyDown(goal, { key: "p", metaKey: true })
+  expect(screen.queryByRole("textbox", { name: "Goal" })).toBeNull()
+  expect(screen.getByText("Files at /project/two")).toBeTruthy()
+})
+
 it("Escape closes the model picker before a narrow workspace and ignores key repeats", async () => {
+  measuredWidth = 799
   Object.defineProperty(window, "innerWidth", {
     configurable: true,
-    value: 1000,
+    value: 847,
   })
   render(
     <WorkspaceFrame>
@@ -1304,9 +1382,10 @@ it("Escape closes the model picker before a narrow workspace and ignores key rep
 })
 
 it("Escape dismisses conversation find before a narrow workspace", () => {
+  measuredWidth = 799
   Object.defineProperty(window, "innerWidth", {
     configurable: true,
-    value: 1000,
+    value: 847,
   })
   const containerRef = createRef<HTMLDivElement>()
   const contentRef = createRef<HTMLDivElement>()

@@ -227,7 +227,7 @@ it("does not append an old page after the archive filter changes", async () => {
   )
   expect(finishPage).toBeDefined()
   fireEvent.click(
-    screen.getByRole("checkbox", { name: "Search archived conversations" }),
+    screen.getByRole("checkbox", { name: "Include archived sessions" }),
   )
   await screen.findByRole("button", { name: /Archived/ })
   await act(async () => finishPage?.({ data: [summary("Old page")] }))

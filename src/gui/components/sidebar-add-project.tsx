@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { startNewEngineSession } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import { sessionTaskError } from "../store/session-state.ts"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
 
 export function AddProjectButton() {
@@ -100,7 +101,7 @@ export function CreateProjectDialog({
                 close()
               } else {
                 setError(
-                  useSessionStore.getState().message ??
+                  sessionTaskError(useSessionStore.getState()) ??
                     t("Could not create the project. Try again."),
                 )
               }

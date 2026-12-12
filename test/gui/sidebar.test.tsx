@@ -228,10 +228,10 @@ describe("sidebar", () => {
       screen.getByRole("region", { name: "Subscription settings" }),
     ).toBeDefined()
     expect(screen.getByText("Pro plan")).toBeDefined()
-    expect(screen.getByText("42% used")).toBeDefined()
+    expect(screen.getByText("58% remaining")).toBeDefined()
     expect(
       screen.getByRole("progressbar", {
-        name: "Codex · 5-hour limit: 42% used",
+        name: "Codex · 5-hour limit: 58% remaining",
       }),
     ).toBeDefined()
     expect(

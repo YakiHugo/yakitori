@@ -152,7 +152,7 @@ html[data-desktop="macos"]
   .window-heading {
     margin-left: 6px;
   }
-  .window-session-heading button[title="Open parent session"] {
+  .window-session-heading .parent-session-link {
     max-width: 80px;
   }
 }

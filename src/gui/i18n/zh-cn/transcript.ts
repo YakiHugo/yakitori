@@ -78,8 +78,20 @@ export const zhCNTranscript = {
   Patch: "补丁",
   "PDF preview unavailable": "PDF 预览不可用",
   "Command execution": "执行命令",
-  "Runs a command with the host user’s access to files, processes, and the network.":
-    "以当前系统用户的权限运行命令，可访问文件、进程和网络。",
+  "Runs as the current user with access to files, processes, environment variables and the network.":
+    "以当前系统用户的权限运行，可访问文件、进程、环境变量和网络。",
+  "Main chat": "主聊",
+  Subagent: "子代理",
+  "Working directory": "工作目录",
+  command: "命令",
+  "working directory": "工作目录",
+  "request target": "请求目标",
+  "Show full text": "展开全文",
+  "Collapse text": "收起全文",
+  queued: "排队中",
+  "1 more message queued": "另有 1 条消息排队中",
+  "{0} more messages queued": "另有 {0} 条消息排队中",
+  "Collapse queue": "收起队列",
   "File change": "修改文件",
   "Changes files with the host user’s permissions.":
     "以当前系统用户的权限修改文件。",

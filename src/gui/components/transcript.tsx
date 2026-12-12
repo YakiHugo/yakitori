@@ -59,6 +59,7 @@ export function Transcript({
   }, [apiBase, sessionId, selectionRevision, historyRevision])
   return (
     <NativeConversationPane
+      sessionTitle={session?.title}
       scope={{
         sessionId,
         threadId,

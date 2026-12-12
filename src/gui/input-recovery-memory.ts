@@ -159,5 +159,4 @@ function normalizeApiBase(value: string): string {
   return url.toString()
 }
 
-export const UNCONFIRMED_INPUT_NOTICE =
-  "Sending status is unconfirmed. This input has not been resent."
+export const UNCONFIRMED_INPUT_NOTICE = Symbol("unconfirmed-input")

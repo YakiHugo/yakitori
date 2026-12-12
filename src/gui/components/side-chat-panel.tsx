@@ -50,11 +50,13 @@ function readPosition(key: string): ReadingPosition {
 
 export function SideChatPanel({
   tab,
+  activeTitle,
   cwd,
   apiBase,
   active,
 }: Readonly<{
   tab: ChatTab
+  activeTitle?: string | undefined
   cwd?: string | undefined
   apiBase: string
   active: boolean
@@ -158,7 +160,13 @@ export function SideChatPanel({
   useEffect(() => {
     if (focus) useWorkspaceStore.getState().consumeChatFocus(tabId, focus)
   }, [tabId, focus])
+  const title = activeTitle ?? tab.title
   const composer = {
+    sideChatTarget: title
+      ? t("Send to side chat · {0}", title)
+      : tab.ordinal && tab.ordinal > 1
+        ? t("Send to side chat {0}", tab.ordinal)
+        : t("Send to side chat"),
     draft: tab.draft,
     excerpts: tab.excerpts,
     excerptOwnerId: `side:${tabId}`,
@@ -259,6 +267,7 @@ export function SideChatPanel({
       ) : (
         <NativeConversationPane
           {...surface}
+          sessionTitle={tab.title}
           scope={{
             sessionId,
             threadId,

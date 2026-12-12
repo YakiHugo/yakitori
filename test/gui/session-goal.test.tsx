@@ -4,11 +4,15 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadGoal } from "../../src/core/goal.ts"
 import { UserMessageCell } from "../../src/gui/components/cells/user-message-cell.tsx"
-import { GoalBar, GoalEditor } from "../../src/gui/components/session-goal.tsx"
+import {
+  GoalBar,
+  useGoalEditor,
+} from "../../src/gui/components/session-goal.tsx"
 import {
   useSessionStore,
   useUiOverlayStore,
 } from "../../src/gui/store/renderer-stores.ts"
+import { clearThreadScopes } from "../../src/gui/store/thread-scope-store.ts"
 import type {
   ApiSessionDetail,
   ApiSetGoalRequest,
@@ -56,6 +60,7 @@ const session: ApiSessionDetail = {
 }
 
 beforeEach(() => {
+  clearThreadScopes()
   fakeRef.current = new FakeRpcClient()
   useSessionStore.setState({
     selection: { sessionId: session.id },
@@ -83,6 +88,10 @@ beforeEach(() => {
   }
 })
 afterEach(cleanup)
+
+function GoalEditor() {
+  return useGoalEditor(true)?.view ?? null
+}
 
 describe("session goal", () => {
   it("marks the originating goal message without offering a goal action", () => {

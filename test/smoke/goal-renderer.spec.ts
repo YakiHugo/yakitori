@@ -209,6 +209,34 @@ test("goal dock keeps output separate and long objectives readable", async ({
         })
       }
     }
+
+    const editGoal = goal.getByRole("button", { name: "Edit goal" })
+    await editGoal.click()
+    const editor = page.getByRole("complementary", { name: "Goal editor" })
+    for (const width of [1280, 1155, 1154, 800, 390]) {
+      await page.setViewportSize({ width, height: 800 })
+      await expect(
+        page.locator(".conversation-transcript-viewport"),
+      ).toBeVisible({
+        visible: width >= 1155,
+      })
+      await expect(
+        editor.getByRole("button", { name: "Save", exact: true }),
+      ).toBeInViewport({ ratio: 1 })
+      expect(
+        await editor.evaluate((node) => node.scrollWidth <= node.clientWidth),
+      ).toBe(true)
+      await page.screenshot({
+        path: testInfo.outputPath(`editor-${width}.png`),
+        animations: "disabled",
+      })
+    }
+    await editor.getByRole("button", { name: "Close goal editor" }).click()
+    await expect(editGoal).toBeFocused()
+    await editGoal.click()
+    await expect(editor).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(editGoal).toBeFocused()
   } finally {
     await server.close()
   }

@@ -377,7 +377,7 @@ export function SidebarActivityView({
           <TooltipTrigger asChild>
             <button
               type="button"
-              aria-label={t("Clear read chats")}
+              aria-label={t("Remove read chats from Priority")}
               className="sidebar-icon sidebar-activity-action"
               onClick={clearReadChats}
             >
@@ -391,7 +391,7 @@ export function SidebarActivityView({
             </button>
           </TooltipTrigger>
           <TooltipContent side="bottom" sideOffset={6}>
-            {t("Clear read chats")}
+            {t("Remove read chats from Priority")}
           </TooltipContent>
         </Tooltip>
       )}

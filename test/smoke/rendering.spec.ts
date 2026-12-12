@@ -606,15 +606,64 @@ test("conversation scrolls at the page edge while the project overview stays on 
   await expect(viewport).toBeHidden()
   await expect(showOverview).toBeHidden()
   await expect(showContext).toBeHidden()
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  const appearance = page.getByRole("combobox", { name: "Appearance" })
+  await expect(appearance).toBeVisible()
+  await expect(workspace).toBeHidden()
+  await page.screenshot({
+    path: testInfo.outputPath("expanded-settings.png"),
+    animations: "disabled",
+  })
+  await appearance.click()
+  await page.keyboard.press("Escape")
+  await expect(appearance).toBeFocused()
+  await page.getByRole("button", { name: "Back to app" }).click()
+  await expect(
+    page.getByRole("tab", { name: "Changes", selected: true }),
+  ).toBeVisible()
+  await expect(viewport).toBeHidden()
   await page.getByRole("button", { name: "Restore workspace size" }).click()
   await expect(viewport).toBeVisible()
   await expect(showOverview).toBeVisible()
   await expect(showContext).toBeVisible()
+  await expect
+    .poll(async () => (await workspace.boundingBox())?.width)
+    .toBe(split.width)
+  const mainInput = page.getByRole("textbox", { name: "Message the Mate" })
+  await mainInput.fill("/goal")
+  await page.getByRole("button", { name: "Send", exact: true }).click()
+  const goalInput = page.getByRole("textbox", { name: "Goal", exact: true })
+  await goalInput.fill("Keep this goal draft.")
+  await mainInput.fill("Keep this conversation draft.")
+  for (const width of [960, 1100, 1440]) {
+    await page.setViewportSize({ width, height: 600 })
+    await expect(workspace).toBeHidden()
+    await expect(goalInput).toHaveValue("Keep this goal draft.")
+    await expect(mainInput).toHaveText("Keep this conversation draft.")
+    await expect
+      .poll(async () => (await viewport.boundingBox())?.width ?? 0)
+      .toBeGreaterThanOrEqual(480)
+    await expect(goalInput).toBeInViewport({ ratio: 1 })
+    await expect(
+      page.getByRole("button", { name: "Save", exact: true }),
+    ).toBeInViewport({ ratio: 1 })
+    if (width === 1100)
+      await page.screenshot({
+        path: testInfo.outputPath("goal-docked.png"),
+        animations: "disabled",
+      })
+  }
+  await goalInput.press("Escape")
+  await expect(
+    page.getByRole("tab", { name: "Changes", selected: true }),
+  ).toBeVisible()
+  await page.setViewportSize({ width: 1480, height: 960 })
   await page.getByRole("button", { name: "Hide workspace" }).click()
   await page.getByRole("textbox", { name: "Message the Mate" }).fill("/goal")
   await page.getByRole("button", { name: "Send", exact: true }).click()
   const goalEditor = page.getByRole("complementary", { name: "Goal editor" })
   await expect(goalEditor).toBeVisible()
+  await expect(goalInput).toHaveValue("Keep this goal draft.")
   const goalBox = await goalEditor.boundingBox()
   const transcriptBox = await viewport.boundingBox()
   if (!goalBox || !transcriptBox) throw new Error("Session panels are missing.")
@@ -675,6 +724,56 @@ test("the workspace drawer remains clickable over the new conversation", async (
   await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible()
   await page.getByRole("textbox", { name: "Message the Mate" }).fill("Draft")
   await page.getByRole("button", { name: "Send", exact: true }).click({ trial: true })
+})
+
+test("Escape dismisses the foremost drawer and leaves docked panes intact", async ({
+  page,
+  renderingApp: _renderingApp,
+}) => {
+  const showSidebar = page.getByRole("button", {
+    name: "Show sidebar",
+    exact: true,
+  })
+  const hideSidebar = page.getByRole("button", {
+    name: "Hide sidebar",
+    exact: true,
+  })
+  const showWorkspace = page.getByRole("button", {
+    name: "Show workspace",
+    exact: true,
+  })
+  const workspace = page.getByRole("complementary", {
+    name: "Workspace",
+    exact: true,
+  })
+  await page.setViewportSize({ width: 1024, height: 700 })
+  await showWorkspace.click()
+  for (const width of [1024, 1087, 848, 847]) {
+    await page.setViewportSize({ width, height: 700 })
+    await showSidebar.click()
+    await hideSidebar.dispatchEvent("keydown", {
+      key: "Escape",
+      isComposing: true,
+    })
+    await expect(hideSidebar).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(showSidebar).toBeFocused()
+    await expect(workspace).toBeVisible()
+    await page.keyboard.press("Escape")
+    if (width === 847) {
+      await expect(showWorkspace).toBeFocused()
+      await expect(workspace).toBeHidden()
+    } else await expect(workspace).toBeVisible()
+  }
+  await page.setViewportSize({ width: 1088, height: 700 })
+  await showWorkspace.click()
+  for (const width of [1088, 1179, 1180]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect(hideSidebar).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(hideSidebar).toBeVisible()
+    await expect(workspace).toBeVisible()
+  }
 })
 
 test("workspace tabs and actions share the titlebar and stay reachable at the minimum width", async ({

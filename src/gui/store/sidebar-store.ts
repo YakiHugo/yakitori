@@ -16,6 +16,7 @@ import {
   type AppRpcClient,
   getAppRpcClient,
 } from "../lib/rpc-client.ts"
+import { type SessionStoreData, sessionTaskError } from "./session-state.ts"
 
 // The sidebar loads each expanded Project's sessions independently; the empty
 // key holds the All sessions view, including sessions without a live project.
@@ -458,7 +459,7 @@ type SidebarHost = {
     selectedSession: ApiSessionDetail | undefined
     selection: { sessionId?: string }
     unsentSessionByProject: Readonly<Record<string, string>>
-    message: string | undefined
+    message: SessionStoreData["message"]
     inFlightActions: ReadonlySet<string>
   }
   setMessage(message: string | undefined): void
@@ -622,7 +623,7 @@ export function createSidebarStore(
           host.setMessage(undefined)
         }
         if (!completed) {
-          sidebarQueueError = host.read().message
+          sidebarQueueError = sessionTaskError(host.read())
           if (
             previousSidebar !== undefined &&
             pinChange !== undefined &&

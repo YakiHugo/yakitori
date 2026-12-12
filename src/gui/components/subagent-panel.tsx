@@ -266,28 +266,34 @@ function ChildTrace({
         )
       : undefined
   const status = error
-    ? t("Unavailable")
+    ? "unavailable"
     : loading
-      ? t("Loading trace")
+      ? "loading"
       : pending.length > 0
-        ? t("Awaiting approval")
+        ? "waiting"
         : view.activeTurnId
           ? view.activeRetry
-            ? t("Retrying")
-            : t("Working")
+            ? "retrying"
+            : "running"
           : latestTerminal?.kind === "turn_terminal"
-            ? latestTerminal.state === "failed"
-              ? t("Failed")
-              : latestTerminal.state === "cancelled"
-                ? t("Cancelled")
-                : latestTerminal.state === "truncated"
-                  ? "Completed · truncated"
-                  : latestTerminal.state === "refused"
-                    ? "Completed · refused"
-                    : t("Interrupted")
+            ? latestTerminal.state
             : Object.values(view.turnTimings).some((turn) => turn.completedAt)
-              ? t("Completed")
-              : t("Idle")
+              ? "completed"
+              : "idle"
+  const statusLabel = {
+    unavailable: "Unavailable",
+    loading: "Loading trace",
+    waiting: "Awaiting approval",
+    retrying: "Retrying",
+    running: "Working",
+    failed: "Failed",
+    cancelled: "Cancelled",
+    truncated: "Completed · truncated",
+    refused: "Completed · refused",
+    interrupted: "Interrupted",
+    completed: "Completed",
+    idle: "Idle",
+  } as const
   const blocks = useMemo(() => {
     const assistants = new Map<
       string,
@@ -442,7 +448,7 @@ function ChildTrace({
         </div>
         <span className="subagent-status" data-status={status} role="status">
           <span data-running={Boolean(view.activeTurnId)} />
-          {status}
+          {t(statusLabel[status])}
         </span>
       </header>
       <div className="subagent-trace-surface">
@@ -574,6 +580,7 @@ function ChildTrace({
         </p>
       ) : null}
       <ApprovalRequests
+        owner={`${t("Subagent")} · ${session?.title ?? sessionId}`}
         pending={pending}
         isResolving={(id) =>
           pending.some(

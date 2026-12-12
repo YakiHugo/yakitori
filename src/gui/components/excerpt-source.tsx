@@ -4,6 +4,7 @@ import type {
   ContextExcerpt,
   ContextSource,
 } from "../../protocol/input-context.ts"
+import { useTranslation } from "../i18n/use-translation.ts"
 
 export const editExcerptEvent = "yakitori:edit-excerpt"
 const highlightName = "yakitori-excerpts"
@@ -155,6 +156,7 @@ export function messageExcerptOwner(sessionId: string, messageId: string) {
 export function ExcerptSourceLayer({
   items,
 }: Readonly<{ items: readonly ExcerptHighlight[] }>) {
+  const { t } = useTranslation()
   const [located, setLocated] = useState<
     (ExcerptHighlight & { rectangles: Rect[] })[]
   >([])
@@ -295,7 +297,7 @@ export function ExcerptSourceLayer({
                 key={`${ownerId}:${excerpt.id}`}
                 type="button"
                 className="excerpt-marker"
-                aria-label={`Open excerpt ${number} in ${conversation}`}
+                aria-label={t("Open excerpt {0} in {1}", number, conversation)}
                 title={[conversation, excerpt.comment]
                   .filter(Boolean)
                   .join(" · ")}

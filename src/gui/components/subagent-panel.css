@@ -34,7 +34,7 @@
 }
 .subagent-task h3 {
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 500;
   line-height: 1.6;
 }
@@ -51,7 +51,7 @@
   gap: 6px;
   flex-shrink: 0;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .subagent-status > span {
   width: 5px;
@@ -62,8 +62,8 @@
 .subagent-status > [data-running="true"] {
   background: var(--foreground);
 }
-.subagent-status[data-status="Failed"],
-.subagent-status[data-status="Unavailable"] {
+.subagent-status[data-status="failed"],
+.subagent-status[data-status="unavailable"] {
   color: var(--destructive);
 }
 .subagent-trace-surface {
@@ -106,7 +106,7 @@
   margin-top: 12px;
 }
 .subagent-task cite {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted-foreground);
   font-style: normal;
 }
@@ -137,7 +137,7 @@
   transition: transform 150ms ease;
 }
 .subagent-activity-trigger > span {
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   opacity: 0.7;
 }

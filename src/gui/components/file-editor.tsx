@@ -247,8 +247,11 @@ export function DiscardFileDialog({
         onCancel()
       }}
     >
-      <h2 id="discard-file-title" className="text-base font-semibold">
-        Discard changes to {name}?
+      <h2
+        id="discard-file-title"
+        className="text-base font-semibold wrap-anywhere"
+      >
+        {t("Discard changes to {0}?", name)}
       </h2>
       <p className="mt-2 text-sm text-muted-foreground">
         {t("Your unsaved edits will be lost.")}
@@ -263,7 +266,7 @@ export function DiscardFileDialog({
         </button>
         <button
           type="button"
-          className="rounded-lg bg-destructive px-3 py-2 text-sm text-white"
+          className="rounded-lg bg-danger-fill px-3 py-2 text-sm text-danger-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           onClick={onDiscard}
         >
           {t("Discard changes")}
