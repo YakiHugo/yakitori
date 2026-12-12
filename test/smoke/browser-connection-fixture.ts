@@ -12,6 +12,7 @@ export const test = base.extend<{ connection: BrowserDocumentConnection }>({
       {
         isDestroyed: () => page.isClosed(),
         isLoadingMainFrame: () => false,
+        getZoomFactor: () => 1,
         isDevToolsOpened: () => false,
         getURL: () => page.url(),
         debugger: {

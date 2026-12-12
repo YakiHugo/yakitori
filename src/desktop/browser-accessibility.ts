@@ -68,10 +68,13 @@ const interactiveRoles = new Set([
   "gridcell",
 ])
 
+export const browserSnapshotNodeLimit = 1000
+const browserSnapshotByteLimit = 128 * 1024
+
 export function browserAccessibility(
   payload: unknown,
   document: BrowserDocumentIdentity,
-  issueRef: () => string,
+  issueRef: (backendNodeId: number) => string,
   options: Readonly<{
     interactiveOnly?: boolean
     scopeBackendId?: number
@@ -263,20 +266,11 @@ export function browserAccessibility(
       .replaceAll(">", "\\u003e")
       .replaceAll("\u2028", "\\u2028")
       .replaceAll("\u2029", "\\u2029")
-  const nodes: JsonObject[] = []
-  const lines: string[] = []
-  const references = new Map<string, BrowserControlReference>()
-  const displayed = rows.toReversed().map((row) => ({ row, depth: 0 }))
-  let bytes = 0
-  while (displayed.length) {
-    const entry = displayed.pop()
-    if (!entry) break
-    const { row, depth } = entry
-    if (options.interactiveOnly && !retained.has(row)) continue
+  const render = (row: Row, depth: number) => {
     const ref =
       row.backendNodeId !== undefined &&
       !["RootWebArea", "StaticText"].includes(row.role)
-        ? issueRef()
+        ? issueRef(row.backendNodeId)
         : undefined
     const node: JsonObject = {
       depth,
@@ -295,8 +289,10 @@ export function browserAccessibility(
       "disabled",
       "focused",
       "required",
+      "invalid",
     ].flatMap((key) => {
       const value = row.properties[key]
+      if (key === "invalid" && (value === "false" || value === false)) return []
       return value === undefined ? [] : [key.concat("=", text(value))]
     })
     const role = /^[A-Za-z][A-Za-z0-9_-]{0,79}$/.test(row.role)
@@ -313,21 +309,125 @@ export function browserAccessibility(
       ].join(" ")
     const size =
       Buffer.byteLength(JSON.stringify(node)) + Buffer.byteLength(line) + 2
-    if (nodes.length >= 1000 || bytes + size > 128 * 1024) {
-      truncated = true
-      break
+    return { node, line, size, ref }
+  }
+
+  type Entry = {
+    row: Row
+    depth: number
+    parent: Entry | undefined
+    inDialog: boolean
+    priority: number
+    rendered?: ReturnType<typeof render>
+    scope?: string
+  }
+  const displayed: { row: Row; parent?: Entry }[] = rows
+    .toReversed()
+    .map((row) => ({ row }))
+  const entries: Entry[] = []
+  while (displayed.length) {
+    const next = displayed.pop()
+    if (!next) break
+    const { row, parent } = next
+    if (options.interactiveOnly && !retained.has(row)) continue
+    const dialog = ["alert", "alertdialog", "dialog"].includes(row.role)
+    const { invalid, focused, selected } = row.properties
+    let priority = 4
+    if (dialog || focused === true || (invalid && invalid !== "false"))
+      priority = 0
+    else if (parent?.inDialog || selected === true) priority = 1
+    else if (
+      row.editable ||
+      row.role === "button" ||
+      (!row.interactive && row.backendNodeId && row.children.length)
+    )
+      priority = 2
+    else if (row.interactive || row.role === "heading") priority = 3
+    const entry: Entry = {
+      row,
+      parent,
+      depth: parent ? parent.depth + 1 : 0,
+      inDialog: dialog || parent?.inDialog === true,
+      priority,
     }
-    bytes += size
+    entries.push(entry)
+    for (const child of row.children.toReversed())
+      displayed.push({ row: child, parent: entry })
+  }
+
+  // Select whole rows, then emit them in document order. Small snapshots keep
+  // their original reference numbering and spend nothing on truncation hints.
+  const fitRows = (ordered: Entry[], budget: number) => {
+    const visible = new Set<Entry>()
+    for (const entry of ordered) {
+      if (visible.size === browserSnapshotNodeLimit) break
+      entry.rendered ??= render(entry.row, entry.depth)
+      if (entry.rendered.size > budget) break
+      budget -= entry.rendered.size
+      visible.add(entry)
+    }
+    return visible
+  }
+  const hint = (count: number, controls: number, scope?: string) =>
+    `… ${count} nodes omitted (${controls} interactive). ` +
+    (scope
+      ? `Inspect a skipped region with snapshot scopeRef=${scope}.`
+      : options.interactiveOnly
+        ? "Use screenshot or text."
+        : "Try snapshot interactiveOnly=true.")
+  let visible =
+    entries.length > browserSnapshotNodeLimit
+      ? new Set<Entry>()
+      : fitRows(entries, browserSnapshotByteLimit)
+  if (visible.size < entries.length) {
+    truncated = true
+    // Keep the ancestors of a late focused control with it, even if thousands
+    // of links precede its dialog. Stable sorting keeps parents before children.
+    for (const entry of entries.toReversed())
+      if (entry.parent)
+        entry.parent.priority = Math.min(entry.priority, entry.parent.priority)
+    // A browser reference is e followed by up to 16 decimal digits.
+    const reserve =
+      Buffer.byteLength(
+        hint(entries.length, entries.length, "e9999999999999999"),
+      ) + 1
+    visible = fitRows(
+      entries.toSorted((left, right) => left.priority - right.priority),
+      browserSnapshotByteLimit - reserve,
+    )
+  }
+
+  const nodes: JsonObject[] = []
+  const lines: string[] = []
+  const references = new Map<string, BrowserControlReference>()
+  const omissions = new Map<string, number>()
+  let omittedControls = 0
+  for (const entry of entries) {
+    const { row, parent } = entry
+    if (parent?.scope) entry.scope = parent.scope
+    if (!visible.has(entry) || !entry.rendered) {
+      if (row.interactive) omittedControls++
+      if (entry.scope)
+        omissions.set(entry.scope, (omissions.get(entry.scope) ?? 0) + 1)
+      continue
+    }
+    const { line, node, ref } = entry.rendered
     lines.push(line)
     nodes.push(node)
-    if (ref && row.backendNodeId !== undefined)
+    if (ref && row.backendNodeId !== undefined) {
       references.set(ref, {
         editable: row.editable,
         backendNodeId: row.backendNodeId,
         document,
       })
-    for (const child of row.children.toReversed())
-      displayed.push({ row: child, depth: depth + 1 })
+      if (row.backendNodeId !== options.scopeBackendId) entry.scope = ref
+    }
+  }
+  if (visible.size < entries.length) {
+    const largest = [...omissions].sort((left, right) => right[1] - left[1])[0]
+    lines.push(
+      hint(entries.length - visible.size, omittedControls, largest?.[0]),
+    )
   }
   return { nodes, references, outline: lines.join("\n"), truncated }
 }

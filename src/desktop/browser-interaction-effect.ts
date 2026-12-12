@@ -1,4 +1,5 @@
 import { clearTimeout, setTimeout } from "node:timers"
+import { isJsonObject, type JsonObject } from "../protocol/json.ts"
 import type { BrowserFrameReadCommand } from "./browser-protocol.ts"
 
 export type BrowserObservedInteraction =
@@ -7,6 +8,97 @@ export type BrowserObservedInteraction =
   | "scroll"
   | "press"
   | "drag_drop"
+
+// Runs in the isolated world for both viewport scrolling and a wheel event.
+// A wheel can bubble from a control to a parent scroller or the document.
+export function sampleBrowserScroll(this: Element | null) {
+  const root = document.scrollingElement
+  let node = this instanceof Element ? this : null
+  if (!root || (node && !node.isConnected)) return []
+  function position(element: Element, depth: number) {
+    const viewport = element === root
+    const style = getComputedStyle(element)
+    const x = viewport ? window.scrollX : element.scrollLeft
+    const y = viewport ? window.scrollY : element.scrollTop
+    const width = Math.max(0, element.scrollWidth - element.clientWidth)
+    const height = Math.max(0, element.scrollHeight - element.clientHeight)
+    // In right-to-left containers scrollLeft ranges from -width to zero.
+    const left = style.direction === "rtl" ? -width : 0
+    const top = style.flexDirection === "column-reverse" ? -height : 0
+    return {
+      depth,
+      x,
+      y,
+      atLeft: x <= left,
+      atRight: x >= left + width,
+      atTop: y <= top,
+      atBottom: y >= top + height,
+    }
+  }
+  const positions = []
+  // Use the same bounded ancestor walk as the interaction sampler.
+  for (let depth = 0; node && node !== root && depth < 16; depth++) {
+    const style = getComputedStyle(node)
+    if (
+      (node.scrollHeight > node.clientHeight &&
+        /^(auto|scroll|overlay)$/.test(style.overflowY)) ||
+      (node.scrollWidth > node.clientWidth &&
+        /^(auto|scroll|overlay)$/.test(style.overflowX))
+    )
+      positions.push(position(node, depth))
+    const tree = node.getRootNode()
+    node = node.parentElement ?? (tree instanceof ShadowRoot ? tree.host : null)
+  }
+  positions.push(position(root, -1))
+  return positions
+}
+
+type ScrollPositions = ReturnType<typeof sampleBrowserScroll>
+
+function isScrollPositions(value: unknown): value is ScrollPositions {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (position: unknown) =>
+        isJsonObject(position) &&
+        ["depth", "x", "y"].every((key) => typeof position[key] === "number") &&
+        ["atLeft", "atRight", "atTop", "atBottom"].every(
+          (key) => typeof position[key] === "boolean",
+        ),
+    )
+  )
+}
+
+export function browserScrollReceipt(
+  before: unknown,
+  after: unknown,
+): JsonObject {
+  if (!isScrollPositions(before) || !isScrollPositions(after))
+    throw new Error("Invalid browser scroll positions.")
+  if (
+    !after.length ||
+    before.length !== after.length ||
+    after.some((position, index) => position.depth !== before[index]?.depth)
+  )
+    return { scroll: { target: "unknown" } }
+  const positions = after.map(({ depth, x, y, ...bounds }, index) => {
+    const previous = before[index]
+    if (!previous) throw new Error("Missing initial scroll position.")
+    return {
+      target: depth === -1 ? "viewport" : "container",
+      deltaX: x - previous.x,
+      deltaY: y - previous.y,
+      ...bounds,
+    }
+  })
+  const moved = positions.find(
+    ({ deltaX, deltaY }) => deltaX !== 0 || deltaY !== 0,
+  )
+  return {
+    effect: moved ? "changed" : "none",
+    scroll: moved ?? positions[0] ?? { target: "unknown" },
+  }
+}
 
 // This function runs in the target's isolated world. Only the digest crosses CDP.
 function sampleInteraction(
@@ -43,18 +135,6 @@ function sampleInteraction(
       add(active.value.length)
       add(active.selectionStart)
       add(active.selectionEnd)
-    }
-  }
-  if (action === "scroll") {
-    add(window.scrollX)
-    add(window.scrollY)
-    let node = target
-    for (let n = 0; node && n < 16; n++) {
-      add(node.scrollLeft)
-      add(node.scrollTop)
-      const tree: Node = node.getRootNode()
-      node =
-        node.parentElement ?? (tree instanceof ShadowRoot ? tree.host : null)
     }
   }
   if (action === "hover" && target) {
@@ -118,7 +198,7 @@ export class BrowserInteractionEffects {
       y?: number
     },
     action: BrowserObservedInteraction,
-  ): Promise<() => Promise<"changed" | "none" | undefined>> {
+  ): Promise<() => Promise<JsonObject>> {
     const { frameId, sessionId, objectId, x, y } = address
     let contextId: number | undefined
     const read = async (wanted: () => boolean) => {
@@ -127,7 +207,10 @@ export class BrowserInteractionEffects {
           "Runtime.callFunctionOn",
           {
             objectId,
-            functionDeclaration: sampleInteraction.toString(),
+            functionDeclaration:
+              action === "scroll"
+                ? sampleBrowserScroll.toString()
+                : sampleInteraction.toString(),
             arguments: [{ value: action }],
             returnByValue: true,
             silent: true,
@@ -163,15 +246,19 @@ export class BrowserInteractionEffects {
     }
     const initial = await this.#sample(read)
     return async () => {
-      if (initial === undefined) return
-      const after = await this.#sample(read)
-      if (after !== undefined) return initial === after ? "none" : "changed"
+      const after = initial === undefined ? undefined : await this.#sample(read)
+      if (action === "scroll")
+        return Array.isArray(initial) && Array.isArray(after)
+          ? browserScrollReceipt(initial, after)
+          : { scroll: { target: "unknown" } }
+      if (after === undefined) return {}
+      return { effect: initial === after ? "none" : "changed" }
     }
   }
 
   async #sample(
     read: (wanted: () => boolean) => Promise<unknown>,
-  ): Promise<number | undefined> {
+  ): Promise<number | ScrollPositions | undefined> {
     if (this.#pending) return
     // A native modal can pause the renderer after input was acknowledged. Bound
     // diagnostic latency and allow only one outstanding read on this connection.
@@ -193,7 +280,8 @@ export class BrowserInteractionEffects {
         typeof reply.result === "object" &&
         reply.result !== null &&
         "value" in reply.result &&
-        typeof reply.result.value === "number"
+        (typeof reply.result.value === "number" ||
+          isScrollPositions(reply.result.value))
       )
         return reply.result.value
       throw new Error("Chromium returned an invalid interaction state sample.")

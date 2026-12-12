@@ -2,7 +2,21 @@ import {
   type BrowserCaptureRequest,
   BrowserControlError,
 } from "../protocol/desktop-browser.ts"
-import type { JsonObject } from "../protocol/events.ts"
+
+export type BrowserPageImage = Readonly<{
+  imageBase64: string
+  capture: {
+    mode: BrowserCaptureRequest["mode"]
+    zoom: number
+    source: { x: number; y: number; width: number; height: number }
+    width: number
+    height: number
+    mimeType: string
+    quality: number
+    cssPixelsPerImagePixel?: { x: number; y: number }
+    ref?: string
+  }
+}>
 
 export async function captureBrowserPage(
   input: Exclude<BrowserCaptureRequest, { mode: "ref" }>,
@@ -11,7 +25,7 @@ export async function captureBrowserPage(
     params?: Record<string, unknown>,
   ) => Promise<unknown>,
   zoom: number,
-): Promise<JsonObject> {
+): Promise<BrowserPageImage> {
   const object = (value: unknown): Record<string, unknown> => {
     if (typeof value !== "object" || value === null || Array.isArray(value))
       throw new Error("Chromium returned invalid screenshot data.")
@@ -112,6 +126,14 @@ export async function captureBrowserPage(
           mode: input.mode,
           zoom,
           source: { x, y, width, height },
+          ...(input.mode === "viewport"
+            ? {
+                cssPixelsPerImagePixel: {
+                  x: width / encoded.info.width,
+                  y: height / encoded.info.height,
+                },
+              }
+            : {}),
           width: encoded.info.width,
           height: encoded.info.height,
           mimeType: "image/jpeg",
