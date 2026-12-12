@@ -1,5 +1,5 @@
 import { Check, LoaderCircle, Monitor, RefreshCw, Unplug } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   type ComputerUseStatus,
   computerUseServerName,
@@ -13,6 +13,12 @@ import { ComputerLivePreview } from "./computer-live-preview.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
 import { Button } from "./ui/button.tsx"
 
+type ComputerMethod =
+  | "computer/status"
+  | "computer/connect"
+  | "computer/disconnect"
+  | "computer/takeover"
+
 export function ComputerPanel({
   apiBase,
   active = true,
@@ -22,8 +28,21 @@ export function ComputerPanel({
 }) {
   const { t } = useTranslation()
   const [status, setStatus] = useState<ComputerUseStatus>()
-  const [pending, setPending] = useState(false)
-  const [takingOver, setTakingOver] = useState(false)
+  const inFlight = useRef<
+    { apiBase: string; method: ComputerMethod } | undefined
+  >(undefined)
+  const [operation, setOperation] = useState<ComputerMethod>()
+  const pending = operation !== undefined
+  const takingOver = operation === "computer/takeover"
+  const canTakeOver =
+    status?.connected ||
+    status?.inputOwner ||
+    operation === "computer/status" ||
+    takingOver
+  const ready =
+    status?.connected &&
+    status.permissions?.accessibility &&
+    status.permissions.screenRecording
   const [error, setError] = useState<string>()
   const [preview, setPreview] = useState(false)
   const screenshot = useSessionStore((state) => {
@@ -62,31 +81,44 @@ export function ComputerPanel({
         }
       : undefined
   const run = useCallback(
-    async (
-      method:
-        | "computer/status"
-        | "computer/connect"
-        | "computer/disconnect"
-        | "computer/takeover",
-    ) => {
-      setPending(true)
-      setTakingOver(method === "computer/takeover")
+    async (method: ComputerMethod) => {
+      // Reopening the panel must not replace a pending takeover with a probe.
+      if (
+        inFlight.current?.apiBase === apiBase &&
+        inFlight.current.method === "computer/takeover"
+      )
+        return
+      const request = { apiBase, method }
+      inFlight.current = request
+      setOperation(method)
       setError(undefined)
       try {
-        setStatus(await getAppRpcClient(apiBase).request(method, {}))
+        const next = await getAppRpcClient(apiBase).request(method, {})
+        if (inFlight.current === request) setStatus(next)
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : String(failure))
+        if (inFlight.current === request)
+          setError(failure instanceof Error ? failure.message : String(failure))
       } finally {
-        setPending(false)
-        setTakingOver(false)
+        if (inFlight.current === request) {
+          inFlight.current = undefined
+          setOperation(undefined)
+        }
       }
     },
     [apiBase],
   )
   useEffect(() => {
     if (!active) return
-    const unsubscribe =
-      getAppRpcClient(apiBase).subscribeToComputerStatusChanges(setStatus)
+    const unsubscribe = getAppRpcClient(
+      apiBase,
+    ).subscribeToComputerStatusChanges((next) => {
+      // A connection change may arrive before an older permission probe.
+      if (inFlight.current?.method === "computer/status") {
+        inFlight.current = undefined
+        setOperation(undefined)
+      }
+      setStatus(next)
+    })
     void run("computer/status")
     return unsubscribe
   }, [active, apiBase, run])
@@ -125,11 +157,13 @@ export function ComputerPanel({
             </p>
           </div>
         </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          {t(
-            "Let Yakitori inspect apps, click, type, and verify what happens on screen. Describe the app and task in your conversation to get started.",
-          )}
-        </p>
+        {ready && !takingOver && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {t(
+              "Let Yakitori inspect apps, click, type, and verify what happens on screen. Describe the app and task in your conversation to get started.",
+            )}
+          </p>
+        )}
         {status?.message && (
           <p className="text-xs leading-relaxed text-muted-foreground">
             {status.message}
@@ -165,11 +199,11 @@ export function ComputerPanel({
               ? t("Disconnect")
               : t("Connect computer")}
         </button>
-        {(status?.connected || status?.inputOwner) && (
+        {canTakeOver && (
           <Button
             variant="outline"
             size="sm"
-            disabled={pending}
+            disabled={takingOver}
             onClick={() => void run("computer/takeover")}
           >
             {takingOver
@@ -177,30 +211,31 @@ export function ComputerPanel({
               : t("Take over computer")}
           </Button>
         )}
-        {status?.available && (
+        {canTakeOver && (
           <p className="text-xs leading-relaxed text-muted-foreground">
             {t(
               "Take over stops the turn using the computer and waits for its input to be released. Reconnect to allow agent control again.",
             )}
           </p>
         )}
-        {status?.connected && (
+        {status?.connected && !takingOver && (
           <div className="space-y-3 border-t pt-4">
             <p className="flex items-center gap-2 text-xs">
-              <Check size={14} />{" "}
-              {status.permissions?.accessibility &&
-              status.permissions.screenRecording
+              {ready && <Check size={14} />}
+              {ready
                 ? t("Ready for your next message")
                 : t("Connected · macOS access required")}
             </p>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {t(
-                "If macOS requests access, enable Screen Recording and Accessibility for Yakitori Computer in System Settings.",
-              )}
-            </p>
+            {!ready && !status.message && (
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {t(
+                  "If macOS requests access, enable Screen Recording and Accessibility for Yakitori Computer in System Settings.",
+                )}
+              </p>
+            )}
           </div>
         )}
-        {status?.connected && (
+        {status?.connected && !takingOver && (
           <ComputerLivePreview
             apiBase={apiBase}
             active={active}
