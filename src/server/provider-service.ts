@@ -21,6 +21,7 @@ import { isDeepStrictEqual } from "node:util"
 import { waitForTurnReadiness } from "../runtime/turn-readiness.ts"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
+import { createCodexClientVersions } from "../runtime/providers/codex-client-version.ts"
 import { ModelNotConfiguredError } from "../runtime/models/configured-models-manager.ts"
 import {
   createProviderContinuationScope,
@@ -69,6 +70,8 @@ function checkDraftSource(
 }
 
 export type ProviderService = {
+  checkCodexVersion(): Promise<void>
+  close(): Promise<void>
   resolveCredential(id: string): Promise<string | undefined>
   readModels(provider: string): Promise<ModelCatalogResponse>
   writeModels(
@@ -150,6 +153,11 @@ export function createProviderService(
   }>,
 ): ProviderService {
   const credentials = createProviderCredentialStore(input.credentialDirectory)
+  const modelsCache = join(input.credentialDirectory, "..", "models-cache")
+  const versions = createCodexClientVersions({
+    directory: join(modelsCache, "versions"),
+    ...(input.now ? { now: input.now } : {}),
+  })
   const history = createProviderConfigurationHistory(
     join(input.credentialDirectory, "..", "provider-history"),
   )
@@ -233,7 +241,8 @@ export function createProviderService(
           const provider = await createSubscriptionProvider(
             id,
             configuration,
-            join(input.credentialDirectory, "..", "models-cache"),
+            modelsCache,
+            versions,
           )
           if (!provider) return []
           const models = createModelSettingsManager(provider.models, () =>
@@ -427,7 +436,7 @@ export function createProviderService(
         throw new ConfigurationError(
           "Connect this CLI account before loading its models.",
         )
-      const refreshing = modelManager(id).refresh({ force: true })
+      const refreshing = refreshAccount(id)
       if (context?.signal)
         await waitForTurnReadiness(refreshing, context.signal)
       else await refreshing
@@ -453,6 +462,26 @@ export function createProviderService(
     if (!registry?.providers.includes(provider))
       throw new ConfigurationError("Provider is not connected.")
     return registry.models(provider, { defaults: true })
+  }
+  const checkCodexVersion = async (forcedAccount?: string) => {
+    if (
+      !Object.values(activeProviders).some((p) => p.info.serviceId === "codex")
+    )
+      return
+    const previous = versions.current()
+    await versions.refresh(forcedAccount !== undefined)
+    if (previous === versions.current()) return
+    await Promise.all(
+      Object.entries(activeProviders).map(async ([id, provider]) => {
+        if (id !== forcedAccount && provider.info.serviceId === "codex")
+          await provider.models.refresh()
+      }),
+    )
+  }
+  const refreshAccount = async (id: string) => {
+    if (activeProviders[id]?.info.serviceId === "codex")
+      await checkCodexVersion(id)
+    await modelManager(id).refresh({ force: true })
   }
   const readModels = async (
     provider: string,
@@ -519,6 +548,8 @@ export function createProviderService(
     }
   }
   return {
+    checkCodexVersion,
+    close: versions.close,
     async resolveCredential(id) {
       const configuration = (await readConfigurations())[requireProviderId(id)]
       return configuration === undefined ? undefined : resolveKey(configuration)
@@ -611,7 +642,7 @@ export function createProviderService(
       return readModels(provider)
     },
     async refreshCatalog(provider) {
-      await modelManager(provider).refresh({ force: true })
+      await refreshAccount(provider)
       input.changed?.()
       return readModels(provider)
     },
@@ -701,7 +732,7 @@ export function createProviderService(
         configuration.authentication === "grok_cli"
       ) {
         signal?.throwIfAborted()
-        const refreshing = modelManager(id).refresh({ force: true })
+        const refreshing = refreshAccount(id)
         if (signal) await waitForTurnReadiness(refreshing, signal)
         else await refreshing
         return read()

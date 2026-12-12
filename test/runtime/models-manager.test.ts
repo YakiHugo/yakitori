@@ -206,6 +206,38 @@ describe("discovering models manager", () => {
     )
   })
 
+  it("serves the cached catalog while a version change queues behind revalidation", async () => {
+    const older = deferred<readonly DiscoveredModel[]>()
+    let version = "1.0.0"
+    let now = 0
+    const discover = vi
+      .fn<() => Promise<readonly DiscoveredModel[]>>()
+      .mockResolvedValueOnce([{ id: "cached" }])
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce([{ id: "new" }])
+    const manager = createDiscoveringModelsManager({
+      provider: "codex",
+      identity: async () => "account",
+      clientVersion: () => version,
+      discover,
+      now: () => now,
+      ttlMs: 100,
+    })
+    await manager.refresh()
+    now = 101
+    await manager.refresh()
+    version = "2.0.0"
+    const models = async () =>
+      (await manager.listModels()).map((model) => model.model)
+    expect(await models()).toEqual(["cached"])
+    const forced = manager.refresh({ force: true })
+    older.resolve([{ id: "old" }])
+    await forced
+    expect(await models()).toEqual(["new"])
+    expect(discover).toHaveBeenCalledTimes(3)
+    expect(discover).toHaveBeenLastCalledWith("2.0.0")
+  })
+
   it("scopes the cached catalog to the account that produced it", async () => {
     let identity = "account_a"
     const revalidation = deferred<readonly DiscoveredModel[]>()

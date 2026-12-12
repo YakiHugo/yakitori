@@ -10,10 +10,8 @@ import {
 } from "../runtime/providers/codex-provider.ts"
 import { resolveGrokModelCredentials } from "../runtime/providers/grok-credentials.ts"
 import { createGrokProvider } from "../runtime/providers/grok-provider.ts"
-import {
-  CODEX_CATALOG_CLIENT_VERSION,
-  discoverCodexModels,
-} from "../runtime/models/model-discovery.ts"
+import { discoverCodexModels } from "../runtime/models/model-discovery.ts"
+import type { CodexClientVersions } from "../runtime/providers/codex-client-version.ts"
 import {
   createModelProvider,
   type ModelProvider,
@@ -29,6 +27,7 @@ export async function createSubscriptionProvider(
   id: string,
   configuration: ProviderConfiguration,
   cacheDirectory: string,
+  versions?: CodexClientVersions,
 ): Promise<ModelProvider | undefined> {
   const path = configuration.credentialPath
   const owner = configuration.credentialOwner
@@ -61,6 +60,7 @@ export async function createSubscriptionProvider(
     (await resolveCodexAccountIdentity({ path })) !== owner
   )
     return undefined
+  await versions?.initialize()
   const backend = resolveProviderBackend({
     ...configuration,
     service: "codex",
@@ -88,7 +88,8 @@ export async function createSubscriptionProvider(
     models: createDiscoveringModelsManager({
       provider: id,
       catalogProvider: "codex",
-      catalogVersion: `${CODEX_CATALOG_CLIENT_VERSION}:${backend.id}`,
+      catalogVersion: backend.id,
+      ...(versions ? { clientVersion: versions.current } : {}),
       async identity() {
         const current = await resolveCodexAccountIdentity({ path })
         if (current !== owner)
@@ -97,7 +98,7 @@ export async function createSubscriptionProvider(
           )
         return catalogScope
       },
-      async discover() {
+      async discover(clientVersion) {
         const token = await resolveCodexAccessToken({
           path,
           ownerIdentity: owner,
@@ -109,10 +110,13 @@ export async function createSubscriptionProvider(
         const models = await discoverCodexModels({
           baseUrl: configuration.baseURL,
           accessToken: token.accessToken,
+          ...(clientVersion ? { clientVersion } : {}),
           ...(token.accountId === undefined
             ? {}
             : { accountId: token.accountId }),
         })
+        if (!models.length)
+          throw new Error("Codex model discovery returned no usable models.")
         return models.map((model) => ({ ...model, provider: id }))
       },
       cacheStore: createFileModelsCacheStore({
