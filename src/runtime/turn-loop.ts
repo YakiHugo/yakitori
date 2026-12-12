@@ -65,7 +65,11 @@ import {
 } from "./models/model.ts"
 import { createModelAttemptTracker } from "./models/model-attempt.ts"
 import { createCompactionReplacementHistory } from "./models/model-context.ts"
-import { completeToolCallHistory, envelope } from "./models/model-history.ts"
+import {
+  completeToolCallHistory,
+  envelope,
+  historyMessageForRequest,
+} from "./models/model-history.ts"
 import { prepareModelMedia } from "./models/model-media.ts"
 import type { ModelClientSession } from "./models/model-provider.ts"
 import { estimateModelRequestBudget } from "./models/model-request-budget.ts"
@@ -662,33 +666,32 @@ async function executeTurnModelLoop(
           },
         }
       }
-      const enabledTools = new Set(
-        input.toolRegistry
-          .trustedToolNames()
-          .filter((name) => turn.requestSettings.enabledTools.includes(name)),
-      )
-      const needsThreadModels =
-        input.options.threadCollaboration !== undefined &&
-        enabledTools.has("create_thread")
-      const needsAgentModels =
-        input.options.agentControl !== undefined &&
-        enabledTools.has("spawn_agent") &&
-        preparedContext.agents?.exposeModelOverrides === true
+      const multiAgent = input.options.agentControl?.runtimeContext(metadata.id)
+      // Depth is fixed for this agent. Temporary slot pressure is checked at spawn.
+      const settings =
+        multiAgent !== undefined && multiAgent.depth >= multiAgent.maxDepth
+          ? {
+              ...turn.requestSettings,
+              enabledTools: turn.requestSettings.enabledTools.filter(
+                (name) => name !== "spawn_agent",
+              ),
+            }
+          : turn.requestSettings
       const modelCatalog =
-        needsThreadModels || needsAgentModels
-          ? await readModelCatalog(turn.requestSettings.target)
+        multiAgent !== undefined &&
+        preparedContext.agents?.exposeModelOverrides === true &&
+        settings.enabledTools.includes("spawn_agent") &&
+        input.toolRegistry.trustedToolNames().includes("spawn_agent")
+          ? await readModelCatalog(settings.target)
           : undefined
       step = captureStepContext({
         ...(preparedContext.skillTool ? { skillTool: preparedContext.skillTool } : {}),
         hasActiveGoal: preparedContext.hasActiveGoal === true,
-        ...(!needsThreadModels || modelCatalog === undefined
-          ? {}
-          : { threadModelOverrides: modelCatalog }),
-        ...(!needsAgentModels || modelCatalog === undefined
+        ...(modelCatalog === undefined
           ? {}
           : { agentModelOverrides: modelCatalog }),
         registry: input.toolRegistry,
-        configuration: turn.requestSettings,
+        configuration: settings,
         ...(wireApi === undefined ? {} : { wireApi }),
         nativePdf,
         ...(modelSession?.serviceId === undefined
@@ -768,13 +771,7 @@ async function executeTurnModelLoop(
         ...(preparedContext.sections === undefined
           ? {}
           : { extensionSections: preparedContext.sections }),
-        ...(input.options.agentControl === undefined
-          ? {}
-          : {
-              multiAgent: input.options.agentControl.runtimeContext(
-                metadata.id,
-              ),
-            }),
+        ...(multiAgent === undefined ? {} : { multiAgent }),
       })
       const compactionEpoch = JSON.stringify([
         configuration,
@@ -1056,7 +1053,8 @@ async function executeTurnModelLoop(
       const stablePrefix = input.session.executionSnapshot(input.execution)
         .context.history
       const messages = completeToolCallHistory(
-        stablePrefix.map(({ item }) => item),
+        stablePrefix.map(historyMessageForRequest),
+        toolPlan.exposes,
       )
       let visibleFileObservations =
         createVisibleFileObservationsFromMessages(messages)
@@ -1091,7 +1089,8 @@ async function executeTurnModelLoop(
           ).context.history
           requestHistoryAnchorItemId = currentHistory.at(-1)?.id
           const history = completeToolCallHistory(
-            currentHistory.map(({ item }) => item),
+            currentHistory.map(historyMessageForRequest),
+            toolPlan.exposes,
           )
           // The retry can now act on newly visible reads. Reads completed
           // during the previous attempt did not authorize that attempt's tools.
@@ -1282,22 +1281,8 @@ async function executeTurnModelLoop(
               ...(input.options.threadCollaboration === undefined
                 ? {}
                 : {
-                    threadCollaboration: input.options.threadCollaboration.bind(
-                      metadata.id,
-                      {
-                        target: executionStep.target,
-                        signal: input.signal,
-                        readModels: () =>
-                          readModelCatalog(executionStep.target),
-                        ...(input.options.modelClient === undefined
-                          ? {}
-                          : {
-                              models: input.options.modelClient.models.bind(
-                                input.options.modelClient,
-                              ),
-                            }),
-                      },
-                    ),
+                    threadCollaboration:
+                      input.options.threadCollaboration.bind(metadata.id),
                   }),
             })
             toolCalls += calls.length

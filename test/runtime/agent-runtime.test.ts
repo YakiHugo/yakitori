@@ -278,10 +278,7 @@ describe("agent runtime", () => {
     }
   })
 
-  it.each([
-    "all",
-    1,
-  ] as const)("carries model compatibility into a child with %s inherited history", async (forkTurns) => {
+  it("forks completed history and model compatibility without unfinished calls or parent grants", async () => {
     const store = new MemoryThreadStore()
     const graph = memoryGraphStore()
     const controls = new Map<string, AgentControl>()
@@ -318,6 +315,42 @@ describe("agent runtime", () => {
               role: "assistant",
               content: [{ type: "text", text: "existing progress" }],
             },
+            {
+              role: "assistant",
+              content: [
+                { type: "tool_call", id: "read", name: "read_file", input: {} },
+              ],
+            },
+            {
+              role: "tool",
+              toolCallId: "read",
+              content: [{ type: "text", text: "existing evidence" }],
+              fileObservations: [
+                {
+                  path: "/source",
+                  kind: "whole_file_read",
+                  sha256: "a".repeat(64),
+                  complete: true,
+                },
+              ],
+            },
+            {
+              role: "assistant",
+              content: [
+                {
+                  type: "tool_call",
+                  id: "pending",
+                  name: "read_file",
+                  input: {},
+                },
+                {
+                  type: "tool_call",
+                  id: "spawn",
+                  name: "spawn_agent",
+                  input: {},
+                },
+              ],
+            },
           ],
         },
       })
@@ -327,7 +360,7 @@ describe("agent runtime", () => {
         taskName: "child",
         message: "continue",
         agentType: "general",
-        forkTurns,
+        forkTurns: "all",
       })
       await control.bind(root.id, TARGET).wait(1_000)
       const context = manager.getThread(child.agentId)?.snapshot().context
@@ -335,11 +368,29 @@ describe("agent runtime", () => {
         manager.getThread(child.agentId)?.snapshot().metadata.projectId,
       ).toBe("project_test")
       expect(context?.previousModel).toEqual(previousModel)
-      if (forkTurns === "all") expect(context?.activeContextTokens).toBe(12_345)
-      else {
-        expect(context?.activeContextTokens).toBeGreaterThan(0)
-        expect(context?.activeContextTokens).toBeLessThan(12_345)
-      }
+      expect(context?.activeContextTokens).toBe(12_345)
+      const inherited = context?.history.map(({ item }) => item) ?? []
+      const parentHistory = root
+        .snapshot()
+        .context.history.map(({ item }) => item)
+      expect(inherited.slice(0, 3)).toEqual(parentHistory.slice(0, 3))
+      expect(inherited[3]).toEqual({
+        role: "tool",
+        toolCallId: "read",
+        content: [{ type: "text", text: "existing evidence" }],
+        fileObservations: [
+          {
+            path: "/source",
+            kind: "ranged_read",
+            sha256: "a".repeat(64),
+            complete: false,
+          },
+        ],
+      })
+      expect(parentHistory[3]).toMatchObject({
+        fileObservations: [{ kind: "whole_file_read", complete: true }],
+      })
+      expect(JSON.stringify(inherited)).not.toMatch(/spawn_agent|pending/)
       expect(
         (await store.readThread(child.agentId))?.rollout.some(
           ({ item }) =>
@@ -352,6 +403,121 @@ describe("agent runtime", () => {
       await manager.shutdown()
     }
   })
+  it("omits spawn at the depth limit but keeps it visible while the last execution slot is occupied", async () => {
+    const provider = createFauxProvider([
+      { content: [{ type: "text", text: "worker done" }] },
+      { content: [{ type: "text", text: "leaf done" }] },
+    ])
+    const controls = new Map<string, AgentControl>()
+    let manager: ThreadManager
+    const runtime = createAgentRuntime({
+      graphStore: memoryGraphStore().store,
+      getThreadManager: () => manager,
+      maxDepth: 2,
+      maxConcurrentAgents: 2,
+    })
+    manager = new ThreadManager({
+      store: new MemoryThreadStore(),
+      createTurnProcessor(stored) {
+        const control = runtime.registerThread(stored)
+        controls.set(stored.metadata.id, control)
+        return createTurnProcessor({
+          stream: provider.stream,
+          agentControl: control,
+          toolRegistry: createToolRegistry(createMultiAgentTools()),
+          loadProjectInstructions: async () => undefined,
+        })
+      },
+    })
+    try {
+      const root = await manager.createThread({
+        initialContext: {
+          sourceThreadId: "source",
+          messages: [
+            {
+              role: "user",
+              content: [{ type: "text", text: "previous request" }],
+            },
+            {
+              role: "assistant",
+              content: [
+                {
+                  type: "tool_call",
+                  id: "search",
+                  name: "tool_search",
+                  toolKind: "tool_search",
+                  input: {},
+                },
+              ],
+            },
+            {
+              role: "tool",
+              toolCallId: "search",
+              content: [{ type: "text", text: "configure_model_sources" }],
+              toolSearch: {
+                tools: [
+                  "configure_model_sources",
+                  "create_thread",
+                  "list_agents",
+                ].map((name) => ({
+                  name,
+                  description: name,
+                  inputSchema: { type: "object" },
+                })),
+              },
+            },
+          ],
+        },
+        workingDirectory: process.cwd(),
+        mateId: "mate_test",
+        mateRevisionId: "mate_revision_test",
+      })
+      const control = controls.get(root.id)
+      if (!control) throw new Error("missing agent control")
+      const task = {
+        message: "inspect",
+        agentType: "general",
+        forkTurns: "all",
+      } as const
+      const parent = control.bind(root.id, TARGET)
+      const worker = await parent.spawn({ ...task, taskName: "worker" })
+      await parent.wait(1_000)
+      const actor = control.bind(worker.agentId, TARGET)
+      const leaf = await actor.spawn({ ...task, taskName: "leaf" })
+      await expect
+        .poll(() => manager.getThread(leaf.agentId)?.agentStatus)
+        .toEqual({ completed: "leaf done" })
+      // The inherited transcript still contains the original search. Replaying
+      // it on the provider wire must not re-advertise parent-only capabilities.
+      const discovery = provider.requests[0]?.messages.find(
+        (message) => message.role === "tool" && message.toolCallId === "search",
+      )
+      expect(discovery).toMatchObject({
+        toolSearch: {
+          tools: [{ name: "list_agents", description: "list_agents" }],
+        },
+      })
+      expect(JSON.stringify(discovery)).not.toMatch(
+        /configure_model_sources|create_thread/,
+      )
+      expect(JSON.stringify(root.snapshot().context.history)).toContain(
+        "create_thread",
+      )
+      const names = provider.requests.map((request) =>
+        request.tools.map(({ name }) => name),
+      )
+      expect(names[0]).toContain("spawn_agent")
+      expect(names[1]).not.toContain("spawn_agent")
+      expect(names[1]).toContain("send_message")
+      expect(JSON.stringify(provider.requests[1]?.messages)).toContain(
+        "Delegation depth 2 has been reached.",
+      )
+    } finally {
+      await runtime.close()
+      await manager.shutdown()
+    }
+  })
+
   it("shares rollout exhaustion across real parent and child Turns", async () => {
     const store = new MemoryThreadStore()
     const graph = memoryGraphStore()

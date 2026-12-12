@@ -338,17 +338,12 @@ describe("application composition", () => {
     },
   )
 
-  it("uses the published model directory for independent task model choices", async () => {
+  it("omits independent session creation from the model tool surface", async () => {
     await withApplicationRoot(async (rootDir, workspace) => {
       const provider = createFauxProvider([
         {
           assertRequest(request) {
-            expect(
-              request.tools.find((tool) => tool.name === "create_thread")
-                ?.inputSchema.properties,
-            ).toMatchObject({
-              model: { enum: ["openai/gpt-6-sol"] },
-            })
+            expect(JSON.stringify(request.tools)).not.toContain("create_thread")
           },
           content: [{ type: "text", text: "healthy model completed" }],
         },
@@ -1519,7 +1514,13 @@ describe("application composition", () => {
         await vi.waitFor(() => {
           expect(sideRequest).toBeDefined()
         })
-        for (const name of [...currentTools, "spawn_agent", "send_message"])
+        for (const name of [
+          ...currentTools,
+          "spawn_agent",
+          "send_message",
+          "configure_model_sources",
+          "create_thread",
+        ])
           expect(sideRequest?.tools.map((tool) => tool.name)).not.toContain(
             name,
           )
@@ -1529,53 +1530,23 @@ describe("application composition", () => {
     })
   })
 
-  it.each([
-    "spawn_agent",
-    "create_thread",
-  ] as const)("%s routes the selected model and effort across providers", async (toolName) => {
+  it("spawn_agent routes the selected model and effort across providers", async () => {
     await withApplicationRoot(async (rootDir, workspace) => {
       const configPath = join(rootDir, "config.toml")
-      // Independent tasks have their own override contract; only spawn is gated.
-      await writeFile(
-        configPath,
-        `${toolName === "create_thread" ? "model_context_window = 600000\nmodel_auto_compact_token_limit = 500000\n" : ""}[agents]\nexpose_model_overrides = ${toolName === "spawn_agent"}\n`,
-      )
+      await writeFile(configPath, "[agents]\nexpose_model_overrides = true\n")
       const delegateInput = {
         message: "independent work",
         model: "beta/shared",
         reasoning_effort: "medium",
-        ...(toolName === "spawn_agent"
-          ? { task_name: "worker", fork_turns: "none" }
-          : { title: "Independent task" }),
+        task_name: "worker",
+        fork_turns: "none",
       }
       const parent = createFauxProvider([
-        ...(toolName === "create_thread"
-          ? [
-              {
-                stopReason: ModelStopReason.ToolUse,
-                content: [
-                  {
-                    type: "tool_call" as const,
-                    id: "discover_thread",
-                    name: "tool_search",
-                    input: { query: "create_thread" },
-                  },
-                ],
-              },
-            ]
-          : []),
         {
           assertRequest(request) {
-            const previous = request.messages.at(-1)
-            const definition =
-              toolName === "create_thread"
-                ? previous?.role === "tool" &&
-                  previous.content[0]?.type === "text"
-                  ? JSON.parse(previous.content[0].text).tools[0]
-                  : undefined
-                : request.tools.find((tool) => tool.name === toolName)
+            const definition = request.tools.find((tool) => tool.name === "spawn_agent")
             expect(definition).toMatchObject({
-              name: toolName,
+              name: "spawn_agent",
               inputSchema: {
                 properties: {
                   model: { enum: ["alpha/shared", "beta/shared"] },
@@ -1589,11 +1560,8 @@ describe("application composition", () => {
             {
               type: "tool_call",
               id: "delegate",
-              name: toolName === "create_thread" ? "use_tool" : toolName,
-              input:
-                toolName === "create_thread"
-                  ? { tool_name: toolName, tool_input: delegateInput }
-                  : delegateInput,
+              name: "spawn_agent",
+              input: delegateInput,
             },
           ],
         },
@@ -1683,7 +1651,7 @@ describe("application composition", () => {
         const child = await application.threadStore.readThread(childId)
         expect(child?.metadata).toMatchObject({
           workingDirectory: await realpath(workspace),
-          ...(toolName === "spawn_agent" ? { parentThreadId: sourceId } : {}),
+          parentThreadId: sourceId,
         })
         const sessions = await application.handlers.listSessions()
         expectOk(sessions)
@@ -1692,39 +1660,7 @@ describe("application composition", () => {
         )
         expect(
           sessions.value.sessions.some((session) => session.id === childId),
-        ).toBe(toolName === "create_thread")
-        if (toolName === "create_thread") {
-          expect(
-            application.threadManager.getThread(sourceId)?.snapshot()
-              .configuration?.modelContextWindowTokens,
-          ).toBe(600_000)
-          expect(
-            application.threadManager.getThread(childId)?.snapshot()
-              .configuration,
-          ).not.toHaveProperty("modelContextWindowTokens")
-          expect(
-            application.threadManager.getThread(childId)?.snapshot()
-              .configuration,
-          ).not.toHaveProperty("modelAutoCompactTokenLimit")
-          expect(child?.metadata.conversationId).toBe(childId)
-          expect(child?.metadata).not.toHaveProperty("parentThreadId")
-          expect(child?.metadata.metadata).not.toHaveProperty("agent")
-          expect(
-            child?.rollout.find(({ item }) => item.type === "turn_context")
-              ?.item,
-          ).toMatchObject({
-            context: {
-              configuration: {
-                approvalPolicy: "always_approve",
-                modelChoice: {
-                  provider: "beta",
-                  model: "shared",
-                  effort: "medium",
-                },
-              },
-            },
-          })
-        }
+        ).toBe(false)
       } finally {
         await application.close()
       }
@@ -1890,8 +1826,10 @@ describe("application composition", () => {
     })
   })
 
-  it("runs spawn_agent through a real child Thread", async () => {
+  it("forks the parent request prefix into a real child without granting root-only tools", async () => {
     await withApplicationRoot(async (rootDir, workspace) => {
+      let parentRequest: ModelRequest | undefined
+      let childRequest: ModelRequest | undefined
       let notificationRequest: ModelRequest | undefined
       const application = await createYakitoriApplication({
         ...testApplicationOptions({ rootDir, workspace }),
@@ -1931,6 +1869,7 @@ describe("application composition", () => {
             return
           }
           if (taskText === "inspect child") {
+            childRequest = request
             yield {
               type: "response",
               response: {
@@ -1943,6 +1882,7 @@ describe("application composition", () => {
           const hasToolResult = request.messages.some(
             (message) => message.role === "tool",
           )
+          if (!hasToolResult) parentRequest = request
           yield {
             type: "response",
             response: hasToolResult
@@ -1959,6 +1899,7 @@ describe("application composition", () => {
                       name: "spawn_agent",
                       input: {
                         task_name: "survey",
+                        fork_turns: "all",
                         message: "inspect child",
                       },
                     },
@@ -1989,6 +1930,18 @@ describe("application composition", () => {
               ?.agentStatus,
           ).toEqual({ completed: "child findings" })
         })
+        expect(parentRequest?.messages.length).toBeGreaterThan(0)
+        expect(childRequest?.messages.slice(0, parentRequest?.messages.length)).toEqual(
+          parentRequest?.messages,
+        )
+        expect(childRequest?.cacheKey).toBe(rootThreadId)
+        expect(parentRequest?.cacheKey).toBe(rootThreadId)
+        expect(JSON.stringify(childRequest?.messages)).not.toContain("tool_spawn_child")
+        const childTools = childRequest?.tools.map(({ name }) => name)
+        expect(childTools).toContain("spawn_agent")
+        for (const tool of ["request_user_input_async", "configure_model_sources", "create_thread"]) {
+          expect(childTools).not.toContain(tool)
+        }
         const child = await application.threadStore.readThread(
           childThreadId ?? "",
         )

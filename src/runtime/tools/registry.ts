@@ -14,10 +14,7 @@ import { createMultiAgentTools, createSpawnAgentTool } from "./multi-agent.ts"
 import { createReadFileTool } from "./read-file.ts"
 import { createReadDocumentTool, createViewImageTool } from "./read-media.ts"
 import { createRunScriptTool } from "./run-script.ts"
-import {
-  createThreadCollaborationTools,
-  createThreadTool,
-} from "./thread-collaboration.ts"
+import { createThreadCollaborationTools } from "./thread-collaboration.ts"
 import { canonicalToolName, plainToolName, type ToolName } from "./tool-name.ts"
 import {
   createToolSearchIndex,
@@ -68,7 +65,6 @@ const RESERVED_EXTERNAL_DEFAULT_NAMES = new Set([
 
 export type ToolFinalizeOptions = Readonly<{
   toolPolicy?: "chat_only"
-  threadModelOverrides?: AgentModelOverrides
   agentModelOverrides?: AgentModelOverrides
   skillTool?: RuntimeTool
   hasActiveGoal?: boolean
@@ -86,6 +82,7 @@ export type ToolRouter = Readonly<{
     input: JsonValue,
   ): Readonly<{ name: string; input: JsonValue }>
   get(name: string): RuntimeTool | undefined
+  exposes(name: string): boolean
   supportsParallelToolCalls(name: string): boolean
   search(query: string, limit?: number): ReadonlyArray<ModelToolDefinition>
   describeExecution(name: string, input: JsonValue): ToolExecutionDescriptor
@@ -249,9 +246,7 @@ export function createToolRegistry(
           entry[0] === "skill"
             ? options.skillTool
             : entry[0] === "spawn_agent"
-            ? createSpawnAgentTool(options.agentModelOverrides)
-            : entry[0] === "create_thread"
-              ? createThreadTool(options.threadModelOverrides)
+              ? createSpawnAgentTool(options.agentModelOverrides)
               : undefined
         if (runtime !== undefined)
           eligible[index] = [entry[0], { ...entry[1], runtime }]
@@ -375,6 +370,10 @@ export function createToolRegistry(
         },
         get(name) {
           return snapshot.get(name)?.runtime
+        },
+        exposes(name) {
+          const entry = snapshot.get(name)
+          return entry !== undefined && entry.exposure !== "hidden"
         },
         supportsParallelToolCalls(name) {
           const entry = snapshot.get(name)

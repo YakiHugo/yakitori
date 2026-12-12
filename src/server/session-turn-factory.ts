@@ -192,7 +192,8 @@ export function createSessionTurnFactory({
     const toolRegistry = createToolRegistry([
       ...createTrustedTools(sessionShellEnv, !sideConversation).filter(
         (tool) =>
-          tool.toolName.name !== "request_user_input_async" ||
+          (tool.toolName.name !== "request_user_input_async" &&
+            tool.toolName.name !== "configure_model_sources") ||
           (!sideConversation && !isSubagentThread(stored)),
       ),
       ...(desktopBrowser

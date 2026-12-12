@@ -1,9 +1,13 @@
 import type { ResponseItemEnvelope } from "../../core/rollout.ts"
-import { type JsonObject, MISSING_TOOL_RESULT_TEXT } from "../../kernel/index.ts"
+import {
+  type JsonObject,
+  MISSING_TOOL_RESULT_TEXT,
+} from "../../kernel/index.ts"
 import type {
   ModelAssistantMessage,
   ModelMessage,
   ModelToolCallBlock,
+  ModelToolResultMessage,
 } from "./model.ts"
 import {
   ModelHistoryScopeError,
@@ -78,8 +82,38 @@ export function envelope(
   }
 }
 
+// A child must still detect changes to files seen by its parent. Keep the
+// revision and aliases without granting full-read formatting equivalence.
+export function inheritedModelMessage(item: ModelMessage): ModelMessage {
+  if (item.role !== "tool" || item.fileObservations === undefined) return item
+  return {
+    ...item,
+    fileObservations: item.fileObservations.map((grant) => {
+      if (grant.kind === "delete" || grant.kind === "invalidate") return grant
+      const { path, aliases, sha256 } = grant
+      return {
+        path,
+        kind: "ranged_read" as const,
+        complete: false,
+        ...(sha256 === undefined ? {} : { sha256 }),
+        ...(aliases === undefined ? {} : { aliases }),
+      }
+    }),
+  }
+}
+
+export function historyMessageForRequest({
+  item,
+  submissionMetadata,
+}: ResponseItemEnvelope): ModelMessage {
+  return submissionMetadata?.metadata?.inheritedFromThreadId === undefined
+    ? item
+    : inheritedModelMessage(item)
+}
+
 export function completeToolCallHistory(
   messages: readonly ModelMessage[],
+  exposes: (name: string) => boolean,
 ): readonly ModelMessage[] {
   const completed: ModelMessage[] = []
   let pending: Array<
@@ -102,7 +136,7 @@ export function completeToolCallHistory(
       message.role === "tool" &&
       pending.some(({ id }) => id === message.toolCallId)
     ) {
-      completed.push(message)
+      completed.push(replayToolResult(message, exposes))
       pending = pending.filter(({ id }) => id !== message.toolCallId)
       continue
     }
@@ -121,4 +155,21 @@ export function completeToolCallHistory(
   }
   if (pending.length > 0) flushMissing()
   return completed
+}
+
+// Native discovery results advertise callable tools on replay. Preserve the
+// exact historical schemas of available tools, even after a catalog refresh.
+function replayToolResult(
+  message: ModelToolResultMessage,
+  exposes: (name: string) => boolean,
+): ModelToolResultMessage {
+  if (message.toolSearch === undefined) return message
+  const tools = message.toolSearch.tools.filter(({ name }) => exposes(name))
+  if (tools.length === message.toolSearch.tools.length) return message
+  const toolSearch = { tools }
+  return {
+    ...message,
+    toolSearch,
+    content: [{ type: "text", text: JSON.stringify(toolSearch) }],
+  }
 }
