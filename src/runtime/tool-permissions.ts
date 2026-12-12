@@ -19,12 +19,5 @@ export function resolveToolPermissionRequest(
   ) {
     return undefined
   }
-  return {
-    kind: "tool",
-    action: requirement.action,
-    ...(requirement.subject === undefined
-      ? {}
-      : { subject: requirement.subject }),
-    ...(requirement.reason === undefined ? {} : { reason: requirement.reason }),
-  }
+  return { ...requirement, kind: "tool" }
 }

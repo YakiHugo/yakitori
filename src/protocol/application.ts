@@ -489,6 +489,7 @@ export type ApiPendingPermission = {
   readonly toolCallId: string
   readonly action: string
   readonly subject?: string
+  readonly workingDirectory?: string
   readonly reason?: string
   readonly createdAt: string
 }

@@ -29,6 +29,7 @@ export type SessionPermissionEvent =
       readonly toolCallId: string
       readonly action: string
       readonly subject?: string
+      readonly workingDirectory?: string
       readonly reason?: string
       readonly createdAt: string
     }
@@ -48,6 +49,7 @@ export type RuntimePermissionRequest = {
   readonly toolCallId: string
   readonly action: string
   readonly subject?: string
+  readonly workingDirectory?: string
   readonly reason?: string
   readonly createdAt: string
 }

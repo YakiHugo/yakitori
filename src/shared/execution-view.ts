@@ -1641,6 +1641,9 @@ function upsertPermission(
     ...(permission.subject === undefined
       ? {}
       : { subject: permission.subject }),
+    ...(permission.workingDirectory === undefined
+      ? {}
+      : { workingDirectory: permission.workingDirectory }),
     ...(permission.reason === undefined ? {} : { reason: permission.reason }),
     state: resolving ? "resolving" : "requested",
     ...(resolving && current.behavior !== undefined

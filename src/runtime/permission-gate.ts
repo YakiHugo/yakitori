@@ -23,6 +23,7 @@ export type PermissionGate = {
     readonly toolCallId: string
     readonly action: string
     readonly subject?: string
+    readonly workingDirectory?: string
     readonly reason?: string
     readonly signal?: AbortSignal
     readonly timeoutMs: number
@@ -61,6 +62,9 @@ export function createPermissionGate(
         toolCallId: input.toolCallId,
         action: input.action,
         ...(input.subject === undefined ? {} : { subject: input.subject }),
+        ...(input.workingDirectory === undefined
+          ? {}
+          : { workingDirectory: input.workingDirectory }),
         ...(input.reason === undefined ? {} : { reason: input.reason }),
         createdAt: new Date().toISOString(),
       }
