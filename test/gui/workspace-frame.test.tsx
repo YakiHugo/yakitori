@@ -47,6 +47,7 @@ const rpc = vi.hoisted(() => ({
   request: vi.fn(),
   subscribeToSidebarChanges: () => () => {},
   subscribeToEngineSessionChanges: () => () => {},
+  subscribeToElicitationChanges: () => () => {},
   subscribeToEngineSummaries: () => () => {},
   subscribeToComputerStatusChanges: () => () => {},
   openSessionStream: vi.fn(
