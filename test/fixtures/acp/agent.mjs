@@ -333,8 +333,15 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
         content: { type: "text", text: "Earlier historical question" },
       })
       text(resumedId, "Saved history reply")
-    } else if (mode === "load") text(m.params.sessionId, "replayed history")
-    else if (mode === "load-media") {
+    } else if (mode === "load") {
+      if (process.env.ACP_LOAD_FAILURE) {
+        text(resumedId, "incomplete history")
+        if (process.env.ACP_LOAD_FAILURE === "eof") process.exit(3)
+        send({ id: m.id, error: { code: -32603, message: "Load failed" } })
+        return
+      }
+      text(resumedId, "replayed history")
+    } else if (mode === "load-media") {
       const user = (messageId, content) =>
         update(m.params.sessionId, {
           sessionUpdate: "user_message_chunk",

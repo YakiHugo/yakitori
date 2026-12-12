@@ -1104,6 +1104,10 @@ it("shows the authored prompt once in the transcript and search after a promoted
       })
       refreshExternalSearch(database)
     }
+    external.emit({
+      type: "session.update",
+      update: { sessionUpdate: "session_initialized", replayedUpdateCount: 4 },
+    })
     const indexed = database
       .prepare(`SELECT text FROM external_search_messages
       WHERE session_id=? AND role LIKE 'user:%'`)

@@ -771,6 +771,42 @@ describe("external ACP v1 process boundary", () => {
     })
   })
 
+  it("publishes only completed history loads across reconnect failures and retries", async () => {
+    const failures = ["", "error", "eof", ""]
+    const adapter = createAcpEngine({
+      id: "fixture",
+      command: process.execPath,
+      args: [fixture, "load"],
+      resolveEnvironment: async () => ({ ACP_LOAD_FAILURE: failures.shift() }),
+    })
+    engines.push(adapter)
+    const input = {
+      appSessionId: "app",
+      engineSessionId: "history",
+      cwd: "/tmp",
+    }
+    const binding = await adapter.attachSession(input)
+    const events: EngineEvent[] = []
+    adapter.subscribe(binding, (event) => events.push(event))
+    await adapter.send(binding, { requestId: "disconnect", text: "die" })
+    await expect
+      .poll(() => events)
+      .toContainEqual(expect.objectContaining({ status: "disconnected" }))
+    await expect(adapter.bind(input)).rejects.toThrow("Load failed")
+    await expect(adapter.bind(input)).rejects.toThrow("ACP process")
+    await adapter.bind(input)
+    expect(
+      events.flatMap((event) =>
+        event.type === "session.update" && event.replayed
+          ? [event.update.content]
+          : [],
+      ),
+    ).toEqual([
+      { type: "text", text: "replayed history" },
+      { type: "text", text: "replayed history" },
+    ])
+  })
+
   it.each([
     "resume",
     "load",
