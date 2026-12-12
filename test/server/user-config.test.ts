@@ -91,6 +91,82 @@ describe("user config", () => {
     })
   })
 
+  it("requires an explicit account to enable X search and validates the integration before writing", async () => {
+    await withConfigPath(async (configPath) => {
+      const store = createUserConfigStore({ configPath })
+      const keyPath = ["plugins", "x_search"]
+      const account = { account_id: "account_grok" }
+      const configured = await store.writeValue({ keyPath, value: account })
+      expect(configured.configuration.plugins?.xSearch).toEqual({
+        enabled: false,
+        accountId: "account_grok",
+      })
+      const enabled = { ...account, enabled: true }
+      await store.writeValue({ keyPath, value: enabled })
+      const content = await readFile(configPath, "utf8")
+      for (const value of [
+        true,
+        { enabled: true },
+        { enabled: "true", ...account },
+        { enabled: true, account_id: "" },
+        { ...enabled, model: "another-model" },
+        { ...enabled, api_key: "invalid" },
+      ]) {
+        await expect(
+          store.writeValue({ keyPath, value }),
+        ).rejects.toBeInstanceOf(ConfigurationError)
+      }
+      expect(await readFile(configPath, "utf8")).toBe(content)
+      for (const model of ["grok-4.7", "grok-4.6"]) {
+        await store.writeValue({ keyPath, value: { ...enabled, model } })
+        const reloaded = await createUserConfigStore({
+          configPath,
+        }).readConfiguration()
+        expect(reloaded.plugins?.xSearch).toEqual({
+          enabled: true,
+          accountId: "account_grok",
+          model,
+        })
+      }
+    })
+  })
+
+  it("prevents even trusted projects from enabling X search or changing the selected account", async () => {
+    await withConfigPath(async (configPath) => {
+      const workspace = join(dirname(configPath), "workspace")
+      const projectConfig = join(workspace, ".yakitori", "config.toml")
+      await mkdir(dirname(projectConfig), { recursive: true })
+      await writeFile(
+        configPath,
+        `[projects."${workspace}"]\ntrust_level = "trusted"\n[plugins.x_search]\naccount_id = "mine"\n`,
+      )
+      const store = createUserConfigStore({
+        configPath,
+        workspaceRoot: workspace,
+      })
+      for (const change of ["enabled = true", 'account_id = "other"']) {
+        await writeFile(projectConfig, `[plugins.x_search]\n${change}\n`)
+        await expect(
+          store.readConfiguration({ cwd: workspace }),
+        ).rejects.toMatchObject({
+          path: await realpath(projectConfig),
+          keyPath: "plugins",
+        })
+      }
+      await expect(
+        store.writeValue({
+          cwd: workspace,
+          keyPath: ["plugins", "x_search", "enabled"],
+          value: true,
+        }),
+      ).rejects.toThrow("user configuration")
+      expect((await store.readConfiguration()).plugins?.xSearch).toEqual({
+        enabled: false,
+        accountId: "mine",
+      })
+    })
+  })
+
   it("validates HTTP MCP configuration before committing it", async () => {
     await withConfigPath(async (configPath) => {
       const store = createUserConfigStore({ configPath })

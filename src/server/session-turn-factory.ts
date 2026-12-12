@@ -1,5 +1,6 @@
 import { dirname, isAbsolute, resolve } from "node:path"
 import type { StoredThread } from "../core/index.ts"
+import type { ThreadStore } from "../core/thread-store.ts"
 import type { SessionTaskRunner } from "../core/session.ts"
 import { settleTaskResources } from "../core/session-task.ts"
 import type { createRolloutAssets } from "../core/rollout-assets.ts"
@@ -53,10 +54,13 @@ import type { ConfigurationSnapshot, UserConfigStore } from "./user-config.ts"
 import type { createElicitationBroker } from "./user-interactions.ts"
 import type { YakitoriApplicationOptions } from "./application-options.ts"
 import { resolveProjectConfigRoot } from "./session-workspace.ts"
+import { createXSearchPlugin } from "./x-search-plugin.ts"
+
 export function createSessionTurnFactory({
   options,
   workspace,
   projectStore,
+  threadStore,
   createSessionUserConfig,
   goalRuntime,
   providerConfiguration,
@@ -84,6 +88,7 @@ export function createSessionTurnFactory({
   options: YakitoriApplicationOptions
   workspace: string
   projectStore: ProjectStore
+  threadStore: ThreadStore
   createSessionUserConfig: (root: string) => UserConfigStore
   goalRuntime: GoalRuntime
   providerConfiguration: ReturnType<typeof createProviderService>
@@ -198,6 +203,12 @@ export function createSessionTurnFactory({
           ]
         : []),
     ])
+    const xSearch = createXSearchPlugin({
+      registry: toolRegistry,
+      userConfig: sessionUserConfig,
+      store: threadStore,
+      sessionId: stored.metadata.id,
+    })
     const mcpExtension =
       options.mcp === false
         ? undefined
@@ -299,6 +310,7 @@ export function createSessionTurnFactory({
             cwd: workingDirectory,
           })
           publishedConfiguration = snapshot.configuration
+          await xSearch.prepare(snapshot)
           const servers = resolveSessionMcpServers(snapshot, workingDirectory)
           return {
             ...snapshot.configuration,
