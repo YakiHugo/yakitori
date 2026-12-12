@@ -47,8 +47,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" },
     })
   } else if (m.method === "session/new" || m.method === "session/load") {
-    if (!elicitation?.form || !elicitation.url) process.exit(12)
     if (process.argv[2] === "during-bind") {
+      if (!elicitation?.form || !elicitation.url) process.exit(12)
       pendingBind = m.id
       ask("before-bind", form)
     } else reply(m.id, { sessionId })
@@ -56,6 +56,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (m.result?.action !== "cancel") process.exit(13)
     reply(pendingBind, { sessionId })
   } else if (m.method === "session/prompt") {
+    // A catalog probe binds a session without interactive capabilities.
+    if (!elicitation?.form || !elicitation.url) process.exit(12)
     pendingPrompt = m.id
     const text = m.params.prompt[0].text
     if (text === "disconnect") process.exit(0)
@@ -77,7 +79,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       })
     } else if (text === "wrong-session") {
       ask(text, { ...url, sessionId: "another-binding" })
-    } else ask(text, text === "form" ? form : url)
+    } else ask(text, text === "form" || text === "silent-form" ? form : url)
+  } else if (!m.method && m.id === "silent-form") {
+    if (m.result?.action !== "decline") process.exit(14)
+    end()
   } else if (m.method === "session/cancel") {
     reply(pendingPrompt, { stopReason: "cancelled" })
     pendingPrompt = undefined

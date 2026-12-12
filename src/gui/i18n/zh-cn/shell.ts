@@ -3,6 +3,10 @@ export const zhCNShell = {
     "暂时无法确认消息是否送达，未自动重发。",
   Bypass: "跳过审批",
   "Approval mode": "权限模式",
+  "New chats in this project will use your selection.":
+    "本项目中新建的对话会沿用所选权限。",
+  "Could not confirm the approval mode. Check it before sending again.":
+    "未能确认权限模式，请检查后再发送。",
   "Request approval": "请求批准",
   "Auto review": "自动审核",
   "Approve tool requests automatically.": "自动批准工具权限请求。",
@@ -61,7 +65,7 @@ export const zhCNShell = {
   "All engines": "全部引擎",
   "All projects": "全部项目",
   "All sessions": "所有会话",
-  Allow: "允许",
+  Allow: "允许一次",
   "App navigation": "应用导航",
   Archive: "归档",
   "Archive chats": "归档聊天",

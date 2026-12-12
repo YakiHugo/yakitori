@@ -72,12 +72,14 @@ function modePresentation(value: string, antigravity: boolean) {
 export function EngineModeControls({
   controls,
   clientPermissionModes = false,
+  rememberMode,
   iconOnly = false,
   disabled,
   onConfigure,
 }: Readonly<{
   controls: readonly AcpConfigControl[]
   clientPermissionModes?: boolean | undefined
+  rememberMode: boolean
   iconOnly?: boolean
   disabled: boolean
   onConfigure(configId: string, value: string): void
@@ -89,6 +91,13 @@ export function EngineModeControls({
       const { label } = modePresentation(option.value, antigravity)
       return {
         ...option,
+        ...(antigravity &&
+          rememberMode && {
+            group: {
+              id: "approval-mode",
+              label: t("New chats in this project will use your selection."),
+            },
+          }),
         label:
           label === undefined ? translateModeLabel(option.label, t) : t(label),
       }

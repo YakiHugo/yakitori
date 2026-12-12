@@ -4,10 +4,12 @@ import {
   Circle,
   CircleDot,
   ListChecks,
+  MessageCircleQuestion,
 } from "lucide-react"
 import { useEffect, useId, useState } from "react"
 import type {
   SessionPlan,
+  UserQuestion,
   UserQuestions,
 } from "../../../protocol/user-interaction.ts"
 import { contextSourceAttributes } from "../../conversation-context.ts"
@@ -20,10 +22,11 @@ import { questionAnswerMemory } from "../../question-answer-memory.ts"
 import { useSessionStore } from "../../store/renderer-stores.ts"
 import { selectCurrentThreadId } from "../../store/session-state.ts"
 import { useThreadScopeState } from "../../store/thread-scope-store.ts"
+import { QuestionChoices, QuestionRecord } from "../question-choices.tsx"
 import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleTrigger } from "../ui/collapsible.tsx"
-import { Field, FieldGroup, FieldLabel, Input } from "../ui/field.tsx"
+import { FieldGroup, Input } from "../ui/field.tsx"
 
 export function UserQuestionsCell({
   request,
@@ -37,11 +40,12 @@ export function UserQuestionsCell({
   const { t } = useTranslation()
   const sessionId = useSessionStore((state) => state.selection.sessionId)
   const apiBase = useSessionStore((state) => state.apiBase)
-  const answered = useSessionStore((state) =>
-    executionEntries(state.execution).some(
+  const reply = useSessionStore((state) =>
+    executionEntries(state.execution).find(
       (entry) => entry.kind === "user_input" && entry.questionId === toolCallId,
     ),
   )
+  const answered = reply?.kind === "user_input"
   const open = useSessionStore((state) =>
     state.execution.pendingQuestionIds.includes(toolCallId),
   )
@@ -67,13 +71,23 @@ export function UserQuestionsCell({
     `questions:${toolCallId}:error`,
     undefined,
   )
-  const id = useId()
   const done = answered || !open
   const canSubmit = !answered && (open || pending)
   useEffect(() => {
     if (answered && sessionId !== undefined)
       questionAnswerMemory.acknowledge(apiBase, sessionId, toolCallId)
   }, [answered, apiBase, sessionId, toolCallId])
+  const closedLabel =
+    request.questions.length === 1
+      ? t("Question closed")
+      : t("Questions closed")
+  const firstQuestion = request.questions[0]?.title ?? ""
+  const summary =
+    answered && request.questions.length === 1
+      ? reply.text.startsWith(`${firstQuestion}\n`)
+        ? reply.text.slice(firstQuestion.length + 1)
+        : reply.text
+      : firstQuestion
   return (
     <form
       {...contextSourceAttributes(
@@ -87,10 +101,21 @@ export function UserQuestionsCell({
             },
       )}
       aria-label={t("Questions from your Mate")}
-      className="flex flex-col gap-4 rounded-lg border p-4"
+      className={canSubmit ? "interaction-block" : "min-w-0"}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.nativeEvent.isComposing)
+          event.preventDefault()
+      }}
       onSubmit={(event) => {
         event.preventDefault()
-        if (!sessionId || submitting || !canSubmit) return
+        if (
+          !sessionId ||
+          submitting ||
+          !canSubmit ||
+          answers.length !== request.questions.length ||
+          answers.some((value) => !value.trim())
+        )
+          return
         setSubmitting(true)
         setError(undefined)
         questionAnswerMemory.reserve(apiBase, sessionId, toolCallId, answers)
@@ -123,72 +148,64 @@ export function UserQuestionsCell({
           .finally(() => setSubmitting(false))
       }}
     >
-      <p className="text-body font-medium">
-        {answered
-          ? t("Questions answered")
-          : done
-            ? request.questions.length === 1
-              ? t("Question closed")
-              : t("Questions closed")
-            : t("Your input")}
-      </p>
-      <FieldGroup>
-        {request.questions.map((question, index) => (
-          <Field
-            // biome-ignore lint/suspicious/noArrayIndexKey: Questions are immutable within the tool call that keys this component.
-            key={`${index}:${question.title}`}
-            data-disabled={done || submitting || pending}
-          >
-            <FieldLabel htmlFor={done ? undefined : `${id}-${index}`}>
-              {question.title}
-            </FieldLabel>
-            {!done ? (
-              <>
-                <Input
-                  id={`${id}-${index}`}
-                  list={question.options ? `${id}-${index}-options` : undefined}
+      {done && !canSubmit ? (
+        <QuestionRecord
+          status={answered ? t("Questions answered") : closedLabel}
+          preview={summary}
+        >
+          {answered ? (
+            <p>{reply.text}</p>
+          ) : (
+            request.questions.map((question, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: The tool call fixes question order.
+              <div key={index}>
+                <p>{question.title}</p>
+                <QuestionOptionsHistory question={question} />
+              </div>
+            ))
+          )}
+        </QuestionRecord>
+      ) : (
+        <FieldGroup>
+          {done && (
+            <p className="text-detail text-muted-foreground">{closedLabel}</p>
+          )}
+          {request.questions.map((question, index) => (
+            <div
+              // biome-ignore lint/suspicious/noArrayIndexKey: The tool call fixes question order.
+              key={index}
+              className="grid min-w-0 gap-2"
+            >
+              <div className="flex items-start gap-2 font-medium">
+                <MessageCircleQuestion
+                  className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400"
+                  aria-hidden="true"
+                />
+                <span>{question.title}</span>
+              </div>
+              {done ? (
+                <>
+                  <p>{answers[index]}</p>
+                  <QuestionOptionsHistory question={question} />
+                </>
+              ) : (
+                <QuestionInput
+                  question={question}
                   value={answers[index] ?? ""}
-                  onChange={(event) =>
+                  disabled={submitting || pending || sessionId === undefined}
+                  onChange={(value) =>
                     setAnswers((previous) =>
-                      previous.map((value, position) =>
-                        position === index ? event.target.value : value,
+                      request.questions.map((_, position) =>
+                        position === index ? value : (previous[position] ?? ""),
                       ),
                     )
                   }
-                  disabled={submitting || pending || sessionId === undefined}
-                  placeholder={
-                    question.options
-                      ? t("Choose a suggestion or type your answer")
-                      : t("Your answer")
-                  }
-                  autoComplete="off"
-                  required
                 />
-                {question.options ? (
-                  <datalist id={`${id}-${index}-options`}>
-                    {[...new Set(question.options)].map((option) => (
-                      <option key={option} value={option} />
-                    ))}
-                  </datalist>
-                ) : null}
-              </>
-            ) : (
-              <>
-                {!answered && pending ? (
-                  <p className="text-body">{answers[index]}</p>
-                ) : null}
-                {question.options ? (
-                  <ul className="list-inside list-disc text-detail text-muted-foreground">
-                    {[...new Set(question.options)].map((option) => (
-                      <li key={option}>{option}</li>
-                    ))}
-                  </ul>
-                ) : null}
-              </>
-            )}
-          </Field>
-        ))}
-      </FieldGroup>
+              )}
+            </div>
+          ))}
+        </FieldGroup>
+      )}
       {!answered && pending ? (
         <p role="status" className="text-detail text-muted-foreground">
           {received
@@ -204,13 +221,28 @@ export function UserQuestionsCell({
         </p>
       ) : null}
       {canSubmit ? (
-        <div className="flex gap-2">
+        <div className="interaction-actions">
+          {!done ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="mr-auto text-muted-foreground"
+              disabled={submitting || pending || !sessionId}
+              onClick={() =>
+                useSessionStore.getState().dismissQuestions(toolCallId)
+              }
+            >
+              {t("Skip questions")}
+            </Button>
+          ) : null}
           <Button
             type="submit"
             size="sm"
             disabled={
               submitting ||
               !sessionId ||
+              answers.length !== request.questions.length ||
               answers.some((answer) => !answer.trim())
             }
           >
@@ -220,22 +252,69 @@ export function UserQuestionsCell({
                 ? t("Retry same answers")
                 : t("Send answers")}
           </Button>
-          {!done ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={submitting || pending || !sessionId}
-              onClick={() =>
-                useSessionStore.getState().dismissQuestions(toolCallId)
-              }
-            >
-              {t("Skip questions")}
-            </Button>
-          ) : null}
         </div>
       ) : null}
     </form>
+  )
+}
+
+function QuestionOptionsHistory({
+  question,
+}: Readonly<{ question: UserQuestion }>) {
+  if (!question.options) return null
+  return (
+    <ul className="list-inside list-disc text-detail text-muted-foreground">
+      {[...new Set(question.options)].map((option) => (
+        <li key={option}>{option}</li>
+      ))}
+    </ul>
+  )
+}
+
+function QuestionInput({
+  question,
+  value,
+  disabled,
+  onChange,
+}: Readonly<{
+  question: UserQuestion
+  value: string
+  disabled: boolean
+  onChange(value: string): void
+}>) {
+  const { t } = useTranslation()
+  const [custom, setCustom] = useState(false)
+  if (!question.options)
+    return (
+      <Input
+        aria-label={question.title}
+        value={value}
+        disabled={disabled}
+        autoComplete="off"
+        required
+        placeholder={t("Your answer")}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    )
+  return (
+    <QuestionChoices
+      label={question.title}
+      choices={[...new Set(question.options)].map((option) => ({
+        value: option,
+        label: option,
+      }))}
+      disabled={disabled}
+      allowCustom
+      answer={
+        custom || !question.options.includes(value)
+          ? { kind: "custom", value }
+          : { kind: "choice", value }
+      }
+      onChange={(answer) => {
+        setCustom(answer.kind === "custom")
+        onChange(answer.value)
+      }}
+    />
   )
 }
 

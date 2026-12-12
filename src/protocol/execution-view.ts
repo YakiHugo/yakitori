@@ -144,6 +144,7 @@ export type ExecutionEntry =
       readonly reason?: string
       readonly state: "requested" | "resolving" | "resolved"
       readonly behavior?: string
+      readonly behaviorLabel?: string
     }
   | {
       readonly kind: "turn_terminal"

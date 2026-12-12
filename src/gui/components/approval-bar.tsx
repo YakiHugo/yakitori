@@ -43,12 +43,16 @@ export function ApprovalRequests({
                 ? t("Permission · {0}", title)
                 : t("Permission · {0}: {1}", title, entry.subject)
             }
-            title={t("Permission · {0}", title)}
+            title={
+              entry.action === "command_execution"
+                ? t("Run this command?")
+                : t("Permission · {0}", title)
+            }
             owner={owner}
             resolving={busy}
             options={[
-              { id: "allow" as const, label: t("Allow") },
-              { id: "deny" as const, label: t("Deny"), secondary: true },
+              { id: "deny" as const, label: t("Deny"), kind: "reject_once" },
+              { id: "allow" as const, label: t("Allow"), kind: "allow_once" },
             ]}
             onChoose={(behavior) =>
               onResolve(entry.turnId, entry.permissionRequestId, behavior)
@@ -56,7 +60,9 @@ export function ApprovalRequests({
           >
             <ApprovalTarget entry={entry} />
             {reason !== undefined && (
-              <p className="whitespace-pre-wrap text-caption">{reason}</p>
+              <p className="whitespace-pre-wrap text-detail text-muted-foreground">
+                {reason}
+              </p>
             )}
           </ApprovalPrompt>
         )

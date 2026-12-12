@@ -26,7 +26,7 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { textInputDraft } from "../input-draft.ts"
 import { presentTool } from "../tool-presentation.ts"
-import { ApprovalPrompt, ApprovalValue } from "./approval-prompt.tsx"
+import { ApprovalPrompt, ApprovalTarget } from "./approval-prompt.tsx"
 import { ToolDetailView, ToolFileLocations } from "./cells/tool-detail.tsx"
 import type { ComposerCommand } from "./composer-suggestions.tsx"
 import { ComposerSurface } from "./composer-surface.tsx"
@@ -60,6 +60,7 @@ export function EngineConversationPane({
   onRespondPermission,
   active = true,
   side = false,
+  rememberMode,
   loading = false,
   sending = false,
   stopping = false,
@@ -109,6 +110,7 @@ export function EngineConversationPane({
   ): void | Promise<void>
   active?: boolean
   side?: boolean
+  rememberMode: boolean
   loading?: boolean
   sending?: boolean
   stopping?: boolean
@@ -164,10 +166,21 @@ export function EngineConversationPane({
       warmForExcerpt()
   }, [sessionId, composer.excerpts])
   const activeTurnId = view?.activeTurnId
+  // Normal sends publish a pending receipt before the engine starts the turn.
+  // Keep that progress on the send button even if the RPC and stream race.
+  const unresolved = view?.uncertain ?? []
+  const sendingInput =
+    sending || unresolved.some((request) => request.status === "pending")
+  const unknownOutcomes = unresolved.filter(
+    (request) => request.status === "unknown",
+  )
   const awaitingAcknowledgement =
     view?.awaitingAcknowledgement || pendingRequestId !== undefined
   const inputBlocked =
-    loading || awaitingAcknowledgement || descriptor?.available === false
+    loading ||
+    configuring ||
+    awaitingAcknowledgement ||
+    descriptor?.available === false
   const configurationDisabled =
     loading ||
     configuring ||
@@ -235,6 +248,71 @@ export function EngineConversationPane({
             historyOwnership: "observed",
           },
           interactiveQuestions: false,
+          renderApproval: (entry) => {
+            const permission = view?.permissions.find(
+              (pending) =>
+                pending.requestId === entry.permissionRequestId &&
+                pending.turnId === entry.turnId,
+            )
+            if (!permission) return null
+            const detail =
+              permission.tool && presentTool(permission.tool, t).detail
+            return (
+              <ApprovalPrompt
+                owner={[t(side ? "Side chat" : "Main chat"), session?.title]
+                  .filter(Boolean)
+                  .join(" · ")}
+                key={JSON.stringify([sessionId, permission.requestId])}
+                label={t("Permission · {0}", permission.description)}
+                activity={
+                  permission.background
+                    ? t("Background activity")
+                    : t("Current turn")
+                }
+                title={permission.description}
+                options={permission.options}
+                onChoose={(option) =>
+                  onRespondPermission(
+                    permission.turnId,
+                    permission.requestId,
+                    option,
+                  )
+                }
+              >
+                {permission.tool && (
+                  <>
+                    <ToolFileLocations
+                      locations={permission.tool.locations}
+                      workspaceRoot={cwd}
+                    />
+                    {detail?.kind === "command" &&
+                    !detail.resultText &&
+                    !detail.errorMessage ? (
+                      <ApprovalTarget
+                        entry={{
+                          ...entry,
+                          action: "command_execution",
+                          subject: entry.subject ?? detail.command,
+                        }}
+                      />
+                    ) : (
+                      <>
+                        {entry.workingDirectory && (
+                          <ApprovalTarget
+                            entry={{
+                              action: entry.action,
+                              workingDirectory: entry.workingDirectory,
+                            }}
+                          />
+                        )}
+                        <ToolDetailView detail={detail} workspaceRoot={cwd} />
+                      </>
+                    )}
+                  </>
+                )}
+              </ApprovalPrompt>
+            )
+          },
         }}
       >
         <TranscriptSurface
@@ -264,9 +342,15 @@ export function EngineConversationPane({
           emptyState={emptyState}
           emptyTranscript={emptyTranscript}
           beforeMessages={beforeMessages}
+          afterMessages={
+            active &&
+            sessionId && (
+              <SessionElicitation sessionId={sessionId} apiBase={apiBase} />
+            )
+          }
         >
           <div className="conversation-dock-notices">
-            {view?.uncertain.map((request) => (
+            {unknownOutcomes.map((request) => (
               <div
                 key={request.requestId}
                 role="alert"
@@ -274,20 +358,20 @@ export function EngineConversationPane({
               >
                 <p className="whitespace-pre-wrap">{request.input.text}</p>
                 <p>
-                  {request.status === "pending"
-                    ? t("Waiting for the engine to acknowledge this input.")
-                    : request.turnId !== undefined
-                      ? t(
-                          "The engine accepted this input. Its final outcome is unknown.",
-                        )
-                      : t(
-                          "The engine's outcome is unknown. This input will not be sent again automatically.",
-                        )}
+                  {request.turnId !== undefined
+                    ? t(
+                        "The engine accepted this input. Its final outcome is unknown.",
+                      )
+                    : t(
+                        "The engine's outcome is unknown. This input will not be sent again automatically.",
+                      )}
                 </p>
               </div>
             ))}
-            {pendingRequestId !== undefined &&
-              !view?.uncertain.some(
+            {!sendingInput &&
+              !loading &&
+              pendingRequestId !== undefined &&
+              !unknownOutcomes.some(
                 (request) => request.requestId === pendingRequestId,
               ) && (
                 <p
@@ -308,57 +392,6 @@ export function EngineConversationPane({
               </p>
             )}
             {footerNotice}
-            {active && sessionId && (
-              <div className="max-h-[45vh] overflow-y-auto">
-                <SessionElicitation sessionId={sessionId} apiBase={apiBase} />
-              </div>
-            )}
-            {view?.permissions.map((permission) => {
-              const detail =
-                permission.tool && presentTool(permission.tool).detail
-              return (
-                <ApprovalPrompt
-                  owner={[t(side ? "Side chat" : "Main chat"), session?.title]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  key={JSON.stringify([sessionId, permission.requestId])}
-                  label={t("Permission · {0}", permission.description)}
-                  title={t("Permission · {0}", permission.description)}
-                  options={permission.options.map((option) => ({
-                    ...option,
-                    secondary: option.kind?.startsWith("reject") ?? false,
-                  }))}
-                  onChoose={(option) =>
-                    onRespondPermission(
-                      permission.turnId,
-                      permission.requestId,
-                      option,
-                    )
-                  }
-                >
-                  <p className="text-xs text-muted-foreground">
-                    {permission.background
-                      ? t("Background activity")
-                      : t("Current turn")}
-                  </p>
-                  {permission.tool && (
-                    <>
-                      <ToolFileLocations
-                        locations={permission.tool.locations}
-                        workspaceRoot={cwd}
-                      />
-                      {detail?.kind === "command" &&
-                      !detail.resultText &&
-                      !detail.errorMessage ? (
-                        <ApprovalValue kind="command" value={detail.command} />
-                      ) : (
-                        <ToolDetailView detail={detail} workspaceRoot={cwd} />
-                      )}
-                    </>
-                  )}
-                </ApprovalPrompt>
-              )
-            })}
           </div>
           {!composerReplacement && queue?.items.length ? (
             <QueuedInputsView
@@ -437,6 +470,7 @@ export function EngineConversationPane({
                       : controls
                   }
                   clientPermissionModes={descriptor?.clientPermissionModes}
+                  rememberMode={rememberMode}
                   iconOnly={side}
                   disabled={configurationDisabled}
                   onConfigure={configure}
@@ -518,7 +552,7 @@ export function EngineConversationPane({
               supportsImages={prompt?.image === true}
               busy={inputBlocked}
               submissionBlocked={submissionBlocked}
-              sending={sending}
+              sending={sendingInput}
               editableWhileSending
               stopping={stopping}
               activeTurnId={activeTurnId}

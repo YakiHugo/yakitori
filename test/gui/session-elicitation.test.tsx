@@ -433,7 +433,9 @@ it("accepts an explicit empty required multiselect when the schema has no minimu
     }),
   )
   render(<SessionElicitation />)
-  await screen.findByRole("group", { name: "features (required)" })
+  await screen.findByRole("group", {
+    name: "features (required) Select all that apply",
+  })
   await userEvent.setup().click(screen.getByRole("button", { name: "Submit" }))
   expect(answerCalls()).toEqual([
     [
@@ -442,6 +444,105 @@ it("accepts an explicit empty required multiselect when the schema has no minimu
         sessionId: "work",
         requestId: "request-1",
         result: { action: "accept", content: { features: [] } },
+      },
+    ],
+  ])
+})
+
+it("keeps an agy custom draft when changing choices and sends only the selected field", async () => {
+  const user = userEvent.setup()
+  const prompt = {
+    ...form({
+      type: "object",
+      properties: {
+        q1: {
+          type: "string",
+          oneOf: [
+            { const: "red-id", title: "Red" },
+            { const: "blue-id", title: "Blue" },
+          ],
+        },
+        q1_other: { type: "string", title: "Other", minLength: 3 },
+      },
+    }),
+    requestId: "custom",
+    turn: { id: "turn-custom", background: false },
+  }
+  request.mockResolvedValue({ requests: [prompt] })
+  const view = render(<SessionElicitation />)
+  const text = await screen.findByRole("textbox", {
+    name: "Choose your preferences",
+  })
+  const submit = screen.getByRole("button", { name: "Send answers" })
+  expect(submit).toHaveProperty("disabled", true)
+  expect(screen.queryByText("Other")).toBeNull()
+  await user.type(text, "Or")
+  await user.click(submit)
+  expect(await screen.findByRole("alert")).toHaveProperty(
+    "textContent",
+    "Enter at least 3 characters.",
+  )
+  expect(answerCalls()).toHaveLength(0)
+  await user.type(text, "ange")
+  await user.click(screen.getByRole("radio", { name: "Blue" }))
+  expect(text).toHaveProperty("value", "Orange")
+  await user.click(text)
+  expect(screen.getByRole("radio", { name: "Blue" })).toHaveProperty(
+    "checked",
+    false,
+  )
+  view.unmount()
+  render(<SessionElicitation />)
+  expect(await screen.findByRole("textbox")).toHaveProperty("value", "Orange")
+  await user.click(screen.getByRole("button", { name: "Send answers" }))
+  expect(answerCalls()).toEqual([
+    [
+      "session/elicitation/answer",
+      {
+        sessionId: "work",
+        requestId: "custom",
+        result: { action: "accept", content: { q1_other: "Orange" } },
+      },
+    ],
+  ])
+})
+
+it("returns the exact ACP ID for duplicate labels and offers no unsupported text answer", async () => {
+  const user = userEvent.setup()
+  request.mockResolvedValue({
+    requests: [
+      {
+        ...form({
+          type: "object",
+          required: ["optionId"],
+          properties: {
+            optionId: {
+              type: "string",
+              title: "Choice",
+              oneOf: [
+                { const: "1", title: "Same" },
+                { const: " 2 ", title: "Same" },
+              ],
+            },
+          },
+        }),
+        requestId: "fixed",
+        turn: { id: "turn-fixed", background: false },
+      },
+    ],
+  })
+  render(<SessionElicitation />)
+  const choices = await screen.findAllByRole("radio", { name: "Same" })
+  expect(screen.queryByRole("textbox")).toBeNull()
+  await user.click(choices[1] as HTMLElement)
+  await user.click(screen.getByRole("button", { name: "Send answers" }))
+  expect(answerCalls()).toEqual([
+    [
+      "session/elicitation/answer",
+      {
+        sessionId: "work",
+        requestId: "fixed",
+        result: { action: "accept", content: { optionId: " 2 " } },
       },
     ],
   ])

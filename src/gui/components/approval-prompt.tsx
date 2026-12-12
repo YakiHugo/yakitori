@@ -1,14 +1,39 @@
-import { ShieldAlert } from "lucide-react"
+import { Ellipsis, Folder, Shield } from "lucide-react"
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import type { ExecutionEntry } from "../execution-view.ts"
+import type { Translate } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { CopyIconButton } from "./response-actions.tsx"
 import { Button } from "./ui/button.tsx"
+
+function optionOrder(kind?: string) {
+  if (kind === "reject_once" || kind === "reject_always") return -1
+  if (kind === "allow_once" || kind === "allow_always") return 1
+  return 0
+}
+
+// Engine labels can describe a narrower scope. Translate only stock labels.
+export function approvalOptionLabel(label: string, t: Translate): string {
+  switch (label) {
+    case "Allow this":
+    case "Allow once":
+    case "Allow forever":
+    case "Always allow":
+    case "Reject":
+    case "Reject once":
+    case "Always reject":
+      return t(label)
+    default:
+      return label
+  }
+}
 
 export function ApprovalPrompt<OptionId extends string>({
   label,
   title,
   owner,
+  activity,
   children,
   options,
   resolving,
@@ -17,17 +42,40 @@ export function ApprovalPrompt<OptionId extends string>({
   label: string
   title: string
   owner: string
+  activity?: string
   children?: ReactNode
   options: readonly Readonly<{
     id: OptionId
     label: string
-    secondary?: boolean
+    kind?: string
   }>[]
   resolving?: boolean
   onChoose(id: OptionId): Promise<void> | void
 }>) {
+  const { t } = useTranslation()
   const pending = useRef(false)
   const [busy, setBusy] = useState(false)
+  const [more, setMore] = useState(false)
+  const restoreFocus = useRef(false)
+  const persistent = options.filter(
+    ({ kind }) => kind === "allow_always" || kind === "reject_always",
+  )
+  const immediate = options.filter((option) => !persistent.includes(option))
+  const canToggle = persistent.length > 0
+  const confirming = canToggle && more
+  const choices = (confirming ? persistent : immediate).sort(
+    (a, b) => optionOrder(a.kind) - optionOrder(b.kind),
+  )
+  const disabled = busy || resolving
+  function focusToggle(button: HTMLButtonElement | null) {
+    if (!button || !restoreFocus.current) return
+    restoreFocus.current = false
+    button.focus({ preventScroll: true })
+  }
+  function toggleMore() {
+    restoreFocus.current = true
+    setMore(!confirming)
+  }
   async function choose(id: OptionId) {
     if (pending.current || resolving) return
     pending.current = true
@@ -43,34 +91,86 @@ export function ApprovalPrompt<OptionId extends string>({
   return (
     <fieldset
       aria-label={label}
-      disabled={busy || resolving}
+      disabled={disabled}
       aria-description={owner}
-      className="approval-prompt"
+      className="interaction-block approval-prompt"
+      onKeyDown={(event) => {
+        if (confirming && isUnmodifiedEscape(event.nativeEvent)) {
+          event.preventDefault()
+          event.stopPropagation()
+          toggleMore()
+        }
+      }}
     >
-      <div className="approval-content">
-        <div className="flex items-center gap-2 text-detail">
-          <ShieldAlert className="size-4 shrink-0 text-amber-800 dark:text-amber-300" />
-          <span className="font-medium">{title}</span>
-          <span className="ml-auto text-caption text-muted-foreground">
-            {owner}
-          </span>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex min-w-0 items-center gap-2 font-medium">
+          <Shield
+            aria-hidden="true"
+            className="size-4 shrink-0 text-amber-700 dark:text-amber-400"
+          />
+          <span>{title}</span>
         </div>
-        {children}
+        <span className="min-w-0 text-caption text-muted-foreground">
+          {owner}
+          {activity && (
+            <>
+              {" "}
+              · <span>{activity}</span>
+            </>
+          )}
+        </span>
       </div>
-      <div className="approval-actions">
-        {options.map((option) => (
+      {children}
+      {confirming && (
+        <p role="status" className="text-detail text-muted-foreground">
+          {t(
+            "The engine may remember this decision for similar requests. It determines which requests are covered.",
+          )}
+        </p>
+      )}
+      <div className="interaction-actions">
+        {confirming && (
+          <Button
+            type="button"
+            ref={focusToggle}
+            variant="outline"
+            size="sm"
+            onClick={toggleMore}
+          >
+            {t("Back to options")}
+          </Button>
+        )}
+        {choices.map((option) => (
           <Button
             key={option.id}
             type="button"
             size="sm"
             className="h-auto min-h-8 max-w-full whitespace-normal"
-            variant={option.secondary ? "outline" : "default"}
-            disabled={busy || resolving}
+            variant={
+              option.kind === "allow_once" || option.kind === "allow_always"
+                ? "default"
+                : "outline"
+            }
+            disabled={disabled}
             onClick={() => void choose(option.id)}
           >
-            {option.label}
+            {approvalOptionLabel(option.label, t)}
           </Button>
         ))}
+        {canToggle && !confirming && (
+          <Button
+            type="button"
+            ref={focusToggle}
+            variant="outline"
+            size={immediate.length ? "icon-sm" : "sm"}
+            aria-label={t("More permission options")}
+            title={t("More permission options")}
+            onClick={toggleMore}
+          >
+            <Ellipsis aria-hidden="true" />
+            {!immediate.length && t("More permission options")}
+          </Button>
+        )}
       </div>
     </fieldset>
   )
@@ -84,8 +184,16 @@ export function ApprovalTarget({
     "action" | "subject" | "workingDirectory"
   >
 }>) {
+  if (entry.workingDirectory === undefined && entry.subject === undefined)
+    return null
   return (
-    <>
+    <div className="approval-target">
+      {entry.workingDirectory !== undefined && (
+        <ApprovalValue
+          kind="working directory"
+          value={entry.workingDirectory}
+        />
+      )}
       {entry.subject !== undefined && (
         <ApprovalValue
           kind={
@@ -94,13 +202,7 @@ export function ApprovalTarget({
           value={entry.subject}
         />
       )}
-      {entry.workingDirectory !== undefined && (
-        <ApprovalValue
-          kind="working directory"
-          value={entry.workingDirectory}
-        />
-      )}
-    </>
+    </div>
   )
 }
 
@@ -126,11 +228,12 @@ export function ApprovalValue({
     return () => observer.disconnect()
   }, [expanded])
   return (
-    <div className="approval-value">
+    <div
+      className="approval-value"
+      data-directory={kind === "working directory" || undefined}
+    >
       {kind === "working directory" && (
-        <span className="col-span-full text-caption text-muted-foreground">
-          {t("Working directory")}
-        </span>
+        <Folder className="mt-1 size-3.5" aria-label={t("Working directory")} />
       )}
       <code ref={content} className={expanded ? undefined : "line-clamp-3"}>
         {value}

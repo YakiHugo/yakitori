@@ -13,11 +13,13 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
   editDraftEngineChoices,
+  engineCreationChoices,
   enginePreferences,
+  forgetRejectedEnginePreference,
   loadEnginePreferences,
   mergeEngineChoices,
   refreshDraftEngineCatalog,
-  rememberEnginePreferences,
+  rememberDraftEnginePreferences,
   removeRejectedDraftChoice,
   useEngineStore,
 } from "../store/engine-store.ts"
@@ -49,6 +51,7 @@ export function useSideChatConversation({
   const client = getAppRpcClient(apiBase)
   const { sessionId, sourceSessionId } = tab
   const engineId = tab.origin?.engineId
+  const projectId = tab.origin?.projectId
   const session = useSideSession(
     client,
     sourceSessionId ? sessionId : undefined,
@@ -92,9 +95,7 @@ export function useSideChatConversation({
     (state) => !!engineId && state.catalogRefreshing.has(engineId),
   )
   const preferences = useEngineStore((state) =>
-    engineId && !sourceSessionId
-      ? enginePreferences(engineId, state, apiBase)
-      : undefined,
+    engineId && !sourceSessionId ? state.enginePreferences : undefined,
   )
   const [overrides, setOverrides] = useThreadScopeState<
     readonly EngineConfigChoice[]
@@ -111,9 +112,9 @@ export function useSideChatConversation({
   })
   useEffect(() => {
     if (!engineId || sessionId) return
-    loadEnginePreferences(engineId)
+    if (!sourceSessionId) loadEnginePreferences(engineId, projectId)
     void refreshDraftEngineCatalog(engineId)
-  }, [engineId, sessionId])
+  }, [engineId, sessionId, projectId, sourceSessionId])
   useEffect(() => {
     if (!engineId || sessionId || !sourceSessionId || parentConfig) return
     let active = true
@@ -159,8 +160,9 @@ export function useSideChatConversation({
       value,
       explicit: false,
     })) ??
-    preferences ??
-    []
+    (descriptor && preferences
+      ? enginePreferences(descriptor, projectId, preferences, apiBase)
+      : [])
   const config = mergeEngineChoices(defaults, overrides)
   const activeTurnId = view?.activeTurnId
   useVisibleSessionRead(
@@ -180,9 +182,14 @@ export function useSideChatConversation({
     routeError: nativeRouteError(preview, t),
     view,
     external,
-    config,
-    onRejectedConfig: (cause) =>
-      setOverrides((choices) => removeRejectedDraftChoice(choices, cause)),
+    config: sourceSessionId
+      ? config
+      : engineCreationChoices(descriptor, config),
+    onRejectedConfig: (cause) => {
+      setOverrides((choices) => removeRejectedDraftChoice(choices, cause))
+      if (engineId && !sourceSessionId)
+        forgetRejectedEnginePreference(engineId, projectId, cause)
+    },
   })
   const isStopping = !!activeTurnId && activeTurnId === stopping
   const onCancel = async () => {
@@ -214,13 +221,16 @@ export function useSideChatConversation({
         onConfigure: async (configId: string, value: string) => {
           setError(undefined)
           if (!sessionId) {
-            const edited = editDraftEngineChoices(draftCatalog, config, {
-              configId,
-              value,
-              explicit: true,
-            })
+            const change = { configId, value, explicit: true }
+            const edited = editDraftEngineChoices(draftCatalog, config, change)
             setOverrides(edited.filter(({ explicit }) => explicit))
-            if (!sourceSessionId) rememberEnginePreferences(engineId, edited)
+            if (!sourceSessionId && descriptor)
+              rememberDraftEnginePreferences(
+                descriptor,
+                projectId,
+                edited,
+                change,
+              )
             return
           }
           try {

@@ -14,7 +14,10 @@ export const zhCNTranscript = {
   Change: "变更",
   "Changes in {0}": "{0} 中的变更",
   "Child task is not available": "子任务不可用",
-  "Choose a suggestion or type your answer": "选择建议的答案或输入你的回答",
+  "Type your own answer…": "自己填写…",
+  "Select all that apply": "可多选",
+  Answered: "已回答",
+  Skipped: "已跳过",
   "Choose another model": "请重新选择模型",
   "Start a conversation first.": "请先开始一段对话。",
   "The engine is working…": "引擎正在工作…",
@@ -44,7 +47,7 @@ export const zhCNTranscript = {
   "Hosted web results": "托管工具的网页结果",
   "Incomplete patch · original text shown": "补丁不完整 · 显示原始文本",
   "Input acknowledgement is pending. It will not be sent again automatically.":
-    "消息尚未确认送达，需要手动重发。",
+    "消息尚未确认送达，应用不会自动重发。",
   "Live text paused. Waiting to reconnect.":
     "实时文本已暂停，正在等待重新连接。",
   "Load earlier activity": "加载更早的活动",
@@ -127,9 +130,9 @@ export const zhCNTranscript = {
   Response: "回复",
   "Retry details": "重试详情",
   "Retry same answers": "重新发送相同答案",
-  "Send answers": "发送答案",
+  "Send answers": "提交回答",
   "Sent as goal": "已作为目标发送",
-  "Skip questions": "跳过问题",
+  "Skip questions": "跳过",
   "The engine accepted this input. Its final outcome is unknown.":
     "引擎已接收这条消息，最终执行结果未知。",
   "The engine's outcome is unknown. This input will not be sent again automatically.":
@@ -148,8 +151,6 @@ export const zhCNTranscript = {
   "View trace": "查看执行记录",
   "View trace for {0}": "查看 {0} 的执行记录",
   "Waiting for a result…": "正在等待结果…",
-  "Waiting for the engine to acknowledge this input.":
-    "正在等待引擎确认收到消息。",
   Wrap: "换行",
   "Wrap diff lines": "差异内容自动换行",
   "Your answer": "你的回答",

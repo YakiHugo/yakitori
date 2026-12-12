@@ -395,7 +395,24 @@ export function NativeConversationPane({
     requestEarlierHistory,
   ])
   return (
-    <ConversationScopeContext.Provider value={scope}>
+    <ConversationScopeContext.Provider
+      value={{
+        ...scope,
+        ...(onResolve &&
+          isResolving && {
+            renderApproval: (entry) => (
+              <ApprovalRequests
+                owner={[t(side ? "Side chat" : "Main chat"), sessionTitle]
+                  .filter(Boolean)
+                  .join(" · ")}
+                pending={[entry]}
+                isResolving={isResolving}
+                onResolve={onResolve}
+              />
+            ),
+          }),
+      }}
+    >
       <TranscriptSurface
         containerRef={containerRef}
         scroll={scroll}
@@ -408,6 +425,13 @@ export function NativeConversationPane({
         loading={loading}
         emptyState={emptyState}
         emptyTranscript={emptyTranscript}
+        afterMessages={
+          active &&
+          sessionId &&
+          (children !== undefined || onResolve) && (
+            <SessionElicitation sessionId={sessionId} apiBase={scope.apiBase} />
+          )
+        }
         beforeMessages={
           <>
             {beforeMessages}
@@ -473,33 +497,7 @@ export function NativeConversationPane({
       >
         {children === undefined && onResolve === undefined ? null : (
           <>
-            <div className="conversation-dock-notices">
-              {active && sessionId && !loading && (
-                <div className="max-h-[45vh] overflow-y-auto">
-                  <SessionElicitation
-                    sessionId={sessionId}
-                    apiBase={scope.apiBase}
-                  />
-                </div>
-              )}
-              {footerNotice}
-              {!loading && onResolve && isResolving && (
-                <ApprovalRequests
-                  owner={[t(side ? "Side chat" : "Main chat"), sessionTitle]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  pending={
-                    view?.entries.flatMap((entry) =>
-                      entry.kind === "permission" && entry.state === "requested"
-                        ? [entry]
-                        : [],
-                    ) ?? []
-                  }
-                  isResolving={isResolving}
-                  onResolve={onResolve}
-                />
-              )}
-            </div>
+            <div className="conversation-dock-notices">{footerNotice}</div>
             {children}
           </>
         )}

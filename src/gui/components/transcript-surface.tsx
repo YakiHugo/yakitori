@@ -30,6 +30,7 @@ export function TranscriptSurface({
   containerRef,
   overlay,
   beforeMessages,
+  afterMessages,
   scrollEvents,
   children,
 }: Readonly<{
@@ -45,6 +46,7 @@ export function TranscriptSurface({
   containerRef?: RefObject<HTMLDivElement | null>
   overlay?: ReactNode
   beforeMessages?: ReactNode
+  afterMessages?: ReactNode
   scrollEvents?: Pick<
     ComponentProps<"div">,
     "onScroll" | "onWheel" | "onTouchStart" | "onTouchMove" | "onKeyDown"
@@ -186,6 +188,7 @@ export function TranscriptSurface({
                 {...(hasNavigation && { onInputRef })}
               />
             )}
+            {!loading && afterMessages}
           </div>
         </ScrollArea>
         {!hasNavigation || loading || !entries ? null : (

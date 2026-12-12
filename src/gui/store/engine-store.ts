@@ -9,6 +9,7 @@ import type {
 } from "../../protocol/engine.ts"
 import { catalogRefreshIntervalMs } from "../../protocol/engine.ts"
 import {
+  antigravityPermissionControl,
   clientBypassMode,
   isAcpModelControl,
   resolveDraftControls,
@@ -25,7 +26,12 @@ import {
   sameInputDraft,
   textInputDraft,
 } from "../input-draft.ts"
-import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
+import { translate } from "../i18n/use-translation.ts"
+import {
+  ApiRequestError,
+  type AppRpcClient,
+  getAppRpcClient,
+} from "../lib/rpc-client.ts"
 import { useSessionStore, useSidebarStore } from "./renderer-stores.ts"
 import { createDraftThreadId } from "./session-state.ts"
 import { removeThreadScope } from "./thread-scope-store.ts"
@@ -175,31 +181,97 @@ function preferenceKey(
   return JSON.stringify(["yakitori.enginePreferences.v1", apiBase, engineId])
 }
 
-export function enginePreferences(
+// The client may answer approvals for this project. Never carry that decision
+// to another project along with engine-wide preferences like model or effort.
+function approvalModeKey(
   engineId: string,
-  state = useEngineStore.getState(),
-  apiBase?: string,
+  projectId: string | undefined,
+  apiBase = useSessionStore.getState().apiBase,
 ) {
-  return state.enginePreferences[preferenceKey(engineId, apiBase)]
+  if (!projectId) return undefined
+  return JSON.stringify([
+    "yakitori.engineApprovalMode.v1",
+    apiBase,
+    engineId,
+    projectId,
+  ])
 }
 
-export function rememberEnginePreferences(
-  engineId: string,
+export function enginePreferences(
+  engine: EngineDescriptor,
+  projectId: string | undefined,
+  preferences: EngineState["enginePreferences"],
+  apiBase?: string,
+) {
+  const shared = preferences[preferenceKey(engine.id, apiBase)] ?? []
+  if (!engine.clientPermissionModes) return shared
+  const mode = antigravityPermissionControl(engine.catalog?.controls ?? [])
+  const key = approvalModeKey(engine.id, projectId, apiBase)
+  const approval = key ? preferences[key] : undefined
+  return [
+    ...shared.filter(({ configId }) => configId !== "mode"),
+    ...(approval ?? []).filter(
+      ({ configId, value }) =>
+        configId === mode?.id &&
+        mode.options.some((option) => option.value === value),
+    ),
+  ]
+}
+
+// Creation may skip an unavailable model or effort preference. A remembered
+// approval mode must be applied before the first prompt can run.
+export function engineCreationChoices(
+  engine: EngineDescriptor | undefined,
   choices: readonly EngineConfigChoice[],
 ) {
-  const key = preferenceKey(engineId)
-  const preferences = choices
-    .filter(({ value }) => value !== clientBypassMode)
-    .map(({ configId, value }) => ({ configId, value, explicit: false }))
+  if (!engine?.clientPermissionModes) return choices
+  return choices.map((choice) =>
+    choice.configId === "mode" ? { ...choice, explicit: true } : choice,
+  )
+}
+
+// A draft edit or a newer configuration request supersedes an in-flight
+// permission change for the same project, regardless of response order.
+const pendingModeChanges = new Map<string, symbol>()
+
+function storeEngineChoices(
+  key: string,
+  choices: readonly EngineConfigChoice[],
+) {
+  const preferences = choices.map(({ configId, value }) => ({
+    configId,
+    value,
+    explicit: false,
+  }))
   localStorage.setItem(key, JSON.stringify(preferences))
+  pendingModeChanges.delete(key)
   useEngineStore.setState((state) => ({
     enginePreferences: { ...state.enginePreferences, [key]: preferences },
   }))
 }
 
-export function loadEnginePreferences(engineId: string) {
-  const key = preferenceKey(engineId)
-  if (useEngineStore.getState().enginePreferences[key]) return
+export function rememberDraftEnginePreferences(
+  engine: EngineDescriptor,
+  projectId: string | undefined,
+  choices: readonly EngineConfigChoice[],
+  change: EngineConfigChoice,
+) {
+  if (engine.clientPermissionModes && change.configId === "mode") {
+    const key = approvalModeKey(engine.id, projectId)
+    if (key) storeEngineChoices(key, [change])
+    return
+  }
+  storeEngineChoices(
+    preferenceKey(engine.id),
+    choices.filter(
+      ({ configId, value }) =>
+        value !== clientBypassMode &&
+        !(engine.clientPermissionModes && configId === "mode"),
+    ),
+  )
+}
+
+function readEngineChoices(key: string) {
   let preferences: EngineConfigChoice[] = []
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]")
@@ -218,9 +290,47 @@ export function loadEnginePreferences(engineId: string) {
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
   }
-  useEngineStore.setState((state) => ({
-    enginePreferences: { ...state.enginePreferences, [key]: preferences },
-  }))
+  return preferences
+}
+
+export function loadEnginePreferences(
+  engineId: string,
+  projectId: string | undefined,
+) {
+  const key = preferenceKey(engineId)
+  const approval = approvalModeKey(engineId, projectId)
+  const current = useEngineStore.getState().enginePreferences
+  if (current[key] && !approval) return
+  useEngineStore.setState({
+    enginePreferences: {
+      ...current,
+      [key]:
+        current[key] ??
+        readEngineChoices(key).filter(
+          ({ value }) => value !== clientBypassMode,
+        ),
+      // Another window may have revoked bypass since the last draft.
+      ...(approval ? { [approval]: readEngineChoices(approval) } : {}),
+    },
+  })
+}
+
+export function forgetRejectedEnginePreference(
+  engineId: string,
+  projectId: string | undefined,
+  error: unknown,
+) {
+  const current = useEngineStore.getState().enginePreferences
+  for (const key of [
+    preferenceKey(engineId),
+    approvalModeKey(engineId, projectId),
+  ]) {
+    if (!key) continue
+    const choices = current[key]
+    if (!choices) continue
+    const remaining = removeRejectedDraftChoice(choices, error)
+    if (remaining.length !== choices.length) storeEngineChoices(key, remaining)
+  }
 }
 
 export function mergeEngineChoices(
@@ -258,8 +368,17 @@ export function editDraftEngineChoices(
 
 export function currentDraftEngineChoices(state: EngineState) {
   if (!state.engineId || state.sessionId) return []
+  const descriptor = state.engines.find(
+    (engine) => engine.id === state.engineId,
+  )
   return mergeEngineChoices(
-    state.enginePreferences[preferenceKey(state.engineId)] ?? [],
+    descriptor
+      ? enginePreferences(
+          descriptor,
+          state.draftProjectId,
+          state.enginePreferences,
+        )
+      : [],
     state.draftOverrides[
       draftKey(state.engineId, undefined, state.draftProjectId, state.draftCwd)
     ] ?? [],
@@ -302,6 +421,7 @@ function sameEngineDraft(left: InputContent, right: InputContent): boolean {
 export function clearEngineSelection() {
   const state = useEngineStore.getState()
   const drafts = { ...state.drafts }
+  const draftOverrides = { ...state.draftOverrides }
   if (state.engineId) {
     const key = draftKey(
       state.engineId,
@@ -312,6 +432,17 @@ export function clearEngineSelection() {
     if (hasInputDraft(state.draft) || state.draft.references?.length)
       drafts[key] = state.draft
     else delete drafts[key]
+    // Returning to a parked draft must use the latest project permission,
+    // or no saved permission at all if the draft has no project.
+    if (
+      !state.sessionId &&
+      draftOverrides[key] &&
+      state.engines.find((entry) => entry.id === state.engineId)
+        ?.clientPermissionModes
+    )
+      draftOverrides[key] = draftOverrides[key].filter(
+        ({ configId }) => configId !== "mode",
+      )
   }
   revision += 1
   stream?.close()
@@ -328,6 +459,7 @@ export function clearEngineSelection() {
     pendingRequestId: undefined,
     draft: textInputDraft(""),
     drafts,
+    draftOverrides,
     error: undefined,
     loading: false,
     sending: false,
@@ -369,7 +501,7 @@ export function chooseNewEngine(
       state.drafts[draftKey(engineId, undefined, projectId, cwd)] ??
       textInputDraft(""),
   }))
-  loadEnginePreferences(engineId)
+  loadEnginePreferences(engineId, projectId)
   void refreshDraftEngineCatalog(engineId)
 }
 
@@ -716,6 +848,42 @@ export async function initializeEngineSessions(
   await refreshCatalog()
 }
 
+// A retried create can return the session created before the connection
+// dropped. Its receipt identifies the draft, not the latest permission choice.
+export async function ensureDraftApprovalMode(
+  rpc: AppRpcClient,
+  created: EngineSessionSnapshot,
+  choices: readonly EngineConfigChoice[] | undefined,
+) {
+  const { id, engineId, selectedPermissionMode } = created.session
+  const engine = useEngineStore
+    .getState()
+    .engines.find((item) => item.id === engineId)
+  if (!engine?.clientPermissionModes) return created
+  const expected =
+    choices?.find(({ configId }) => configId === "mode")?.value ??
+    (selectedPermissionMode &&
+      antigravityPermissionControl(engine.catalog?.controls ?? [])?.value)
+  if (expected === selectedPermissionMode) return created
+  if (
+    expected &&
+    !created.requests.length &&
+    (await rpc.request("engineSession/configure", {
+      sessionId: id,
+      configId: "mode",
+      value: expected,
+    }))
+  ) {
+    const updated = await rpc.request("engineSession/read", { sessionId: id })
+    if (updated.session.selectedPermissionMode === expected) return updated
+  }
+  throw new Error(
+    translate(
+      "Could not confirm the approval mode. Check it before sending again.",
+    ),
+  )
+}
+
 export async function sendEngineInput(
   text: string,
   content?: InputContent,
@@ -750,14 +918,19 @@ export async function sendEngineInput(
       const requestId =
         sessionStorage.getItem(receiptKey) ?? `request_${crypto.randomUUID()}`
       sessionStorage.setItem(receiptKey, requestId)
-      const config = currentDraftEngineChoices(state)
-      const created = await client().request("engineSession/create", {
+      const config = engineCreationChoices(
+        state.engines.find((entry) => entry.id === engineId),
+        currentDraftEngineChoices(state),
+      )
+      const rpc = client()
+      const result = await rpc.request("engineSession/create", {
         engineId,
         requestId,
         ...(cwd === undefined ? {} : { cwd }),
         ...(currentProject === undefined ? {} : { projectId: currentProject }),
         ...(config.length ? { config } : {}),
       })
+      const created = await ensureDraftApprovalMode(rpc, result, config)
       creatingReceiptKey = undefined
       const session = created.session
       useEngineStore.setState((current) => ({
@@ -868,10 +1041,7 @@ export async function sendEngineInput(
           ),
         },
       }))
-      rememberEnginePreferences(
-        engineId,
-        removeRejectedDraftChoice(enginePreferences(engineId) ?? [], error),
-      )
+      forgetRejectedEnginePreference(engineId, state.draftProjectId, error)
       void reloadEngineDescriptors().catch(console.error)
     }
     if (revision === captured) {
@@ -942,6 +1112,7 @@ export async function answerEnginePermission(
 export async function configureEngineSession(configId: string, value: string) {
   const state = useEngineStore.getState()
   const { sessionId, engineId } = state
+  const engine = state.engines.find((entry) => entry.id === engineId)
   if (sessionId === undefined) {
     if (!engineId) return
     const key = draftKey(
@@ -950,12 +1121,9 @@ export async function configureEngineSession(configId: string, value: string) {
       state.draftProjectId,
       state.draftCwd,
     )
-    const catalog = state.engines.find(
-      (engine) => engine.id === engineId,
-    )?.catalog
     const choice = { configId, value, explicit: true }
     const choices = editDraftEngineChoices(
-      catalog,
+      engine?.catalog,
       currentDraftEngineChoices(state),
       choice,
     )
@@ -966,10 +1134,28 @@ export async function configureEngineSession(configId: string, value: string) {
       },
       error: undefined,
     })
-    rememberEnginePreferences(engineId, choices)
+    if (engine)
+      rememberDraftEnginePreferences(
+        engine,
+        state.draftProjectId,
+        choices,
+        choice,
+      )
     return
   }
   const captured = revision
+  const session =
+    state.snapshot?.session ??
+    state.sessions.find((entry) => entry.id === sessionId)
+  const approval =
+    engine?.clientPermissionModes &&
+    configId === "mode" &&
+    session?.id === sessionId
+      ? approvalModeKey(engine.id, session.projectId)
+      : undefined
+  const prior = approval && localStorage.getItem(approval)
+  const change = Symbol()
+  if (approval) pendingModeChanges.set(approval, change)
   try {
     const accepted = await client().request("engineSession/configure", {
       sessionId,
@@ -977,8 +1163,17 @@ export async function configureEngineSession(configId: string, value: string) {
       value,
     })
     if (!accepted) throw new Error("The engine did not accept this setting.")
+    if (
+      approval &&
+      pendingModeChanges.get(approval) === change &&
+      localStorage.getItem(approval) === prior
+    )
+      storeEngineChoices(approval, [{ configId, value }])
     if (revision === captured) await refreshEngineSelection()
   } catch (error) {
     if (revision === captured) useEngineStore.setState({ error: String(error) })
+  } finally {
+    if (approval && pendingModeChanges.get(approval) === change)
+      pendingModeChanges.delete(approval)
   }
 }

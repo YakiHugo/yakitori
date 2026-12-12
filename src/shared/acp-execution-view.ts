@@ -356,6 +356,37 @@ function turnIdentity(turn: Turn, input = turn.input): string | undefined {
   return tools.length === 0 ? undefined : JSON.stringify([input.text, tools])
 }
 
+// Keep what the user approved, even if a later tool update changes its input.
+function permissionTarget(
+  tool: { entry: AcpToolEntry; wire: Record<string, unknown> } | undefined,
+) {
+  if (!tool) return {}
+  const { execution, locations } = tool.entry
+  const input = acpRecord(execution.input)
+  const workingDirectory =
+    acpString(input.cwd) ??
+    acpString(input.Cwd) ??
+    acpString(input.workingDirectory)
+  let subject: string | undefined
+  if (execution.type === "command_execution") subject = execution.command
+  else if (execution.type === "web_fetch") subject = execution.url
+  else if (tool.wire.kind !== "execute") {
+    const paths = new Set(locations?.map(({ path }) => path))
+    if (execution.type === "file_change")
+      for (const path of execution.request.paths) paths.add(path)
+    if (
+      (execution.type === "file_read" || execution.type === "file_search") &&
+      execution.path
+    )
+      paths.add(execution.path)
+    if (paths.size > 0) subject = [...paths].join("\n")
+  }
+  return {
+    ...(subject === undefined ? {} : { subject }),
+    ...(workingDirectory === undefined ? {} : { workingDirectory }),
+  }
+}
+
 function createObservedProjection(replay = false) {
   const dirty = new Set<Turn>()
   const turns = new Map<string, Turn>()
@@ -369,7 +400,10 @@ function createObservedProjection(replay = false) {
     }
   >()
   const permissions = new Map<string, Permission>()
-  const permissionEntries = new Map<string, { turn: Turn; index: number }>()
+  const permissionEntries = new Map<
+    string,
+    { turn: Turn; index: number; options: Permission["options"] }
+  >()
   let activeTurnId: string | undefined
   let replayTurnId: string | undefined
   let replayChannel: string | undefined
@@ -485,11 +519,34 @@ function createObservedProjection(replay = false) {
         : projected
     owner.entries[index] = entry
     tools.set(id, { wire, turn: owner, index, entry })
+    if (permission || fields.rawInput === undefined) return
+    for (const requestId of permissions.keys()) {
+      const location = permissionEntries.get(requestId)
+      if (!location) continue
+      const approval = location.turn.entries[location.index]
+      if (
+        approval?.kind !== "permission" ||
+        approval.toolCallId !== entry.toolCallId
+      )
+        continue
+      // Fill missing details only. A later update must not replace a command
+      // or working directory the user has already reviewed.
+      location.turn.entries[location.index] = {
+        ...permissionTarget(tools.get(id)),
+        ...approval,
+      }
+      dirty.add(location.turn)
+    }
   }
   const resolvePermission = (id: string, behavior?: string) => {
     permissions.delete(id)
     const location = permissionEntries.get(id)
     if (location === undefined) return
+    // A turn may finish before the chosen option is observed.
+    if (behavior !== undefined) permissionEntries.delete(id)
+    const behaviorLabel = location.options.find(
+      (option) => option.id === behavior,
+    )?.label
     dirty.add(location.turn)
     const entry = location.turn.entries[location.index]
     if (entry?.kind === "permission")
@@ -497,6 +554,7 @@ function createObservedProjection(replay = false) {
         ...entry,
         state: "resolved",
         ...(behavior === undefined ? {} : { behavior }),
+        ...(behaviorLabel === undefined ? {} : { behaviorLabel }),
       }
   }
   const settleTurnTools = (turn: Turn, state: "failed" | "interrupted") => {
@@ -710,6 +768,7 @@ function createObservedProjection(replay = false) {
         permissionEntries.set(event.requestId, {
           turn,
           index: turn.entries.length,
+          options: event.options,
         })
         turn.entries.push({
           kind: "permission",
@@ -717,6 +776,7 @@ function createObservedProjection(replay = false) {
           permissionRequestId: event.requestId,
           toolCallId: `acp:${id}`,
           action: event.description,
+          ...permissionTarget(tools.get(id)),
           state: "requested",
         })
       } else if (event.type === "turn.status") {
