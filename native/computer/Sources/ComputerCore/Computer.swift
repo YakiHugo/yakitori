@@ -105,10 +105,6 @@ func requireUnlockedScreen(_ locked: Bool?) throws {
         case "sequence": return try await sequence(args)
         case "wait_for", "wait_for_change": return try await wait(args, change: action == "wait_for_change")
         case "click", "press", "type", "key", "keys", "scroll", "drag", "paste", "set_value", "select_text", "perform_action", "hover", "invoke_menu":
-            if args["after"] != nil, ObservationMode(rawValue: args["after"] as? String ?? "") == nil {
-                throw ComputerFailure("invalid_arguments", "after must be ax, vision, or both.")
-            }
-            if args["expect"] != nil { _ = try AXExpectation(args["expect"]); _ = try waitTimeout(args) }
             return try await input(action, args)
         default:
             throw ComputerFailure("invalid_arguments", "Unknown computer action: \(action).")
@@ -118,19 +114,25 @@ func requireUnlockedScreen(_ locked: Bool?) throws {
     func result(_ payload: [String: Any], screenshotJPEG: Data? = nil, observationBodyLimit: Int? = nil) throws -> [String: Any] {
         var data = payload
         let text: String
+        let compactAX: Bool
         if let observation = try renderObservationText(&data) {
             text = observation
+            compactAX = data["mode"] as? String != "vision"
         } else if var nested = data["observation"] as? [String: Any],
                   let observation = try renderObservationText(&nested, bodyLimit: observationBodyLimit) {
+            compactAX = nested["mode"] as? String != "vision"
             data.removeValue(forKey: "observation")
             text = observation + "\n" + String(decoding: try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys]), as: UTF8.self)
             data["observation"] = nested
         } else {
+            compactAX = false
             text = String(decoding: try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys]), as: UTF8.self)
         }
         var content: [[String: Any]] = [["type": "text", "text": text]]
         if let screenshotJPEG { content.append(["type": "image", "mimeType": "image/jpeg", "data": screenshotJPEG.base64EncodedString()]) }
-        return ["content": content, "structuredContent": data]
+        var result: [String: Any] = ["content": content, "structuredContent": data]
+        if compactAX { result["_meta"] = ["yakitori/structuredContentInText": true] }
+        return result
     }
 
     func windows(includeHidden: Bool = false) throws -> [WindowIdentity] {

@@ -54,6 +54,22 @@ one process incarnation. It has no branches, planning, input retries, or target
 switching. Each step resolves fresh AX state; cancellation drains held input and
 reports completed steps. Task orchestration remains in the harness.
 
+For `type`, `set_value` and `paste`, a delivered write can still leave a
+different value in the field. In a sequence, `readback: mismatch` and
+`readback: unavailable` stop the remaining steps. The attempted write is in
+`completed_steps` and `stopped_at` identifies its zero-based index. Inspect the
+field before taking another action. A field that formats `7` as `7.00` can
+use a step-level `expect` with `value: "7.00"`. The helper verifies it on
+the same AX element and reports `expected_value`. Neither this result nor
+`matched` confirms that the application submitted the form.
+
+Use `after: "ax"` to obtain a fresh observation for the next input. When the
+same step has an AX expectation, its final observation can supply this ticket.
+An automatic change summary carries no input ticket. The native MCP adapter
+shows one compact AX view to the model and retains the structured result for
+scripts. Window-specific waits use notifications from the observed window and
+its controls, plus sampled AX or pixel changes.
+
 Optional virtual-display SPI is isolated behind `DisplayBridge`. A detached helper
 owns that display, independently of an MCP process. Concealment journals restoration
 intent before moving windows, holds an application lease, and restores on turn end

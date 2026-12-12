@@ -210,8 +210,12 @@ import Foundation
             catch let failure as ComputerFailure { precondition(failure.code == "invalid_arguments") }
             precondition(computer.snapshot?.id == before.id && computer.lastObservation?.id == after.id)
         }
-        let queried = try computer.query(["snapshot_id": after.id, "query": "AFTER", "limit": 1])["structuredContent"] as! [String: Any]
+        let response = try computer.query(["snapshot_id": after.id, "query": "AFTER", "limit": 1])
+        let queried = response["structuredContent"] as! [String: Any]
         precondition((queried["elements"] as! [[String: Any]]).count == 1 && queried["input_available"] as? Bool == false)
+        let text = (response["content"] as! [[String: Any]])[0]["text"] as! String
+        precondition(text.contains("window_id: 9") && text.contains("input_available: false") && text.contains("after"))
+        precondition((response["_meta"] as? [String: Bool])?["yakitori/structuredContentInText"] == true)
         rejects { _ = try computer.query(["snapshot_id": before.id]) }
         let board = NSPasteboard(name: .init("yakitori-contract-" + UUID().uuidString))
         defer { board.releaseGlobally() }

@@ -87,24 +87,58 @@ func insertTextValue(_ text: String, element: AXUIElement, replace: Bool, checkp
     return receipt
 }
 
-func textDeliveryReceipt(route: String, expected: String?, element: AXUIElement?) async throws -> [String: Any] {
-    var evidence: [String: Any] = ["text_route": route, "delivered": true]
-    guard let expected, let element else { return evidence }
+func expectedTextAfterInsertion(_ text: String, element: AXUIElement?) throws -> String? {
+    guard let element, readableTextControl(element),
+          let value = attribute(element, kAXValueAttribute) as? String,
+          let encoded = attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(encoded) == AXValueGetTypeID() else { return nil }
+    var range = CFRange()
+    guard AXValueGetValue(encoded as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0,
+          range.location <= value.utf16.count, range.length <= value.utf16.count - range.location else {
+        throw ComputerFailure("selection_unconfirmed", "The target exposed an invalid text selection. No characters were sent.")
+    }
+    return (value as NSString).replacingCharacters(in: NSRange(location: range.location, length: range.length), with: text)
+}
+
+private func readableTextControl(_ element: AXUIElement) -> Bool {
     var subrole: CFTypeRef?
     let status = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
-    guard status == .attributeUnsupported || status == .noValue ||
-        (status == .success && (subrole as? String).map { $0 != kAXSecureTextFieldSubrole } == true) else { return evidence }
+    return status == .attributeUnsupported || status == .noValue ||
+        (status == .success && (subrole as? String).map { $0 != kAXSecureTextFieldSubrole } == true)
+}
+
+func textDeliveryReceipt(route: String, expected: String?, element: AXUIElement?) async throws -> [String: Any] {
+    var evidence = try await valueDeliveryReceipt(expected: expected, element: element, matchKey: "readback_matched")
+    evidence["text_route"] = route
+    return evidence
+}
+
+// Writes and pasteboard reads can be acknowledged before the control
+// publishes its new value. Poll reads only, with the same budget as selection.
+func valueDeliveryReceipt(expected: Any?, element: AXUIElement?, matchKey: String, formattedValue: String? = nil) async throws -> [String: Any] {
+    var evidence: [String: Any] = ["delivered": true, "readback": "unavailable"]
+    guard let expected, let element, readableTextControl(element) else { return evidence }
     let deadline = ProcessInfo.processInfo.systemUptime + 1
     while true {
         try Task.checkCancellation()
-        let actual = attribute(element, kAXValueAttribute) as? String
-        if actual == expected {
-            evidence["readback_matched"] = true
+        let actual = attribute(element, kAXValueAttribute)
+        let matches: Bool
+        if let expected = expected as? String, let text = actual as? String { matches = text == expected }
+        else { matches = actual.map { CFEqual($0, expected as CFTypeRef) } ?? false }
+        if matches {
+            evidence["readback"] = "matched"
+            evidence[matchKey] = true
             return evidence
         }
-        guard ProcessInfo.processInfo.systemUptime < deadline else {
-            evidence["readback_matched"] = false
-            evidence["observed_value"] = actual.map { String($0.unicodeScalars.prefix(1000)) as Any } ?? NSNull()
+        // An explicit alternate still needs the full expectation checked
+        // against this element. Do not wait for a raw value it already formatted.
+        let formatted = formattedValue.map { (actual as? String) == $0 } ?? false
+        guard !formatted, ProcessInfo.processInfo.systemUptime < deadline else {
+            if let text = actual as? String { evidence["observed_value"] = String(text.unicodeScalars.prefix(1000)) }
+            else if let number = actual as? NSNumber, number.doubleValue.isFinite { evidence["observed_value"] = number }
+            if evidence["observed_value"] != nil {
+                evidence["readback"] = "mismatch"
+                evidence[matchKey] = false
+            }
             return evidence
         }
         try await Task.sleep(nanoseconds: 20_000_000)
@@ -135,9 +169,12 @@ func accessibilityInput(_ action: String, args: [String: Any], element: AXUIElem
         guard let value = args["value"], value is String || value is NSNumber else { throw ComputerFailure("invalid_arguments", "set_value requires a string, number, or boolean value.") }
         let error = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFTypeRef)
         try checkApplicationAccessibility(error, pid: pid)
-        guard error == .success else { throw ComputerFailure("action_refused", "AXValue was refused (\(error.rawValue)); the app may not support direct value changes.") }
-        let actual = attribute(element, kAXValueAttribute)
-        return ["value_matches": actual.map { CFEqual($0, value as CFTypeRef) } ?? false]
+        guard error == .success else {
+            throw ComputerFailure("action_refused", "AXValue was not acknowledged (\(error.rawValue)). Inspect the field before retrying.",
+                evidence: ["effect": "unverified", "ax_error": error.rawValue])
+        }
+        return try await valueDeliveryReceipt(expected: value, element: element, matchKey: "value_matches",
+            formattedValue: (args["expect"] as? [String: Any])?["value"] as? String)
     case "select_text":
         guard let value = attribute(element, kAXValueAttribute) as? String,
               let text = args["text"] as? String, let kind = TextSelection(rawValue: args["selection_type"] as? String ?? "text") else {

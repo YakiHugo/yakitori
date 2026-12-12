@@ -96,7 +96,7 @@ func applicationInputHint(bundleID: String?, url: URL?, webHandlers: Set<URL>) -
         return "For a URL in Yakitori's workspace browser, use browser_inspect or browser_act. For this app's editable fields, try set_value."
     }
     if FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) {
-        return "For editable controls in this Electron app, try set_value and check value_matches."
+        return "For editable controls in this Electron app, try set_value and check readback before submitting."
     }
     return nil
 }

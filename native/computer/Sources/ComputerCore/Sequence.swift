@@ -66,12 +66,14 @@ extension Computer {
                 // Keep the batch reply within MCP framing even when each step
                 // requests an image/tree. Full evidence remains queryable as the
                 // last observation; return at most one final observation.
-                var summary = evidence.filter { ["effect", "delivery", "delivered", "text_route", "readback_matched", "observed_value", "verification",
+                var summary = evidence.filter { ["effect", "delivery", "delivered", "text_route", "paste_route", "readback", "readback_matched", "observed_value", "verification",
                                                 "selection", "value_matches", "matched", "timed_out", "after_error", "clipboard_warnings"].contains($0.key) }
                 summary["action"] = step["action"]
                 completed.append(summary)
-                if evidence["after_error"] != nil || evidence["verification"] as? String == "timed_out" ||
-                    evidence["matched"] as? Bool == false || (evidence["readback_matched"] as? Bool == false && evidence["verification"] as? String != "matched") {
+                if hasUnconfirmedWrite(evidence) {
+                    throw ComputerFailure("sequence_stopped", "The write was delivered but its value was not confirmed. Inspect the field before submitting. Later steps were not executed.")
+                }
+                if evidence["after_error"] != nil || evidence["verification"] as? String == "timed_out" || evidence["matched"] as? Bool == false {
                     throw ComputerFailure("sequence_stopped", "A postcondition was not established; later steps were not executed.")
                 }
             }
@@ -82,9 +84,11 @@ extension Computer {
             snapshot = nil
             let failure = error as? ComputerFailure
             let cancelled = ProcessInfo.processInfo.systemUptime >= deadline ? "native_timeout" : "cancelled"
+            var evidence: [String: Any] = ["completed_steps": completed, "stopped_at": executing, "effect": "unverified"]
+            if let failure, !failure.evidence.isEmpty { evidence["stopped_step"] = failure.evidence }
             throw ComputerFailure(error is CancellationError ? cancelled : failure?.code ?? "sequence_failed",
                 "Sequence stopped; earlier steps may have effects. \(failure?.message ?? error.localizedDescription)",
-                evidence: ["completed_steps": completed, "stopped_at": executing, "effect": "unverified"])
+                evidence: evidence)
         }
     }
 }

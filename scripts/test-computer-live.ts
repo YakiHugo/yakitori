@@ -165,6 +165,8 @@ try {
         menus_open: number
         active: boolean
         rich: string
+        field_value: string
+        value_writes: number
         rich_bold: boolean
         changes: number
         hidden: boolean

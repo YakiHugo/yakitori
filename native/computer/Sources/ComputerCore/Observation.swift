@@ -359,7 +359,10 @@ extension Computer {
             if geometryStable, let pointer = CGEvent(source: nil)?.location {
                 data["pointer"] = ["x": pointer.x, "y": pointer.y]
             }
-        } else { snapshot = next; lastObservation = next }
+        } else {
+            snapshot = next; lastObservation = next
+            data["input_available"] = true
+        }
         return try result(data, screenshotJPEG: jpeg)
     }
 

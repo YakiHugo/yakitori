@@ -40,6 +40,25 @@ func snapshotCompletenessContracts() throws {
     let present = try AXExpectation(["title": "Save"])
     let complete = try observe(status: .success, value: [] as CFArray)
     precondition(!complete.truncated && complete.rows.count == 3)
+    // One application subscription reports events from both windows. A
+    // transient observed child must count even when the next sample matches.
+    let appSender = AXUIElementCreateApplication(100000005)
+    let otherWindow = AXUIElementCreateApplication(100000006)
+    var monitor = AXChangeSources(complete)
+    _ = monitor.subscriptions(app: appSender, windows: [otherWindow, root], focused: match)
+    precondition(monitor.accepts(root) && monitor.accepts(match) && monitor.accepts(branch))
+    precondition(!monitor.accepts(otherWindow) && !monitor.accepts(appSender) && !monitor.accepts(hidden))
+    let vision = Snapshot(scope: .window, frame: window.frame, windows: [window], display: nil,
+        imageWidth: 400, imageHeight: 200, elements: [], mode: .vision)
+    var pixels = AXChangeSources(vision)
+    _ = pixels.subscriptions(app: appSender, windows: [otherWindow, root], focused: nil) { CFEqual($0, root) ? 7 : 8 }
+    precondition(pixels.accepts(root) && !pixels.accepts(otherWindow))
+    for scope: ObservationScope in [.app, .screen] {
+        let broad = Snapshot(scope: scope, frame: window.frame, windows: [window], display: nil,
+            imageWidth: nil, imageHeight: nil, elements: complete.elements)
+        let sources = AXChangeSources(broad)
+        precondition(sources.accepts(otherWindow) && sources.accepts(appSender))
+    }
     precondition(absent.satisfied(by: complete) && present.satisfied(by: complete))
     let target = try complete.target(["selector": ["title": "Save"]])
     precondition(CFEqual(target.element!, match))
@@ -106,6 +125,35 @@ func snapshotCompletenessContracts() throws {
     let shown = page["elements"] as? [[String: Any]] ?? []
     precondition(!shown.isEmpty && shown.count < 90)
     precondition(page["next_offset"] as? Int == (shown.last?["element"] as? Int).map { $0 + 1 })
+    var detail: [String: Any] = ["snapshot_id": "snapshot-page", "elements": [rows[10]], "total_matches": 500, "next_offset": 11]
+    let item = try renderObservationText(&detail) ?? ""
+    precondition(item.contains(String(repeating: "⛩", count: 1000)) && item.contains("next_offset: 11"))
+    precondition(!item.contains("\ninjected instruction") && item.components(separatedBy: "</ax-tree>").count == 2)
+    var app: [String: Any] = ["scope": "app", "pid": 1, "launch_time": 42, "snapshot_id": "snapshot-app",
+        "accessibility_error_code": "app_control_not_allowed", "elements": [
+            ["element": 0, "role": "AXWindow", "window_id": 9], ["element": 1, "role": "AXMenu", "anchor_window_id": 9]
+        ]]
+    let appText = try renderObservationText(&app) ?? ""
+    precondition(appText.contains("launch_time: 42") && appText.contains(" window_id=9") && appText.contains(" anchor_window_id=9"))
+    precondition(appText.contains("app_control_not_allowed"))
+    let windows: [[String: Any]] = [
+        ["pid": 78, "window_id": 82, "launch_time": 42.25, "frame": ["x": -80, "y": 0, "width": 450, "height": 360], "title": "private title"],
+        ["pid": 78, "window_id": 56, "launch_time": 42.25, "frame": ["x": 30, "y": 20, "width": 300, "height": 180]],
+    ]
+    var noAX: [String: Any] = ["scope": "app", "mode": "both", "snapshot_id": "snapshot-no-ax", "accessibility": false,
+        "windows": windows, "elements": []]
+    let noAXText = try renderObservationText(&noAX) ?? ""
+    let ids = noAXText.components(separatedBy: "\"window_id\":")
+    precondition(ids.count == 3 && ids[1].hasPrefix("82") && ids[2].hasPrefix("56"))
+    precondition(noAXText.contains("\"pid\":78") && noAXText.contains("\"launch_time\":42.25") && noAXText.contains("\"x\":-80"))
+    precondition(!noAXText.contains("private title") && !noAXText.contains("Use list"))
+    let manyWindows = windows + (100...500).map { ["pid": $0, "window_id": $0, "launch_time": $0] }
+    var screen: [String: Any] = ["scope": "screen", "mode": "ax", "snapshot_id": "snapshot-screen", "windows": manyWindows,
+        "diff": ["complete": true, "updated": rows]]
+    let screenText = try renderObservationText(&screen) ?? ""
+    precondition(screenText.utf8.count <= 24 * 1024 && screenText.contains("Use list") && !screenText.contains("\"window_id\":500"))
+    precondition(screenText.contains("\"window_id\":82") && screenText.contains("~ [0] AXButton"))
+    precondition((screen["windows"] as? [[String: Any]])?.count == manyWindows.count)
     var hierarchy: [String: Any] = ["snapshot_id": "snapshot-order", "elements": [
         ["element": 0, "role": "AXWindow"], ["element": 1, "role": "AXGroup", "parent": 0],
         ["element": 2, "role": "AXButton", "parent": 0], ["element": 3, "role": "AXButton", "parent": 1]

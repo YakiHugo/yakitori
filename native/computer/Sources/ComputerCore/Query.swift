@@ -76,7 +76,10 @@ extension Snapshot {
     func observationArguments(mode: String = "ax") -> [String: Any] {
         var args: [String: Any] = ["action": "observe", "scope": scope.rawValue, "mode": mode]
         if scope == .screen { args["display_id"] = display.map { Int($0.id) } }
-        else { args["pid"] = windows.first.map { Int($0.pid) } }
+        else {
+            args["pid"] = windows.first.map { Int($0.pid) }
+            args["launch_time"] = windows.first?.launched?.timeIntervalSince1970
+        }
         if scope == .window { args["window_id"] = windows.first.map { Int($0.windowID) } }
         return args
     }
@@ -147,9 +150,13 @@ extension Computer {
                 }
         }
         let page = Array(matches.dropFirst(offset).prefix(limit))
-        var data: [String: Any] = ["snapshot_id": stored.id, "elements": page, "total_matches": matches.count,
-            "tree_truncated": (included == nil && stored.incompleteRoots) || scopeRows.contains(where: isIncompleteAXRow),
-            "input_available": snapshot?.id == stored.id]
+        var data = stored.observationArguments(mode: stored.mode.rawValue)
+        data.removeValue(forKey: "action")
+        data["snapshot_id"] = stored.id
+        data["elements"] = page
+        data["total_matches"] = matches.count
+        data["tree_truncated"] = (included == nil && stored.incompleteRoots) || scopeRows.contains(where: isIncompleteAXRow)
+        data["input_available"] = snapshot?.id == stored.id
         if offset + page.count < matches.count { data["next_offset"] = offset + page.count }
         return try result(data)
     }

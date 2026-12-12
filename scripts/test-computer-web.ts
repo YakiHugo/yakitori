@@ -744,15 +744,23 @@ try {
             lastAction = typed.structuredContent
             assert(!typed.isError, JSON.stringify(typed.structuredContent))
             assert.equal(typed.structuredContent?.delivered, true)
-            const matched = typed.structuredContent?.readback_matched === true
+            const readback = typed.structuredContent?.readback
+            const matched = readback === "matched"
             if (!matched) {
               assert.equal(
                 values.delivery,
                 "background",
                 "Foreground text input must retain the complete text",
               )
-              assert.equal(typed.structuredContent?.readback_matched, false)
+              if (readback === "unavailable") {
+                assert.equal(typed.structuredContent?.readback_matched, undefined)
+                assert.equal(typed.structuredContent?.observed_value, undefined)
+              } else {
+                assert.equal(readback, "mismatch")
+                assert.equal(typed.structuredContent?.readback_matched, false)
+              }
             } else {
+              assert.equal(typed.structuredContent?.readback_matched, true)
               await waitFor(async () => (await state())?.first === text)
             }
             samples.push({
@@ -786,6 +794,7 @@ try {
           assert(!typed.isError, JSON.stringify(typed.structuredContent))
           assert.equal(typed.structuredContent?.delivered, true)
           assert.equal(typed.structuredContent?.readback_matched, false)
+          assert.equal(typed.structuredContent?.readback, "mismatch")
           assert.equal(typed.structuredContent?.observed_value, "ABC")
           await waitFor(async () => (await state())?.bounded === "ABC")
         },
