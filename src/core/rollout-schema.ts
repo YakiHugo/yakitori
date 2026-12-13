@@ -12,6 +12,7 @@ import {
 import { isStorageKey } from "../kernel/ids.ts"
 import { isAssetSource } from "../protocol/asset-types.ts"
 import { isThreadMessageProvenance } from "../protocol/input-queue.ts"
+import { visualizationHtmlBytes } from "../protocol/visualization.ts"
 import {
   isDesktopFailureCode,
   maxDesktopFailureCodes,
@@ -130,6 +131,27 @@ export function isStoredRolloutItem(
     typeof value.createdAt === "string" &&
     isRolloutItem(value.item)
   )
+}
+
+// Display items intentionally omit the source. Only a successful journal
+// receipt must carry the complete, bounded tool input used for replay.
+export function visualizationSource(
+  input: unknown,
+  title: unknown,
+): string | undefined {
+  if (
+    !isRecord(input) ||
+    !hasOnlyKeys(input, ["title", "html"]) ||
+    input.title !== title
+  )
+    return undefined
+  const { html } = input
+  return typeof html === "string" &&
+    html.trim() &&
+    html.isWellFormed() &&
+    Buffer.byteLength(html) <= visualizationHtmlBytes
+    ? html
+    : undefined
 }
 
 function isRolloutItem(value: unknown): value is RolloutItem {
@@ -397,15 +419,21 @@ function isRolloutItem(value: unknown): value is RolloutItem {
     )
   }
   if (value.type === "item_started" || value.type === "item_completed") {
+    const item = value.item
     return (
       hasOnlyKeys(value, ["type", "turnId", "item"]) &&
       typeof value.turnId === "string" &&
+      isRecord(item) &&
+      (value.type !== "item_completed" ||
+        item.type !== "visualization" ||
+        item.error !== undefined ||
+        visualizationSource(item.input, item.title) !== undefined) &&
       isKernelEvent({
         type:
           value.type === "item_started"
             ? EventType.ItemStarted
             : EventType.ItemCompleted,
-        data: { turnId: value.turnId, item: value.item },
+        data: { turnId: value.turnId, item },
       })
     )
   }
