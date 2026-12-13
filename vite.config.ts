@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import type { Plugin } from "vite"
 import { defineConfig } from "vitest/config"
+import { desktopPreloadAssets } from "./scripts/lib/desktop-preload-assets.ts"
 
 export default defineConfig(({ mode }) => {
   if (mode === "desktop") {
@@ -12,7 +13,7 @@ export default defineConfig(({ mode }) => {
       // reads real files; verify-desktop-prompts guards the copy.
       plugins: [
         desktopPromptAssets(),
-        desktopPreloadAsset(),
+        desktopPreloadAssets(),
         scriptWasmAsset(),
       ],
       build: {
@@ -167,22 +168,6 @@ function desktopPromptAssets(): Plugin {
           source: readFileSync(`${promptDirectory}/${fileName}`),
         })
       }
-    },
-  }
-}
-
-function desktopPreloadAsset(): Plugin {
-  const preloadPath = fileURLToPath(
-    new URL("./src/desktop/preload.cjs", import.meta.url),
-  )
-  return {
-    name: "yakitori-desktop-preload-asset",
-    generateBundle() {
-      this.emitFile({
-        type: "asset",
-        fileName: "preload.cjs",
-        source: readFileSync(preloadPath),
-      })
     },
   }
 }

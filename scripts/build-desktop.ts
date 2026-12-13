@@ -138,6 +138,8 @@ export async function buildDesktop(): Promise<void> {
       "dist/desktop",
       "dist/desktop/main.js",
       "dist/desktop/preload.cjs",
+      "dist/desktop/visualization-preload.cjs",
+      "dist/desktop/chart.umd.js",
     ],
     build: async () => {
       await runBuild("pnpm", ["exec", "vite", "build", "--mode", "desktop"])
