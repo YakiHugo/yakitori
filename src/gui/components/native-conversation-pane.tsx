@@ -1,3 +1,4 @@
+import { Check, Plus, X } from "lucide-react"
 import {
   type ComponentProps,
   type ReactNode,
@@ -10,6 +11,7 @@ import {
 } from "react"
 import type { ModelSelection } from "../../protocol/events.ts"
 import type { ModelRoutePreview } from "../../protocol/model-routing.ts"
+import type { InputDraft } from "../../protocol/user-input.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
 import type { ExecutionEntry, ExecutionView } from "../execution-view.ts"
 import { ConversationScrollContext } from "../hooks/conversation-scroll-context.ts"
@@ -17,12 +19,19 @@ import { nativeRouteError } from "../hooks/use-composer-route.ts"
 import { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useProvidersStore } from "../store/renderer-stores.ts"
+import {
+  useVisualizationSelection,
+  type VisualizationSelection,
+} from "../visualization-selection.ts"
 import { ApprovalRequests } from "./approval-bar.tsx"
 import { ComposerSurface } from "./composer-surface.tsx"
 import { ContextWindowIndicator } from "./context-window-indicator.tsx"
 import type { ConversationFindHistory } from "./conversation-find.tsx"
 import { ConversationPane } from "./conversation-pane.tsx"
-import type { ConversationScope } from "./conversation-scope.tsx"
+import {
+  type ConversationScope,
+  useConversationScope,
+} from "./conversation-scope.tsx"
 import {
   type ContextSourceNavigation,
   findContextSource,
@@ -490,8 +499,15 @@ export function NativeComposer({
   | "readingAttachments"
   | "attachmentError"
   | "onAttachmentError"
+  | "selectionSummary"
+  | "onSubmit"
 > &
   Readonly<{
+    onSubmit(
+      parts: InputDraft,
+      mode?: "auto" | "queue",
+      selection?: VisualizationSelection,
+    ): void
     view: ExecutionView | undefined
     model: ModelSelection | undefined
     preview: ModelRoutePreview | undefined
@@ -502,6 +518,7 @@ export function NativeComposer({
   }>) {
   const { t } = useTranslation()
   const scroll = useContext(ConversationScrollContext)
+  const selection = useVisualizationSelection(useConversationScope())
   const [readingAttachments, setReadingAttachments] = useState(false)
   const [localError, setLocalError] = useState<string>()
   const catalogModel = useProvidersStore((state) =>
@@ -523,6 +540,51 @@ export function NativeComposer({
     <ComposerSurface
       {...props}
       activeTurnId={view?.activeTurnId}
+      selectionSummary={
+        selection.items.length > 0 && (
+          <fieldset
+            aria-label={t("Visualization selections")}
+            className="mx-3 mt-2 grid max-h-[25vh] min-w-0 gap-1 overflow-y-auto text-xs"
+          >
+            {!selection.selected && (
+              <span className="px-1 text-muted-foreground">
+                {t("Choose a selection to include in your message")}
+              </span>
+            )}
+            {selection.items.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-start rounded-lg bg-muted"
+              >
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-start gap-1.5 rounded-lg p-2 text-left text-muted-foreground hover:text-foreground aria-pressed:text-foreground"
+                  aria-pressed={selection.selected === item}
+                  onClick={() => selection.toggle(item)}
+                >
+                  {selection.selected === item ? (
+                    <Check className="size-4 shrink-0" />
+                  ) : (
+                    <Plus className="size-4 shrink-0" />
+                  )}
+                  <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    <bdi className="font-medium">{item.title}</bdi> ·{" "}
+                    <bdi>{item.modelContent}</bdi>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="rounded-lg p-2 text-muted-foreground hover:text-foreground"
+                  aria-label={t("Remove selection from {0}", item.title)}
+                  onClick={() => selection.remove(item)}
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            ))}
+          </fieldset>
+        )
+      }
       historyParts={
         view?.entries.flatMap((entry) =>
           entry.kind === "user_input" && !entry.questionId
@@ -554,7 +616,7 @@ export function NativeComposer({
       }
       onSubmit={(parts, mode) => {
         scroll?.jumpToBottom()
-        onSubmit(parts, mode)
+        onSubmit(parts, mode, selection.selected)
       }}
       onResume={
         onResume &&

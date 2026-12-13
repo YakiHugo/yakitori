@@ -93,8 +93,11 @@ export function sameInputDraft(left: InputDraft, right: InputDraft): boolean {
 export function trimInputDraft(draft: InputDraft): InputDraft {
   const text = draft.text.trim()
   const shift = draft.text.length - draft.text.trimStart().length
+  // History items may also carry old references. Only visible composer
+  // references belong in a new submission.
   return {
-    ...draft,
+    kind: "input",
+    attachments: draft.attachments,
     text,
     elements: draft.elements.map((element) => ({
       ...element,

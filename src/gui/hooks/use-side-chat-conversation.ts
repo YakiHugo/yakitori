@@ -10,6 +10,7 @@ import type { EngineConfigChoice } from "../../protocol/engine.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
 import type { InputContent, InputDraft } from "../../protocol/user-input.ts"
+import type { VisualizationSelection } from "../visualization-selection.ts"
 import {
   answerNativePermission,
   cancelConversationTurn,
@@ -187,6 +188,7 @@ export function useSideChatConversation({
     tab,
     cwd,
     apiBase,
+    rolloutId: native?.rolloutId,
     client,
     selectedModel,
     activeTurnId,
@@ -342,6 +344,7 @@ export function useSideChatConversation({
             }
           : undefined,
         historyRevision: session.historyRevision,
+        rolloutId: native?.rolloutId,
         history: session.history,
         loadTurnActivity: session.loadTurnActivity,
         editBusy: submission.pending || reverting,
@@ -390,9 +393,13 @@ export function useSideChatConversation({
       (!!sourceSessionId && !!sessionId && !view),
     activeTurnId,
     isStopping,
-    onSubmit: (parts: InputDraft, mode?: "auto" | "queue") => {
+    onSubmit: (
+      parts: InputDraft,
+      mode?: "auto" | "queue",
+      visualization?: VisualizationSelection,
+    ) => {
       setError(undefined)
-      void submission.submit(parts, mode)
+      void submission.submit(parts, mode, visualization)
     },
     onCancel: () => void onCancel(),
   }

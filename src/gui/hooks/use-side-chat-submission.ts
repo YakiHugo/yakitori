@@ -42,6 +42,12 @@ import {
   useWorkspaceStore,
   type WorkspaceTab,
 } from "../store/workspace-store.ts"
+import {
+  consumeVisualizationSelection,
+  isCurrentVisualizationSelection,
+  selectionReferences,
+  type VisualizationSelection,
+} from "../visualization-selection.ts"
 
 type ChatTab = Extract<WorkspaceTab, { kind: "chat" }>
 
@@ -49,6 +55,7 @@ export function useSideChatSubmission({
   tab,
   cwd,
   apiBase,
+  rolloutId,
   client,
   selectedModel,
   activeTurnId,
@@ -62,6 +69,7 @@ export function useSideChatSubmission({
   tab: ChatTab
   cwd: string | undefined
   apiBase: string
+  rolloutId: string | undefined
   client: AppRpcClient
   selectedModel: ModelSelection | undefined
   activeTurnId: string | undefined
@@ -92,6 +100,7 @@ export function useSideChatSubmission({
   const captured = useRef<
     | (Pick<ChatTab, "draft" | "excerpts"> & {
         clearedOptimistically?: boolean
+        visualization: VisualizationSelection | undefined
       })
     | undefined
   >(undefined)
@@ -141,6 +150,8 @@ export function useSideChatSubmission({
     inputRecoveryMemory.acknowledgeAdmission(request)
     attempt.current = undefined
     const original = captured.current
+    if (original?.visualization)
+      consumeVisualizationSelection(original.visualization)
     const store = useWorkspaceStore.getState()
     const current = store.tabs.find((entry) => entry.id === tab.id)
     if (
@@ -208,10 +219,20 @@ export function useSideChatSubmission({
     )
       setStartingInput(undefined)
   }, [startingInput, view, activeTurnId])
-  const submit = async (parts: InputDraft, mode?: "auto" | "queue") => {
+  const submit = async (
+    parts: InputDraft,
+    mode?: "auto" | "queue",
+    visualization?: VisualizationSelection,
+  ) => {
     if (
       submitting.current ||
       awaitingTurn ||
+      (visualization &&
+        (engineId ||
+          !isCurrentVisualizationSelection(
+            { apiBase, threadId: tab.id, sessionId, rolloutId },
+            visualization,
+          ))) ||
       routeError ||
       (!hasInputDraft(parts) && !tab.excerpts.length)
     )
@@ -221,7 +242,7 @@ export function useSideChatSubmission({
     setError(undefined)
     const content = inputContent(
       parts,
-      tab.excerpts.length ? tab.excerpts : undefined,
+      selectionReferences(tab.excerpts, visualization),
     )
     const previousAttempt = attempt.current
     if (
@@ -260,6 +281,7 @@ export function useSideChatSubmission({
       draft: submittedDraft,
       excerpts: submittedExcerpts,
       clearedOptimistically: startedFromDraft,
+      visualization,
     }
     if (startedFromDraft) {
       setStartingInput({ content, startedAt: new Date().toISOString() })

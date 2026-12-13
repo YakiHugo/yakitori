@@ -31,6 +31,7 @@ export type ToolIconName =
   | "thread"
   | "monitor"
   | "tool"
+  | "visualization"
 
 export type FileTarget = {
   readonly kind: "file"
@@ -180,7 +181,7 @@ export function presentTool(
         ? t("Visualization accepted for this response.")
         : entry.resultErrorMessage
       return {
-        icon: "tool",
+        icon: "visualization",
         verb: t("Create visualization"),
         activeVerb: t("Creating visualization"),
         subject: entry.execution.title,

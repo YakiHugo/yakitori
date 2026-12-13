@@ -23,6 +23,7 @@ import {
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
+import { offerVisualizationSelection } from "../../src/gui/visualization-selection.ts"
 import { createEventEnvelope } from "../../src/kernel/events.ts"
 import type { ApiSessionDetail } from "../../src/protocol/application.ts"
 import type {
@@ -255,6 +256,70 @@ it("reuses its fork and first input identities after losing a creation acknowled
   expect(calls("session/forkSide")).toHaveLength(2)
   expect(calls("session/forkSide")[1]).toEqual(calls("session/forkSide")[0])
   expect(calls("session/input")).toHaveLength(1)
+})
+
+it("retries the visible side-chat selection and leaves a newer edit intact after acknowledgement", async () => {
+  const tab = useWorkspaceStore.getState().tabs[0]
+  if (!tab) throw new Error("Missing tab")
+  useWorkspaceStore.getState().bindSideChat(tab.id, child)
+  const ack = Promise.withResolvers<void>()
+  rpc.request.mockImplementation(async (method, params) => {
+    if (method === "session/elicitation/list") return { requests: [] }
+    if (method !== "session/input") return {}
+    if (calls(method).length === 1) throw new Error("Connection lost")
+    await ack.promise
+    return { requestId: params.requestId, content: params.content }
+  })
+  render(<Panel />)
+  const selection = {
+    apiBase: "http://api.test",
+    threadId: tab.id,
+    sessionId: child,
+    rolloutId: detail.rolloutId,
+    turnId: "turn",
+    id: "viz_side",
+    title: "Layout",
+    messageId: "answer",
+    modelContent: "Compact",
+    revision: 1,
+    multiple: false,
+  }
+  act(() => {
+    rpc.openSessionStream.mock.calls.at(-1)?.[2].onSnapshot({
+      session: detail,
+      completedTurns: [],
+    })
+    offerVisualizationSelection(selection)
+  })
+  expect(useSessionStore.getState().promptExcerpts).toEqual([])
+  expect(calls("session/input")).toHaveLength(0)
+  const user = userEvent.setup()
+  const send = () =>
+    user.click(screen.getByRole("button", { name: "Send side chat message" }))
+  await send()
+  expect(await screen.findByText(/Connection lost/)).toBeTruthy()
+  await send()
+  const [first, retry] = calls("session/input")
+  expect(first).toMatchObject({
+    sessionId: child,
+    content: {
+      references: [
+        { text: "Compact", source: { sessionId: child, messageId: "answer" } },
+      ],
+    },
+  })
+  expect(retry).toEqual(first)
+  act(() =>
+    offerVisualizationSelection({
+      ...selection,
+      modelContent: "Wide",
+      revision: 2,
+    }),
+  )
+  await act(async () => ack.resolve())
+  expect(
+    screen.getByRole("button", { name: /Wide/, pressed: true }),
+  ).toBeTruthy()
 })
 
 it("keeps the side draft on overload and protects a prior lost send across retries", async () => {
