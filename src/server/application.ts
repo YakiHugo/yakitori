@@ -290,8 +290,10 @@ export async function createYakitoriApplication(
           : { shellEnvironmentPolicy: configuredShellEnvironmentPolicy }),
       })
     // Reloading an engine can finish an archive left pending across a restart.
-    const { store: threadStore, sidebar } =
-      await createSessionStorage(sessionDatabase)
+    const { store: threadStore, sidebar } = await createSessionStorage(
+      sessionDatabase,
+      options.onProjectionProgress,
+    )
     threadStoreForCleanup = threadStore
     const engineRegistry = new EngineRegistry({
       elicitations,

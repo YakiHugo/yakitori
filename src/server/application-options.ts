@@ -27,6 +27,7 @@ export type YakitoriApplicationOptions = Readonly<{
   projectDatabasePath?: string
   rootDir?: string
   sessionStoreRoot?: string
+  onProjectionProgress?: (processed: number) => void
   workspace?: string
   stream?: StreamFn
   providerStreams?: Readonly<Record<string, StreamFn>>

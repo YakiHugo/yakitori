@@ -49,11 +49,13 @@ export function initializeAppStateDatabase(
       "CREATE TABLE IF NOT EXISTS app_state_import (version INTEGER PRIMARY KEY CHECK(version=1)) STRICT",
     )
     initializeExternalSessionTables(database)
+    // The import marker can predate goal reviews. Check the current schema
+    // on every open without copying legacy data again.
+    initializeGoalTables(database)
     if (!database.prepare("SELECT 1 FROM app_state_import").get()) {
       initializeMateTables(database)
       initializeProjectTables(database)
       initializeAgentGraphTables(database)
-      initializeGoalTables(database)
       initializeInputQueueTables(database)
 
       const previous = join(paths.sessionStoreRoot, "app-state.sqlite")

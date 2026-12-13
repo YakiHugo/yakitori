@@ -23,7 +23,7 @@ await runYakitoriServerProcess({
     ...(guiStaticDir === undefined ? {} : { guiStaticDir }),
   },
   onListening(url) {
-    // The one machine-readable line the parent parses; keep it exactly this.
+    // Only this line signals readiness to the desktop parent.
     console.log(`yakitori-listening ${url}`)
   },
 })

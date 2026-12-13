@@ -53,6 +53,13 @@ export async function runYakitoriServerProcess(
       ? createDesktopBrowserClient()
       : undefined
   const application = await createYakitoriApplication({
+    // Both desktop entry points have an IPC parent and use stdout for startup.
+    ...(process.send
+      ? {
+          onProjectionProgress: (processed: number) =>
+            console.log(`yakitori-projection-progress ${processed}`),
+        }
+      : {}),
     ...input.application,
     ...(browserClient ? { desktopBrowser: browserClient } : {}),
     reportOperationalFailure: reporter,
