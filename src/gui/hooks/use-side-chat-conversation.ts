@@ -8,7 +8,6 @@ import {
 import type { EngineConfigChoice } from "../../protocol/engine.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
-import type { InputDraft } from "../../protocol/user-input.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
@@ -176,6 +175,7 @@ export function useSideChatConversation({
     tab,
     cwd,
     apiBase,
+    rolloutId: native?.rolloutId,
     client,
     selectedModel,
     activeTurnId,
@@ -269,6 +269,7 @@ export function useSideChatConversation({
       }
     : {
         kind: "native" as const,
+        rolloutId: native?.rolloutId,
         history: session.history,
         loadTurnActivity: session.loadTurnActivity,
         model: selectedModel,
@@ -314,8 +315,7 @@ export function useSideChatConversation({
       submission.anchorFailed || (!!sourceSessionId && !!sessionId && !view),
     activeTurnId,
     isStopping,
-    onSubmit: (parts: InputDraft, mode?: "auto" | "queue") =>
-      void submission.submit(parts, mode),
+    onSubmit: submission.submit,
     onCancel: () => void onCancel(),
   }
 }

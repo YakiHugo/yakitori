@@ -1,5 +1,6 @@
 import {
   ArrowUpRight,
+  ChartNoAxesCombined,
   Check,
   ChevronRight,
   CircleAlert,
@@ -105,6 +106,7 @@ export function ToolCell({
           collaboration_tool_call: Users,
           mcp_tool_call: Plug,
           dynamic_tool_call: Wrench,
+          visualization: ChartNoAxesCombined,
         }[entry.execution.type]
 
   if (!entry.resultError && entry.output !== undefined) {

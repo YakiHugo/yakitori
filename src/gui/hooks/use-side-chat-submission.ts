@@ -35,6 +35,12 @@ import {
   useWorkspaceStore,
   type WorkspaceTab,
 } from "../store/workspace-store.ts"
+import {
+  consumeVisualizationSelection,
+  isCurrentVisualizationSelection,
+  selectionReferences,
+  type VisualizationSelection,
+} from "../visualization-selection.ts"
 
 type ChatTab = Extract<WorkspaceTab, { kind: "chat" }>
 
@@ -42,6 +48,7 @@ export function useSideChatSubmission({
   tab,
   cwd,
   apiBase,
+  rolloutId,
   client,
   selectedModel,
   activeTurnId,
@@ -54,6 +61,7 @@ export function useSideChatSubmission({
   tab: ChatTab
   cwd: string | undefined
   apiBase: string
+  rolloutId: string | undefined
   client: AppRpcClient
   selectedModel: ModelSelection | undefined
   activeTurnId: string | undefined
@@ -76,9 +84,12 @@ export function useSideChatSubmission({
     throughSeq: tab.origin?.throughSeq,
   })
   const observedAnchor = useRef<Promise<number> | undefined>(undefined)
-  const captured = useRef<Pick<ChatTab, "draft" | "excerpts"> | undefined>(
-    undefined,
-  )
+  const captured = useRef<
+    | (Pick<ChatTab, "draft" | "excerpts"> & {
+        visualization: VisualizationSelection | undefined
+      })
+    | undefined
+  >(undefined)
   const draftId = useRef(`session_${tab.id.replace(/^workspace_/, "")}`)
   const anchor = useRef<
     Promise<{ rolloutId: string; throughSeq: number }> | undefined
@@ -120,6 +131,8 @@ export function useSideChatSubmission({
     inputRecoveryMemory.acknowledgeAdmission(request)
     attempt.current = undefined
     const original = captured.current
+    if (original?.visualization)
+      consumeVisualizationSelection(original.visualization)
     const store = useWorkspaceStore.getState()
     const current = store.tabs.find((entry) => entry.id === tab.id)
     if (original && current?.kind === "chat") {
@@ -166,9 +179,19 @@ export function useSideChatSubmission({
   useEffect(() => {
     if (view || external) reconcile()
   }, [view, external])
-  const submit = async (parts: InputDraft, mode?: "auto" | "queue") => {
+  const submit = async (
+    parts: InputDraft,
+    mode?: "auto" | "queue",
+    visualization?: VisualizationSelection,
+  ) => {
     if (
       submitting.current ||
+      (visualization &&
+        (engineId ||
+          !isCurrentVisualizationSelection(
+            { apiBase, threadId: `${apiBase}:${tab.id}`, sessionId, rolloutId },
+            visualization,
+          ))) ||
       (!engineId && activeTurnId) ||
       routeError ||
       (!hasInputDraft(parts) && !tab.excerpts.length)
@@ -179,7 +202,7 @@ export function useSideChatSubmission({
     setError(undefined)
     const content = inputContent(
       parts,
-      tab.excerpts.length ? tab.excerpts : undefined,
+      selectionReferences(tab.excerpts, visualization),
     )
     const previousAttempt = attempt.current
     if (
@@ -198,7 +221,11 @@ export function useSideChatSubmission({
       })
     }
     const request = attempt.current
-    captured.current = { draft: tab.draft, excerpts: tab.excerpts }
+    captured.current = {
+      draft: tab.draft,
+      excerpts: tab.excerpts,
+      visualization,
+    }
     try {
       let id = sessionId
       if (!id) {

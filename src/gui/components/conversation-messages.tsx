@@ -13,6 +13,8 @@ import {
 import type { ModelToolContentBlock } from "../../protocol/conversation.ts"
 import { answerTextParts } from "../../protocol/model-output.ts"
 import { parseUserQuestions } from "../../protocol/user-interaction.ts"
+import { visualizationText } from "../../shared/markdown-visible-text.ts"
+import type { VisualizationPlacement } from "./inline-visualization.tsx"
 import { groupConversationActivity } from "../conversation-activity.ts"
 import {
   type ActiveModelRetry,
@@ -440,8 +442,15 @@ const TurnBlock = memo(
     replies: readonly QuestionReply[] | undefined
   }>) {
     const { t } = useTranslation()
-    const { threadId, sessionId, apiBase, loadTurnActivity, focusItemId } =
-      useConversationScope()
+    const {
+      threadId,
+      sessionId,
+      apiBase,
+      loadTurnActivity,
+      focusItemId,
+      engineId,
+      capabilities,
+    } = useConversationScope()
     const focused =
       focusItemId !== undefined &&
       entries.some((entry) =>
@@ -528,6 +537,31 @@ const TurnBlock = memo(
           : undefined),
       [finalAnswer, unmarked, settledUnmarked, livePieces],
     )
+    const references =
+      !engineId &&
+      capabilities.historyOwnership === "canonical" &&
+      finalAnswer &&
+      completed &&
+      !finalAnswer.entry.incomplete &&
+      finalAnswer.entry.status === "completed" &&
+      timing?.outcome?.status === "completed" &&
+      !timing.outcome.reason
+        ? timing.outcome.visualizations
+        : undefined
+    const placements = useMemo(() => {
+      if (
+        !finalAnswer ||
+        (!references?.length &&
+          !finalAnswer.entry.text.includes("yakitori-viz:"))
+      )
+        return
+      return {
+        turnId,
+        messageId: finalAnswer.entry.itemId,
+        multiple: (references?.length ?? 0) > 1,
+        ...visualizationText(finalAnswer.entry.text, references ?? []),
+      }
+    }, [finalAnswer, references, turnId])
     const { visibleAnswer, runs, reasoning } = useMemo(() => {
       const answerInBlock = entries.some(
         (entry) =>
@@ -603,6 +637,13 @@ const TurnBlock = memo(
         )
           continue
         if (entry.kind === "assistant" && answerItemIds.has(entry.itemId)) {
+          // Anchor offsets refer to the complete answer, even across
+          // continuations or a later activity page splitting this block.
+          if (references?.length) {
+            if (entry.itemId === visibleAnswer?.itemId)
+              pushOutput(visibleAnswer)
+            continue
+          }
           flushActivity()
           prose.push(entry)
           continue
@@ -647,6 +688,7 @@ const TurnBlock = memo(
     }, [
       entries,
       answer,
+      references,
       active,
       presentLiveAnswer,
       settledUnmarked,
@@ -801,7 +843,11 @@ const TurnBlock = memo(
                 apiBase={apiBase}
               />
             ) : (
-              <EntryCell key={run.id} entry={entry} />
+              <EntryCell
+                key={run.id}
+                entry={entry}
+                placements={entry === visibleAnswer ? placements : undefined}
+              />
             )
           }
           const activity = groupConversationActivity(run.entries)
@@ -878,7 +924,7 @@ const TurnBlock = memo(
         })}
         {completed && visibleAnswer ? (
           <ResponseActions
-            text={visibleAnswer.text}
+            text={placements?.copy ?? visibleAnswer.text}
             at={timing?.completedAt ?? visibleAnswer.at}
           />
         ) : null}
@@ -903,7 +949,11 @@ const TurnBlock = memo(
 
 const EntryCell = memo(function EntryCell({
   entry,
-}: Readonly<{ entry: ExecutionEntry }>) {
+  placements,
+}: Readonly<{
+  entry: ExecutionEntry
+  placements?: VisualizationPlacement | undefined
+}>) {
   const scope = useContext(ConversationScopeContext)
   if (entry.kind === "permission" && entry.state === "requested") {
     const prompt = scope?.renderApproval?.(entry)
@@ -913,12 +963,18 @@ const EntryCell = memo(function EntryCell({
     <TranscriptPresenterSlot
       name="entry"
       context={{ entry }}
-      fallback={<DefaultEntryCell entry={entry} />}
+      fallback={<DefaultEntryCell entry={entry} placements={placements} />}
     />
   )
 })
 
-function DefaultEntryCell({ entry }: Readonly<{ entry: ExecutionEntry }>) {
+function DefaultEntryCell({
+  entry,
+  placements,
+}: Readonly<{
+  entry: ExecutionEntry
+  placements?: VisualizationPlacement | undefined
+}>) {
   const { workspaceRoot, sessionId, apiBase } = useConversationScope()
   const openAgent = async (agentId: string) => {
     if (sessionId) useWorkspaceStore.getState().openAgents(sessionId, agentId)
@@ -930,6 +986,7 @@ function DefaultEntryCell({ entry }: Readonly<{ entry: ExecutionEntry }>) {
       return (
         <AssistantMessageCell
           entry={entry}
+          placements={placements}
           workspaceRoot={workspaceRoot}
           sessionId={sessionId}
           apiBase={apiBase}

@@ -63,9 +63,15 @@ export function groupConversationActivity(
 }
 
 export function summarizeToolBatch(entries: readonly ToolEntry[]): string {
-  const counts = new Map<ToolEntry["execution"]["type"], number>()
+  const counts = new Map<
+    Exclude<ToolEntry["execution"]["type"], "visualization">,
+    number
+  >()
   for (const entry of entries) {
-    const type = entry.execution.type
+    const type =
+      entry.execution.type === "visualization"
+        ? "dynamic_tool_call"
+        : entry.execution.type
     counts.set(type, (counts.get(type) ?? 0) + 1)
   }
   // Counts describe calls, not distinct paths: rereading a file is still a
