@@ -8,11 +8,46 @@ import {
 } from "./display-window.ts"
 import type {
   ResponseItemEnvelope,
+  RolloutItem,
   StoredRolloutItem,
   StoredThread,
   ThreadMetadata,
 } from "./rollout.ts"
+import { visualizationSource } from "./rollout-schema.ts"
 import type { PrepareForkInput, ThreadEventRead } from "./thread-store.ts"
+
+// A placement link alone cannot authorize a read. Resolve the published item
+// only inside the same visible turn, then verify the full journal receipt.
+export function publishedVisualization(
+  terminal: StoredRolloutItem | undefined,
+  id: string,
+  receipt: (itemId: string, before: number) => RolloutItem | undefined,
+): string | undefined {
+  if (
+    terminal?.item.type !== "turn_completed" ||
+    terminal.item.outcome !== "completed"
+  )
+    return undefined
+  const { completion, turnId } = terminal.item
+  if (completion?.reason || !completion?.answerItemIds?.length) return undefined
+  const ref = completion.visualizations?.find((item) => item.id === id)
+  if (ref?.version !== 1) return undefined
+  const record = receipt(ref.itemId, terminal.seq)
+  if (record?.type !== "item_completed" || record.turnId !== turnId)
+    return undefined
+  const tool = record.item
+  if (
+    tool.type !== "visualization" ||
+    tool.name !== "create_visualization" ||
+    tool.error ||
+    tool.parentToolCallId !== undefined ||
+    tool.visualizationId !== id ||
+    tool.itemId !== ref.itemId ||
+    tool.title !== ref.title
+  )
+    return undefined
+  return visualizationSource(tool.input, ref.title)
+}
 
 export function forkBoundaryIndex(
   history: readonly StoredRolloutItem[],

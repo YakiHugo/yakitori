@@ -83,6 +83,12 @@ import type {
   SessionTurnsParams,
   SessionTurnsResponse,
 } from "./session-turns.ts"
+import type {
+  VisualizationAddress,
+  VisualizationDocument,
+  VisualizationState,
+  VisualizationUpdateResult,
+} from "./visualization.ts"
 import type { WorkspaceReadResponse } from "./workspace.ts"
 export type InitializeParams = Readonly<{
   clientInfo: Readonly<{ name: string; version: string }>
@@ -315,6 +321,8 @@ export type RpcMethodParams = Readonly<
       "session/open": SessionSubscribeParams
       "session/turns/list": SessionTurnsParams
       "session/turn/activity": SessionActivityParams
+      "session/visualization/read": VisualizationAddress
+      "session/visualization/update": VisualizationAddress & VisualizationState
       "session/unsubscribe": SessionUnsubscribeParams
       "project/list": ProjectListParams
       "project/read": ProjectReadParams
@@ -393,6 +401,8 @@ export type RpcMethodResponses = Readonly<
       "session/open": OpenSessionSnapshot
       "session/turns/list": SessionTurnsResponse
       "session/turn/activity": SessionActivityResponse
+      "session/visualization/read": VisualizationDocument
+      "session/visualization/update": VisualizationUpdateResult
       "session/unsubscribe": Readonly<Record<string, never>>
       "project/list": ApiListProjectsResponse
       "project/read": ApiReadProjectResponse

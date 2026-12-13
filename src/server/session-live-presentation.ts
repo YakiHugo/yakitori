@@ -1,4 +1,5 @@
 import type { SessionEvent } from "../core/session-io.ts"
+import { displayStartedItem } from "../core/display-window.ts"
 import type { LiveSessionEvent } from "../protocol/live-events.ts"
 import { createCoalescingDeltaPublisher } from "../runtime/live-events.ts"
 
@@ -98,7 +99,7 @@ export function createSessionLivePresentation(
           type: "item.started",
           sessionId: event.threadId,
           turnId: event.turnId,
-          item: event.item,
+          item: displayStartedItem(event.item),
           createdAt: new Date().toISOString(),
         })
       } else if (event.type === "permission") {

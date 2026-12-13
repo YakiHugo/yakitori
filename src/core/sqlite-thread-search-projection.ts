@@ -458,9 +458,9 @@ function applySearchEntries(
         return item
       })
       const anchor = pieces.at(-1)
-      const text = markdownVisibleText(
-        pieces.map((piece) => piece.text).join(""),
-      )
+      const raw = pieces.map((piece) => piece.text).join("")
+      const refs = record.item.completion.visualizations
+      const text = markdownVisibleText(raw, refs)
       if (anchor !== undefined && text !== "") {
         insertMessage(
           database,

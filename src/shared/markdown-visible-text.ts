@@ -1,13 +1,83 @@
 import type { Nodes } from "mdast"
 import remarkParse from "remark-parse"
 import { unified } from "unified"
+import type { VisualizationReference } from "../protocol/visualization.ts"
 import { markdownRemarkPlugins } from "./markdown-plugins.ts"
 
 // Match the GUI parser. Regex removal cannot distinguish literal punctuation,
 // code, escaped text and table delimiters.
 const markdownParser = unified().use(remarkParse).use(markdownRemarkPlugins)
 
-export function markdownVisibleText(markdown: string): string {
+// Use source offsets from the same parser as the transcript. Keep the original
+// Markdown intact for citations, code fences, and footnote definitions.
+export function visualizationText(
+  markdown: string,
+  references: readonly VisualizationReference[],
+  formatTitle: (title: string) => string = (title) => title,
+) {
+  const positions = new Map<number, VisualizationReference>()
+  const pending = new Map(references.map((ref) => [ref.id, ref]))
+  let copy = ""
+  let cursor = 0
+  if (markdown.includes("yakitori-viz:")) {
+    const document = markdownParser.parse(markdown)
+    const visit = (node: Nodes, paragraphOffset?: number): void => {
+      if (
+        node.type === "link" &&
+        node.url.startsWith("yakitori-viz:") &&
+        node.position
+      ) {
+        const id = node.url.slice("yakitori-viz:".length)
+        const ref = pending.get(id)
+        if (ref && paragraphOffset !== undefined) {
+          positions.set(paragraphOffset, ref)
+          pending.delete(id)
+        }
+        const { start, end } = node.position
+        const first = node.children[0]?.position?.start.offset
+        const last = node.children.at(-1)?.position?.end.offset
+        if (start.offset !== undefined && end.offset !== undefined) {
+          copy += markdown.slice(cursor, start.offset)
+          if (ref && paragraphOffset !== undefined)
+            copy += formatTitle(ref.title)
+          else if (first !== undefined && last !== undefined)
+            copy += markdown.slice(first, last)
+          cursor = end.offset
+        }
+      } else if ("children" in node) {
+        for (const child of node.children) visit(child)
+      }
+    }
+    for (const node of document.children) {
+      const [only] =
+        node.type === "paragraph" && node.children.length === 1
+          ? node.children
+          : []
+      if (only?.type === "link") visit(only, node.position?.start.offset)
+      else visit(node)
+    }
+  }
+  const missing = Array.from(pending.values())
+  copy += markdown.slice(cursor)
+  return {
+    positions,
+    missing,
+    copy: [...missing.map((ref) => formatTitle(ref.title)), copy].join("\n\n"),
+  }
+}
+
+export function markdownVisibleText(
+  markdown: string,
+  references?: readonly VisualizationReference[],
+): string {
+  // Search reparses the Markdown. Encode punctuation so title text survives
+  // math delimiters and formatting, while clipboard text stays literal.
+  if (references?.length)
+    markdown = visualizationText(markdown, references, (title) =>
+      title.replace(/[\p{P}\p{S}]/gu, (char) =>
+        char.charCodeAt(0) < 128 ? `&#${char.charCodeAt(0)};` : char,
+      ),
+    ).copy
   const document = markdownParser.parse(markdown)
   const footnotes = new Map<
     string,

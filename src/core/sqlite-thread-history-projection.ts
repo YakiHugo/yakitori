@@ -2,10 +2,12 @@ import type { DatabaseSync } from "node:sqlite"
 import type { HistoryLocation } from "../protocol/application.ts"
 import type { DisplayWindow } from "./display-window.ts"
 import type {
+  RolloutItem,
   StoredRolloutItem,
   ThreadSummary,
   ThreadStatusProjection,
 } from "./rollout.ts"
+import { publishedVisualization } from "./thread-history.ts"
 import { sessionCacheExpiry } from "./session-cache-expiry.ts"
 import {
   type ProjectedThreadRow,
@@ -241,6 +243,36 @@ export class SqliteThreadHistoryProjection {
       endSeq: summary.seq,
       ...(before <= summary.seq ? { historyAfter: before } : {}),
     }
+  }
+
+  readVisualization(
+    threadId: string,
+    turnId: string,
+    id: string,
+  ): string | undefined {
+    const terminal = this.database
+      .prepare(`
+      SELECT record_json FROM display_items
+      WHERE thread_id = ? AND turn_id = ? AND kind = 'turn_completed'
+      ORDER BY seq DESC LIMIT 1
+    `)
+      .get(threadId, turnId)
+    if (!terminal) return undefined
+    const record = JSON.parse(String(terminal.record_json)) as StoredRolloutItem
+    return publishedVisualization(record, id, (itemId, before) => {
+      // display_items contains only the current history, including a fork's
+      // inherited prefix. Its origin locates the snapshot in the journal.
+      const row = this.database
+        .prepare(`
+        SELECT e.payload FROM display_items d
+        JOIN session_events e ON e.segment_id = d.origin_id AND e.seq = d.seq
+        WHERE d.thread_id = ? AND d.turn_id = ? AND d.item_id = ?
+          AND d.kind = 'item_completed' AND d.seq < ?
+        ORDER BY d.seq DESC LIMIT 1
+      `)
+        .get(threadId, turnId, itemId, before)
+      return row && (JSON.parse(String(row.payload)) as RolloutItem)
+    })
   }
 
   readDisplayActivity(

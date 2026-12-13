@@ -11,6 +11,7 @@ import type { ContextExcerpt } from "./input-context.ts"
 import type { InputSource, ThreadMessageProvenance } from "./input-queue.ts"
 import type { ModelOutputSource, ReasoningFormat } from "./model-output.ts"
 import type { InputContent } from "./user-input.ts"
+import type { VisualizationReference } from "./visualization.ts"
 export const EventType = {
   SessionCreated: "session.created",
   InputAdmitted: "input.admitted",
@@ -181,6 +182,8 @@ export type TurnCompletion = Readonly<{
   reason?: "truncated" | "refused"
   /** Final answer pieces in continuation order; an empty array means no answer. */
   answerItemIds?: readonly string[]
+  /** Published by the session after a complete answer and successful tool receipts. */
+  visualizations?: readonly VisualizationReference[]
 }>
 
 export type TurnOutcome =
@@ -349,6 +352,11 @@ export type ToolExecutionDescriptor =
       type: "web_search"
       query: string
       result?: WebSearchResult
+    }>
+  | Readonly<{
+      type: "visualization"
+      title: string
+      visualizationId?: string
     }>
   | Readonly<{
       type: "collaboration_tool_call"

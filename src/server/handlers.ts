@@ -11,6 +11,12 @@ import {
   isRequestId,
 } from "../kernel/index.ts"
 import { assetSourceKey } from "../protocol/asset-types.ts"
+import { isJsonObject } from "../protocol/json.ts"
+import {
+  isVisualizationContent,
+  isVisualizationId,
+  type VisualizationAddress,
+} from "../protocol/visualization.ts"
 import {
   liveProjectIds,
   mapStoredThread,
@@ -69,6 +75,20 @@ import { parseSidebarChange } from "./session-sidebar.ts"
 import { conflict, invalidInput } from "./thread-handler-errors.ts"
 import { readWorkspaceGitInfo } from "./workspace.ts"
 import { parseUsageRead } from "./usage/read-params.ts"
+
+function visualizationAddress(
+  request: Record<string, unknown>,
+): VisualizationAddress {
+  if (!isVisualizationId(request.id))
+    throw invalidInput("Invalid visualization id.")
+  return {
+    sessionId: requireSessionId(request.sessionId, "sessionId"),
+    rolloutId: requireString(request.rolloutId, "rolloutId"),
+    turnId: requireString(request.turnId, "turnId"),
+    id: request.id,
+  }
+}
+
 // App-server projection over the live Session actor and canonical rollout.
 // It translates host DTOs only; execution never reads this projection.
 export function createThreadServerHandlers(
@@ -1118,6 +1138,53 @@ export function createThreadServerHandlers(
             })
       } catch (error) {
         return fail(error, reporter, "list-completed-turns")
+      }
+    },
+
+    async readVisualization(input) {
+      try {
+        const request = requireRecord(
+          input,
+          "Expected a visualization request.",
+        )
+        const address = visualizationAddress(request)
+        const document = await options.store.readVisualization(address)
+        if (document === undefined)
+          throw notFound("This visualization is no longer available.", {
+            sessionId: address.sessionId,
+          })
+        return ok(document)
+      } catch (error) {
+        return fail(error, reporter, "read-visualization")
+      }
+    },
+
+    async updateVisualization(input) {
+      try {
+        const request = requireRecord(input, "Expected a visualization update.")
+        const address = visualizationAddress(request)
+        const { revision, content } = request
+        if (
+          typeof revision !== "number" ||
+          !Number.isSafeInteger(revision) ||
+          revision < 0 ||
+          revision >= Number.MAX_SAFE_INTEGER
+        )
+          throw invalidInput("Invalid visualization revision.")
+        if (!isVisualizationContent(content) || !isJsonObject(content))
+          throw invalidInput("Invalid visualization content.")
+        const result = await options.store.updateVisualization({
+          ...address,
+          revision,
+          content,
+        })
+        if (result === undefined)
+          throw notFound("This visualization is no longer available.", {
+            sessionId: address.sessionId,
+          })
+        return ok(result)
+      } catch (error) {
+        return fail(error, reporter, "update-visualization")
       }
     },
 

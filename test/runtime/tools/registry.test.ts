@@ -238,6 +238,9 @@ describe("finalized tool router", () => {
       registry.replaceExternalSource("mcp-a", [tool("exec_command")]),
     ).toThrow("conflicting tool exec_command")
     expect(() =>
+      registry.replaceExternalSource("mcp-a", [tool("create_visualization")]),
+    ).toThrow("conflicting tool create_visualization")
+    expect(() =>
       registry.replaceExternalSource("mcp-a", [
         identifiedTool({ namespace: "github", name: "issues" }),
       ]),
@@ -762,6 +765,7 @@ describe("finalized tool router", () => {
       write_stdin: "none",
       web_fetch: "network_fetch",
       web_search: "none",
+      create_visualization: "none",
       request_user_input_async: "none",
       spawn_agent: "none",
       send_message: "none",

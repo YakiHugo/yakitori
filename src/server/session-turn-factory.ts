@@ -190,10 +190,14 @@ export function createSessionTurnFactory({
     let activeComputerTurn: ComputerUseOwner | undefined
     const toolRegistry = createToolRegistry([
       ...createTrustedTools(sessionShellEnv, !sideConversation).filter(
-        (tool) =>
-          (tool.toolName.name !== "request_user_input_async" &&
-            tool.toolName.name !== "configure_model_sources") ||
-          (!sideConversation && !isSubagentThread(stored)),
+        ({ toolName: { name } }) => {
+          if (name === "create_visualization") return !isSubagentThread(stored)
+          return (
+            (name !== "request_user_input_async" &&
+              name !== "configure_model_sources") ||
+            (!sideConversation && !isSubagentThread(stored))
+          )
+        },
       ),
       ...(desktopBrowser
         ? [
