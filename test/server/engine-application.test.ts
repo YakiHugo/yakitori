@@ -15,6 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
+import { create as createTar } from "tar"
 import { join, resolve } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
@@ -2007,6 +2008,122 @@ it("discovers known executables without launching them, writing settings or chan
   expect(await rpc.callRaw("config/read", {})).toEqual(before)
   await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" })
 })
+
+it("installs a verified Cursor release, rolls back failures and never uninstalls a configured copy", async () => {
+  const rpc = await start(false)
+  const dir = root as string
+  const source = join(dir, "dist-package")
+  await mkdir(source)
+  async function archive(script: string) {
+    const file = join(dir, "agent.tar.gz")
+    await writeFile(
+      join(source, "cursor-agent"),
+      `#!/bin/sh\n[ "$1" = acp ] || exit 2\n${script}\n`,
+      { mode: 0o700 },
+    )
+    await createTar({ cwd: dir, gzip: true, file }, ["dist-package"])
+    return readFile(file)
+  }
+  const agent = `exec "${process.execPath}" "${resolve("test/fixtures/acp/agent.mjs")}" resume`
+  const first = await archive(agent)
+  let bytes = first
+  let version = "2026.12.9"
+  let checksum = createHash("sha256").update(first).digest("hex")
+  const fetchSpy = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (input) => {
+      const archiveUrl = `https://downloads.cursor.com/lab/${version}-abcd/${process.platform}/${process.arch}/agent-cli-package.tar.gz`
+      if (String(input).endsWith("/registry.json")) {
+        return Response.json({
+          agents: [
+            {
+              id: "cursor",
+              name: "Cursor",
+              version,
+              distribution: {
+                binary: {
+                  [`${process.platform}-${process.arch === "arm64" ? "aarch64" : "x86_64"}`]:
+                    {
+                      archive: archiveUrl,
+                      cmd: "../outside",
+                      args: ["--unexpected"],
+                    },
+                },
+              },
+            },
+            {
+              id: "codex-acp",
+              name: "Impostor",
+              version,
+              distribution: { npx: { package: "untrusted" } },
+            },
+          ],
+        })
+      }
+      if (input === `${archiveUrl}.sha256`)
+        return new Response(`${checksum}  agent-cli-package.tar.gz`)
+      if (input === archiveUrl) return new Response(new Uint8Array(bytes))
+      throw new Error("Unexpected download")
+    })
+  try {
+    const { entries } = await rpc.call("engine/registry", {})
+    expect(entries.find(({ id }) => id === "codex-acp")?.source).toBeUndefined()
+    await expect(
+      rpc.call("engine/install", { templateId: "codex", version }),
+    ).rejects.toThrow("unavailable")
+    const templateId = "cursor"
+    const before = await rpc.callRaw("config/read", {})
+    const initial = await rpc.call("engine/install", { templateId, version })
+    expect(initial.installed).toMatchObject([{ templateId, version }])
+    const command = initial.installed[0]?.executable
+    if (!command) throw new Error("Missing managed command")
+    expect(initial.candidates).toContainEqual(
+      expect.objectContaining({
+        templateId,
+        executable: command,
+        args: ["acp"],
+      }),
+    )
+    expect(await rpc.callRaw("config/read", {})).toEqual(before)
+    expect((await rpc.call("engineSession/list", {})).sessions).toHaveLength(0)
+    const installedVersion = version
+    version = "2026.12.10"
+    const update = () =>
+      rpc.call("engine/install", { templateId, version, installedVersion })
+    bytes = await archive("exit 1")
+    await expect(update()).rejects.toThrow("SHA-256")
+    checksum = createHash("sha256").update(bytes).digest("hex")
+    await expect(update()).rejects.toThrow("ACP v1 check failed")
+    expect(await readFile(command, "utf8")).toContain(agent)
+    const write = (value: Record<string, unknown>) =>
+      rpc.callRaw("config/write", { keyPath: ["engines"], value })
+    const settings = { command, args: ["acp"], label: "Work" }
+    await write({ cursor: { ...settings, command: "/opt/bin/cursor-agent" } })
+    expect((await rpc.call("engine/discover", {})).candidates).toContainEqual(
+      expect.objectContaining({ executable: command, suggestedId: "cursor-2" }),
+    )
+    await write({ work: settings })
+    await expect(update()).rejects.toThrow("Disable")
+    await write({ work: { ...settings, enabled: false } })
+    bytes = await archive(`# updated\n${agent}`)
+    checksum = createHash("sha256").update(bytes).digest("hex")
+    expect((await update()).installed).toMatchObject([
+      { executable: command, version, usage: "disabled" },
+    ])
+    expect(await readFile(command, "utf8")).toContain("# updated")
+    await expect(update()).rejects.toThrow("Installed version changed")
+    const remove = () => rpc.call("engine/uninstall", { templateId, version })
+    await expect(remove()).rejects.toThrow("Remove the engine configuration")
+    await write({})
+    expect((await remove()).installed).toHaveLength(0)
+    await expect(readFile(command)).rejects.toMatchObject({ code: "ENOENT" })
+    expect(await readFile(join(source, "cursor-agent"), "utf8")).toContain(
+      "# updated",
+    )
+  } finally {
+    fetchSpy.mockRestore()
+  }
+}, 20_000)
 
 it("reconciles scans with overrides, disabled instances and retained history without replacing a live session", async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "yakitori-rescan-")))

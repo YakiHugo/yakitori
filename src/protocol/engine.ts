@@ -35,6 +35,25 @@ export type LocalEngineCandidate = Readonly<{
 export type EngineDiscovery = Readonly<{
   candidates: readonly LocalEngineCandidate[]
   shellUnavailable: boolean
+  installed: readonly InstalledEngine[]
+}>
+
+export type InstalledEngine = Readonly<{
+  templateId: string
+  label: string
+  version: string
+  executable: string
+  usage?: "enabled" | "disabled"
+}>
+
+export type AcpRegistryEntry = Readonly<{
+  id: string
+  name: string
+  description: string
+  version: string
+  website?: string
+  templateId?: string
+  source?: string
 }>
 
 export type AcpProbeResult =
@@ -296,6 +315,13 @@ export type EngineRpcParams = {
   "engineHistory/open": { engineId: string; historyId: string }
   "engine/list": Record<string, never>
   "engine/discover": { refresh?: boolean }
+  "engine/registry": Record<string, never>
+  "engine/install": {
+    templateId: string
+    version: string
+    installedVersion?: string
+  }
+  "engine/uninstall": { templateId: string; version: string }
   "engine/refreshCatalog": { engineId: string; force?: boolean }
   "engine/probe": { id: string; configuration: AcpEngineSettings }
   "engineLogin/start": { engineId: string; loginId: string }
@@ -352,6 +378,9 @@ export type EngineRpcResponses = {
   "engineHistory/open": EngineSessionSummary
   "engine/list": { engines: readonly EngineDescriptor[] }
   "engine/discover": EngineDiscovery
+  "engine/registry": { entries: readonly AcpRegistryEntry[] }
+  "engine/install": EngineDiscovery
+  "engine/uninstall": EngineDiscovery
   "engine/refreshCatalog": EngineDescriptor
   "engine/probe": AcpProbeResult
   "engineLogin/start": EngineLoginState

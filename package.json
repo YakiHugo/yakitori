@@ -128,6 +128,7 @@
     "smol-toml": "^1.8.0",
     "tailwind-merge": "^3.6.0",
     "tailwindcss": "^4.3.3",
+    "tar": "7.5.22",
     "turndown": "^7.2.4",
     "turndown-plugin-gfm": "^1.0.2",
     "undici": "^8.10.2",

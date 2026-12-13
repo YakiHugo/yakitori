@@ -3,6 +3,7 @@ import { basename, delimiter, isAbsolute, join } from "node:path"
 import type {
   AcpEngineSettings,
   EngineDiscovery,
+  InstalledEngine,
   LocalEngineCandidate,
 } from "../../protocol/engine.ts"
 import type { UserShellEnv } from "../../runtime/user-shell-env.ts"
@@ -153,23 +154,37 @@ export async function scanLocalEngines(
   // a history-only ID must not silently acquire a different execution owner.
   return (
     entries: ReadonlyMap<string, { settings: AcpEngineSettings | undefined }>,
+    installed: readonly InstalledEngine[],
   ): EngineDiscovery => {
     const configured = Array.from(entries.values(), (entry) => entry.settings)
     const candidates = found.flatMap((template) => {
+      const managed = installed.find(
+        (item) => item.templateId === template.templateId,
+      )
+      // An explicitly installed copy can coexist with a system command. Don't
+      // hide its Connect action just because the system command has the same name.
       if (
-        configured.some(
-          (settings) =>
-            settings &&
-            basename(settings.command) === template.command &&
-            template.args.every((arg) => settings.args?.includes(arg)),
-        )
+        managed
+          ? managed.usage
+          : configured.some(
+              (settings) =>
+                settings &&
+                basename(settings.command) === template.command &&
+                template.args.every((arg) => settings.args?.includes(arg)),
+            )
       )
         return []
       let suggestedId = template.templateId
       for (let suffix = 2; entries.has(suggestedId); suffix++)
         suggestedId = `${template.templateId}-${suffix}`
-      return [{ ...template, suggestedId }]
+      return [
+        {
+          ...template,
+          suggestedId,
+          ...(managed && { executable: managed.executable }),
+        },
+      ]
     })
-    return { candidates, shellUnavailable }
+    return { candidates, shellUnavailable, installed }
   }
 }

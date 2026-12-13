@@ -4,6 +4,13 @@ import {
 } from "./engines/acp/antigravity-login.ts"
 import { EngineSessionStateError } from "./engines/engine.ts"
 import { scanLocalEngines } from "./engines/discovery.ts"
+import { readRegistry } from "./engines/acp-registry.ts"
+import {
+  changePackage,
+  installedPackages,
+  type PackageChange,
+} from "./engines/managed-packages.ts"
+import { dirname, join } from "node:path"
 import { EngineHistory } from "./engine-history.ts"
 import {
   computeFingerprint,
@@ -112,6 +119,9 @@ export class EngineRegistry {
   readonly #catalogs: EngineCatalogStore
   readonly #overrides: ReadonlyMap<string, AcpEngineSettings>
   readonly #probes = new Set<AcpStdioConnection>()
+  readonly #packageRoot: string
+  readonly #shutdown = new AbortController()
+  #installing: Promise<void> | undefined
   #discovery?: ReturnType<typeof scanLocalEngines>
   #refreshingDiscovery = false
   #reloading = Promise.resolve()
@@ -120,6 +130,7 @@ export class EngineRegistry {
 
   constructor(options: RegistryOptions) {
     this.#options = options
+    this.#packageRoot = join(dirname(options.configPath), "acp-engines")
     this.#catalogs = new EngineCatalogStore(options.database, () =>
       options.changed(),
     )
@@ -399,33 +410,104 @@ export class EngineRegistry {
     }
     const candidates = await this.#discovery
     await this.#reloading
-    return candidates(this.#entries)
+    const installed = await installedPackages(
+      this.#packageRoot,
+      this.#configuredSettings(),
+    )
+    return candidates(this.#entries, installed)
+  }
+
+  #configuredSettings() {
+    return Array.from(this.#entries.values()).flatMap(({ settings }) =>
+      settings ? [settings] : [],
+    )
+  }
+
+  async registry() {
+    const { entries } = await readRegistry(this.#shutdown.signal)
+    return { entries }
+  }
+
+  async managePackage(change: PackageChange) {
+    if (this.#installing)
+      throw new EngineRegistryError("An engine installation is in progress.")
+    // Same 20-minute ceiling as T3 for large archives and npm installs.
+    const signal = AbortSignal.any([
+      this.#shutdown.signal,
+      AbortSignal.timeout(20 * 60_000),
+    ])
+    const install = async () => {
+      const shell = this.#options.shellEnv
+      await shell.probe()
+      const { env } = await shell.commandEnvironment(this.#options.workspace)
+      const path = env.PATH ?? ""
+      await changePackage(
+        this.#packageRoot,
+        change,
+        path,
+        signal,
+        async () => {
+          await this.#reloading
+          return [
+            ...this.#configuredSettings(),
+            ...Object.values((await this.#options.readSettings()) ?? {}),
+          ]
+        },
+        async (template, command, home) => {
+          const result = await this.#probeCommand(
+            {
+              command,
+              args: [...template.args],
+              cwd: home,
+              env: {
+                HOME: home,
+                PATH: path,
+                XDG_CONFIG_HOME: home,
+                NO_COLOR: "1",
+              },
+            },
+            signal,
+          )
+          if (!result.ok)
+            throw new EngineRegistryError(
+              `ACP v1 check failed: ${result.error}`,
+            )
+        },
+      )
+    }
+    this.#installing = install()
+    try {
+      await this.#installing
+      this.#options.changed()
+      return await this.discover()
+    } finally {
+      this.#installing = undefined
+    }
   }
 
   async probe(settings: AcpEngineSettings, signal?: AbortSignal) {
     const cwd = this.#options.workspace
     const env = await this.#environment(cwd, settings)
+    return this.#probeCommand(
+      { command: settings.command, args: engineLaunchArgs(settings), cwd, env },
+      signal,
+    )
+  }
+
+  async #probeCommand(command: AcpCommand, signal?: AbortSignal) {
     if (this.#closed)
       throw new EngineRegistryError("Engine registry is closed.")
     signal?.throwIfAborted()
-    const connection = new AcpStdioConnection(
-      {
-        command: settings.command,
-        args: engineLaunchArgs(settings),
-        cwd,
-        env,
+    const connection = new AcpStdioConnection(command, {
+      notification: () => {},
+      request: async () => {
+        throw new AcpRpcError(
+          -32601,
+          "No client methods available during probe",
+        )
       },
-      {
-        notification: () => {},
-        request: async () => {
-          throw new AcpRpcError(
-            -32601,
-            "No client methods available during probe",
-          )
-        },
-        disconnected: () => {},
-      },
-    )
+      disconnected: () => {},
+    })
     const abort = () => {
       void connection.close()
     }
@@ -778,6 +860,8 @@ export class EngineRegistry {
 
   async close(): Promise<void> {
     this.#closed = true
+    this.#shutdown.abort()
+    await this.#installing?.catch(() => {}) // The RPC owns the installation failure.
     for (const id of this.#entries.keys())
       this.#catalogs.invalidate(id, "shutdown")
     unwatchFile(this.#options.configPath, this.#fileChanged)

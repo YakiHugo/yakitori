@@ -4,6 +4,7 @@ import { type EngineRegistry, EngineRegistryError } from "../engine-registry.ts"
 import { parseAcpEngineSettings } from "../engine-configuration.ts"
 import { ConfigurationError } from "../config-errors.ts"
 import { AcpRpcError } from "../engines/acp/stdio.ts"
+import { EnginePackageError } from "../engines/acp-registry.ts"
 import {
   EngineConfigUnavailableError,
   EngineSessionStateError,
@@ -114,6 +115,7 @@ function entry(
           })
         if (
           (error instanceof AcpRpcError && error.code === -32000) ||
+          error instanceof EnginePackageError ||
           error instanceof EngineRegistryError ||
           error instanceof EngineSessionStateError ||
           error instanceof ConfigurationError
@@ -145,6 +147,23 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
     ),
   ),
   entry("engine/list", (registry) => ({ engines: registry.engines() })),
+  entry("engine/registry", (registry) => registry.registry()),
+  entry("engine/install", (registry, params) => {
+    const installedVersion = optional(params, "installedVersion")
+    return registry.managePackage({
+      action: "install",
+      templateId: string(params, "templateId"),
+      version: string(params, "version"),
+      ...(installedVersion && { installedVersion }),
+    })
+  }),
+  entry("engine/uninstall", (registry, params) =>
+    registry.managePackage({
+      action: "uninstall",
+      templateId: string(params, "templateId"),
+      version: string(params, "version"),
+    }),
+  ),
   entry("engine/discover", (registry, params) => {
     if (params.refresh !== undefined && typeof params.refresh !== "boolean")
       throw new EngineRegistryError("refresh must be a boolean.")
