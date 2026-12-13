@@ -30,7 +30,7 @@
   height: 82%;
 }
 
-.dark .engine-icon[data-brand="opencode"] img {
+.dark .engine-icon:is([data-brand="opencode"], [data-brand="cursor"]) img {
   filter: invert(1);
 }
 

@@ -3,6 +3,7 @@ import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import antigravity from "../assets/engines/antigravity.svg"
 import claude from "../assets/engines/claude.svg"
 import codex from "../assets/engines/codex.png"
+import cursor from "../assets/engines/cursor.svg"
 import gemini from "../assets/engines/gemini.png"
 import opencode from "../assets/engines/opencode.svg"
 import { cn } from "../lib/utils.ts"
@@ -13,6 +14,7 @@ export const engineBrandIcons = {
   antigravity,
   claude,
   codex,
+  cursor,
   gemini,
   opencode,
 } as const
@@ -34,6 +36,8 @@ const brands = new Map<string, ExternalEngineBrand>([
   ["claudecode", "claude"],
   ["codex", "codex"],
   ["codexcli", "codex"],
+  ["cursor", "cursor"],
+  ["cursoragent", "cursor"],
   ["gemini", "gemini"],
   ["geminicli", "gemini"],
   ["opencode", "opencode"],

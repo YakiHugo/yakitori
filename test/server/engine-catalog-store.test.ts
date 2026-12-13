@@ -8,6 +8,7 @@ import {
   EngineCatalogStore,
 } from "../../src/server/engine-catalog-store.ts"
 import type { EngineCatalogProbeResult } from "../../src/server/engines/engine.ts"
+import { AcpRpcError } from "../../src/server/engines/acp/stdio.ts"
 import { initializeExternalSessionTables } from "../../src/server/external-session-schema.ts"
 
 function observation(
@@ -80,6 +81,35 @@ it("fences a superseded probe, shares the current probe, and retains catalog dat
     agentVersion: "newer",
     controls: [{ value: "a" }],
   })
+})
+
+it("shows an explicit sign-in rejection only until a successful session or environment change", async () => {
+  using database = new DatabaseSync(":memory:")
+  initializeExternalSessionTables(database)
+  const store = new EngineCatalogStore(database, () => {})
+  const reject = (error: Error) =>
+    store.refresh(
+      "engine",
+      () => "same",
+      async () => {
+        throw error
+      },
+      true,
+      false,
+    )
+  await expect(reject(new Error("unavailable"))).rejects.toThrow("unavailable")
+  expect(store.requiresSignIn("engine")).toBe(false)
+  await expect(reject(new AcpRpcError(-32000, "login"))).rejects.toThrow(
+    "login",
+  )
+  expect(store.requiresSignIn("engine")).toBe(true)
+  store.observe("engine", "same", observation("1.5.0", "a"))
+  expect(store.requiresSignIn("engine")).toBe(false)
+  store.invalidate("engine", "auth")
+  expect(store.get("engine")?.status).toBe("stale")
+  expect(store.requiresSignIn("engine")).toBe(true)
+  store.checkFingerprint("engine", "new credentials")
+  expect(store.requiresSignIn("engine")).toBe(false)
 })
 
 it("keeps a newer live observation when a probe completes with the same fingerprint", async () => {

@@ -165,10 +165,33 @@ its requests and retries. Account-local deployment aliases are equivalent only
 when their model configuration explicitly declares the same identity. External
 ACP engines remain separate execution owners.
 
-For Antigravity, open Settings → Engines → Add Antigravity, test the installed
-`agy acp` command, then save it. Select Antigravity in the new-session engine
-picker. Changing an engine's executable, arguments or environment, or disabling
-it, disconnects its live sessions. Their observed history remains available.
+Open **Settings → Engines** to find local ACP entry points. Yakitori checks
+known names on PATH without running candidates, installing packages or saving
+settings. Use **Rescan** after installing an engine or changing your login
+shell's PATH. `agy acp`, `cursor-agent acp`, `gemini --acp` and `opencode acp`
+run directly. Claude Code, Codex and Pi need `claude-agent-acp`, `codex-acp` and `pi-acp`
+respectively. Use **Add manually** for other commands or additional accounts.
+
+**Browse ACP Registry** fetches the public index on demand. For these seven
+engines, **Install and verify** installs a private copy under `acp-engines/`
+beside your user configuration. Cursor uses the standalone Cursor CLI, not the
+editor or an unrelated `agent` command. Binary downloads are SHA-256 checked;
+the npm-based entries require Node.js and npm on PATH and install exact versions
+without lifecycle scripts. Other registry entries link to manual instructions.
+Verification runs third-party code with a temporary home, not a security sandbox.
+It does not save an engine configuration or start a conversation.
+
+Use **Check for updates** in the registry to compare managed versions. Disable
+the corresponding engine before updating. A failed ACP check leaves the previous
+copy in place. To uninstall, first remove any configuration using the managed
+copy. System installations and accounts are never uninstalled by Yakitori.
+
+For example, check the displayed path and click **Connect** next to Antigravity.
+This runs the command and saves its absolute path only after an ACP v1 handshake.
+That check does not verify sign-in. Use **Sign in with Google** if needed, then
+select Antigravity in the new-session picker. Disabling an engine or changing its
+executable, arguments or environment disconnects its live sessions. Their
+observed history remains available.
 
 This account model intentionally replaces automatic provider registration.
 Older configurations that relied on environment detection or a provider's name
