@@ -88,7 +88,10 @@ async function press(card, id) {
     "document.querySelector('iframe').getBoundingClientRect().top",
   )
   const { width, height } = card.view.getBounds()
-  assert(point.x < width && point.y + offset > 0 && point.y + offset < height)
+  assert(
+    point.x < width && point.y + offset > 0 && point.y + offset < height,
+    JSON.stringify({ id, point, offset, width, height }),
+  )
   const coordinates = { x: point.x, y: point.y + offset }
   await until(async () => {
     await mouse(card.wc, { type: "mouseMoved", ...coordinates })
@@ -114,6 +117,9 @@ async function run() {
     width: 1200,
     height: 800,
     useContentSize: true,
+    // The macOS runner can have a smaller work area than the test viewport.
+    // CDP targets the view itself, including the 125% zoom case below.
+    enableLargerThanScreen: true,
     show: false,
     webPreferences: {
       sandbox: true,
@@ -285,6 +291,11 @@ async function run() {
       "conversation loaded",
     )
     win.showInactive()
+    win.setContentSize(1200, 800)
+    await until(
+      () => hostJs("innerWidth === 1200 && innerHeight === 800"),
+      "initial conversation viewport",
+    )
     const main = await mount("main")
     const side = await mount("side")
     await align("main", 172)
