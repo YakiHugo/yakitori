@@ -2,6 +2,8 @@ import { pngImageBase64 } from "../fixtures/images.ts"
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { SqliteThreadStore } from "../../src/core/sqlite-thread-store.ts"
 import { describe, expect, it, vi } from "vitest"
 import { requireStoredAssetSource } from "../support/asset-source.ts"
 import { spawnServerProcess } from "../../src/desktop/server-process.ts"
@@ -198,7 +200,69 @@ describe("spawnServerProcess", () => {
     }
   })
 
-  it("rejects and kills the child when no listening line arrives in time", async () => {
+  it("allows a real sidecar to spend multiple startup intervals rebuilding session indexes", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "yakitori-sidecar-upgrade-"))
+    const root = join(workspace, "sessions")
+    let server: Awaited<ReturnType<typeof spawnServerProcess>> | undefined
+    try {
+      const store = await SqliteThreadStore.open(root)
+      try {
+        const now = new Date().toISOString()
+        for (const id of ["first", "second", "third"]) {
+          await store.createThread({
+            id,
+            conversationId: id,
+            createdAt: now,
+            updatedAt: now,
+          })
+          await store.persistThread(id, "turn_start")
+          await store.shutdownThread(id)
+        }
+      } finally {
+        await store.close()
+      }
+      {
+        using db = new DatabaseSync(join(root, "sessions.sqlite"))
+        db.exec("UPDATE projection_version SET version=1")
+      }
+
+      // Advance only the parent clock, in the order progress reaches the pipe.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      let elapsed = 0
+      server = await spawnServerProcess({
+        command: node,
+        args: [join(process.cwd(), "src", "server", "desktop-entry.ts")],
+        cwd: workspace,
+        env: {
+          ...process.env,
+          PORT: "0",
+          YAKITORI_PROVIDER: "faux",
+          YAKITORI_STORE_DIR: workspace,
+          YAKITORI_WORKSPACE: workspace,
+        },
+        timeoutMs: 300,
+        onStdout(line) {
+          if (line.startsWith("yakitori-projection-progress ")) {
+            vi.advanceTimersByTime(210)
+            elapsed += 210
+          }
+        },
+      })
+      expect(elapsed).toBeGreaterThan(600)
+      vi.advanceTimersByTime(300)
+      vi.useRealTimers()
+      expect((await fetch(`${server.url}/health`)).status).toBe(200)
+    } finally {
+      vi.useRealTimers()
+      await server?.forceStop()
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    "no progress",
+    "repeated progress",
+  ])("kills a stalled child with %s despite log noise", async (scenario) => {
     const childStarted = Promise.withResolvers<number>()
     let pid: number | undefined
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
@@ -207,14 +271,21 @@ describe("spawnServerProcess", () => {
         command: node,
         args: [
           "-e",
-          `console.log("child-pid " + process.pid);
+          `const repeat = ${scenario === "repeated progress"};
+           if (repeat) console.log("yakitori-projection-progress 1");
+           console.log("child-pid " + process.pid);
+           if (repeat) console.log("yakitori-projection-progress 1");
+           console.log("still waiting");
            setInterval(() => {}, 60000)`,
         ],
         timeoutMs: 300,
         onStdout: (line) => {
-          if (!line.startsWith("child-pid ")) return
-          pid = Number(line.slice("child-pid ".length))
-          childStarted.resolve(pid)
+          if (line.startsWith("child-pid ")) {
+            pid = Number(line.slice("child-pid ".length))
+            vi.advanceTimersByTime(200)
+          }
+          if (line === "still waiting" && pid !== undefined)
+            childStarted.resolve(pid)
         },
       })
       const rejected = expect(starting).rejects.toThrow(
@@ -222,7 +293,7 @@ describe("spawnServerProcess", () => {
       )
       const childPid = await childStarted.promise
       expect(isProcessRunning(childPid)).toBe(true)
-      await vi.advanceTimersByTimeAsync(300)
+      await vi.advanceTimersByTimeAsync(100)
       await rejected
       vi.useRealTimers()
       await expect.poll(() => isProcessRunning(childPid)).toBe(false)

@@ -70,10 +70,17 @@ export class SqliteThreadStore
       throw error
     }
   }
-  static using(owner: SessionDatabase) {
-    return new SqliteThreadStore(owner, false)
+  static using(
+    owner: SessionDatabase,
+    onProjectionProgress?: (processed: number) => void,
+  ) {
+    return new SqliteThreadStore(owner, false, onProjectionProgress)
   }
-  private constructor(owner: SessionDatabase, ownsConnection: boolean) {
+  private constructor(
+    owner: SessionDatabase,
+    ownsConnection: boolean,
+    onProjectionProgress?: (processed: number) => void,
+  ) {
     super()
     if (ownsConnection) this.#owner = owner
     this.#db = owner.connection
@@ -81,7 +88,12 @@ export class SqliteThreadStore
     this.#releaseWriter = owner.claimThreadWriter()
     try {
       this.indexes = this.#storage.transaction(
-        () => new SqliteSessionProjections(this.#db, this.#storage),
+        () =>
+          new SqliteSessionProjections(
+            this.#db,
+            this.#storage,
+            onProjectionProgress,
+          ),
       )
       if (this.indexes.rebuilt) this.reclaimUnusedPages()
     } catch (error) {

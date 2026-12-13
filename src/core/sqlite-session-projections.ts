@@ -28,7 +28,11 @@ export class SqliteSessionProjections {
   readonly usage: SqliteThreadUsageProjection
 
   // Schema creation and replay of older journal-only sessions share a transaction.
-  constructor(db: DatabaseSync, journal: SqliteSessionJournal) {
+  constructor(
+    db: DatabaseSync,
+    journal: SqliteSessionJournal,
+    onProgress?: (processed: number) => void,
+  ) {
     this.#db = db
     db.exec(
       "CREATE TABLE IF NOT EXISTS projection_version(version INTEGER NOT NULL) STRICT",
@@ -62,7 +66,8 @@ export class SqliteSessionProjections {
       .prepare(`SELECT s.id,s.segment_id FROM sessions s
       LEFT JOIN projection_threads p ON p.thread_id=s.id WHERE p.thread_id IS NULL`)
       .all()
-    for (const row of missing) {
+    for (const [processed, row] of missing.entries()) {
+      onProgress?.(processed)
       let versions: StoredThread[]
       try {
         versions = journal.versions(String(row.id))
@@ -73,6 +78,7 @@ export class SqliteSessionProjections {
       const current = versions[0]
       if (current) this.replace(current, versions)
     }
+    if (missing.length) onProgress?.(missing.length)
   }
 
   unavailableCount(ids?: readonly string[]) {

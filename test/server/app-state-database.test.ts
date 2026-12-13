@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, expect, it } from "vitest"
+import { SqliteGoalStore } from "../../src/core/sqlite-goal-store.ts"
 import { initializeSessionJournal } from "../../src/core/sqlite-session-journal.ts"
 import { initializeAppStateDatabase } from "../../src/server/session-state-import.ts"
 
@@ -343,6 +344,32 @@ it.each([
   using db = openAppStateDatabase(paths)
   expect(db.prepare("SELECT id FROM sidebar_sections").all()).toEqual([])
   expect(readFileSync(file, "utf8")).toBe(raw)
+})
+
+it("opens goals from an already imported database and retains new review settings across restart", () => {
+  const paths = fixture()
+  {
+    using db = openAppStateDatabase(paths)
+    db.exec(`DROP TABLE goal_review_state;
+      INSERT INTO thread_goals (id, thread_id, objective, status, tokens_used, time_used_seconds, created_at, updated_at)
+      VALUES ('goal_old', 'thread_old', 'Keep working', 'paused', 42, 7, '2026-10-01', '2026-10-02')`)
+  }
+  {
+    using db = openAppStateDatabase(paths)
+    const goals = new SqliteGoalStore(db)
+    expect(goals.read("no_goal")).toBeUndefined()
+    const goal = goals.read("thread_old")
+    if (!goal) throw new Error("Existing goal was lost")
+    expect(goal).toMatchObject({ id: "goal_old", tokensUsed: 42 })
+    expect(goal.reviewer).toBeUndefined()
+    goals.save({ ...goal, reviewer: { kind: "self" } })
+  }
+  using db = openAppStateDatabase(paths)
+  expect(new SqliteGoalStore(db).read("thread_old")).toMatchObject({
+    id: "goal_old",
+    reviewer: { kind: "self" },
+    tokensUsed: 42,
+  })
 })
 
 it("upgrades existing sidebar ownership atomically and guards both engines against replacement", () => {

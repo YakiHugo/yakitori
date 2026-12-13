@@ -30,8 +30,11 @@ import {
 
 import { initializeSidebarTables } from "./session-directory.ts"
 
-export async function createSessionStorage(owner: SessionDatabase) {
-  const store = SqliteThreadStore.using(owner)
+export async function createSessionStorage(
+  owner: SessionDatabase,
+  onProjectionProgress?: (processed: number) => void,
+) {
+  const store = SqliteThreadStore.using(owner, onProjectionProgress)
   try {
     const sidebar = new SessionSidebarStore(store, owner)
     return { store, sidebar }

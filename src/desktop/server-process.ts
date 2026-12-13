@@ -28,6 +28,7 @@ export type SpawnServerProcessInput = {
 }
 
 const LISTENING_PREFIX = "yakitori-listening "
+const PROJECTION_PROGRESS = /^yakitori-projection-progress (\d+)$/
 const DEFAULT_LISTEN_TIMEOUT_MS = 15_000
 
 // Spawns the sidecar server and resolves once it prints its bound URL. The
@@ -102,7 +103,7 @@ export function spawnServerProcess(
       child.kill("SIGKILL")
       reject(
         new Error(
-          `Sidecar server did not report a listening URL within ${timeoutMs}ms.`,
+          `Sidecar server did not report a listening URL or make indexing progress for ${timeoutMs}ms.`,
         ),
       )
     }, timeoutMs)
@@ -120,8 +121,23 @@ export function spawnServerProcess(
       )
     })
 
+    // Replaying a 4 GiB journal took 34s. Bound silence during startup,
+    // allowing only advancing replay counts to renew the listening deadline.
+    let processed = -1
+    let listening = false
     readLines(child.stdout, (line) => {
+      const progress = !listening && PROJECTION_PROGRESS.exec(line)
+      if (progress) {
+        const count = Number(progress[1])
+        if (Number.isSafeInteger(count) && count > processed) {
+          processed = count
+          timeout.refresh()
+        }
+        input.onStdout?.(line)
+        return
+      }
       if (line.startsWith(LISTENING_PREFIX)) {
+        listening = true
         clearTimeout(timeout)
         let stopPromise: Promise<void> | undefined
         resolve({
