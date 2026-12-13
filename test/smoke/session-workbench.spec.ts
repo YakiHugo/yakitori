@@ -355,7 +355,9 @@ test("keeps project drafts, opens mixed project rows and searches an archived AC
     if (!external) throw new Error("Missing ACP row")
     const row = page
       .locator('[data-sidebar-drag="session"]')
-      .filter({ hasText: "Smoke ACP" })
+      .filter({
+        has: page.locator('.sidebar-session-engine[title="Smoke ACP"]'),
+      })
     await expect(row).toHaveCount(1)
     await row.click({ button: "right" })
     await page.getByRole("menuitem", { name: "Rename", exact: true }).click()

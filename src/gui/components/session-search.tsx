@@ -5,6 +5,7 @@ import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import { EngineIcon, sessionEngineIdentity } from "./engine-icon.tsx"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
 
 export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
@@ -153,6 +154,7 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
       >
         {results.map((match, index) => {
           const session = match.session
+          const engine = sessionEngineIdentity(session, engines)
           return (
             <button
               type="button"
@@ -162,8 +164,11 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
               onClick={() => open(index)}
               className="search-result"
             >
-              <span className="block truncate font-medium">
-                {session.title ?? t("Untitled session")}
+              <span className="flex items-center gap-1.5">
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {session.title ?? t("Untitled session")}
+                </span>
+                <EngineIcon engine={engine} title={engine.label} />
               </span>
               <span className="mt-1 block truncate text-xs text-muted-foreground">
                 {match.snippet}
@@ -171,8 +176,7 @@ export function SessionSearch({ onClose }: Readonly<{ onClose(): void }>) {
               <span className="mt-1 block text-[11px] text-muted-foreground">
                 {projects.find((project) => project.id === session.projectId)
                   ?.name ?? t("No project")}
-                {"engineId" in session &&
-                  ` · ${engines.find((engine) => engine.id === session.engineId)?.label ?? session.engineId}`}
+                {"engineId" in session && ` · ${engine.label}`}
               </span>
             </button>
           )

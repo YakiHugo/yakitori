@@ -182,6 +182,9 @@
   background: var(--accent);
   color: var(--foreground);
 }
+.sidebar-activity-chip .engine-icon {
+  --engine-icon-size: 13px;
+}
 .sidebar-activity-empty {
   padding: 6px 8px;
   font-size: 13px;
@@ -196,6 +199,16 @@
   white-space: nowrap;
   font-size: 11px;
   color: var(--muted-foreground);
+}
+.sidebar-session-engine {
+  --engine-icon-size: 15px;
+  opacity: 0.85;
+  transition: opacity 100ms ease;
+}
+.sidebar-session:hover .sidebar-session-engine,
+.sidebar-session:focus-within .sidebar-session-engine,
+.sidebar-session[data-selected="true"] .sidebar-session-engine {
+  opacity: 1;
 }
 .sidebar-icon:focus-visible,
 .sidebar-row:focus-visible {
@@ -612,7 +625,8 @@
   .sidebar-inner,
   .sidebar-icon,
   .sidebar-row,
-  .sidebar-chevron {
+  .sidebar-chevron,
+  .sidebar-session-engine {
     transition: none;
   }
   .sidebar-project-content[data-state],

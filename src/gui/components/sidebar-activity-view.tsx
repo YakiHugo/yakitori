@@ -46,6 +46,7 @@ import {
   sessionListKey,
   sidebarSessionPageSize,
 } from "../store/sidebar-store.ts"
+import { EngineIcon, resolveEngineIdentity } from "./engine-icon.tsx"
 import { unreadSessionEntries } from "./session-status.tsx"
 import { ActivityArchiveDialog } from "./sidebar-activity-archive.tsx"
 import {
@@ -439,6 +440,9 @@ export function SidebarActivityView({
               className="sidebar-activity-chip"
               onClick={() => updateOptions({ ...options, engineId: undefined })}
             >
+              <EngineIcon
+                engine={resolveEngineIdentity(options.engineId, engines)}
+              />
               <span className="truncate">
                 {options.engineId === "yakitori"
                   ? "Yakitori"

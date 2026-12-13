@@ -20,6 +20,7 @@ import {
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import type { SidebarListFilter } from "../store/sidebar-store.ts"
 import { sessionListKey } from "../store/sidebar-store.ts"
+import { EngineIcon, sessionEngineIdentity } from "./engine-icon.tsx"
 import { SessionStatus } from "./session-status.tsx"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
 import { SidebarDialog, SidebarMenu } from "./sidebar-surfaces.tsx"
@@ -63,6 +64,7 @@ export function SidebarSessionRow({
   const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const sections = useSidebarStore((state) => state.sidebar.sections)
   const title = session.title ?? t("Untitled session")
+  const engine = sessionEngineIdentity(session, engines)
   const tooltip = secondaryLabel ? `${title} · ${secondaryLabel}` : title
 
   return (
@@ -176,12 +178,11 @@ export function SidebarSessionRow({
           {secondaryLabel !== undefined && (
             <span className="sidebar-session-meta">{secondaryLabel}</span>
           )}
-          {"engineId" in session && (
-            <span className="max-w-24 truncate rounded border border-border px-1 text-caption text-muted-foreground">
-              {engines.find((engine) => engine.id === session.engineId)
-                ?.label ?? session.engineId}
-            </span>
-          )}
+          <EngineIcon
+            engine={engine}
+            title={engine.label}
+            className="sidebar-session-engine"
+          />
           {session.sectionId === "pinned" && (
             <Pin size={12} className="shrink-0 text-muted-foreground" />
           )}
