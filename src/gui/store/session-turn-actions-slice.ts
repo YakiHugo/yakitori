@@ -15,11 +15,17 @@ import {
 } from "../input-recovery-memory.ts"
 import { rememberGoalReviewer } from "../lib/goal-reviewer.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
+import {
+  consumeVisualizationSelection,
+  isCurrentVisualizationSelection,
+  selectionReferences,
+} from "../visualization-selection.ts"
 import type { SessionContext } from "./session-context.ts"
 import {
   errorMessage,
   firstInputDraftSessionId,
   resolveEffectiveModel,
+  selectCurrentThreadId,
   type SessionStoreActions,
 } from "./session-state.ts"
 import {
@@ -114,7 +120,20 @@ export function createSessionTurnActions(
   }
 
   return {
-    admitInput: async (parts, mode = "auto") => {
+    admitInput: async (parts, mode = "auto", visualization) => {
+      if (
+        visualization &&
+        !isCurrentVisualizationSelection(
+          {
+            threadId: selectCurrentThreadId(get()),
+            apiBase: get().apiBase,
+            sessionId: get().selection.sessionId,
+            rolloutId: get().selectedSession?.rolloutId,
+          },
+          visualization,
+        )
+      )
+        return
       const excerpts = get().promptExcerpts
       const submittedDraft = get().promptDraft
       const clearsSubmittedDraft =
@@ -124,7 +143,7 @@ export function createSessionTurnActions(
         mode === "queue" && get().execution.activeTurnId !== undefined
       const content: InputContent = inputContent(
         parts,
-        { ...(excerpts.length ? { references: excerpts } : {}) }.references,
+        selectionReferences(excerpts, visualization),
       )
       const text = inputContentText(content)
       if (text === COMPACT_DIRECTIVE && excerpts.length > 0) return
@@ -278,6 +297,7 @@ export function createSessionTurnActions(
             }
             // Recovery owns this snapshot before editor cleanup can release
             // its staged files. A later identical draft is a separate input.
+            if (visualization) consumeVisualizationSelection(visualization)
             set((current) => ({
               recoveredAdmission: undefined,
               promptDraft:

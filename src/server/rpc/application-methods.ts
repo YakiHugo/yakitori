@@ -574,6 +574,16 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     () => undefined,
     (handlers, params) => handlers.readDisplayActivity(params),
   ),
+  handlerEntry(
+    "session/visualization/read",
+    sessionSharedReadScope,
+    (handlers, params) => handlers.readVisualization(params),
+  ),
+  handlerEntry(
+    "session/visualization/update",
+    sessionScope,
+    (handlers, params) => handlers.updateVisualization(params),
+  ),
   {
     method: "session/skills",
     scope: sessionSharedReadScope,

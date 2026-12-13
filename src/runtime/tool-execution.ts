@@ -559,6 +559,9 @@ async function executePreparedTool(
         threadId: input.threadId,
         rolloutId: input.rolloutId,
         toolCallId: prepared.call.id,
+        ...(input.parentToolCallId === undefined
+          ? {}
+          : { parentToolCallId: input.parentToolCallId }),
         turnId: input.turnId,
         signal: input.signal,
         ...(publish === undefined

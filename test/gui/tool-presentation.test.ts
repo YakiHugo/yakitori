@@ -730,6 +730,7 @@ function executionDescriptor(
     case "collaboration_tool_call":
       return completeCollaborationExecution(started, value)
     case "mcp_tool_call":
+    case "visualization":
     case "dynamic_tool_call":
       return started
   }

@@ -47,6 +47,7 @@ export type ToolExecutionContext = Readonly<{
   threadId?: string
   rolloutId?: string
   toolCallId?: string
+  parentToolCallId?: string
   turnId?: string
   rolloutAssets?: RolloutAssets
   signal?: AbortSignal

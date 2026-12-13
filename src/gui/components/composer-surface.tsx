@@ -84,6 +84,7 @@ export function ComposerSurface({
   draft: parts,
   excerptOwnerId,
   excerpts,
+  selectionSummary,
   sessionSkills,
   sessionSkillsError,
   commandPanel,
@@ -126,6 +127,7 @@ export function ComposerSurface({
   draft: InputDraft
   excerptOwnerId?: string
   excerpts: readonly ContextExcerpt[]
+  selectionSummary?: ReactNode
   sessionSkills: readonly ApiSkillSummary[]
   sessionSkillsError?: string | undefined
   commandPanel?: ReactNode
@@ -819,6 +821,7 @@ export function ComposerSurface({
             aria-hidden={dictating || undefined}
           >
             <div className="composer-draft-content">
+              {selectionSummary}
               <ContextExcerpts
                 key={excerptOwnerId}
                 ownerId={excerptOwnerId}

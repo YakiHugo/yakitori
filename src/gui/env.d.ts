@@ -9,6 +9,7 @@ type YakitoriDesktopBridge = {
   notifications: import("../protocol/completion-notifications.ts").CompletionNotificationBridge
   writeClipboardText(text: string): Promise<void>
   browser: import("../protocol/workspace-browser.ts").WorkspaceBrowserBridge
+  visualization?: import("../protocol/visualization.ts").VisualizationBridge
   pickProjectFolder(): Promise<string | null>
   pickAttachments(): Promise<Readonly<{ selectionId: string }> | undefined>
   importPickedAttachments(

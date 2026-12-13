@@ -15,6 +15,10 @@ import type {
   SessionInputStatusResponse,
 } from "../protocol/rpc-methods.ts"
 import type { SessionTurnsResponse } from "../protocol/session-turns.ts"
+import type {
+  VisualizationDocument,
+  VisualizationUpdateResult,
+} from "../protocol/visualization.ts"
 import type { SessionSidebar } from "../protocol/sidebar.ts"
 import type { AgentSummary } from "../runtime/agent-control.ts"
 import type { GoalRuntime } from "../runtime/extensions/goal-runtime.ts"
@@ -218,6 +222,12 @@ export type ServerHandlers = {
   readDisplayActivity(
     input: unknown,
   ): Promise<ApplicationResult<SessionActivityResponse>>
+  readVisualization(
+    input: unknown,
+  ): Promise<ApplicationResult<VisualizationDocument>>
+  updateVisualization(
+    input: unknown,
+  ): Promise<ApplicationResult<VisualizationUpdateResult>>
 }
 
 export type ThreadServerHandlers = ServerHandlers & {

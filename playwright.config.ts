@@ -55,6 +55,7 @@ export default defineConfig({
       testMatch: [
         "desktop.spec.ts",
         "browser-native.spec.ts",
+        "inline-ui.spec.ts",
         "app-update-desktop.spec.ts",
       ],
     },

@@ -3,6 +3,12 @@ import type { ContextTokens } from "../protocol/execution-view.ts"
 import type { ModelSelection } from "../protocol/events.ts"
 import type { SessionCacheExpiry } from "../protocol/session-cache-expiry.ts"
 import type { SessionTurnOutline } from "../protocol/session-turns.ts"
+import type {
+  VisualizationAddress,
+  VisualizationDocument,
+  VisualizationState,
+  VisualizationUpdateResult,
+} from "../protocol/visualization.ts"
 import type { DisplayWindowRead } from "./display-window.ts"
 import type {
   HistoryPosition,
@@ -228,6 +234,12 @@ export type ThreadStore = {
     turnId: string,
     page: number | Readonly<{ aroundItemId: string }>,
   ): Promise<ThreadDisplayActivity | undefined>
+  readVisualization(
+    address: VisualizationAddress,
+  ): Promise<VisualizationDocument | undefined>
+  updateVisualization(
+    input: VisualizationAddress & VisualizationState,
+  ): Promise<VisualizationUpdateResult | undefined>
   // Ascending display-eligible records; after is exclusive, through inclusive.
   // nextAfter advances to through/endSeq across excluded metadata when exhausted.
   readThreadEvents(

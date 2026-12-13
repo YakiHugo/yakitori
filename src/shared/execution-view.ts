@@ -929,7 +929,13 @@ function applyTransient(
     if (state.turnTimings[event.turnId]?.completedAt !== undefined) return state
     // Runtime completion can survive a failed history write. Preserve visible
     // output, but leave usage and durable cursors to the persisted events.
-    return finishTurn(state, event.turnId, event.outcome, event.createdAt, true)
+    const outcome = event.outcome
+    // Only the journal's committed turn.completed may activate a document.
+    if (outcome.status === "completed" && outcome.visualizations) {
+      const { visualizations: _, ...uncommitted } = outcome
+      return finishTurn(state, event.turnId, uncommitted, event.createdAt, true)
+    }
+    return finishTurn(state, event.turnId, outcome, event.createdAt, true)
   }
   if (event.type === "item.started") {
     if (state.turnTimings[event.turnId]?.completedAt !== undefined) return state

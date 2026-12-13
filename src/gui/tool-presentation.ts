@@ -131,6 +131,19 @@ export function presentTool(
       return presentMcpToolCall(entry, entry.execution)
     case "dynamic_tool_call":
       return presentUnknown(entry, entry.execution)
+    case "visualization": {
+      const text = entry.execution.visualizationId
+        ? t("Visualization accepted for this response.")
+        : entry.resultErrorMessage
+      return {
+        verb: t("Create visualization"),
+        activeVerb: t("Creating visualization"),
+        subject: entry.execution.title,
+        subjectTone: "text",
+        meta: [],
+        ...(text && { detail: { kind: "text" as const, text } }),
+      }
+    }
   }
 }
 

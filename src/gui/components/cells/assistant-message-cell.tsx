@@ -5,6 +5,7 @@ import { contextSourceAttributes } from "../../conversation-context.ts"
 import type { ExecutionEntry } from "../../execution-view.ts"
 import { cn } from "../../lib/utils.ts"
 import { MarkdownView } from "../markdown.tsx"
+import type { VisualizationPlacement } from "../inline-visualization.tsx"
 import { openCitationLink } from "../markdown-citation.tsx"
 import { LiveTextNotice } from "./live-text-notice.tsx"
 
@@ -15,6 +16,7 @@ export function AssistantMessageCell({
   apiBase,
   className,
   sourceLabel = "Assistant message",
+  placements,
 }: Readonly<{
   entry: Extract<ExecutionEntry, { kind: "assistant" }>
   workspaceRoot?: string | undefined
@@ -22,6 +24,7 @@ export function AssistantMessageCell({
   apiBase: string
   className?: string
   sourceLabel?: string
+  placements?: VisualizationPlacement | undefined
 }>) {
   const { t } = useTranslation()
   const citationListId = useId()
@@ -48,6 +51,7 @@ export function AssistantMessageCell({
         </p>
       ) : null}
       <MarkdownView
+        placements={placements}
         apiBase={apiBase}
         compactImages
         className={cn(

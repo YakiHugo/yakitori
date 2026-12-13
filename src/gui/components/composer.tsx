@@ -221,7 +221,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
         )
           updatePromptExcerpt(excerpt)
       }}
-      onSubmit={(parts, mode) => {
+      onSubmit={(parts, mode, selection) => {
         const text = inputContentText(parts)
         const images = inputContentAttachments(parts)
         const selected = useSessionStore.getState().selectedSession
@@ -330,7 +330,9 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
           })()
           return
         }
-        void admitInput(parts, mode)
+        if (selection && text !== COMPACT_DIRECTIVE)
+          void admitInput(parts, mode, selection)
+        else void admitInput(parts, mode)
       }}
       onCancel={() => {
         if (activeTurnId) void cancelTurn(activeTurnId)

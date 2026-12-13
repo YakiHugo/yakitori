@@ -62,6 +62,7 @@ export function Transcript({
       sessionTitle={session?.title}
       scope={{
         sessionId,
+        rolloutId: session?.rolloutId,
         threadId,
         apiBase,
         workspaceRoot,

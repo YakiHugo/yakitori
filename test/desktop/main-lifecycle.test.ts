@@ -79,6 +79,9 @@ vi.mock("../../src/desktop/app-update-bridge.ts", () => ({
 vi.mock("../../src/desktop/resource-opener.ts", () => ({
   registerResourceOpener: vi.fn(),
 }))
+vi.mock("../../src/desktop/visualization.ts", () => ({
+  registerVisualizations: vi.fn(),
+}))
 vi.mock("../../src/desktop/workspace-browser.ts", () => ({
   registerWorkspaceBrowser: vi.fn(),
 }))

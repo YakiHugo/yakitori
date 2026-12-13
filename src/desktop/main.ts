@@ -14,6 +14,7 @@ import { registerCompletionNotifications } from "./completion-notifications.ts"
 import { registerProjectPicker } from "./project-picker.ts"
 import { registerResourceOpener } from "./resource-opener.ts"
 import { type ServerProcess, spawnServerProcess } from "./server-process.ts"
+import { registerVisualizations } from "./visualization.ts"
 import { registerVoiceDictation } from "./voice-dictation.ts"
 import { registerWindowFocus } from "./window-focus.ts"
 import { registerWorkspaceBrowser } from "./workspace-browser.ts"
@@ -290,6 +291,7 @@ async function openMainWindow(
   registerWindowFocus(window)
   registerCompletionNotifications(window)
   const allowedOrigin = new URL(targetUrl).origin
+  registerVisualizations(window, allowedOrigin)
   if (process.platform === "darwin") {
     const speechDirectory = app.isPackaged
       ? path.join(process.resourcesPath, "speech")
