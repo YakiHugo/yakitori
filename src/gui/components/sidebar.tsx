@@ -29,6 +29,7 @@ import {
   sessionListKey,
 } from "../store/sidebar-store.ts"
 import { EngineHistory } from "./engine-history.tsx"
+import { EngineIcon } from "./engine-icon.tsx"
 import { SidebarActivityView } from "./sidebar-activity-view.tsx"
 import { AddProjectButton } from "./sidebar-add-project.tsx"
 import { SidebarDragKind } from "./sidebar-drag.tsx"
@@ -338,6 +339,7 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
                     items: engines.map((engine) => ({
                       id: engine.id,
                       label: engine.label,
+                      icon: <EngineIcon engine={engine} />,
                       action: () =>
                         startNewEngineSession(
                           { projectId: project.id },

@@ -4,7 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   FolderInput,
-  GitFork,
   Pencil,
   Pin,
   Trash2,
@@ -20,6 +19,7 @@ import {
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import type { SidebarListFilter } from "../store/sidebar-store.ts"
 import { sessionListKey } from "../store/sidebar-store.ts"
+import { EngineIcon, sessionEngineIdentity } from "./engine-icon.tsx"
 import { SessionStatus } from "./session-status.tsx"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
 import { SidebarDialog, SidebarMenu } from "./sidebar-surfaces.tsx"
@@ -63,6 +63,7 @@ export function SidebarSessionRow({
   const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const sections = useSidebarStore((state) => state.sidebar.sections)
   const title = session.title ?? t("Untitled session")
+  const engine = sessionEngineIdentity(session, engines)
   const tooltip = secondaryLabel ? `${title} · ${secondaryLabel}` : title
 
   return (
@@ -171,24 +172,23 @@ export function SidebarSessionRow({
           }}
           className="sidebar-row min-w-0 flex-1"
         >
-          <SessionStatus session={session} />
+          <SessionStatus
+            session={session}
+            idleIcon={
+              session.sectionId === "pinned" ? (
+                <Pin size={12} className="text-muted-foreground/75" aria-hidden />
+              ) : undefined
+            }
+          />
           <span className="min-w-0 flex-1 truncate text-left">{title}</span>
           {secondaryLabel !== undefined && (
             <span className="sidebar-session-meta">{secondaryLabel}</span>
           )}
-          {"engineId" in session && (
-            <span className="max-w-24 truncate rounded border border-border px-1 text-caption text-muted-foreground">
-              {engines.find((engine) => engine.id === session.engineId)
-                ?.label ?? session.engineId}
-            </span>
-          )}
-          {session.sectionId === "pinned" && (
-            <Pin size={12} className="shrink-0 text-muted-foreground" />
-          )}
-          {!("engineId" in session) &&
-            session.parentSessionId !== undefined && (
-              <GitFork size={13} className="shrink-0 text-muted-foreground" />
-            )}
+          <EngineIcon
+            engine={engine}
+            title={engine.label}
+            className="sidebar-session-engine"
+          />
         </button>
       </SidebarMenu>
     </div>

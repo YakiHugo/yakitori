@@ -2,6 +2,7 @@ import { GitFork } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { ArchivedConversationBar } from "./components/archived-conversation-bar.tsx"
 import { Composer } from "./components/composer.tsx"
+import { EngineIcon, resolveEngineIdentity } from "./components/engine-icon.tsx"
 import {
   EngineConversation,
   EngineSessionHeading,
@@ -234,7 +235,9 @@ function SessionHeader() {
   const session = useSessionStore((state) => state.selectedSession)
   const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
   const selectSession = useSessionStore((state) => state.selectSession)
+  const engines = useEngineStore((state) => state.engines)
   if (!session) return null
+  const engine = resolveEngineIdentity(undefined, engines)
   const parent = Object.values(sessionsByProject)
     .flatMap((list) => list.sessions)
     .find((candidate) => candidate.id === session.parentSessionId)
@@ -262,6 +265,10 @@ function SessionHeader() {
           </button>
         ) : null}
       </div>
+      <span className="window-engine-label" title={engine.label}>
+        <EngineIcon engine={engine} className="window-engine-icon" />
+        <span>{engine.label}</span>
+      </span>
       <SessionRename />
     </div>
   )

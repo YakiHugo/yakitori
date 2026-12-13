@@ -16,6 +16,7 @@ import {
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { ArchivedConversationBar } from "./archived-conversation-bar.tsx"
 import { EngineConversationPane } from "./engine-conversation-pane.tsx"
+import { EngineIcon, resolveEngineIdentity } from "./engine-icon.tsx"
 import { NewSessionWelcome } from "./new-session-welcome.tsx"
 import { SessionStatus } from "./session-status.tsx"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
@@ -27,9 +28,7 @@ import {
 export function EngineSessionHeading() {
   const { t } = useTranslation()
   const state = useEngineStore()
-  const descriptor = state.engines.find(
-    (engine) => engine.id === state.engineId,
-  )
+  const engine = resolveEngineIdentity(state.engineId, state.engines)
   const session = state.sessions.find((entry) => entry.id === state.sessionId)
   const snapshot = state.snapshot?.session
   const summary =
@@ -52,8 +51,9 @@ export function EngineSessionHeading() {
             : (title ?? summary?.title ?? t("Untitled session"))}
         </h2>
       </div>
-      <span className="window-engine-label">
-        {descriptor?.label ?? state.engineId}
+      <span className="window-engine-label" title={engine.label}>
+        <EngineIcon engine={engine} className="window-engine-icon" />
+        <span>{engine.label}</span>
       </span>
     </div>
   )

@@ -7,43 +7,13 @@ import {
 } from "react"
 import { flushSync } from "react-dom"
 import type { EngineDescriptor } from "../../protocol/engine.ts"
-import antigravity from "../assets/engines/antigravity.svg"
-import claude from "../assets/engines/claude.svg"
-import codex from "../assets/engines/codex.png"
-import gemini from "../assets/engines/gemini.png"
-import opencode from "../assets/engines/opencode.svg"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { chooseNewEngine, useEngineStore } from "../store/engine-store.ts"
 import { useSessionStore, useUiOverlayStore } from "../store/renderer-stores.ts"
+import { engineBrand, engineBrandIcons, engineInitial } from "./engine-icon.tsx"
 import { Select } from "./ui/select.tsx"
 import { YakitoriMascot } from "./yakitori-mascot.tsx"
 import "./engine-selector.css"
-
-const icons = { antigravity, claude, codex, gemini, opencode }
-const brands = new Map<string, keyof typeof icons>([
-  ["antigravity", "antigravity"],
-  ["agy", "antigravity"],
-  ["claude", "claude"],
-  ["claudecode", "claude"],
-  ["codex", "codex"],
-  ["codexcli", "codex"],
-  ["gemini", "gemini"],
-  ["geminicli", "gemini"],
-  ["opencode", "opencode"],
-])
-
-function engineBrand(engine: EngineDescriptor) {
-  if (engine.kind === "native") return "yakitori"
-  if (engine.googleSignIn) return "antigravity"
-  for (const name of [engine.id, engine.label]) {
-    const key = name
-      .toLowerCase()
-      .replace(/[\s_.-]/g, "")
-      .replace(/acp$/, "")
-    const brand = brands.get(key)
-    if (brand) return brand
-  }
-}
 
 function EngineMark({ engine }: { engine: EngineDescriptor }) {
   const brand = engineBrand(engine)
@@ -52,11 +22,9 @@ function EngineMark({ engine }: { engine: EngineDescriptor }) {
       {brand === "yakitori" ? (
         <YakitoriMascot />
       ) : brand ? (
-        <img src={icons[brand]} alt="" draggable={false} />
+        <img src={engineBrandIcons[brand]} alt="" draggable={false} />
       ) : (
-        <span className="engine-initial">
-          {Array.from(engine.label.trim())[0]}
-        </span>
+        <span className="engine-initial">{engineInitial(engine)}</span>
       )}
     </span>
   )

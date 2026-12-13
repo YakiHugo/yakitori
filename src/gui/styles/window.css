@@ -76,14 +76,23 @@
   margin-left: auto;
 }
 .window-engine-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex-shrink: 0;
   max-width: 30%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
   font-size: 12px;
   font-weight: 400;
   color: var(--muted-foreground);
+}
+.window-engine-label > span:not(.engine-icon) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.window-engine-icon {
+  --engine-icon-size: 14px;
 }
 .window-titlebar button:disabled {
   opacity: 0.35;
