@@ -20,6 +20,23 @@ export type AcpEngineSettings = Readonly<{
   enabled?: boolean
 }>
 
+// Neither a launch entry nor a CLI proves ACP support.
+export type LocalEngineCandidate = Readonly<{
+  templateId: string
+  suggestedId: string
+  label: string
+  command: string
+  args: readonly string[]
+  guideUrl: string
+  executable?: string
+  cliPath?: string
+}>
+
+export type EngineDiscovery = Readonly<{
+  candidates: readonly LocalEngineCandidate[]
+  shellUnavailable: boolean
+}>
+
 export type AcpProbeResult =
   | Readonly<{
       ok: true
@@ -46,6 +63,7 @@ export type EngineDescriptor = Readonly<{
   kind: "native" | "acp"
   source?: "environment"
   googleSignIn?: true
+  requiresSignIn?: true
   clientPermissionModes?: true
   available: boolean
   capabilities: EngineCapabilities
@@ -277,6 +295,7 @@ export type EngineRpcParams = {
   "engineHistory/list": { engineId: string; cursor?: string; refresh?: boolean }
   "engineHistory/open": { engineId: string; historyId: string }
   "engine/list": Record<string, never>
+  "engine/discover": { refresh?: boolean }
   "engine/refreshCatalog": { engineId: string; force?: boolean }
   "engine/probe": { id: string; configuration: AcpEngineSettings }
   "engineLogin/start": { engineId: string; loginId: string }
@@ -332,6 +351,7 @@ export type EngineRpcResponses = {
   "engineHistory/list": EngineHistoryPage
   "engineHistory/open": EngineSessionSummary
   "engine/list": { engines: readonly EngineDescriptor[] }
+  "engine/discover": EngineDiscovery
   "engine/refreshCatalog": EngineDescriptor
   "engine/probe": AcpProbeResult
   "engineLogin/start": EngineLoginState

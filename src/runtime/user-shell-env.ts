@@ -51,6 +51,10 @@ export type CommandEnvironment = {
 export type UserShellEnv = {
   commandEnvironment(cwd: string): Promise<CommandEnvironment>
   probe(): Promise<"ready" | "unavailable">
+  discoveryPath?(refresh: boolean): Promise<{
+    path: string
+    shellUnavailable: boolean
+  }>
   shellName(): Promise<string>
   shellSnapshot(cwd: string): Promise<ShellSnapshot | undefined>
 }
@@ -98,6 +102,7 @@ export function createUserShellEnv(
   const fallback = Object.freeze(captureEnv)
   let probed: Readonly<NodeJS.ProcessEnv> | undefined
   let probePromise: Promise<"ready" | "unavailable"> | undefined
+  let loginPath: string | undefined
   const snapshots = new Map<
     string,
     {
@@ -107,7 +112,57 @@ export function createUserShellEnv(
     }
   >()
 
+  async function captureLoginEnvironment() {
+    const resolved = await shellPromise
+    const nul = await runCapture(resolved.shell, "env -0", true)
+    if (nul.exitCode === 0 && !nul.truncated && nul.stdout.includes(0))
+      return parseNullEnvironment(nul.stdout)
+    log(
+      `exec_command shell-env probe: fallback_printenv (${probeFailureReason(nul)})`,
+    )
+    const lines = await runCapture(resolved.shell, "printenv", true)
+    if (lines.exitCode === 0 && !lines.truncated)
+      return parsePrintenvEnvironment(lines.stdout)
+    log(
+      `exec_command shell-env probe: unavailable (${probeFailureReason(lines)})`,
+    )
+  }
+
+  async function probe(): Promise<"ready" | "unavailable"> {
+    if (probePromise !== undefined) return probePromise
+    log("exec_command shell-env probe: pending")
+    probePromise = (async () => {
+      const parsed = await captureLoginEnvironment()
+      if (!parsed) return "unavailable"
+      loginPath = parsed.PATH
+      probed = Object.freeze(
+        mergeShellEnvironment(appEnv, parsed, shellEnvironmentPolicy),
+      )
+      log("exec_command shell-env probe: ready")
+      return "ready"
+    })()
+    return probePromise
+  }
+
   return {
+    probe,
+    async discoveryPath(refresh) {
+      // Discovery can look beyond a non-sparse app PATH. Never replace the
+      // environment already used by tools, engines or shell snapshots.
+      const parsed = refresh ? await captureLoginEnvironment() : undefined
+      const shellUnavailable = refresh
+        ? !parsed
+        : (await probe()) === "unavailable"
+      const shellPath = refresh ? parsed?.PATH : loginPath
+      const paths = isSparsePath(appEnv.PATH)
+        ? [shellPath, appEnv.PATH]
+        : [appEnv.PATH, shellPath]
+      const { PATH } = applyShellEnvironmentPolicy(
+        { PATH: paths.filter(Boolean).join(delimiter) },
+        shellEnvironmentPolicy,
+      )
+      return { path: PATH ?? "", shellUnavailable }
+    },
     async shellName() {
       return basename((await shellPromise).shell)
     },
@@ -164,38 +219,6 @@ export function createUserShellEnv(
         warnings: resolved.warnings,
         env,
       }
-    },
-    async probe() {
-      if (probePromise !== undefined) return probePromise
-      log("exec_command shell-env probe: pending")
-      probePromise = (async () => {
-        const resolved = await shellPromise
-        const nul = await runCapture(resolved.shell, "env -0", true)
-        let parsed =
-          nul.exitCode === 0 && nul.truncated !== true && nul.stdout.includes(0)
-            ? parseNullEnvironment(nul.stdout)
-            : undefined
-        if (parsed === undefined) {
-          log(
-            `exec_command shell-env probe: fallback_printenv (${probeFailureReason(nul)})`,
-          )
-          const lines = await runCapture(resolved.shell, "printenv", true)
-          if (lines.exitCode === 0 && lines.truncated !== true)
-            parsed = parsePrintenvEnvironment(lines.stdout)
-          if (parsed === undefined) {
-            log(
-              `exec_command shell-env probe: unavailable (${probeFailureReason(lines)})`,
-            )
-            return "unavailable"
-          }
-        }
-        probed = Object.freeze(
-          mergeShellEnvironment(appEnv, parsed, shellEnvironmentPolicy),
-        )
-        log("exec_command shell-env probe: ready")
-        return "ready"
-      })()
-      return probePromise
     },
   }
 }

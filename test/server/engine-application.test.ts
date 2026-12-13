@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite"
 import { createRequestGate } from "../../src/server/request-gate.ts"
 import { spawnServerProcess } from "../../src/desktop/server-process.ts"
 import {
+  mkdir,
   mkdtemp,
   readFile,
   realpath,
@@ -32,7 +33,10 @@ import type {
   WorkbenchListResponse,
   WorkbenchSearchResponse,
 } from "../../src/protocol/workbench.ts"
-import type { UserShellEnv } from "../../src/runtime/user-shell-env.ts"
+import {
+  createUserShellEnv,
+  type UserShellEnv,
+} from "../../src/runtime/user-shell-env.ts"
 import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
 import { readAcpEngineConfiguration } from "../../src/server/engine-configuration.ts"
 import { handleServerControlRequest } from "../../src/server/server-process.ts"
@@ -1935,6 +1939,127 @@ it("reloads file edits and retains the last valid engines while configuration is
   expect(await catalog()).toContain("file")
   await writeFile(configPath, "")
   await expect.poll(catalog).not.toContain("file")
+})
+
+it("discovers known executables without launching them, writing settings or changing the live engine list", async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "yakitori-discover-")))
+  const bin = join(root, "bin")
+  await mkdir(bin)
+  const marker = join(root, "started")
+  for (const name of ["agy", "codex", "cursor", "agent", "unrelated", "pi-acp"])
+    await writeFile(join(bin, name), `#!/bin/sh\ntouch "${marker}"\n`, {
+      mode: 0o700,
+    })
+  await mkdir(join(bin, "gemini"))
+  await writeFile(join(bin, "opencode"), "not executable", { mode: 0o600 })
+  await symlink(join(bin, "agy"), join(root, "agy"))
+  let path = `${bin}:${root}`
+  const shell = createUserShellEnv({
+    appEnv: { PATH: "/usr/bin:/bin" },
+    resolveShell: async () => ({ shell: "/bin/sh", warnings: [] }),
+    runCapture: async () => ({
+      exitCode: 0,
+      stdout: Buffer.from(`PATH=${path}\0SECRET=do-not-disclose\0`),
+    }),
+    log: () => {},
+  })
+  const rpc = await start(false, false, shell)
+  const before = await rpc.callRaw("config/read", {})
+  await rpc.application?.probeUserShellEnv()
+  const { candidates } = await rpc.call("engine/discover", {})
+  expect(candidates.filter((item) => item.executable || item.cliPath)).toEqual([
+    expect.objectContaining({
+      suggestedId: "antigravity",
+      args: ["acp"],
+      executable: join(bin, "agy"),
+    }),
+    expect.objectContaining({
+      cliPath: join(bin, "codex"),
+      command: "codex-acp",
+    }),
+    expect.objectContaining({ executable: join(bin, "pi-acp"), args: [] }),
+  ])
+  expect(
+    candidates.find((item) => item.templateId === "codex")?.executable,
+  ).toBeUndefined()
+  expect(JSON.stringify(candidates)).not.toContain("do-not-disclose")
+  path = root
+  await writeFile(join(bin, "cursor-agent"), "#!/bin/sh\nexit 1", {
+    mode: 0o700,
+  })
+  await symlink(join(bin, "cursor-agent"), join(root, "agent"))
+  await symlink(join(bin, "agy"), join(root, "codex-acp"))
+  const refreshed = await rpc.call("engine/discover", { refresh: true })
+  expect(refreshed.candidates.filter((item) => item.executable)).toEqual([
+    expect.objectContaining({ executable: join(root, "agy") }),
+    expect.objectContaining({
+      executable: join(bin, "cursor-agent"),
+      args: ["acp"],
+      templateId: "cursor",
+    }),
+    expect.objectContaining({ executable: join(root, "codex-acp") }),
+  ])
+  expect((await shell.commandEnvironment(root)).env.PATH).toBe(`${bin}:${root}`)
+  expect(
+    (await rpc.call("engine/list", {})).engines.map(({ id }) => id),
+  ).toEqual(["yakitori"])
+  expect(await rpc.call("engineSession/list", {})).toEqual({ sessions: [] })
+  expect(await rpc.callRaw("config/read", {})).toEqual(before)
+  await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" })
+})
+
+it("reconciles scans with overrides, disabled instances and retained history without replacing a live session", async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "yakitori-rescan-")))
+  const shell = createUserShellEnv({
+    appEnv: { PATH: root },
+    resolveShell: async () => ({ shell: "/bin/sh", warnings: [] }),
+    runCapture: async () => ({ exitCode: 1, stdout: Buffer.alloc(0) }),
+    log: () => {},
+  })
+  const rpc = await start(true, false, shell, "resume", "agent.mjs", {}, true)
+  const disabled = {
+    label: "Personal",
+    command: "gemini",
+    args: ["--acp"],
+    enabled: false,
+  }
+  const codex = {
+    label: "Custom",
+    command: process.execPath,
+    args: [resolve("test/fixtures/acp/agent.mjs"), "resume"],
+  }
+  const write = (value: Record<string, unknown>) =>
+    rpc.callRaw("config/write", { keyPath: ["engines"], value })
+  await write({
+    codex,
+    personal: disabled,
+    work: { ...disabled, label: "Work" },
+  })
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "codex",
+  })
+  const discovery = await rpc.call("engine/discover", { refresh: true })
+  expect(discovery.shellUnavailable).toBe(true)
+  const templates = discovery.candidates.map((item) => item.templateId)
+  expect(templates).not.toContain("antigravity")
+  expect(templates).not.toContain("gemini")
+  expect(discovery.candidates).toContainEqual(
+    expect.objectContaining({
+      templateId: "codex",
+      suggestedId: "codex-2",
+    }),
+  )
+  expect(
+    await rpc.call("engineSession/send", {
+      sessionId: session.id,
+      requestId: "after-rescan",
+      text: "hello",
+    }),
+  ).toMatchObject({ status: "accepted" })
+  await write({})
+  const after = await rpc.call("engine/discover", {})
+  expect(after.candidates.map((item) => item.suggestedId)).toContain("gemini")
+  expect(after.candidates.map((item) => item.suggestedId)).toContain("codex-2")
 })
 
 it("probes an unsaved command on the shell PATH and returns negotiated metadata or bounded stderr", async () => {

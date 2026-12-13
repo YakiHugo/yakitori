@@ -145,6 +145,11 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
     ),
   ),
   entry("engine/list", (registry) => ({ engines: registry.engines() })),
+  entry("engine/discover", (registry, params) => {
+    if (params.refresh !== undefined && typeof params.refresh !== "boolean")
+      throw new EngineRegistryError("refresh must be a boolean.")
+    return registry.discover(params.refresh)
+  }),
   entry("engine/probe", (registry, params) =>
     registry.probe(
       parseAcpEngineSettings(string(params, "id"), params.configuration),

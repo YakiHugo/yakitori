@@ -3,6 +3,7 @@ import {
   supportsAntigravityLogin,
 } from "./engines/acp/antigravity-login.ts"
 import { EngineSessionStateError } from "./engines/engine.ts"
+import { scanLocalEngines } from "./engines/discovery.ts"
 import { EngineHistory } from "./engine-history.ts"
 import {
   computeFingerprint,
@@ -111,6 +112,8 @@ export class EngineRegistry {
   readonly #catalogs: EngineCatalogStore
   readonly #overrides: ReadonlyMap<string, AcpEngineSettings>
   readonly #probes = new Set<AcpStdioConnection>()
+  #discovery?: ReturnType<typeof scanLocalEngines>
+  #refreshingDiscovery = false
   #reloading = Promise.resolve()
   #closed = false
   #invalidFile = false
@@ -274,7 +277,15 @@ export class EngineRegistry {
                 this.#catalogs.observe(id, before, result)
             }
           },
-          onAuthenticationRequired: () => this.#catalogs.invalidate(id),
+          onAuthenticationRequired: () => {
+            const current = this.#entries.get(id)
+            if (
+              current?.available &&
+              current.adapter === adapter &&
+              !this.#closed
+            )
+              this.#catalogs.invalidate(id, "auth")
+          },
           openSessionMcp: options.openSessionMcp,
           ...(assets
             ? { readAttachment: (source) => assets().read(source) }
@@ -369,6 +380,26 @@ export class EngineRegistry {
       cwd,
       env,
     }
+  }
+
+  async discover(refresh = false) {
+    if (!this.#discovery || (refresh && !this.#refreshingDiscovery)) {
+      this.#refreshingDiscovery = refresh
+      const scan = scanLocalEngines(
+        this.#options.shellEnv,
+        this.#options.workspace,
+        refresh,
+      )
+      this.#discovery = scan
+      try {
+        await scan
+      } finally {
+        if (this.#discovery === scan) this.#refreshingDiscovery = false
+      }
+    }
+    const candidates = await this.#discovery
+    await this.#reloading
+    return candidates(this.#entries)
   }
 
   async probe(settings: AcpEngineSettings, signal?: AbortSignal) {
@@ -503,6 +534,9 @@ export class EngineRegistry {
       ...(this.#overrides.has(id) ? { source: "environment" as const } : {}),
       kind: "acp" as const,
       available: entry.available,
+      ...(entry.available && this.#catalogs.requiresSignIn(id)
+        ? { requiresSignIn: true as const }
+        : {}),
       ...(supportsAntigravityLogin(entry.settings)
         ? { googleSignIn: true as const, clientPermissionModes: true as const }
         : {}),
@@ -744,7 +778,8 @@ export class EngineRegistry {
 
   async close(): Promise<void> {
     this.#closed = true
-    for (const id of this.#entries.keys()) this.#catalogs.invalidate(id, false)
+    for (const id of this.#entries.keys())
+      this.#catalogs.invalidate(id, "shutdown")
     unwatchFile(this.#options.configPath, this.#fileChanged)
     await this.#reloading.catch(() => {}) // a previously reported configuration error cannot prevent cleanup
     const results = await Promise.allSettled([

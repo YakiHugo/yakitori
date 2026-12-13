@@ -17,6 +17,7 @@ import type {
 } from "../protocol/engine.ts"
 import { catalogRefreshIntervalMs } from "../protocol/engine.ts"
 import { supportsAntigravityLogin } from "./engines/acp/antigravity-login.ts"
+import { AcpRpcError } from "./engines/acp/stdio.ts"
 import type {
   EngineCatalogObservation,
   EngineCatalogProbeResult,
@@ -75,6 +76,9 @@ export class EngineCatalogStore {
   #generations = new Map<string, number>()
   #fingerprints = new Map<string, string>()
   #failedColdProbes = new Map<string, number>()
+  // A rejection is evidence for this launch environment only, not durable
+  // account state. Absence of a rejection does not establish sign-in.
+  #requiresSignIn = new Set<string>()
   #inflight = new Map<string, { generation: number; promise: Promise<void> }>()
 
   readonly #database: DatabaseSync
@@ -150,15 +154,23 @@ export class EngineCatalogStore {
     })
   }
 
-  invalidate(id: string, markStale = true) {
-    this.#generations.set(id, this.generation(id) + 1)
-    if (markStale) this.#markStale(id)
+  requiresSignIn(id: string) {
+    return this.#requiresSignIn.has(id)
   }
 
-  #markStale(id: string) {
+  invalidate(id: string, reason: "changed" | "auth" | "shutdown" = "changed") {
+    this.#generations.set(id, this.generation(id) + 1)
+    if (reason !== "shutdown") this.#markStale(id, reason === "auth")
+  }
+
+  #markStale(id: string, requiresSignIn: boolean) {
+    const changed = this.requiresSignIn(id) !== requiresSignIn
+    if (requiresSignIn) this.#requiresSignIn.add(id)
+    else this.#requiresSignIn.delete(id)
     const entry = this.#entries.get(id)
     if (entry?.catalog.status === "ready")
       this.#save(id, entry.fingerprint, { ...entry.catalog, status: "stale" })
+    else if (changed) this.#changed()
   }
 
   checkFingerprint(id: string, fingerprint: string) {
@@ -246,7 +258,12 @@ export class EngineCatalogStore {
         (error: unknown) => {
           if (!current()) return
           if (expensive) this.#failedColdProbes.set(id, generation)
-          if (this.get(id) === baseline) this.#markStale(id)
+          if (this.get(id) === baseline)
+            this.#markStale(
+              id,
+              this.requiresSignIn(id) ||
+                (error instanceof AcpRpcError && error.code === -32000),
+            )
           throw error
         },
       )
@@ -266,6 +283,7 @@ export class EngineCatalogStore {
       ON CONFLICT(engine_id) DO UPDATE SET fingerprint=excluded.fingerprint, updated_at=excluded.updated_at, data=excluded.data
     `)
       .run(id, fingerprint, catalog.updatedAt, JSON.stringify(catalog))
+    if (catalog.status === "ready") this.#requiresSignIn.delete(id)
     this.#entries.set(id, { fingerprint, catalog })
     if (
       !previous ||

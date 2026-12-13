@@ -162,6 +162,29 @@ describe("user shell environment", () => {
     expect(isSparsePath("/opt/homebrew/bin:/usr/bin")).toBe(false)
   })
 
+  it("allows discovery beyond a rich app PATH without bypassing shell policy", async () => {
+    const options = {
+      appEnv: { PATH: "/app/bin" },
+      resolveShell: async () => ({ shell: "/bin/sh", warnings: [] }),
+      runCapture: async () => ({
+        exitCode: 0,
+        stdout: Buffer.from("PATH=/login/bin\0"),
+      }),
+      log: () => {},
+    }
+    const shell = createUserShellEnv(options)
+    expect(await shell.discoveryPath?.(false)).toEqual({
+      path: "/app/bin:/login/bin",
+      shellUnavailable: false,
+    })
+    expect((await shell.commandEnvironment("/")).env.PATH).toBe("/app/bin")
+    const restricted = createUserShellEnv({
+      ...options,
+      shellEnvironmentPolicy: { exclude: ["PATH"] },
+    })
+    expect((await restricted.discoveryPath?.(true))?.path).toBe("")
+  })
+
   it("parses NUL bindings and drops multiline printenv values", () => {
     expect(
       parseNullEnvironment(Buffer.from("PATH=/bin\0VALUE=a=b\0EMPTY=\0")),
