@@ -290,7 +290,7 @@
   top: 50%;
   transform: translateY(-50%);
 }
-.session-status[data-status="idle"] {
+.session-status[data-status="idle"]:not([data-idle-fallback="true"]) {
   display: none;
 }
 .session-status[data-status="waiting"] {

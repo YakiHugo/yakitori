@@ -1,4 +1,5 @@
 import { CircleAlert, CirclePause } from "lucide-react"
+import type { ReactNode } from "react"
 import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
@@ -88,13 +89,15 @@ export function UnreadDot() {
 
 export function SessionStatus({
   session,
-}: Readonly<{ session: WorkbenchSession }>) {
+  idleIcon,
+}: Readonly<{ session: WorkbenchSession; idleIcon?: ReactNode }>) {
   const { t } = useTranslation()
   const apiBase = useSessionStore((state) => state.apiBase)
   const external = "engineId" in session
   const status = useSessionReadStore(({ readSeqs }) =>
     resolveSessionStatus(session, readSeqs, apiBase),
   )
+  const showIdleIcon = status === "idle" && idleIcon !== undefined
   const label = {
     working: t("Working"),
     waiting: t(external ? "Waiting for approval" : "Waiting for you"),
@@ -107,6 +110,7 @@ export function SessionStatus({
     <span
       className="session-status"
       data-status={status}
+      data-idle-fallback={showIdleIcon ? "true" : undefined}
       aria-hidden={status === "idle" ? true : undefined}
       title={label}
     >
@@ -123,6 +127,7 @@ export function SessionStatus({
           )}
         </span>
       )}
+      {showIdleIcon && idleIcon}
     </span>
   )
 }

@@ -4,7 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   FolderInput,
-  GitFork,
   Pencil,
   Pin,
   Trash2,
@@ -173,7 +172,14 @@ export function SidebarSessionRow({
           }}
           className="sidebar-row min-w-0 flex-1"
         >
-          <SessionStatus session={session} />
+          <SessionStatus
+            session={session}
+            idleIcon={
+              session.sectionId === "pinned" ? (
+                <Pin size={12} className="text-muted-foreground/75" aria-hidden />
+              ) : undefined
+            }
+          />
           <span className="min-w-0 flex-1 truncate text-left">{title}</span>
           {secondaryLabel !== undefined && (
             <span className="sidebar-session-meta">{secondaryLabel}</span>
@@ -183,13 +189,6 @@ export function SidebarSessionRow({
             title={engine.label}
             className="sidebar-session-engine"
           />
-          {session.sectionId === "pinned" && (
-            <Pin size={12} className="shrink-0 text-muted-foreground" />
-          )}
-          {!("engineId" in session) &&
-            session.parentSessionId !== undefined && (
-              <GitFork size={13} className="shrink-0 text-muted-foreground" />
-            )}
         </button>
       </SidebarMenu>
     </div>

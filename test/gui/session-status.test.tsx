@@ -204,6 +204,37 @@ describe("sidebar session status", () => {
     ).toHaveLength(4)
   })
 
+  it("shows the pin icon in the left gutter only while a pinned session is idle", () => {
+    const pinned: ApiSessionSummary = {
+      ...summary,
+      id: "pinned_row",
+      title: "Pinned task",
+      sectionId: "pinned",
+      latestCompletionSeq: 0,
+    }
+    useSidebarStore.setState({ sessionsByProject: { "": { sessions: [pinned] } } })
+    render(<SessionItems />)
+
+    const button = screen.getByRole("button", { name: "Pinned task" })
+    const gutter = button.querySelector(".session-status")
+    expect(gutter?.getAttribute("data-status")).toBe("idle")
+    expect(gutter?.getAttribute("data-idle-fallback")).toBe("true")
+    expect(gutter?.querySelector(".lucide-pin")).not.toBeNull()
+    expect(button.querySelectorAll(".lucide-pin")).toHaveLength(1)
+
+    act(() =>
+      useSidebarStore.setState({
+        sessionsByProject: {
+          "": { sessions: [{ ...pinned, status: "working", active: true }] },
+        },
+      }),
+    )
+    expect(gutter?.getAttribute("data-status")).toBe("working")
+    expect(gutter?.getAttribute("data-idle-fallback")).toBeNull()
+    expect(gutter?.querySelector(".lucide-pin")).toBeNull()
+    expect(screen.getByRole("status", { name: "Working" })).toBeDefined()
+  })
+
   it("clears only the acknowledged session result and reveals later completions", () => {
     setTestRendererState({
       apiBase: "http://server-a",
