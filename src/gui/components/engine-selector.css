@@ -148,6 +148,7 @@ button.engine-caption:not(:disabled) {
 
 .engine-mark:is(
     [data-brand="claude"],
+    [data-brand="cursor"],
     [data-brand="gemini"],
     [data-brand="opencode"]
   )
@@ -156,7 +157,7 @@ button.engine-caption:not(:disabled) {
   height: 72%;
 }
 
-.dark .engine-mark[data-brand="opencode"] img {
+.dark .engine-mark:is([data-brand="opencode"], [data-brand="cursor"]) img {
   filter: invert(1);
 }
 

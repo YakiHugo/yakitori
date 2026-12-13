@@ -249,6 +249,16 @@
   border-bottom: 0;
 }
 
+.sidebar-dialog.engine-packages {
+  width: min(660px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
+}
+
+.engine-packages .settings-group {
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+
 .settings-group + .settings-hint {
   margin-top: 14px;
 }
