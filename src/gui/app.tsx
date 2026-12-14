@@ -1,5 +1,10 @@
 import { GitFork } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
+import {
+  isAcpModelControl,
+  resolveDraftControls,
+} from "../protocol/acp-config.ts"
+import type { UsageTarget } from "./lib/subscription-usage.ts"
 import { ArchivedConversationBar } from "./components/archived-conversation-bar.tsx"
 import { Composer } from "./components/composer.tsx"
 import { EngineIcon, resolveEngineIdentity } from "./components/engine-icon.tsx"
@@ -42,6 +47,21 @@ export function App() {
   const { t } = useTranslation()
   const externalSession = useEngineStore((state) => state.engineId)
   const externalThreadId = useEngineStore((state) => state.threadId)
+  const externalModel = useEngineStore((state) => {
+    if (state.engineId === undefined) return undefined
+    const modelControl = state.view?.chrome.controls.find(isAcpModelControl)
+    if (modelControl?.value) return modelControl.value
+    if (state.snapshot?.session.selectedModel)
+      return state.snapshot.session.selectedModel
+    const engine = state.engines.find((entry) => entry.id === state.engineId)
+    const draftControl = engine?.catalog
+      ? resolveDraftControls(
+          engine.catalog,
+          state.enginePreferences[state.engineId] ?? [],
+        ).find(isAcpModelControl)
+      : undefined
+    return draftControl?.value
+  })
   const taskMessage = useSessionStore((state) => state.message)
   const providersError = useProvidersStore((state) => state.providersError)
   const message = taskMessage || providersError
@@ -55,6 +75,16 @@ export function App() {
   )
   const archived = useSessionStore((state) => state.selectedSession?.archived)
   const route = useComposerRoute(externalSession === undefined && !archived)
+  const usageTarget: UsageTarget | undefined =
+    externalSession !== undefined
+      ? {
+          kind: "engine",
+          id: externalSession,
+          ...(externalModel === undefined ? {} : { model: externalModel }),
+        }
+      : route.preview?.target?.provider
+        ? { kind: "account", id: route.preview.target.provider }
+        : undefined
   const emptySession = useSessionStore((state) => {
     if (
       executionEntries(state.execution).length > 0 ||
@@ -118,7 +148,7 @@ export function App() {
       <PreferencesEffects />
       <HistoryMatchDialog />
       <WorkspaceFrame
-        usageAccountId={route.preview?.target?.provider}
+        usageTarget={usageTarget}
         heading={
           settingsOpen ? (
             <span>{t("Settings")}</span>

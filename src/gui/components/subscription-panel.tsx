@@ -1,3 +1,4 @@
+import { useId } from "react"
 import type {
   ApiRateLimits,
   ApiSubscriptionProvider,
@@ -11,6 +12,10 @@ import {
   useProvidersStore,
   useUiOverlayStore,
 } from "../store/renderer-stores.ts"
+import {
+  formatBucketWindow,
+  groupBuckets,
+} from "../lib/subscription-usage.ts"
 import { Button } from "./ui/button.tsx"
 import { AccountFinancials } from "./account-financials.tsx"
 
@@ -18,11 +23,14 @@ export function SubscriptionsSection() {
   const { t } = useTranslation()
   const navigate = useUiOverlayStore((state) => state.setProviderSettingsPage)
   const states = useProvidersStore((state) => state.subscriptionsByProvider)
+  const engineStates = useProvidersStore((state) => state.subscriptionsByEngine)
   const error = useProvidersStore((state) => state.subscriptionsError)
+  const providerIds = Object.keys(states)
+  const engineIds = Object.keys(engineStates)
   return (
     <div className="subscription-list">
       {error ? <p role="alert">{error}</p> : null}
-      {!error && Object.keys(states).length === 0 ? (
+      {!error && providerIds.length === 0 && engineIds.length === 0 ? (
         <div className="subscription-card space-y-3">
           <p className="text-sm text-muted-foreground">
             {t("Add an account to view its balance or subscription limits.")}
@@ -32,7 +40,7 @@ export function SubscriptionsSection() {
           </Button>
         </div>
       ) : null}
-      {Object.keys(states).map((provider) => (
+      {providerIds.map((provider) => (
         <ProviderUsageCard
           key={provider}
           provider={provider}
@@ -41,7 +49,36 @@ export function SubscriptionsSection() {
           }
         />
       ))}
+      {engineIds.map((engineId) => (
+        <EngineUsageCard
+          key={`engine:${engineId}`}
+          engineId={engineId}
+          displayName={
+            engineStates[engineId]?.subscription?.displayName ?? engineId
+          }
+        />
+      ))}
     </div>
+  )
+}
+
+function EngineUsageCard({
+  engineId,
+  displayName,
+}: Readonly<{
+  engineId: string
+  displayName: string
+}>) {
+  const state = useProvidersStore(
+    (store) => store.subscriptionsByEngine[engineId],
+  )
+  if (!state) return null
+  return (
+    <SubscriptionUsageCard
+      provider={`engine-${engineId}`}
+      displayName={displayName}
+      state={state}
+    />
   )
 }
 
@@ -66,7 +103,6 @@ function ProviderUsageCard({
 }
 
 export function SubscriptionUsageCard({
-  provider,
   displayName,
   state,
 }: Readonly<{
@@ -75,18 +111,19 @@ export function SubscriptionUsageCard({
   state: SubscriptionUsageState
 }>) {
   const { locale, t } = useTranslation()
+  const headingId = useId()
   const summary = state.subscription
   const firstLoad = summary === undefined
 
   return (
     <section
       className="subscription-card"
-      aria-labelledby={`${provider}-usage`}
+      aria-labelledby={headingId}
       aria-busy={state.loading}
     >
       <div className="subscription-card-header">
         <div>
-          <h3 id={`${provider}-usage`}>{displayName}</h3>
+          <h3 id={headingId}>{displayName}</h3>
           {summary ? <p>{accountLabel(summary, t)}</p> : null}
         </div>
       </div>
@@ -133,9 +170,11 @@ function ProviderUsage({
   if (!connected) {
     return (
       <p className="subscription-note">
-        {t(
-          "Sign in or configure this provider to view its subscription status.",
-        )}
+        {provider.source === "engine"
+          ? t("Sign in to this engine in Settings to check its usage.")
+          : t(
+              "Sign in or configure this provider to view its subscription status.",
+            )}
       </p>
     )
   }
@@ -145,13 +184,15 @@ function ProviderUsage({
         <p className="subscription-note">
           {usage.reason === "temporarily_unavailable"
             ? t("Usage could not be refreshed. Try again in a moment.")
-            : provider.credentialKind === "api_key"
-              ? t(
-                  "Balance and usage reporting is not supported for this connection.",
-                )
-              : t(
-                  "This provider does not currently expose subscription limits here.",
-                )}
+            : provider.source === "engine"
+              ? t("This engine doesn’t report subscription usage.")
+              : provider.credentialKind === "api_key"
+                ? t(
+                    "Balance and usage reporting is not supported for this connection.",
+                  )
+                : t(
+                    "This provider does not currently expose subscription limits here.",
+                  )}
         </p>
       )
     )
@@ -168,15 +209,40 @@ function ProviderUsage({
   return (
     <>
       {financials}
-      <div className="subscription-buckets">
-        {usage.buckets.map((bucket) => (
-          <QuotaMeter
-            key={`${bucket.name}-${bucket.resetsAt ?? ""}`}
-            bucket={bucket}
-          />
-        ))}
-      </div>
+      <QuotaBucketList buckets={usage.buckets} />
     </>
+  )
+}
+
+export function QuotaBucketList({
+  buckets,
+}: Readonly<{
+  buckets: Extract<ApiRateLimits, { status: "available" }>["buckets"]
+}>) {
+  const { t } = useTranslation()
+  const groups = groupBuckets(buckets)
+  return (
+    <div className="subscription-buckets">
+      {groups.map((entry, index) => (
+        <div
+          key={entry.group ?? `group-${index}`}
+          className="subscription-bucket-group"
+        >
+          {entry.group ? (
+            <h4 className="subscription-bucket-group-title">{entry.group}</h4>
+          ) : null}
+          {entry.buckets.map((bucket) => (
+            <QuotaMeter
+              key={`${bucket.name}-${bucket.resetsAt ?? ""}`}
+              bucket={bucket}
+              displayName={
+                entry.group ? formatBucketWindow(bucket, t) : undefined
+              }
+            />
+          ))}
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -192,6 +258,11 @@ function SubscriptionSkeleton() {
 }
 
 function accountLabel(provider: ApiSubscriptionSummary, t: Translate): string {
+  if (provider.source === "engine") {
+    return provider.plan === undefined
+      ? t("External engine")
+      : t("{0} plan", formatPlan(provider.plan))
+  }
   return provider.plan === undefined
     ? provider.credentialKind === "api_key"
       ? t("API key connection")
@@ -253,18 +324,21 @@ export function remainingPercent(usedPercent: number): number {
 
 export function QuotaMeter({
   bucket,
+  displayName,
 }: Readonly<{
   bucket: Extract<ApiRateLimits, { status: "available" }>["buckets"][number]
+  displayName?: string | undefined
 }>) {
   const { locale, t } = useTranslation()
   const reset = validDate(bucket.resetsAt)
   const remaining = remainingPercent(bucket.usedPercent)
   const nearLimit = bucket.usedPercent >= 90
   const label = t("{0}% remaining", remaining)
+  const visibleName = displayName ?? bucket.name
   return (
     <div>
       <div className="subscription-bucket-label">
-        <span>{bucket.name}</span>
+        <span>{visibleName}</span>
         <strong>
           {label}
           {nearLimit && ` ${t("· Near limit")}`}

@@ -494,6 +494,20 @@
   gap: 13px;
   margin-top: 16px;
 }
+.subscription-bucket-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.subscription-bucket-group + .subscription-bucket-group {
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
+}
+.subscription-bucket-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
 .subscription-bucket-label {
   flex-wrap: wrap;
   overflow-wrap: anywhere;

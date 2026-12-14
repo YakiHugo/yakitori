@@ -3,7 +3,7 @@ import { createServer } from "vite"
 import type { ApiReadSubscriptionResponse } from "../../src/protocol/application.ts"
 import { emptyDashboard } from "../gui/usage-dashboard-fixture.ts"
 
-test("account usage follows the session route and browsing other accounts expires on dismiss", async ({
+test("account usage ring follows native accounts and external engines", async ({
   page,
 }, testInfo) => {
   const server = await createServer({ server: { host: "127.0.0.1", port: 0 } })
@@ -25,6 +25,7 @@ test("account usage follows the session route and browsing other accounts expire
           method: string
           params: {
             provider?: keyof typeof names
+            engineId?: string
             sessionId?: string
             nativeOnly?: boolean
           }
@@ -60,8 +61,18 @@ test("account usage follows the session route and browsing other accounts expire
                     usage: {
                       status: "available",
                       buckets: [
-                        { name: "Weekly", usedPercent: 73, resetsAt: reset },
-                        { name: "Daily", usedPercent: 58, resetsAt: reset },
+                        {
+                          name: "Weekly",
+                          window: "Weekly",
+                          usedPercent: 7,
+                          resetsAt: reset,
+                        },
+                        {
+                          name: "Daily",
+                          window: "Daily",
+                          usedPercent: 5,
+                          resetsAt: reset,
+                        },
                       ],
                     },
                   }
@@ -69,6 +80,47 @@ test("account usage follows the session route and browsing other accounts expire
                     management: "chatgpt",
                     usage: { status: "unavailable", reason: "not_supported" },
                   }),
+            },
+          } satisfies ApiReadSubscriptionResponse
+        }
+        if (input.method === "engine/usage") {
+          const engineId = input.params.engineId
+          if (engineId !== "antigravity")
+            throw new Error(`Unexpected engineId: ${engineId}`)
+          result = {
+            fetchedAt: Date.now(),
+            subscription: {
+              provider: "antigravity",
+              engineId: "antigravity",
+              source: "engine",
+              displayName: "Antigravity",
+              availability: "available",
+              usage: {
+                status: "available",
+                buckets: [
+                  {
+                    name: "Gemini Models · Weekly",
+                    window: "Weekly",
+                    group: "Gemini Models",
+                    usedPercent: 5,
+                    resetsAt: reset,
+                  },
+                  {
+                    name: "Gemini Models · 5-hour",
+                    window: "5-hour",
+                    group: "Gemini Models",
+                    usedPercent: 4,
+                    resetsAt: reset,
+                  },
+                  {
+                    name: "Claude and GPT models · Weekly",
+                    window: "Weekly",
+                    group: "Claude and GPT models",
+                    usedPercent: 18,
+                    resetsAt: reset,
+                  },
+                ],
+              },
             },
           } satisfies ApiReadSubscriptionResponse
         }
@@ -88,42 +140,49 @@ test("account usage follows the session route and browsing other accounts expire
     await page.goto(
       `http://127.0.0.1:${address.port}/test/smoke/renderer/sidebar-account-usage.html`,
     )
-    const trigger = page.getByRole("button", { name: "Account usage" })
+    const trigger = page.getByRole("button", { name: /Account usage/ })
     const settings = page.getByRole("button", { name: "Settings", exact: true })
-    const footer = page.getByRole("navigation", { name: "App navigation" })
-    await expect(footer).toContainText("Work account")
+    await expect(trigger).toHaveAttribute("data-state", "available")
+    await expect(trigger).toHaveAttribute("data-remaining", "93")
     const usageBounds = await trigger.boundingBox()
     const settingsBounds = await settings.boundingBox()
     if (!usageBounds || !settingsBounds)
       throw new Error("Sidebar controls have no layout")
+    expect(usageBounds.width).toBe(settingsBounds.width)
+    expect(usageBounds.height).toBe(settingsBounds.height)
     expect(usageBounds.x + usageBounds.width).toBeLessThan(settingsBounds.x)
     expect(usageBounds.y).toBe(settingsBounds.y)
+
     await trigger.hover()
-    await expect(page.getByRole("tooltip")).toContainText(
-      "27% remaining (Weekly)",
-    )
+    await expect(page.getByRole("tooltip")).toHaveText("Weekly · 93% left")
+    await page.screenshot({
+      path: testInfo.outputPath("sidebar-account-usage-tooltip.png"),
+    })
+
     await trigger.click()
     const work = page.getByRole("dialog", { name: "Work account" })
     await expect(work.getByText("Pro plan")).toBeVisible()
     await expect(work).toBeInViewport({ ratio: 1 })
-    await expect(work.getByText("27% remaining")).toBeVisible()
-    await expect(work.getByText("42% remaining")).toBeVisible()
+    await expect(work.getByText("93% remaining")).toBeVisible()
+    await expect(work.getByText("95% remaining")).toBeVisible()
     await expect(
-      work.getByRole("progressbar", { name: "Weekly: 27% remaining" }),
-    ).toHaveJSProperty("value", 27)
+      work.getByRole("progressbar", { name: "Weekly: 93% remaining" }),
+    ).toHaveJSProperty("value", 93)
     await expect(work.locator("time").first()).toHaveAttribute(
       "datetime",
       new Date(reset).toISOString(),
     )
     await page.screenshot({
-      path: testInfo.outputPath("sidebar-account-usage.png"),
+      path: testInfo.outputPath("sidebar-account-usage-popover.png"),
     })
-    await work.getByRole("button", { name: "Other accounts" }).click()
+
+    await work.getByRole("button", { name: "Accounts & engines" }).click()
     const choices = work.getByRole("list", { name: "Provider accounts" })
     await expect(choices.getByRole("listitem")).toHaveText([
       /Work account/,
       "Sandbox account",
       "Personal account",
+      /Antigravity/,
     ])
     await choices.getByRole("button", { name: "Personal account" }).click()
     const personal = page.getByRole("dialog", { name: "Personal account" })
@@ -132,17 +191,40 @@ test("account usage follows the session route and browsing other accounts expire
     ).toHaveAttribute("href", "https://chatgpt.com/settings/usage")
     await page.keyboard.press("Escape")
     await expect(personal).toBeHidden()
+
     await trigger.click()
-    await expect(work.getByText("27% remaining")).toBeVisible()
+    await expect(work.getByText("93% remaining")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(work).toBeHidden()
+
+    // Switch to an active Antigravity engine session: ring tracks the Gemini model pool (95% left).
+    await page.getByRole("button", { name: "Open Antigravity session" }).click()
+    await expect(trigger).toHaveAttribute("data-remaining", "95")
+    await trigger.hover()
+    await expect(page.getByRole("tooltip")).toHaveText("Weekly · 95% left")
+    await trigger.click()
+    const agyDialog = page.getByRole("dialog", { name: "Antigravity" })
+    await expect(agyDialog.getByText("Active engine")).toBeVisible()
+    await expect(agyDialog.getByText("Gemini Models")).toBeVisible()
+    await expect(agyDialog.getByText("Claude and GPT models")).toBeVisible()
+    await expect(agyDialog.getByText("82% remaining")).toBeVisible()
+    await page.screenshot({
+      path: testInfo.outputPath("sidebar-account-usage-agy.png"),
+    })
+    await page.keyboard.press("Escape")
+    await expect(agyDialog).toBeHidden()
+
+    // Switch to the second native session (ChatGPT connection, no percentage buckets).
     await page.getByRole("button", { name: "Open second session" }).click()
+    await expect(trigger).toHaveAttribute("data-state", "unavailable")
     await trigger.click()
     await expect(personal.getByText("Next message")).toBeVisible()
     await expect(
       personal.getByRole("link", { name: /Manage usage/ }),
     ).toBeVisible()
-    await expect(page.getByText("27% remaining", { exact: true })).toBeHidden()
     await page.keyboard.press("Escape")
     await expect(personal).toBeHidden()
+
     await page.setViewportSize({ width: 390, height: 600 })
     const showSidebar = page.getByRole("button", { name: "Show sidebar" })
     await showSidebar.click()

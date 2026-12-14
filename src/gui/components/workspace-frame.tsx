@@ -17,6 +17,7 @@ import {
   useState,
 } from "react"
 import { flushSync } from "react-dom"
+import type { EngineEvent } from "../../protocol/engine.ts"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
 import { inputContent } from "../../protocol/user-input.ts"
 import { connectBrowserViewRequests } from "../browser-view-requests.ts"
@@ -24,6 +25,8 @@ import { useSessionRead } from "../hooks/use-session-read.ts"
 import { useSideChatHistory } from "../hooks/use-side-chat-history.ts"
 import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { getAppRpcClient } from "../lib/rpc-client.ts"
+import type { UsageTarget } from "../lib/subscription-usage.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import {
   mainConversationMinWidth,
@@ -33,6 +36,7 @@ import {
 } from "../lib/workbench-layout.ts"
 import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
 import {
+  useProvidersStore,
   useSessionStore,
   useSidebarStore,
   useUiOverlayStore,
@@ -73,16 +77,32 @@ const emptyLauncher: WorkspaceTab = {
   kind: "launcher",
 }
 
+const USAGE_STEP_REFRESH_MS = 30_000
+const USAGE_COMPLETION_COOLDOWN_MS = 15_000
+const USAGE_FOCUS_STALE_MS = 2 * 60_000
+
+function isEngineStepEvent(event: EngineEvent | undefined): boolean {
+  if (!event) return false
+  if (event.type === "turn.usage") return true
+  if (event.type !== "session.update" || event.replayed) return false
+  const kind = event.update.sessionUpdate
+  if (kind === "usage_update" || kind === "tool_call") return true
+  return (
+    kind === "tool_call_update" &&
+    (event.update.status === "completed" || event.update.status === "failed")
+  )
+}
+
 export function WorkspaceFrame({
   children,
   heading,
   sessionActions,
-  usageAccountId,
+  usageTarget,
 }: Readonly<{
   children: ReactNode
   heading?: ReactNode
   sessionActions?: ReactNode
-  usageAccountId?: string | undefined
+  usageTarget?: UsageTarget | undefined
 }>) {
   const { t } = useTranslation()
   const [dockedSidebarOpen, setDockedSidebarOpen] = useState(
@@ -93,11 +113,192 @@ export function WorkspaceFrame({
   const { open: workspaceOpen, expanded, activeId } = presentation
   const setOpen = useWorkspaceStore((state) => state.setOpen)
   const tabs = useWorkspaceStore((state) => state.tabs)
+  const apiBase = useSessionStore((state) => state.apiBase)
   const nativeSessionId = useSessionStore((state) => state.selection.sessionId)
   const nativeThreadId = useSessionStore(selectCurrentThreadId)
+  const nativeActiveTurnId = useSessionStore(
+    (state) => state.execution.activeTurnId,
+  )
+  const nativeContextTokens = useSessionStore(
+    (state) => state.execution.contextTokens,
+  )
   const sessionThreadIds = useSessionStore((state) => state.sessionThreadIds)
   const externalEngine = useEngineStore((state) => state.engineId)
   const externalSessionId = useEngineStore((state) => state.sessionId)
+  const accounts = useProvidersStore((state) => state.accounts)
+  const engines = useEngineStore((state) => state.engines)
+  const readTargetUsage = useProvidersStore((state) => state.readTargetUsage)
+  const lastNativeStepRef = useRef<{
+    sessionId: string | undefined
+    contextTokens: typeof nativeContextTokens
+  }>({ sessionId: nativeSessionId, contextTokens: nativeContextTokens })
+  const resolvedUsageTarget =
+    usageTarget?.kind === "account"
+      ? accounts.some((account) => account.name === usageTarget.id)
+        ? usageTarget
+        : undefined
+      : usageTarget?.kind === "engine"
+        ? engines.some(
+            (engine) =>
+              engine.id === usageTarget.id &&
+              engine.kind === "acp" &&
+              engine.available,
+          )
+          ? usageTarget
+          : undefined
+        : undefined
+  const activeUsageKind = resolvedUsageTarget?.kind
+  const activeUsageId = resolvedUsageTarget?.id
+  const activeUsageNeedsSignIn =
+    resolvedUsageTarget?.kind === "account"
+      ? accounts.find((account) => account.name === resolvedUsageTarget.id)
+          ?.availability === "requires_login"
+      : resolvedUsageTarget?.kind === "engine"
+        ? engines.find((engine) => engine.id === resolvedUsageTarget.id)
+            ?.requiresSignIn === true
+        : false
+
+  // Keep proactive warming and completion refresh mounted even while the
+  // sidebar is collapsed or in a narrow drawer viewport.
+  useEffect(() => {
+    if (!apiBase || !activeUsageKind || !activeUsageId || activeUsageNeedsSignIn)
+      return
+    void readTargetUsage(
+      { kind: activeUsageKind, id: activeUsageId },
+      { staleMs: 60_000 },
+    )
+  }, [
+    apiBase,
+    activeUsageKind,
+    activeUsageId,
+    activeUsageNeedsSignIn,
+    readTargetUsage,
+  ])
+
+  // Refresh during long native turns on per-step context.tokens updates,
+  // throttled to align with the 30s server cache TTL.
+  useEffect(() => {
+    const previous = lastNativeStepRef.current
+    const stepAdvanced =
+      previous.sessionId === nativeSessionId &&
+      nativeContextTokens !== undefined &&
+      previous.contextTokens !== nativeContextTokens
+    lastNativeStepRef.current = {
+      sessionId: nativeSessionId,
+      contextTokens: nativeContextTokens,
+    }
+    if (
+      !stepAdvanced ||
+      !apiBase ||
+      activeUsageKind !== "account" ||
+      !activeUsageId ||
+      activeUsageNeedsSignIn ||
+      nativeActiveTurnId === undefined
+    )
+      return
+    void readTargetUsage(
+      { kind: "account", id: activeUsageId },
+      {
+        staleMs: USAGE_STEP_REFRESH_MS,
+        minAttemptIntervalMs: USAGE_STEP_REFRESH_MS,
+      },
+    )
+  }, [
+    apiBase,
+    activeUsageKind,
+    activeUsageId,
+    activeUsageNeedsSignIn,
+    nativeSessionId,
+    nativeActiveTurnId,
+    nativeContextTokens,
+    readTargetUsage,
+  ])
+
+  // Refresh during long external ACP turns when step-level updates arrive.
+  useEffect(() => {
+    if (
+      !apiBase ||
+      activeUsageKind !== "engine" ||
+      !activeUsageId ||
+      activeUsageNeedsSignIn ||
+      !externalSessionId
+    )
+      return
+    const client = getAppRpcClient(apiBase)
+    return client.subscribeToEngineEvents((change) => {
+      if (change.sessionId !== externalSessionId) return
+      if (!isEngineStepEvent(change.event?.event)) return
+      void readTargetUsage(
+        { kind: "engine", id: activeUsageId },
+        {
+          staleMs: USAGE_STEP_REFRESH_MS,
+          minAttemptIntervalMs: USAGE_STEP_REFRESH_MS,
+        },
+      )
+    })
+  }, [
+    apiBase,
+    activeUsageKind,
+    activeUsageId,
+    activeUsageNeedsSignIn,
+    externalSessionId,
+    readTargetUsage,
+  ])
+
+  useEffect(() => {
+    if (!apiBase || !activeUsageKind || !activeUsageId || activeUsageNeedsSignIn)
+      return
+    const client = getAppRpcClient(apiBase)
+    return client.subscribeToCompletions((event) => {
+      const matches =
+        activeUsageKind === "engine"
+          ? event.engineId === activeUsageId
+          : event.engineId === undefined &&
+            (nativeSessionId === undefined ||
+              event.sessionId === nativeSessionId)
+      if (!matches) return
+      void readTargetUsage(
+        { kind: activeUsageKind, id: activeUsageId },
+        { force: true, minAttemptIntervalMs: USAGE_COMPLETION_COOLDOWN_MS },
+      )
+    })
+  }, [
+    apiBase,
+    activeUsageKind,
+    activeUsageId,
+    activeUsageNeedsSignIn,
+    nativeSessionId,
+    readTargetUsage,
+  ])
+
+  // Re-sync after returning to the window (long idle, external CLI usage, or
+  // expired bucket reset window).
+  useEffect(() => {
+    if (!apiBase || !activeUsageKind || !activeUsageId || activeUsageNeedsSignIn)
+      return
+    const refreshOnReturn = () => {
+      if (document.visibilityState === "hidden") return
+      void readTargetUsage(
+        { kind: activeUsageKind, id: activeUsageId },
+        {
+          staleMs: USAGE_FOCUS_STALE_MS,
+          minAttemptIntervalMs: USAGE_COMPLETION_COOLDOWN_MS,
+        },
+      )
+    }
+    window.addEventListener("focus", refreshOnReturn)
+    document.addEventListener("visibilitychange", refreshOnReturn)
+    return () => {
+      window.removeEventListener("focus", refreshOnReturn)
+      document.removeEventListener("visibilitychange", refreshOnReturn)
+    }
+  }, [
+    apiBase,
+    activeUsageKind,
+    activeUsageId,
+    activeUsageNeedsSignIn,
+    readTargetUsage,
+  ])
   const externalThreadId = useEngineStore((state) => state.threadId)
   const externalDraftExcerpts = useEngineStore(
     (state) => state.draft.references,
@@ -241,7 +442,6 @@ export function WorkspaceFrame({
   const [overviewOpen, setOverviewOpen] = useState(false)
   const overviewTrigger = useRef<HTMLButtonElement>(null)
   const overview = useRef<HTMLElement>(null)
-  const apiBase = useSessionStore((state) => state.apiBase)
   const nativeCwd =
     nativeSessionId === undefined
       ? projects.find((project) => project.id === currentProject)?.roots[0]
@@ -579,7 +779,7 @@ export function WorkspaceFrame({
       }
     >
       <WindowChrome
-        usageAccountId={usageAccountId}
+        usageTarget={usageTarget}
         updateSlot={sidebarOpen && !settingsOpen ? updateSlot : null}
         sidebarToggle={sidebarToggle}
         sidebarOpen={sidebarOpen}
@@ -684,7 +884,7 @@ export function WorkspaceFrame({
         <SidebarFrame
           open={sidebarOpen}
           setOpen={setSidebarOpen}
-          usageAccountId={usageAccountId}
+          usageTarget={usageTarget}
           updateSlot={setUpdateSlot}
         />
         <div className="workspace-main">

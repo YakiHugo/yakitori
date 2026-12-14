@@ -1,10 +1,7 @@
 .sidebar-footer .account-usage-trigger {
-  flex: 1;
-  min-width: 0;
-  justify-content: flex-start;
-  gap: 8px;
-  padding-inline: 8px;
-  font-size: 14px;
+  margin-inline-end: auto;
+  padding: 0;
+  justify-content: center;
 }
 
 .account-usage-trigger svg {
@@ -15,13 +12,112 @@
   margin-right: 10px;
 }
 
-.window-titlebar .account-usage-trigger span {
-  display: none;
-}
-
 .account-usage-trigger[aria-expanded="true"] {
   color: var(--foreground);
   background: color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+
+.account-usage-ring {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.window-titlebar .account-usage-ring {
+  width: 18px;
+  height: 18px;
+}
+
+.account-usage-login-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.window-titlebar .account-usage-login-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.account-usage-ring-track {
+  stroke: currentColor;
+  opacity: 0.24;
+}
+
+.account-usage-ring-arc {
+  stroke: color-mix(in oklab, var(--foreground) 84%, transparent);
+  transition: stroke-dashoffset 220ms ease;
+}
+
+.account-usage-ring-spinner {
+  stroke: color-mix(in oklab, var(--foreground) 84%, transparent);
+  transform-origin: 12px 12px;
+  animation: account-usage-spin 0.95s linear infinite;
+}
+
+.account-usage-ring[data-level="low"] .account-usage-ring-arc {
+  stroke: var(--warning, #d97706);
+}
+
+.account-usage-ring[data-level="critical"] .account-usage-ring-arc {
+  stroke: var(--destructive);
+}
+
+.account-usage-ring-diamond {
+  fill: currentColor;
+  opacity: 0.56;
+}
+
+.account-usage-ring-diamond-hollow {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  opacity: 0.52;
+}
+
+.account-usage-ring[data-level="critical"] .account-usage-ring-diamond {
+  fill: var(--destructive);
+  opacity: 0.85;
+}
+
+.account-usage-ring[data-state="loading"] .account-usage-ring-diamond {
+  opacity: 0.48;
+}
+
+@keyframes account-usage-spin {
+  from {
+    transform: rotate(-90deg);
+  }
+  to {
+    transform: rotate(270deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-usage-ring-arc {
+    transition: none;
+  }
+
+  .account-usage-ring-spinner {
+    display: none;
+  }
+
+  .account-usage-ring[data-state="loading"] .account-usage-ring-track {
+    stroke-dasharray: 3.8 4.9;
+    stroke-linecap: round;
+    opacity: 0.58;
+  }
+}
+
+.account-usage-tooltip {
+  border-radius: 9999px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1px solid color-mix(in oklab, var(--foreground) 12%, var(--border));
+  box-shadow: 0 6px 20px #0003;
 }
 
 .account-usage-popover {
@@ -62,10 +158,21 @@
   font-weight: 600;
 }
 
-.account-usage-heading > :not(h2),
+.account-usage-heading p,
+.account-usage-heading span,
 .account-usage-body > p,
 .account-usage-actions small {
   color: var(--muted-foreground);
+}
+
+.account-usage-body .subscription-buckets {
+  margin-top: 0;
+  gap: 10px;
+}
+
+.account-usage-error-note {
+  font-size: 11px;
+  color: var(--destructive);
 }
 
 .account-usage-actions {
