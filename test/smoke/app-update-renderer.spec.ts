@@ -39,9 +39,7 @@ test("desktop update control guides build, retry, and explicit restart in the br
       arch: "arm64",
     }
     const release: DesktopUpdateRelease = {
-      version: "0.0.0",
       commit: "123456789abcdef0123456789abcdef0123456789",
-      dirty: false,
     }
     let state: DesktopUpdateState = { phase: "available", current, release }
     const listeners = new Set<(state: DesktopUpdateState) => void>()

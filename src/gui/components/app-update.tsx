@@ -203,7 +203,6 @@ export function AppUpdate({
                     <dt>{t("New")}</dt>
                     <dd>
                       <code>{release.commit.slice(0, 7)}</code>
-                      {release.dirty && ` · ${t("Uncommitted changes")}`}
                     </dd>
                   </div>
                 )}

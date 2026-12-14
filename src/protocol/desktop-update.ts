@@ -8,11 +8,9 @@ export type DesktopBuildInfo = Readonly<{
   arch: "arm64"
 }>
 
-/** Source revision that a local update would build. */
+/** origin/main revision that an update would build. */
 export type DesktopUpdateRelease = Readonly<{
-  version: string
   commit: string
-  dirty: boolean
 }>
 
 export type DesktopUpdateState =

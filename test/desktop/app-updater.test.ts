@@ -31,9 +31,7 @@ const current: DesktopBuildInfo = {
   arch: "arm64",
 }
 const release: LocalDesktopUpdate["release"] = {
-  version: "2.3.4",
   commit: "c".repeat(40),
-  dirty: false,
 }
 const fixtures: { root: string; updater: AppUpdater }[] = []
 

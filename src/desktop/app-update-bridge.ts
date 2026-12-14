@@ -1,4 +1,4 @@
-import { readFile, realpath, rename, rm, writeFile } from "node:fs/promises"
+import { readFile, realpath, rm } from "node:fs/promises"
 import path from "node:path"
 import {
   app,
@@ -18,11 +18,9 @@ import {
   type UpdateInstallerHandle,
 } from "./update-worker.ts"
 
-// Focus changes can be frequent and each check inspects the source checkout.
+// Focus changes can be frequent and each check queries GitHub for main.
 // The menu always permits an explicit fresh check.
 const backgroundCheckIntervalMs = 60 * 60_000
-const chooseSourceReason =
-  "Choose the local Yakitori repository with Use Local Workspace for Updates… in the app menu."
 
 export async function registerAppUpdates(
   window: BrowserWindow,
@@ -37,18 +35,8 @@ export async function registerAppUpdates(
   let updater: AppUpdater | undefined
   let installer: UpdateInstallerHandle | undefined
   let lastCheck = 0
-  let changingSource = false
   let disposed = false
-  let sourceChangeAbort: AbortController | undefined
-  const requireStableSource = () => {
-    if (disposed) throw new Error("The application is closing.")
-    if (changingSource)
-      throw new Error(
-        "The update source is changing. Try again when it finishes.",
-      )
-  }
-  let chooseLocalSource: (() => Promise<void>) | undefined
-  let unavailable: DesktopUpdateState = {
+  const unavailable: DesktopUpdateState = {
     phase: "unavailable",
     reason: "Updates are available in the installed macOS app.",
   }
@@ -77,105 +65,44 @@ export async function registerAppUpdates(
       path.join(userDataPath, "update-result.json"),
     )
     if (previousInstallationError !== undefined) lastCheck = Date.now()
-    const sourcePath = path.join(userDataPath, "update-source.json")
     const logPath = path.join(userDataPath, "local-build.log")
-    let workspace: string | undefined
-    const createUpdater = (workspace: string, initialError?: string) =>
-      new AppUpdater({
-        current,
-        updatesDirectory: path.join(userDataPath, "updates"),
-        source: (signal) =>
-          checkLocalDesktopUpdate({
-            workspace,
-            installedAppPath: applicationPath,
-            logPath,
-            signal,
-          }),
-        onState: publish,
-        ...(initialError === undefined
-          ? {}
-          : { previousInstallationError: initialError }),
-        async install(prepared) {
-          installer = await startUpdateInstaller({
-            applicationPath,
-            preparedAppPath: prepared.appPath,
-            directory: prepared.directory,
-            userDataPath,
-            logPath: path.join(userDataPath, "update.log"),
-          })
-          requestQuit()
-        },
-      })
-    try {
-      const value: unknown = JSON.parse(await readFile(sourcePath, "utf8"))
-      if (
-        typeof value !== "object" ||
-        value === null ||
-        !("workspace" in value) ||
-        typeof value.workspace !== "string" ||
-        !path.isAbsolute(value.workspace)
-      )
-        throw new Error("Invalid update source.")
-      workspace = value.workspace
-      updater = createUpdater(value.workspace, previousInstallationError)
-    } catch (error) {
-      unavailable = {
-        phase: "unavailable",
-        reason:
-          error instanceof Error && "code" in error && error.code === "ENOENT"
-            ? chooseSourceReason
-            : `The update source could not be read. ${chooseSourceReason}`,
-      }
-    }
-    chooseLocalSource = async () => {
-      const result = await dialog.showOpenDialog(window, {
-        title: "Choose the local Yakitori source",
-        buttonLabel: "Use local workspace",
-        properties: ["openDirectory"],
-        ...(workspace === undefined ? {} : { defaultPath: workspace }),
-      })
-      if (result.canceled || !result.filePaths[0]) return
-      const selected = await realpath(result.filePaths[0])
-      requireStableSource()
-      changingSource = true
-      sourceChangeAbort = new AbortController()
-      try {
-        const phase = updater?.getState().phase
-        if (phase === "installing" || phase === "building")
-          throw new Error(
-            "Finish or cancel the current update before changing its source.",
-          )
-        await checkLocalDesktopUpdate({
-          workspace: selected,
+    const cacheDirectory = path.join(
+      process.env.XDG_CACHE_HOME ??
+        path.join(app.getPath("home"), "Library", "Caches"),
+      "Yakitori",
+      "main-build",
+    )
+    updater = new AppUpdater({
+      current,
+      updatesDirectory: path.join(userDataPath, "updates"),
+      source: (signal) =>
+        checkLocalDesktopUpdate({
+          current,
           installedAppPath: applicationPath,
+          cacheDirectory,
           logPath,
-          signal: sourceChangeAbort.signal,
+          signal,
+        }),
+      onState: publish,
+      ...(previousInstallationError === undefined
+        ? {}
+        : { previousInstallationError }),
+      async install(prepared) {
+        installer = await startUpdateInstaller({
+          applicationPath,
+          preparedAppPath: prepared.appPath,
+          directory: prepared.directory,
+          userDataPath,
+          logPath: path.join(userDataPath, "update.log"),
         })
-        if (disposed) throw new Error("The application is closing.")
-        // Failed persistence must leave the current, usable updater in place.
-        const temporary = `${sourcePath}.${process.pid}.tmp`
-        try {
-          await writeFile(temporary, JSON.stringify({ workspace: selected }), {
-            mode: 0o600,
-          })
-          await rename(temporary, sourcePath)
-        } finally {
-          await rm(temporary, { force: true })
-        }
-        if (disposed) throw new Error("The application is closing.")
-        const previous = updater
-        workspace = selected
-        updater = createUpdater(selected)
-        await previous?.dispose()
-        lastCheck = Date.now()
-        if (!disposed) await updater.check()
-      } finally {
-        changingSource = false
-        sourceChangeAbort = undefined
-      }
-    }
+        requestQuit()
+      },
+    })
   }
   const getState = () => updater?.getState() ?? unavailable
+  const requireActive = () => {
+    if (disposed) throw new Error("The application is closing.")
+  }
   const trusted = (event: Electron.IpcMainInvokeEvent) =>
     requireTrustedSender(event.sender, event.senderFrame, window)
   const channels = [
@@ -190,24 +117,24 @@ export async function registerAppUpdates(
   })
   ipcMain.handle(channels[1], async (event) => {
     trusted(event)
-    requireStableSource()
+    requireActive()
     await updater?.check()
   })
   ipcMain.handle(channels[2], async (event) => {
     trusted(event)
-    requireStableSource()
+    requireActive()
     if (updater === undefined) throw new Error(unavailable.reason)
     await updater.build()
   })
   ipcMain.handle(channels[3], async (event) => {
     trusted(event)
-    requireStableSource()
+    requireActive()
     if (updater === undefined) throw new Error(unavailable.reason)
     await updater.install()
   })
 
   const maybeCheck = () => {
-    if (disposed || changingSource) return
+    if (disposed) return
     if (Date.now() - lastCheck < backgroundCheckIntervalMs) return
     lastCheck = Date.now()
     void updater?.check()
@@ -236,7 +163,7 @@ export async function registerAppUpdates(
       label: "Check for Updates…",
       click: () => {
         void (async () => {
-          requireStableSource()
+          requireActive()
           lastCheck = Date.now()
           await updater?.check()
           const state = getState()
@@ -255,27 +182,6 @@ export async function registerAppUpdates(
       },
     }),
   )
-  applicationMenu.insert(
-    applicationMenu.items.findIndex((item) => item.id === "check-for-updates"),
-    new MenuItem({
-      id: "update-source-local",
-      label: "Use Local Workspace for Updates…",
-      enabled: chooseLocalSource !== undefined,
-      click: () => {
-        void chooseLocalSource?.().catch((error: unknown) => {
-          console.error("yakitori: could not change update source", error)
-          if (!window.isDestroyed())
-            void dialog
-              .showMessageBox(window, {
-                type: "error",
-                message: error instanceof Error ? error.message : String(error),
-                buttons: ["OK"],
-              })
-              .catch((reportError: unknown) => console.error(reportError))
-        })
-      },
-    }),
-  )
   Menu.setApplicationMenu(menu)
   return {
     async prepareQuit() {
@@ -290,7 +196,6 @@ export async function registerAppUpdates(
     },
     async dispose() {
       disposed = true
-      sourceChangeAbort?.abort()
       if (!window.isDestroyed()) {
         window.webContents.off("did-finish-load", maybeCheck)
         window.off("focus", maybeCheck)

@@ -3,10 +3,10 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
-  symlink,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -16,9 +16,11 @@ import { promisify } from "node:util"
 import { afterEach, expect, test, vi } from "vitest"
 import {
   checkLocalDesktopUpdate,
+  type LocalDesktopUpdate,
   runLocalPackage,
 } from "../../src/desktop/update-local.ts"
 import { prepareDesktopUpdate } from "../../src/desktop/update-preparation.ts"
+import type { DesktopBuildInfo } from "../../src/protocol/desktop-update.ts"
 
 vi.mock("../../src/desktop/update-preparation.ts", () => ({
   prepareDesktopUpdate: vi.fn(),
@@ -85,36 +87,60 @@ async function setup(program: string, workspaceName = "checkout") {
   }
 }
 
-async function repository(program: string) {
+const git = async (cwd: string, ...args: string[]) =>
+  (
+    await exec(
+      "git",
+      [
+        "-c",
+        "user.name=Local update test",
+        "-c",
+        "user.email=update@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd },
+    )
+  ).stdout.trim()
+
+async function commitAll(cwd: string, message: string) {
+  await git(cwd, "add", ".")
+  await git(cwd, "commit", "-qm", message)
+  return git(cwd, "rev-parse", "HEAD")
+}
+
+const current: DesktopBuildInfo = {
+  repository: "YakiHugo/yakitori",
+  version: "2.3.4",
+  commit: "a".repeat(40),
+  dirty: false,
+  builtAt: "2026-11-15T00:00:00.000Z",
+  platform: "darwin",
+  arch: "arm64",
+}
+
+// A local bare origin stands in for GitHub so checks and shallow clones stay offline.
+async function repository(program = packageApplication) {
   const fixture = await setup(program)
+  const origin = join(fixture.root, "origin.git")
   await writeFile(
     join(fixture.workspace, "package.json"),
     '{"name":"yakitori","version":"2.3.4"}\n',
   )
-  await writeFile(join(fixture.workspace, ".gitignore"), "release/\n")
-  await writeFile(join(fixture.workspace, "tracked.txt"), "committed\n")
-  await exec("git", ["init", "-q"], { cwd: fixture.workspace })
-  await exec("git", ["add", "."], { cwd: fixture.workspace })
-  await exec(
-    "git",
-    [
-      "-c",
-      "user.name=Local update test",
-      "-c",
-      "user.email=update@example.test",
-      "-c",
-      "commit.gpgsign=false",
-      "commit",
-      "-qm",
-      "fixture",
-    ],
-    { cwd: fixture.workspace },
+  await writeFile(
+    join(fixture.workspace, ".gitignore"),
+    "release/\nnode_modules/\n",
   )
-  const { stdout } = await exec("git", ["rev-parse", "HEAD"], {
-    cwd: fixture.workspace,
-  })
+  await writeFile(join(fixture.workspace, "tracked.txt"), "committed\n")
+  await git(fixture.workspace, "init", "-q", "-b", "main")
+  const commit = await commitAll(fixture.workspace, "fixture")
+  await exec("git", ["init", "-q", "--bare", origin])
+  await git(fixture.workspace, "remote", "add", "origin", origin)
+  await git(fixture.workspace, "push", "-q", "origin", "main")
   const stage = join(fixture.root, "stage")
   const installedAppPath = join(fixture.root, "installed.app")
+  const cacheDirectory = join(fixture.root, "cache")
   await Promise.all([mkdir(stage), mkdir(installedAppPath)])
   for (const [key, value] of Object.entries(fixture.environment)) {
     if (
@@ -123,85 +149,87 @@ async function repository(program: string) {
     )
       vi.stubEnv(key, value)
   }
-  return { ...fixture, stage, installedAppPath, commit: stdout.trim() }
+  const checkout = join(cacheDirectory, "repo")
+  return {
+    ...fixture,
+    repositoryUrl: origin,
+    stage,
+    installedAppPath,
+    cacheDirectory,
+    checkout,
+    commit,
+    current,
+  }
+}
+
+async function available(
+  value: Awaited<ReturnType<typeof repository>>,
+  overrides: Partial<Parameters<typeof checkLocalDesktopUpdate>[0]> = {},
+): Promise<LocalDesktopUpdate> {
+  const checked = await checkLocalDesktopUpdate({ ...value, ...overrides })
+  if (!checked) throw new Error("Expected an available update")
+  return checked
+}
+
+function stubPreparation() {
+  vi.mocked(prepareDesktopUpdate).mockImplementation(async (options) => {
+    const appPath = join(options.stageDirectory, "Yakitori.app")
+    await mkdir(appPath, { recursive: true })
+    return { appPath }
+  })
 }
 
 const packageApplication = `
 const { execFileSync } = require("node:child_process")
-const { mkdirSync, readFileSync, writeFileSync, appendFileSync } = require("node:fs")
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs")
 const path = require("node:path")
-if (process.argv.slice(2).join(" ") !== "package") throw new Error("Wrong package command")
+const command = process.argv.slice(2).join(" ")
+if (command === "install --frozen-lockfile") {
+  mkdirSync("node_modules", { recursive: true })
+  writeFileSync(path.join("node_modules", "installed"), "dependencies")
+  console.log("fake install completed")
+  process.exit(0)
+}
+if (command !== "package") throw new Error("Wrong package command: " + command)
 const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim()
 const dirty = execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).length > 0
 const metadata = {
   repository: "YakiHugo/yakitori",
   version: JSON.parse(readFileSync("package.json", "utf8")).version,
-  commit, dirty: process.env.YAKITORI_TEST_WRONG_DIRTY ? false : dirty,
-  builtAt: "2026-11-16T00:00:00Z", platform: "darwin", arch: "arm64",
+  commit: process.env.YAKITORI_TEST_WRONG_COMMIT ? "b".repeat(40) : commit,
+  dirty, builtAt: "2026-11-16T00:00:00Z", platform: "darwin", arch: "arm64",
 }
 const resources = path.join("release", "mac-arm64", "Yakitori.app", "Contents", "Resources")
 mkdirSync(resources, { recursive: true })
 writeFileSync(path.join(resources, "build-info.json"), JSON.stringify(metadata))
-if (process.env.YAKITORI_TEST_MUTATE_SOURCE) appendFileSync("untracked.txt", "changed during package\\n")
 console.log("fake package completed")
 `
 
-it.each([
-  "direct",
-  "app-alias",
-  "output-alias",
-])("rejects a running app inside the local build output through %s paths", async (variant) => {
-  const value = await repository(packageApplication)
-  const output =
-    variant === "output-alias"
-      ? join(value.root, "linked-build-output")
-      : join(value.workspace, "release")
-  const running = join(output, "mac-arm64", "Running.app")
-  await mkdir(running, { recursive: true })
-  if (variant === "output-alias")
-    await symlink(output, join(value.workspace, "release"), "dir")
-  const installedAppPath =
-    variant === "app-alias" ? join(value.root, "running-alias.app") : running
-  if (variant === "app-alias") await symlink(running, installedAppPath, "dir")
+it("reports no update when the installed clean build matches main", async () => {
+  const value = await repository()
   await expect(
     checkLocalDesktopUpdate({
       ...value,
-      installedAppPath,
+      current: { ...current, commit: value.commit },
     }),
-  ).rejects.toThrow(/outside the workspace build output/)
-  expect(prepareDesktopUpdate).not.toHaveBeenCalled()
-  await expect(readFile(value.logPath)).rejects.toMatchObject({
-    code: "ENOENT",
+  ).resolves.toBeUndefined()
+  const rebuild = await available(value, {
+    current: { ...current, commit: value.commit, dirty: true },
   })
+  expect(rebuild.release).toEqual({ commit: value.commit })
 })
 
-it.each([
-  "tracked",
-  "untracked",
-])("prepares a local archive with honest dirty metadata after %s source edits", async (change) => {
-  const value = await repository(packageApplication)
-  await writeFile(
-    join(value.workspace, `${change}.txt`),
-    "local source change\n",
-  )
-  vi.mocked(prepareDesktopUpdate).mockImplementationOnce(async (options) => {
-    expect(options.installedAppPath).toBe(value.installedAppPath)
-    expect(options.expectedBuild).toMatchObject({
-      commit: value.commit,
-      dirty: true,
-      version: "2.3.4",
-    })
-    const { stdout } = await exec("/usr/bin/tar", ["-tf", options.archivePath])
-    expect(stdout).toContain("Yakitori.app/Contents/Resources/build-info.json")
-    const appPath = join(options.stageDirectory, "Yakitori.app")
-    await mkdir(appPath, { recursive: true })
-    return { appPath }
-  })
-  const checked = await checkLocalDesktopUpdate(value)
-  expect(checked.release).toEqual({
-    version: "2.3.4",
-    commit: value.commit,
-    dirty: true,
+it("clones main into a cached checkout without touching developer checkouts", async () => {
+  const value = await repository()
+  await writeFile(join(value.workspace, "tracked.txt"), "local commit\n")
+  const unpushed = await commitAll(value.workspace, "unpushed work")
+  await writeFile(join(value.workspace, "tracked.txt"), "uncommitted edit\n")
+  stubPreparation()
+  const checked = await available(value)
+  expect(checked.release).toEqual({ commit: value.commit })
+  // Checking alone queries ls-remote and does not create a checkout.
+  await expect(readdir(value.cacheDirectory)).rejects.toMatchObject({
+    code: "ENOENT",
   })
   expect(prepareDesktopUpdate).not.toHaveBeenCalled()
   const result = await checked.prepare(
@@ -209,49 +237,147 @@ it.each([
     new AbortController().signal,
   )
   expect(result.appPath).toBe(join(value.stage, "prepared", "Yakitori.app"))
-  expect(await readFile(value.logPath, "utf8")).toContain(
-    "fake package completed",
+  const preparation = vi.mocked(prepareDesktopUpdate).mock.calls[0]?.[0]
+  expect(preparation?.installedAppPath).toBe(value.installedAppPath)
+  expect(preparation?.expectedBuild).toMatchObject({
+    commit: value.commit,
+    dirty: false,
+    version: "2.3.4",
+  })
+  expect(await git(value.checkout, "rev-parse", "HEAD")).toBe(value.commit)
+  expect(await readFile(join(value.checkout, "tracked.txt"), "utf8")).toBe(
+    "committed\n",
   )
+  const log = await readFile(value.logPath, "utf8")
+  expect(log).toContain("fake install completed")
+  expect(log).toContain("fake package completed")
   await expect(
     readFile(join(value.stage, "local-update.tar")),
   ).rejects.toMatchObject({ code: "ENOENT" })
+  expect(await git(value.workspace, "rev-parse", "HEAD")).toBe(unpushed)
+  expect(await readFile(join(value.workspace, "tracked.txt"), "utf8")).toBe(
+    "uncommitted edit\n",
+  )
 })
 
-it("rejects package metadata that hides dirty source changes", async () => {
-  const value = await repository(packageApplication)
-  await writeFile(join(value.workspace, "untracked.txt"), "local source\n")
-  vi.stubEnv("YAKITORI_TEST_WRONG_DIRTY", "1")
-  const checked = await checkLocalDesktopUpdate(value)
+it("updates the reused checkout to a newer main commit and keeps its dependencies", async () => {
+  const value = await repository()
+  stubPreparation()
+  await (await available(value)).prepare(
+    value.stage,
+    new AbortController().signal,
+  )
+  await writeFile(join(value.workspace, "tracked.txt"), "next release\n")
+  const next = await commitAll(value.workspace, "next")
+  await git(value.workspace, "push", "-q", "origin", "main")
+  const checked = await available(value)
+  expect(checked.release.commit).toBe(next)
+  const stage = join(value.root, "next-stage")
+  await mkdir(stage)
+  await checked.prepare(stage, new AbortController().signal)
+  expect(await git(value.checkout, "rev-parse", "HEAD")).toBe(next)
+  expect(await readFile(join(value.checkout, "tracked.txt"), "utf8")).toBe(
+    "next release\n",
+  )
+  expect(
+    await readFile(join(value.checkout, "node_modules", "installed"), "utf8"),
+  ).toBe("dependencies")
+})
+
+it("fails cleanly and leaves no broken cache directory if main moves before the first fetch", async () => {
+  const value = await repository()
+  const checked = await available(value)
+  await writeFile(join(value.workspace, "tracked.txt"), "moved\n")
+  await commitAll(value.workspace, "moved")
+  await git(value.workspace, "push", "-q", "origin", "main")
   await expect(
     checked.prepare(value.stage, new AbortController().signal),
-  ).rejects.toThrow(/does not match the selected source/)
+  ).rejects.toThrow(/origin\/main changed while starting the build/)
+  expect(await readdir(value.cacheDirectory)).toEqual([])
   expect(prepareDesktopUpdate).not.toHaveBeenCalled()
 })
 
-it("detects untracked contents changing during packaging even when Git remains dirty", async () => {
-  const value = await repository(packageApplication)
-  await writeFile(join(value.workspace, "untracked.txt"), "before package\n")
-  vi.stubEnv("YAKITORI_TEST_MUTATE_SOURCE", "1")
-  const checked = await checkLocalDesktopUpdate(value)
+it("refuses to discard unexpected changes or a wrong remote in the build checkout", async () => {
+  const value = await repository()
+  stubPreparation()
+  await (await available(value)).prepare(
+    value.stage,
+    new AbortController().signal,
+  )
+  await writeFile(join(value.checkout, "tracked.txt"), "hand edit\n")
+  const stage = join(value.root, "next-stage")
+  await mkdir(stage)
   await expect(
-    checked.prepare(value.stage, new AbortController().signal),
-  ).rejects.toThrow(/source changed while building/)
-  expect(prepareDesktopUpdate).not.toHaveBeenCalled()
+    (await available(value)).prepare(stage, new AbortController().signal),
+  ).rejects.toThrow(/Unexpected changes in the update build checkout/)
+  expect(await readFile(join(value.checkout, "tracked.txt"), "utf8")).toBe(
+    "hand edit\n",
+  )
+  await git(value.checkout, "checkout", "--", "tracked.txt")
+  await git(
+    value.checkout,
+    "remote",
+    "set-url",
+    "origin",
+    "https://example.test/other.git",
+  )
+  await expect(
+    (await available(value)).prepare(stage, new AbortController().signal),
+  ).rejects.toThrow(/Unexpected update build checkout/)
+  expect(prepareDesktopUpdate).toHaveBeenCalledOnce()
 })
 
-it("passes the selected workspace as literal shell data and strips Electron and Node IPC variables", async () => {
+it("rejects package metadata that does not match main or a non-Yakitori repository", async () => {
+  const value = await repository()
+  vi.stubEnv("YAKITORI_TEST_WRONG_COMMIT", "1")
+  await expect(
+    (await available(value)).prepare(value.stage, new AbortController().signal),
+  ).rejects.toThrow(/does not match origin\/main/)
+  expect(prepareDesktopUpdate).not.toHaveBeenCalled()
+  vi.unstubAllEnvs()
+  await writeFile(
+    join(value.workspace, "package.json"),
+    '{"name":"other","version":"1.0.0"}\n',
+  )
+  await commitAll(value.workspace, "rename")
+  await git(value.workspace, "push", "-q", "origin", "main")
+  await expect(
+    (await available(value)).prepare(value.stage, new AbortController().signal),
+  ).rejects.toThrow(/not the Yakitori repository/)
+})
+
+it("reports an unreachable remote as a check failure", async () => {
+  const value = await repository()
+  await expect(
+    checkLocalDesktopUpdate({
+      ...value,
+      repositoryUrl: join(value.root, "missing.git"),
+    }),
+  ).rejects.toThrow(/Could not check origin\/main/)
+})
+
+it("rejects running the app from inside the update build checkout", async () => {
+  const value = await repository()
+  const running = join(value.checkout, "release", "mac-arm64", "Running.app")
+  await mkdir(running, { recursive: true })
+  await expect(
+    checkLocalDesktopUpdate({ ...value, installedAppPath: running }),
+  ).rejects.toThrow(/outside its update build checkout/)
+})
+
+it("passes the build checkout as literal shell data and strips Electron and Node IPC variables", async () => {
   const value = await setup(
     `
-const { writeFileSync } = require("node:fs")
-writeFileSync(process.env.YAKITORI_TEST_OBSERVATION, JSON.stringify({
+const { appendFileSync } = require("node:fs")
+appendFileSync(process.env.YAKITORI_TEST_OBSERVATION, JSON.stringify({
   cwd: process.cwd(), argv: process.argv.slice(2),
   env: Object.fromEntries(["ELECTRON_RUN_AS_NODE", "NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE", "NODE_UNIQUE_ID"]
     .filter((key) => key in process.env).map((key) => [key, process.env[key]])),
-}))
+}) + "\\n")
 `,
     `source 'quoted' "$(touch INJECTED)"`,
   )
-  const observation = join(value.root, "observed.json")
+  const observation = join(value.root, "observed.jsonl")
   await runLocalPackage(
     value.workspace,
     value.logPath,
@@ -265,11 +391,15 @@ writeFileSync(process.env.YAKITORI_TEST_OBSERVATION, JSON.stringify({
       NODE_UNIQUE_ID: "unexpected-worker",
     },
   )
-  expect(JSON.parse(await readFile(observation, "utf8"))).toEqual({
-    cwd: value.workspace,
-    argv: ["package"],
-    env: {},
-  })
+  expect(
+    (await readFile(observation, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+  ).toEqual([
+    { cwd: value.workspace, argv: ["install", "--frozen-lockfile"], env: {} },
+    { cwd: value.workspace, argv: ["package"], env: {} },
+  ])
   await expect(readFile(join(value.root, "INJECTED"))).rejects.toMatchObject({
     code: "ENOENT",
   })
@@ -299,7 +429,6 @@ it.each([
 ])("kills a TERM-resistant grandchild before cancellation rejects after its leader exits (transient probe EPERM: %s)", async (denyProbe) => {
   const value = await setup(`
 const { spawn } = require("node:child_process")
-const { writeFileSync } = require("node:fs")
 const code = 'process.on("SIGTERM", () => {}); require("node:fs").writeFileSync(process.env.YAKITORI_TEST_CHILD_READY, String(process.pid)); setInterval(() => {}, 1000)'
 spawn(process.execPath, ["-e", code], { stdio: "ignore", env: process.env })
 process.on("SIGTERM", () => process.exit(0))

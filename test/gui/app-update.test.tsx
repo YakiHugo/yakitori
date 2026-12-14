@@ -20,9 +20,7 @@ const current: DesktopBuildInfo = {
   arch: "arm64",
 }
 const release: DesktopUpdateRelease = {
-  version: "0.0.0",
   commit: "123456789abcdef0",
-  dirty: false,
 }
 
 function desktop(initial: DesktopUpdateState) {
@@ -110,7 +108,7 @@ it("shows source revisions, warns before replacing a dirty build and builds on r
   const { bridge } = desktop({
     phase: "available",
     current: { ...current, dirty: true },
-    release: { ...release, dirty: true },
+    release,
   })
   render(<AppUpdate />)
   await user.click(
@@ -118,7 +116,7 @@ it("shows source revisions, warns before replacing a dirty build and builds on r
   )
   const dialog = screen.getByRole("dialog").textContent
   expect(dialog).toContain("abcdef0 · Uncommitted changes")
-  expect(dialog).toContain("1234567 · Uncommitted changes")
+  expect(dialog).toContain("1234567")
   expect(screen.getByText(/Updating replaces this local build/)).toBeTruthy()
   await user.click(screen.getByRole("button", { name: "Build update" }))
   expect(bridge.build).toHaveBeenCalledOnce()
