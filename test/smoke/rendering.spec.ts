@@ -375,38 +375,32 @@ async function expectLoadedPNG(image: Locator) {
 }
 
 async function expectMermaidDiagram(
-  image: Locator,
+  diagram: Locator,
   labels: string[],
   expectedNodeCount?: number,
 ) {
-  await expect(image).toBeVisible()
-  await expect(image).toHaveAttribute("src", /^data:image\/svg\+xml[;,]/)
+  await expect(diagram).toBeVisible()
   await expect
     .poll(() =>
-      image.evaluate(
-        (node: HTMLImageElement) =>
-          node.complete && node.naturalWidth > 0 && node.naturalHeight > 0,
-      ),
+      diagram.evaluate((node: Element) => {
+        const box = node.getBoundingClientRect()
+        return box.width > 0 && box.height > 0
+      }),
     )
     .toBe(true)
-  const nodeLabels = await image.evaluate(async (node: HTMLImageElement) => {
-    const svg = new DOMParser().parseFromString(
-      await (await fetch(node.src)).text(),
-      "image/svg+xml",
-    )
-    if (
-      svg.documentElement.localName !== "svg" ||
-      svg.querySelector("parsererror")
-    )
-      throw new Error("Mermaid image did not contain a valid SVG document.")
-    // Mermaid may split a visible label across nested tspans. Assert decoded
-    // node text rather than a substring of the serialized XML markup.
-    return Array.from(svg.querySelectorAll(".node"), (element) =>
-      (element.querySelector(".label")?.textContent ?? "")
-        .replace(/\s+/g, " ")
-        .trim(),
-    )
-  })
+  const { nodeLabels, unsafeCount } = await diagram.evaluate(
+    (node: Element) => ({
+      nodeLabels: Array.from(node.querySelectorAll(".pele-node"), (element) =>
+        (element.querySelector(".pele-label")?.textContent ?? "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      ),
+      unsafeCount: node.querySelectorAll(
+        "script,foreignObject,a,image,style,[onclick],[onload],[onerror]",
+      ).length,
+    }),
+  )
+  expect(unsafeCount).toBe(0)
   for (const label of labels) expect(nodeLabels).toContain(label)
   if (expectedNodeCount !== undefined)
     expect(nodeLabels).toHaveLength(expectedNodeCount)
@@ -1408,7 +1402,7 @@ test("Markdown file previews resolve images relative to the document directory",
   ).toBeVisible()
 })
 
-test("Mermaid waits for completed output, preserves invalid source and recovers on later diagrams", async ({
+test("Mermaid renders progressively while streaming, preserves invalid source and recovers on later diagrams", async ({
   page,
   renderingApp,
 }) => {
@@ -1420,40 +1414,60 @@ test("Mermaid waits for completed output, preserves invalid source and recovers 
     exact: true,
   })
   await expect(current.locator("pre")).toContainText("A[Start] -->")
+  await expect(current.locator(".mermaid-diagram svg")).toHaveCount(0)
   await expect(
-    current.getByRole("img", { name: "Mermaid diagram", exact: true }),
+    current.getByText(/Could not render Mermaid diagram|Rendering Mermaid/),
   ).toHaveCount(0)
-  await renderingApp.append(prompt, " B[Finish]\n```\n\nDiagram complete.")
+
+  // Once a valid edge line completes, a live diagram renders during streaming.
+  await renderingApp.append(prompt, " B[Middle]\n")
+  await expectMermaidDiagram(current.locator(".mermaid-diagram svg"), [
+    "Start",
+    "Middle",
+  ])
+
+  // An unfinished next line keeps the last valid frame without flashing errors.
+  await renderingApp.append(prompt, "  B --> C[")
+  await expectMermaidDiagram(current.locator(".mermaid-diagram svg"), [
+    "Start",
+    "Middle",
+  ])
+  await expect(
+    current.getByText(/Could not render Mermaid diagram|Rendering Mermaid/),
+  ).toHaveCount(0)
+
+  // Closing the fence settles the diagram immediately while prose continues.
+  await renderingApp.append(prompt, "Finish]\n```\n\nDiagram complete.")
   await expect(current).toContainText("Diagram complete.")
-  await expect(current.locator("pre")).toContainText("B[Finish]")
-  await expect(
-    current.getByRole("img", { name: "Mermaid diagram", exact: true }),
-  ).toHaveCount(0)
+  await expectMermaidDiagram(current.locator(".mermaid-diagram svg"), [
+    "Start",
+    "Middle",
+    "Finish",
+  ])
+
   await renderingApp.finish(prompt)
   const responses = page.getByRole("region", { name: "Response", exact: true })
-  await expectMermaidDiagram(
-    responses
-      .first()
-      .getByRole("img", { name: "Mermaid diagram", exact: true }),
-    ["Start", "Finish"],
-  )
+  await expectMermaidDiagram(responses.first().locator(".mermaid-diagram svg"), [
+    "Start",
+    "Middle",
+    "Finish",
+  ])
   await responses
     .first()
     .getByRole("button", { name: "Show Mermaid source", exact: true })
     .click()
   await expect(responses.first().locator("pre")).toContainText(
-    "A[Start] --> B[Finish]",
+    "A[Start] --> B[Middle]",
   )
   await responses
     .first()
     .getByRole("button", { name: "Show Mermaid diagram", exact: true })
     .click()
-  await expectMermaidDiagram(
-    responses
-      .first()
-      .getByRole("img", { name: "Mermaid diagram", exact: true }),
-    ["Start", "Finish"],
-  )
+  await expectMermaidDiagram(responses.first().locator(".mermaid-diagram svg"), [
+    "Start",
+    "Middle",
+    "Finish",
+  ])
 
   const invalid = "Show an invalid Mermaid diagram."
   await renderingApp.send(invalid)
@@ -1463,9 +1477,7 @@ test("Mermaid waits for completed output, preserves invalid source and recovers 
     "Could not render Mermaid diagram.",
   )
   await expect(responses.nth(1).locator("pre")).toContainText("A[Unclosed")
-  await expect(
-    responses.nth(1).getByRole("img", { name: "Mermaid diagram", exact: true }),
-  ).toHaveCount(0)
+  await expect(responses.nth(1).locator(".mermaid-diagram svg")).toHaveCount(0)
 
   const recovered = "Show another valid Mermaid diagram."
   await renderingApp.send(recovered)
@@ -1475,34 +1487,33 @@ test("Mermaid waits for completed output, preserves invalid source and recovers 
     "```mermaid\ngraph LR\n  C[Recovered] --> D[Ready]",
   )
   await renderingApp.finish(recovered)
-  await expectMermaidDiagram(
-    responses.nth(2).getByRole("img", { name: "Mermaid diagram", exact: true }),
-    ["Recovered", "Ready"],
-  )
+  await expectMermaidDiagram(responses.nth(2).locator(".mermaid-diagram svg"), [
+    "Recovered",
+    "Ready",
+  ])
   await page.reload()
   // Short responses may fill the viewport with earlier history on reopen.
   // The newest completed diagram must still restore at the chronological end.
-  await expectMermaidDiagram(
-    responses.last().getByRole("img", { name: "Mermaid diagram", exact: true }),
-    ["Recovered", "Ready"],
-  )
+  await expectMermaidDiagram(responses.last().locator(".mermaid-diagram svg"), [
+    "Recovered",
+    "Ready",
+  ])
   await page.keyboard.press("ControlOrMeta+f")
   await page
     .getByRole("searchbox", { name: "Find in conversation" })
     .fill(prompt)
   await expect(page.locator("[data-find-current]")).toContainText(prompt)
   await page.getByRole("button", { name: "Close find", exact: true }).click()
-  await expectMermaidDiagram(
-    responses
-      .first()
-      .getByRole("img", { name: "Mermaid diagram", exact: true }),
-    ["Start", "Finish"],
-  )
+  await expectMermaidDiagram(responses.first().locator(".mermaid-diagram svg"), [
+    "Start",
+    "Middle",
+    "Finish",
+  ])
   await expect(responses.nth(1).locator("pre")).toContainText("A[Unclosed")
-  await expectMermaidDiagram(
-    responses.nth(2).getByRole("img", { name: "Mermaid diagram", exact: true }),
-    ["Recovered", "Ready"],
-  )
+  await expectMermaidDiagram(responses.nth(2).locator(".mermaid-diagram svg"), [
+    "Recovered",
+    "Ready",
+  ])
   await expect(responses).toHaveCount(3)
 })
 
@@ -1528,7 +1539,7 @@ test("large Mermaid previews expose every edge at actual size and reset when reo
   await renderingApp.finish(prompt)
   const response = page.getByRole("region", { name: "Response", exact: true })
   await expectMermaidDiagram(
-    response.getByRole("img", { name: "Mermaid diagram", exact: true }),
+    response.locator(".mermaid-diagram svg"),
     ["Lane 1 stage 1", "Lane 9 stage 9"],
     81,
   )

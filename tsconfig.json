@@ -19,7 +19,7 @@
     "paths": {
       "@/*": ["./src/gui/*"]
     },
-    "lib": ["ES2022", "DOM"],
+    "lib": ["ESNext", "DOM"],
     "types": ["node", "vitest"]
   },
   "include": [

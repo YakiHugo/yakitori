@@ -1,140 +1,234 @@
-import { useEffect, useState, useSyncExternalStore } from "react"
+import DOMPurify from "dompurify"
+import { Maximize2 } from "lucide-react"
+import { useEffect, useId, useRef, useState } from "react"
 import { createPortal } from "react-dom"
+import { useTranslation } from "../i18n/use-translation.ts"
 import { ImageLightbox } from "./image-lightbox.tsx"
 import { CopyIconButton } from "./response-actions.tsx"
 
-let renderQueue: Promise<unknown> = Promise.resolve()
-let nextDiagramId = 0
+// Pace live diagram updates during streaming: a short debounce coalesces token
+// bursts, and a minimum interval avoids relayout flicker on fast streams.
+const STREAM_RENDER_DEBOUNCE_MS = 300
+const STREAM_RENDER_INTERVAL_MS = 500
+const MAX_DIAGRAM_EDGES = 500
 
-function subscribeTheme(onChange: () => void) {
-  const observer = new MutationObserver(onChange)
-  observer.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["class"],
+// Pele styles inline SVGs through CSS custom properties, which a standalone
+// data URL cannot inherit in the lightbox. Resolve them onto the clone on demand.
+const PELE_STYLE_VARIABLES = [
+  "--pele-bg",
+  "--pele-fg",
+  "--pele-muted",
+  "--pele-line",
+  "--pele-surface",
+  "--pele-surface-alt",
+  "--pele-border",
+  "--pele-accent",
+  "--pele-critical",
+  "--pele-fg-on-dark",
+  "--pele-fg-on-light",
+  "--pele-font",
+  "--pele-font-mono",
+  "--pele-radius",
+  ...Array.from({ length: 8 }, (_, index) => `--pele-series-${index + 1}`),
+]
+
+let purifier: ReturnType<typeof DOMPurify> | undefined
+
+function sanitizeDiagramSvg(svg: string): string {
+  purifier ??= DOMPurify(window)
+  return purifier.sanitize(svg, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+    FORBID_TAGS: ["a", "image", "foreignObject", "style"],
+    FORBID_ATTR: ["href", "xlink:href", "src", "srcset"],
   })
-  return () => observer.disconnect()
 }
 
-function currentTheme() {
-  return document.documentElement.classList.contains("dark") ? "dark" : "light"
+function hasVisibleDiagramContent(svg: string, requirePrimitives: boolean) {
+  const parsed = new DOMParser().parseFromString(svg, "image/svg+xml")
+  const root = parsed.documentElement
+  if (root.localName !== "svg" || parsed.querySelector("parsererror"))
+    return false
+  if (!requirePrimitives) return true
+  return (
+    root.querySelector("path,rect,ellipse,polygon,polyline,line,text") !== null
+  )
 }
 
-function renderDiagram(
+function mermaidCodeToRender(
   source: string,
-  theme: "light" | "dark",
-  signal: AbortSignal,
-): Promise<string | undefined> {
-  // initialize changes Mermaid's global configuration. Keep initialization and
-  // the entire asynchronous render together, even across separate messages.
-  const render = renderQueue.then(async () => {
-    if (signal.aborted) return
-    const { default: mermaid } = await import("mermaid")
-    await document.fonts?.ready
-    if (signal.aborted) return
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: "strict",
-      suppressErrorRendering: true,
-      theme: theme === "dark" ? "dark" : "default",
-      darkMode: theme === "dark",
-      htmlLabels: false,
-      fontFamily: getComputedStyle(document.body).fontFamily,
-    })
-    // Layout needs a connected, measurable element. Owning this container also
-    // makes cleanup independent of Mermaid's temporary-element naming.
-    const container = document.createElement("div")
-    container.setAttribute("aria-hidden", "true")
-    container.inert = true
-    container.style.cssText =
-      "position:absolute;top:0;left:0;width:100%;visibility:hidden;pointer-events:none"
-    document.body.append(container)
-    try {
-      const { svg } = await mermaid.render(
-        `yakitori-mermaid-${nextDiagramId++}`,
-        source,
-        container,
-      )
-      const diagram = new DOMParser().parseFromString(svg, "image/svg+xml")
-      const element = diagram.documentElement
-      // Keep the same contrast when the image opens over the dark lightbox.
-      element.setAttribute(
-        "style",
-        `${element.getAttribute("style") ?? ""};background-color:${getComputedStyle(document.body).backgroundColor}`,
-      )
-      const viewBox = element
-        .getAttribute("viewBox")
-        ?.trim()
-        .split(/\s+/)
-        .map(Number)
-      if (
-        viewBox?.length === 4 &&
-        viewBox.every(Number.isFinite) &&
-        (viewBox[2] ?? 0) > 0 &&
-        (viewBox[3] ?? 0) > 0
-      ) {
-        // Mermaid normally sizes an inline SVG to 100%. Give the standalone
-        // image intrinsic dimensions; CSS can then shrink it proportionally.
-        element.setAttribute("width", String(viewBox[2]))
-        element.setAttribute("height", String(viewBox[3]))
-      }
-      // An image keeps SVG styles and content out of the surrounding app DOM.
-      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(element))}`
-    } finally {
-      container.remove()
-    }
-  })
-  // A rejected diagram must not block later diagrams; the caller still gets
-  // that rejection and presents it alongside the original source.
-  renderQueue = render.catch(() => {})
-  return render
+  streaming: boolean,
+  incompleteLastLine: boolean,
+): string {
+  // mdast-util-to-hast appends a trailing newline to non-empty code blocks.
+  const body = source.endsWith("\n") ? source.slice(0, -1) : source
+  if (!streaming || !incompleteLastLine) return body
+  const lastLineBreak = body.lastIndexOf("\n")
+  return lastLineBreak < 0 ? "" : body.slice(0, lastLineBreak)
 }
 
-type DiagramResult = Readonly<{
-  source: string
-  theme: "light" | "dark"
-  attempt: number
-  image?: string
+function diagramTypography(): Readonly<{
+  fontFamily: string
+  fontSize: number
+}> {
+  const style = getComputedStyle(document.body)
+  const parsedSize = Number.parseFloat(style.fontSize)
+  return {
+    fontFamily: style.fontFamily || "sans-serif",
+    fontSize: Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : 14,
+  }
+}
+
+function diagramImageUrl(svg: SVGSVGElement): string {
+  const clone = svg.cloneNode(true) as SVGSVGElement
+  const computed = getComputedStyle(svg)
+  for (const name of PELE_STYLE_VARIABLES) {
+    const value = computed.getPropertyValue(name).trim()
+    if (value) clone.style.setProperty(name, value)
+  }
+  const background = getComputedStyle(document.body).backgroundColor
+  if (background) clone.style.backgroundColor = background
+  clone.style.maxWidth = "none"
+  const viewBox = clone
+    .getAttribute("viewBox")
+    ?.trim()
+    .split(/[\s,]+/)
+    .map(Number)
+  if (
+    viewBox?.length === 4 &&
+    viewBox.every(Number.isFinite) &&
+    (viewBox[2] ?? 0) > 0 &&
+    (viewBox[3] ?? 0) > 0
+  ) {
+    clone.setAttribute("width", String(viewBox[2]))
+    clone.setAttribute("height", String(viewBox[3]))
+  }
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(clone))}`
+}
+
+type DiagramState = Readonly<{
+  svg?: string
+  renderedCode?: string
   error?: string
+  errorSource?: string
 }>
 
 export function MermaidDiagram({
   source,
   streaming,
-}: Readonly<{ source: string; streaming: boolean }>) {
-  const theme = useSyncExternalStore(subscribeTheme, currentTheme)
+  incompleteLastLine = false,
+}: Readonly<{
+  source: string
+  streaming: boolean
+  incompleteLastLine?: boolean
+}>) {
+  const { t } = useTranslation()
+  const reactId = useId()
+  const idPrefix = `yakitori-mermaid-${reactId.replace(/[^a-zA-Z0-9_-]/g, "")}`
   const [showSource, setShowSource] = useState(false)
   const [expandedImage, setExpandedImage] = useState<string>()
   const [attempt, setAttempt] = useState(0)
-  const [result, setResult] = useState<DiagramResult>()
-  const canRender = !streaming && source.trim().length > 0
-  useEffect(() => {
-    if (!canRender) return
-    const controller = new AbortController()
-    void renderDiagram(source, theme, controller.signal).then(
-      (image) => {
-        if (!controller.signal.aborted && image !== undefined)
-          setResult({ source, theme, attempt, image })
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted)
-          setResult({
-            source,
-            theme,
-            attempt,
-            error: error instanceof Error ? error.message : String(error),
-          })
-      },
-    )
-    return () => controller.abort()
-  }, [source, theme, attempt, canRender])
+  const [state, setState] = useState<DiagramState>({})
+  const svgContainerRef = useRef<HTMLDivElement>(null)
+  const lastRenderedCodeRef = useRef("")
+  const lastRenderStartedAtRef = useRef(-Infinity)
 
-  const current =
-    canRender &&
-    result?.source === source &&
-    result.theme === theme &&
-    result.attempt === attempt
-      ? result
-      : undefined
+  const codeToRender = mermaidCodeToRender(
+    source,
+    streaming,
+    incompleteLastLine,
+  )
+
+  useEffect(() => {
+    if (
+      lastRenderedCodeRef.current !== "" &&
+      !source.startsWith(lastRenderedCodeRef.current)
+    )
+      lastRenderedCodeRef.current = ""
+
+    if (codeToRender.trim().length === 0) {
+      if (!streaming) {
+        lastRenderedCodeRef.current = ""
+        setState({})
+      }
+      return
+    }
+
+    if (codeToRender === lastRenderedCodeRef.current) return
+
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const runRender = async () => {
+      lastRenderStartedAtRef.current = performance.now()
+      try {
+        const pele = await import("pele/lazy")
+        if (cancelled) return
+        const typography = diagramTypography()
+        const { svg } = await pele.renderAsync(codeToRender, {
+          ...typography,
+          idPrefix: `${idPrefix}-${attempt}`,
+          links: false,
+          images: false,
+          autoDirection: false,
+          maxEdges: MAX_DIAGRAM_EDGES,
+        })
+        if (cancelled) return
+        const sanitized = sanitizeDiagramSvg(svg)
+        if (!hasVisibleDiagramContent(sanitized, streaming)) {
+          if (!streaming) {
+            lastRenderedCodeRef.current = ""
+            setState({
+              error: "The rendered diagram could not be displayed.",
+              errorSource: source,
+            })
+          }
+          return
+        }
+        lastRenderedCodeRef.current = codeToRender
+        setState({ svg: sanitized, renderedCode: codeToRender })
+      } catch (error: unknown) {
+        if (cancelled) return
+        if (streaming) {
+          // Unfinished statements are expected while streaming. Keep any last
+          // good diagram visible without recording the failed key so settlement
+          // re-attempts the final source.
+          return
+        }
+        lastRenderedCodeRef.current = ""
+        setState({
+          error: error instanceof Error ? error.message : String(error),
+          errorSource: source,
+        })
+      }
+    }
+
+    if (streaming) {
+      const elapsed = performance.now() - lastRenderStartedAtRef.current
+      const delay = Math.max(
+        STREAM_RENDER_DEBOUNCE_MS,
+        STREAM_RENDER_INTERVAL_MS - elapsed,
+      )
+      timer = setTimeout(() => {
+        void runRender()
+      }, delay)
+    } else {
+      void runRender()
+    }
+
+    return () => {
+      cancelled = true
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [attempt, codeToRender, idPrefix, source, streaming])
+
+  const matchesCurrentSource =
+    state.renderedCode !== undefined && source.startsWith(state.renderedCode)
+  const visibleSvg = matchesCurrentSource ? state.svg : undefined
+  const currentError =
+    !streaming && state.errorSource === source ? state.error : undefined
+  const showDiagram = visibleSvg !== undefined && !showSource
+  const canRender = !streaming && source.trim().length > 0
+
   return (
     <div className="my-3 min-w-0 rounded-lg border border-border">
       <div
@@ -142,21 +236,40 @@ export function MermaidDiagram({
         className="flex items-center gap-2 border-b border-border px-3 py-1 text-xs text-muted-foreground"
       >
         <span className="mr-auto">Mermaid</span>
-        {current?.image ? (
-          <button
-            type="button"
-            className="rounded px-2 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label={
-              showSource ? "Show Mermaid diagram" : "Show Mermaid source"
-            }
-            onClick={() => setShowSource((show) => !show)}
-          >
-            {showSource ? "Diagram" : "Source"}
-          </button>
+        {visibleSvg !== undefined ? (
+          <>
+            <button
+              type="button"
+              className="rounded px-2 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={
+                showSource
+                  ? t("Show Mermaid diagram")
+                  : t("Show Mermaid source")
+              }
+              onClick={() => setShowSource((show) => !show)}
+            >
+              {showSource ? t("Diagram") : t("Source")}
+            </button>
+            {showDiagram ? (
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-label={t("Expand Mermaid diagram")}
+                title={t("Expand Mermaid diagram")}
+                className="grid size-7 place-items-center rounded hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => {
+                  const svg = svgContainerRef.current?.querySelector("svg")
+                  if (svg) setExpandedImage(diagramImageUrl(svg))
+                }}
+              >
+                <Maximize2 aria-hidden="true" className="size-3.5" />
+              </button>
+            ) : null}
+          </>
         ) : null}
         <CopyIconButton text={source} label="Mermaid source" />
       </div>
-      {canRender && current?.image === undefined ? (
+      {canRender && visibleSvg === undefined ? (
         <div
           data-find-ignore
           className="flex items-center gap-2 px-3 pt-2 text-xs text-muted-foreground"
@@ -165,55 +278,54 @@ export function MermaidDiagram({
             role="status"
             className="min-w-0 whitespace-pre-wrap break-words"
           >
-            {current?.error === undefined
-              ? "Rendering Mermaid diagram…"
-              : `Could not render Mermaid diagram. ${current.error}`}
+            {currentError === undefined
+              ? t("Rendering Mermaid diagram…")
+              : t("Could not render Mermaid diagram. {0}", currentError)}
           </span>
-          {current?.error === undefined ? null : (
+          {currentError === undefined ? null : (
             <button
               type="button"
               className="shrink-0 rounded px-2 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={() => setAttempt((value) => value + 1)}
+              onClick={() => {
+                setState((previous) =>
+                  previous.error === undefined
+                    ? previous
+                    : {
+                        ...(previous.svg === undefined
+                          ? {}
+                          : { svg: previous.svg }),
+                        ...(previous.renderedCode === undefined
+                          ? {}
+                          : { renderedCode: previous.renderedCode }),
+                      },
+                )
+                setAttempt((value) => value + 1)
+              }}
             >
-              Retry diagram
+              {t("Retry diagram")}
             </button>
           )}
         </div>
       ) : null}
-      {current?.image && !showSource ? (
-        <div className="overflow-x-auto p-3">
-          <button
-            type="button"
-            aria-label="Expand Mermaid diagram"
-            className="block w-full cursor-zoom-in rounded focus-visible:ring-2 focus-visible:ring-ring"
-            onClick={() => setExpandedImage(current.image)}
-          >
-            <img
-              src={current.image}
-              alt="Mermaid diagram"
-              className="mx-auto h-auto max-w-full"
-              onError={() =>
-                setResult({
-                  source,
-                  theme,
-                  attempt,
-                  error: "The rendered image could not be displayed.",
-                })
-              }
-            />
-          </button>
-        </div>
+      {showDiagram ? (
+        <div
+          ref={svgContainerRef}
+          data-find-ignore
+          className="mermaid-diagram overflow-x-auto p-3"
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: pele SVG output is sanitized through DOMPurify with strict SVG-only tags and no links or images.
+          dangerouslySetInnerHTML={{ __html: visibleSvg }}
+        />
       ) : (
         <pre className="m-0 overflow-x-auto rounded-none border-0 p-3">
           <code>{source}</code>
         </pre>
       )}
-      {current?.image && expandedImage === current.image
+      {visibleSvg !== undefined && expandedImage !== undefined
         ? createPortal(
             <div data-find-ignore>
               <ImageLightbox
-                src={current.image}
-                name="Mermaid diagram"
+                src={expandedImage}
+                name={t("Mermaid diagram")}
                 onClose={() => setExpandedImage(undefined)}
               />
             </div>,

@@ -284,7 +284,7 @@ it("keeps a streaming child Mermaid answer as source until the answer completes"
   expect(container.querySelector("pre")?.textContent).toContain("A[")
   expect(screen.queryByText(/Rendering Mermaid diagram/)).toBeNull()
   expect(screen.queryByText(/Could not render Mermaid diagram/)).toBeNull()
-  expect(screen.queryByRole("img", { name: "Mermaid diagram" })).toBeNull()
+  expect(container.querySelector(".mermaid-diagram svg")).toBeNull()
 })
 
 it("replays a child with readable markdown answers and disclosed activity without changing the parent", () => {
