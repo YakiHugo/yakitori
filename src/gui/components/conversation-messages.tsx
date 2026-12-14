@@ -410,7 +410,12 @@ type TurnRun =
       id: string
       entries: readonly ExecutionEntry[]
     }>
-  | Readonly<{ kind: "output"; id: string; entry: ExecutionEntry | ToolMedia }>
+  | Readonly<{
+      kind: "activity_media"
+      id: string
+      entry: ToolMedia
+    }>
+  | Readonly<{ kind: "output"; id: string; entry: ExecutionEntry }>
   | Readonly<{ kind: "replies"; id: string }>
 
 const TurnBlock = memo(
@@ -528,6 +533,8 @@ const TurnBlock = memo(
           : undefined),
       [finalAnswer, unmarked, settledUnmarked, livePieces],
     )
+    const hasDeferredActivity =
+      activityPage !== undefined && activityPage !== "loaded"
     const { visibleAnswer, runs, reasoning } = useMemo(() => {
       const answerInBlock = entries.some(
         (entry) =>
@@ -556,6 +563,27 @@ const TurnBlock = memo(
           if (previewed) answerItemIds.add(entry.itemId)
         }
       }
+      const standaloneCompaction =
+        !hasDeferredActivity &&
+        entries.length > 0 &&
+        entries.every((entry) => entry.kind === "compaction")
+      let lastActivityIndex = -1
+      for (let index = entries.length - 1; index >= 0; index--) {
+        const entry = entries[index]
+        if (entry === undefined) continue
+        if (
+          entry.kind === "image_output" ||
+          entry.kind === "turn_terminal" ||
+          (entry.kind === "assistant" &&
+            (answerItemIds.has(entry.itemId) || entry.refusal)) ||
+          (entry.kind === "reasoning" &&
+            (entry.format === "redacted" ||
+              (!entry.incomplete && entry.text.trim().length === 0)))
+        )
+          continue
+        lastActivityIndex = index
+        break
+      }
       const runs: TurnRun[] = []
       // The approval already contains the command. A requested tool hasn't
       // started running while its corresponding permission is outstanding.
@@ -578,14 +606,19 @@ const TurnBlock = memo(
         })
         activity = []
       }
-      const pushOutput = (entry: ExecutionEntry | ToolMedia) => {
+      const pushActivityMedia = (entry: ToolMedia) => {
+        flushActivity()
+        runs.push({
+          kind: "activity_media",
+          id: `media:${entry.toolCallId}`,
+          entry,
+        })
+      }
+      const pushOutput = (entry: ExecutionEntry) => {
         flushActivity()
         runs.push({
           kind: "output",
-          id:
-            entry.kind === "tool_media"
-              ? `media:${entry.toolCallId}`
-              : executionEntryKey(entry),
+          id: executionEntryKey(entry),
           entry,
         })
       }
@@ -594,7 +627,7 @@ const TurnBlock = memo(
         prose = []
         if (part !== undefined) pushOutput(part.entry)
       }
-      for (const entry of entries) {
+      for (const [index, entry] of entries.entries()) {
         if (entry.kind === "reasoning" && entry.format === "redacted") continue
         if (
           entry.kind === "tool" &&
@@ -608,10 +641,14 @@ const TurnBlock = memo(
           continue
         }
         flushAnswer()
+        const finalImage =
+          entry.kind === "image_output" &&
+          (finalAnswer === undefined || answerInBlock) &&
+          index > lastActivityIndex
         const pinned =
           entry.kind === "turn_terminal" ||
-          entry.kind === "compaction" ||
-          entry.kind === "image_output" ||
+          (entry.kind === "compaction" && standaloneCompaction) ||
+          finalImage ||
           (entry.kind === "assistant" && entry.refusal) ||
           (entry.kind === "permission" && entry.state !== "resolved") ||
           (entry.kind === "tool" &&
@@ -630,7 +667,7 @@ const TurnBlock = memo(
             (part) => part.type !== "text",
           )
           if (parts !== undefined && parts.length > 0)
-            pushOutput({
+            pushActivityMedia({
               kind: "tool_media",
               toolCallId: entry.toolCallId,
               parts,
@@ -647,6 +684,8 @@ const TurnBlock = memo(
     }, [
       entries,
       answer,
+      finalAnswer,
+      hasDeferredActivity,
       active,
       presentLiveAnswer,
       settledUnmarked,
@@ -663,8 +702,6 @@ const TurnBlock = memo(
       : undefined
     // Live activity is visible, but completion starts with the process closed.
     const expanded = completed ? activityExpanded : !liveActivityCollapsed
-    const hasDeferredActivity =
-      activityPage !== undefined && activityPage !== "loaded"
     const firstActivity = runs.findIndex((run) => run.kind === "activity")
     const layout: readonly TurnRun[] =
       firstActivity < 0 && hasDeferredActivity
@@ -685,8 +722,11 @@ const TurnBlock = memo(
       )
     }
     const activityIds = rows.flatMap((run, index) =>
-      run.kind === "activity" ? [`${contentId}-${index}`] : [],
+      run.kind === "activity" || run.kind === "activity_media"
+        ? [`${contentId}-${index}`]
+        : [],
     )
+    const firstActivityIndex = rows.findIndex((run) => run.kind === "activity")
     const hasDisclosure = activityIds.length > 0
     const [loadingActivity, setLoadingActivity] = useState(false)
     const [activityError, setActivityError] = useState<string>()
@@ -792,20 +832,27 @@ const TurnBlock = memo(
             ))
           if (run.kind === "output") {
             const entry = run.entry
-            return entry.kind === "tool_media" ? (
-              <ToolResultParts
-                key={run.id}
-                label={t("Tool attachments")}
-                parts={entry.parts}
-                toolCallId={entry.toolCallId}
-                apiBase={apiBase}
-              />
-            ) : (
-              <EntryCell key={run.id} entry={entry} />
-            )
+            return <EntryCell key={run.id} entry={entry} />
           }
+          if (run.kind === "activity_media")
+            return (
+              <TranscriptDisclosureContent
+                key={run.id}
+                id={`${contentId}-${index}`}
+                open={expanded}
+                className="conversation-disclosure"
+                refreshWhenClosed={completed}
+              >
+                <ToolResultParts
+                  label={t("Tool attachments")}
+                  parts={run.entry.parts}
+                  toolCallId={run.entry.toolCallId}
+                  apiBase={apiBase}
+                />
+              </TranscriptDisclosureContent>
+            )
           const activity = groupConversationActivity(run.entries)
-          const firstDisclosure = activityIds[0] === `${contentId}-${index}`
+          const firstDisclosure = index === firstActivityIndex
           return (
             <TranscriptDisclosureContent
               key={run.id}
