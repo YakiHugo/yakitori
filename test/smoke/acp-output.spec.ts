@@ -34,7 +34,7 @@ test("shows ACP images and resources live and after reopening", async ({
     exact: true,
   })
   const history = page.getByRole("region", { name: "Response", exact: true })
-  const checkImage = async (response: Locator) => {
+  const checkImage = async (response: Locator, toolImageVisible: boolean) => {
     const image = response.getByRole("img", { name: "Engine image" })
     await expect(image).toBeVisible()
     await expect
@@ -42,9 +42,9 @@ test("shows ACP images and resources live and after reopening", async ({
         image.evaluate((node) => (node as HTMLImageElement).naturalWidth),
       )
       .toBe(1)
-    await expect(
-      response.getByRole("img", { name: "Tool image" }),
-    ).toBeVisible()
+    const toolImage = response.getByRole("img", { name: "Tool image" })
+    if (toolImageVisible) await expect(toolImage).toBeVisible()
+    else await expect(toolImage).toBeHidden()
   }
   const checkSources = async () => {
     await expect(history.getByText("Embedded engine notes")).toBeVisible()
@@ -66,7 +66,7 @@ test("shows ACP images and resources live and after reopening", async ({
     const initialEditor = await editor.elementHandle()
     await editor.fill("output-media")
     await editor.press("Enter")
-    await checkImage(live)
+    await checkImage(live, true)
     await expect(editor).toBeFocused()
     expect(
       await initialEditor.evaluate((node) => node === document.activeElement),
@@ -75,7 +75,7 @@ test("shows ACP images and resources live and after reopening", async ({
     await expect(
       live.getByRole("button", { name: /^Thought for / }),
     ).toBeVisible()
-    await checkImage(history)
+    await checkImage(history, false)
     await checkSources()
     await page.getByRole("button", { name: "Session context" }).click()
     const context = page.getByRole("dialog", { name: "Session context" })
@@ -135,12 +135,15 @@ test("shows ACP images and resources live and after reopening", async ({
     await server.stop()
     server = await start(port)
     await page.reload()
-    await checkImage(history)
+    await checkImage(history, false)
     await checkSources()
     const reopened = history.filter({
       has: page.getByText("The ACP resource is ready.", { exact: true }),
     })
     await reopened.getByRole("button", { name: /^Worked for/ }).click()
+    await expect(
+      reopened.getByRole("img", { name: "Tool image" }),
+    ).toBeVisible()
     const timeline = reopened
       .getByRole("list", { name: "Agent activity" })
       .first()
