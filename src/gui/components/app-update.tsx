@@ -11,7 +11,7 @@ import type { DesktopUpdateState } from "../../protocol/desktop-update.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import "../styles/app-update.css"
 
-type UpdateAction = "getState" | "check" | "download" | "install"
+type UpdateAction = "getState" | "check" | "build" | "install"
 type TransportError = { message: string; retry: UpdateAction }
 
 export function AppUpdate({
@@ -135,36 +135,19 @@ export function AppUpdate({
   const ready = state?.phase === "ready"
   const busy =
     pending !== undefined ||
-    state?.phase === "downloading" ||
-    state?.phase === "preparing" ||
+    state?.phase === "building" ||
     state?.phase === "installing"
   const title = failed
     ? t("Update failed")
     : ready
       ? t("Restart to update")
-      : state?.phase === "downloading"
-        ? t("Downloading update")
-        : state?.phase === "preparing"
-          ? t("Preparing update")
-          : state?.phase === "installing"
-            ? t("Installing update")
-            : t("Update available")
+      : state?.phase === "building"
+        ? t("Building update")
+        : state?.phase === "installing"
+          ? t("Installing update")
+          : t("Update available")
   const current = state && "current" in state ? state.current : undefined
   const release = state && "release" in state ? state.release : undefined
-  const percent =
-    state?.phase === "downloading" && state.totalBytes > 0
-      ? Math.min(
-          100,
-          Math.max(
-            0,
-            Math.round(
-              ((state.downloadedBytes + (state.reusedBytes ?? 0)) /
-                state.totalBytes) *
-                100,
-            ),
-          ),
-        )
-      : undefined
 
   // Move just the button so a layout change preserves pending requests and retries.
   const button = (
@@ -211,34 +194,28 @@ export function AppUpdate({
                 <div>
                   <dt>{t("Current")}</dt>
                   <dd>
-                    {current.commit.slice(0, 7)} ·{" "}
-                    {current.channel === "local"
-                      ? t("Local build")
-                      : t("Build {0}", current.buildNumber)}
+                    <code>{current.commit.slice(0, 7)}</code>
+                    {current.dirty && ` · ${t("Uncommitted changes")}`}
                   </dd>
                 </div>
                 {release && (
                   <div>
                     <dt>{t("New")}</dt>
                     <dd>
-                      {release.commit.slice(0, 7)} ·{" "}
-                      {release.source === "local"
-                        ? t("Local source")
-                        : t("Build {0}", release.buildNumber)}
+                      <code>{release.commit.slice(0, 7)}</code>
+                      {release.dirty && ` · ${t("Uncommitted changes")}`}
                     </dd>
                   </div>
                 )}
               </dl>
             )}
-            {current?.channel === "local" &&
-              current.dirty &&
-              release?.source !== "local" && (
-                <p className="app-update-warning">
-                  {t(
-                    "This local build has uncommitted changes. Updating replaces this local build.",
-                  )}
-                </p>
-              )}
+            {current?.dirty && (
+              <p className="app-update-warning">
+                {t(
+                  "This local build has uncommitted changes. Updating replaces this local build.",
+                )}
+              </p>
+            )}
             {failed ? (
               <>
                 <p role="alert" className="app-update-warning">
@@ -274,32 +251,19 @@ export function AppUpdate({
             ) : busy ? (
               <div className="app-update-progress">
                 <p role="status">
-                  {state?.phase === "downloading"
-                    ? `Downloading update${percent === undefined ? "…" : ` · ${percent}%`}`
-                    : state?.phase === "installing"
-                      ? t("Restarting Yakitori…")
-                      : release?.source === "local"
-                        ? t("Building local update…")
-                        : t("Preparing update…")}
+                  {state?.phase === "installing"
+                    ? t("Restarting Yakitori…")
+                    : t("Building update…")}
                 </p>
-                {state?.phase === "downloading" &&
-                  (state.reusedBytes ?? 0) > 0 && (
-                    <p>
-                      {Math.round((state.reusedBytes ?? 0) / 1024 / 1024)}{" "}
-                      {t("MiB reused from this device")}
-                    </p>
-                  )}
-                <progress aria-label={title} max={100} value={percent} />
+                <progress aria-label={title} />
               </div>
             ) : (
               <button
                 type="button"
                 className="app-update-action"
-                onClick={() => void run("download")}
+                onClick={() => void run("build")}
               >
-                {release?.source === "local"
-                  ? t("Build local update")
-                  : t("Download update")}
+                {t("Build update")}
               </button>
             )}
           </div>,

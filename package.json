@@ -17,8 +17,6 @@
     "start": "pnpm build && electron .",
     "package": "node scripts/package-desktop-runtime.ts",
     "build:package": "node scripts/build-desktop.ts",
-    "app:install": "node scripts/install-app.ts workspace",
-    "app:update": "node scripts/install-app.ts main",
     "codex:sync": "node scripts/sync-codex-version.ts",
     "dev:gui": "vite --host 127.0.0.1 --strictPort",
     "dev:server": "pnpm build:computer && node src/server/start.ts",

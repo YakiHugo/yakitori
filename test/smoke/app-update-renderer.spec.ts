@@ -13,11 +13,11 @@ import type {
 import { createSmokeEnvironment } from "./fixtures.ts"
 
 type UpdateSmoke = {
-  calls: ("download" | "install" | "check")[]
+  calls: ("build" | "install" | "check")[]
   emit(state: DesktopUpdateState): void
 }
 
-test("desktop update control guides download, retry, and explicit restart in the browser renderer", async ({
+test("desktop update control guides build, retry, and explicit restart in the browser renderer", async ({
   page,
 }, testInfo) => {
   const environment = await createSmokeEnvironment()
@@ -34,9 +34,6 @@ test("desktop update control guides download, retry, and explicit restart in the
       version: "0.0.0",
       commit: "abcdef0123456789abcdef0123456789abcdef01",
       dirty: true,
-      channel: "local",
-      buildNumber: 41,
-      buildAttempt: 1,
       builtAt: "2026-11-14T00:00:00Z",
       platform: "darwin",
       arch: "arm64",
@@ -44,10 +41,7 @@ test("desktop update control guides download, retry, and explicit restart in the
     const release: DesktopUpdateRelease = {
       version: "0.0.0",
       commit: "123456789abcdef0123456789abcdef0123456789",
-      buildNumber: 42,
-      buildAttempt: 1,
-      publishedAt: "2026-11-15T00:00:00Z",
-      releaseUrl: "https://example.test/releases/42",
+      dirty: false,
     }
     let state: DesktopUpdateState = { phase: "available", current, release }
     const listeners = new Set<(state: DesktopUpdateState) => void>()
@@ -70,15 +64,9 @@ test("desktop update control guides download, retry, and explicit restart in the
       async check() {
         smoke.calls.push("check")
       },
-      async download() {
-        smoke.calls.push("download")
-        smoke.emit({
-          phase: "downloading",
-          current,
-          release,
-          downloadedBytes: 25,
-          totalBytes: 100,
-        })
+      async build() {
+        smoke.calls.push("build")
+        smoke.emit({ phase: "building", current, release })
       },
       async install() {
         smoke.calls.push("install")
@@ -147,8 +135,8 @@ test("desktop update control guides download, retry, and explicit restart in the
     await available.click()
     await expect(popover).toBeFocused()
     await expect(popover).toBeInViewport({ ratio: 1 })
-    await expect(popover).toContainText("abcdef0 · Local build")
-    await expect(popover).toContainText("1234567 · Build 42")
+    await expect(popover).toContainText("abcdef0 · Uncommitted changes")
+    await expect(popover).toContainText("1234567")
     await expect(popover).toContainText("Updating replaces this local build.")
     const availableScreenshot = testInfo.outputPath("app-update-available.png")
     await page.screenshot({ path: availableScreenshot })
@@ -162,7 +150,7 @@ test("desktop update control guides download, retry, and explicit restart in the
     await expect(available).toBeFocused()
     await available.click()
     await page
-      .getByRole("button", { name: "Download update", exact: true })
+      .getByRole("button", { name: "Build update", exact: true })
       .click()
     await expect
       .poll(() =>
@@ -170,39 +158,25 @@ test("desktop update control guides download, retry, and explicit restart in the
           () => (Reflect.get(window, "appUpdateSmoke") as UpdateSmoke).calls,
         ),
       )
-      .toEqual(["download"])
+      .toEqual(["build"])
     await expect(
-      page.getByRole("progressbar", { name: "Downloading update" }),
-    ).toHaveAttribute("value", "25")
-
-    await page.evaluate(() => {
-      const smoke = Reflect.get(window, "appUpdateSmoke") as UpdateSmoke
-      const bridge = window.yakitoriDesktop?.updates
-      if (!bridge) throw new Error("Missing update bridge")
-      return bridge.getState().then((state) => {
-        if (state.phase !== "downloading")
-          throw new Error("Expected active download")
-        smoke.emit({ ...state, downloadedBytes: 75 })
-      })
-    })
-    await expect(
-      page.getByRole("progressbar", { name: "Downloading update" }),
-    ).toHaveAttribute("value", "75")
+      page.getByRole("progressbar", { name: "Building update" }),
+    ).toBeVisible()
+    await expect(page.getByRole("status")).toHaveText("Building update…")
     await page.evaluate(async () => {
       const state = await window.yakitoriDesktop?.updates.getState()
-      if (state?.phase !== "downloading")
-        throw new Error("Missing active download")
+      if (state?.phase !== "building") throw new Error("Missing active build")
       const smoke = Reflect.get(window, "appUpdateSmoke") as UpdateSmoke
       smoke.emit({
         phase: "error",
         current: state.current,
         release: state.release,
-        message: "The connection was interrupted. Try downloading again.",
-        retry: "download",
+        message: "Local build failed. See local-build.log.",
+        retry: "build",
       })
     })
     await expect(page.getByRole("alert")).toHaveText(
-      "The connection was interrupted. Try downloading again.",
+      "Local build failed. See local-build.log.",
     )
     await page.getByRole("button", { name: "Retry", exact: true }).click()
     await expect
@@ -211,15 +185,14 @@ test("desktop update control guides download, retry, and explicit restart in the
           () => (Reflect.get(window, "appUpdateSmoke") as UpdateSmoke).calls,
         ),
       )
-      .toEqual(["download", "download"])
+      .toEqual(["build", "build"])
     await expect(
-      page.getByRole("progressbar", { name: "Downloading update" }),
-    ).toHaveAttribute("value", "25")
+      page.getByRole("progressbar", { name: "Building update" }),
+    ).toBeVisible()
 
     await page.evaluate(async () => {
       const state = await window.yakitoriDesktop?.updates.getState()
-      if (state?.phase !== "downloading")
-        throw new Error("Missing active download")
+      if (state?.phase !== "building") throw new Error("Missing active build")
       const smoke = Reflect.get(window, "appUpdateSmoke") as UpdateSmoke
       smoke.emit({
         phase: "ready",
@@ -239,7 +212,7 @@ test("desktop update control guides download, retry, and explicit restart in the
           () => (Reflect.get(window, "appUpdateSmoke") as UpdateSmoke).calls,
         ),
       )
-      .toEqual(["download", "download"])
+      .toEqual(["build", "build"])
     const readyScreenshot = testInfo.outputPath("app-update-ready.png")
     await page.screenshot({ path: readyScreenshot })
     await testInfo.attach("Update ready", {
@@ -255,7 +228,7 @@ test("desktop update control guides download, retry, and explicit restart in the
           () => (Reflect.get(window, "appUpdateSmoke") as UpdateSmoke).calls,
         ),
       )
-      .toEqual(["download", "download", "install"])
+      .toEqual(["build", "build", "install"])
     await expect(
       footer.getByRole("button", { name: "Installing update", exact: true }),
     ).toBeDisabled()

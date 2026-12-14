@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
   updates: {
     getState: () => ipcRenderer.invoke("yakitori:update-state-get"),
     check: () => ipcRenderer.invoke("yakitori:update-check"),
-    download: () => ipcRenderer.invoke("yakitori:update-download"),
+    build: () => ipcRenderer.invoke("yakitori:update-build"),
     install: () => ipcRenderer.invoke("yakitori:update-install"),
     onState(listener) {
       const handler = (_event, state) => listener(state)

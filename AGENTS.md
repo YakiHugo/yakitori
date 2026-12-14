@@ -94,9 +94,7 @@ locally only when the user explicitly requests local acceptance.
 Use isolated homes, fixture credentials and loopback endpoints for tests.
 Live provider checks need separate authorization, cost bounds and reporting.
 
-For requested local installs, `pnpm app:install` builds the current checkout
-including uncommitted edits. `pnpm app:update` builds the latest `origin/main`
-locally in a separate worktree. Both replace the installed app.
+Installed apps update themselves from the app menu's local workspace source.
 
 ## Test design
 

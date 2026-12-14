@@ -256,40 +256,34 @@ The build writes the GUI to `dist/gui`, and the Electron main bundle plus
 sidecar server entry to `dist/desktop`. `pnpm package` produces an unsigned, unnotarized,
 unpacked app under `release/`.
 
-### Installing the current workspace
+### Installing the app
 
-To build, package, and install the code in your current checkout, including
-uncommitted changes:
+Installation targets Apple Silicon macOS 14+ and requires Xcode Command Line
+Tools for local builds. If the local signing identity is missing, run
+`pnpm setup:computer-signing` once to create it in your Keychain.
+
+For the first installation, package the app and copy it to `/Applications`:
 
 ```sh
-pnpm app:install
+pnpm package
+ditto release/mac-arm64/Yakitori.app /Applications/Yakitori.app
 ```
 
-Quit Yakitori before installing, then reopen `/Applications/Yakitori.app`.
-This builds in the current checkout; packaging restores native modules for
-ordinary Node development and tests afterward. `pnpm package` only creates
-the app under `release/` without installing it.
+Packaging restores native modules for ordinary Node development and tests
+afterward.
+
+### Updating
+
+Choose **Use Local Workspace for Updates…** in the Yakitori app menu and
+select your Yakitori checkout. The update control in the sidebar builds that
+checkout, keeps the installed signing identity of the native helpers so their
+macOS privacy permissions remain valid, and replaces the app after Yakitori
+quits. Build output is logged to `local-build.log` in the app's user data
+directory.
 
 Yakitori checks the official `@openai/codex` release metadata at runtime for
 connected Codex accounts. New models can appear without reinstalling the app.
 Use `pnpm codex:sync` to update the bundled fallback for offline startup.
-
-Installation currently targets Apple Silicon macOS 14+ and requires Xcode
-Command Line Tools for local builds. If the local signing identity is missing,
-run `pnpm setup:computer-signing` once to create it in your Keychain.
-Set `YAKITORI_INSTALL_TARGET` to use a destination other than
-`/Applications/Yakitori.app`.
-
-### Updating to the latest main build
-
-Fetch `origin/main`, build it locally, and install the result to `/Applications`.
-Updates reuse a dedicated worktree in the user cache so dependencies, Swift
-builds, and desktop packaging outputs persist between runs. Your development
-checkout stays separate.
-
-```sh
-pnpm app:update
-```
 
 ## Export a session
 

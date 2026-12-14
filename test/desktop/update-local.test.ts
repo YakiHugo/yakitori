@@ -137,7 +137,6 @@ const metadata = {
   repository: "YakiHugo/yakitori",
   version: JSON.parse(readFileSync("package.json", "utf8")).version,
   commit, dirty: process.env.YAKITORI_TEST_WRONG_DIRTY ? false : dirty,
-  channel: "local", buildNumber: 0, buildAttempt: 0,
   builtAt: "2026-11-16T00:00:00Z", platform: "darwin", arch: "arm64",
 }
 const resources = path.join("release", "mac-arm64", "Yakitori.app", "Contents", "Resources")
@@ -191,7 +190,6 @@ it.each([
       commit: value.commit,
       dirty: true,
       version: "2.3.4",
-      channel: "local",
     })
     const { stdout } = await exec("/usr/bin/tar", ["-tf", options.archivePath])
     expect(stdout).toContain("Yakitori.app/Contents/Resources/build-info.json")
@@ -200,13 +198,10 @@ it.each([
     return { appPath }
   })
   const checked = await checkLocalDesktopUpdate(value)
-  expect(checked.release).toMatchObject({
-    source: "local",
+  expect(checked.release).toEqual({
     version: "2.3.4",
     commit: value.commit,
-    buildNumber: 0,
-    buildAttempt: 0,
-    releaseUrl: "",
+    dirty: true,
   })
   expect(prepareDesktopUpdate).not.toHaveBeenCalled()
   const result = await checked.prepare(

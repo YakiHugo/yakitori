@@ -15,9 +15,6 @@ const current: DesktopBuildInfo = {
   version: "0.0.0",
   commit: "abcdef0123456789",
   dirty: false,
-  channel: "main",
-  buildNumber: 41,
-  buildAttempt: 1,
   builtAt: "2026-11-14T12:00:00Z",
   platform: "darwin",
   arch: "arm64",
@@ -25,10 +22,7 @@ const current: DesktopBuildInfo = {
 const release: DesktopUpdateRelease = {
   version: "0.0.0",
   commit: "123456789abcdef0",
-  buildNumber: 42,
-  buildAttempt: 1,
-  publishedAt: "2026-11-15T12:00:00Z",
-  releaseUrl: "https://example.com/releases/42",
+  dirty: false,
 }
 
 function desktop(initial: DesktopUpdateState) {
@@ -39,7 +33,7 @@ function desktop(initial: DesktopUpdateState) {
   const bridge = {
     getState: vi.fn(async () => initial),
     check: vi.fn(async () => {}),
-    download: vi.fn(async () => {}),
+    build: vi.fn(async () => {}),
     install: vi.fn(async () => {}),
     onState: vi.fn((next: (state: DesktopUpdateState) => void) => {
       listener = next
@@ -111,77 +105,49 @@ it("keeps a newer desktop event when the initial snapshot arrives late", async (
   expect(screen.queryByRole("button", { name: "Update available" })).toBeNull()
 })
 
-it("shows build details and warns before replacing a dirty local build", async () => {
+it("shows source revisions, warns before replacing a dirty build and builds on request", async () => {
   const user = userEvent.setup()
   const { bridge } = desktop({
     phase: "available",
-    current: { ...current, channel: "local", dirty: true },
-    release,
+    current: { ...current, dirty: true },
+    release: { ...release, dirty: true },
   })
   render(<AppUpdate />)
   await user.click(
     await screen.findByRole("button", { name: "Update available" }),
   )
-  expect(screen.getByRole("dialog").textContent).toContain("abcdef0 · Local build")
-  expect(screen.getByRole("dialog").textContent).toContain("1234567 · Build 42")
+  const dialog = screen.getByRole("dialog").textContent
+  expect(dialog).toContain("abcdef0 · Uncommitted changes")
+  expect(dialog).toContain("1234567 · Uncommitted changes")
   expect(screen.getByText(/Updating replaces this local build/)).toBeTruthy()
-  await user.click(screen.getByRole("button", { name: "Download update" }))
-  expect(bridge.download).toHaveBeenCalledOnce()
+  await user.click(screen.getByRole("button", { name: "Build update" }))
+  expect(bridge.build).toHaveBeenCalledOnce()
   expect(bridge.install).not.toHaveBeenCalled()
 })
 
-it("offers a local build action without describing it as a download", async () => {
+it("shows clean revisions without a replacement warning", async () => {
   const user = userEvent.setup()
-  const { bridge, emit } = desktop({
-    phase: "available",
-    current: { ...current, channel: "local", dirty: true },
-    release: { ...release, source: "local" },
-  })
-  render(<AppUpdate />)
-  await user.click(await screen.findByRole("button", { name: "Update available" }))
-  expect(screen.queryByRole("button", { name: "Download update" })).toBeNull()
-  expect(screen.queryByText(/Updating replaces this local build/)).toBeNull()
-  await user.click(screen.getByRole("button", { name: "Build local update" }))
-  expect(bridge.download).toHaveBeenCalledOnce()
-  expect(bridge.install).not.toHaveBeenCalled()
-  emit({ phase: "preparing", current, release: { ...release, source: "local" } })
-  expect(screen.getByRole("status").textContent).toBe("Building local update…")
-})
-
-it("includes verified reused content in progress and reports local reuse", async () => {
-  const user = userEvent.setup()
-  desktop({
-    phase: "downloading",
-    current,
-    release,
-    downloadedBytes: 25 * 1024 * 1024,
-    reusedBytes: 50 * 1024 * 1024,
-    totalBytes: 100 * 1024 * 1024,
-  })
-  render(<AppUpdate />)
-  await user.click(await screen.findByRole("button", { name: "Downloading update" }))
-  expect(screen.getByRole("progressbar").getAttribute("value")).toBe("75")
-  expect(screen.getByText("50 MiB reused from this device")).toBeTruthy()
-})
-
-it("reports download percentages and indeterminate preparation", async () => {
-  const user = userEvent.setup()
-  const { emit } = desktop({
-    phase: "downloading",
-    current,
-    release,
-    downloadedBytes: 25,
-    totalBytes: 100,
-  })
+  desktop({ phase: "available", current, release })
   render(<AppUpdate />)
   await user.click(
-    await screen.findByRole("button", { name: "Downloading update" }),
+    await screen.findByRole("button", { name: "Update available" }),
   )
-  expect(screen.getByRole("progressbar").getAttribute("value")).toBe("25")
-  expect(screen.getByRole("status").textContent).toContain("25%")
-  emit({ phase: "preparing", current, release })
-  expect(screen.getByRole("status").textContent).toBe("Preparing update…")
+  expect(screen.getByRole("dialog").textContent).not.toContain(
+    "Uncommitted changes",
+  )
+  expect(screen.queryByText(/Updating replaces this local build/)).toBeNull()
+})
+
+it("reports an indeterminate build in progress", async () => {
+  const user = userEvent.setup()
+  desktop({ phase: "building", current, release })
+  render(<AppUpdate />)
+  await user.click(
+    await screen.findByRole("button", { name: "Building update" }),
+  )
+  expect(screen.getByRole("status").textContent).toBe("Building update…")
   expect(screen.getByRole("progressbar").hasAttribute("value")).toBe(false)
+  expect(screen.queryByRole("button", { name: "Build update" })).toBeNull()
 })
 
 it("requires explicit restart confirmation and disables installation in progress", async () => {
@@ -209,7 +175,7 @@ it("requires explicit restart confirmation and disables installation in progress
 
 it.each([
   "check",
-  "download",
+  "build",
   "install",
 ] as const)("retries a failed %s with its visible error", async (retry) => {
   const user = userEvent.setup()
@@ -230,22 +196,20 @@ it.each([
 it("shows rejected action requests and allows retrying the same operation", async () => {
   const user = userEvent.setup()
   const { bridge } = desktop({ phase: "available", current, release })
-  bridge.download.mockRejectedValueOnce(new Error("Desktop connection lost"))
+  bridge.build.mockRejectedValueOnce(new Error("Desktop connection lost"))
   render(<AppUpdate />)
   await user.click(
     await screen.findByRole("button", { name: "Update available" }),
   )
-  await user.click(screen.getByRole("button", { name: "Download update" }))
+  await user.click(screen.getByRole("button", { name: "Build update" }))
   expect((await screen.findByRole("alert")).textContent).toBe(
     "Desktop connection lost",
   )
   await user.click(screen.getByRole("button", { name: "Retry" }))
   await waitFor(() =>
-    expect(
-      screen.getByRole("button", { name: "Download update" }),
-    ).toBeTruthy(),
+    expect(screen.getByRole("button", { name: "Build update" })).toBeTruthy(),
   )
-  expect(bridge.download).toHaveBeenCalledTimes(2)
+  expect(bridge.build).toHaveBeenCalledTimes(2)
 })
 
 it("surfaces an initial bridge failure and reloads status on retry", async () => {
@@ -257,7 +221,7 @@ it("surfaces an initial bridge failure and reloads status on retry", async () =>
   expect(screen.getByRole("alert").textContent).toBe("Desktop unavailable")
   await user.click(screen.getByRole("button", { name: "Retry" }))
   expect(
-    await screen.findByRole("button", { name: "Download update" }),
+    await screen.findByRole("button", { name: "Build update" }),
   ).toBeTruthy()
 })
 
