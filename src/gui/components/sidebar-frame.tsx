@@ -7,6 +7,7 @@ import {
   useState,
 } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
+import type { UsageTarget } from "../lib/subscription-usage.ts"
 import {
   mainConversationMinWidth,
   sidebarIsDrawer,
@@ -27,12 +28,12 @@ import { SidebarDragSurface } from "./sidebar-drag.tsx"
 export function SidebarFrame({
   open,
   setOpen,
-  usageAccountId,
+  usageTarget,
   updateSlot,
 }: Readonly<{
   open: boolean
   setOpen(value: boolean): void
-  usageAccountId?: string | undefined
+  usageTarget?: UsageTarget | undefined
   updateSlot?: Ref<HTMLSpanElement>
 }>) {
   const { t } = useTranslation()
@@ -135,7 +136,7 @@ export function SidebarFrame({
           </SidebarDragSurface>
           <nav className="sidebar-footer" aria-label={t("App navigation")}>
             {open && !settingsOpen && (
-              <SidebarAccountUsage currentAccountId={usageAccountId} />
+              <SidebarAccountUsage target={usageTarget} placement="sidebar" />
             )}
             <span className="contents" ref={updateSlot} />
             <button

@@ -203,6 +203,14 @@ export type ApiProviderModel = {
   readonly imageDetailModes?: readonly ("high" | "original")[]
 }
 
+export type ApiRateLimitBucket = Readonly<{
+  name: string
+  usedPercent: number
+  resetsAt?: number
+  window?: string
+  group?: string
+}>
+
 export type ApiRateLimits =
   | Readonly<{
       status: "unavailable"
@@ -210,11 +218,7 @@ export type ApiRateLimits =
     }>
   | Readonly<{
       status: "available"
-      buckets: readonly Readonly<{
-        name: string
-        usedPercent: number
-        resetsAt?: number
-      }>[]
+      buckets: readonly ApiRateLimitBucket[]
     }>
 
 export type ApiProviderSummary = Readonly<{
@@ -258,6 +262,8 @@ export type ApiAccountFinancials =
 export type ApiSubscriptionSummary = Readonly<{
   provider: ApiSubscriptionProvider
   displayName: string
+  source?: "account" | "engine"
+  engineId?: string
   availability: "available" | "requires_login"
   credentialKind?: "api_key" | "oauth"
   plan?: string
@@ -268,6 +274,7 @@ export type ApiSubscriptionSummary = Readonly<{
 
 export type ApiReadSubscriptionRequest = Readonly<{
   provider: ApiSubscriptionProvider
+  refresh?: boolean
 }>
 
 export type ApiReadSubscriptionResponse = Readonly<{

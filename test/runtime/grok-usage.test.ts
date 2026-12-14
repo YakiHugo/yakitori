@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
-import { parseGrokUsage, readGrokUsage } from "../../src/runtime/providers/grok-usage.ts"
+import { LoginRequiredError } from "../../src/runtime/models/login-required.ts"
+import {
+  parseGrokUsage,
+  readGrokUsage,
+} from "../../src/runtime/providers/grok-usage.ts"
 
 describe("Grok subscription usage", () => {
   it("maps the current credits period and subscription tier", () => {
@@ -20,6 +24,7 @@ describe("Grok subscription usage", () => {
       buckets: [
         {
           name: "Grok · Weekly limit",
+          window: "Weekly",
           usedPercent: 42.5,
           resetsAt: Date.parse("2026-09-21T00:00:00Z"),
         },
@@ -91,5 +96,21 @@ describe("Grok subscription usage", () => {
         }),
       }),
     ).rejects.toThrow("Grok billing request failed with status 403.")
+  })
+
+  it("maps HTTP 401 responses to LoginRequiredError", async () => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response("unauthorized", { status: 401 }))
+    await expect(
+      readGrokUsage({
+        fetchFn,
+        resolveCredentials: async () => ({
+          accessToken: "expired-token",
+          userId: "user-1",
+          expiresAt: 2_000_000_000,
+        }),
+      }),
+    ).rejects.toBeInstanceOf(LoginRequiredError)
   })
 })

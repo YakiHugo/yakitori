@@ -54,6 +54,7 @@ export type RpcMethodContext = Readonly<{
   subscriptionUsage:
     | ((
         provider: ApiSubscriptionProvider,
+        refresh?: boolean,
       ) => Promise<ApiReadSubscriptionResponse>)
     | undefined
   userConfig: UserConfigStore | undefined

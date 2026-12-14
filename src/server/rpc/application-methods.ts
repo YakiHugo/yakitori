@@ -1126,7 +1126,14 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
       const record = requireParamsRecord(params, "subscription/read")
       if (typeof record.provider !== "string" || !record.provider.trim())
         throw invalidParams("provider must name a configured account.")
-      return { result: await context.subscriptionUsage(record.provider) }
+      if (record.refresh !== undefined && typeof record.refresh !== "boolean")
+        throw invalidParams("refresh must be a boolean.")
+      return {
+        result: await context.subscriptionUsage(
+          record.provider,
+          record.refresh,
+        ),
+      }
     },
   },
   {

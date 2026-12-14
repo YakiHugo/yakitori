@@ -219,6 +219,11 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
       throw new EngineRegistryError("force must be a boolean.")
     return registry.refreshCatalog(string(params, "engineId"), params.force)
   }),
+  entry("engine/usage", (registry, params) => {
+    if (params.refresh !== undefined && typeof params.refresh !== "boolean")
+      throw new EngineRegistryError("refresh must be a boolean.")
+    return registry.readUsage(string(params, "engineId"), params.refresh)
+  }),
   entry("engineSession/delete", (registry, params) =>
     registry.delete(string(params, "sessionId")),
   ),

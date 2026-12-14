@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, PanelLeft } from "lucide-react"
 import { type ReactNode, type Ref, useEffect } from "react"
 import { useNavigationHistory } from "../hooks/use-navigation-history.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import type { UsageTarget } from "../lib/subscription-usage.ts"
 import { useUiOverlayStore } from "../store/renderer-stores.ts"
 import { AppUpdate } from "./app-update.tsx"
 import { SidebarAccountUsage } from "./sidebar-account-usage.tsx"
@@ -12,7 +13,7 @@ export function WindowChrome({
   onToggleSidebar,
   heading,
   workspaceToolbar,
-  usageAccountId,
+  usageTarget,
   updateSlot,
 }: Readonly<{
   sidebarOpen: boolean
@@ -20,7 +21,7 @@ export function WindowChrome({
   onToggleSidebar(): void
   heading?: ReactNode
   workspaceToolbar?: ReactNode
-  usageAccountId?: string | undefined
+  usageTarget?: UsageTarget | undefined
   updateSlot: HTMLSpanElement | null
 }>) {
   const { t } = useTranslation()
@@ -115,7 +116,9 @@ export function WindowChrome({
       </nav>
       <div className="window-heading">{heading}</div>
       <AppUpdate sidebarTarget={updateSlot} />
-      {settingsOpen && <SidebarAccountUsage currentAccountId={usageAccountId} />}
+      {settingsOpen && (
+        <SidebarAccountUsage target={usageTarget} placement="titlebar" />
+      )}
       {workspaceToolbar}
     </header>
   )

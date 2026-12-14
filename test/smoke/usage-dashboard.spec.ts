@@ -237,6 +237,8 @@ test("Chinese dark mode keeps missing prices visible, preserves empty-period con
         result = {
           providers: [{ id: "work", configuration: { enabled: true } }],
         }
+      } else if (method === "engine/list") {
+        result = { engines: [] }
       } else if (method === "subscription/read") {
         result = {
           fetchedAt: asOf.getTime(),

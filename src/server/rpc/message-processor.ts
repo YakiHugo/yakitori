@@ -92,6 +92,7 @@ export type MessageProcessorOptions = Readonly<{
   previewModel?: ModelRoutePreviewer
   subscriptionUsage?: (
     provider: ApiSubscriptionProvider,
+    refresh?: boolean,
   ) => Promise<ApiReadSubscriptionResponse>
   userConfig?: UserConfigStore
   availableProviders?: readonly string[]
@@ -144,6 +145,7 @@ export class MessageProcessor {
   private readonly subscriptionUsage:
     | ((
         provider: ApiSubscriptionProvider,
+        refresh?: boolean,
       ) => Promise<ApiReadSubscriptionResponse>)
     | undefined
   private readonly userConfig: UserConfigStore | undefined

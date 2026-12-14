@@ -870,6 +870,19 @@ export class AcpEngine implements EngineAdapter {
     return this.sessions.get(binding.appSessionId)?.connected === true
   }
 
+  async requestExtension(
+    method: string,
+    params?: unknown,
+    timeoutMs = 15_000,
+  ): Promise<unknown> {
+    for (const session of this.sessions.values()) {
+      if (!session.connected || !session.connection) continue
+      if (this.connections.get(session.connection)?.closing) continue
+      return session.connection.request(method, params, timeoutMs)
+    }
+    return undefined
+  }
+
   canSteer(binding: EngineBinding): boolean {
     return this.sessions.get(binding.appSessionId)?.capabilities?.steer === true
   }
