@@ -10,7 +10,7 @@ import {
   useMemo,
   useState,
 } from "react"
-import type { Components } from "react-markdown"
+import type { Components, ExtraProps } from "react-markdown"
 import Markdown, { defaultUrlTransform } from "react-markdown"
 import rehypeKatex from "rehype-katex"
 import rehypeRaw from "rehype-raw"
@@ -64,7 +64,50 @@ const trustedHtmlSchema: Schema = {
     "*": [...(defaultSchema.attributes?.["*"] ?? []), "className", "data*"],
   },
 }
-const MarkdownStreamingContext = createContext(false)
+const MarkdownStreamingSourceContext = createContext<string | undefined>(
+  undefined,
+)
+
+function streamingFenceState(
+  node: ExtraProps["node"],
+  markdown: string | undefined,
+): Readonly<{ streaming: boolean; incompleteLastLine: boolean }> {
+  if (markdown === undefined)
+    return { streaming: false, incompleteLastLine: false }
+  const start = node?.position?.start.offset
+  const end = node?.position?.end.offset
+  if (start === undefined || end === undefined)
+    return { streaming: true, incompleteLastLine: false }
+  const block = markdown.slice(start, end)
+  const opening = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(block)?.[1]
+  if (opening === undefined)
+    return { streaming: false, incompleteLastLine: false }
+  const lineBreak = block.lastIndexOf("\n")
+  if (lineBreak === -1) return { streaming: true, incompleteLastLine: true }
+  const lastLine = block.slice(lineBreak + 1)
+  const closingMatch = /^([ \t>]*)(`{3,}|~{3,})[ \t\r]*$/.exec(lastLine)
+  if (closingMatch !== null) {
+    const [, closingPrefix = "", closing = ""] = closingMatch
+    let lineStart = start
+    while (
+      lineStart > 0 &&
+      markdown[lineStart - 1] !== "\n" &&
+      markdown[lineStart - 1] !== "\r"
+    )
+      lineStart -= 1
+    const quoteDepth = (prefix: string) => prefix.replace(/[^>]/g, "").length
+    if (
+      closing[0] === opening[0] &&
+      closing.length >= opening.length &&
+      quoteDepth(closingPrefix) === quoteDepth(markdown.slice(lineStart, start))
+    )
+      return { streaming: false, incompleteLastLine: false }
+  }
+  return {
+    streaming: true,
+    incompleteLastLine: !/^[ \t>]*\r?$/.test(lastLine),
+  }
+}
 
 function highlight(
   highlighter: HighlighterCore,
@@ -129,8 +172,14 @@ function FencedCode({
   )
 }
 
-function MarkdownPre({ children }: { readonly children?: ReactNode }) {
-  const streaming = useContext(MarkdownStreamingContext)
+function MarkdownPre({
+  node,
+  children,
+}: {
+  readonly node?: ExtraProps["node"]
+  readonly children?: ReactNode
+}) {
+  const streamingSource = useContext(MarkdownStreamingSourceContext)
   const codeProps = isValidElement(children)
     ? (children.props as { className?: unknown; children?: unknown })
     : undefined
@@ -141,11 +190,17 @@ function MarkdownPre({ children }: { readonly children?: ReactNode }) {
     typeof codeProps?.className === "string"
       ? /language-([\w#+-]+)/.exec(codeProps.className)?.[1]
       : undefined
-  return language?.toLowerCase() === "mermaid" ? (
-    <MermaidDiagram source={code} streaming={streaming} />
-  ) : (
-    <FencedCode code={code} language={language} />
-  )
+  if (language?.toLowerCase() === "mermaid") {
+    const fence = streamingFenceState(node, streamingSource)
+    return (
+      <MermaidDiagram
+        source={code}
+        streaming={fence.streaming}
+        incompleteLastLine={fence.incompleteLastLine}
+      />
+    )
+  }
+  return <FencedCode code={code} language={language} />
 }
 
 function parseFileHref(href: string): { path: string; line?: number } {
@@ -489,7 +544,7 @@ export const MarkdownView = memo(function MarkdownView({
   }, [allowRawHtml])
   return (
     <div className={cn("markdown", className)}>
-      <MarkdownStreamingContext value={streaming}>
+      <MarkdownStreamingSourceContext value={streaming ? text : undefined}>
         <Markdown
           remarkPlugins={remarkPlugins}
           rehypePlugins={rehypePlugins}
@@ -498,7 +553,7 @@ export const MarkdownView = memo(function MarkdownView({
         >
           {text}
         </Markdown>
-      </MarkdownStreamingContext>
+      </MarkdownStreamingSourceContext>
     </div>
   )
 })
