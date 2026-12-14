@@ -623,26 +623,102 @@ it("collapses completed process output and keeps the final answer visible", () =
   expect(screen.getByText("Final answer")).toBeDefined()
 })
 
-it("retains the completed compaction boundary when process activity is collapsed", () => {
+it("hides mid-turn compaction, tool media and earlier images when process activity is collapsed", () => {
+  const inlineImage = {
+    type: "image",
+    mediaType: "image/png",
+    data: "iVBORw0KGgo=",
+  } as const
   useSessionStore.setState({
     execution: {
       ...useSessionStore.getState().execution,
       entries: [
         ...entries.slice(0, -1),
         {
+          kind: "image_output",
+          itemId: "earlier_image",
+          turnId: "turn_1",
+          label: "Earlier image",
+          image: inlineImage,
+        },
+        {
+          ...readTool("tool_img", "capture.png"),
+          resultContent: [
+            { type: "text", text: "Read image: capture.png" },
+            inlineImage,
+          ],
+        },
+        {
           kind: "compaction",
           status: "completed",
           itemId: "compact",
           turnId: "turn_1",
+        },
+        {
+          kind: "image_output",
+          itemId: "final_image",
+          turnId: "turn_1",
+          label: "Final image",
+          image: inlineImage,
         },
         ...entries.slice(-1),
       ],
     },
   })
   render(<Transcript />)
-  expect(screen.getByText("Context compacted").closest("ol")).toBeNull()
+
+  expect(screen.queryByText("Context compacted")).toBeNull()
+  expect(screen.queryByRole("region", { name: "Tool attachments" })).toBeNull()
+  expect(screen.queryByAltText("Earlier image")).toBeNull()
+  expect(screen.getByAltText("Final image")).toBeDefined()
   expect(screen.getByText("Final answer")).toBeDefined()
   expect(screen.queryByText("Checking the implementation")).toBeNull()
+
+  const toggle = screen.getByRole("button", { name: /^Worked for/ })
+  fireEvent.click(toggle)
+
+  expect(screen.getByText("Context compacted").closest("ol")).not.toBeNull()
+  expect(
+    screen
+      .getByRole("region", { name: "Tool attachments" })
+      .closest("[hidden]"),
+  ).toBeNull()
+  expect(screen.getByAltText("Earlier image").closest("[hidden]")).toBeNull()
+
+  fireEvent.click(toggle)
+
+  expect(screen.getByText("Context compacted").closest("[hidden]")).not.toBeNull()
+  expect(screen.queryByRole("region", { name: "Tool attachments" })).toBeNull()
+  expect(
+    screen
+      .getByRole("region", { name: "Tool attachments", hidden: true })
+      .closest("[hidden]"),
+  ).not.toBeNull()
+  expect(
+    screen.getByAltText("Earlier image").closest("[hidden]"),
+  ).not.toBeNull()
+  expect(screen.getByAltText("Final image").closest("[hidden]")).toBeNull()
+  expect(screen.getByText("Final answer").closest("[hidden]")).toBeNull()
+})
+
+it("keeps a standalone manual compaction turn visible", () => {
+  useSessionStore.setState({
+    execution: {
+      ...useSessionStore.getState().execution,
+      entries: [
+        {
+          kind: "compaction",
+          status: "completed",
+          itemId: "compact_only",
+          turnId: "turn_1",
+        },
+      ],
+    },
+  })
+  render(<Transcript />)
+
+  expect(screen.getByText("Context compacted").closest("ol")).toBeNull()
+  expect(screen.getByText("Context compacted").closest("[hidden]")).toBeNull()
 })
 
 it("groups adjacent tool actions behind a deterministic collapsed summary", () => {

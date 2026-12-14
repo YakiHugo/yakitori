@@ -2720,7 +2720,7 @@ test("keeps provider refusal recognizable live and on reopened transcripts", asy
   await expect(completed.getByText(message, { exact: true })).toBeVisible()
 })
 
-test("keeps tool media visible and unique when activity collapses and history reopens", async ({
+test("hides tool media when activity collapses and restores it on expand and reopen", async ({
   page,
   renderingApp,
 }) => {
@@ -2745,13 +2745,14 @@ test("keeps tool media visible and unique when activity collapses and history re
   const image = history
     .getByRole("region", { name: "Tool attachments" })
     .getByRole("img")
+  const activity = history.getByRole("button", { name: /^Worked for/ })
+  await expect(activity).toHaveAttribute("aria-expanded", "false")
+  await expect(image).toBeHidden()
+  await activity.click()
   await expect(image).toBeVisible()
   expect(
     await image.evaluate((node) => (node as HTMLImageElement).naturalWidth),
   ).toBeGreaterThan(0)
-  const activity = history.getByRole("button", { name: /^Worked for/ })
-  await expect(activity).toHaveAttribute("aria-expanded", "false")
-  await activity.click()
   const read = history.getByRole("button", { name: /Read.*README\.md/ })
   await expect(read).toBeVisible()
   expect(
@@ -2774,6 +2775,10 @@ test("keeps tool media visible and unique when activity collapses and history re
   await history.getByRole("button", { name: /View image/ }).click()
   await expect(history.getByRole("img")).toHaveCount(1)
   await renderingApp.reopen()
+  await expect(activity).toHaveAttribute("aria-expanded", "false")
+  await expect(image).toBeHidden()
+  await activity.click()
+  await expect(image).toBeVisible()
   await expect(image).toHaveCSS("width", "100px")
   await expect(image).toHaveCSS("height", "160px")
   await history

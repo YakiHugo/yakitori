@@ -1119,13 +1119,14 @@ export async function runProviderFlow(
       const image = response
         .getByRole("region", { name: "Tool attachments" })
         .getByRole("img")
+      await expect(image).toBeHidden()
+      await activity.click()
       await expect(image).toBeVisible()
       await expect
         .poll(() =>
           image.evaluate((node) => (node as HTMLImageElement).naturalWidth),
         )
         .toBeGreaterThan(0)
-      await activity.click()
       await response
         .getByRole("button", { name: /^View image smoke\.png/ })
         .click()
