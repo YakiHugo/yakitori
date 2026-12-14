@@ -1,4 +1,5 @@
 import packageJson from "../../../package.json" with { type: "json" }
+import { LoginRequiredError } from "../models/login-required.ts"
 import { resolveGrokCredentials } from "./grok-credentials.ts"
 
 const GROK_BILLING_URL =
@@ -11,6 +12,7 @@ export type GrokUsageSnapshot = Readonly<{
     name: string
     usedPercent: number
     resetsAt?: number
+    window?: string
   }>[]
 }>
 
@@ -34,6 +36,11 @@ export async function readGrokUsage(
     },
     signal: input.signal ?? AbortSignal.timeout(BILLING_REQUEST_TIMEOUT_MS),
   })
+  if (response.status === 401) {
+    throw new LoginRequiredError(
+      "Grok sign-in has expired or was revoked (HTTP 401). Sign in again.",
+    )
+  }
   if (!response.ok) {
     throw new Error(
       `Grok billing request failed with status ${response.status}.`,
@@ -47,7 +54,11 @@ export function parseGrokUsage(value: unknown): GrokUsageSnapshot {
   const config = isRecord(value.config) ? value.config : undefined
   const plan =
     nonEmptyString(value.subscriptionTier) ??
-    (config === undefined ? undefined : nonEmptyString(config.subscriptionTier))
+    nonEmptyString(value.subscription_tier) ??
+    (config === undefined
+      ? undefined
+      : (nonEmptyString(config.subscriptionTier) ??
+        nonEmptyString(config.subscription_tier)))
   if (config === undefined) {
     return { ...(plan === undefined ? {} : { plan }), buckets: [] }
   }
@@ -78,16 +89,25 @@ export function parseGrokUsage(value: unknown): GrokUsageSnapshot {
       : (nonEmptyString(currentPeriod.end) ??
         nonEmptyString(config.billingPeriodEnd))
   const resetsAt = parseTimestamp(periodEnd)
+  const window = shortPeriodLabel(periodType)
   return {
     ...(plan === undefined ? {} : { plan }),
     buckets: [
       {
         name: `Grok · ${formatPeriod(periodType)}`,
         usedPercent: Math.min(100, usedPercent),
+        ...(window === undefined ? {} : { window }),
         ...(resetsAt === undefined ? {} : { resetsAt }),
       },
     ],
   }
+}
+
+function shortPeriodLabel(periodType: string | undefined): string | undefined {
+  const normalized = periodType?.toUpperCase()
+  if (normalized?.includes("WEEKLY")) return "Weekly"
+  if (normalized?.includes("MONTHLY")) return "Monthly"
+  return undefined
 }
 
 function formatPeriod(periodType: string | undefined): string {

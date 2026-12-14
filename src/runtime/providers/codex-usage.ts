@@ -1,3 +1,4 @@
+import { LoginRequiredError } from "../models/login-required.ts"
 import { resolveCodexAccessToken } from "./codex-credentials.ts"
 
 const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
@@ -7,6 +8,8 @@ export type CodexUsageBucket = Readonly<{
   name: string
   usedPercent: number
   resetsAt?: number
+  window?: string
+  group?: string
 }>
 
 export type CodexUsageSnapshot = Readonly<{
@@ -31,6 +34,11 @@ export async function readCodexUsage(
     },
     signal: input.signal ?? AbortSignal.timeout(USAGE_REQUEST_TIMEOUT_MS),
   })
+  if (response.status === 401) {
+    throw new LoginRequiredError(
+      "Codex sign-in has expired or was revoked (HTTP 401). Sign in again.",
+    )
+  }
   if (!response.ok) {
     throw new Error(
       `Codex usage request failed with status ${response.status}.`,
@@ -52,7 +60,7 @@ export function parseCodexUsage(value: unknown): CodexUsageSnapshot {
             nonEmptyString(entry.limit_name) ??
             nonEmptyString(entry.metered_feature) ??
             "Additional usage"
-          return parseLimitWindows(entry.rate_limit, label)
+          return parseLimitWindows(entry.rate_limit, label, label)
         })
       : []),
   ]
@@ -62,17 +70,22 @@ export function parseCodexUsage(value: unknown): CodexUsageSnapshot {
   }
 }
 
-function parseLimitWindows(value: unknown, label: string): CodexUsageBucket[] {
+function parseLimitWindows(
+  value: unknown,
+  label: string,
+  group?: string,
+): CodexUsageBucket[] {
   if (!isRecord(value)) return []
   return [
-    parseWindow(value.primary_window, label),
-    parseWindow(value.secondary_window, label),
+    parseWindow(value.primary_window, label, group),
+    parseWindow(value.secondary_window, label, group),
   ].flatMap((bucket) => (bucket === undefined ? [] : [bucket]))
 }
 
 function parseWindow(
   value: unknown,
   label: string,
+  group?: string,
 ): CodexUsageBucket | undefined {
   if (!isRecord(value)) return
   const usedPercent = value.used_percent
@@ -85,14 +98,28 @@ function parseWindow(
   }
   const windowSeconds = positiveNumber(value.limit_window_seconds)
   const resetsAt = timestampMilliseconds(value.reset_at)
+  const window =
+    windowSeconds === undefined ? undefined : shortWindowLabel(windowSeconds)
   return {
     name:
       windowSeconds === undefined
         ? `${label} limit`
         : `${label} · ${formatWindow(windowSeconds)}`,
     usedPercent: Math.min(100, usedPercent),
+    ...(window === undefined ? {} : { window }),
+    ...(group === undefined ? {} : { group }),
     ...(resetsAt === undefined ? {} : { resetsAt }),
   }
+}
+
+function shortWindowLabel(seconds: number): string {
+  const days = seconds / 86_400
+  if (Number.isInteger(days) && days >= 1)
+    return days === 7 ? "Weekly" : `${days}-day`
+  const hours = seconds / 3_600
+  if (Number.isInteger(hours) && hours >= 1) return `${hours}-hour`
+  const minutes = Math.max(1, Math.round(seconds / 60))
+  return `${minutes}-minute`
 }
 
 function formatWindow(seconds: number): string {

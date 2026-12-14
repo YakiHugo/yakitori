@@ -323,6 +323,7 @@ export type EngineRpcParams = {
   }
   "engine/uninstall": { templateId: string; version: string }
   "engine/refreshCatalog": { engineId: string; force?: boolean }
+  "engine/usage": { engineId: string; refresh?: boolean }
   "engine/probe": { id: string; configuration: AcpEngineSettings }
   "engineLogin/start": { engineId: string; loginId: string }
   "engineLogin/read": { engineId: string; loginId: string }
@@ -382,6 +383,7 @@ export type EngineRpcResponses = {
   "engine/install": EngineDiscovery
   "engine/uninstall": EngineDiscovery
   "engine/refreshCatalog": EngineDescriptor
+  "engine/usage": ApiReadSubscriptionResponse
   "engine/probe": AcpProbeResult
   "engineLogin/start": EngineLoginState
   "engineLogin/read": EngineLoginState
@@ -405,7 +407,10 @@ export type EngineRpcResponses = {
   "engineSession/respondPermission": boolean
 }
 
-import type { ApiSideChatSummary } from "./application.ts"
+import type {
+  ApiReadSubscriptionResponse,
+  ApiSideChatSummary,
+} from "./application.ts"
 import type {
   AcpConfigControl,
   AcpSlashCommand,

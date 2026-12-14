@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
+import { LoginRequiredError } from "../../src/runtime/models/login-required.ts"
 import {
   parseCodexUsage,
   readCodexUsage,
@@ -39,16 +40,20 @@ describe("Codex subscription usage", () => {
       buckets: [
         {
           name: "Codex · 5-hour limit",
+          window: "5-hour",
           usedPercent: 42,
           resetsAt: 2_000_000_000_000,
         },
         {
           name: "Codex · Weekly limit",
+          window: "Weekly",
           usedPercent: 68,
           resetsAt: 2_000_100_000_000,
         },
         {
           name: "Review · 1-hour limit",
+          window: "1-hour",
+          group: "Review",
           usedPercent: 9,
           resetsAt: 2_000_200_000_000,
         },
@@ -113,6 +118,22 @@ describe("Codex subscription usage", () => {
     ).rejects.toThrow("Codex usage request failed with status 403.")
   })
 
+  it("maps HTTP 401 responses to LoginRequiredError", async () => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response("unauthorized", { status: 401 }))
+
+    await expect(
+      readCodexUsage({
+        fetchFn,
+        resolveAccessToken: async () => ({
+          accessToken: "expired-token",
+          accountId: undefined,
+        }),
+      }),
+    ).rejects.toBeInstanceOf(LoginRequiredError)
+  })
+
   it("clamps overage and drops reset timestamps outside the Date range", () => {
     expect(
       parseCodexUsage({
@@ -128,6 +149,7 @@ describe("Codex subscription usage", () => {
       buckets: [
         {
           name: "Codex · 5-hour limit",
+          window: "5-hour",
           usedPercent: 100,
         },
       ],

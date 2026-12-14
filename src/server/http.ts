@@ -56,6 +56,7 @@ type YakitoriHttpServerCommonOptions = {
   readonly previewModel?: ModelRoutePreviewer
   readonly subscriptionUsage?: (
     provider: ApiSubscriptionProvider,
+    refresh?: boolean,
   ) => Promise<ApiReadSubscriptionResponse>
   readonly userConfig?: UserConfigStore
   readonly computerControl?: ComputerControl

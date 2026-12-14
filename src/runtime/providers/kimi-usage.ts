@@ -6,6 +6,7 @@ export type KimiUsageSnapshot = Readonly<{
     name: string
     usedPercent: number
     resetsAt?: number
+    window?: string
   }>[]
 }>
 
@@ -63,6 +64,8 @@ function parseUsageRow(
   const limit = nonNegativeNumber(value.limit)
   if (limit === undefined || limit <= 0) return
   const resetTimestamp = parseTimestamp(value.resetTime)
+  const shortWindow =
+    window === undefined ? undefined : shortWindowLabel(window)
   return {
     name:
       window === undefined
@@ -71,8 +74,14 @@ function parseUsageRow(
           "Kimi limit")
         : `Kimi · ${formatWindow(window)}`,
     usedPercent: Math.min(100, (used / limit) * 100),
+    ...(shortWindow === undefined ? {} : { window: shortWindow }),
     ...(resetTimestamp === undefined ? {} : { resetsAt: resetTimestamp }),
   }
+}
+
+function shortWindowLabel(window: UsageWindow): string {
+  if (window.duration === 1 && window.unit === "week") return "Weekly"
+  return `${window.duration}-${window.unit}`
 }
 
 function parseWindow(value: unknown): UsageWindow | undefined {

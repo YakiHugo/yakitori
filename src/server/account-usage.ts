@@ -2,6 +2,7 @@ import {
   accountFinancialEndpoint,
   readApiAccountFinancials,
 } from "../runtime/models/api-account-financials.ts"
+import { LoginRequiredError } from "../runtime/models/login-required.ts"
 import type { ApiReadSubscriptionResponse } from "../protocol/application.ts"
 import type { ProviderConfiguration } from "../protocol/providers.ts"
 import { resolveCodexAccessToken } from "../runtime/providers/codex-credentials.ts"
@@ -78,6 +79,16 @@ export async function readAccountUsage(input: {
         snapshot = await readKimiUsage(input.apiKey)
     }
   } catch (error) {
+    if (error instanceof LoginRequiredError) {
+      return {
+        subscription: {
+          ...subscription,
+          availability: "requires_login",
+          usage: { status: "unavailable", reason: "not_supported" },
+        },
+        fetchedAt: Date.now(),
+      }
+    }
     if (
       !(
         error instanceof TypeError ||

@@ -10,6 +10,7 @@ import {
 import { providerServices } from "../runtime/models/provider-services.ts"
 import { createAccountRuntime } from "./account-runtime.ts"
 import { readAccountUsage } from "./account-usage.ts"
+import { UsageSnapshotCache } from "./usage-cache.ts"
 import {
   type ChatGPTConnections,
   createChatGPTConnections,
@@ -84,6 +85,7 @@ export async function createProviderRuntime(
     const subscriptionAccounts = createSubscriptionAccountStore(
       join(credentialDirectory, "..", "subscription-accounts"),
     )
+    const usageCache = new UsageSnapshotCache()
     let chatGPTProviders: Readonly<Record<string, ModelProvider>> = {}
     let refreshModelRouting = async () => {}
     let applyChatGPT = () => {}
@@ -126,6 +128,7 @@ export async function createProviderRuntime(
         ]),
       )
       applyChatGPT()
+      usageCache.invalidate()
       broadcastNotification?.("provider/configuration/changed", {})
       return true
     }
@@ -158,6 +161,7 @@ export async function createProviderRuntime(
       async apply(configured, configurations) {
         providerConfigurations = configurations
         await applyConfigured(configured)
+        usageCache.invalidate()
         broadcastNotification?.("provider/configuration/changed", {})
       },
     })
@@ -469,37 +473,46 @@ export async function createProviderRuntime(
         ...(userPreference ? { userPreference } : {}),
       }
     }
-    const subscriptionUsage = async (
+    const subscriptionUsage = (
       accountId: string,
+      refresh = false,
     ): Promise<ApiReadSubscriptionResponse> => {
       const configuration = Object.hasOwn(providerConfigurations, accountId)
         ? providerConfigurations[accountId]
         : undefined
       if (!configuration) {
-        const account = (await chatGPTConnections.read()).accounts.find(
-          (entry) => entry.providerId === accountId,
-        )
-        if (!account) throw new ConfigurationError("Account does not exist.")
-        return {
-          subscription: {
-            provider: accountId,
-            displayName: account.label,
-            availability:
-              account.state === "connected" ? "available" : "requires_login",
-            credentialKind: "oauth",
-            usage: { status: "unavailable", reason: "not_supported" },
-            management: "chatgpt",
-          },
-          fetchedAt: Date.now(),
-        }
+        return chatGPTConnections.read().then((state) => {
+          const account = state.accounts.find(
+            (entry) => entry.providerId === accountId,
+          )
+          if (!account) throw new ConfigurationError("Account does not exist.")
+          return {
+            subscription: {
+              provider: accountId,
+              displayName: account.label,
+              availability:
+                account.state === "connected" ? "available" : "requires_login",
+              credentialKind: "oauth",
+              usage: { status: "unavailable", reason: "not_supported" },
+              management: "chatgpt",
+            },
+            fetchedAt: Date.now(),
+          }
+        })
       }
-      const apiKey = await providerConfiguration.resolveCredential(accountId)
-      return readAccountUsage({
-        id: accountId,
-        configuration,
-        connected: providerRegistry.providers.includes(accountId),
-        ...(apiKey === undefined ? {} : { apiKey }),
-      })
+      return usageCache.get(
+        accountId,
+        async () => {
+          const apiKey = await providerConfiguration.resolveCredential(accountId)
+          return readAccountUsage({
+            id: accountId,
+            configuration,
+            connected: providerRegistry.providers.includes(accountId),
+            ...(apiKey === undefined ? {} : { apiKey }),
+          })
+        },
+        refresh,
+      )
     }
     return {
       providerConfiguration,

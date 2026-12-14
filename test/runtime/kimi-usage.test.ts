@@ -28,11 +28,13 @@ describe("Kimi subscription usage", () => {
       buckets: [
         {
           name: "Kimi · Weekly limit",
+          window: "Weekly",
           usedPercent: 35,
           resetsAt: Date.parse("2026-09-18T04:09:10.001233Z"),
         },
         {
           name: "Kimi · 5-hour limit",
+          window: "5-hour",
           usedPercent: 12,
           resetsAt: Date.parse("2026-09-17T06:09:10.001233Z"),
         },
@@ -55,7 +57,9 @@ describe("Kimi subscription usage", () => {
         ],
       }),
     ).toEqual({
-      buckets: [{ name: "Kimi · 5-hour limit", usedPercent: 0 }],
+      buckets: [
+        { name: "Kimi · 5-hour limit", window: "5-hour", usedPercent: 0 },
+      ],
     })
   })
 

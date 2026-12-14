@@ -11,6 +11,8 @@ import {
   type PackageChange,
 } from "./engines/managed-packages.ts"
 import { dirname, join } from "node:path"
+import { readEngineUsage } from "./engines/usage.ts"
+import { UsageSnapshotCache } from "./usage-cache.ts"
 import { EngineHistory } from "./engine-history.ts"
 import {
   computeFingerprint,
@@ -29,6 +31,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { UserAttachment } from "../protocol/asset-types.ts"
 import { withClientBypassMode } from "../protocol/acp-config.ts"
+import type { ApiReadSubscriptionResponse } from "../protocol/application.ts"
 import type {
   AcpEngineSettings,
   EngineSessionChange,
@@ -119,6 +122,7 @@ export class EngineRegistry {
   readonly #catalogs: EngineCatalogStore
   readonly #overrides: ReadonlyMap<string, AcpEngineSettings>
   readonly #probes = new Set<AcpStdioConnection>()
+  readonly #usageCache = new UsageSnapshotCache()
   readonly #packageRoot: string
   readonly #shutdown = new AbortController()
   #installing: Promise<void> | undefined
@@ -204,6 +208,7 @@ export class EngineRegistry {
         if (entry) {
           entry.available = false
           this.#catalogs.invalidate(id)
+          this.#usageCache.invalidate(id)
           await entry.login?.flow.cancel()
           await entry.service.close()
           this.#entries.delete(id)
@@ -294,8 +299,10 @@ export class EngineRegistry {
               current?.available &&
               current.adapter === adapter &&
               !this.#closed
-            )
+            ) {
               this.#catalogs.invalidate(id, "auth")
+              this.#usageCache.invalidate(id)
+            }
           },
           openSessionMcp: options.openSessionMcp,
           ...(assets
@@ -565,6 +572,7 @@ export class EngineRegistry {
         )
           return
         this.#catalogs.invalidate(engineId)
+        this.#usageCache.invalidate(engineId)
         void this.refreshCatalog(engineId, true).catch(
           this.#options.reportReloadError,
         )
@@ -572,6 +580,33 @@ export class EngineRegistry {
     )
     entry.login = { owner, id: loginId, flow }
     return flow
+  }
+
+  readUsage(
+    engineId: string,
+    refresh = false,
+  ): Promise<ApiReadSubscriptionResponse> {
+    const entry = this.#availableEngine(engineId)
+    const { settings, adapter } = entry
+    return this.#usageCache.get(
+      engineId,
+      () =>
+        readEngineUsage({
+          engineId,
+          settings,
+          adapter,
+          cwd: this.#options.workspace,
+          isActive: () =>
+            !this.#closed &&
+            this.#entries.get(engineId) === entry &&
+            entry.available,
+          resolveEnvironment: () =>
+            settings
+              ? this.#environment(this.#options.workspace, settings)
+              : Promise.resolve({ ...process.env }),
+        }),
+      refresh,
+    )
   }
 
   login(engineId: string, loginId: string, owner: number): AntigravityLogin {
@@ -862,6 +897,7 @@ export class EngineRegistry {
     this.#closed = true
     this.#shutdown.abort()
     await this.#installing?.catch(() => {}) // The RPC owns the installation failure.
+    this.#usageCache.invalidate()
     for (const id of this.#entries.keys())
       this.#catalogs.invalidate(id, "shutdown")
     unwatchFile(this.#options.configPath, this.#fileChanged)

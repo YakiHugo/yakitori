@@ -195,6 +195,11 @@ export interface EngineAdapter {
   canSteer?(binding: EngineBinding): boolean
   hasPendingInteractions?(binding: EngineBinding): boolean
   isConnected?(binding: EngineBinding): boolean
+  requestExtension?(
+    method: string,
+    params?: unknown,
+    timeoutMs?: number,
+  ): Promise<unknown>
   // Acceptance is not completion. Reconnect must never replay an unknown send.
   // A dispatch guard runs after preparation, before admitting the prompt.
   send(
