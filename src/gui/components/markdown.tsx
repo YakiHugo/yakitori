@@ -16,6 +16,19 @@ import rehypeKatex from "rehype-katex"
 import rehypeRaw from "rehype-raw"
 import rehypeSanitize from "rehype-sanitize"
 import type { HighlighterCore } from "shiki/core"
+import type { SimpleIcon } from "simple-icons"
+import {
+  siAnthropic,
+  siApple,
+  siGithub,
+  siMedium,
+  siNextdotjs,
+  siNotion,
+  siThreads,
+  siVercel,
+  siWikipedia,
+  siX,
+} from "simple-icons"
 import type { PluggableList } from "unified"
 import "katex/dist/katex.min.css"
 import type { CitationSource } from "../../protocol/execution-view.ts"
@@ -163,16 +176,51 @@ function markdownUrlTransform(url: string, key: string): string {
   return key === "href" && isLocalFileHref(url) ? url : defaultUrlTransform(url)
 }
 
+// Monochrome dark-ink sites whose /favicon.ico is black on transparent; draw
+// their official mark in currentColor so it follows both light and dark themes.
+const monochromeBrandHosts: ReadonlyArray<readonly [string, SimpleIcon]> = [
+  ["github.com", siGithub],
+  ["vercel.com", siVercel],
+  ["x.com", siX],
+  ["twitter.com", siX],
+  ["notion.so", siNotion],
+  ["notion.site", siNotion],
+  ["nextjs.org", siNextdotjs],
+  ["apple.com", siApple],
+  ["medium.com", siMedium],
+  ["anthropic.com", siAnthropic],
+  ["wikipedia.org", siWikipedia],
+  ["threads.net", siThreads],
+  ["threads.com", siThreads],
+]
+
+function brandLinkIcon(hostname: string): SimpleIcon | undefined {
+  const normalized = hostname.toLowerCase()
+  return monochromeBrandHosts.find(
+    ([domain]) => normalized === domain || normalized.endsWith(`.${domain}`),
+  )?.[1]
+}
+
 function WebLinkIcon({ href }: { href: string }) {
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
-  let origin: string
+  let url: URL
   try {
-    origin = new URL(href).origin
+    url = new URL(href)
   } catch {
     return (
       <span className="markdown-link-icon" aria-hidden="true">
         <Globe />
+      </span>
+    )
+  }
+  const brand = brandLinkIcon(url.hostname)
+  if (brand !== undefined) {
+    return (
+      <span className="markdown-link-icon" aria-hidden="true">
+        <svg aria-hidden="true" viewBox="0 0 24 24" data-brand={brand.slug}>
+          <path d={brand.path} fill="currentColor" />
+        </svg>
       </span>
     )
   }
@@ -181,7 +229,7 @@ function WebLinkIcon({ href }: { href: string }) {
       {!loaded && <Globe />}
       {!failed && (
         <img
-          src={`${origin}/favicon.ico`}
+          src={`${url.origin}/favicon.ico`}
           alt=""
           loading="lazy"
           decoding="async"

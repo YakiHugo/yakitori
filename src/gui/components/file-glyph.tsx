@@ -1,4 +1,5 @@
 import { File, FileCode2, FileImage, Link } from "lucide-react"
+import type { CSSProperties } from "react"
 import type { SimpleIcon } from "simple-icons"
 import {
   siC,
@@ -79,6 +80,16 @@ const neutralLanguages: ReadonlySet<BundledLanguage> = new Set([
   "rust",
 ])
 
+// Official brand marks with low luminance against dark surfaces use a lighter
+// hue in dark mode while keeping their official hex in light mode.
+const darkBrandColors: Partial<Record<BundledLanguage, string>> = {
+  cpp: "#4da3e8",
+  css: "#a875e6",
+  lua: "#6c8cff",
+  toml: "#d87a56",
+  xml: "#50a4ec",
+}
+
 export function FileGlyph({
   path,
   symlink,
@@ -91,6 +102,22 @@ export function FileGlyph({
   const brand =
     image || language === undefined ? undefined : languageIcons[language]
   if (brand !== undefined && !symlink) {
+    const neutral = neutralLanguages.has(language as BundledLanguage)
+    const darkHex = neutral
+      ? undefined
+      : darkBrandColors[language as BundledLanguage]
+    const style =
+      darkHex === undefined
+        ? undefined
+        : ({
+            "--file-glyph-light": `#${brand.hex}`,
+            "--file-glyph-dark": darkHex,
+          } as CSSProperties)
+    const fill = neutral
+      ? "currentColor"
+      : darkHex === undefined
+        ? `#${brand.hex}`
+        : `var(--file-glyph-fill, #${brand.hex})`
     return (
       <svg
         aria-hidden="true"
@@ -99,15 +126,9 @@ export function FileGlyph({
         viewBox="0 0 24 24"
         width="15"
         height="15"
+        style={style}
       >
-        <path
-          d={brand.path}
-          fill={
-            neutralLanguages.has(language as BundledLanguage)
-              ? "currentColor"
-              : `#${brand.hex}`
-          }
-        />
+        <path d={brand.path} fill={fill} />
       </svg>
     )
   }
