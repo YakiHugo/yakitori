@@ -55,6 +55,9 @@
 }
 .app-update-builds dd {
   color: var(--foreground);
+  white-space: nowrap;
+}
+.app-update-builds code {
   font-family: var(--font-mono);
   font-size: 11px;
 }

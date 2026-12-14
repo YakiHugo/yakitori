@@ -21,7 +21,7 @@ type UpdaterOptions = ConstructorParameters<
 type UpdaterStub = {
   options: UpdaterOptions
   check: Mock<() => Promise<void>>
-  download: Mock<() => Promise<void>>
+  build: Mock<() => Promise<void>>
   install: Mock<() => Promise<void>>
   dispose: Mock<() => Promise<void>>
 }
@@ -102,7 +102,7 @@ vi.mock("../../src/desktop/app-updater.ts", () => ({
   AppUpdater: class {
     options: UpdaterOptions
     check = vi.fn(async () => {})
-    download = vi.fn(async () => {})
+    build = vi.fn(async () => {})
     install = vi.fn(async () => {
       await this.options.install({
         directory: "/prepared",
@@ -132,13 +132,9 @@ beforeEach(() => {
   mock.showMessageBox.mockResolvedValue({ response: 0 })
   mock.checkLocal.mockResolvedValue({
     release: {
-      source: "local",
       version: "0.0.0",
       commit: "a".repeat(40),
-      buildNumber: 0,
-      buildAttempt: 0,
-      publishedAt: "2026-11-15T01:02:03Z",
-      releaseUrl: "",
+      dirty: false,
     },
     prepare: vi.fn(),
   })
@@ -152,6 +148,7 @@ async function fixture(
     window: EventEmitter & { webContents: EventEmitter }
     requestQuit: Mock<() => void>
   }) => Promise<void>,
+  options: Readonly<{ savedSource?: boolean }> = {},
 ): Promise<void> {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "yakitori-update-bridge-")),
@@ -174,10 +171,11 @@ async function fixture(
         mkdir(path),
       ),
     )
-    await writeFile(
-      mock.sourcePath,
-      JSON.stringify({ workspace: oldWorkspace }),
-    )
+    if (options.savedSource !== false)
+      await writeFile(
+        mock.sourcePath,
+        JSON.stringify({ workspace: oldWorkspace }),
+      )
     await writeFile(
       join(resources, "build-info.json"),
       JSON.stringify({
@@ -185,9 +183,6 @@ async function fixture(
         version: "0.0.0",
         commit: "a".repeat(40),
         dirty: false,
-        channel: "local",
-        buildNumber: 0,
-        buildAttempt: 0,
         builtAt: "2026-11-15T01:02:03Z",
         platform: "darwin",
         arch: "arm64",
@@ -269,10 +264,10 @@ test("a failed source save preserves the configured source and keeps the old upd
     expect(mock.updaters).toHaveLength(1)
     expect(old?.dispose).not.toHaveBeenCalled()
     await invoke("yakitori:update-check")
-    await invoke("yakitori:update-download")
+    await invoke("yakitori:update-build")
     expect(old?.check).toHaveBeenCalledOnce()
-    expect(old?.download).toHaveBeenCalledOnce()
-    await old?.options.localSource?.(new AbortController().signal)
+    expect(old?.build).toHaveBeenCalledOnce()
+    await old?.options.source(new AbortController().signal)
     expect(mock.checkLocal).toHaveBeenLastCalledWith(
       expect.objectContaining({ workspace: oldWorkspace }),
     )
@@ -295,13 +290,13 @@ test("pending source validation blocks update actions and swaps the updater only
     click("update-source-local")
     await vi.waitFor(() => expect(mock.checkLocal).toHaveBeenCalledOnce())
     await expect(invoke("yakitori:update-check")).rejects.toThrow()
-    await expect(invoke("yakitori:update-download")).rejects.toThrow()
+    await expect(invoke("yakitori:update-build")).rejects.toThrow()
     await expect(invoke("yakitori:update-install")).rejects.toThrow()
     click("check-for-updates")
     window.emit("focus")
     window.webContents.emit("did-finish-load")
     expect(old?.check).not.toHaveBeenCalled()
-    expect(old?.download).not.toHaveBeenCalled()
+    expect(old?.build).not.toHaveBeenCalled()
     expect(old?.install).not.toHaveBeenCalled()
     expect(old?.dispose).not.toHaveBeenCalled()
     expect(mock.startInstaller).not.toHaveBeenCalled()
@@ -312,13 +307,9 @@ test("pending source validation blocks update actions and swaps the updater only
     expect(mock.updaters).toHaveLength(1)
     validation.resolve({
       release: {
-        source: "local",
         version: "0.0.0",
         commit: "b".repeat(40),
-        buildNumber: 0,
-        buildAttempt: 0,
-        publishedAt: "2026-11-15T01:02:03Z",
-        releaseUrl: "",
+        dirty: false,
       },
       prepare: vi.fn(),
     })
@@ -330,12 +321,48 @@ test("pending source validation blocks update actions and swaps the updater only
       workspace: newWorkspace,
     })
     expect(await readdir(mock.userData)).toEqual(["update-source.json"])
-    await invoke("yakitori:update-download")
-    expect(next?.download).toHaveBeenCalledOnce()
-    expect(old?.download).not.toHaveBeenCalled()
-    await next?.options.localSource?.(new AbortController().signal)
+    await invoke("yakitori:update-build")
+    expect(next?.build).toHaveBeenCalledOnce()
+    expect(old?.build).not.toHaveBeenCalled()
+    await next?.options.source(new AbortController().signal)
     expect(mock.checkLocal).toHaveBeenLastCalledWith(
       expect.objectContaining({ workspace: newWorkspace }),
     )
   })
+})
+
+test("without a saved source the bridge asks for a workspace and starts updating after one is chosen", async () => {
+  await fixture(
+    async ({ newWorkspace }) => {
+      expect(mock.updaters).toHaveLength(0)
+      expect(await invoke("yakitori:update-state-get")).toEqual({
+        phase: "unavailable",
+        reason: expect.stringContaining("Use Local Workspace for Updates…"),
+      })
+      await expect(invoke("yakitori:update-build")).rejects.toThrow(
+        /Use Local Workspace for Updates/,
+      )
+      click("check-for-updates")
+      await vi.waitFor(() =>
+        expect(mock.showMessageBox).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            message: expect.stringContaining(
+              "Use Local Workspace for Updates…",
+            ),
+          }),
+        ),
+      )
+      click("update-source-local")
+      await vi.waitFor(() => expect(mock.updaters).toHaveLength(1))
+      const updater = mock.updaters[0]
+      await vi.waitFor(() => expect(updater?.check).toHaveBeenCalledOnce())
+      expect(JSON.parse(await readFile(mock.sourcePath, "utf8"))).toEqual({
+        workspace: newWorkspace,
+      })
+      await invoke("yakitori:update-build")
+      expect(updater?.build).toHaveBeenCalledOnce()
+    },
+    { savedSource: false },
+  )
 })

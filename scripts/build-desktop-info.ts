@@ -65,38 +65,15 @@ export async function prepareDesktopBuildInfo(
   ) {
     throw new Error("Desktop build package.json must contain a version.")
   }
-  const main =
-    env.GITHUB_ACTIONS === "true" &&
-    env.GITHUB_EVENT_NAME === "push" &&
-    env.GITHUB_REF === "refs/heads/main"
-  const buildNumber = numericRunValue(env.GITHUB_RUN_NUMBER, main)
-  const buildAttempt = numericRunValue(env.GITHUB_RUN_ATTEMPT, main)
   return {
     repository,
     version: pkg.version,
     commit: commit.trim(),
     dirty: status.length > 0,
-    channel: main ? "main" : "local",
-    buildNumber,
-    buildAttempt,
     builtAt: (options.builtAt ?? new Date()).toISOString(),
     platform: "darwin",
     arch: "arm64",
   }
-}
-
-function numericRunValue(value: string | undefined, required: boolean): number {
-  if (value === undefined && !required) return 0
-  if (value === undefined || !/^[1-9]\d*$/.test(value)) {
-    throw new Error("GitHub run number and attempt must be positive integers.")
-  }
-  const result = Number(value)
-  if (!Number.isSafeInteger(result)) {
-    throw new Error(
-      "GitHub run number and attempt exceed safe integer precision.",
-    )
-  }
-  return result
 }
 
 if (import.meta.main) {

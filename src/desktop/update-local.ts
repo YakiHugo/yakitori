@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 import type { DesktopUpdateRelease } from "../protocol/desktop-update.ts"
 import { prepareDesktopUpdate } from "./update-preparation.ts"
-import { parseDesktopBuildInfo } from "./update-release.ts"
+import { parseDesktopBuildInfo } from "./build-info.ts"
 
 const execute = promisify(execFile)
 // Bound Git's filename listing in memory; source contents are streamed.
@@ -255,13 +255,9 @@ export async function checkLocalDesktopUpdate(
     throw new Error("Choose the local Yakitori source repository.")
   return {
     release: {
-      source: "local",
       version: pkg.version,
       commit: before.commit,
-      buildNumber: 0,
-      buildAttempt: 0,
-      publishedAt: new Date().toISOString(),
-      releaseUrl: "",
+      dirty: before.dirty,
     },
     async prepare(directory, signal) {
       await runLocalPackage(workspace, options.logPath, signal)
