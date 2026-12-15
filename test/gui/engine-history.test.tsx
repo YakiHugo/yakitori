@@ -60,9 +60,11 @@ beforeEach(() => {
   useEngineStore.setState({ ...initialEngineState, engines: [fixture] }, true)
 })
 afterEach(cleanup)
-function browse() {
-  render(<EngineHistory />)
-  fireEvent.click(screen.getByRole("button", { name: "Engine history" }))
+function browse(engineId = "fixture", label = "Fixture") {
+  render(<EngineHistory engineId={engineId} />)
+  fireEvent.click(
+    screen.getByRole("button", { name: `Session history for ${label}` }),
+  )
 }
 it("retains earlier rows and retries the same opaque cursor after a page fails", async () => {
   const cursor = "more/+=="
@@ -140,16 +142,9 @@ it("keeps the access advertised for each conversation across history pages", asy
     screen.queryByText("This engine supports browsing history only."),
   ).toBeNull()
 })
-it("ignores a late catalog response when the selected engine is disabled", async () => {
+it("ignores a late catalog response when the engine is disabled", async () => {
   const late = Promise.withResolvers<unknown>()
-  request.mockImplementation(async (_method, params) =>
-    params.engineId === "fixture"
-      ? late.promise
-      : { historyAccess: "load", sessions: [second] },
-  )
-  useEngineStore.setState({
-    engines: [fixture, { ...fixture, id: "other", label: "Other" }],
-  })
+  request.mockImplementation(async () => late.promise)
   browse()
   await waitFor(() =>
     expect(request).toHaveBeenCalledWith("engineHistory/list", {
@@ -158,22 +153,71 @@ it("ignores a late catalog response when the selected engine is disabled", async
   )
   act(() =>
     useEngineStore.setState({
-      engines: [
-        { ...fixture, available: false },
-        { ...fixture, id: "other", label: "Other" },
-      ],
+      engines: [{ ...fixture, available: false }],
     }),
   )
-  await screen.findByRole("button", { name: "Second conversation" })
+  expect(screen.getByRole("status").textContent).toBe(
+    "This engine is unavailable.",
+  )
   await act(async () =>
     late.resolve({ historyAccess: "load", sessions: [first] }),
   )
   expect(
     screen.queryByRole("button", { name: "First conversation" }),
   ).toBeNull()
+})
+it("hides session history when the probed catalog reports no list support or the engine is disabled", () => {
+  useEngineStore.setState({
+    engines: [
+      {
+        ...fixture,
+        catalog: {
+          status: "ready",
+          updatedAt: 1,
+          capabilities: { ...fixture.capabilities, list: false },
+          controls: [],
+          modelOptions: {},
+          commands: [],
+        },
+      },
+    ],
+  })
+  const { rerender } = render(<EngineHistory engineId="fixture" />)
   expect(
-    screen.getByRole("button", { name: "Second conversation" }),
+    screen.queryByRole("button", { name: "Session history for Fixture" }),
+  ).toBeNull()
+
+  act(() =>
+    useEngineStore.setState({
+      engines: [
+        {
+          ...fixture,
+          catalog: {
+            status: "ready",
+            updatedAt: 2,
+            capabilities: { ...fixture.capabilities, list: true },
+            controls: [],
+            modelOptions: {},
+            commands: [],
+          },
+        },
+      ],
+    }),
+  )
+  rerender(<EngineHistory engineId="fixture" />)
+  expect(
+    screen.getByRole("button", { name: "Session history for Fixture" }),
   ).toBeDefined()
+
+  act(() =>
+    useEngineStore.setState({
+      engines: [{ ...fixture, available: false }],
+    }),
+  )
+  rerender(<EngineHistory engineId="fixture" />)
+  expect(
+    screen.queryByRole("button", { name: "Session history for Fixture" }),
+  ).toBeNull()
 })
 it("opens a local conversation on a list-only engine and ignores completion after dismissing the dialog", async () => {
   const open = Promise.withResolvers<unknown>()

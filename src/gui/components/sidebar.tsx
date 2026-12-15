@@ -24,7 +24,6 @@ import {
   needsInitialSessionPage,
   sessionListKey,
 } from "../store/sidebar-store.ts"
-import { EngineHistory } from "./engine-history.tsx"
 import { EngineIcon } from "./engine-icon.tsx"
 import { SidebarActivityView } from "./sidebar-activity-view.tsx"
 import { AddProjectButton } from "./sidebar-add-project.tsx"
@@ -146,7 +145,6 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
           <span className="flex-1 text-left">{t("New session")}</span>
           <span className="text-xs text-muted-foreground">⌘ N</span>
         </button>
-        {!showPinTarget && <EngineHistory />}
         {showPinTarget && (
           <div
             className="sidebar-row absolute inset-x-2 top-0"

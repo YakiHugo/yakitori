@@ -14,6 +14,7 @@ import {
 import { useSessionStore } from "../store/renderer-stores.ts"
 import { AntigravityLogin } from "./antigravity-login.tsx"
 import { EngineEditor } from "./engine-editor.tsx"
+import { EngineHistory } from "./engine-history.tsx"
 import { EngineIcon } from "./engine-icon.tsx"
 import { LocalEngines } from "./local-engines.tsx"
 import { Button } from "./ui/button.tsx"
@@ -230,6 +231,7 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
                   {catalog.find((engine) => engine.id === id)?.googleSignIn && (
                     <AntigravityLogin apiBase={apiBase} engineId={id} />
                   )}
+                  <EngineHistory engineId={id} />
                   {refreshButton(id)}
                   <div className="flex items-center gap-2">
                     <Button
@@ -289,6 +291,7 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
                   {engine.googleSignIn && (
                     <AntigravityLogin apiBase={apiBase} engineId={engine.id} />
                   )}
+                  <EngineHistory engineId={engine.id} />
                   {refreshButton(engine.id)}
                 </div>
               </li>

@@ -354,18 +354,23 @@ test("takes over both existing Antigravity acceptance conversations and continue
     server = await startAntigravity(environment)
     client = createAppRpcClient({ apiBase: server.url })
     await page.goto(server.url)
-    const historyButton = page.getByRole("button", {
-      name: "Engine history",
-      exact: true,
+    const dialog = page.getByRole("dialog", {
+      name: "Antigravity session history",
     })
-    const dialog = page.getByRole("dialog", { name: "Engine history" })
     const transcript = page.getByRole("region", { name: "Engine conversation" })
     async function openHistory(
       cwd: string,
       expected: readonly string[],
       alreadyImported = false,
     ) {
-      await historyButton.click()
+      await page.getByRole("button", { name: "Settings", exact: true }).click()
+      await page.getByRole("button", { name: "Engines", exact: true }).click()
+      await page
+        .getByRole("button", {
+          name: "Session history for Antigravity",
+          exact: true,
+        })
+        .click()
       const row = dialog
         .getByRole("button")
         .filter({ has: page.getByText(cwd, { exact: true }) })
