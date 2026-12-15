@@ -387,6 +387,34 @@ export function currentDraftEngineChoices(state: EngineState) {
   )
 }
 
+export function selectExternalModel(state: EngineState): string | undefined {
+  if (state.engineId === undefined) return undefined
+  const matchingSnapshot =
+    state.snapshot &&
+    (state.sessionId === undefined ||
+      state.snapshot.session.id === state.sessionId)
+      ? state.snapshot
+      : undefined
+  if (matchingSnapshot) {
+    const modelControl = state.view?.chrome.controls.find(isAcpModelControl)
+    if (modelControl?.value) return modelControl.value
+    if (matchingSnapshot.session.selectedModel)
+      return matchingSnapshot.session.selectedModel
+  }
+  if (state.sessionId !== undefined) {
+    return state.sessions.find((session) => session.id === state.sessionId)
+      ?.selectedModel
+  }
+  const engine = state.engines.find((entry) => entry.id === state.engineId)
+  const draftControl = engine?.catalog
+    ? resolveDraftControls(
+        engine.catalog,
+        currentDraftEngineChoices(state),
+      ).find(isAcpModelControl)
+    : undefined
+  return draftControl?.value
+}
+
 export function isRejectedDraftConfig(error: unknown) {
   return (
     error instanceof ApiRequestError &&

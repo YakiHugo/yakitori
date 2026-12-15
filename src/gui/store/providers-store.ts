@@ -10,6 +10,7 @@ import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
 import type { Message } from "../i18n/messages.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
 import {
+  ENGINE_USAGE_REFRESH_MS,
   hasExpiredBucketReset,
   type UsageTarget,
   usageTargetKey,
@@ -505,16 +506,22 @@ export function createProvidersStore(readApiBase: () => string) {
       readTargetUsage,
       subscriptionsFresh: () => {
         const now = Date.now()
-        const states = [
-          ...Object.values(get().subscriptionsByProvider),
-          ...Object.values(get().subscriptionsByEngine),
+        const entries: ReadonlyArray<
+          readonly [SubscriptionUsageState, number]
+        > = [
+          ...Object.values(get().subscriptionsByProvider).map(
+            (state) => [state, SUBSCRIPTIONS_FRESH_MS] as const,
+          ),
+          ...Object.values(get().subscriptionsByEngine).map(
+            (state) => [state, ENGINE_USAGE_REFRESH_MS] as const,
+          ),
         ]
         return (
-          states.length > 0 &&
-          states.every((state) => {
+          entries.length > 0 &&
+          entries.every(([state, freshMs]) => {
             const threshold = isTransientUnavailable(state)
               ? TRANSIENT_ERROR_STALE_MS
-              : SUBSCRIPTIONS_FRESH_MS
+              : freshMs
             return (
               (state.subscription !== undefined || state.error !== undefined) &&
               state.updatedAt !== undefined &&

@@ -8,11 +8,16 @@ type CacheEntry = Readonly<{
   expiresAt: number
 }>
 
+type InFlightEntry = Readonly<{
+  refresh: boolean
+  promise: Promise<ApiReadSubscriptionResponse>
+}>
+
 // Single-flight deduplication plus short TTL caching keeps proactive UI gauges
 // from spawning duplicate CLI probes or spamming upstream billing endpoints.
 export class UsageSnapshotCache {
   readonly #entries = new Map<string, CacheEntry>()
-  readonly #inFlight = new Map<string, Promise<ApiReadSubscriptionResponse>>()
+  readonly #inFlight = new Map<string, InFlightEntry>()
   readonly #keyGenerations = new Map<string, number>()
   #globalGeneration = 0
   readonly #ttlMs: number
@@ -42,10 +47,13 @@ export class UsageSnapshotCache {
         return Promise.resolve(cached.response)
     }
     const existing = this.#inFlight.get(key)
-    if (existing) return existing
+    if (existing && (!refresh || existing.refresh)) return existing.promise
 
     const globalGen = this.#globalGeneration
-    const keyGen = this.#keyGenerations.get(key) ?? 0
+    // Bump the key generation when a forced refresh supersedes a non-refresh probe
+    // so the older in-flight snapshot can never overwrite the fresher result.
+    const keyGen = (this.#keyGenerations.get(key) ?? 0) + (existing ? 1 : 0)
+    if (existing) this.#keyGenerations.set(key, keyGen)
     const pending = load().then((response) => {
       if (
         this.#globalGeneration === globalGen &&
@@ -60,10 +68,11 @@ export class UsageSnapshotCache {
       }
       return response
     })
+    const entry: InFlightEntry = { refresh, promise: pending }
     const cleanup = () => {
-      if (this.#inFlight.get(key) === pending) this.#inFlight.delete(key)
+      if (this.#inFlight.get(key) === entry) this.#inFlight.delete(key)
     }
-    this.#inFlight.set(key, pending)
+    this.#inFlight.set(key, entry)
     // Attach both handlers so a loader rejection never spawns an unhandled derived rejection.
     pending.then(cleanup, cleanup)
     return pending

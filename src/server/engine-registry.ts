@@ -102,6 +102,8 @@ type RegistryOptions = Readonly<{
   rolloutAssets?: () => RolloutAssets
 }>
 
+const ENGINE_USAGE_CACHE_TTL_MS = 5 * 60_000
+
 type RegisteredEngine = {
   settings: AcpEngineSettings | undefined
   adapter: EngineAdapter
@@ -122,7 +124,11 @@ export class EngineRegistry {
   readonly #catalogs: EngineCatalogStore
   readonly #overrides: ReadonlyMap<string, AcpEngineSettings>
   readonly #probes = new Set<AcpStdioConnection>()
-  readonly #usageCache = new UsageSnapshotCache()
+  // External engine probes spawn heavyweight CLIs (e.g. `agy` unpacks ~1 GB per launch),
+  // so reuse cached snapshots for 5 minutes unless explicitly refreshed.
+  readonly #usageCache = new UsageSnapshotCache({
+    ttlMs: ENGINE_USAGE_CACHE_TTL_MS,
+  })
   readonly #packageRoot: string
   readonly #shutdown = new AbortController()
   #installing: Promise<void> | undefined

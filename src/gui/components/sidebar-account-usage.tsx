@@ -1,8 +1,10 @@
 import { ArrowUpRight, ChevronDown, KeyRound } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import { useNativeUsage } from "../hooks/use-native-usage.ts"
+import { useUsageResetRefresh } from "../hooks/use-usage-reset-refresh.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import {
+  ENGINE_USAGE_REFRESH_MS,
   formatBucketWindow,
   selectPrimaryBucket,
   type UsageTarget,
@@ -97,7 +99,10 @@ function AccountUsagePopover({
     if (!open || !viewedKind || !viewedId) return
     void readTargetUsage(
       { kind: viewedKind, id: viewedId },
-      { staleMs: POPOVER_STALE_MS },
+      {
+        staleMs:
+          viewedKind === "engine" ? ENGINE_USAGE_REFRESH_MS : POPOVER_STALE_MS,
+      },
     )
   }, [open, viewedKind, viewedId, readTargetUsage])
 
@@ -234,6 +239,14 @@ function AccountUsagePopover({
     viewedAccount?.availability === "requires_login" ||
     viewedEngine?.requiresSignIn === true ||
     viewedSubscription?.availability === "requires_login"
+
+  useUsageResetRefresh({
+    enabled: open && !viewedRequiresLogin,
+    target: activeViewed,
+    buckets: viewedBuckets,
+    updatedAt: viewedState?.updatedAt,
+    includeAllBuckets: true,
+  })
 
   return (
     <>

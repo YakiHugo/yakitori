@@ -8,6 +8,7 @@ import {
   currentDraftEngineChoices,
   initialEngineState,
   selectEngineSession,
+  selectExternalModel,
   sendEngineInput,
   startNewEngineSession,
   useEngineStore,
@@ -386,4 +387,67 @@ it("does not send with a stale bypass when a retried create recovers an earlier 
   expect(
     useEngineStore.getState().snapshot?.session.selectedPermissionMode,
   ).toBe("default")
+})
+
+it("resolves external model from draft overrides and session summary before hydration", async () => {
+  const catalog = engine.catalog
+  if (!catalog) throw new Error("Expected fixture engine catalog")
+  const modelEngine: EngineDescriptor = {
+    ...engine,
+    id: "antigravity",
+    catalog: {
+      ...catalog,
+      controls: [
+        {
+          id: "model",
+          kind: "config",
+          category: "model",
+          label: "Model",
+          value: "gemini-4-neon",
+          options: [
+            { value: "gemini-4-neon", label: "Gemini 4 Neon" },
+            { value: "claude-opus-5.5", label: "Claude Opus 5.5" },
+          ],
+        },
+      ],
+    },
+  }
+  useEngineStore.setState({
+    ...initialEngineState,
+    engines: [modelEngine],
+  })
+  chooseNewEngine("antigravity", project)
+  expect(selectExternalModel(useEngineStore.getState())).toBe("gemini-4-neon")
+  await configureEngineSession("model", "claude-opus-5.5")
+  expect(selectExternalModel(useEngineStore.getState())).toBe("claude-opus-5.5")
+
+  // Switching to an existing session whose snapshot hasn't loaded yet must use
+  // that session's summary model instead of a stale snapshot or draft override.
+  useEngineStore.setState({
+    sessionId: "sess-gemini",
+    sessions: [
+      {
+        id: "sess-gemini",
+        engineId: "antigravity",
+        cwd: "/alpha",
+        selectedModel: "gemini-4-neon",
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    ],
+    snapshot: {
+      session: {
+        id: "sess-other",
+        engineId: "antigravity",
+        cwd: "/alpha",
+        selectedModel: "claude-opus-5.5",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      history: "observed",
+      events: [],
+      requests: [],
+    },
+  })
+  expect(selectExternalModel(useEngineStore.getState())).toBe("gemini-4-neon")
 })

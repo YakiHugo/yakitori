@@ -17,16 +17,22 @@ import {
   useState,
 } from "react"
 import { flushSync } from "react-dom"
+import type { ApiRateLimitBucket } from "../../protocol/application.ts"
 import type { EngineEvent } from "../../protocol/engine.ts"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
 import { inputContent } from "../../protocol/user-input.ts"
 import { connectBrowserViewRequests } from "../browser-view-requests.ts"
 import { useSessionRead } from "../hooks/use-session-read.ts"
 import { useSideChatHistory } from "../hooks/use-side-chat-history.ts"
+import { useUsageResetRefresh } from "../hooks/use-usage-reset-refresh.ts"
 import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
-import type { UsageTarget } from "../lib/subscription-usage.ts"
+import {
+  ENGINE_USAGE_REFRESH_MS,
+  type UsageTarget,
+  usageTargetKey,
+} from "../lib/subscription-usage.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import {
   mainConversationMinWidth,
@@ -85,6 +91,7 @@ const emptyLauncher: WorkspaceTab = {
 const USAGE_STEP_REFRESH_MS = 30_000
 const USAGE_COMPLETION_COOLDOWN_MS = 15_000
 const USAGE_FOCUS_STALE_MS = 2 * 60_000
+const EMPTY_USAGE_BUCKETS: readonly ApiRateLimitBucket[] = []
 
 function isEngineStepEvent(event: EngineEvent | undefined): boolean {
   if (!event) return false
@@ -170,6 +177,16 @@ export function WorkspaceFrame({
         : undefined
   const activeUsageKind = resolvedUsageTarget?.kind
   const activeUsageId = resolvedUsageTarget?.id
+  const activeUsageKey = resolvedUsageTarget
+    ? usageTargetKey(resolvedUsageTarget)
+    : undefined
+  const activeUsageState = useProvidersStore((state) =>
+    activeUsageKey ? state.usageByTarget[activeUsageKey] : undefined,
+  )
+  const activeUsageBuckets =
+    activeUsageState?.subscription?.usage.status === "available"
+      ? activeUsageState.subscription.usage.buckets
+      : EMPTY_USAGE_BUCKETS
   const activeUsageNeedsSignIn =
     resolvedUsageTarget?.kind === "account"
       ? accounts.find((account) => account.name === resolvedUsageTarget.id)
@@ -179,6 +196,13 @@ export function WorkspaceFrame({
             ?.requiresSignIn === true
         : false
 
+  useUsageResetRefresh({
+    enabled: Boolean(apiBase) && !activeUsageNeedsSignIn,
+    target: resolvedUsageTarget,
+    buckets: activeUsageBuckets,
+    updatedAt: activeUsageState?.updatedAt,
+  })
+
   // Keep proactive warming and completion refresh mounted even while the
   // sidebar is collapsed or in a narrow drawer viewport.
   useEffect(() => {
@@ -186,7 +210,10 @@ export function WorkspaceFrame({
       return
     void readTargetUsage(
       { kind: activeUsageKind, id: activeUsageId },
-      { staleMs: 60_000 },
+      {
+        staleMs:
+          activeUsageKind === "engine" ? ENGINE_USAGE_REFRESH_MS : 60_000,
+      },
     )
   }, [
     apiBase,
@@ -235,7 +262,8 @@ export function WorkspaceFrame({
     readTargetUsage,
   ])
 
-  // Refresh during long external ACP turns when step-level updates arrive.
+  // Refresh during long external ACP turns, throttled to the 5-minute engine
+  // cadence so heavyweight CLI probes (such as `agy`) aren't spawned every 30s.
   useEffect(() => {
     if (
       !apiBase ||
@@ -252,8 +280,8 @@ export function WorkspaceFrame({
       void readTargetUsage(
         { kind: "engine", id: activeUsageId },
         {
-          staleMs: USAGE_STEP_REFRESH_MS,
-          minAttemptIntervalMs: USAGE_STEP_REFRESH_MS,
+          staleMs: ENGINE_USAGE_REFRESH_MS,
+          minAttemptIntervalMs: ENGINE_USAGE_REFRESH_MS,
         },
       )
     })
@@ -280,7 +308,15 @@ export function WorkspaceFrame({
       if (!matches) return
       void readTargetUsage(
         { kind: activeUsageKind, id: activeUsageId },
-        { force: true, minAttemptIntervalMs: USAGE_COMPLETION_COOLDOWN_MS },
+        activeUsageKind === "engine"
+          ? {
+              staleMs: ENGINE_USAGE_REFRESH_MS,
+              minAttemptIntervalMs: ENGINE_USAGE_REFRESH_MS,
+            }
+          : {
+              force: true,
+              minAttemptIntervalMs: USAGE_COMPLETION_COOLDOWN_MS,
+            },
       )
     })
   }, [
@@ -302,7 +338,10 @@ export function WorkspaceFrame({
       void readTargetUsage(
         { kind: activeUsageKind, id: activeUsageId },
         {
-          staleMs: USAGE_FOCUS_STALE_MS,
+          staleMs:
+            activeUsageKind === "engine"
+              ? ENGINE_USAGE_REFRESH_MS
+              : USAGE_FOCUS_STALE_MS,
           minAttemptIntervalMs: USAGE_COMPLETION_COOLDOWN_MS,
         },
       )

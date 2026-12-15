@@ -202,7 +202,11 @@ export function parseAntigravityUsage(
       const fraction = bucket.remaining_fraction
       if (typeof fraction !== "number" || !Number.isFinite(fraction)) continue
       const remaining = Math.min(1, Math.max(0, fraction))
-      const usedPercent = Math.min(100, Math.max(0, (1 - remaining) * 100))
+      // Round away IEEE-754 subtraction noise so `100 - usedPercent` rounds identically to `remaining * 100`.
+      const usedPercent = Math.min(
+        100,
+        Math.max(0, Number(((1 - remaining) * 100).toFixed(6))),
+      )
       const windowLabel = formatAntigravityWindow(
         nonEmptyString(bucket.window),
         nonEmptyString(bucket.name),
