@@ -297,7 +297,7 @@ for (const mode of ["config", "steering"] as const) {
   })
 }
 
-test("keeps project drafts, opens mixed project rows and searches an archived ACP conversation", async ({
+test("keeps one new-session draft across projects and engines, opens mixed project rows and searches an archived ACP conversation", async ({
   page,
 }) => {
   const env = await createSmokeEnvironment()
@@ -336,10 +336,10 @@ test("keeps project drafts, opens mixed project rows and searches an archived AC
     await editor.fill("structured")
     await secondProject.click()
     await expect(picker).toHaveText("Yakitori")
+    await expect(editor).toHaveText("structured")
     await picker.click()
     await page.getByRole("option", { name: "Smoke ACP", exact: true }).click()
-    await expect(editor).toBeEmpty()
-    await editor.fill("Other project draft")
+    await expect(editor).toHaveText("structured")
     await firstProject.click()
     await expect(editor).toHaveText("structured")
     await expect(picker).toHaveText("Smoke ACP")
