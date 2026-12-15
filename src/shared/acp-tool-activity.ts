@@ -1,13 +1,62 @@
 import { createTwoFilesPatch } from "diff"
 import type { FileChange, ToolExecutionDescriptor } from "../protocol/events.ts"
 import type { ExecutionEntry } from "../protocol/execution-view.ts"
-import { isJsonValue } from "../protocol/json.ts"
+import { isJsonValue, type JsonValue } from "../protocol/json.ts"
 import { acpBitmap, acpRecord, acpString } from "./acp-message-content.ts"
 
 export type AcpToolEntry = Extract<ExecutionEntry, { kind: "tool" }>
 
 // Bound the work of rendering a diff supplied by an external process.
 const diffEditSafetyLimit = 2_000
+
+function parseMcpArguments(value: unknown): JsonValue {
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed)
+        if (isJsonValue(parsed)) return parsed
+      } catch {
+        // Fall through to the raw string when arguments are not valid JSON.
+      }
+    }
+    return value
+  }
+  return isJsonValue(value) ? value : {}
+}
+
+function parseAcpMcpCall(
+  wire: Record<string, unknown>,
+  rawInput: Record<string, unknown>,
+):
+  | Readonly<{ server: string; tool: string; arguments: JsonValue }>
+  | undefined {
+  const name = acpString(wire.name)
+  const wrapper =
+    Object.keys(rawInput).length > 0 ? rawInput : acpRecord(wire.args)
+  const wrappedServer =
+    acpString(wrapper.ServerName) ??
+    (name === "call_mcp_tool" ? acpString(wrapper.serverName) : undefined)
+  const wrappedTool =
+    acpString(wrapper.ToolName) ??
+    (name === "call_mcp_tool" ? acpString(wrapper.toolName) : undefined)
+  if (wrappedServer !== undefined && wrappedTool !== undefined) {
+    return {
+      server: wrappedServer,
+      tool: wrappedTool,
+      arguments: parseMcpArguments(wrapper.Arguments ?? wrapper.arguments),
+    }
+  }
+  const prefixed = name ? /^mcp__([^/\s]+?)__(.+)$/.exec(name) : null
+  if (prefixed?.[1] && prefixed[2]) {
+    return {
+      server: prefixed[1],
+      tool: prefixed[2],
+      arguments: parseMcpArguments(wire.rawInput ?? wire.args),
+    }
+  }
+  return undefined
+}
 
 export function projectAcpTool(
   wire: Record<string, unknown>,
@@ -94,8 +143,16 @@ export function projectAcpTool(
       },
     ]
   })
+  const mcp = parseAcpMcpCall(wire, input)
   let descriptor: ToolExecutionDescriptor = { type: "dynamic_tool_call" }
-  if (
+  if (mcp !== undefined) {
+    descriptor = {
+      type: "mcp_tool_call",
+      server: mcp.server,
+      tool: mcp.tool,
+      arguments: mcp.arguments,
+    }
+  } else if (
     changes.length > 0 ||
     ((wire.kind === "edit" || wire.kind === "delete" || wire.kind === "move") &&
       path !== undefined)
@@ -162,8 +219,16 @@ export function projectAcpTool(
       ...descriptor,
       itemId: `acp:tool:${toolCallId}`,
       toolCallId: `acp:${toolCallId}`,
-      name: acpString(wire.name) ?? title ?? "External tool",
-      input: isJsonValue(wire.rawInput) ? wire.rawInput : {},
+      name:
+        mcp !== undefined
+          ? `${mcp.server}__${mcp.tool}`
+          : (acpString(wire.name) ?? title ?? "External tool"),
+      input:
+        mcp !== undefined
+          ? mcp.arguments
+          : isJsonValue(wire.rawInput)
+            ? wire.rawInput
+            : {},
       requiresPermission,
     },
     state,
