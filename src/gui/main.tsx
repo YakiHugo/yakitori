@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client"
 import { applyAppearance } from "./components/preferences-effects.tsx"
+import { hydrateClientState } from "./store/client-state-store.ts"
 import { usePreferencesStore } from "./store/preferences-store.ts"
 import { App } from "./app.tsx"
 import { initializeEngineSessions } from "./store/engine-store.ts"
@@ -27,10 +28,13 @@ if (import.meta.env.DEV && preview === "sidebar") {
 } else {
   const apiBase = useSessionStore.getState().apiBase
   await Promise.race([
-    usePreferencesStore
-      .getState()
-      .hydratePreferences(apiBase)
-      .catch(() => {}),
+    Promise.all([
+      usePreferencesStore
+        .getState()
+        .hydratePreferences(apiBase)
+        .catch(() => {}),
+      hydrateClientState(apiBase).catch(() => {}),
+    ]),
     new Promise<void>((resolve) => setTimeout(resolve, 500)),
   ])
   applyAppearance(

@@ -11,6 +11,7 @@ import type { ModelRoutePreviewer } from "../protocol/model-routing.ts"
 import type { AttachmentUploads } from "./attachment-uploads.ts"
 import type { BrowserControl } from "./browser-control.ts"
 import type { ChatGPTConnections } from "./chatgpt-connections.ts"
+import type { ClientStateStore } from "./client-state-store.ts"
 import type { ComputerControl } from "./computer-control.ts"
 import type { ComputerPreviewService } from "./computer-preview.ts"
 import { isAllowedCorsOrigin } from "./cors.ts"
@@ -59,6 +60,7 @@ type YakitoriHttpServerCommonOptions = {
     refresh?: boolean,
   ) => Promise<ApiReadSubscriptionResponse>
   readonly userConfig?: UserConfigStore
+  readonly clientState?: ClientStateStore
   readonly computerControl?: ComputerControl
   readonly browserControl?: BrowserControl
   readonly computerPreview?: ComputerPreviewService
@@ -98,6 +100,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
   const providers = options.providers
   const subscriptionUsage = options.subscriptionUsage
   const userConfig = options.userConfig
+  const clientState = options.clientState
   const availableProviders = options.availableProviders
   const rolloutAssets = options.rolloutAssets
   const staticAssets =
@@ -167,6 +170,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
         : { previewModel: options.previewModel }),
       ...(subscriptionUsage === undefined ? {} : { subscriptionUsage }),
       ...(userConfig === undefined ? {} : { userConfig }),
+      ...(clientState === undefined ? {} : { clientState }),
       ...(options.computerControl === undefined
         ? {}
         : { computerControl: options.computerControl }),

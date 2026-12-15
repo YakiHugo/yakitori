@@ -1,3 +1,6 @@
+import { afterEach } from "vitest"
+import { resetClientStateForTests } from "../../src/gui/store/client-state-store.ts"
+
 // Node 24 exposes a built-in global localStorage stub that shadows the DOM
 // Storage in test environments (its methods are missing without a valid
 // --localstorage-file path). Replace it with an in-memory Storage so GUI
@@ -29,4 +32,8 @@ Object.defineProperty(globalThis, "localStorage", {
   value: memoryStorage,
   configurable: true,
   writable: true,
+})
+
+afterEach(() => {
+  resetClientStateForTests()
 })

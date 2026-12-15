@@ -403,6 +403,10 @@ test("ChatGPT settings render account lifecycle with fake RPC only", async ({
             ],
           }
           break
+        case "clientState/read":
+        case "clientState/write":
+          result = { entries: {} }
+          break
         case "usage/read":
           result = { usage: emptyDashboard }
           break

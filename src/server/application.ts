@@ -48,6 +48,7 @@ import { initializeAppStateDatabase } from "./session-state-import.ts"
 import type { YakitoriApplicationOptions } from "./application-options.ts"
 import { createAssetLeaseCoordinator } from "./asset-lease-coordinator.ts"
 import { BrowserControl } from "./browser-control.ts"
+import { createClientStateStore } from "./client-state-store.ts"
 import { ComputerControl } from "./computer-control.ts"
 import { ComputerPreviewService } from "./computer-preview.ts"
 import { readAcpEngineConfiguration } from "./engine-configuration.ts"
@@ -212,6 +213,7 @@ export async function createYakitoriApplication(
       reportOperationalFailure: reporter,
     })
     const permissionGate = createPermissionGate()
+    const clientStateStore = createClientStateStore(database)
     const projectStore = createSqliteProjectStore(database)
     await ensureWorkspaceProject(projectStore, workspace)
     const userConfig = createUserConfigStore({
@@ -734,6 +736,7 @@ export async function createYakitoriApplication(
           chatgpt: chatGPTConnections,
           subscriptionUsage,
           userConfig: routedUserConfig,
+          clientState: clientStateStore,
           computerControl,
           ...(desktopBrowser === undefined
             ? {}

@@ -9,6 +9,10 @@ import { sameInputDraft } from "../input-draft.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 import { removeThreadScope } from "../store/thread-scope-store.ts"
 import {
+  getClientState,
+  setClientState,
+} from "../store/client-state-store.ts"
+import {
   useWorkspaceStore,
   type WorkspaceTab,
 } from "../store/workspace-store.ts"
@@ -22,7 +26,7 @@ type ChatTab = Extract<WorkspaceTab, { kind: "chat" }>
 type ReadingPosition = ScrollPosition & { expanded: boolean }
 
 function readPosition(key: string): ReadingPosition {
-  const saved = localStorage.getItem(key)
+  const saved = getClientState(key)
   if (saved) {
     try {
       const value: unknown = JSON.parse(saved)
@@ -64,7 +68,7 @@ export function SideChatPanel({
   const { t } = useTranslation()
   const { id: tabId, sessionId } = tab
   const threadId = `${apiBase}:${tabId}`
-  const storageKey = `yakitori.sideReading:${JSON.stringify([apiBase, sessionId ?? tabId])}`
+  const storageKey = `sideReading:${sessionId ?? tabId}`
   const [initialPosition] = useState(() => readPosition(storageKey))
   const [expanded, setExpanded] = useState(initialPosition.expanded)
   const position = useRef(initialPosition)
@@ -77,7 +81,7 @@ export function SideChatPanel({
     )
       return
     position.current = next
-    if (sessionId) localStorage.setItem(storageKey, JSON.stringify(next))
+    if (sessionId) setClientState(storageKey, JSON.stringify(next))
   }
   const scrollPosition = {
     initialPosition,

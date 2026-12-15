@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect } from "react"
 import { startCompletionNotifications } from "../completion-notifications.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
+import { startClientStateSync } from "../store/client-state-store.ts"
 import {
   type Preferences,
   usePreferencesStore,
@@ -32,6 +33,7 @@ export function PreferencesEffects() {
     }
     sync()
     const stopConfig = client.subscribeToConfigChanges?.(sync) ?? (() => {})
+    const stopClientState = startClientStateSync(apiBase)
     const stopCompletions = startCompletionNotifications(
       client,
       apiBase,
@@ -44,6 +46,7 @@ export function PreferencesEffects() {
     )
     return () => {
       stopConfig()
+      stopClientState()
       stopCompletions()
     }
   }, [apiBase, hydratePreferences])

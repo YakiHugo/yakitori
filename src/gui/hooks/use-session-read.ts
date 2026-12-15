@@ -81,13 +81,4 @@ export function useSessionRead(visible = true): void {
     engine ? externalSeq : nativeSeq,
     visible && !settingsOpen && !workspaceExpanded,
   )
-
-  useEffect(() => {
-    const sync = (event: StorageEvent) => {
-      if (event.storageArea === localStorage)
-        useSessionReadStore.getState().syncFromStorage()
-    }
-    window.addEventListener("storage", sync)
-    return () => window.removeEventListener("storage", sync)
-  }, [])
 }

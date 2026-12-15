@@ -76,6 +76,8 @@ for (const [width, height] of [
             effective: {},
             layers: [{ source: "user", path: "/config", version: "version" }],
           }
+        } else if (method === "clientState/read") {
+          result = { entries: {} }
         } else if (method === "initialize" || method === "initialized")
           result = {}
         else throw new Error(`Unexpected ${method}`)
@@ -240,6 +242,8 @@ test("Chinese dark mode keeps missing prices visible, preserves empty-period con
         result = {
           providers: [{ id: "work", configuration: { enabled: true } }],
         }
+      } else if (method === "clientState/read") {
+        result = { entries: {} }
       } else if (method === "engine/list") {
         result = { engines: [] }
       } else if (method === "subscription/read") {

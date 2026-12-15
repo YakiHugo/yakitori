@@ -26,6 +26,7 @@ import type {
   UNCONFIRMED_INPUT_NOTICE,
 } from "../input-recovery-memory.ts"
 import type { SessionStream } from "../lib/rpc-client.ts"
+import { getClientState } from "./client-state-store.ts"
 import { createSessionStreamCache } from "./session-stream-cache.ts"
 
 export const createDraftThreadId = (): string => `draft_${crypto.randomUUID()}`
@@ -252,9 +253,9 @@ export function takeSessionDraft(
   }
 }
 
-function initialModelSelections(): Record<string, ModelSelection> {
-  const raw = globalThis.localStorage.getItem("yakitori.modelSelections")
-  if (raw === null) return {}
+export function readSavedModelSelections(): Record<string, ModelSelection> {
+  const raw = getClientState("modelSelections")
+  if (raw === undefined) return {}
   try {
     const parsed: unknown = JSON.parse(raw)
     if (
@@ -268,6 +269,10 @@ function initialModelSelections(): Record<string, ModelSelection> {
   } catch {
     return {}
   }
+}
+
+function initialModelSelections(): Record<string, ModelSelection> {
+  return readSavedModelSelections()
 }
 
 // Recovery reminders belong to the composer, never to a failed sidebar action.

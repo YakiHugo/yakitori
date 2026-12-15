@@ -16,6 +16,11 @@ import {
   useUiOverlayStore,
 } from "../../src/gui/store/renderer-stores.ts"
 import {
+  applyClientStateNotification,
+  getClientState,
+  listClientStateByPrefix,
+} from "../../src/gui/store/client-state-store.ts"
+import {
   sessionReadKey,
   useSessionReadStore,
 } from "../../src/gui/store/session-read-store.ts"
@@ -235,23 +240,23 @@ describe("sidebar session status", () => {
     expect(screen.getByRole("status", { name: "Working" })).toBeDefined()
   })
 
-  it("clears only the acknowledged session result and reveals later completions", () => {
+  it("clears only the acknowledged session result, preserves watermarks across apiBase port changes, and reveals later completions", () => {
     setTestRendererState({
-      apiBase: "http://server-a",
+      apiBase: "http://127.0.0.1:4141",
       sessionsByProject: { "": { sessions: [summary] } },
     })
-    render(<SessionItems />)
-    act(() =>
-      useSessionReadStore
-        .getState()
-        .markRead("http://server-b", summary.id, summary.rolloutId, 99),
-    )
+    const { rerender } = render(<SessionItems />)
     expect(screen.getByRole("status", { name: "Unread result" })).toBeDefined()
     act(() =>
       useSessionReadStore
         .getState()
-        .markRead("http://server-a", summary.id, summary.rolloutId, 12),
+        .markRead("http://127.0.0.1:4141", summary.id, summary.rolloutId, 12),
     )
+    expect(screen.queryByRole("status", { name: "Unread result" })).toBeNull()
+    act(() => {
+      useSessionStore.setState({ apiBase: "http://127.0.0.1:59999" })
+    })
+    rerender(<SessionItems />)
     expect(screen.queryByRole("status", { name: "Unread result" })).toBeNull()
     act(() =>
       useSidebarStore.setState({
@@ -264,11 +269,11 @@ describe("sidebar session status", () => {
     act(() =>
       useSessionReadStore
         .getState()
-        .markRead("http://server-a", summary.id, summary.rolloutId, 4),
+        .markRead("http://127.0.0.1:59999", summary.id, summary.rolloutId, 4),
     )
     expect(useSessionReadStore.getState().readSeqs).toEqual({
-      [sessionReadKey("http://server-a", summary.id, summary.rolloutId)]: 12,
-      [sessionReadKey("http://server-b", summary.id, summary.rolloutId)]: 99,
+      [sessionReadKey("http://127.0.0.1:4141", summary.id, summary.rolloutId)]:
+        12,
     })
   })
 })
@@ -277,12 +282,14 @@ describe("session read acknowledgement", () => {
   it("preserves another tab's persisted reads when a stale tab reads a different session", () => {
     const markRead = useSessionReadStore.getState().markRead
     markRead("http://server-a", "session_a", "rollout_session_a", 12)
-    const firstKey = localStorage.key(0)
-    if (firstKey === null) throw new Error("Missing persisted read")
+    const firstKey = Object.keys(listClientStateByPrefix("sessionReadSeq:"))[0]
+    if (firstKey === undefined) throw new Error("Missing persisted read")
     useSessionReadStore.setState({ readSeqs: {} })
     markRead("http://server-a", "session_b", "rollout_session_b", 25)
-    expect(localStorage.length).toBe(2)
-    expect(localStorage.getItem(firstKey)).toBe("12")
+    expect(
+      Object.keys(listClientStateByPrefix("sessionReadSeq:")),
+    ).toHaveLength(2)
+    expect(getClientState(`sessionReadSeq:${firstKey}`)).toBe("12")
     useSessionReadStore.getState().syncFromStorage()
     expect(useSessionReadStore.getState().readSeqs).toEqual({
       [sessionReadKey("http://server-a", "session_a", "rollout_session_a")]: 12,
@@ -302,11 +309,8 @@ describe("session read acknowledgement", () => {
 
   it("updates unread indicators across tabs and repairs a concurrent older write", () => {
     const apiBase = useSessionStore.getState().apiBase
-    useSessionReadStore
-      .getState()
-      .markRead(apiBase, summary.id, summary.rolloutId, 12)
-    const storageKey = localStorage.key(0)
-    if (storageKey === null) throw new Error("Missing persisted read")
+    const readKey = sessionReadKey(apiBase, summary.id, summary.rolloutId)
+    const storageKey = `sessionReadSeq:${readKey}`
     useSessionReadStore.setState({ readSeqs: {} })
     useSidebarStore.setState({
       sessionsByProject: { "": { sessions: [summary] } },
@@ -315,24 +319,14 @@ describe("session read acknowledgement", () => {
     renderHook(() => useSessionRead())
     expect(screen.getByRole("status", { name: "Unread result" })).toBeDefined()
     act(() =>
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: storageKey,
-          storageArea: localStorage,
-        }),
-      ),
+      applyClientStateNotification({ changed: { [storageKey]: "12" } }, apiBase),
     )
     expect(screen.queryByRole("status", { name: "Unread result" })).toBeNull()
-    localStorage.setItem(storageKey, "4")
-    act(() =>
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: storageKey,
-          storageArea: localStorage,
-        }),
-      ),
-    )
-    expect(localStorage.getItem(storageKey)).toBe("12")
+    act(() => {
+      applyClientStateNotification({ changed: { [storageKey]: "4" } }, apiBase)
+      useSessionReadStore.getState().markRead(apiBase, summary.id, summary.rolloutId, 12)
+    })
+    expect(getClientState(storageKey)).toBe("12")
     expect(screen.queryByRole("status", { name: "Unread result" })).toBeNull()
   })
 

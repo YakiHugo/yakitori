@@ -21,6 +21,7 @@ import {
 import { ConversationScrollContext } from "../../src/gui/hooks/conversation-scroll-context.ts"
 import { rememberGoalReviewer } from "../../src/gui/lib/goal-reviewer.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
+import { getClientState } from "../../src/gui/store/client-state-store.ts"
 import {
   defaultPreferences,
   usePreferencesStore,
@@ -2675,9 +2676,7 @@ describe("model selector", () => {
       ])
     })
     expect(
-      JSON.parse(
-        window.localStorage.getItem("yakitori.modelSelections") ?? "{}",
-      ),
+      JSON.parse(getClientState("modelSelections") ?? "{}"),
     ).toEqual({
       session_1: { provider: "openai", model: "gpt-5.1-codex", effort: "low" },
     })
@@ -2915,9 +2914,7 @@ describe("model selector", () => {
       },
     })
     expect(
-      JSON.parse(
-        window.localStorage.getItem("yakitori.modelSelections") ?? "{}",
-      ),
+      JSON.parse(getClientState("modelSelections") ?? "{}"),
     ).toEqual({
       session_1: {
         provider: "codex",

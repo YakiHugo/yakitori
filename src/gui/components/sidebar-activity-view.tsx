@@ -13,6 +13,7 @@ import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
 import {
+  ACTIVITY_OPTIONS_STATE_KEY,
   type ActivityOptions,
   buildActivitySections,
   collectActivitySessions,
@@ -23,6 +24,7 @@ import {
   readActivityOptions,
   writeActivityOptions,
 } from "../lib/sidebar-activity.ts"
+import { subscribeClientState } from "../store/client-state-store.ts"
 import { useEngineStore } from "../store/engine-store.ts"
 import {
   useSessionStore,
@@ -69,6 +71,19 @@ export function SidebarActivityView() {
     sessionsByProject[sessionListKey(undefined, { sectionId: "pinned" })]
   // Preserve a saved project scope while project/list is loading or unavailable.
   const [options, setOptions] = useState<ActivityOptions>(readActivityOptions)
+  useEffect(
+    () =>
+      subscribeClientState((changedKeys) => {
+        if (
+          changedKeys !== undefined &&
+          !changedKeys.has(ACTIVITY_OPTIONS_STATE_KEY)
+        ) {
+          return
+        }
+        setOptions(readActivityOptions())
+      }),
+    [],
+  )
   const [renaming, setRenaming] = useState<WorkbenchSession>()
   const [pendingDelete, setPendingDelete] = useState<WorkbenchSession>()
   const [archiveIds, setArchiveIds] = useState<ReadonlySet<string>>()

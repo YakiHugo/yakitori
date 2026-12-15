@@ -1,4 +1,9 @@
 import "./setup-store-environment.ts"
+import {
+  getClientState,
+  resetClientStateForTests,
+  setClientState,
+} from "../../src/gui/store/client-state-store.ts"
 import { startNewEngineSession } from "../../src/gui/store/engine-store.ts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadGoal } from "../../src/core/goal.ts"
@@ -519,18 +524,16 @@ describe("app store initialization", () => {
     '"invalid"',
     "42",
   ])("starts with expanded sections when the cached preference is %s", (raw) => {
-    globalThis.localStorage.setItem("yakitori.collapsedSections", raw)
-    globalThis.localStorage.setItem("unrelated.preference", "keep")
+    setClientState("collapsedSections", raw)
+    setClientState("unrelated.preference", "keep")
     expect(createInitialSidebarState().collapsedSections).toEqual({})
-    expect(globalThis.localStorage.getItem("unrelated.preference")).toBe("keep")
-    expect(globalThis.localStorage.getItem("yakitori.collapsedSections")).toBe(
-      raw,
-    )
+    expect(getClientState("unrelated.preference")).toBe("keep")
+    expect(getClientState("collapsedSections")).toBe(raw)
   })
 
   it("restores only collapsed flags from a cached section record", () => {
-    globalThis.localStorage.setItem(
-      "yakitori.collapsedSections",
+    setClientState(
+      "collapsedSections",
       JSON.stringify({ work: true, personal: false, invalid: "true" }),
     )
     expect(createInitialSidebarState().collapsedSections).toEqual({
@@ -2785,8 +2788,8 @@ describe("project state", () => {
   })
 
   it("prefers a remembered project that is still registered", async () => {
-    globalThis.localStorage.clear()
-    globalThis.localStorage.setItem("yakitori.project", "project_b")
+    resetClientStateForTests()
+    setClientState("activeProject", "project_b")
     fakeRef.current.respond = (method) => {
       if (method === "project/list") {
         return { projects: [projectA, projectB] }
@@ -2812,7 +2815,7 @@ describe("project state", () => {
     expect(useSidebarStore.getState().currentProject).toBe("project_a")
 
     useSessionStore.getState().setNewSessionProject(undefined)
-    expect(globalThis.localStorage.getItem("yakitori.project")).toBe("")
+    expect(getClientState("activeProject")).toBe("")
 
     await useSidebarStore.getState().loadProjects()
 
@@ -2919,10 +2922,8 @@ describe("project state", () => {
 
     expect(useSidebarStore.getState().currentProject).toBe("project_a")
     expect(useSidebarStore.getState().collapsedProjects).toEqual({})
-    expect(globalThis.localStorage.getItem("yakitori.project")).toBeNull()
-    expect(globalThis.localStorage.getItem("yakitori.collapsedProjects")).toBe(
-      "{}",
-    )
+    expect(getClientState("activeProject")).toBeUndefined()
+    expect(getClientState("collapsedProjects")).toBe("{}")
     expect(fakeRef.current.requestsFor("workbench/list")).toEqual([
       {
         method: "workbench/list",
@@ -2936,9 +2937,7 @@ describe("project state", () => {
     expect(useSidebarStore.getState().collapsedProjects).toEqual({
       project_b: true,
     })
-    expect(
-      globalThis.localStorage.getItem("yakitori.collapsedProjects"),
-    ).toContain("project_b")
+    expect(getClientState("collapsedProjects")).toContain("project_b")
     // Collapsing needs no further session load.
     expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(1)
   })
@@ -3210,8 +3209,8 @@ describe("project state", () => {
 })
 
 describe("model selection", () => {
-  it("persists selections per session and rehydrates from localStorage", () => {
-    globalThis.localStorage.clear()
+  it("persists selections per session and rehydrates from client state", () => {
+    resetClientStateForTests()
 
     useSessionStore.getState().setModelSelection("session_1", {
       provider: "openai",
@@ -3228,9 +3227,7 @@ describe("model selection", () => {
     }
     expect(useSessionStore.getState().modelSelections).toEqual(expected)
     expect(
-      JSON.parse(
-        globalThis.localStorage.getItem("yakitori.modelSelections") ?? "{}",
-      ),
+      JSON.parse(getClientState("modelSelections") ?? "{}"),
     ).toEqual(expected)
     expect(createInitialSessionState().modelSelections).toEqual(expected)
 
@@ -4824,9 +4821,7 @@ describe("model selection", () => {
       }),
     ).toEqual({ provider: "faux", model: "new-global-default" })
     expect(
-      JSON.parse(
-        globalThis.localStorage.getItem("yakitori.modelSelections") ?? "{}",
-      ),
+      JSON.parse(getClientState("modelSelections") ?? "{}"),
     ).toMatchObject({
       session_1: {
         provider: "codex",

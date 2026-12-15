@@ -21,4 +21,5 @@ export const browserOwnerChangedMethod = "browser/ownerChanged"
 export const providerConfigurationChangedMethod =
   "provider/configuration/changed"
 export const configChangedMethod = "config/changed"
+export const clientStateChangedMethod = "clientState/changed"
 export const sessionPermissionRequestMethod = "session/permission/request"

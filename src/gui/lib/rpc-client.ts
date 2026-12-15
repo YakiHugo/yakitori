@@ -1,3 +1,4 @@
+import type { ClientStateChangedNotification } from "../../protocol/client-state.ts"
 import type {
   EngineSessionChange,
   EngineSessionSummary,
@@ -32,6 +33,7 @@ import type {
 } from "../../protocol/rpc-methods.ts"
 import {
   browserOwnerChangedMethod,
+  clientStateChangedMethod,
   computerStatusChangedMethod,
   configChangedMethod,
   goalChangedMethod,
@@ -123,6 +125,9 @@ export type AppRpcClient = {
   ): () => void
   subscribeToProviderChanges(listener: () => void): () => void
   subscribeToConfigChanges(listener: () => void): () => void
+  subscribeToClientStateChanges(
+    listener: (notification: ClientStateChangedNotification | undefined) => void,
+  ): () => void
   subscribeToGoalChanges(
     listener: (notification: GoalChangedNotification | undefined) => void,
   ): () => void
@@ -266,6 +271,9 @@ export function createAppRpcClient(options: {
   >()
   const providerChangeListeners = new Set<() => void>()
   const configChangeListeners = new Set<() => void>()
+  const clientStateChangeListeners = new Set<
+    (notification: ClientStateChangedNotification | undefined) => void
+  >()
   const sessionActivityListeners = new Set<
     (activeSessionIds: readonly string[] | undefined) => void
   >()
@@ -376,6 +384,7 @@ export function createAppRpcClient(options: {
           for (const record of previousStreams) resetStreamHistory(record)
           for (const listener of providerChangeListeners) listener()
           for (const listener of configChangeListeners) listener()
+          for (const listener of clientStateChangeListeners) listener(undefined)
           for (const listener of goalChangeListeners) listener(undefined)
           for (const listener of elicitationChangeListeners) listener(undefined)
           for (const listener of sidebarChangeListeners) listener({})
@@ -610,6 +619,12 @@ export function createAppRpcClient(options: {
     }
     if (message.method === configChangedMethod) {
       for (const listener of configChangeListeners) listener()
+    }
+    if (message.method === clientStateChangedMethod) {
+      const params = message.params as
+        | ClientStateChangedNotification
+        | undefined
+      for (const listener of clientStateChangeListeners) listener(params)
     }
     if (message.method === sessionsActivityMethod) {
       const params: unknown = message.params
@@ -864,6 +879,10 @@ export function createAppRpcClient(options: {
     subscribeToConfigChanges(listener) {
       configChangeListeners.add(listener)
       return () => configChangeListeners.delete(listener)
+    },
+    subscribeToClientStateChanges(listener) {
+      clientStateChangeListeners.add(listener)
+      return () => clientStateChangeListeners.delete(listener)
     },
     subscribeToSessionActivity(listener) {
       sessionActivityListeners.add(listener)

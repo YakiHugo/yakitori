@@ -4,10 +4,9 @@ import {
   isGoalReviewer,
   type ThreadGoal,
 } from "../../protocol/goal.ts"
+import { getClientState, setClientState } from "../store/client-state-store.ts"
 
-function preferenceKey(apiBase: string) {
-  return JSON.stringify(["yakitori.goalReviewer", apiBase])
-}
+const GOAL_REVIEWER_KEY = "goalReviewer"
 
 export function isTerminalGoal(goal: ThreadGoal | undefined): boolean {
   return (
@@ -17,28 +16,25 @@ export function isTerminalGoal(goal: ThreadGoal | undefined): boolean {
 }
 
 export function reviewerForGoal(
-  apiBase: string,
+  _apiBase: string,
   goal: ThreadGoal | undefined,
 ): GoalReviewer {
   // An older goal without a reviewer always follows its own session.
   if (goal) return goal.reviewer ?? { kind: "self" }
   try {
     const stored: unknown = JSON.parse(
-      localStorage.getItem(preferenceKey(apiBase)) ?? "null",
+      getClientState(GOAL_REVIEWER_KEY) ?? "null",
     )
     if (isGoalReviewer(stored)) return stored
   } catch (error) {
-    if (!(error instanceof SyntaxError || error instanceof DOMException))
-      throw error
+    if (!(error instanceof SyntaxError)) throw error
   }
   return { kind: "self" }
 }
 
-export function rememberGoalReviewer(apiBase: string, reviewer: GoalReviewer) {
-  try {
-    localStorage.setItem(preferenceKey(apiBase), JSON.stringify(reviewer))
-  } catch (error) {
-    // A full or unavailable preference store can't undo the server's save.
-    if (!(error instanceof DOMException)) throw error
-  }
+export function rememberGoalReviewer(
+  _apiBase: string,
+  reviewer: GoalReviewer,
+) {
+  setClientState(GOAL_REVIEWER_KEY, JSON.stringify(reviewer))
 }
