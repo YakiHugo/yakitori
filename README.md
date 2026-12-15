@@ -274,12 +274,16 @@ afterward.
 
 ### Updating
 
-Choose **Use Local Workspace for Updates…** in the Yakitori app menu and
-select your Yakitori checkout. The update control in the sidebar builds that
-checkout, keeps the installed signing identity of the native helpers so their
-macOS privacy permissions remain valid, and replaces the app after Yakitori
-quits. Build output is logged to `local-build.log` in the app's user data
-directory.
+The installed app checks `main` on GitHub automatically and through **Check
+for Updates…** in the app menu. When `main` differs from the installed build,
+the update control in the sidebar fetches and builds it in a dedicated cached
+checkout under `~/Library/Caches/Yakitori/main-build/repo`, so edits and
+branches in your development checkout never enter the installed app, and
+dependency and build caches persist between updates. The update keeps the
+installed signing identity of the native helpers so their macOS privacy
+permissions remain valid, and replaces the app after Yakitori quits. Build
+output is logged to `local-build.log` in the app's user data directory. Test
+unpushed changes with `pnpm package` or the development servers instead.
 
 Yakitori checks the official `@openai/codex` release metadata at runtime for
 connected Codex accounts. New models can appear without reinstalling the app.

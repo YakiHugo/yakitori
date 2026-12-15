@@ -94,7 +94,8 @@ locally only when the user explicitly requests local acceptance.
 Use isolated homes, fixture credentials and loopback endpoints for tests.
 Live provider checks need separate authorization, cost bounds and reporting.
 
-Installed apps update themselves from the app menu's local workspace source.
+Installed apps update themselves by building `main` from GitHub in a cached
+shallow clone.
 
 ## Test design
 
