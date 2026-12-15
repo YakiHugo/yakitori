@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { app, BrowserWindow, dialog } from "electron"
+import { app, BrowserWindow, dialog, nativeTheme, screen } from "electron"
 import {
   BrowserControlError,
   type DesktopBrowser,
@@ -22,6 +22,15 @@ import { registerResourceOpener } from "./resource-opener.ts"
 import { type ServerProcess, spawnServerProcess } from "./server-process.ts"
 import { registerVoiceDictation } from "./voice-dictation.ts"
 import { registerWindowFocus } from "./window-focus.ts"
+import {
+  isWindowAppearance,
+  MIN_WINDOW_SIZE,
+  type PersistedWindowState,
+  readWindowState,
+  resolveInitialWindowBackgroundColor,
+  resolveInitialWindowBounds,
+  writeWindowStateAtomic,
+} from "./window-state.ts"
 import { registerWorkspaceBrowser } from "./workspace-browser.ts"
 
 // The bundle lands at dist/desktop/main.js, so the repo root is two levels up.
@@ -39,6 +48,7 @@ const testBackground = process.env.YAKITORI_TEST_BACKGROUND === "1"
 let serverProcess: ServerProcess | undefined
 let browserController: DesktopBrowser | undefined
 let mainWindow: BrowserWindow | undefined
+let flushWindowState: (() => void) | undefined
 let stopping = false
 let allowQuit = false
 let forcing = false
@@ -72,6 +82,7 @@ app.on("window-all-closed", () => {
 })
 
 app.on("will-quit", (event) => {
+  flushWindowState?.()
   if (allowQuit) return
   event.preventDefault()
   stopping = true
@@ -277,18 +288,35 @@ function workspaceConfigPath(): string {
   return path.join(app.getPath("userData"), "workspace.json")
 }
 
+function windowStatePath(): string {
+  return path.join(app.getPath("userData"), "window-state.json")
+}
+
 async function openMainWindow(
   targetUrl: string,
   workspace: string,
   server: ServerProcess,
 ): Promise<void> {
+  const stateFile = windowStatePath()
+  let windowState: PersistedWindowState = readWindowState(stateFile)
+  if (windowState.appearance !== undefined) {
+    nativeTheme.themeSource = windowState.appearance
+  }
+  const initialBounds = resolveInitialWindowBounds(
+    windowState.bounds,
+    screen.getAllDisplays().map((display) => display.workArea),
+  )
+  const initialResolvedDark =
+    windowState.resolvedDark ?? nativeTheme.shouldUseDarkColors
   const window = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 960,
-    minHeight: 600,
+    ...initialBounds,
+    minWidth: MIN_WINDOW_SIZE.width,
+    minHeight: MIN_WINDOW_SIZE.height,
     title: "Yakitori",
-    backgroundColor: process.platform === "darwin" ? "#00000000" : "#0a0a0a",
+    backgroundColor: resolveInitialWindowBackgroundColor(
+      process.platform,
+      initialResolvedDark,
+    ),
     ...(process.platform === "darwin"
       ? {
           titleBarStyle: "hiddenInset" as const,
@@ -308,7 +336,57 @@ async function openMainWindow(
     },
   })
   mainWindow = window
+  let pendingStateSave: ReturnType<typeof setTimeout> | undefined
+  let dirtyState = false
+  const persistWindowStateNow = () => {
+    if (pendingStateSave !== undefined) {
+      clearTimeout(pendingStateSave)
+      pendingStateSave = undefined
+    }
+    if (!dirtyState) return
+    dirtyState = false
+    try {
+      writeWindowStateAtomic(stateFile, windowState)
+    } catch (error) {
+      console.error("yakitori: could not persist window state", error)
+    }
+  }
+  const scheduleWindowStateSave = () => {
+    dirtyState = true
+    if (pendingStateSave !== undefined) clearTimeout(pendingStateSave)
+    pendingStateSave = setTimeout(persistWindowStateNow, 250)
+  }
+  const captureBounds = () => {
+    if (window.isDestroyed()) return
+    const maximized = window.isMaximized()
+    const raw =
+      maximized || window.isFullScreen()
+        ? window.getNormalBounds()
+        : window.getBounds()
+    windowState = {
+      ...windowState,
+      bounds: {
+        x: Math.round(raw.x),
+        y: Math.round(raw.y),
+        width: Math.round(raw.width),
+        height: Math.round(raw.height),
+      },
+      maximized,
+    }
+    scheduleWindowStateSave()
+  }
+  flushWindowState = persistWindowStateNow
+  window.on("resize", captureBounds)
+  window.on("move", captureBounds)
+  window.on("maximize", captureBounds)
+  window.on("unmaximize", captureBounds)
+  window.on("close", () => {
+    captureBounds()
+    persistWindowStateNow()
+  })
   window.on("closed", () => {
+    persistWindowStateNow()
+    if (flushWindowState === persistWindowStateNow) flushWindowState = undefined
     if (mainWindow === window) mainWindow = undefined
   })
   registerProjectPicker(window)
@@ -341,6 +419,7 @@ async function openMainWindow(
   })
   browserController = registerWorkspaceBrowser(window)
   window.once("ready-to-show", () => {
+    if (windowState.maximized && !window.isMaximized()) window.maximize()
     if (testBackground) window.showInactive()
     else window.show()
   })
@@ -349,6 +428,37 @@ async function openMainWindow(
   window.webContents.ipc.on("yakitori:locale", (event, value: unknown) => {
     if (event.senderFrame !== window.webContents.mainFrame) return
     if (value === "zh-CN" || value === "en") locale = value
+  })
+  window.webContents.ipc.on("yakitori:appearance", (event, value: unknown) => {
+    if (event.senderFrame !== window.webContents.mainFrame) return
+    if (typeof value !== "object" || value === null) return
+    const record = value as Record<string, unknown>
+    if (
+      !isWindowAppearance(record.appearance) ||
+      typeof record.resolvedDark !== "boolean"
+    ) {
+      return
+    }
+    nativeTheme.themeSource = record.appearance
+    if (
+      windowState.appearance !== record.appearance ||
+      windowState.resolvedDark !== record.resolvedDark
+    ) {
+      windowState = {
+        ...windowState,
+        appearance: record.appearance,
+        resolvedDark: record.resolvedDark,
+      }
+      if (!window.isDestroyed() && process.platform !== "darwin") {
+        window.setBackgroundColor(
+          resolveInitialWindowBackgroundColor(
+            process.platform,
+            record.resolvedDark,
+          ),
+        )
+      }
+      scheduleWindowStateSave()
+    }
   })
   window.webContents.on("will-prevent-unload", (event) => {
     const chinese = locale === "zh-CN"
