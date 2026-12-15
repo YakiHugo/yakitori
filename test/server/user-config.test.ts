@@ -1158,3 +1158,57 @@ it.each([
     await expect(store.readConfiguration()).rejects.toThrow("skills.config")
   })
 })
+
+it("persists user preferences in config.toml and rejects project-level overrides", async () => {
+  await withConfigPath(async (configPath) => {
+    const workspace = join(dirname(configPath), "project")
+    const projectConfig = join(workspace, ".yakitori", "config.toml")
+    await mkdir(dirname(projectConfig), { recursive: true })
+    const store = createUserConfigStore({ configPath, workspaceRoot: workspace })
+
+    const written = await store.writeValue({
+      keyPath: ["preferences"],
+      value: {
+        language: "zh-CN",
+        dictation_language: "en-US",
+        appearance: "dark",
+        send_shortcut: "mod-enter",
+        notification_mode: "always",
+        notification_sound: false,
+      },
+    })
+    expect(written.configuration.preferences).toEqual({
+      language: "zh-CN",
+      dictationLanguage: "en-US",
+      appearance: "dark",
+      sendShortcut: "mod-enter",
+      notificationMode: "always",
+      notificationSound: false,
+    })
+
+    const reopened = createUserConfigStore({
+      configPath,
+      workspaceRoot: workspace,
+    })
+    expect((await reopened.readConfiguration()).preferences).toEqual(
+      written.configuration.preferences,
+    )
+
+    await expect(
+      store.writeValue({
+        cwd: workspace,
+        keyPath: ["preferences", "appearance"],
+        value: "light",
+      }),
+    ).rejects.toThrow("Preferences must be configured in the user configuration.")
+
+    await store.writeValue({
+      keyPath: ["projects", workspace, "trust_level"],
+      value: "trusted",
+    })
+    await writeFile(projectConfig, '[preferences]\nappearance = "light"\n')
+    await expect(
+      store.readConfiguration({ cwd: workspace }),
+    ).rejects.toThrow("Preferences must be configured in the user configuration.")
+  })
+})

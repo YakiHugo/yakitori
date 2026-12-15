@@ -18,13 +18,14 @@ function usePreferenceSettings() {
   const preferences = usePreferencesStore()
   const [saveFailed, setSaveFailed] = useState(false)
   const update = (patch: Partial<Preferences>) => {
-    try {
-      preferences.updatePreferences(patch)
-      setSaveFailed(false)
-    } catch (error) {
-      if (!(error instanceof DOMException)) throw error
-      setSaveFailed(true)
-    }
+    void preferences.updatePreferences(patch).then(
+      () => {
+        setSaveFailed(false)
+      },
+      () => {
+        setSaveFailed(true)
+      },
+    )
   }
   return { preferences, saveFailed, update }
 }

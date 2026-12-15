@@ -1,86 +1,113 @@
 import { create } from "zustand"
-import type { VoiceDictationLocale } from "../../protocol/voice-dictation.ts"
-import { type Language, languages } from "../i18n/locale.ts"
+import {
+  type Appearance,
+  defaultPreferences,
+  type NotificationMode,
+  normalizePreferences,
+  type Preferences,
+  preferencesToToml,
+  type SendShortcut,
+} from "../../protocol/preferences.ts"
+import { getAppRpcClient } from "../lib/rpc-client.ts"
 
-export type NotificationMode = "off" | "unfocused" | "always"
-export type Preferences = Readonly<{
-  language: Language
-  dictationLanguage: VoiceDictationLocale
-  appearance: "light" | "dark" | "system"
-  sendShortcut: "enter" | "mod-enter"
-  notificationMode: NotificationMode
-  notificationSound: boolean
+function resolveInitialApiBase(): string {
+  const location = globalThis.location
+  if (!location) return "http://127.0.0.1"
+  const queryApi = new URLSearchParams(location.search).get("api")
+  return queryApi || location.origin
+}
+
+export {
+  defaultPreferences,
+  normalizePreferences,
+  preferencesToToml,
+  type Appearance,
+  type NotificationMode,
+  type Preferences,
+  type SendShortcut,
+}
+
+export function readInitialPreferences(): Preferences {
+  const bootstrap = (
+    globalThis as { __YAKITORI_INITIAL_PREFERENCES__?: unknown }
+  ).__YAKITORI_INITIAL_PREFERENCES__
+  return bootstrap === undefined
+    ? defaultPreferences
+    : normalizePreferences(bootstrap)
+}
+
+type PreferencesPersistence = Readonly<{
+  read(apiBase: string): Promise<Preferences>
+  write(apiBase: string, preferences: Preferences): Promise<Preferences>
 }>
 
-export const defaultPreferences: Preferences = {
-  language: "system",
-  dictationLanguage: "system",
-  appearance: "light",
-  sendShortcut: "enter",
-  // Follow Codex's notification condition: only interrupt when unfocused.
-  notificationMode: "unfocused",
-  notificationSound: true,
+const rpcPersistence: PreferencesPersistence = {
+  async read(apiBase) {
+    const snapshot = await getAppRpcClient(apiBase).request("config/read", {})
+    return normalizePreferences(snapshot.configuration.preferences)
+  },
+  async write(apiBase, preferences) {
+    const snapshot = await getAppRpcClient(apiBase).request("config/write", {
+      keyPath: ["preferences"],
+      value: preferencesToToml(preferences),
+    })
+    return normalizePreferences(snapshot.configuration.preferences)
+  },
 }
 
-const storageKey = "yakitori.preferences"
+let persistence: PreferencesPersistence = rpcPersistence
+let activeApiBase = resolveInitialApiBase()
+let pendingWrite = Promise.resolve()
+let hydrateGeneration = 0
 
-export function readPreferences(): Preferences {
-  const saved = localStorage.getItem(storageKey)
-  if (!saved) return defaultPreferences
-  let value: unknown
-  try {
-    value = JSON.parse(saved)
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error
-    return defaultPreferences
-  }
-  if (typeof value !== "object" || value === null) return defaultPreferences
-  const language = "language" in value ? value.language : undefined
-  return {
-    language:
-      languages.find((option) => option === language) ??
-      defaultPreferences.language,
-    dictationLanguage:
-      "dictationLanguage" in value &&
-      (value.dictationLanguage === "zh-CN" ||
-        value.dictationLanguage === "en-US")
-        ? value.dictationLanguage
-        : defaultPreferences.dictationLanguage,
-    appearance:
-      "appearance" in value &&
-      (value.appearance === "light" ||
-        value.appearance === "dark" ||
-        value.appearance === "system")
-        ? value.appearance
-        : defaultPreferences.appearance,
-    sendShortcut:
-      "sendShortcut" in value && value.sendShortcut === "mod-enter"
-        ? "mod-enter"
-        : defaultPreferences.sendShortcut,
-    notificationMode:
-      "notificationMode" in value &&
-      (value.notificationMode === "off" || value.notificationMode === "always")
-        ? value.notificationMode
-        : defaultPreferences.notificationMode,
-    notificationSound:
-      "notificationSound" in value &&
-      typeof value.notificationSound === "boolean"
-        ? value.notificationSound
-        : defaultPreferences.notificationSound,
-  }
+export function setPreferencesPersistenceForTests(
+  next?: PreferencesPersistence,
+): void {
+  persistence = next ?? rpcPersistence
+  activeApiBase = resolveInitialApiBase()
+  pendingWrite = Promise.resolve()
+  hydrateGeneration += 1
 }
 
-export const usePreferencesStore = create<
-  Preferences & {
-    updatePreferences(patch: Partial<Preferences>): void
-  }
->()((set, get) => ({
-  ...readPreferences(),
-  updatePreferences(patch) {
-    const { updatePreferences: _, ...current } = get()
-    const next = { ...current, ...patch }
-    // Persist before publishing: a failed write must not claim to be saved.
-    localStorage.setItem(storageKey, JSON.stringify(next))
-    set(next)
+type PreferencesStore = Preferences & {
+  hydratePreferences(apiBase?: string): Promise<Preferences>
+  updatePreferences(
+    patch: Partial<Preferences>,
+    apiBase?: string,
+  ): Promise<void>
+}
+
+export const usePreferencesStore = create<PreferencesStore>()((set, get) => ({
+  ...readInitialPreferences(),
+  async hydratePreferences(apiBase = activeApiBase) {
+    activeApiBase = apiBase
+    const generation = ++hydrateGeneration
+    const loaded = await persistence.read(apiBase)
+    if (generation === hydrateGeneration) set(loaded)
+    return loaded
+  },
+  updatePreferences(patch, apiBase = activeApiBase) {
+    activeApiBase = apiBase
+    const run = pendingWrite.then(async () => {
+      const current = extractPreferences(get())
+      const next = normalizePreferences({ ...current, ...patch })
+      // Persist before publishing: a failed write must not claim to be saved.
+      const saved = await persistence.write(apiBase, next)
+      hydrateGeneration += 1
+      set(saved)
+    })
+    pendingWrite = run.catch(() => {})
+    return run
   },
 }))
+
+function extractPreferences(state: Preferences): Preferences {
+  return {
+    language: state.language,
+    dictationLanguage: state.dictationLanguage,
+    appearance: state.appearance,
+    sendShortcut: state.sendShortcut,
+    notificationMode: state.notificationMode,
+    notificationSound: state.notificationSound,
+  }
+}

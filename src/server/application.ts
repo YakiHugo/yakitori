@@ -21,6 +21,7 @@ import { computerUseServerName } from "../protocol/connections.ts"
 import type { SidebarChangedNotification } from "../protocol/rpc-methods.ts"
 import {
   browserOwnerChangedMethod,
+  configChangedMethod,
   goalChangedMethod,
   sessionCompletedMethod,
   sessionHistoryResetMethod,
@@ -250,6 +251,7 @@ export async function createYakitoriApplication(
       write: async (preference) => {
         const result = await userConfig.write(preference)
         await publishSessionConfigurations()
+        broadcastNotification(configChangedMethod, {})
         return result
       },
       writeValue: async (input) => {
@@ -263,11 +265,13 @@ export async function createYakitoriApplication(
           )
             await computerPreview?.stopAll()
           await publishSessionConfigurations()
+          broadcastNotification(configChangedMethod, {})
           return result
         }
         const root = await resolveProjectConfigRoot(projectStore, input.cwd)
         const result = await createSessionUserConfig(root).writeValue(input)
         await publishSessionConfigurations()
+        broadcastNotification(configChangedMethod, {})
         return result
       },
     }

@@ -33,6 +33,7 @@ import type {
 import {
   browserOwnerChangedMethod,
   computerStatusChangedMethod,
+  configChangedMethod,
   goalChangedMethod,
   mcpStatusChangedMethod,
   projectChangedMethod,
@@ -121,6 +122,7 @@ export type AppRpcClient = {
     listener: (sessionId: string | undefined, listChanged?: boolean) => void,
   ): () => void
   subscribeToProviderChanges(listener: () => void): () => void
+  subscribeToConfigChanges(listener: () => void): () => void
   subscribeToGoalChanges(
     listener: (notification: GoalChangedNotification | undefined) => void,
   ): () => void
@@ -263,6 +265,7 @@ export function createAppRpcClient(options: {
     (status: ComputerUseStatus) => void
   >()
   const providerChangeListeners = new Set<() => void>()
+  const configChangeListeners = new Set<() => void>()
   const sessionActivityListeners = new Set<
     (activeSessionIds: readonly string[] | undefined) => void
   >()
@@ -372,6 +375,7 @@ export function createAppRpcClient(options: {
           for (const listener of sessionHistoryListeners) listener(undefined)
           for (const record of previousStreams) resetStreamHistory(record)
           for (const listener of providerChangeListeners) listener()
+          for (const listener of configChangeListeners) listener()
           for (const listener of goalChangeListeners) listener(undefined)
           for (const listener of elicitationChangeListeners) listener(undefined)
           for (const listener of sidebarChangeListeners) listener({})
@@ -603,6 +607,9 @@ export function createAppRpcClient(options: {
     }
     if (message.method === providerConfigurationChangedMethod) {
       for (const listener of providerChangeListeners) listener()
+    }
+    if (message.method === configChangedMethod) {
+      for (const listener of configChangeListeners) listener()
     }
     if (message.method === sessionsActivityMethod) {
       const params: unknown = message.params
@@ -853,6 +860,10 @@ export function createAppRpcClient(options: {
     subscribeToProviderChanges(listener) {
       providerChangeListeners.add(listener)
       return () => providerChangeListeners.delete(listener)
+    },
+    subscribeToConfigChanges(listener) {
+      configChangeListeners.add(listener)
+      return () => configChangeListeners.delete(listener)
     },
     subscribeToSessionActivity(listener) {
       sessionActivityListeners.add(listener)

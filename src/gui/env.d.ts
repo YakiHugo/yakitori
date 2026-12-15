@@ -45,4 +45,5 @@ type YakitoriDesktopBridge = {
 
 interface Window {
   readonly yakitoriDesktop?: YakitoriDesktopBridge
+  readonly __YAKITORI_INITIAL_PREFERENCES__?: unknown
 }

@@ -25,6 +25,18 @@ if (import.meta.env.DEV && preview === "sidebar") {
   const { seedMockTranscript } = await import("./mock-transcript.ts")
   seedMockTranscript()
 } else {
+  const apiBase = useSessionStore.getState().apiBase
+  await Promise.race([
+    usePreferencesStore
+      .getState()
+      .hydratePreferences(apiBase)
+      .catch(() => {}),
+    new Promise<void>((resolve) => setTimeout(resolve, 500)),
+  ])
+  applyAppearance(
+    usePreferencesStore.getState().appearance,
+    window.matchMedia("(prefers-color-scheme: dark)").matches,
+  )
   void useSessionStore.getState().boot().then(initializeEngineSessions)
 }
 

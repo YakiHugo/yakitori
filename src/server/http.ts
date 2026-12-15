@@ -110,7 +110,13 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
       .run(async () => {
         try {
           if (!(await options.attachmentUploads?.handle(request, response)))
-            await handleRequest(request, response, rolloutAssets, staticAssets)
+            await handleRequest(
+              request,
+              response,
+              rolloutAssets,
+              staticAssets,
+              userConfig,
+            )
         } catch (error) {
           if (!(error instanceof URIError)) {
             reportOperationalFailure(reporter, {
@@ -212,6 +218,7 @@ async function handleRequest(
   response: ServerResponse,
   rolloutAssets: RolloutAssets | undefined,
   staticAssets: StaticAssetContext | undefined,
+  userConfig: UserConfigStore | undefined,
 ): Promise<void> {
   const origin = requestOrigin(request)
   if (origin !== undefined && !isAllowedCorsOrigin(origin)) {
@@ -297,7 +304,7 @@ async function handleRequest(
     request.method === "GET" &&
     staticAssets !== undefined &&
     !isApiPath(route.segments) &&
-    (await serveStaticAsset(response, staticAssets, url.pathname))
+    (await serveStaticAsset(response, staticAssets, url.pathname, userConfig))
   ) {
     return
   }
@@ -418,11 +425,12 @@ async function serveStaticAsset(
   response: ServerResponse,
   staticAssets: StaticAssetContext,
   pathname: string,
+  userConfig?: UserConfigStore,
 ): Promise<boolean> {
   const root = staticAssets.root
   const resolved = resolve(root, `.${decodeURIComponent(pathname)}`)
   if (resolved !== root && !resolved.startsWith(`${root}${sep}`)) {
-    return serveSpaFallback(response, root)
+    return serveSpaFallback(response, root, userConfig)
   }
 
   const candidate = pathname === "/" ? join(root, "index.html") : resolved
@@ -437,27 +445,58 @@ async function serveStaticAsset(
       (realCandidate !== realRoot &&
         !realCandidate.startsWith(`${realRoot}${sep}`))
     ) {
-      return serveSpaFallback(response, root)
+      return serveSpaFallback(response, root, userConfig)
     }
   }
 
   const body = await readStaticFile(candidate)
   if (body !== undefined) {
-    writeStaticFile(response, root, candidate, body)
+    const output =
+      candidate === join(root, "index.html")
+        ? await injectInitialPreferences(body, userConfig)
+        : body
+    writeStaticFile(response, root, candidate, output)
     return true
   }
-  return serveSpaFallback(response, root)
+  return serveSpaFallback(response, root, userConfig)
 }
 
 async function serveSpaFallback(
   response: ServerResponse,
   root: string,
+  userConfig?: UserConfigStore,
 ): Promise<boolean> {
   const indexPath = join(root, "index.html")
   const body = await readStaticFile(indexPath)
   if (body === undefined) return false
-  writeStaticFile(response, root, indexPath, body)
+  const output = await injectInitialPreferences(body, userConfig)
+  writeStaticFile(response, root, indexPath, output)
   return true
+}
+
+// Inject saved user preferences into the served HTML document so dark theme
+// and locale initialize synchronously before first paint with no flash.
+async function injectInitialPreferences(
+  body: Buffer,
+  userConfig?: UserConfigStore,
+): Promise<Buffer> {
+  if (userConfig === undefined) return body
+  let preferences: unknown
+  try {
+    preferences = (await userConfig.readConfiguration()).preferences
+  } catch {
+    return body
+  }
+  if (preferences === undefined) return body
+  const html = body.toString("utf8")
+  const headClose = html.indexOf("</head>")
+  if (headClose === -1) return body
+  const serialized = JSON.stringify(preferences).replaceAll("<", "\\u003c")
+  const snippet = `<script>window.__YAKITORI_INITIAL_PREFERENCES__=${serialized};(()=>{var a=window.__YAKITORI_INITIAL_PREFERENCES__.appearance;document.documentElement.classList.toggle("dark",a==="dark"||(a==="system"&&window.matchMedia("(prefers-color-scheme: dark)").matches));})();</script>`
+  return Buffer.from(
+    `${html.slice(0, headClose)}${snippet}${html.slice(headClose)}`,
+    "utf8",
+  )
 }
 
 async function readStaticFile(path: string): Promise<Buffer | undefined> {
