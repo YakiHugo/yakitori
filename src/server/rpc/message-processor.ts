@@ -3,6 +3,7 @@ import type {
   InitializeParams,
   InitializeResponse,
 } from "../../protocol/rpc-methods.ts"
+import type { AssetAccessService } from "../asset-access.ts"
 import type { BrowserControl } from "../browser-control.ts"
 import { browserOwnerChangedMethod } from "../../protocol/rpc-wire.ts"
 import type { ChatGPTConnections } from "../chatgpt-connections.ts"
@@ -77,6 +78,7 @@ import { RpcTraffic } from "./traffic.ts"
 type Reply = (message: JsonRpcResponse | JsonRpcErrorResponse) => void
 
 export type MessageProcessorOptions = Readonly<{
+  assetAccess?: AssetAccessService
   computerControl?: ComputerControl
   browserControl?: BrowserControl
   computerPreview?: ComputerPreviewService
@@ -156,6 +158,7 @@ export class MessageProcessor {
   private readonly browserControl: BrowserControl | undefined
   private readonly computerPreview: ComputerPreviewService | undefined
   private readonly availableProviders: readonly string[] | undefined
+  private readonly assetAccess: AssetAccessService | undefined
   private readonly reporter: OperationalFailureReporter
   private readonly userAgent: string
   private readonly drainTimeoutMs: number
@@ -188,6 +191,7 @@ export class MessageProcessor {
     this.computerControl = options.computerControl
     this.browserControl = options.browserControl
     this.computerPreview = options.computerPreview
+    this.assetAccess = options.assetAccess
     this.availableProviders = options.availableProviders
     this.reporter =
       options.reportOperationalFailure ?? consoleOperationalFailureReporter
@@ -416,6 +420,9 @@ export class MessageProcessor {
       ...(this.computerPreview === undefined
         ? {}
         : { computerPreview: this.computerPreview }),
+      ...(this.assetAccess === undefined
+        ? {}
+        : { assetAccess: this.assetAccess }),
       availableProviders: this.availableProviders,
       diagnostics: () => ({
         gauges: {

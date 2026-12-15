@@ -632,7 +632,9 @@ test("conversation scrolls at the page edge while the project overview stays on 
   for (const width of [960, 1100, 1440]) {
     await page.setViewportSize({ width, height: 600 })
     await expect(workspace).toBeVisible()
-    await expect(page.getByRole("tab", {name: "Goal", selected: true})).toBeVisible()
+    await expect(
+      page.getByRole("tab", { name: "Goal", selected: true }),
+    ).toBeVisible()
     await expect(goalInput).toHaveValue("Keep this goal draft.")
     await expect(mainInput).toHaveText("Keep this conversation draft.")
     await expect
@@ -739,7 +741,9 @@ test("the workspace drawer remains clickable over the new conversation", async (
   renderingApp: _renderingApp,
 }) => {
   await page.setViewportSize({ width: 799, height: 677 })
-  await page.getByRole("button", { name: "Show workspace", exact: true }).click()
+  await page
+    .getByRole("button", { name: "Show workspace", exact: true })
+    .click()
   const workspace = page.getByRole("complementary", {
     name: "Workspace",
     exact: true,
@@ -753,7 +757,9 @@ test("the workspace drawer remains clickable over the new conversation", async (
   await expect(workspace).toHaveCSS("position", "relative")
   await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible()
   await page.getByRole("textbox", { name: "Message the Mate" }).fill("Draft")
-  await page.getByRole("button", { name: "Send", exact: true }).click({ trial: true })
+  await page
+    .getByRole("button", { name: "Send", exact: true })
+    .click({ trial: true })
 })
 
 test("Escape dismisses the foremost drawer and leaves docked panes intact", async ({
@@ -945,7 +951,9 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
 
   const conversation = page.getByRole("main")
   await page.setViewportSize({ width: 1040, height: 800 })
-  await expect.poll(async () => (await conversation.boundingBox())?.width).toBe(480)
+  await expect
+    .poll(async () => (await conversation.boundingBox())?.width)
+    .toBe(480)
   await expect(workspace).toHaveCSS("position", "relative")
   await page.setViewportSize({ width: 1024, height: 800 })
   await expect(workspace).toHaveCSS("position", "relative")
@@ -1300,10 +1308,16 @@ test("Markdown images load local, inline and HTTP sources during streaming and a
   renderingApp,
 }) => {
   const prompt = "Show the image rendering fixtures."
+  const externalImage = resolve(
+    renderingApp.workspace,
+    "..",
+    "external-shot.png",
+  )
   await copyFile(
     join(renderingApp.workspace, "smoke.png"),
     join(renderingApp.workspace, "space image.png"),
   )
+  await copyFile(join(renderingApp.workspace, "smoke.png"), externalImage)
   await renderingApp.send(prompt)
   await renderingApp.append(prompt, "![Streaming workspace](smoke")
   const current = page.getByRole("region", {
@@ -1317,6 +1331,8 @@ test("Markdown images load local, inline and HTTP sources during streaming and a
     `.png)\n\n${[
       `![Absolute workspace](${join(renderingApp.workspace, "smoke.png")})`,
       `![File URL](${pathToFileURL(join(renderingApp.workspace, "smoke.png")).href})`,
+      `![External absolute](${externalImage})`,
+      `![External file URL](${pathToFileURL(externalImage).href})`,
       "![Encoded workspace](space%20image.png)",
       `![Inline image](${renderingApp.imageDataURL})`,
       `![HTTP image](${renderingApp.imageURL})`,
@@ -1333,6 +1349,8 @@ test("Markdown images load local, inline and HTTP sources during streaming and a
       "Streaming workspace",
       "Absolute workspace",
       "File URL",
+      "External absolute",
+      "External file URL",
       "Encoded workspace",
       "Inline image",
       "HTTP image",
@@ -1367,6 +1385,7 @@ test("Markdown file previews resolve images relative to the document directory",
   page,
   renderingApp,
 }) => {
+  const externalImage = resolve(renderingApp.workspace, "..", "outside-doc.png")
   await mkdir(join(renderingApp.workspace, "docs", "assets"), {
     recursive: true,
   })
@@ -1374,9 +1393,10 @@ test("Markdown file previews resolve images relative to the document directory",
     join(renderingApp.workspace, "smoke.png"),
     join(renderingApp.workspace, "docs", "assets", "diagram.png"),
   )
+  await copyFile(join(renderingApp.workspace, "smoke.png"), externalImage)
   await writeFile(
     join(renderingApp.workspace, "docs", "README.md"),
-    "# Rendering guide\n\n![Document image](assets/diagram.png)\n\n![Workspace parent](../smoke.png)\n\n![Missing document image](assets/missing.png)\n",
+    `# Rendering guide\n\n![Document image](assets/diagram.png)\n\n![Workspace parent](../smoke.png)\n\n![Outside document image](${externalImage})\n\n![Missing document image](assets/missing.png)\n`,
   )
   const prompt = "Open the rendering guide."
   await renderingApp.send(prompt)
@@ -1395,6 +1415,11 @@ test("Markdown file previews resolve images relative to the document directory",
   await expectLoadedPNG(
     page.getByRole("img", { name: "Workspace parent", exact: true }),
   )
+  await expect(
+    page.getByText("Image unavailable · Outside document image", {
+      exact: true,
+    }),
+  ).toBeVisible()
   await expect(
     page.getByText("Image unavailable · Missing document image", {
       exact: true,
@@ -1447,11 +1472,10 @@ test("Mermaid renders progressively while streaming, preserves invalid source an
 
   await renderingApp.finish(prompt)
   const responses = page.getByRole("region", { name: "Response", exact: true })
-  await expectMermaidDiagram(responses.first().locator(".mermaid-diagram svg"), [
-    "Start",
-    "Middle",
-    "Finish",
-  ])
+  await expectMermaidDiagram(
+    responses.first().locator(".mermaid-diagram svg"),
+    ["Start", "Middle", "Finish"],
+  )
   await responses
     .first()
     .getByRole("button", { name: "Show Mermaid source", exact: true })
@@ -1463,11 +1487,10 @@ test("Mermaid renders progressively while streaming, preserves invalid source an
     .first()
     .getByRole("button", { name: "Show Mermaid diagram", exact: true })
     .click()
-  await expectMermaidDiagram(responses.first().locator(".mermaid-diagram svg"), [
-    "Start",
-    "Middle",
-    "Finish",
-  ])
+  await expectMermaidDiagram(
+    responses.first().locator(".mermaid-diagram svg"),
+    ["Start", "Middle", "Finish"],
+  )
 
   const invalid = "Show an invalid Mermaid diagram."
   await renderingApp.send(invalid)
@@ -1504,11 +1527,10 @@ test("Mermaid renders progressively while streaming, preserves invalid source an
     .fill(prompt)
   await expect(page.locator("[data-find-current]")).toContainText(prompt)
   await page.getByRole("button", { name: "Close find", exact: true }).click()
-  await expectMermaidDiagram(responses.first().locator(".mermaid-diagram svg"), [
-    "Start",
-    "Middle",
-    "Finish",
-  ])
+  await expectMermaidDiagram(
+    responses.first().locator(".mermaid-diagram svg"),
+    ["Start", "Middle", "Finish"],
+  )
   await expect(responses.nth(1).locator("pre")).toContainText("A[Unclosed")
   await expectMermaidDiagram(responses.nth(2).locator(".mermaid-diagram svg"), [
     "Recovered",
@@ -2621,7 +2643,9 @@ test("keeps Markdown table columns legible and scrolls horizontally on overflow"
   const pathCode = firstTable.locator("td code", {
     hasText: "~/.yakitori/config.toml",
   })
-  const pathCodeRects = await pathCode.evaluate((node) => node.getClientRects().length)
+  const pathCodeRects = await pathCode.evaluate(
+    (node) => node.getClientRects().length,
+  )
   expect(pathCodeRects).toBe(1)
 
   const wideTable = page.getByRole("table").filter({ hasText: "Col 8" })
@@ -2936,7 +2960,9 @@ test("keeps transcript scrollbar and navigation rail independent of the floating
 
   const input = page.getByRole("textbox", { name: "Message the Mate" })
   await input.fill(
-    Array.from({ length: 10 }, (_, line) => `Draft line ${line + 1}`).join("\n"),
+    Array.from({ length: 10 }, (_, line) => `Draft line ${line + 1}`).join(
+      "\n",
+    ),
   )
   await expect
     .poll(async () => (await dock.boundingBox())?.height ?? 0)

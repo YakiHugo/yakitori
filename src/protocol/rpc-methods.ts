@@ -72,6 +72,7 @@ import type {
   ModelRoutePreview,
   ModelRoutePreviewRequest,
 } from "./model-routing.ts"
+import type { AssetRpcParams, AssetRpcResponses } from "./asset-access.ts"
 import type { ChatGPTRpcParams, ChatGPTRpcResponses } from "./rpc-chatgpt.ts"
 import type {
   InteractionRpcParams,
@@ -246,7 +247,8 @@ export type SessionPermissionRequestResult = Readonly<
 >
 
 export type RpcMethodParams = Readonly<
-  EngineRpcParams &
+  AssetRpcParams &
+    EngineRpcParams &
     ChatGPTRpcParams &
     ProviderRpcParams &
     WorkspaceRpcParams &
@@ -341,7 +343,8 @@ export type RpcMethodParams = Readonly<
 >
 
 export type RpcMethodResponses = Readonly<
-  EngineRpcResponses &
+  AssetRpcResponses &
+    EngineRpcResponses &
     ChatGPTRpcResponses &
     ProviderRpcResponses &
     WorkspaceRpcResponses &

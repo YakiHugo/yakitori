@@ -6,15 +6,21 @@ export function TranscriptImage({
   src,
   alt,
   title,
+  width,
+  height,
   preview = true,
+  onError,
 }: Readonly<{
   src: string | undefined
   alt: string
   title?: string | undefined
+  width?: number | undefined
+  height?: number | undefined
   preview?: boolean
+  onError?: () => boolean | undefined
 }>) {
   const [failedSrc, setFailedSrc] = useState<string>()
-  const [previewSrc, setPreviewSrc] = useState<string>()
+  const [previewOpen, setPreviewOpen] = useState(false)
   if (src === undefined || src === failedSrc)
     return (
       <span
@@ -32,9 +38,14 @@ export function TranscriptImage({
       src={src}
       alt={alt}
       title={title}
+      width={width}
+      height={height}
       loading="lazy"
       decoding="async"
-      onError={() => setFailedSrc(src)}
+      onError={() => {
+        if (onError?.() === true) return
+        setFailedSrc(src)
+      }}
       className="block h-auto max-h-40 max-w-full rounded-lg object-contain"
     />
   )
@@ -45,17 +56,17 @@ export function TranscriptImage({
         type="button"
         aria-label={`Preview ${name}`}
         aria-haspopup="dialog"
-        onClick={() => setPreviewSrc(src)}
+        onClick={() => setPreviewOpen(true)}
         className={`${frame} cursor-zoom-in rounded-lg hover:outline hover:outline-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
       >
         {image}
       </button>
-      {previewSrc === src
+      {previewOpen
         ? createPortal(
             <ImageLightbox
               src={src}
               name={name}
-              onClose={() => setPreviewSrc(undefined)}
+              onClose={() => setPreviewOpen(false)}
             />,
             document.body,
           )

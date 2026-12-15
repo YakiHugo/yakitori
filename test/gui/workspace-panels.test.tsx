@@ -220,11 +220,14 @@ it("appends file pages with their source line numbers", async () => {
   expect(screen.queryByRole("button", { name: "Load more lines" })).toBeNull()
 })
 
-it("previews a workspace image through the bounded media reader and opens the zoom view", async () => {
+it("previews a workspace image through the asset URL endpoint and opens the zoom view", async () => {
   request.mockResolvedValue({
-    path: "assets/diagram.png",
+    url: "/api/assets/tok_diagram/diagram.png",
+    expiresAt: Date.now() + 3_600_000,
     mimeType: "image/png",
-    base64: "iVBORw0KGgo=",
+    revision: "1:2:3:4:5",
+    width: 16,
+    height: 16,
   })
   const user = userEvent.setup()
   render(
@@ -235,10 +238,15 @@ it("previews a workspace image through the bounded media reader and opens the zo
     />,
   )
   const image = await screen.findByRole("img", { name: "diagram.png" })
-  expect(image.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=")
-  expect(request).toHaveBeenCalledWith("workspace/readMedia", {
-    cwd: "/repo",
-    path: "assets/diagram.png",
+  expect(image.getAttribute("src")).toBe(
+    "http://localhost/api/assets/tok_diagram/diagram.png",
+  )
+  expect(request).toHaveBeenCalledWith("assets/createUrl", {
+    resource: {
+      kind: "workspace-image",
+      cwd: "/repo",
+      path: "assets/diagram.png",
+    },
   })
   await user.click(
     screen.getByRole("button", { name: "Zoom assets/diagram.png" }),
@@ -251,11 +259,12 @@ it("previews a workspace image through the bounded media reader and opens the zo
 it("renders an SVG as an image and retains a source view for editing", async () => {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="8"/></svg>'
   request.mockImplementation(async (method) =>
-    method === "workspace/readMedia"
+    method === "assets/createUrl"
       ? {
-          path: "assets/logo.svg",
+          url: "/api/assets/tok_logo/logo.svg",
+          expiresAt: Date.now() + 3_600_000,
           mimeType: "image/svg+xml",
-          base64: Buffer.from(svg).toString("base64"),
+          revision: "1:2:3:4:5",
         }
       : {
           path: "assets/logo.svg",
@@ -275,11 +284,14 @@ it("renders an SVG as an image and retains a source view for editing", async () 
   )
   const image = await screen.findByRole("img", { name: "logo.svg" })
   expect(image.getAttribute("src")).toBe(
-    `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`,
+    "http://localhost/api/assets/tok_logo/logo.svg",
   )
-  expect(request).toHaveBeenCalledWith("workspace/readMedia", {
-    cwd: "/repo",
-    path: "assets/logo.svg",
+  expect(request).toHaveBeenCalledWith("assets/createUrl", {
+    resource: {
+      kind: "workspace-image",
+      cwd: "/repo",
+      path: "assets/logo.svg",
+    },
   })
   expect(request).toHaveBeenCalledTimes(1)
   await user.click(screen.getByRole("button", { name: "Source" }))

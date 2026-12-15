@@ -49,7 +49,11 @@ import { useSessionStore } from "../store/renderer-stores.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { FileGlyph } from "./file-glyph.tsx"
 import { MarkdownCitation } from "./markdown-citation.tsx"
-import { MarkdownImage, MarkdownImageInLink } from "./markdown-image.tsx"
+import {
+  MarkdownImage,
+  type MarkdownImageContext,
+  MarkdownImageInLink,
+} from "./markdown-image.tsx"
 import { MarkdownTable } from "./markdown-table.tsx"
 import { MermaidDiagram } from "./mermaid-diagram.tsx"
 import { CopyIconButton } from "./response-actions.tsx"
@@ -423,6 +427,7 @@ function MarkdownLink({
 function createMarkdownComponents(
   workspaceRoot: string | undefined,
   documentPath: string | undefined,
+  imageContext: MarkdownImageContext,
   apiBase: string,
   citations: readonly InlineCitation[],
   citationListId: string | undefined,
@@ -443,8 +448,7 @@ function createMarkdownComponents(
         src={typeof src === "string" ? src : undefined}
         alt={alt}
         title={title}
-        workspaceRoot={workspaceRoot}
-        documentPath={documentPath}
+        context={imageContext}
         apiBase={apiBase}
         compact={compactImages}
       />
@@ -473,6 +477,8 @@ export const MarkdownView = memo(function MarkdownView({
   className,
   workspaceRoot,
   documentPath,
+  imageScope,
+  sessionId,
   apiBase: apiBaseOverride,
   streaming = false,
   allowRawHtml = false,
@@ -484,6 +490,8 @@ export const MarkdownView = memo(function MarkdownView({
   className?: string
   workspaceRoot?: string | undefined
   documentPath?: string | undefined
+  imageScope?: MarkdownImageContext["kind"] | undefined
+  sessionId?: string | undefined
   apiBase?: string | undefined
   streaming?: boolean
   allowRawHtml?: boolean
@@ -493,6 +501,27 @@ export const MarkdownView = memo(function MarkdownView({
 }>) {
   const defaultApiBase = useSessionStore((state) => state.apiBase)
   const apiBase = apiBaseOverride ?? defaultApiBase
+  const resolvedImageContext = useMemo<MarkdownImageContext>(() => {
+    if (imageScope === "conversation") {
+      return { kind: "conversation", workspaceRoot, sessionId }
+    }
+    if (imageScope === "restricted") return { kind: "restricted" }
+    if (imageScope === "workspace-document") {
+      return documentPath && workspaceRoot
+        ? { kind: "workspace-document", workspaceRoot, documentPath }
+        : { kind: "restricted" }
+    }
+    if (imageScope === "workspace-only") {
+      return workspaceRoot
+        ? { kind: "workspace-only", workspaceRoot }
+        : { kind: "restricted" }
+    }
+    return documentPath && workspaceRoot
+      ? { kind: "workspace-document", workspaceRoot, documentPath }
+      : workspaceRoot
+        ? { kind: "workspace-only", workspaceRoot }
+        : { kind: "restricted" }
+  }, [imageScope, documentPath, workspaceRoot, sessionId])
   const citations = useMemo(
     () =>
       streaming || allowRawHtml || citationListId === undefined
@@ -511,6 +540,7 @@ export const MarkdownView = memo(function MarkdownView({
       createMarkdownComponents(
         workspaceRoot,
         documentPath,
+        resolvedImageContext,
         apiBase,
         citations,
         citationListId,
@@ -519,6 +549,7 @@ export const MarkdownView = memo(function MarkdownView({
     [
       workspaceRoot,
       documentPath,
+      resolvedImageContext,
       apiBase,
       citations,
       citationListId,

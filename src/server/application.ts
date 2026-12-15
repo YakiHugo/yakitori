@@ -1,5 +1,5 @@
 import { mkdir, realpath, stat } from "node:fs/promises"
-import { basename, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import packageJson from "../../package.json" with { type: "json" }
 import {
   createSqliteAgentGraphStore,
@@ -46,6 +46,7 @@ import { modelRoutingRequirements } from "../runtime/models/model-routing-requir
 import { createSessionCollaboration } from "./session-collaboration.ts"
 import { initializeAppStateDatabase } from "./session-state-import.ts"
 import type { YakitoriApplicationOptions } from "./application-options.ts"
+import { createAssetAccess } from "./asset-access.ts"
 import { createAssetLeaseCoordinator } from "./asset-lease-coordinator.ts"
 import { BrowserControl } from "./browser-control.ts"
 import { createClientStateStore } from "./client-state-store.ts"
@@ -200,6 +201,17 @@ export async function createYakitoriApplication(
   try {
     await mkdir(configuredSessionStoreRoot, { recursive: true })
     const sessionStoreRoot = await realpath(configuredSessionStoreRoot)
+    const userConfigDir = dirname(userConfigPath)
+    const assetAccess = createAssetAccess({
+      internalRoots: [
+        rootDir,
+        sessionStoreRoot,
+        userConfigPath,
+        join(userConfigDir, "provider-keys"),
+        join(userConfigDir, "subscription-accounts"),
+        join(userConfigDir, "chatgpt-connections"),
+      ],
+    })
     sessionDatabase = await SessionDatabase.open(sessionStoreRoot)
     const database = sessionDatabase.connection
     initializeAppStateDatabase(database, {
@@ -762,6 +774,7 @@ export async function createYakitoriApplication(
           ...(computerPreview === undefined ? {} : { computerPreview }),
           availableProviders: modelRouter.namespaces,
           rolloutAssets,
+          assetAccess,
           attachmentUploads,
           reportOperationalFailure: reporter,
           userAgent: serverUserAgent,
@@ -797,6 +810,7 @@ export async function createYakitoriApplication(
         return defaultUserShellEnv.probe()
       },
       async close() {
+        assetAccess.revokeAll()
         providerRuntime?.stopTimers()
         closePromise ??= closeApplicationResources(
           threadManager,
