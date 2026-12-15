@@ -21,6 +21,8 @@ describe("finalized tool router", () => {
       "wait_agent",
       "interrupt_agent",
       "list_agents",
+      "list_models",
+      "create_thread",
       "list_threads",
       "read_thread",
       "send_message_to_thread",
@@ -31,11 +33,9 @@ describe("finalized tool router", () => {
     expect(router.modelDefinitions.map(({ name }) => name)).toEqual(
       expect.arrayContaining(collaborationTools),
     )
-    expect(router.get("create_thread")).toBeUndefined()
-    expect(
-      router.search("create_thread").map(({ name }) => name),
-    ).not.toContain("create_thread")
     for (const [query, name] of [
+      ["创建会话", "create_thread"],
+      ["思考强度", "list_models"],
       ["list subagents", "list_agents"],
       ["查看子代理状态", "list_agents"],
       ["stop subagent", "interrupt_agent"],
@@ -769,9 +769,11 @@ describe("finalized tool router", () => {
       wait_agent: "none",
       interrupt_agent: "none",
       list_agents: "none",
+      list_models: "none",
+      create_thread: "mcp_tool",
       list_threads: "none",
       read_thread: "none",
-      send_message_to_thread: "none",
+      send_message_to_thread: "mcp_tool",
       wait_threads: "none",
       tool_search: "none",
       run_script: "none",

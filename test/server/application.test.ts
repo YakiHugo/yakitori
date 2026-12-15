@@ -338,12 +338,14 @@ describe("application composition", () => {
     },
   )
 
-  it("omits independent session creation from the model tool surface", async () => {
+  it("offers independent creation alongside the public model directory without enabling subagent overrides", async () => {
     await withApplicationRoot(async (rootDir, workspace) => {
       const provider = createFauxProvider([
         {
           assertRequest(request) {
-            expect(JSON.stringify(request.tools)).not.toContain("create_thread")
+            expect(request.tools.map(({ name }) => name)).toEqual(
+              expect.arrayContaining(["list_models", "create_thread"]),
+            )
           },
           content: [{ type: "text", text: "healthy model completed" }],
         },
@@ -1388,6 +1390,8 @@ describe("application composition", () => {
       let deliveredRequest: ModelRequest | undefined
       let sideRequest: ModelRequest | undefined
       const currentTools = [
+        "create_thread",
+        "list_models",
         "list_threads",
         "read_thread",
         "send_message_to_thread",
@@ -1519,7 +1523,6 @@ describe("application composition", () => {
           "spawn_agent",
           "send_message",
           "configure_model_sources",
-          "create_thread",
         ])
           expect(sideRequest?.tools.map((tool) => tool.name)).not.toContain(
             name,
@@ -1527,6 +1530,93 @@ describe("application composition", () => {
       } finally {
         await application.close()
       }
+    })
+  })
+
+  it("reuses the original native creation and admission after restart and refuses nested creation on an agent turn", async () => {
+    await withApplicationRoot(async (rootDir, workspace) => {
+      const receipts: string[] = []
+      const nested: string[] = []
+      let sessionId = ""
+      let delivered = 0
+      for (const attempt of [1, 2]) {
+        const app = await createYakitoriApplication({
+          ...testApplicationOptions({ rootDir, workspace }),
+          provider: "openai",
+          model: "gpt-6-sol",
+          stream: async function* (request) {
+            const last = request.messages.at(-1)
+            const recipient = request.messages.some(
+              (message) =>
+                message.role === "developer" &&
+                message.context?.type === "thread_message",
+            )
+            if (last?.role === "tool") {
+              const output = toolContentText(last.content)
+              if (recipient) nested.push(output)
+              else receipts.push(output)
+              yield {
+                type: "response",
+                response: {
+                  stopReason: ModelStopReason.EndTurn,
+                  content: [{ type: "text", text: "done" }],
+                },
+              }
+              return
+            }
+            if (recipient && ++delivered > 1)
+              throw new Error("Unexpected extra delivery")
+            yield {
+              type: "response",
+              response: {
+                stopReason: ModelStopReason.ToolUse,
+                content: [
+                  {
+                    type: "tool_call",
+                    id: `create_${attempt}`,
+                    name: "create_thread",
+                    input: {
+                      engine: "yakitori",
+                      model: "openai/gpt-6-sol",
+                      reasoning_effort: "high",
+                      message: "Review the change",
+                      request_id: "review-once",
+                    },
+                  },
+                ],
+              },
+            }
+          },
+        })
+        try {
+          if (!sessionId) {
+            const created = await app.handlers.createSession()
+            expectOk(created)
+            sessionId = created.value.session.id
+          }
+          expectOk(
+            await app.handlers.admitInput({
+              sessionId,
+              requestId: `attempt_${attempt}`,
+              content: inputFixture([{ type: "text", text: "create or recover" }]),
+            }),
+          )
+          await waitForThreadIdle(app, sessionId)
+          expect(receipts).toHaveLength(attempt)
+          const target = JSON.parse(receipts[0] ?? "")
+          expect(target).toMatchObject({ accepted: true, delivery: "started" })
+          await waitForThreadIdle(app, target.threadId)
+          expect(nested).toEqual([expect.stringContaining("invalid_source")])
+          if (attempt === 2)
+            expect(JSON.parse(receipts[1] ?? "")).toEqual({
+              ...target,
+              delivery: "replayed",
+            })
+        } finally {
+          await app.close()
+        }
+      }
+      expect(delivered).toBe(1)
     })
   })
 

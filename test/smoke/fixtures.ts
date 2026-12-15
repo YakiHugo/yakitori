@@ -393,6 +393,17 @@ export async function runIndependentSessionFlow(
       .getByRole("textbox", { name: "Message the Mate" })
       .fill("Send a task to the independent worker")
     await page.getByRole("button", { name: "Send", exact: true }).click()
+    const approval = page.getByRole("group", { name: /send_message_to_thread/ })
+    await expect(approval).toContainText(workerId)
+    await expect(approval).toContainText("Work in a fresh session")
+    const delegatedRequests = () =>
+      requests.filter(
+        (entry) =>
+          entry.path?.startsWith("/worker/") &&
+          JSON.stringify(entry.body.messages).includes("Work in a fresh session"),
+      )
+    expect(delegatedRequests()).toHaveLength(0)
+    await approval.getByRole("button", { name: "Allow", exact: true }).click()
     await expect(
       page
         .getByRole("main")
@@ -432,11 +443,7 @@ export async function runIndependentSessionFlow(
       (await client.request("session/read", { sessionId: child.id })).session
         .currentModel,
     ).toEqual({ provider: "worker-vendor", model: "coder", effort: "medium" })
-    const workerRequests = requests.filter(
-      (entry) =>
-        entry.path?.startsWith("/worker/") &&
-        JSON.stringify(entry.body.messages).includes("Work in a fresh session"),
-    )
+    const workerRequests = delegatedRequests()
     expect(workerRequests).toHaveLength(1)
     expect(workerRequests[0]?.body).toMatchObject({
       model: "shared",

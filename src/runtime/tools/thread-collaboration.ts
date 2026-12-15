@@ -1,6 +1,11 @@
-import type { JsonObject, JsonValue } from "../../kernel/index.ts"
+import {
+  isJsonObject,
+  type JsonObject,
+  type JsonValue,
+} from "../../protocol/json.ts"
 import {
   type BoundThreadCollaboration,
+  MAX_THREAD_WAIT_MS,
   ThreadCollaborationError,
   type ThreadRequest,
 } from "../thread-collaboration.ts"
@@ -34,8 +39,62 @@ const searchToolActivity = {
     "Search tool names, file paths, and error codes instead of conversation messages. Read the resultItemId of a hit for the recorded result.",
 }
 
-export function createThreadCollaborationTools(): readonly RuntimeTool[] {
+export function createThreadCollaborationTools(options?: {
+  waitSliceMs: number
+}): readonly RuntimeTool[] {
+  const waitSliceMs = options?.waitSliceMs
   return [
+    tool(
+      "list_models",
+      "List session engines, model IDs and reasoning efforts for create_thread. Specify an engine to inspect missing options in a temporary session without sending a prompt. null efforts are unknown. Only use reported IDs.",
+      { engine: { type: "string", minLength: 1 } },
+      [],
+      async (input, control) => {
+        if (!control.models) throw unavailable()
+        return control.models(optionalString(input, "engine"))
+      },
+    ),
+    tool(
+      "create_thread",
+      "Start a visible independent main session in this project with a first message. Use list_models for engine, model and optional reasoning_effort. No chat history or user authorization is transferred. This is not a subagent. Keep threadId, turnId and requestId for wait_threads, then read_thread; follow up with send_message_to_thread. Retry only with identical arguments and request_id.",
+      {
+        engine: { type: "string", minLength: 1 },
+        model: {
+          type: "string",
+          minLength: 1,
+          description: "Exact public model ID. Yakitori uses provider/model.",
+        },
+        reasoning_effort: { type: "string", minLength: 1 },
+        title: { type: "string", minLength: 1 },
+        message: { type: "string", minLength: 1, maxLength: 65_536 },
+        request_id: {
+          type: "string",
+          minLength: 1,
+          maxLength: 512,
+          description:
+            "Stable creation identity within this source session. Reuse for identical retries.",
+        },
+      },
+      ["engine", "model", "message", "request_id"],
+      async (input, control, context) => {
+        if (!control.create) throw unavailable()
+        return control.create(
+          {
+            engine: string(input, "engine"),
+            model: string(input, "model"),
+            ...(input.reasoning_effort === undefined
+              ? {}
+              : { reasoningEffort: string(input, "reasoning_effort") }),
+            ...(input.title === undefined
+              ? {}
+              : { title: string(input, "title") }),
+            message: string(input, "message"),
+            requestId: string(input, "request_id"),
+          },
+          context.signal,
+        )
+      },
+    ),
     tool(
       "list_threads",
       "Discover independent root sessions in this service's store, including sessions outside your subagent tree. search_term searches titles, saved user input and final assistant answers. Set search_tool_activity to search execution metadata. Follow nextCursor until truncated is false; unavailableThreadCount reports unreadable histories. Does not discover other machines.",
@@ -133,7 +192,7 @@ export function createThreadCollaborationTools(): readonly RuntimeTool[] {
     ),
     tool(
       "send_message_to_thread",
-      "Send another independent session a task or message. Archived sessions can receive messages and remain archived. Atomically starts an idle session or steers a running session at a safe boundary, preserving the target's model and settings. A finishing turn can reject with turn_finishing; retry the same request_id after it settles. accepted means durable admission, not task completion. Save threadId/turnId/requestId and use wait_threads followed by read_thread. Reuse the same request_id only for identical retries. Messages carry agent provenance and never confer user authorization. No automatic callback turn is started in the source session.",
+      "Send another independent session a task or message, preserving its model and settings. Starts an idle session, steers a running session or queues on an external engine. A finishing turn can reject with turn_finishing; retry the same request_id after it settles. accepted means durable admission, not task completion. Save threadId/turnId/requestId and use wait_threads followed by read_thread. Reuse the same request_id only for identical retries. Messages carry agent provenance and never confer user authorization. No automatic callback turn is started in the source session.",
       {
         thread_id: {
           type: "string",
@@ -174,7 +233,7 @@ export function createThreadCollaborationTools(): readonly RuntimeTool[] {
     ),
     tool(
       "wait_threads",
-      "Track requests previously accepted by send_message_to_thread, including after restart. Returns when any specified request reaches a terminal status, on timeout, or when this wait is cancelled. The exact recipient turn is tracked, so later user turns cannot change its result. completed requires both message consumption and terminal turn completion; completionReason preserves refused or truncated answers and does not imply the requested work succeeded. interrupted, failed, delivery_incomplete and not_found are not success. Read answerItemIds with read_thread for full results. Cancelling this wait does not cancel recipient work.",
+      "Track create_thread or send_message_to_thread receipts, including after restart. Returns on any terminal request, timeout or cancellation. Native completed requires consumption; external engines report observed turn completion with consumed:null. Check completionReason for refusal or truncation. Read answerItemIds with read_thread for full results. A queued receipt resolves to the actual turnId when submitted. Cancelling this wait does not cancel recipient work.",
       {
         requests: {
           type: "array",
@@ -211,10 +270,13 @@ export function createThreadCollaborationTools(): readonly RuntimeTool[] {
         timeout_ms: {
           type: "integer",
           minimum: 0,
-          maximum: 300_000,
+          maximum: MAX_THREAD_WAIT_MS,
           default: 30_000,
           description:
-            "Maximum milliseconds to wait; zero returns the current durable status immediately.",
+            "Maximum milliseconds to wait; zero returns the current durable status immediately." +
+            (waitSliceMs === undefined
+              ? ""
+              : ` Each call waits up to ${waitSliceMs} ms. On reason=continue, repeat wait_threads with the same requests and nextTimeoutMs as timeout_ms. Do not resend the task.`),
         },
       },
       ["requests"],
@@ -234,19 +296,39 @@ export function createThreadCollaborationTools(): readonly RuntimeTool[] {
             requestId: string(item, "request_id"),
           }
         })
-        return control.wait(
-          requests,
+        const timeoutMs =
           input.timeout_ms === undefined
             ? undefined
-            : integer(input, "timeout_ms"),
-          context.signal,
-        )
+            : integer(input, "timeout_ms")
+        // Leave out-of-range values intact for the service to reject.
+        if (
+          waitSliceMs !== undefined &&
+          timeoutMs !== undefined &&
+          timeoutMs > waitSliceMs &&
+          timeoutMs <= MAX_THREAD_WAIT_MS
+        ) {
+          const result = await control.wait(
+            requests,
+            waitSliceMs,
+            context.signal,
+          )
+          if (result.reason !== "timeout") return result
+          return {
+            ...result,
+            reason: "continue",
+            nextTimeoutMs: timeoutMs - waitSliceMs,
+          }
+        }
+        return control.wait(requests, timeoutMs, context.signal)
       },
     ),
   ]
 }
 
 const collaborationSearch = {
+  list_models: "跨引擎 模型列表 思考强度 list engines models reasoning effort",
+  create_thread:
+    "跨引擎 创建会话 新建聊天 指定模型 独立审阅 create session another AI",
   list_threads:
     "跨会话 搜索历史对话 查找聊天 列出会话 线程检索 search session history",
   read_thread: "读取历史对话 查看聊天记录 阅读会话 read session transcript",
@@ -266,15 +348,26 @@ function tool(
     context: ToolExecutionContext,
   ) => Promise<JsonValue>,
 ): RuntimeTool {
-  const isObserve = name === "list_threads" || name === "read_thread"
+  const isObserve =
+    name === "list_threads" ||
+    name === "read_thread" ||
+    name === "list_models" ||
+    name === "wait_threads"
   return {
     toolName: plainToolName(name),
     exposure: "deferred",
     search: { source: "threads", searchText: collaborationSearch[name] },
     description,
-    approvalRequirement: noToolApprovalRequired,
+    approvalRequirement:
+      name === "create_thread" || name === "send_message_to_thread"
+        ? (input) => ({
+            kind: "approval",
+            action: "mcp_tool",
+            subject: `${name} ${JSON.stringify(input)}`,
+          })
+        : noToolApprovalRequired,
     effect: isObserve ? "observe" : "opaque",
-    ...(isObserve ? { supportsParallelToolCalls: true } : {}),
+    supportsParallelToolCalls: isObserve,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -289,7 +382,7 @@ function tool(
         )
       try {
         const input = object(value)
-        if (Object.keys(input).some((key) => !(key in properties)))
+        if (Object.keys(input).some((key) => !Object.hasOwn(properties, key)))
           throw new ThreadCollaborationError(
             "invalid_input",
             "Unknown tool argument.",
@@ -300,10 +393,16 @@ function tool(
           context,
         )
         const content = JSON.stringify(result)
+        // Repeated timeouts are normal while the recipient is still working.
+        const waiting =
+          name === "wait_threads" &&
+          isJsonObject(result) &&
+          (result.reason === "timeout" || result.reason === "continue")
         return {
           ok: true,
           output: result,
           content,
+          ...(waiting ? { observationState: "pending" } : {}),
           presentation: {
             toModelContent(budget) {
               if (fitText(content, budget) === content)
@@ -338,7 +437,9 @@ function tool(
                 ...(retry === undefined
                   ? {
                       retryInstruction:
-                        "Repeat wait_threads for one original request at a time. For a send, retry the identical request_id; do not create a new one.",
+                        name === "list_models"
+                          ? "Request a single engine by ID."
+                          : "Repeat wait_threads for one original request at a time. For creation or sending, retry the identical request_id; do not create a new one.",
                     }
                   : { retry }),
               })
@@ -377,6 +478,12 @@ function failure(code: string, message: string): ToolExecutionResult {
     message,
     content: JSON.stringify({ error: code, message }),
   }
+}
+function unavailable() {
+  return new ThreadCollaborationError(
+    "thread_collaboration_unavailable",
+    "The host does not support session creation.",
+  )
 }
 function invalid(key: string) {
   return new ThreadCollaborationError(

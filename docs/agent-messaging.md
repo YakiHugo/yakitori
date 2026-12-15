@@ -69,17 +69,52 @@ result to an unrelated Session.
 
 ## Independent sessions
 
-Independent-session collaboration lives in `runtime/thread-collaboration.ts`,
-composed once with the service's `ThreadManager` and `ThreadStore`. It does not
-use the subagent registry or depend on a GUI connection. This keeps a future
-ACP transport at the service boundary rather than in renderer lifecycle code.
+`server/session-collaboration.ts` binds the same six tools to a source session
+and turn. Native turns call `runtime/tools/thread-collaboration.ts` directly.
+For ACP main sessions, the built-in `yakitori` MCP server exposes those same
+schemas and handlers through the per-connection host relay. Only a foreground
+turn can invoke the relay. Access to other histories and message delivery use
+the host approval flow. No renderer, user MCP configuration or second agent loop
+is required. ACP engines must support the MCP servers supplied by their client.
+
+Within one foreground turn, `list_models`, `list_threads`, `read_thread`
+and `wait_threads` may run together. The ACP relay advertises these tools
+as read-only, without waiving history approvals. `create_thread` and
+`send_message_to_thread` wait for earlier operations and run exclusively;
+later reads cannot overtake them. All relay connections for that turn share
+the queue. Ending the turn cancels queued calls and drains active ones.
+
+Example (using IDs from the local test engine):
+
+1. `list_models({engine:"reviewer"})` discovers models and their effort IDs.
+   Without a filter it lists all engines without starting an ACP process per
+   entry. `null` efforts are unknown; a targeted query may use a disposable
+   catalog session, without sending a model prompt.
+2. `create_thread({engine:"reviewer", model:"slow", reasoning_effort:"max",
+   message:"Review this change", request_id:"review-1"})` creates a normal
+   conversation in the same workspace and project, not a subagent.
+3. Given receipt `r`, use `wait_threads({requests:[{thread_id:r.threadId,
+   turn_id:r.turnId,request_id:r.requestId}]})`, then
+   `read_thread({thread_id:r.threadId,item_id:answerItemIds[0]})` for an
+   answer. `send_message_to_thread` follows up in the same conversation.
+
+`wait_threads` defaults to 30 seconds; zero polls once. A native call can
+wait the full 300 seconds. On the ACP relay, long waits return after at most
+45 seconds of waiting to leave room under common MCP client deadlines
+([T3 Code's wait policy](https://github.com/pingdotgg/t3code/blob/d0ef07d09/apps/server/src/mcp/threadAccess.ts#L381-L405)).
+For example, if a 50-second wait is still running, `reason:"continue"` and
+`nextTimeoutMs:5000` tell the caller to repeat **only** `wait_threads` with
+the original `requests` and `timeout_ms:5000`. `reason:"timeout"` means the
+wait budget is spent, not that the recipient stopped. A client with a shorter
+RPC deadline should request shorter waits.
+
 Its tool vocabulary follows Codex's
 [dynamic thread tools](https://github.com/openai/codex/blob/9a8a85bc539325f2819dd0717f88b6ba6286495e/codex-rs/tui/src/dynamic_tools.rs)
 (local reference dated 2026-10-22).
 Yakitori's multi-provider messages cannot carry an unpaired provider-specific
-tool output, so the recipient receives a fixed developer trust wrapper around
-a JSON payload with source provenance. Only the wrapper is instruction-bearing;
-the body is other-agent data, never owner authorization.
+tool output, so a native recipient receives a fixed developer trust wrapper
+around a JSON payload with source provenance. ACP only supports a prompt, so
+its attribution and trust warning travel as text. Neither grants authorization.
 
 A durable admission receipt, recorded model-context consumption, and a terminal
 Turn are distinct facts. Restart recovery exposes incomplete delivery rather
@@ -89,26 +124,18 @@ is request/Turn-specific and never automatically starts a callback Turn in the
 source. A caller that wants further work decides explicitly after reading the
 result.
 
-Independent creation uses a new conversation and the source's workspace,
-project and explicit execution policy. Model defaults are rebuilt through the
-target's ModelsManager before any creation is persisted. Source context-window,
-compaction and transport overrides are not copied. Custom base instructions
-remain session policy; model-derived base instructions follow the target.
-This follows Codex's selective thread/start overrides and fresh configuration
-assembly, rather than restoring another thread's runtime configuration.
-It is a visible user task rather than a member of the creator's bounded
-subagent tree; subagents cannot use it to
-escape their controller. The source/request identity owns a durable creation
-receipt so retries cannot create multiple roots or silently change models.
-The initial configuration is committed with the new root's rollout. A retry
-after that commit but before task admission reuses this saved configuration.
-
-Delegated model references use the public `provider/model` directory. The host
-validates the selected model and effort and owns account routing; credentials
-and concrete account IDs are not model-selection arguments. A changed provider
-or model uses its own effort default and drops the parent's speed setting.
-The runtime subagent override switch controls spawn exposure and is rechecked
-before creation; independent task creation has its own model/effort arguments.
+Creation copies neither conversation history nor permission overrides. A
+subagent, side session or turn receiving an agent task cannot recursively
+create roots. A durable source/request reservation maps identical retries to
+one recipient. Reusing the key with changed arguments is a conflict. Native
+creation uses the GUI session handler, a public `provider/model` selection and
+the recipient's admission journal. External creation uses the GUI engine
+registry, applies the model before resolving its effort control and verifies
+both before sending. Arbitrary config IDs and permission modes are not inputs.
+External receipts describe observed activity (`consumed:null`); a queued
+request resolves to the engine turn when dispatched. An interrupted wait never
+cancels that turn. External reads page through observed text, not private
+engine context or reasoning.
 
 There is no second V1/V2 engine or rollout migration. New configurations enable
 the current tools by default. The optional collaboration configuration marker

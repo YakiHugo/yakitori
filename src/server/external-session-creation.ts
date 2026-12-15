@@ -11,6 +11,7 @@ export type ExternalSessionCreate = Readonly<{
   title?: string
   requestId?: string
   config?: readonly EngineConfigChoice[]
+  selection?: Readonly<{ model: string; reasoningEffort?: string }>
 }>
 
 export class ExternalSessionCreation<Session> {

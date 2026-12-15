@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises"
 
 const sessionId = "fixture-catalog-session"
 let model = "fast"
+let selectedEffort
 const send = (frame) =>
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`)
 const option = (value) => ({ value, name: value })
@@ -22,8 +23,11 @@ const controls = () => {
       id: "thought_level",
       type: "select",
       name: "Reasoning effort",
-      currentValue: thoughtLevel,
-      options: [option(thoughtLevel)],
+      currentValue: selectedEffort ?? thoughtLevel,
+      options:
+        model === "slow" && process.argv.includes("collaboration")
+          ? [option(thoughtLevel), option("max")]
+          : [option(thoughtLevel)],
     },
   ]
 }
@@ -77,7 +81,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply({ configOptions: controls() })
       break
     case "session/set_config_option":
-      model = params.value
+      if (params.configId === "thought_level") selectedEffort = params.value
+      else {
+        model = params.value
+        selectedEffort = undefined
+      }
       reply({ configOptions: controls() })
       break
     case "session/close":
@@ -85,6 +93,14 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply({})
       break
     case "session/prompt":
+      if (process.argv.includes("collaboration"))
+        update({
+          sessionUpdate: "agent_message_chunk",
+          content: {
+            type: "text",
+            text: `Answered by ${model}/${controls()[1].currentValue}`,
+          },
+        })
       reply({ stopReason: "end_turn" })
       break
     default:

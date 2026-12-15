@@ -1281,7 +1281,10 @@ async function executeTurnModelLoop(
                 ? {}
                 : {
                     threadCollaboration:
-                      input.options.threadCollaboration.bind(metadata.id),
+                      input.options.threadCollaboration.bind(
+                        metadata.id,
+                        input.input.submissionId,
+                      ),
                   }),
             })
             toolCalls += calls.length

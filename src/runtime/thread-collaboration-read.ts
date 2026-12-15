@@ -254,6 +254,57 @@ function readTranscriptPage(
   limit: number,
   indexed?: TranscriptItemRead,
 ) {
+  const records = stored.rollout.flatMap((record) =>
+    record.item.type === "response_item" || record.item.type === "agent_message"
+      ? [{ record, envelope: record.item.item }]
+      : [],
+  )
+  const targetTurns = new Map(
+    stored.rollout.flatMap(({ item }) =>
+      item.type === "thread_message_admitted"
+        ? [[item.inputItemId, item.targetTurnId] as const]
+        : [],
+    ),
+  )
+  return paginateTranscript(request, {
+    limit,
+    scope: transcriptScope(request),
+    rolloutId: stored.metadata.rolloutId,
+    count: indexed?.itemCount ?? records.length,
+    anchor(through) {
+      const record = indexed?.anchor ?? records[through - 1]?.record
+      return JSON.stringify(record ? [record.rolloutId, record.seq] : null)
+    },
+    entries: (through) =>
+      records.slice(0, through).map(({ record, envelope }) => ({
+        itemId: envelope.id,
+        originThreadId: record.threadId,
+        turnId: targetTurns.get(envelope.id) ?? envelope.turnId,
+        role: envelope.item.role,
+        text: () => transcriptText(envelope),
+      })),
+  })
+}
+
+export function paginateTranscript(
+  request: ReadThreadInput,
+  source: {
+    scope: string
+    limit?: number
+    rolloutId?: string
+    count: number
+    anchor(through: number): string
+    entries(through: number): readonly {
+      itemId: string
+      originThreadId: string
+      turnId: string
+      role: string
+      text(): string
+    }[]
+  },
+) {
+  const { scope, count: itemCount } = source
+  const limit = source.limit ?? pageLimit(request.limit)
   const maxCharacters = request.maxCharacters ?? DEFAULT_PAGE_CHARACTERS
   if (
     !Number.isSafeInteger(maxCharacters) ||
@@ -264,7 +315,6 @@ function readTranscriptPage(
       "invalid_input",
       `max_characters must be between 1 and ${MAX_PAGE_CHARACTERS}.`,
     )
-  const scope = transcriptScope(request)
   const position = readCursor(request.cursor, scope)?.position
   if (
     position !== undefined &&
@@ -275,43 +325,19 @@ function readTranscriptPage(
       typeof position.anchor !== "string")
   )
     throw invalidCursor()
-  const records = stored.rollout.flatMap((record) =>
-    record.item.type === "response_item" || record.item.type === "agent_message"
-      ? [{ record, envelope: record.item.item }]
-      : [],
-  )
-  const itemCount = indexed?.itemCount ?? records.length
   const through = position === undefined ? itemCount : Number(position.through)
-  const anchorRecord = indexed?.anchor ?? records[through - 1]?.record
-  const anchor = JSON.stringify(
-    anchorRecord === undefined
-      ? null
-      : [anchorRecord.rolloutId, anchorRecord.seq],
-  )
+  const anchor = source.anchor(through)
   if (
     through > itemCount ||
     (position !== undefined && position.anchor !== anchor)
   )
     throw invalidCursor()
-  const origins = new Map(
-    records.map(({ record, envelope }) => [envelope.id, record.threadId]),
-  )
-  const targetTurns = new Map(
-    stored.rollout.flatMap(({ item }) =>
-      item.type === "thread_message_admitted"
-        ? [[item.inputItemId, item.targetTurnId] as const]
-        : [],
-    ),
-  )
-  const envelopes = records
-    .slice(0, through)
-    .map(({ envelope }) => envelope)
+  const envelopes = source
+    .entries(through)
     .filter(
       (envelope) =>
-        (request.turnId === undefined ||
-          (targetTurns.get(envelope.id) ?? envelope.turnId) ===
-            request.turnId) &&
-        (request.itemId === undefined || envelope.id === request.itemId),
+        (request.turnId === undefined || envelope.turnId === request.turnId) &&
+        (request.itemId === undefined || envelope.itemId === request.itemId),
     )
   if (request.itemId !== undefined && envelopes.length === 0)
     throw new ThreadCollaborationError(
@@ -336,17 +362,17 @@ function readTranscriptPage(
   while (index < envelopes.length && items.length < limit && remaining > 0) {
     const envelope = envelopes[index]
     if (envelope === undefined) throw invalidCursor()
-    const text = transcriptText(envelope)
+    const text = envelope.text()
     if (offset > text.length) throw invalidCursor()
     let end = Math.min(text.length, offset + remaining)
     // Keep astral Unicode characters intact across pages; at most one extra code unit.
     if (end < text.length && /[\uD800-\uDBFF]/u.test(text[end - 1] ?? "")) end++
     const chunk = text.slice(offset, end)
     items.push({
-      itemId: envelope.id,
-      originThreadId: origins.get(envelope.id) ?? stored.metadata.id,
-      turnId: targetTurns.get(envelope.id) ?? envelope.turnId,
-      role: envelope.item.role,
+      itemId: envelope.itemId,
+      originThreadId: envelope.originThreadId,
+      turnId: envelope.turnId,
+      role: envelope.role,
       text: chunk,
       offset,
       totalCharacters: text.length,
@@ -363,7 +389,7 @@ function readTranscriptPage(
   }
   const truncated = index < envelopes.length
   return {
-    threadId: stored.metadata.id,
+    threadId: request.threadId,
     representation: "model_content_json" as const,
     snapshot: {
       itemCount: through,
@@ -380,7 +406,7 @@ function readTranscriptPage(
             anchor,
             ...(request.turnId === undefined && request.itemId === undefined
               ? {}
-              : { rolloutId: stored.metadata.rolloutId }),
+              : { rolloutId: source.rolloutId }),
           }),
         }
       : {}),

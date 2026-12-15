@@ -106,7 +106,7 @@ describe("tool execution dispatch and concurrency contracts", () => {
     expect(receivedInputs).toEqual([{ value: "rewritten" }])
   })
 
-  it("marks read-only collaboration queries parallel while keeping spawn_agent exclusive", async () => {
+  it("marks collaboration queries and receipt waits parallel but keeps creation and delivery exclusive", async () => {
     const registry = createToolRegistry(
       createDefaultTools({ includeMultiAgent: true }),
     )
@@ -117,8 +117,14 @@ describe("tool execution dispatch and concurrency contracts", () => {
     })
     try {
       expect(toolPlan.supportsParallelToolCalls("list_agents")).toBe(true)
+      expect(toolPlan.supportsParallelToolCalls("list_models")).toBe(true)
       expect(toolPlan.supportsParallelToolCalls("list_threads")).toBe(true)
       expect(toolPlan.supportsParallelToolCalls("read_thread")).toBe(true)
+      expect(toolPlan.supportsParallelToolCalls("wait_threads")).toBe(true)
+      expect(toolPlan.supportsParallelToolCalls("create_thread")).toBe(false)
+      expect(toolPlan.supportsParallelToolCalls("send_message_to_thread")).toBe(
+        false,
+      )
       expect(toolPlan.supportsParallelToolCalls("spawn_agent")).toBe(false)
     } finally {
       await toolPlan.release()

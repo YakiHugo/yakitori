@@ -3,6 +3,7 @@ import {
   supportsAntigravityLogin,
 } from "./engines/acp/antigravity-login.ts"
 import { EngineSessionStateError } from "./engines/engine.ts"
+import type { ExternalSessionCreate } from "./external-session-creation.ts"
 import { scanLocalEngines } from "./engines/discovery.ts"
 import { readRegistry } from "./engines/acp-registry.ts"
 import {
@@ -30,7 +31,11 @@ import { isDeepStrictEqual } from "node:util"
 import type { DatabaseSync } from "node:sqlite"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { UserAttachment } from "../protocol/asset-types.ts"
-import { withClientBypassMode } from "../protocol/acp-config.ts"
+import {
+  isAcpEffortControl,
+  isAcpModelControl,
+  withClientBypassMode,
+} from "../protocol/acp-config.ts"
 import type { ApiReadSubscriptionResponse } from "../protocol/application.ts"
 import type {
   AcpEngineSettings,
@@ -679,6 +684,7 @@ export class EngineRegistry {
 
   async create(
     input: EngineRpcParams["engineSession/create"],
+    selection?: ExternalSessionCreate["selection"],
   ): Promise<EngineSessionSnapshot> {
     if (input.projectId !== undefined && !isGeneratedProjectId(input.projectId))
       throw new EngineRegistryError("projectId must name an existing project.")
@@ -707,6 +713,7 @@ export class EngineRegistry {
     const entry = this.#availableEngine(input.engineId)
     const session = await entry.service.create({
       cwd,
+      ...(selection && { selection }),
       ...(input.config === undefined ? {} : { config: input.config }),
       ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
       ...(input.title === undefined ? {} : { title: input.title }),
@@ -744,17 +751,31 @@ export class EngineRegistry {
   async refreshCatalog(
     engineId: string,
     force = false,
+    options?: { inspectEfforts: boolean },
   ): Promise<EngineDescriptor> {
     const entry = this.#availableEngine(engineId)
     const { adapter, fingerprint } = entry
-    const sweepModels = supportsAntigravityLogin(entry.settings)
+    const catalog = this.#catalogs.get(engineId)
+    const model = catalog?.controls.find(isAcpModelControl)
+    // The GUI can defer discovery until the user changes a selector. An
+    // explicit engine query must not borrow the current model's effort list.
+    const inspect = options?.inspectEfforts === true
+    const incomplete =
+      inspect &&
+      catalog &&
+      model?.kind === "config" &&
+      catalog.controls.some(isAcpEffortControl) &&
+      model.options.some(
+        ({ value }) => !Object.hasOwn(catalog.modelOptions, value),
+      )
+    const sweepModels = inspect || supportsAntigravityLogin(entry.settings)
     const probe = adapter.probeCatalog?.bind(adapter)
     if (fingerprint && probe)
       await this.#catalogs.refresh(
         engineId,
         fingerprint,
         () => probe({ sweepModels }),
-        force,
+        force || Boolean(incomplete),
         sweepModels,
       )
     return this.#descriptor(engineId, this.#availableEngine(engineId))

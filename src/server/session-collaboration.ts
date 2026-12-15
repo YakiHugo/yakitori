@@ -1,0 +1,358 @@
+import type { DatabaseSync } from "node:sqlite"
+import { PersistContext } from "../core/thread-store.ts"
+import type { JsonValue, ModelSelection } from "../kernel/index.ts"
+import { createSessionId } from "../kernel/ids.ts"
+import { fingerprintOperation } from "../kernel/operation.ts"
+import {
+  isAcpEffortControl,
+  isAcpModelControl,
+} from "../protocol/acp-config.ts"
+import type { EngineDescriptor } from "../protocol/engine.ts"
+import type { WorkbenchSession } from "../protocol/workbench.ts"
+import {
+  createThreadCollaboration,
+  type CreateThreadRequest,
+  type ListThreadsInput,
+  type ThreadCollaboration,
+  ThreadCollaborationError,
+  validateThreadMessage,
+} from "../runtime/thread-collaboration.ts"
+import { EngineRegistryError, type EngineRegistry } from "./engine-registry.ts"
+import { AcpRpcError } from "./engines/acp/stdio.ts"
+import { EngineSessionStateError } from "./engines/engine.ts"
+import {
+  externalRequestResult,
+  readExternalThread,
+  sendExternalMessage,
+} from "./external-thread-messages.ts"
+import { type createModelRouter, ModelRouteError } from "./model-router.ts"
+import type { ServerHandlers } from "./session-handler-contract.ts"
+import { isUserSession } from "./session-navigation.ts"
+
+type ModelRouter = ReturnType<typeof createModelRouter>
+
+function nativeModels(router: ModelRouter) {
+  return router.list().flatMap(({ name, models }) =>
+    models
+      .filter((model) => model.visible !== false)
+      .map((model) => ({
+        id: `${name}/${model.id}`,
+        efforts: model.efforts ?? [],
+        selection: { provider: name, model: model.id },
+      })),
+  )
+}
+
+function describeEngine(engine: EngineDescriptor, router: ModelRouter) {
+  const { id, label, available, catalog } = engine
+  if (engine.kind === "native")
+    return {
+      id,
+      label,
+      available,
+      models: nativeModels(router).map(({ id, efforts }) => ({ id, efforts })),
+    }
+  const model = catalog?.controls.find(isAcpModelControl)
+  return {
+    id,
+    label,
+    available,
+    requiresSignIn: engine.requiresSignIn === true,
+    catalog: catalog?.status ?? "not_loaded",
+    models:
+      catalog && model
+        ? model.options.map(({ value, label }) => ({
+            id: value,
+            label,
+            efforts: Object.hasOwn(catalog.modelOptions, value)
+              ? (catalog.modelOptions[value]
+                  ?.find(isAcpEffortControl)
+                  ?.options.map((option) => option.value) ?? [])
+              : null,
+          }))
+        : [],
+  }
+}
+
+async function listThreads(
+  handlers: ServerHandlers,
+  request: ListThreadsInput,
+) {
+  const archived = request.archived ?? false
+  const summary = (session: WorkbenchSession) => ({
+    threadId: session.id,
+    engine: "engineId" in session ? session.engineId : "yakitori",
+    archived,
+    active: session.active === true,
+    updatedAt: session.updatedAt,
+    ...(session.title && { title: session.title }),
+    ...(session.workingDirectory && {
+      workingDirectory: session.workingDirectory,
+    }),
+  })
+  const input = { ...request, limit: request.limit ?? 20, archived }
+  const result = request.searchTerm
+    ? await handlers.searchWorkbench(input)
+    : await handlers.listWorkbench(input)
+  if (!result.ok)
+    throw new ThreadCollaborationError("invalid_input", result.error.message)
+  const page = result.value
+  return {
+    threads:
+      "sessions" in page
+        ? page.sessions.map(summary)
+        : page.data.map(({ session, ...match }) => ({
+            ...summary(session),
+            ...match,
+          })),
+    truncated: page.nextCursor !== undefined,
+    ...(page.nextCursor && { nextCursor: page.nextCursor }),
+    ...("unavailableSessionCount" in page && {
+      unavailableThreadCount: page.unavailableSessionCount,
+    }),
+  }
+}
+
+async function engineOperation<T>(run: () => Promise<T>) {
+  try {
+    return await run()
+  } catch (error) {
+    if (
+      error instanceof EngineRegistryError ||
+      error instanceof EngineSessionStateError ||
+      error instanceof ModelRouteError
+    )
+      throw new ThreadCollaborationError("engine_unavailable", error.message)
+    if (error instanceof AcpRpcError)
+      throw new ThreadCollaborationError(
+        "engine_rejected",
+        `External engine rejected the operation (${error.code}).`,
+      )
+    throw error
+  }
+}
+
+export function createSessionCollaboration(
+  input: Parameters<typeof createThreadCollaboration>[0] & {
+    engines: EngineRegistry
+    database: DatabaseSync
+    router: ModelRouter
+    getHandlers(): ServerHandlers
+    notifyCreated(id: string): void
+  },
+): ThreadCollaboration {
+  const { engines, database, router, store } = input
+  const native = createThreadCollaboration({
+    ...input,
+    external: {
+      hasSession: (id) => engines.hasSession(id),
+      subscribe: (id, changed) => engines.subscribe(id, changed),
+      result: (source, request) =>
+        externalRequestResult(engines.read(request.threadId), source, request),
+    },
+  })
+  // The recipient owns admission and completion. This index only maps a
+  // source-scoped creation key to one recipient, even across engine changes.
+  database.exec(`CREATE TABLE IF NOT EXISTS thread_creation_requests (
+    key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,
+    reserved_id TEXT NOT NULL, target_id TEXT
+  ) STRICT`)
+  const pending = new Map<string, Promise<JsonValue>>()
+
+  async function sourceWorkspace(source: string, turnId?: string) {
+    if (engines.hasSession(source)) {
+      const { session, requests } = engines.read(source)
+      if (
+        session.placement !== "side" &&
+        !requests.some(
+          (r) =>
+            r.turnId === turnId && r.requestId.startsWith("thread-message:"),
+        )
+      )
+        return { cwd: session.cwd, projectId: session.projectId }
+    } else {
+      const thread = await store.readThread(source)
+      if (
+        thread &&
+        isUserSession(thread.metadata) &&
+        thread.metadata.placement !== "side" &&
+        !thread.rollout.some(
+          ({ item }) =>
+            item.type === "thread_message_admitted" &&
+            item.targetTurnId === turnId,
+        )
+      )
+        return {
+          cwd: thread.metadata.workingDirectory,
+          projectId: thread.metadata.projectId,
+        }
+    }
+    throw new ThreadCollaborationError(
+      "invalid_source",
+      "Creation requires a main session and cannot recurse from an agent-delivered turn.",
+    )
+  }
+
+  return {
+    bind(source, turnId) {
+      const local = native.bind(source)
+      async function create(
+        request: CreateThreadRequest,
+        key: string,
+        signal?: AbortSignal,
+      ) {
+        const { engine, model, reasoningEffort, title, requestId, message } =
+          request
+        const { cwd, projectId } = await sourceWorkspace(source, turnId)
+        if (!cwd)
+          throw new ThreadCollaborationError(
+            "invalid_source",
+            "Missing working directory.",
+          )
+        const params = {
+          ...(projectId && { projectId }),
+          ...(title && { title }),
+        }
+        let modelSelection: ModelSelection | undefined
+        if (engine === "yakitori") {
+          const choice = nativeModels(router).find((row) => row.id === model)
+          if (
+            !choice ||
+            (reasoningEffort && !choice.efforts.includes(reasoningEffort))
+          )
+            throw new ThreadCollaborationError(
+              "unsupported_selection",
+              "Unknown model or effort. Check list_models.",
+            )
+          modelSelection = {
+            ...choice.selection,
+            ...(reasoningEffort && { effort: reasoningEffort }),
+          }
+          router.route(modelSelection)
+        }
+        signal?.throwIfAborted()
+        const row = database
+          .prepare(
+            "SELECT reserved_id, target_id FROM thread_creation_requests WHERE key=?",
+          )
+          .get(key)
+        if (!row) throw new Error("Missing session creation reservation.")
+        let threadId = row.target_id
+        if (typeof threadId !== "string") {
+          if (modelSelection) {
+            threadId = String(row.reserved_id)
+            if (!(await store.readThread(threadId))) {
+              const result = await input
+                .getHandlers()
+                .createSession({ ...params, workingDirectory: cwd }, threadId)
+              if (!result.ok)
+                throw new ThreadCollaborationError(
+                  "creation_failed",
+                  result.error.message,
+                )
+            }
+            await store.persistThread(threadId, PersistContext.TurnStart)
+            await store.flushThread(threadId)
+          } else {
+            const target = await engines.create(
+              {
+                ...params,
+                engineId: engine,
+                cwd,
+                requestId: `thread:${key}`,
+              },
+              { model, ...(reasoningEffort && { reasoningEffort }) },
+            )
+            threadId = target.session.id
+          }
+          database
+            .prepare(
+              "UPDATE thread_creation_requests SET target_id=? WHERE key=?",
+            )
+            .run(threadId, key)
+          input.notifyCreated(threadId)
+        }
+        signal?.throwIfAborted()
+        const send = { threadId, message, requestId }
+        const receipt = modelSelection
+          ? await local.send({ ...send, modelSelection })
+          : await sendExternalMessage(engines, source, send)
+        return {
+          ...receipt,
+          engine,
+          model,
+          ...(reasoningEffort && { reasoningEffort }),
+        }
+      }
+      return {
+        models: (id) =>
+          engineOperation(async () => {
+            const entries = engines.engines().filter((e) => !id || id === e.id)
+            if (!entries.length)
+              throw new ThreadCollaborationError(
+                "unknown_engine",
+                "Unknown engine. Call list_models without an engine first.",
+              )
+            if (!id || id === "yakitori") await router.refresh()
+            return {
+              engines: await Promise.all(
+                entries.map(async (engine) =>
+                  describeEngine(
+                    id &&
+                      engine.available &&
+                      engine.kind === "acp" &&
+                      !engine.requiresSignIn
+                      ? await engines.refreshCatalog(id, false, {
+                          inspectEfforts: true,
+                        })
+                      : engine,
+                    router,
+                  ),
+                ),
+              ),
+            }
+          }),
+        async create(request, signal) {
+          validateThreadMessage(request)
+          const key = fingerprintOperation([source, request.requestId])
+          const fingerprint = fingerprintOperation(request)
+          database
+            .prepare(`INSERT INTO thread_creation_requests(key, fingerprint, reserved_id)
+            VALUES(?,?,?) ON CONFLICT(key) DO NOTHING`)
+            .run(key, fingerprint, createSessionId())
+          if (
+            database
+              .prepare(
+                "SELECT fingerprint FROM thread_creation_requests WHERE key=?",
+              )
+              .get(key)?.fingerprint !== fingerprint
+          )
+            throw new ThreadCollaborationError(
+              "request_conflict",
+              "Use a new request_id for a different creation request.",
+            )
+          const active = pending.get(key)
+          if (active) return active
+          const result = engineOperation(() =>
+            create(request, key, signal),
+          ).finally(() => pending.delete(key))
+          pending.set(key, result)
+          return result
+        },
+        list: (request = {}) => listThreads(input.getHandlers(), request),
+        async read(request) {
+          return engines.hasSession(request.threadId)
+            ? readExternalThread(engines.read(request.threadId), request)
+            : local.read(request)
+        },
+        send: (request) =>
+          engineOperation(() =>
+            engines.hasSession(request.threadId)
+              ? sendExternalMessage(engines, source, request)
+              : local.send(request),
+          ),
+        wait: local.wait,
+      }
+    },
+  }
+}

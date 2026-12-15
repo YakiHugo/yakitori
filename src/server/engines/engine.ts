@@ -117,6 +117,12 @@ export type EngineEvent =
       channel: "assistant" | "reasoning"
     }>
   | Readonly<{
+      type: "permission.resolved"
+      requestId: string
+      turnId?: string
+      optionId: string
+    }>
+  | Readonly<{
       type: "permission.requested"
       turnId: string
       requestId: string

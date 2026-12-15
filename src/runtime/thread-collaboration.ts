@@ -3,8 +3,11 @@ import { fingerprintTurnInput } from "../core/session-io.ts"
 import type { ThreadManager } from "../core/thread-manager.ts"
 import type { ThreadStore } from "../core/thread-store.ts"
 import { createUserInput } from "../core/user-input.ts"
+import type { JsonValue, ModelSelection } from "../kernel/index.ts"
 import {
   createThreadReader,
+  type ListThreadsInput,
+  type ReadThreadInput,
   type ThreadNavigation,
   ThreadCollaborationError,
 } from "./thread-collaboration-read.ts"
@@ -15,6 +18,7 @@ export type {
   ReadThreadInput,
 } from "./thread-collaboration-read.ts"
 export { ThreadCollaborationError } from "./thread-collaboration-read.ts"
+export const MAX_THREAD_WAIT_MS = 300_000
 export type ThreadRequest = Readonly<{
   threadId: string
   turnId: string
@@ -29,13 +33,61 @@ export type ThreadRequestResult = ThreadRequest &
       | "interrupted"
       | "delivery_incomplete"
       | "not_found"
-    consumed: boolean
+    // External engines report turn completion, not model input consumption.
+    consumed: boolean | null
     answerItemIds?: readonly string[]
     completionReason?: "truncated" | "refused"
     error?: string
   }>
-export type ThreadCollaboration = ReturnType<typeof createThreadCollaboration>
-export type BoundThreadCollaboration = ReturnType<ThreadCollaboration["bind"]>
+export type CreateThreadRequest = Readonly<{
+  engine: string
+  model: string
+  reasoningEffort?: string
+  title?: string
+  message: string
+  requestId: string
+}>
+export type BoundThreadCollaboration = {
+  list(request?: ListThreadsInput): Promise<JsonValue>
+  read(request: ReadThreadInput): Promise<JsonValue>
+  send(request: {
+    threadId: string
+    requestId: string
+    message: string
+  }): Promise<JsonValue>
+  wait(
+    requests: readonly ThreadRequest[],
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<{
+    reason: "completed" | "timeout" | "aborted"
+    results: readonly ThreadRequestResult[]
+  }>
+  models?(engine?: string): Promise<JsonValue>
+  create?(
+    request: CreateThreadRequest,
+    signal?: AbortSignal,
+  ): Promise<JsonValue>
+}
+export type ThreadCollaboration = {
+  bind(sourceThreadId: string, turnId?: string): BoundThreadCollaboration
+}
+
+export function validateThreadMessage(request: {
+  requestId: string
+  message: string
+}) {
+  if (
+    !request.requestId.trim() ||
+    request.requestId.length > 512 ||
+    !request.message.trim() ||
+    request.message.length > 65_536
+  )
+    throw new ThreadCollaborationError(
+      "invalid_input",
+      "A request_id of at most 512 characters and a non-empty message of at most 65536 characters are required.",
+    )
+}
 
 // Same-service collaboration is separate from subagent ownership. Durable
 // admission and consumption live in the recipient rollout, so callers can
@@ -44,6 +96,11 @@ export function createThreadCollaboration(input: {
   navigation: ThreadNavigation
   store: ThreadStore
   getThreadManager: () => ThreadManager
+  external?: {
+    hasSession(id: string): boolean
+    subscribe(id: string, changed: () => void): { close(): void }
+    result(source: string, request: ThreadRequest): ThreadRequestResult
+  }
 }) {
   const reader = createThreadReader(input)
   return {
@@ -55,29 +112,29 @@ export function createThreadCollaboration(input: {
           threadId: string
           requestId: string
           message: string
+          modelSelection?: ModelSelection
         }) {
-          if (
-            !request.requestId ||
-            request.requestId.length > 512 ||
-            !request.message.trim() ||
-            request.message.length > 65_536
-          )
-            throw new ThreadCollaborationError(
-              "invalid_input",
-              "A request_id of at most 512 characters and a non-empty message of at most 65536 characters are required.",
-            )
+          validateThreadMessage(request)
           if (sourceThreadId === request.threadId)
             throw new ThreadCollaborationError(
               "self_target",
               "Send to another thread; use the current turn for your own work.",
             )
           const manager = input.getThreadManager()
-          if ((await input.store.readThread(sourceThreadId)) === undefined)
+          if (
+            !input.external?.hasSession(sourceThreadId) &&
+            (await input.store.readThread(sourceThreadId)) === undefined
+          )
             throw new ThreadCollaborationError(
               "source_not_found",
               "The source thread no longer exists.",
             )
           const storedTarget = await input.store.readThread(request.threadId)
+          if (storedTarget?.metadata.placement === "side")
+            throw new ThreadCollaborationError(
+              "side_session",
+              "Send to an independent main session.",
+            )
           const targetAgent = storedTarget?.metadata.metadata?.agent
           if (
             typeof targetAgent === "object" &&
@@ -96,6 +153,9 @@ export function createThreadCollaboration(input: {
               request.requestId,
             ),
             content: createUserInput(request.message),
+            ...(request.modelSelection && {
+              modelSelection: request.modelSelection,
+            }),
             provenance: { sourceThreadId, sourceRequestId: request.requestId },
           }
           // A revert replaces visible history, not a durable admission. Keep
@@ -161,7 +221,11 @@ export function createThreadCollaboration(input: {
               "turn_finishing",
               "The recipient changed while checking this request. Retry with the same request_id.",
             )
-          const admitted = await target.startOrSteer(turnInput)
+          // A first message may set the model. Never apply it as a steering
+          // override to a user turn that raced a delayed creation retry.
+          const admitted = request.modelSelection
+            ? await target.startIfIdle(turnInput)
+            : await target.startOrSteer(turnInput)
           if (admitted.type === "not_submitted")
             throw new ThreadCollaborationError(
               admitted.reason,
@@ -187,11 +251,11 @@ export function createThreadCollaboration(input: {
             requests.length > 100 ||
             !Number.isSafeInteger(timeoutMs) ||
             timeoutMs < 0 ||
-            timeoutMs > 300_000
+            timeoutMs > MAX_THREAD_WAIT_MS
           )
             throw new ThreadCollaborationError(
               "invalid_input",
-              "Wait requires 1 to 100 requests and timeout_ms between 0 and 300000.",
+              `Wait requires 1 to 100 requests and timeout_ms between 0 and ${MAX_THREAD_WAIT_MS}.`,
             )
           const manager = input.getThreadManager()
           let generation = 0
@@ -204,6 +268,12 @@ export function createThreadCollaboration(input: {
           }
           const subscribe = (threadId: string) => {
             if (subscribed.has(threadId)) return
+            if (input.external?.hasSession(threadId)) {
+              const subscription = input.external.subscribe(threadId, changed)
+              subscribed.add(threadId)
+              subscriptions.push(() => subscription.close())
+              return
+            }
             const thread = manager.getThread(threadId)
             if (thread === undefined) return
             subscribed.add(threadId)
@@ -237,6 +307,8 @@ export function createThreadCollaboration(input: {
               const results = await Promise.all(
                 requests.map(async (request) => {
                   const { threadId } = request
+                  if (input.external?.hasSession(threadId))
+                    return input.external.result(sourceThreadId, request)
                   let history = histories.get(threadId)
                   if (!history) {
                     // Observe liveness first so a turn finishing during the

@@ -87,7 +87,41 @@ describe("session configuration", () => {
     "read_thread",
     "send_message_to_thread",
     "wait_threads",
+    "list_models",
+    "create_thread",
   ]
+
+  it("restores creation for prior main sessions but not a messaging-only allowlist", () => {
+    const messaging = [
+      "list_threads",
+      "read_thread",
+      "send_message_to_thread",
+      "wait_threads",
+    ]
+    const defaults = [
+      ...previousDefaultTools,
+      "skill",
+      "run_script",
+      ...messaging,
+      "configure_model_sources",
+    ]
+    const restore = (enabledTools: string[]) =>
+      SessionConfiguration.restore(
+        SessionConfiguration.create({
+          selection: { provider: "faux", model: "scripted" },
+          workspaceRoot: "/workspace",
+          promptCacheKey: "old-main",
+          enabledTools,
+          approvalPolicy: "always_approve",
+        }).snapshot,
+      ).snapshot.enabledTools
+    expect(restore(defaults)).toEqual([
+      ...defaults,
+      "list_models",
+      "create_thread",
+    ])
+    expect(restore(messaging)).toEqual(messaging)
+  })
 
   it.each(
     [

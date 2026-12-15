@@ -49,7 +49,7 @@ type BindInput = Pick<EngineBinding, "cwd" | "appSessionId"> & {
 type Permission = {
   turnId: string
   options: Set<string>
-  resolve: (outcome: unknown) => void
+  resolve: (optionId?: string) => void
 }
 type PromptOutcome = {
   status: "completed" | "failed" | "cancelled"
@@ -84,6 +84,7 @@ type Session = {
   elicitations: Map<AbortController, string>
   antigravity: boolean
   parentHistoryAvailable?: boolean
+  collaboration?: AcpSessionMcp["collaboration"]
   active?: ActiveTurn
   connected: boolean
   loadUpdates?: Record<string, unknown>[]
@@ -108,6 +109,7 @@ export type AcpEngineOptions = AcpCommand & {
     interaction: AcpMcpInteraction | undefined,
     configuration: Readonly<{
       includeConfigured: boolean
+      includeCollaboration: boolean
       readParentHistory?: EngineParentHistory | undefined
       supportsHttpMcp?: boolean
     }>,
@@ -582,10 +584,7 @@ export class AcpEngine implements EngineAdapter {
       const source =
         !engineSessionId && capabilities.fork ? input.forkSource?.() : undefined
       const readParentHistory = input.openParentHistory?.(source !== undefined)
-      if (
-        (session.antigravity || readParentHistory) &&
-        this.options.openSessionMcp
-      ) {
+      if (this.options.openSessionMcp) {
         resources.mcp = this.options.openSessionMcp(
           input.cwd,
           input.projectId,
@@ -594,12 +593,14 @@ export class AcpEngine implements EngineAdapter {
           this.mcpInteraction(session),
           {
             includeConfigured: session.antigravity,
+            includeCollaboration: !input.openParentHistory,
             readParentHistory,
             supportsHttpMcp,
           },
         )
       }
       const mcp = await resources.mcp
+      session.collaboration = mcp?.collaboration
       session.parentHistoryAvailable =
         mcp?.servers.some(({ name }) => name === parentHistoryTool) ?? false
       resources.lifetime.signal.throwIfAborted()
@@ -992,6 +993,12 @@ export class AcpEngine implements EngineAdapter {
       // A new foreground prompt starts a new display group.
       delete session.backgroundTurnId
       session.active = turn
+      session.collaboration?.beginTurn({
+        sessionId: binding.appSessionId,
+        turnId,
+        approve: (subject, signal) =>
+          this.approveCollaboration(session, turn, subject, signal),
+      })
       this.emit(session, { type: "turn.status", turnId, status: "accepted" })
       this.emit(session, { type: "turn.status", turnId, status: "running" })
     }
@@ -1030,7 +1037,7 @@ export class AcpEngine implements EngineAdapter {
         (error: unknown) => {
           if (error instanceof AcpRpcError && error.code === -32000)
             this.options.onAuthenticationRequired?.()
-          this.finishPrompt(session, turn, {
+          return this.finishPrompt(session, turn, {
             status: "failed",
             message: error instanceof Error ? error.message : String(error),
           })
@@ -1039,7 +1046,7 @@ export class AcpEngine implements EngineAdapter {
     return result
   }
 
-  private finishPrompt(
+  private async finishPrompt(
     session: Session,
     turn: ActiveTurn,
     outcome: PromptOutcome,
@@ -1053,6 +1060,11 @@ export class AcpEngine implements EngineAdapter {
       turn.outcome = outcome
     turn.inFlightPrompts -= 1
     if (turn.inFlightPrompts > 0) return
+    if (session.collaboration) {
+      turn.cancelling = true
+      await session.collaboration.finishTurn()
+      if (session.active !== turn) return
+    }
     this.cancelTurnRequests(session, turn.turnId)
     delete session.active
     this.emit(session, {
@@ -1144,10 +1156,15 @@ export class AcpEngine implements EngineAdapter {
     if (session.active?.turnId !== turnId) return { status: "not_running" }
     if (session.active.cancelling) return { status: "requested" }
     session.active.cancelling = true
+    const cleanup = session.collaboration?.finishTurn()
     this.cancelTurnRequests(session, turnId)
-    this.requireConnection(session).notify("session/cancel", {
-      sessionId: binding.engineSessionId,
-    })
+    try {
+      this.requireConnection(session).notify("session/cancel", {
+        sessionId: binding.engineSessionId,
+      })
+    } finally {
+      await cleanup
+    }
     // No cancellation acknowledgement exists in v1. Keep consuming the tail
     // until session/prompt returns its terminal stopReason.
     return { status: "requested" }
@@ -1165,9 +1182,7 @@ export class AcpEngine implements EngineAdapter {
     )
       return false
     session.permissions.delete(response.requestId)
-    pending.resolve({
-      outcome: { outcome: "selected", optionId: response.optionId },
-    })
+    pending.resolve(response.optionId)
     return true
   }
 
@@ -1482,7 +1497,13 @@ export class AcpEngine implements EngineAdapter {
       session.permissions.set(requestId, {
         turnId,
         options: new Set(options.map((option) => option.id)),
-        resolve,
+        resolve: (optionId) =>
+          resolve({
+            outcome:
+              optionId === undefined
+                ? { outcome: "cancelled" }
+                : { outcome: "selected", optionId },
+          }),
       })
       this.emit(session, {
         type: "permission.requested",
@@ -1494,6 +1515,69 @@ export class AcpEngine implements EngineAdapter {
           typeof toolCall.title === "string"
             ? toolCall.title
             : "External agent requests permission",
+      })
+    })
+  }
+
+  // An engine can call a host MCP tool without asking session/request_permission.
+  private approveCollaboration(
+    session: Session,
+    turn: ActiveTurn,
+    subject: string,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    if (
+      signal.aborted ||
+      !session.connected ||
+      session.active !== turn ||
+      turn.cancelling
+    )
+      return Promise.resolve(false)
+    if (
+      session.bypassToolApproval ||
+      session.controls.some(
+        (control) =>
+          isAcpModeControl(control) && isAcpBypassOption(control.value),
+      )
+    )
+      return Promise.resolve(true)
+    const requestId = `acp_permission_${randomUUID()}`
+    const options = [
+      { id: "allow_once", kind: "allow_once", label: "Allow once" },
+      { id: "reject_once", kind: "reject_once", label: "Reject once" },
+    ]
+    const { turnId } = turn
+    return new Promise((resolve) => {
+      const cancel = () => {
+        if (!session.permissions.delete(requestId)) return
+        resolve(false)
+        this.emit(session, {
+          type: "permission.resolved",
+          requestId,
+          turnId,
+          optionId: "reject_once",
+        })
+      }
+      signal.addEventListener("abort", cancel, { once: true })
+      session.permissions.set(requestId, {
+        turnId,
+        options: new Set(options.map((option) => option.id)),
+        resolve: (optionId) => {
+          signal.removeEventListener("abort", cancel)
+          resolve(
+            optionId === "allow_once" &&
+              !signal.aborted &&
+              session.active === turn &&
+              !turn.cancelling,
+          )
+        },
+      })
+      this.emit(session, {
+        type: "permission.requested",
+        turnId,
+        requestId,
+        options,
+        description: subject,
       })
     })
   }
@@ -1562,7 +1646,7 @@ export class AcpEngine implements EngineAdapter {
     }
     for (const [id, pending] of session.permissions) {
       if (turnId !== undefined && pending.turnId !== turnId) continue
-      pending.resolve({ outcome: { outcome: "cancelled" } })
+      pending.resolve()
       session.permissions.delete(id)
     }
   }
@@ -1575,6 +1659,8 @@ import {
   type AcpSlashCommand,
   acpModelDependencies,
   applyAcpCommands,
+  isAcpBypassOption,
+  isAcpModeControl,
   isAcpModelControl,
   applyAcpConfig,
 } from "../../../protocol/acp-config.ts"

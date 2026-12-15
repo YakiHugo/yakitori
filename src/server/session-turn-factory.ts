@@ -27,7 +27,7 @@ import {
 } from "../runtime/index.ts"
 import type { createMcpOAuth } from "../runtime/extensions/mcp-oauth.ts"
 import type { SkillsSource } from "../runtime/extensions/skills.ts"
-import type { createThreadCollaboration } from "../runtime/thread-collaboration.ts"
+import type { ThreadCollaboration } from "../runtime/thread-collaboration.ts"
 import { rolloutAssetUrl } from "../protocol/asset-url.ts"
 import { createBrowserActTool } from "./browser-act-tool.ts"
 import { createBrowserInspectTool } from "./browser-inspect-tool.ts"
@@ -105,7 +105,7 @@ export function createSessionTurnFactory({
   provider: { provider: string; model: string }
   permissionGate: ReturnType<typeof createPermissionGate>
   agentRuntime: AgentRuntime
-  threadCollaboration: ReturnType<typeof createThreadCollaboration>
+  threadCollaboration: ThreadCollaboration
   rolloutAssets: ReturnType<typeof createRolloutAssets>
   assetBaseUrl: string | undefined
   approvalPolicy: ApprovalPolicy
@@ -192,6 +192,7 @@ export function createSessionTurnFactory({
       ...createTrustedTools(sessionShellEnv, !sideConversation).filter(
         (tool) =>
           (tool.toolName.name !== "request_user_input_async" &&
+            tool.toolName.name !== "create_thread" &&
             tool.toolName.name !== "configure_model_sources") ||
           (!sideConversation && !isSubagentThread(stored)),
       ),

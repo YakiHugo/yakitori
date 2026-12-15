@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { PersistContext } from "../../src/core/thread-store.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
+import { RepeatedToolCalls } from "../../src/runtime/repeated-tool-calls.ts"
 import { createThreadCollaboration } from "../../src/runtime/thread-collaboration.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createThreadCollaborationTools } from "../../src/runtime/tools/thread-collaboration.ts"
@@ -758,10 +759,38 @@ describe("independent session collaboration", () => {
         delivery: "steered",
         turnId: original.turnId,
       })
-      expect(await control.wait([sent], 0)).toMatchObject({
-        reason: "timeout",
-        results: [{ status: "running", consumed: false }],
-      })
+      const wait = createThreadCollaborationTools().find(
+        (tool) => tool.toolName.name === "wait_threads",
+      )
+      if (!wait) throw new Error("Missing wait tool")
+      const poll = {
+        requests: [
+          {
+            thread_id: sent.threadId,
+            turn_id: sent.turnId,
+            request_id: sent.requestId,
+          },
+        ],
+        timeout_ms: 0,
+      }
+      const repeated = new RepeatedToolCalls()
+      for (let i = 0; i < 3; i++) {
+        const result = await wait.execute(poll, {
+          workspaceRoot: f.root,
+          threadCollaboration: control,
+        })
+        expect(result).toMatchObject({
+          ok: true,
+          output: {
+            reason: "timeout",
+            results: [{ status: "running", consumed: false }],
+          },
+        })
+        repeated.observe("wait_threads", poll, wait.effect, result, {
+          content: [{ type: "text", text: result.content }],
+        })
+      }
+      expect(repeated.beforeSampling()).toBeUndefined()
       const abort = new AbortController()
       const waiting = control.wait([sent], 5_000, abort.signal)
       abort.abort()

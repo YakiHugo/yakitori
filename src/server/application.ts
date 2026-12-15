@@ -43,7 +43,7 @@ import {
   type ProviderRegistry,
 } from "../runtime/index.ts"
 import { modelRoutingRequirements } from "../runtime/models/model-routing-requirements.ts"
-import { createThreadCollaboration } from "../runtime/thread-collaboration.ts"
+import { createSessionCollaboration } from "./session-collaboration.ts"
 import { initializeAppStateDatabase } from "./session-state-import.ts"
 import type { YakitoriApplicationOptions } from "./application-options.ts"
 import { createAssetLeaseCoordinator } from "./asset-lease-coordinator.ts"
@@ -309,7 +309,12 @@ export async function createYakitoriApplication(
         environment,
         signal,
         interaction,
-        { includeConfigured, readParentHistory, supportsHttpMcp },
+        {
+          includeConfigured,
+          includeCollaboration,
+          readParentHistory,
+          supportsHttpMcp,
+        },
       ) => {
         if (options.mcp === false) return undefined
         let configs: ReturnType<typeof resolveSessionMcpServers> = {}
@@ -324,7 +329,11 @@ export async function createYakitoriApplication(
           })
           configs = resolveSessionMcpServers(snapshot, cwd)
         }
-        if (!readParentHistory && Object.keys(configs).length === 0)
+        if (
+          !includeCollaboration &&
+          !readParentHistory &&
+          Object.keys(configs).length === 0
+        )
           return undefined
         const { openAcpSessionMcp } = await import(
           "./engines/acp/session-mcp.ts"
@@ -337,7 +346,10 @@ export async function createYakitoriApplication(
           signal,
           interaction,
           readParentHistory,
-          supportsHttpMcp ? { http: true } : undefined,
+          {
+            ...(supportsHttpMcp && { http: true }),
+            ...(includeCollaboration && { collaboration: threadCollaboration }),
+          },
         )
       },
       readSettings: async () => (await userConfig.readConfiguration()).engines,
@@ -449,7 +461,13 @@ export async function createYakitoriApplication(
     })
     goals = goalRuntime
     let threadManager: ThreadManager
-    const threadCollaboration = createThreadCollaboration({
+    const threadCollaboration = createSessionCollaboration({
+      database,
+      engines: engineRegistry,
+      router: modelRouter,
+      getHandlers: () => handlers,
+      notifyCreated: (sessionId) =>
+        broadcastNotification(sidebarChangedMethod, { sessionId }),
       navigation: sidebar,
       getThreadManager: () => threadManager,
       store: threadStore,
