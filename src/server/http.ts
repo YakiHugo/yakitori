@@ -8,6 +8,7 @@ import { extname, join, resolve, sep } from "node:path"
 import { pipeline } from "node:stream/promises"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { ModelRoutePreviewer } from "../protocol/model-routing.ts"
+import { type AssetAccessService, createAssetAccess } from "./asset-access.ts"
 import type { AttachmentUploads } from "./attachment-uploads.ts"
 import type { BrowserControl } from "./browser-control.ts"
 import type { ChatGPTConnections } from "./chatgpt-connections.ts"
@@ -66,6 +67,7 @@ type YakitoriHttpServerCommonOptions = {
   readonly computerPreview?: ComputerPreviewService
   readonly availableProviders?: readonly string[]
   readonly rolloutAssets?: RolloutAssets
+  readonly assetAccess?: AssetAccessService
   readonly attachmentUploads?: AttachmentUploads
   readonly reportOperationalFailure?: OperationalFailureReporter
   readonly requestGate?: RequestGate
@@ -103,6 +105,8 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
   const clientState = options.clientState
   const availableProviders = options.availableProviders
   const rolloutAssets = options.rolloutAssets
+  const ownsAssetAccess = options.assetAccess === undefined
+  const assetAccess = options.assetAccess ?? createAssetAccess()
   const staticAssets =
     options.staticAssets === undefined
       ? undefined
@@ -117,6 +121,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
               request,
               response,
               rolloutAssets,
+              assetAccess,
               staticAssets,
               userConfig,
             )
@@ -180,6 +185,7 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
       ...(options.computerPreview === undefined
         ? {}
         : { computerPreview: options.computerPreview }),
+      assetAccess,
       ...(availableProviders === undefined ? {} : { availableProviders }),
       ...(options.userAgent === undefined
         ? {}
@@ -194,6 +200,9 @@ export function createYakitoriHttpServer(options: YakitoriHttpServerOptions) {
     const unsubscribe = options.subscribeNotifications?.(messageProcessor)
     if (unsubscribe) server.once("close", unsubscribe)
   })
+  if (ownsAssetAccess) {
+    server.once("close", () => assetAccess.revokeAll())
+  }
   const transport = attachWebsocketRpcTransport(server, {
     processor: messageProcessor,
     reportOperationalFailure: reporter,
@@ -221,6 +230,7 @@ async function handleRequest(
   request: IncomingMessage,
   response: ServerResponse,
   rolloutAssets: RolloutAssets | undefined,
+  assetAccess: AssetAccessService,
   staticAssets: StaticAssetContext | undefined,
   userConfig: UserConfigStore | undefined,
 ): Promise<void> {
@@ -246,6 +256,56 @@ async function handleRequest(
 
   if (route.kind === "health") {
     writeJson(response, 200, { ok: true })
+    return
+  }
+
+  if (route.kind === "readAsset") {
+    const ifNoneMatch =
+      typeof request.headers["if-none-match"] === "string"
+        ? request.headers["if-none-match"]
+        : undefined
+    const resolved = await assetAccess.resolveHttp({
+      token: route.token,
+      filename: route.filename,
+      ifNoneMatch,
+    })
+    if (resolved === undefined) {
+      writeResult(
+        response,
+        errorResult(404, ApiErrorCode.NotFound, "Asset was not found."),
+      )
+      return
+    }
+    const headers = {
+      "Cache-Control": resolved.cacheControl,
+      "Content-Security-Policy": resolved.contentSecurityPolicy,
+      "Content-Type": resolved.mimeType,
+      ETag: resolved.etag,
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+    }
+    if (resolved.kind === "not_modified") {
+      response.writeHead(304, headers)
+      response.end()
+      return
+    }
+    try {
+      response.writeHead(200, {
+        ...headers,
+        "Content-Length": resolved.size,
+      })
+      await pipeline(resolved.stream, response)
+    } catch {
+      resolved.stream.destroy()
+      if (response.headersSent) {
+        response.destroy()
+        return
+      }
+      writeResult(
+        response,
+        errorResult(404, ApiErrorCode.NotFound, "Asset was not found."),
+      )
+    }
     return
   }
 
@@ -331,6 +391,21 @@ function routeRequest(method: string, url: URL): Route {
 
   if (
     method === "GET" &&
+    segments.length === 4 &&
+    segments[0] === "api" &&
+    segments[1] === "assets" &&
+    typeof segments[2] === "string" &&
+    typeof segments[3] === "string"
+  ) {
+    return {
+      kind: "readAsset",
+      token: segments[2],
+      filename: segments[3],
+    }
+  }
+
+  if (
+    method === "GET" &&
     segments.length > 4 &&
     segments[0] === "rollouts" &&
     typeof segments[1] === "string" &&
@@ -398,6 +473,7 @@ function writeUnhandledError(response: ServerResponse, error: unknown): void {
 
 function isApiPath(segments: readonly string[]): boolean {
   return (
+    segments[0] === "api" ||
     segments[0] === "attachments" ||
     segments[0] === "sessions" ||
     segments[0] === "health" ||
@@ -606,6 +682,11 @@ function requestOrigin(request: IncomingMessage): string | undefined {
 type Route =
   | { readonly kind: "health" }
   | { readonly kind: "notFound"; readonly segments: readonly string[] }
+  | {
+      readonly kind: "readAsset"
+      readonly token: string
+      readonly filename: string
+    }
   | {
       readonly kind: "readRolloutAsset"
       readonly rolloutId: string

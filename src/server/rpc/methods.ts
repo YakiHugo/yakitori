@@ -1,5 +1,6 @@
 import type { RpcMethodDefinition } from "./method-types.ts"
 import { applicationMethods } from "./application-methods.ts"
+import { assetRpcMethods } from "./asset-methods.ts"
 import { browserTakeoverMethod } from "./browser-methods.ts"
 import { chatGPTMethods } from "./chatgpt-methods.ts"
 import { computerMethods } from "./computer-methods.ts"
@@ -15,6 +16,7 @@ export const rpcMethods: readonly RpcMethodDefinition[] = [
   ...mcpMethods,
   ...providerMethods,
   ...chatGPTMethods,
+  ...assetRpcMethods,
   ...workspaceRpcMethods,
   ...computerMethods,
   browserTakeoverMethod,

@@ -1,5 +1,6 @@
 import type { ModelRoutePreviewer } from "../../protocol/model-routing.ts"
 import type { ApplicationResult } from "../application-result.ts"
+import type { AssetAccessService } from "../asset-access.ts"
 import type { BrowserControl } from "../browser-control.ts"
 import type { ChatGPTConnections } from "../chatgpt-connections.ts"
 import type { ClientStateStore } from "../client-state-store.ts"
@@ -35,6 +36,7 @@ export type RpcMethodOutcome = Readonly<{
 }>
 
 export type RpcMethodContext = Readonly<{
+  assetAccess?: AssetAccessService
   computerControl?: ComputerControl
   browserControl?: BrowserControl
   computerPreview?: ComputerPreviewService

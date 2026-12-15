@@ -17,6 +17,10 @@ import type {
 } from "../../protocol/workspace.ts"
 import { contextSourceAttributes } from "../conversation-context.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
+import {
+  type ResolvedAssetUrl,
+  resolveAssetAccess,
+} from "../lib/asset-access.ts"
 import { fileActionLabel, openFileTarget } from "../lib/open-resource.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { languageForPath } from "../lib/syntax-highlighter.ts"
@@ -43,15 +47,8 @@ const OfficePreview = lazy(() =>
     default: module.OfficePreview,
   })),
 )
-const mediaExtensions = new Set([
-  "png",
-  "jpg",
-  "jpeg",
-  "webp",
-  "gif",
-  "svg",
-  "pdf",
-])
+const imageExtensions = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"])
+const pdfExtensions = new Set(["pdf"])
 const officeExtensions = new Set(["docx", "xlsx", "pptx"])
 
 const iconButton =
@@ -136,6 +133,7 @@ function FilePreview({
 }>) {
   const { t } = useTranslation()
   const [preview, setPreview] = useState<WorkspaceReadResponse>()
+  const [imageAsset, setImageAsset] = useState<ResolvedAssetUrl>()
   const [media, setMedia] = useState<WorkspaceReadMediaResponse>()
   const [office, setOffice] = useState<WorkspaceReadOfficeResponse>()
   const [loading, setLoading] = useState(true)
@@ -149,7 +147,8 @@ function FilePreview({
   const sessionId = useSessionStore((state) => state.selection.sessionId)
   const extension = path.split(/[\\/]/).at(-1)?.split(".").at(-1)?.toLowerCase()
   const isSvg = extension === "svg"
-  const isMedia = extension !== undefined && mediaExtensions.has(extension)
+  const isImage = extension !== undefined && imageExtensions.has(extension)
+  const isPdf = extension !== undefined && pdfExtensions.has(extension)
   const isOffice = extension !== undefined && officeExtensions.has(extension)
 
   useEffect(() => {
@@ -161,13 +160,40 @@ function FilePreview({
       setLoading(false)
       return
     }
+    if (!skill && isImage) {
+      void resolveAssetAccess(
+        apiBase,
+        { kind: "workspace-image", cwd, path },
+        { forceRefresh: true },
+      ).then(
+        (asset) => {
+          if (request.current === id) {
+            setImageAsset(asset)
+            setLoading(false)
+          }
+        },
+        (cause: unknown) => {
+          if (request.current === id) {
+            setError(
+              cause instanceof Error
+                ? cause.message
+                : translate("Could not read file."),
+            )
+            setLoading(false)
+          }
+        },
+      )
+      return () => {
+        request.current += 1
+      }
+    }
     void getAppRpcClient(apiBase)
       .request(
         skill
           ? "session/skill/read"
           : isOffice
             ? "workspace/readOffice"
-            : isMedia
+            : isPdf
               ? "workspace/readMedia"
               : "workspace/read",
         skill
@@ -185,7 +211,7 @@ function FilePreview({
         (result) => {
           if (request.current === id) {
             if (isOffice) setOffice(result as WorkspaceReadOfficeResponse)
-            else if (isMedia) setMedia(result as WorkspaceReadMediaResponse)
+            else if (isPdf) setMedia(result as WorkspaceReadMediaResponse)
             else setPreview(result as WorkspaceReadResponse)
             setLoading(false)
           }
@@ -208,7 +234,8 @@ function FilePreview({
     apiBase,
     cwd,
     path,
-    isMedia,
+    isImage,
+    isPdf,
     isOffice,
     skill,
     skillSessionId,
@@ -301,10 +328,8 @@ function FilePreview({
   const hasRenderedView =
     markdown || html || data !== undefined || diff || isSvg
   const rendered = hasRenderedView && mode === "preview"
-  const image = media?.mimeType.startsWith("image/") === true
-  const mediaUrl = media
-    ? `data:${media.mimeType};base64,${media.base64}`
-    : undefined
+  const image = imageAsset !== undefined
+  const mediaUrl = imageAsset?.url
   const source = contextSourceAttributes({
     kind: "file",
     label: path,
@@ -356,7 +381,8 @@ function FilePreview({
           </button>
         ) : null}
       </div>
-      {(preview && !preview.binary && lines.length > 0) || (isSvg && media) ? (
+      {(preview && !preview.binary && lines.length > 0) ||
+      (isSvg && imageAsset) ? (
         <div className="file-preview-toolbar">
           {hasRenderedView ? (
             <fieldset
@@ -460,6 +486,11 @@ function FilePreview({
                   text={preview.content}
                   workspaceRoot={cwd}
                   documentPath={absolutePath}
+                  imageContext={{
+                    kind: "workspace-document",
+                    workspaceRoot: cwd,
+                    documentPath: absolutePath,
+                  }}
                   className="file-preview-markdown"
                   allowRawHtml
                 />
