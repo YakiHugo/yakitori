@@ -463,24 +463,26 @@
   color: #7e9a63;
 }
 .markdown table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
+  display: table;
+  width: auto;
   border-collapse: separate;
   border-spacing: 0;
   font-size: var(--prose-small-font-size);
 }
 .markdown :where(th, td) {
+  min-width: 7.5rem;
+  max-width: 24rem;
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 6)
     calc(var(--spacing) * 2) 0;
   text-align: start;
   vertical-align: top;
+  overflow-wrap: break-word;
 }
 .markdown :where(thead th) {
   border-bottom: 1px solid var(--border);
   font-weight: 600;
 }
-.markdown-table > table > thead > tr > th:last-child {
+.markdown-table > .markdown-table-scroll > table > thead > tr > th:last-child {
   padding-inline-end: 4.25rem;
 }
 @media (hover: hover) {
@@ -490,8 +492,10 @@
   }
 }
 .markdown-table-preview > table {
-  display: table;
   font-size: inherit;
+}
+.markdown-table-preview :where(th, td) {
+  max-width: 32rem;
 }
 .mermaid-diagram {
   --pele-bg: var(--background);
