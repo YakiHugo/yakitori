@@ -4,7 +4,10 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { MarkdownView } from "../../src/gui/components/markdown.tsx"
 import { CopyIconButton } from "../../src/gui/components/response-actions.tsx"
-import { writeClipboardText } from "../../src/gui/lib/clipboard.ts"
+import {
+  writeClipboardImage,
+  writeClipboardText,
+} from "../../src/gui/lib/clipboard.ts"
 import { openFileTarget } from "../../src/gui/lib/open-resource.ts"
 
 afterEach(() => {
@@ -114,5 +117,56 @@ describe("GUI copy operations", () => {
     await expect(writeClipboardText("unavailable")).rejects.toThrow(
       "Clipboard is unavailable",
     )
+  })
+
+  it("writes PNG bytes through the native image bridge without falling back to web clipboard", async () => {
+    const nativeWriteImage = vi.fn(async () => {})
+    Object.defineProperty(window, "yakitoriDesktop", {
+      configurable: true,
+      value: {
+        writeClipboardText: vi.fn(async () => {}),
+        writeClipboardImage: nativeWriteImage,
+      },
+    })
+    const webWrite = vi.fn(async () => {})
+    Object.defineProperty(navigator.clipboard, "write", {
+      configurable: true,
+      value: webWrite,
+    })
+    const bytes = new Uint8Array([137, 80, 78, 71])
+    await writeClipboardImage(new Blob([bytes], { type: "image/png" }))
+    expect(nativeWriteImage).toHaveBeenCalledWith(bytes)
+    expect(webWrite).not.toHaveBeenCalled()
+  })
+
+  it("writes PNG images through ClipboardItem in browser mode and reports missing support", async () => {
+    class FakeClipboardItem {
+      readonly items: Record<string, Blob | Promise<Blob>>
+      constructor(items: Record<string, Blob | Promise<Blob>>) {
+        this.items = items
+      }
+    }
+    const webWrite = vi.fn<(items: FakeClipboardItem[]) => Promise<void>>(
+      async () => {},
+    )
+    Object.defineProperty(navigator.clipboard, "write", {
+      configurable: true,
+      value: webWrite,
+    })
+    vi.stubGlobal("ClipboardItem", FakeClipboardItem)
+    try {
+      const png = new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" })
+      await writeClipboardImage(png)
+      expect(webWrite).toHaveBeenCalledTimes(1)
+      const [items] = webWrite.mock.calls[0] ?? []
+      expect(items?.[0]?.items["image/png"]).toBe(png)
+
+      vi.stubGlobal("ClipboardItem", undefined)
+      await expect(writeClipboardImage(png)).rejects.toThrow(
+        "Image clipboard is unavailable",
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

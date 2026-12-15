@@ -42,6 +42,7 @@ export default defineConfig({
         "account-financials.spec.ts",
         "sidebar-account-usage.spec.ts",
         "usage-dashboard.spec.ts",
+        "image-lightbox.spec.ts",
         "title-model.spec.ts",
         "app-update-renderer.spec.ts",
         "goal-renderer.spec.ts",

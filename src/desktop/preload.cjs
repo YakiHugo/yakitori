@@ -51,6 +51,9 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
   writeClipboardText(text) {
     return ipcRenderer.invoke("yakitori:write-clipboard-text", text)
   },
+  writeClipboardImage(data) {
+    return ipcRenderer.invoke("yakitori:write-clipboard-image", data)
+  },
   browser: {
     setContextMenuLabels: (labels) =>
       ipcRenderer.invoke("yakitori:browser-set-context-menu-labels", labels),
