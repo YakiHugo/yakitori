@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
+import { buildComputerAppContext } from "../../src/gui/computer-activity.ts"
 import type { ExecutionEntry } from "../../src/gui/execution-view.ts"
-import { presentTool } from "../../src/gui/tool-presentation.ts"
+import { translators } from "../../src/gui/i18n/messages.ts"
+import {
+  presentComputerBatch,
+  presentTool,
+} from "../../src/gui/tool-presentation.ts"
 import type {
   JsonValue,
   ToolExecutionDescriptor,
@@ -666,6 +671,168 @@ describe("tool presentation", () => {
         kind: "collaboration",
         receivers: [{ sessionId: "session_child", path: "/root/inspect_auth" }],
       },
+    })
+  })
+
+  it("presents Yakitori computer MCP actions clearly without leaking typed or clipboard secrets", () => {
+    const computerEntry = (
+      id: string,
+      tool: string,
+      args: JsonValue,
+      options?: {
+        readonly state?: ToolEntry["state"]
+        readonly resultText?: string
+      },
+    ): ToolEntry => ({
+      kind: "tool",
+      toolCallId: `tool_${id}`,
+      turnId: "turn_1",
+      state: options?.state ?? "completed",
+      ...(options?.resultText === undefined
+        ? {}
+        : { resultText: options.resultText }),
+      execution: {
+        itemId: `item_${id}`,
+        toolCallId: `tool_${id}`,
+        name: `computer__${tool}`,
+        input: args,
+        requiresPermission: false,
+        type: "mcp_tool_call",
+        server: "computer",
+        tool,
+        arguments: args,
+      },
+    })
+
+    const listed = computerEntry(
+      "list",
+      "observe",
+      { action: "list" },
+      {
+        resultText: JSON.stringify({
+          apps: [{ pid: 77, name: "Notes", bundle_id: "com.apple.Notes" }],
+          windows: [{ pid: 77, window_id: 9, title: "Quick Note" }],
+        }),
+      },
+    )
+    const observed = computerEntry(
+      "observe",
+      "observe",
+      { action: "observe", mode: "both", window_id: 9, diff_only: true },
+      {
+        resultText: "snapshot_id: snap_notes_1\npid: 77\nwindow_id: 9\n<ax-tree>",
+      },
+    )
+    const clicked = computerEntry("click", "input", {
+      action: "click",
+      snapshot_id: "snap_notes_1",
+      element: 12,
+      button: "right",
+      click_count: 2,
+      delivery: "foreground",
+      after: "ax",
+    })
+    const context = buildComputerAppContext([listed, observed, clicked])
+
+    expect(presentTool(listed, translators.en, context)).toMatchObject({
+      verb: "Listed Mac apps",
+      activeVerb: "Listing Mac apps",
+      subject: "",
+      meta: [],
+    })
+
+    expect(presentTool(observed, translators.en, context)).toMatchObject({
+      verb: "Looked at Notes",
+      activeVerb: "Looking at Notes",
+      subject: "",
+      meta: [],
+    })
+
+    expect(presentTool(clicked, translators.en, context)).toMatchObject({
+      verb: "Clicked in Notes",
+      activeVerb: "Clicking in Notes",
+      subject: "",
+      meta: [],
+    })
+
+    const secret = "super-secret-password-99"
+    const typed = presentTool(
+      computerEntry("type", "input", {
+        action: "type",
+        snapshot_id: "snap_notes_1",
+        element: 4,
+        text: secret,
+      }),
+      translators.en,
+      context,
+    )
+    expect(typed).toMatchObject({
+      verb: "Typed text in Notes",
+      activeVerb: "Typing text in Notes",
+      subject: "",
+      meta: [],
+    })
+    expect(
+      JSON.stringify({
+        verb: typed.verb,
+        activeVerb: typed.activeVerb,
+        subject: typed.subject,
+        meta: typed.meta,
+      }),
+    ).not.toContain(secret)
+
+    const clipboard = presentTool(
+      computerEntry("clipboard", "app", {
+        action: "clipboard",
+        clipboard_action: "write",
+        text: secret,
+      }),
+    )
+    expect(clipboard).toMatchObject({
+      verb: "Accessed clipboard",
+      activeVerb: "Accessing clipboard",
+      subject: "",
+      meta: [],
+    })
+    expect(clipboard.verb).not.toContain(secret)
+
+    expect(
+      presentTool(
+        computerEntry("launch", "app", {
+          action: "launch",
+          app_path: "/Applications/Notes.app",
+        }),
+        translators["zh-CN"],
+      ),
+    ).toMatchObject({
+      verb: "打开了 Notes",
+      activeVerb: "正在打开 Notes",
+      subject: "",
+      meta: [],
+    })
+
+    expect(
+      presentComputerBatch([listed, observed, clicked], translators.en, context),
+    ).toEqual({
+      headline: "Used Notes",
+      subtitle: "Computer · 3 actions",
+      active: false,
+      failed: false,
+      interrupted: false,
+    })
+
+    expect(
+      presentComputerBatch(
+        [listed, { ...observed, state: "requested" }],
+        translators["zh-CN"],
+        context,
+      ),
+    ).toEqual({
+      headline: "正在查看 Notes",
+      subtitle: "正在使用本机电脑",
+      active: true,
+      failed: false,
+      interrupted: false,
     })
   })
 })
