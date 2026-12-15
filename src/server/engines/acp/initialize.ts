@@ -11,6 +11,7 @@ export async function initializeAcp(
   capabilities: EngineCapabilities
   supportsSessionClose: boolean
   supportsSessionDelete: boolean
+  supportsHttpMcp: boolean
   agentInfo?: Readonly<{ name?: string; version?: string }>
 }> {
   const timeout = setTimeout(
@@ -35,6 +36,7 @@ export async function initializeAcp(
     const agent = object(result.agentCapabilities ?? {})
     const sessions = object(agent.sessionCapabilities ?? {})
     const prompt = object(agent.promptCapabilities ?? {})
+    const mcp = object(agent.mcpCapabilities ?? agent.mcp_capabilities ?? {})
     const meta = result._meta
     const steering =
       meta !== null && typeof meta === "object" && "steering" in meta
@@ -72,6 +74,7 @@ export async function initializeAcp(
           }
         : {}),
       supportsSessionDelete: isJsonObject(sessions.delete),
+      supportsHttpMcp: mcp.http === true,
       supportsSessionClose:
         sessions.close !== null &&
         typeof sessions.close === "object" &&

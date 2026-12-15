@@ -109,6 +109,7 @@ export type AcpEngineOptions = AcpCommand & {
     configuration: Readonly<{
       includeConfigured: boolean
       readParentHistory?: EngineParentHistory | undefined
+      supportsHttpMcp?: boolean
     }>,
   ) => Promise<AcpSessionMcp | undefined>
   authenticationRequiredHint?: string
@@ -562,6 +563,7 @@ export class AcpEngine implements EngineAdapter {
         capabilities,
         supportsSessionClose,
         supportsSessionDelete,
+        supportsHttpMcp,
       } = await initializeAcp(
         connection,
         this.options.initializeTimeoutMs,
@@ -593,6 +595,7 @@ export class AcpEngine implements EngineAdapter {
           {
             includeConfigured: session.antigravity,
             readParentHistory,
+            supportsHttpMcp,
           },
         )
       }

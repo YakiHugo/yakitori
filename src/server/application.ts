@@ -305,7 +305,7 @@ export async function createYakitoriApplication(
         environment,
         signal,
         interaction,
-        { includeConfigured, readParentHistory },
+        { includeConfigured, readParentHistory, supportsHttpMcp },
       ) => {
         if (options.mcp === false) return undefined
         let configs: ReturnType<typeof resolveSessionMcpServers> = {}
@@ -333,6 +333,7 @@ export async function createYakitoriApplication(
           signal,
           interaction,
           readParentHistory,
+          supportsHttpMcp ? { http: true } : undefined,
         )
       },
       readSettings: async () => (await userConfig.readConfiguration()).engines,

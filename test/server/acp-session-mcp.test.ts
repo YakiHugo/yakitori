@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { stringify } from "smol-toml"
 import { expect, it, vi } from "vitest"
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
@@ -218,7 +219,8 @@ it("releases the session's MCP endpoint and any connected upstream when its owne
     },
   )
   const descriptor = group.servers[0]
-  if (!descriptor) throw new Error("Missing MCP descriptor")
+  if (!descriptor || "type" in descriptor)
+    throw new Error("Missing stdio MCP descriptor")
   const open = async (client: Client) => {
     await client.connect(
       new StdioClientTransport({
@@ -400,6 +402,175 @@ it("routes tool questions to their Yakitori session with the server name and tur
     rpc.close()
     await new Promise<void>((done) => server.close(() => done()))
     await app.close()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+it("preconnects optional MCP servers in the background without blocking openAcpSessionMcp", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "yakitori-acp-mcp-preconnect-"))
+  let sawInitialize = false
+  let releaseInitialize: (() => void) | undefined
+  const http = createServer(async (req, res) => {
+    const frames = []
+    for await (const frame of req) frames.push(Buffer.from(frame))
+    if (req.method !== "POST") {
+      res.writeHead(405).end()
+      return
+    }
+    const request = JSON.parse(Buffer.concat(frames).toString())
+    if (request.id === undefined) {
+      res.writeHead(202).end()
+      return
+    }
+    const reply = (result: unknown) => {
+      res.setHeader("Content-Type", "application/json")
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }))
+    }
+    if (request.method === "initialize") {
+      sawInitialize = true
+      releaseInitialize = () =>
+        reply({
+          protocolVersion: request.params.protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: "optional", version: "1" },
+        })
+    } else reply({ tools: [] })
+  })
+  await new Promise<void>((done) => http.listen(0, "127.0.0.1", done))
+  const address = http.address()
+  if (!address || typeof address === "string")
+    throw new Error("Missing HTTP port")
+  const session = await openAcpSessionMcp(
+    {
+      optional: {
+        url: `http://127.0.0.1:${address.port}/optional`,
+      },
+      broken: {
+        command: process.execPath,
+        args: ["-e", "process.exit(1)"],
+      },
+    },
+    folder,
+    process.env,
+    createMcpOAuth({ storePath: folder }),
+    new AbortController().signal,
+  )
+  try {
+    // openAcpSessionMcp returned before the slow optional server finished
+    // initializing, while already kicking off the handshake in the background.
+    expect(session.servers).toHaveLength(2)
+    await vi.waitFor(() => expect(sawInitialize).toBe(true))
+    releaseInitialize?.()
+  } finally {
+    await session.close()
+    await new Promise<void>((done) => http.close(() => done()))
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+it("serves session MCP over loopback HTTP with Bearer auth when http transport is enabled", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "yakitori-acp-mcp-http-"))
+  const upstream = createServer(async (req, res) => {
+    const frames = []
+    for await (const frame of req) frames.push(Buffer.from(frame))
+    if (req.method !== "POST") {
+      res.writeHead(405).end()
+      return
+    }
+    const { id, method, params } = JSON.parse(Buffer.concat(frames).toString())
+    if (id === undefined) {
+      res.writeHead(202).end()
+      return
+    }
+    const result =
+      method === "initialize"
+        ? {
+            protocolVersion: params.protocolVersion,
+            capabilities: { tools: {} },
+            serverInfo: { name: "echo-upstream", version: "1" },
+          }
+        : method === "tools/list"
+          ? {
+              tools: ["echo", "blocked"].map((name) => ({
+                name,
+                inputSchema: { type: "object" },
+              })),
+            }
+          : {
+              content: [
+                { type: "text", text: String(params.arguments?.text ?? "") },
+              ],
+            }
+    res.setHeader("Content-Type", "application/json")
+    res.end(JSON.stringify({ jsonrpc: "2.0", id, result }))
+  })
+  await new Promise<void>((done) => upstream.listen(0, "127.0.0.1", done))
+  const address = upstream.address()
+  if (!address || typeof address === "string")
+    throw new Error("Missing upstream HTTP port")
+  const session = await openAcpSessionMcp(
+    {
+      echo: {
+        url: `http://127.0.0.1:${address.port}/mcp`,
+        enabledTools: ["echo"],
+      },
+    },
+    folder,
+    process.env,
+    createMcpOAuth({ storePath: folder }),
+    new AbortController().signal,
+    undefined,
+    undefined,
+    { http: true },
+  )
+  const client = new Client({ name: "acp-http-test", version: "1.0.0" })
+  try {
+    const [server] = session.servers
+    expect(server && "type" in server ? server.type : undefined).toBe("http")
+    if (!server || !("type" in server) || server.type !== "http")
+      throw new Error("Expected HTTP MCP server entry")
+    const authHeader = server.headers.find(
+      (header) => header.name === "Authorization",
+    )
+    expect(authHeader?.value).toMatch(/^Bearer /)
+
+    const unauthorized = await fetch(server.url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    })
+    expect(unauthorized.status).toBe(401)
+
+    const wrongToken = await fetch(server.url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer wrong-token",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    })
+    expect(wrongToken.status).toBe(401)
+
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(server.url), {
+        requestInit: {
+          headers: Object.fromEntries(
+            server.headers.map(({ name, value }) => [name, value]),
+          ),
+        },
+      }) as Parameters<Client["connect"]>[0],
+    )
+    const listed = await client.listTools()
+    expect(listed.tools.map((tool) => tool.name)).toEqual(["echo"])
+    const result = await client.callTool({
+      name: "echo",
+      arguments: { text: "over-http" },
+    })
+    expect(result.content).toEqual([{ type: "text", text: "over-http" }])
+  } finally {
+    await client.close().catch(() => {})
+    await session.close()
+    await new Promise<void>((done) => upstream.close(() => done()))
     await rm(folder, { recursive: true, force: true })
   }
 })
