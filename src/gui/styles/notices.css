@@ -1,0 +1,219 @@
+/* Shared monochrome notice language: Composer-attached tray + Top-right corner stack. */
+.notice-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 36px;
+  padding: 7px 10px 7px 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--foreground);
+}
+
+.notice-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.notice-row-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+
+.notice-row[data-tone="warning"] .notice-row-icon {
+  color: #b45309;
+}
+
+.dark .notice-row[data-tone="warning"] .notice-row-icon {
+  color: #e2b34f;
+}
+
+.notice-row[data-tone="error"] .notice-row-icon {
+  color: var(--destructive);
+}
+
+.notice-row-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.notice-row-detail {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notice-row-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.notice-row[data-tone="neutral"] .notice-row-text {
+  color: var(--muted-foreground);
+}
+
+.notice-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.notice-row-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--input);
+  white-space: nowrap;
+  transition: background-color 120ms ease;
+}
+
+.notice-row-btn:hover:not(:disabled) {
+  background: var(--muted);
+}
+
+.notice-row-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.notice-row-link {
+  font-size: 12px;
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--input);
+  padding: 0 2px;
+  white-space: nowrap;
+}
+
+.notice-row-link:hover:not(:disabled) {
+  text-decoration-color: var(--foreground);
+}
+
+.notice-row-link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.notice-row-dismiss {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.notice-row-dismiss:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+/* Anchor 1: Composer-owned tray seamlessly tucked onto the composer's top edge. */
+.composer-notice-tray {
+  width: calc(100% - 24px);
+  margin: 0 auto -12px;
+  padding-bottom: 12px;
+  border-radius: 14px 14px 0 0;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  background: color-mix(in oklab, var(--muted) 42%, var(--background));
+  overflow: hidden;
+}
+
+.composer-notice-tray[data-detached="true"] {
+  width: 100%;
+  margin: 0;
+  padding-bottom: 0;
+  border-radius: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.composer-notice-tray .notice-row + .notice-row {
+  border-top: 1px solid var(--border);
+}
+
+/* Anchor 2: Top-right stack for non-composer (connection / global / external action) notices. */
+.corner-notice-stack {
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(360px, calc(100% - 32px));
+  pointer-events: none;
+}
+
+.corner-notice-card {
+  pointer-events: auto;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--muted) 42%, var(--background));
+  box-shadow:
+    0 4px 16px color-mix(in oklab, var(--foreground) 8%, transparent),
+    0 1px 2px color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+
+.dark .corner-notice-card {
+  background: color-mix(in oklab, var(--card) 92%, var(--background));
+  box-shadow:
+    0 8px 24px rgb(0 0 0 / 42%),
+    0 1px 2px rgb(0 0 0 / 30%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-notice-tray .notice-row {
+    animation: notice-tray-in 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .corner-notice-card {
+    animation: notice-corner-in 160ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
+
+@keyframes notice-tray-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes notice-corner-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

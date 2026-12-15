@@ -10,6 +10,10 @@ import {
 } from "./components/engine-session.tsx"
 import { HistoryMatchDialog } from "./components/history-match-dialog.tsx"
 import { NewSessionWelcome } from "./components/new-session-welcome.tsx"
+import {
+  CornerNoticeStack,
+  type NoticeItem,
+} from "./components/notice-primitives.tsx"
 import { PreferencesEffects } from "./components/preferences-effects.tsx"
 import { QueuedInputs } from "./components/queued-inputs.tsx"
 import { GoalBar } from "./components/session-goal.tsx"
@@ -31,6 +35,7 @@ import {
 import { useTranslation } from "./i18n/use-translation.ts"
 import { UNCONFIRMED_INPUT_NOTICE } from "./input-recovery-memory.ts"
 import { selectExternalModel, useEngineStore } from "./store/engine-store.ts"
+import { useNoticeStore } from "./store/notice-store.ts"
 import {
   useExecutionView,
   useProvidersStore,
@@ -45,8 +50,12 @@ export function App() {
   const externalThreadId = useEngineStore((state) => state.threadId)
   const externalModel = useEngineStore(selectExternalModel)
   const taskMessage = useSessionStore((state) => state.message)
+  const taskMessageKind = useSessionStore((state) => state.messageKind)
   const providersError = useProvidersStore((state) => state.providersError)
-  const message = taskMessage || providersError
+  const transientNotices = useNoticeStore((state) => state.notices)
+  const dismissedGlobalFingerprints = useNoticeStore(
+    (state) => state.dismissedGlobalFingerprints,
+  )
   const hydrating = useSessionStore(
     (state) =>
       state.hydratingSessionId !== undefined &&
@@ -125,6 +134,81 @@ export function App() {
     },
   })
 
+  const unconfirmedHandledInComposer =
+    !settingsOpen &&
+    externalSession === undefined &&
+    !archived &&
+    taskMessage === UNCONFIRMED_INPUT_NOTICE
+  const providersFingerprint =
+    providersError !== undefined ? `providers:${providersError}` : undefined
+  const cornerNotices: NoticeItem[] = [
+    ...(taskMessage !== undefined &&
+    taskMessage !== "" &&
+    !unconfirmedHandledInComposer
+      ? [
+          taskMessage === UNCONFIRMED_INPUT_NOTICE
+            ? {
+                id: "app:unconfirmed-input",
+                tone: "warning" as const,
+                role: "alert" as const,
+                message: t(
+                  "Delivery is unconfirmed. The message hasn’t been resent.",
+                ),
+                dismissLabel: t("Dismiss reminder"),
+                dismissTitle: t(
+                  "Hide this reminder only. The input may still be delivered; nothing is cancelled or resent.",
+                ),
+                onDismiss: () =>
+                  useSessionStore.getState().dismissInputRecoveryNotice(),
+              }
+            : {
+                id: "app:session-message",
+                tone:
+                  taskMessageKind === "warning"
+                    ? ("warning" as const)
+                    : taskMessageKind === "connection"
+                      ? ("neutral" as const)
+                      : ("error" as const),
+                role: "alert" as const,
+                ...(taskMessageKind === "connection" ? { spinning: true } : {}),
+                message: taskMessage,
+                onDismiss: () => useSessionStore.getState().dismissMessage(),
+              },
+        ]
+      : []),
+    ...(providersError !== undefined &&
+    providersError !== "" &&
+    providersFingerprint !== undefined &&
+    !dismissedGlobalFingerprints.has(providersFingerprint)
+      ? [
+          {
+            id: "app:providers-error",
+            tone: "error" as const,
+            role: "alert" as const,
+            message: providersError,
+            action: {
+              label: t("Retry"),
+              kind: "link" as const,
+              onClick: () => void useProvidersStore.getState().loadProviders(),
+            },
+            onDismiss: () =>
+              useNoticeStore.getState().dismissGlobal(providersFingerprint),
+          },
+        ]
+      : []),
+    ...transientNotices.map(
+      (entry): NoticeItem => ({
+        id: entry.id,
+        tone: entry.tone,
+        role: entry.tone === "neutral" ? "status" : "alert",
+        message: entry.message,
+        onDismiss: () => useNoticeStore.getState().dismiss(entry.id),
+        onMouseEnter: () => useNoticeStore.getState().pause(entry.id),
+        onMouseLeave: () => useNoticeStore.getState().resume(entry.id),
+      }),
+    ),
+  ]
+
   return (
     <TooltipProvider>
       <PreferencesEffects />
@@ -152,36 +236,9 @@ export function App() {
       >
         <main
           {...interrupt}
-          className="flex min-w-0 flex-1 flex-col bg-background"
+          className="relative flex min-w-0 flex-1 flex-col bg-background"
         >
-          {message !== undefined && message !== "" && (
-            <div
-              role="alert"
-              className="border-b bg-destructive/10 px-4 py-2 text-sm text-destructive"
-            >
-              <span>
-                {message === UNCONFIRMED_INPUT_NOTICE
-                  ? t(
-                      "Delivery is unconfirmed. The message hasn’t been resent.",
-                    )
-                  : message}
-              </span>
-              {message === UNCONFIRMED_INPUT_NOTICE && (
-                <button
-                  type="button"
-                  className="ml-3 underline"
-                  title={t(
-                    "Hide this reminder only. The input may still be delivered; nothing is cancelled or resent.",
-                  )}
-                  onClick={() =>
-                    useSessionStore.getState().dismissInputRecoveryNotice()
-                  }
-                >
-                  {t("Dismiss reminder")}
-                </button>
-              )}
-            </div>
-          )}
+          <CornerNoticeStack items={cornerNotices} />
           {settingsOpen ? (
             <SettingsPage />
           ) : externalSession !== undefined ? (

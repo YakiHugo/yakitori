@@ -199,6 +199,7 @@ export function useSideChatConversation({
   const isStopping = !!activeTurnId && activeTurnId === stopping
   const onCancel = async () => {
     if (!sessionId || !activeTurnId || isStopping) return
+    setError(undefined)
     setStopping(activeTurnId)
     try {
       await client.request(
@@ -257,6 +258,7 @@ export function useSideChatConversation({
           optionId: string,
         ) => {
           if (!sessionId) return
+          setError(undefined)
           try {
             if (
               !(await client.request("engineSession/respondPermission", {
@@ -267,6 +269,18 @@ export function useSideChatConversation({
               }))
             )
               throw new Error("The permission request is no longer pending.")
+          } catch (cause) {
+            setError(String(cause))
+          }
+        },
+        onAcknowledgeRequest: async (requestId: string) => {
+          if (!sessionId) return
+          setError(undefined)
+          try {
+            await client.request("engineSession/acknowledgeRequest", {
+              sessionId,
+              requestId,
+            })
           } catch (cause) {
             setError(String(cause))
           }
@@ -286,6 +300,7 @@ export function useSideChatConversation({
           id: string,
           behavior: "allow" | "deny",
         ) => {
+          setError(undefined)
           try {
             setResolving(id)
             client.answerPermission(id, {
@@ -312,6 +327,11 @@ export function useSideChatConversation({
     inheritedSummary,
     hasInheritedHistory: session.hasInheritedHistory || !!inheritedSummary,
     issue: error ?? submission.error ?? session.error,
+    dismissIssue: () => {
+      setError(undefined)
+      submission.clearError()
+      session.clearError()
+    },
     anchorFailed: submission.anchorFailed,
     refreshAnchor: submission.refreshAnchor,
     pending: submission.pending,
@@ -320,8 +340,10 @@ export function useSideChatConversation({
       submission.anchorFailed || (!!sourceSessionId && !!sessionId && !view),
     activeTurnId,
     isStopping,
-    onSubmit: (parts: InputDraft, mode?: "auto" | "queue") =>
-      void submission.submit(parts, mode),
+    onSubmit: (parts: InputDraft, mode?: "auto" | "queue") => {
+      setError(undefined)
+      void submission.submit(parts, mode)
+    },
     onCancel: () => void onCancel(),
   }
 }

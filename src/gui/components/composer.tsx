@@ -19,6 +19,7 @@ import {
 } from "../hooks/use-composer-route.ts"
 import type { Translate } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { UNCONFIRMED_INPUT_NOTICE } from "../input-recovery-memory.ts"
 import {
   attachmentInputDraft,
   sameInputDraft,
@@ -155,6 +156,9 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   )
   const fileSearchCwd = workingDirectory ?? projectRoot
   const activeTurnId = view.activeTurnId
+  const unconfirmedDelivery = useSessionStore(
+    (state) => state.message === UNCONFIRMED_INPUT_NOTICE,
+  )
   return (
     <NativeComposer
       view={view}
@@ -344,6 +348,26 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       }
       attachmentError={attachmentError}
       onAttachmentError={setAttachmentError}
+      notices={
+        unconfirmedDelivery
+          ? [
+              {
+                id: "native:unconfirmed-delivery",
+                tone: "warning",
+                role: "alert",
+                message: t(
+                  "Delivery is unconfirmed. The message hasn’t been resent.",
+                ),
+                dismissLabel: t("Dismiss reminder"),
+                dismissTitle: t(
+                  "Hide this reminder only. The input may still be delivered; nothing is cancelled or resent.",
+                ),
+                onDismiss: () =>
+                  useSessionStore.getState().dismissInputRecoveryNotice(),
+              },
+            ]
+          : undefined
+      }
       fileSearchRoot={fileSearchCwd}
       commands={nativeComposerCommands(t)}
     />

@@ -49,7 +49,9 @@ export function engineInputAwaitingAcknowledgement(
   // A disconnected turn can have an unknown outcome after admission was recorded.
   return (
     receipt.status === "pending" ||
-    (receipt.status === "unknown" && receipt.turnId === undefined)
+    (receipt.status === "unknown" &&
+      receipt.turnId === undefined &&
+      !receipt.acknowledged)
   )
 }
 
@@ -285,7 +287,9 @@ export function createEngineSessionProjection() {
       workingDirectory: snapshot.session.cwd,
     }
     const uncertain = snapshot.requests.filter(
-      (request) => request.status === "unknown" || request.status === "pending",
+      (request) =>
+        request.status === "pending" ||
+        (request.status === "unknown" && !request.acknowledged),
     )
     return {
       executionView,

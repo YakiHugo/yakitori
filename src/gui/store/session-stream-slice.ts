@@ -341,8 +341,9 @@ export function createSessionStream(context: SessionContext) {
             }
             set((state) => ({
               hydratingSessionId: undefined,
-              ...(state.message === "The connection to the server was lost."
-                ? { message: undefined }
+              ...(state.messageKind === "connection" ||
+              state.message === "The connection to the server was lost."
+                ? { message: undefined, messageKind: undefined }
                 : {}),
             }))
             authoritativeTurns.set(
@@ -662,12 +663,13 @@ export function createSessionStream(context: SessionContext) {
                 type: "transient",
                 event,
               }),
-              ...((event.type === "runtime.warning" &&
-                event.code !== "model.retry") ||
-              (event.type === "session.error" &&
-                event.operation !== "turn_input")
-                ? { message: event.message }
-                : {}),
+              ...(event.type === "runtime.warning" &&
+              event.code !== "model.retry"
+                ? { message: event.message, messageKind: "warning" as const }
+                : event.type === "session.error" &&
+                    event.operation !== "turn_input"
+                  ? { message: event.message, messageKind: "error" as const }
+                  : {}),
             }))
             if (event.type === "turn.finished")
               restoreQuestionDrafts(selection.sessionId, questionsBeforeEvent)
@@ -684,10 +686,15 @@ export function createSessionStream(context: SessionContext) {
               execution: reduceExecutionView(get().execution, {
                 type: "stream_unavailable",
               }),
-              message:
-                get().message === UNCONFIRMED_INPUT_NOTICE
-                  ? UNCONFIRMED_INPUT_NOTICE
-                  : errorMessage(error, "Could not open event stream."),
+              ...(get().message === UNCONFIRMED_INPUT_NOTICE
+                ? { message: UNCONFIRMED_INPUT_NOTICE }
+                : {
+                    message: errorMessage(
+                      error,
+                      "Could not open event stream.",
+                    ),
+                    messageKind: "connection" as const,
+                  }),
             })
           },
           onDisconnected: (error) => {
@@ -701,13 +708,15 @@ export function createSessionStream(context: SessionContext) {
               execution: reduceExecutionView(get().execution, {
                 type: "stream_unavailable",
               }),
-              message:
-                get().message === UNCONFIRMED_INPUT_NOTICE
-                  ? UNCONFIRMED_INPUT_NOTICE
-                  : errorMessage(
+              ...(get().message === UNCONFIRMED_INPUT_NOTICE
+                ? { message: UNCONFIRMED_INPUT_NOTICE }
+                : {
+                    message: errorMessage(
                       error,
                       "The connection to the server was lost.",
                     ),
+                    messageKind: "connection" as const,
+                  }),
             })
           },
         },
@@ -739,6 +748,7 @@ export function createSessionStream(context: SessionContext) {
       set({
         hydratingSessionId: undefined,
         message: errorMessage(error, "Could not open event stream."),
+        messageKind: "connection",
       })
     }
   }

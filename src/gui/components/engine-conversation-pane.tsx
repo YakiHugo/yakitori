@@ -46,6 +46,7 @@ import { ConversationFind } from "./conversation-find.tsx"
 import { ConversationScopeContext } from "./conversation-scope.tsx"
 import { EngineModeControls } from "./engine-mode-controls.tsx"
 import { ModelSelector } from "./model-selector.tsx"
+import { ComposerNoticeTray, type NoticeItem } from "./notice-primitives.tsx"
 import { QueuedInputsView } from "./queued-inputs.tsx"
 import { SessionElicitation } from "./session-elicitation.tsx"
 import { TranscriptSurface } from "./transcript-surface.tsx"
@@ -113,6 +114,8 @@ export function EngineConversationPane({
   onCancel,
   onConfigure,
   onRespondPermission,
+  onAcknowledgeRequest,
+  onDismissError,
   active = true,
   side = false,
   rememberMode,
@@ -123,6 +126,7 @@ export function EngineConversationPane({
   startingInput,
   submissionBlocked = false,
   error,
+  notices,
   emptyState,
   emptyTranscript,
   beforeMessages,
@@ -164,6 +168,8 @@ export function EngineConversationPane({
     requestId: string,
     optionId: string,
   ): void | Promise<void>
+  onAcknowledgeRequest?: (requestId: string) => unknown
+  onDismissError?: () => void
   active?: boolean
   side?: boolean
   rememberMode: boolean
@@ -174,6 +180,7 @@ export function EngineConversationPane({
   startingInput?: EngineStartingInput | undefined
   submissionBlocked?: boolean
   error?: string | undefined
+  notices?: readonly NoticeItem[] | undefined
   emptyState?: ReactNode
   emptyTranscript?: ReactNode
   beforeMessages?: ReactNode
@@ -190,6 +197,9 @@ export function EngineConversationPane({
   const [readingAttachments, setReadingAttachments] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string>()
   const [queueError, setQueueError] = useState<string>()
+  const [acknowledging, setAcknowledging] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
   const containerRef = useRef<HTMLDivElement>(null)
   const prompt = view?.chrome.prompt ?? descriptor?.capabilities.prompt
   const controls =
@@ -299,6 +309,93 @@ export function EngineConversationPane({
     ...scrollPosition,
     active: active && (showStarting || !sessionId || view !== undefined),
   })
+  useEffect(() => {
+    if (!queue?.items.length) setQueueError(undefined)
+  }, [queue?.items.length])
+  const acknowledge = (requestId: string) => {
+    if (!onAcknowledgeRequest || acknowledging.has(requestId)) return
+    setAcknowledging((current) => new Set(current).add(requestId))
+    void Promise.resolve(onAcknowledgeRequest(requestId)).finally(() => {
+      setAcknowledging((current) => {
+        if (!current.has(requestId)) return current
+        const next = new Set(current)
+        next.delete(requestId)
+        return next
+      })
+    })
+  }
+  const composerNotices: NoticeItem[] = [
+    ...unknownOutcomes.map((request): NoticeItem => {
+      const hasTurn = request.turnId !== undefined
+      const detail = request.input.text.trim()
+      return {
+        id: `engine:unknown:${request.requestId}`,
+        tone: "warning",
+        role: "alert",
+        ...(detail ? { detail } : {}),
+        message: hasTurn
+          ? t("The engine accepted this input. Its final outcome is unknown.")
+          : t(
+              "The engine's outcome is unknown. This input will not be sent again automatically.",
+            ),
+        ...(!hasTurn && onAcknowledgeRequest
+          ? {
+              action: {
+                label: t("Continue typing"),
+                kind: "button",
+                disabled: acknowledging.has(request.requestId),
+                onClick: () => acknowledge(request.requestId),
+              },
+            }
+          : {}),
+        ...(hasTurn && onAcknowledgeRequest
+          ? {
+              onDismiss: () => acknowledge(request.requestId),
+            }
+          : {}),
+      }
+    }),
+    ...(!sendingInput &&
+    !loading &&
+    pendingRequestId !== undefined &&
+    !unknownOutcomes.some((request) => request.requestId === pendingRequestId)
+      ? [
+          {
+            id: `engine:pending:${pendingRequestId}`,
+            tone: "neutral" as const,
+            role: "status" as const,
+            message: t(
+              "Input acknowledgement is pending. It will not be sent again automatically.",
+            ),
+          },
+        ]
+      : []),
+    ...(error
+      ? [
+          {
+            id: "engine:error",
+            tone: "error" as const,
+            role: "alert" as const,
+            message: error,
+            ...(onDismissError ? { onDismiss: onDismissError } : {}),
+          },
+        ]
+      : []),
+    ...(queue?.failure?.reason || queueError
+      ? [
+          {
+            id: "engine:queue-error",
+            tone: "error" as const,
+            role: "alert" as const,
+            message: queue?.failure?.reason ?? (queueError as string),
+            ...(!queue?.failure?.reason
+              ? { onDismiss: () => setQueueError(undefined) }
+              : {}),
+          },
+        ]
+      : []),
+    ...(notices ?? []),
+  ]
   const commands = [...extraCommands]
   const commandNames = new Set(commands.map(({ name }) => name.toLowerCase()))
   for (const command of view?.chrome.commands ??
@@ -436,47 +533,9 @@ export function EngineConversationPane({
           }
         >
           <div className="conversation-dock-notices">
-            {unknownOutcomes.map((request) => (
-              <div
-                key={request.requestId}
-                role="alert"
-                className="rounded-xl border border-amber-300 bg-background p-3 text-sm"
-              >
-                <p className="whitespace-pre-wrap">{request.input.text}</p>
-                <p>
-                  {request.turnId !== undefined
-                    ? t(
-                        "The engine accepted this input. Its final outcome is unknown.",
-                      )
-                    : t(
-                        "The engine's outcome is unknown. This input will not be sent again automatically.",
-                      )}
-                </p>
-              </div>
-            ))}
-            {!sendingInput &&
-              !loading &&
-              pendingRequestId !== undefined &&
-              !unknownOutcomes.some(
-                (request) => request.requestId === pendingRequestId,
-              ) && (
-                <p
-                  role="status"
-                  className="rounded-xl border bg-background p-3 text-sm"
-                >
-                  {t(
-                    "Input acknowledgement is pending. It will not be sent again automatically.",
-                  )}
-                </p>
-              )}
-            {error && (
-              <p
-                role="alert"
-                className="rounded-xl border bg-background p-3 text-sm text-destructive"
-              >
-                {error}
-              </p>
-            )}
+            {composerReplacement && composerNotices.length > 0 ? (
+              <ComposerNoticeTray items={composerNotices} detached />
+            ) : null}
             {footerNotice}
           </div>
           {!composerReplacement && queue?.items.length ? (
@@ -518,14 +577,10 @@ export function EngineConversationPane({
               }
             />
           ) : null}
-          {(queue?.failure?.reason || queueError) && (
-            <p role="alert" className="px-4 text-sm text-destructive">
-              {queue?.failure?.reason ?? queueError}
-            </p>
-          )}
           {composerReplacement ?? (
             <ComposerSurface
               {...composer}
+              notices={composerNotices}
               setPromptDraft={(draft) => {
                 if (draft.text.length || draft.attachments.length) warm()
                 composer.setPromptDraft(draft)
@@ -542,6 +597,7 @@ export function EngineConversationPane({
               }
               onSubmit={(draft, mode) => {
                 if (inputBlocked || sending || submissionBlocked) return
+                setQueueError(undefined)
                 scroll.jumpToBottom()
                 onSubmit(draft, mode)
               }}

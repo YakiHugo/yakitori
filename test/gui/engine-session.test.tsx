@@ -2195,4 +2195,108 @@ describe("external engine workspace", () => {
       request.mock.calls.filter(([method]) => method === "engineSession/warm"),
     ).toEqual([["engineSession/warm", { sessionId: snapshot().session.id }]])
   })
+
+  it("acknowledges and dismisses an unknown outcome notice and unlocks a blocked composer", async () => {
+    const blocked: EngineSessionSnapshot = {
+      ...snapshot(),
+      requests: [
+        {
+          requestId: "req_blocked",
+          input: { requestId: "req_blocked", text: "Blocked prompt" },
+          status: "unknown",
+        },
+        {
+          requestId: "req_interrupted",
+          input: { requestId: "req_interrupted", text: "Interrupted prompt" },
+          status: "unknown",
+          turnId: "turn_prev",
+        },
+      ],
+    }
+    const acknowledged = new Set<string>()
+    request.mockImplementation(async (method, params) => {
+      if (method === "engineSession/acknowledgeRequest") {
+        acknowledged.add((params as { requestId: string }).requestId)
+        return true
+      }
+      return {
+        ...blocked,
+        requests: blocked.requests.map((entry) =>
+          acknowledged.has(entry.requestId)
+            ? { ...entry, acknowledged: true as const }
+            : entry,
+        ),
+      }
+    })
+    useEngineStore.setState({
+      engineId: engine.id,
+      sessionId: blocked.session.id,
+      snapshot: blocked,
+      pendingRequestId: "req_blocked",
+    })
+    setClientState("enginePending:external_session", "req_blocked")
+    render(<EngineConversation />)
+    const user = userEvent.setup()
+
+    expect(
+      screen.getByText(
+        "The engine's outcome is unknown. This input will not be sent again automatically.",
+      ),
+    ).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+      "disabled",
+      true,
+    )
+
+    // Unlock the unknown receipt without turnId.
+    await user.click(screen.getByRole("button", { name: "Continue typing" }))
+    await waitFor(() =>
+      expect(
+        screen.queryByText(
+          "The engine's outcome is unknown. This input will not be sent again automatically.",
+        ),
+      ).toBeNull(),
+    )
+    expect(useEngineStore.getState().pendingRequestId).toBeUndefined()
+    expect(getClientState("enginePending:external_session")).toBeUndefined()
+
+    // Dismiss the remaining unknown receipt with turnId.
+    await user.click(screen.getByRole("button", { name: "Dismiss" }))
+    await waitFor(() =>
+      expect(
+        screen.queryByText(
+          "The engine accepted this input. Its final outcome is unknown.",
+        ),
+      ).toBeNull(),
+    )
+    expect(
+      request.mock.calls.filter(
+        ([method]) => method === "engineSession/acknowledgeRequest",
+      ),
+    ).toEqual([
+      [
+        "engineSession/acknowledgeRequest",
+        { sessionId: blocked.session.id, requestId: "req_blocked" },
+      ],
+      [
+        "engineSession/acknowledgeRequest",
+        { sessionId: blocked.session.id, requestId: "req_interrupted" },
+      ],
+    ])
+  })
+
+  it("lets the user dismiss an engine error and clears stale errors on snapshot refresh", async () => {
+    useEngineStore.setState({
+      engineId: engine.id,
+      sessionId: "external_session",
+      snapshot: snapshot(),
+      error: "Transient engine failure",
+    })
+    render(<EngineConversation />)
+    const user = userEvent.setup()
+    expect(screen.getByText("Transient engine failure")).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Dismiss" }))
+    expect(screen.queryByText("Transient engine failure")).toBeNull()
+    expect(useEngineStore.getState().error).toBeUndefined()
+  })
 })

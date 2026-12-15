@@ -12,6 +12,7 @@ import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SidebarChange } from "../../src/protocol/sidebar.ts"
 import { UNCONFIRMED_INPUT_NOTICE } from "../../src/gui/input-recovery-memory.ts"
+import { useNoticeStore } from "../../src/gui/store/notice-store.ts"
 import { usePreferencesStore } from "../../src/gui/store/preferences-store.ts"
 import { App } from "../../src/gui/app.tsx"
 import {
@@ -36,6 +37,7 @@ const sessionId = "session_1"
 
 beforeEach(() => {
   useSessionStore.setState(createInitialSessionState())
+  useNoticeStore.getState().reset()
 })
 
 afterEach(() => {
@@ -184,13 +186,67 @@ describe("app shell", () => {
       },
     })
     render(<App />)
-    expect(screen.getByRole("alert").textContent).toBe("Another task failed.")
+    expect(screen.getByText("Another task failed.")).toBeDefined()
+    expect(screen.getByText("The model catalog is unavailable.")).toBeDefined()
     act(() => useSessionStore.setState({ message: "" }))
-    expect(screen.getByRole("alert").textContent).toBe(
-      "The model catalog is unavailable.",
-    )
+    expect(screen.queryByText("Another task failed.")).toBeNull()
+    expect(screen.getByText("The model catalog is unavailable.")).toBeDefined()
     act(() => useProvidersStore.setState({ providersError: undefined }))
     expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("dismisses a global provider error by fingerprint and clears session errors on navigation", () => {
+    setTestRendererState({
+      providersError: "The model catalog is unavailable.",
+      message: "Transient runtime warning",
+      messageKind: "warning",
+      sessionsByProject: {
+        [sessionListKey(undefined, { sectionId: "pinned" })]: { sessions: [] },
+      },
+    })
+    render(<App />)
+    const catalogAlert = screen
+      .getByText("The model catalog is unavailable.")
+      .closest('[role="alert"]') as HTMLElement
+    fireEvent.click(within(catalogAlert).getByRole("button", { name: "Dismiss" }))
+    expect(screen.queryByText("The model catalog is unavailable.")).toBeNull()
+
+    // A new, distinct global error still surfaces.
+    act(() =>
+      useProvidersStore.setState({ providersError: "Credentials expired." }),
+    )
+    expect(screen.getByText("Credentials expired.")).toBeDefined()
+
+    // Switching away from the session clears session-scoped messages.
+    expect(screen.getByText("Transient runtime warning")).toBeDefined()
+    act(() => useSessionStore.getState().clearSessionSelection())
+    expect(screen.queryByText("Transient runtime warning")).toBeNull()
+  })
+
+  it("auto-dismisses transient corner notices and deduplicates repeated keys", () => {
+    vi.useFakeTimers()
+    try {
+      render(<App />)
+      act(() => {
+        useNoticeStore.getState().push({
+          message: "Could not open PDF.",
+          tone: "error",
+          key: "open-pdf:1",
+          autoDismissMs: 4000,
+        })
+        useNoticeStore.getState().push({
+          message: "Could not open PDF.",
+          tone: "error",
+          key: "open-pdf:1",
+          autoDismissMs: 4000,
+        })
+      })
+      expect(screen.getAllByText("Could not open PDF.")).toHaveLength(1)
+      act(() => vi.advanceTimersByTime(4000))
+      expect(screen.queryByText("Could not open PDF.")).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("keeps archived session actions unavailable until replay completes", () => {

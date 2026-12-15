@@ -6,10 +6,12 @@ import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { sameInputDraft, textInputDraft } from "../input-draft.ts"
 import {
+  acknowledgeEngineRequest,
   answerEnginePermission,
   cancelEngineTurn,
   configureEngineSession,
   currentDraftEngineChoices,
+  dismissEngineError,
   sendEngineInput,
   useEngineStore,
 } from "../store/engine-store.ts"
@@ -276,6 +278,11 @@ export function EngineConversation() {
           if (useEngineStore.getState().sessionId === sessionId)
             return answerEnginePermission(turnId, requestId, option)
         }}
+        onAcknowledgeRequest={(requestId) => {
+          if (useEngineStore.getState().sessionId === sessionId)
+            return acknowledgeEngineRequest(requestId)
+        }}
+        onDismissError={dismissEngineError}
         extraCommands={workbenchCommands(t, {
           hideSessionCommands: sessionId === undefined,
           completeSide: true,

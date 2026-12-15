@@ -274,6 +274,7 @@ export function useSideSession(
     engine,
     view,
     error,
+    clearError: useCallback(() => setError(undefined), []),
     history,
     loadTurnActivity,
     hasInheritedHistory: inheritedBoundary > 0,

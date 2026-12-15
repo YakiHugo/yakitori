@@ -9,6 +9,7 @@ import type {
 import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
 import type { Message } from "../i18n/messages.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
+import { useNoticeStore } from "./notice-store.ts"
 import {
   ENGINE_USAGE_REFRESH_MS,
   hasExpiredBucketReset,
@@ -389,6 +390,7 @@ export function createProvidersStore(readApiBase: () => string) {
               invalidateTarget({ kind: "account", id: previousId })
             }
           }
+          useNoticeStore.getState().clearGlobalDismissals("providers:")
           set({
             accounts: [...response.accounts],
             providers: [...response.providers],

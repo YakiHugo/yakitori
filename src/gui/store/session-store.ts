@@ -378,6 +378,8 @@ export function createSessionStores(
                 ? state.promptExcerpts
                 : state.newSessionExcerpts,
             hydratingSessionId: undefined,
+            message: undefined,
+            messageKind: undefined,
             sessionSelectionIntentRevision:
               state.sessionSelectionIntentRevision + 1,
           }
@@ -430,6 +432,8 @@ export function createSessionStores(
           queuedItems: [],
           hydratingSessionId: undefined,
           historyBefore: undefined,
+          message: undefined,
+          messageKind: undefined,
           sessionSkills: [],
           promptExcerpts:
             state.selection.sessionId === undefined
@@ -1016,6 +1020,8 @@ export function createSessionStores(
               : undefined,
           hydratingSessionId: cached ? undefined : sessionId,
           historyBefore: cached?.historyBefore,
+          message: undefined,
+          messageKind: undefined,
           execution: cached?.execution ?? createExecutionViewState(),
           selectedSession: retainedSessionDetail(
             cached?.selectedSession,

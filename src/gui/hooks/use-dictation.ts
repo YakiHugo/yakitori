@@ -41,6 +41,13 @@ export function useDictation(
   const [phase, setPhase] = useState<"starting" | "recording" | "stopping">()
   const active = phase !== undefined
   const [error, setError] = useState<{ message: string; pane?: PrivacyPane }>()
+  const clearError = useCallback(() => setError(undefined), [])
+  useEffect(() => {
+    // Transient dictation errors without a settings action auto-clear like toasts.
+    if (!error || error.pane) return
+    const timer = setTimeout(() => setError(undefined), 4500)
+    return () => clearTimeout(timer)
+  }, [error])
   const restoreFocus = useRef(false)
   const heldDictationEnter = useRef(false)
   const close = useCallback(
@@ -257,15 +264,19 @@ export function useDictation(
     available: !!voice,
     phase,
     error,
+    clearError,
     start,
     finish,
     cancel,
     meter,
     openSettings() {
-      if (error?.pane)
+      if (error?.pane) {
+        const pane = error.pane
+        setError(undefined)
         void voice
-          ?.openPrivacySettings(error.pane)
+          ?.openPrivacySettings(pane)
           .catch((cause: unknown) => setError({ message: String(cause) }))
+      }
     },
   }
 }

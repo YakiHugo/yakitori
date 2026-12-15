@@ -17,6 +17,7 @@ export function createSessionComposerActions(
   | "dismissQuestions"
   | "restoreQuestionDraft"
   | "dismissInputRecoveryNotice"
+  | "dismissMessage"
   | "setPromptDraft"
   | "addPromptExcerpt"
   | "removePromptExcerpt"
@@ -74,7 +75,15 @@ export function createSessionComposerActions(
       // A late durable acknowledgement must still reconcile the original ID.
       inputRecoveryMemory.dismissNotices(get().apiBase, sessionId)
       if (get().message === UNCONFIRMED_INPUT_NOTICE)
-        set({ message: undefined })
+        set({ message: undefined, messageKind: undefined })
+    },
+
+    dismissMessage: () => {
+      if (get().message === UNCONFIRMED_INPUT_NOTICE) {
+        get().dismissInputRecoveryNotice()
+        return
+      }
+      set({ message: undefined, messageKind: undefined })
     },
 
     setPromptDraft: (parts) => {

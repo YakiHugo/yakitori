@@ -356,4 +356,10 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
       ...(turnId === undefined ? {} : { turnId }),
     })
   }),
+  entry("engineSession/acknowledgeRequest", (registry, params) =>
+    registry.acknowledgeRequest({
+      sessionId: string(params, "sessionId"),
+      requestId: string(params, "requestId"),
+    }),
+  ),
 ]

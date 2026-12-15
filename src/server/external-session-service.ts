@@ -100,6 +100,7 @@ export type ExternalRequest = Readonly<{
   turnId?: string
   queueId?: string
   reason?: string
+  acknowledged?: true
 }>
 
 // Queue edits and captured attachments can change what we send. Only the
@@ -1379,11 +1380,29 @@ export class ExternalSessionService {
               ["completed", "failed", "cancelled"].includes(observed.status)
             ? "terminal"
             : "accepted"
-      this.#saveRequest(id, {
-        ...pending,
-        status,
-        turnId: result.turnId,
-      })
+      const retiredUnknowns =
+        status === "accepted" || status === "terminal"
+          ? this.#requests(id)
+              .filter(
+                (request) =>
+                  request.requestId !== pending.requestId &&
+                  request.status === "unknown" &&
+                  request.turnId !== undefined &&
+                  !request.acknowledged,
+              )
+              .map(
+                (request): StoredRequest => ({ ...request, acknowledged: true }),
+              )
+          : []
+      this.#saveRequest(
+        id,
+        {
+          ...pending,
+          status,
+          turnId: result.turnId,
+        },
+        retiredUnknowns,
+      )
       this.#append(id, {
         type: "input.submitted",
         requestId: input.requestId,
@@ -1407,6 +1426,32 @@ export class ExternalSessionService {
         })
       throw error
     }
+  }
+
+  acknowledgeRequest(id: string, requestId: string): boolean {
+    this.#require(id)
+    this.#database.exec("BEGIN IMMEDIATE")
+    let change: EngineSessionChange | undefined
+    try {
+      const row = this.#database
+        .prepare(
+          "SELECT data FROM external_requests WHERE session_id=? AND request_id=?",
+        )
+        .get(id, requestId)
+      if (!row) return false
+      const existing = JSON.parse(String(row.data)) as StoredRequest
+      if (existing.status !== "unknown" || existing.acknowledged) return false
+      const updated: StoredRequest = { ...existing, acknowledged: true }
+      this.#writeRequest(id, updated)
+      change = recordExternalChange(this.#database, id, undefined, [
+        publicReceipt(updated),
+      ])
+      this.#database.exec("COMMIT")
+    } finally {
+      if (this.#database.isTransaction) this.#database.exec("ROLLBACK")
+    }
+    if (change) this.#publish?.(change)
+    return true
   }
 
   cancel(id: string, turnId: string, reason?: string) {
@@ -1976,7 +2021,11 @@ export class ExternalSessionService {
       .get(id)
   }
 
-  #saveRequest(id: string, request: StoredRequest): boolean {
+  #saveRequest(
+    id: string,
+    request: StoredRequest,
+    extra: readonly StoredRequest[] = [],
+  ): boolean {
     this.#database.exec("BEGIN IMMEDIATE")
     let change: EngineSessionChange
     try {
@@ -1988,8 +2037,10 @@ export class ExternalSessionService {
       )
         return false
       this.#writeRequest(id, request)
+      for (const item of extra) this.#writeRequest(id, item)
       change = recordExternalChange(this.#database, id, undefined, [
         publicReceipt(request),
+        ...extra.map(publicReceipt),
       ])
       this.#database.exec("COMMIT")
     } finally {
