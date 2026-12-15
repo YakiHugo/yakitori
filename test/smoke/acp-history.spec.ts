@@ -41,12 +41,23 @@ test("opens a paginated engine history, continues the original conversation and 
       roots: [originalCwd],
     })
     await page.goto(server.url)
-    const browse = page.getByRole("button", {
-      name: "Engine history",
-      exact: true,
+    await expect(
+      page.getByRole("button", { name: /Engine history|Session history/ }),
+    ).toHaveCount(0)
+    const openHistoryDialog = async () => {
+      await page.getByRole("button", { name: "Settings", exact: true }).click()
+      await page.getByRole("button", { name: "Engines", exact: true }).click()
+      await page
+        .getByRole("button", {
+          name: "Session history for History ACP",
+          exact: true,
+        })
+        .click()
+    }
+    await openHistoryDialog()
+    const catalog = page.getByRole("dialog", {
+      name: "History ACP session history",
     })
-    await browse.click()
-    const catalog = page.getByRole("dialog", { name: "Engine history" })
     await expect(
       catalog.getByRole("button", { name: "History notes", exact: true }),
     ).toContainText(originalCwd)
@@ -88,7 +99,7 @@ test("opens a paginated engine history, continues the original conversation and 
       },
     ])
     await page.reload()
-    await browse.click()
+    await openHistoryDialog()
     const existing = catalog.getByRole("button", {
       name: "History notes",
       exact: true,

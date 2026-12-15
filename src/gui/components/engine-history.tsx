@@ -11,64 +11,62 @@ import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
 import { Button } from "./ui/button.tsx"
-import { Select } from "./ui/select.tsx"
 
-export function EngineHistory() {
+export function EngineHistory({
+  engineId,
+}: Readonly<{ engineId: string }>) {
   const { t } = useTranslation()
   const apiBase = useSessionStore((state) => state.apiBase)
-  const engines = useEngineStore((state) => state.engines).filter(
-    (engine) => engine.kind === "acp" && engine.available,
+  const engine = useEngineStore((state) =>
+    state.engines.find((entry) => entry.id === engineId),
   )
   const [open, setOpen] = useState(false)
-  const [selected, setSelected] = useState<string>()
-  const engine = engines.find((entry) => entry.id === selected) ?? engines[0]
+  const supportsHistory =
+    engine?.catalog === undefined || engine.catalog.capabilities.list
+  const available =
+    engine !== undefined &&
+    engine.kind === "acp" &&
+    engine.available &&
+    supportsHistory
+  if (!available && !open) return null
+  const label = engine?.label ?? engineId
   return (
     <>
-      {engine && (
-        <button
+      {available && (
+        <Button
           type="button"
-          className="sidebar-row w-full"
+          variant="ghost"
+          size="sm"
           aria-haspopup="dialog"
-          onClick={() => {
-            setSelected(useEngineStore.getState().engineId)
-            setOpen(true)
-          }}
+          aria-label={t("Session history for {0}", label)}
+          onClick={() => setOpen(true)}
         >
-          <History size={16} />
-          <span>{t("Engine history")}</span>
-        </button>
+          <History aria-hidden="true" />
+          {t("Session history")}
+        </Button>
       )}
       {open && (
         <SidebarDialog
-          title={t("Engine history")}
+          title={t("{0} session history", label)}
           onClose={() => setOpen(false)}
           dismissImmediately
         >
-          {engine ? (
-            <>
-              <div className="mb-3 flex items-center gap-2 text-sm">
-                <span>{t("Engine")}</span>
-                <Select
-                  size="sm"
-                  aria-label={t("History engine")}
-                  value={engine.id}
-                  onValueChange={(id) => setSelected(id)}
-                  options={engines.map((entry) => ({
-                    value: entry.id,
-                    label: entry.label,
-                  }))}
-                />
-              </div>
-              <HistorySessions
-                key={JSON.stringify([apiBase, engine.id])}
-                apiBase={apiBase}
-                engineId={engine.id}
-                manualRefresh={engine.googleSignIn === true}
-                onOpen={() => setOpen(false)}
-              />
-            </>
+          {available ? (
+            <HistorySessions
+              key={JSON.stringify([apiBase, engine.id])}
+              apiBase={apiBase}
+              engineId={engine.id}
+              manualRefresh={engine.googleSignIn === true}
+              onOpen={() => setOpen(false)}
+            />
           ) : (
-            <p role="status">{t("No enabled engines")}</p>
+            <p role="status" className="text-sm text-muted-foreground">
+              {t(
+                engine?.available && !supportsHistory
+                  ? "This engine does not support listing history."
+                  : "This engine is unavailable.",
+              )}
+            </p>
           )}
         </SidebarDialog>
       )}
