@@ -34,12 +34,10 @@ Propose updates when repeated work establishes a durable convention. Edit
   from pre-existing ones. Identify boundary problems, implementation defects,
   incomplete migrations and unused code. For non-obvious findings, explain
   the trigger, impact, adjacent contract and whether a local fix suffices.
-- Split large changes at boundaries that can land independently. Prefer fewer
-  than 500 lines of complex logic and explain non-mechanical changes over 800
-  lines. Breaking changes are fine. Add compatibility layers or migrations
-  only for an explicit requirement. If existing data would become inaccessible,
-  flag that before switching formats and distinguish a local repair from
-  automatic upgrade behavior.
+- Breaking changes are fine. Add compatibility layers or migrations only for
+  an explicit requirement. If existing data would become inaccessible, flag
+  that before switching formats and distinguish a local repair from automatic
+  upgrade behavior.
 
 ## Execution and UI
 
@@ -158,7 +156,34 @@ shallow clone.
 
 ## Git
 
-Use `type/slug` branches with at most three hyphen-separated words after the
-slash, e.g. `fix/event-log`. Use `type(scope): summary` for commits and PR
-titles. Scope is optional. Valid types are `feat`, `fix`, `docs`, `chore`,
-`refactor` and `test`.
+- **Branches and titles.** Use `type/slug` branches with at most three
+  hyphen-separated words after the slash, e.g. `fix/event-log`. Use
+  `type(scope): summary` for commits and PR titles (scope optional; valid
+  types: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`).
+- **PR granularity.** One PR delivers one independent goal that can be
+  verified, merged and reverted on its own without leaving `main`
+  half-migrated. If a title needs "and" to connect unrelated goals, or
+  reverting part A would not require reverting part B, split into separate
+  PRs. Keep preparatory refactors, incidental bug fixes and independent
+  workstreams (such as separate storage migrations or separate engine
+  integrations) in their own PRs rather than bundling them as multiple
+  commits in one PR. Keep changes that form one causal chain (protocol,
+  server, GUI and tests for the same behavior) together.
+- **Commit granularity.** Within a PR, split commits by logical layer or
+  dependency step (e.g. light prep refactor -> protocol/storage -> core or
+  server logic -> GUI wiring) so each commit builds, passes its relevant
+  checks and carries its own tests. Do not lump an entire multi-layer PR into
+  one end-of-task commit, and do not leave `wip` or lint-fixup commits in the
+  PR. Keep small single-layer fixes as a single commit.
+- **Creating PRs from a session.** When asked to open a PR during or at the
+  end of a session, do not blindly bundle all session changes into one PR.
+  Review what the session actually changed and decide the number of PRs and
+  their boundaries using the granularity rules above: put independent changes
+  on separate branches off `main`, and split dependent work into ordered,
+  independently landable slices (noting the dependency order) rather than
+  combining unrelated changes.
+- **PR body and merge.** Follow `.github/PULL_REQUEST_TEMPLATE.md` with the
+  single goal, explicit out-of-scope items, exact verification commands and
+  results (plus screenshots for UI changes) and any high-risk surface impact.
+  Default to squash merge so each merged PR lands as one clean unit on
+  `main`.
