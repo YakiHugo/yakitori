@@ -480,7 +480,7 @@ export function WorkspaceFrame({
   const addToMain = (excerpt: ContextExcerpt) => {
     useWorkspaceStore.getState().setExpanded(false)
     if (workspaceOverlay) setOpen(false)
-    if (external)
+    if (externalSessionId !== undefined)
       useEngineStore.setState(({ draft }) => ({
         draft: inputContent(draft, [...(draft.references ?? []), excerpt]),
       }))

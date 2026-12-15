@@ -17,7 +17,7 @@ async function isolateEnginePath(root: string) {
   )
 }
 
-test("previews an engine drag without switching drafts until release", async ({
+test("previews an engine drag and keeps one new-session draft across engines", async ({
   page,
 }) => {
   const environment = await createSmokeEnvironment()
@@ -48,7 +48,7 @@ test("previews an engine drag without switching drafts until release", async ({
     const codex = page.getByRole("button", { name: "Switch to Codex" })
     const claude = page.getByRole("button", { name: "Switch to Claude Code" })
     await expect(picker).toHaveText("Yakitori")
-    await editor.fill("Native draft")
+    await editor.fill("Shared draft")
     const center = await picker.boundingBox()
     const right = await codex.boundingBox()
     if (!center || !right) throw new Error("Missing engine controls")
@@ -63,17 +63,17 @@ test("previews an engine drag without switching drafts until release", async ({
     await page.mouse.down()
     await page.mouse.move(center.x + center.width / 2, y, { steps: 5 })
     await expect(picker).toHaveText("Yakitori")
-    await expect(editor).toHaveText("Native draft")
+    await expect(editor).toHaveText("Shared draft")
     expect((await codex.boundingBox())?.x).toBeLessThan(center.x)
     await page.mouse.up()
     await expect(picker).toHaveText("Codex")
-    await expect(editor).toBeEmpty()
-    await editor.fill("External draft")
+    await expect(editor).toHaveText("Shared draft")
+    await editor.fill("Edited shared draft")
     await claude.click()
     await expect(picker).toHaveText("Claude Code")
-    await expect(editor).toBeEmpty()
+    await expect(editor).toHaveText("Edited shared draft")
     await page.getByRole("button", { name: "Switch to Yakitori" }).click()
-    await expect(editor).toHaveText("Native draft")
+    await expect(editor).toHaveText("Edited shared draft")
     const replay = page.getByRole("button", {
       name: "Replay Yakitori animation",
     })
@@ -97,13 +97,13 @@ test("previews an engine drag without switching drafts until release", async ({
           ),
       ),
     ).toBe(true)
-    await expect(editor).toHaveText("Native draft")
+    await expect(editor).toHaveText("Edited shared draft")
     await page.emulateMedia({ reducedMotion: "reduce" })
     await expect(replay).toHaveCount(0)
     await expect(picker).toHaveText("Yakitori")
     await picker.click()
     await page.getByRole("option", { name: "Codex", exact: true }).click()
-    await expect(editor).toHaveText("External draft")
+    await expect(editor).toHaveText("Edited shared draft")
   } finally {
     await server?.stop()
     await environment.cleanup()
