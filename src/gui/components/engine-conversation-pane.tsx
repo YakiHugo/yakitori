@@ -534,6 +534,7 @@ export function EngineConversationPane({
               editorKey={threadId}
               sessionSkills={[]}
               apiBase={apiBase}
+              inFlightAttachments={startingInput?.content.attachments}
               historyParts={
                 view?.executionView.entries.flatMap((entry) =>
                   entry.kind === "user_input" ? [entry.content] : [],
