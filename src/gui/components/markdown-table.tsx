@@ -68,8 +68,10 @@ export function MarkdownTable({
   const ref = useRef<HTMLTableElement>(null)
   return (
     <div className="markdown-table relative w-fit min-w-0 max-w-full">
-      <table ref={ref} {...props} />
-      <div className="markdown-table-actions absolute end-0 top-1 flex items-center gap-0.5 bg-background text-muted-foreground [&>button]:grid [&>button]:size-7 [&>button]:place-items-center [&>button]:rounded-full [&_svg]:size-4 [&_svg]:stroke-[1.65]">
+      <div className="markdown-table-scroll max-w-full overflow-x-auto pb-1">
+        <table ref={ref} {...props} />
+      </div>
+      <div className="markdown-table-actions absolute end-0 top-0.5 flex items-center gap-0.5 rounded-full border border-border/60 bg-background/95 p-0.5 text-muted-foreground shadow-sm backdrop-blur-xs [&>button]:grid [&>button]:size-7 [&>button]:place-items-center [&>button]:rounded-full [&_svg]:size-4 [&_svg]:stroke-[1.65]">
         <CopyIconButton
           label="table"
           text={() =>

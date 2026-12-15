@@ -2589,6 +2589,67 @@ test("copies and expands the selected Markdown table in a response", async ({
   await expect(expand).toBeFocused()
 })
 
+test("keeps Markdown table columns legible and scrolls horizontally on overflow", async ({
+  page,
+  renderingApp,
+}) => {
+  const prompt = "Compare local state layers in a wide table"
+  await renderingApp.send(prompt)
+  await renderingApp.append(
+    prompt,
+    [
+      "| 层级 | 存哪里 | 放哪些状态 | 为什么放这里 |",
+      "| --- | --- | --- | --- |",
+      "| 1. 用户显式偏好 | 后端 `~/.yakitori/config.toml`（沿用 `user-config.ts` 的 `flock`） | 主题（`appearance`）、语言（`language`）、听写语言（`dictationLanguage`）、发送快捷键（`sendShortcut`） | 和设置页其他 tab 统一存储；Web 版和 Desktop 版天然一致；用户可读可备份；彻底不受端口影响。 |",
+      "| 2. 工作台视图态 | 后端 `sessions.sqlite` 新增轻量 `client_state(key PRIMARY KEY, value TEXT, updated_at INTEGER)` 表 | 侧栏展开/宽度、分栏比例、项目/分组折叠、活动视图开关与筛选、模型选择、未读红点水位 | 这些状态本来就和当前数据库里的项目/会话强绑定；切换测试库时天然跟着隔离；跨重启、换端口持久。 |",
+      "",
+      "| Col 1 | Col 2 | Col 3 | Col 4 | Col 5 | Col 6 | Col 7 | Col 8 |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
+      "| 一 | 二 | 三 | 四 | 五 | 六 | 七 | 八 |",
+    ].join("\n"),
+  )
+  await renderingApp.finish(prompt)
+
+  const firstTable = page.getByRole("table").filter({ hasText: "用户显式偏好" })
+  await expect(firstTable).toBeVisible()
+  const firstCell = firstTable.getByRole("cell", { name: "1. 用户显式偏好" })
+  const firstCellWidth = await firstCell.evaluate(
+    (node) => node.getBoundingClientRect().width,
+  )
+  expect(firstCellWidth).toBeGreaterThanOrEqual(119)
+
+  const pathCode = firstTable.locator("td code", {
+    hasText: "~/.yakitori/config.toml",
+  })
+  const pathCodeRects = await pathCode.evaluate((node) => node.getClientRects().length)
+  expect(pathCodeRects).toBe(1)
+
+  const wideTable = page.getByRole("table").filter({ hasText: "Col 8" })
+  const wideScroll = wideTable.locator("..")
+  const scrollMetrics = await wideScroll.evaluate((node) => {
+    const initial = {
+      clientWidth: node.clientWidth,
+      scrollWidth: node.scrollWidth,
+    }
+    node.scrollLeft = 120
+    return {
+      ...initial,
+      scrolledLeft: node.scrollLeft,
+    }
+  })
+  expect(scrollMetrics.scrollWidth).toBeGreaterThan(scrollMetrics.clientWidth)
+  expect(scrollMetrics.scrolledLeft).toBeGreaterThan(0)
+
+  const wideCellWidths = await wideTable
+    .locator("tbody td")
+    .evaluateAll((cells) =>
+      cells.map((cell) => cell.getBoundingClientRect().width),
+    )
+  for (const width of wideCellWidths) {
+    expect(width).toBeGreaterThanOrEqual(119)
+  }
+})
+
 test("preserves streamed reasoning and the final answer through completion and reload", async ({
   page,
   renderingApp,
