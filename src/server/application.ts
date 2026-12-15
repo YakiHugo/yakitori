@@ -43,7 +43,7 @@ import {
   type ProviderRegistry,
 } from "../runtime/index.ts"
 import { modelRoutingRequirements } from "../runtime/models/model-routing-requirements.ts"
-import { createThreadCollaboration } from "../runtime/thread-collaboration.ts"
+import { createSessionCollaboration } from "./session-collaboration.ts"
 import { initializeAppStateDatabase } from "./session-state-import.ts"
 import type { YakitoriApplicationOptions } from "./application-options.ts"
 import { createAssetLeaseCoordinator } from "./asset-lease-coordinator.ts"
@@ -449,7 +449,13 @@ export async function createYakitoriApplication(
     })
     goals = goalRuntime
     let threadManager: ThreadManager
-    const threadCollaboration = createThreadCollaboration({
+    const threadCollaboration = createSessionCollaboration({
+      database,
+      engines: engineRegistry,
+      router: modelRouter,
+      getHandlers: () => handlers,
+      notifyCreated: (sessionId) =>
+        broadcastNotification(sidebarChangedMethod, { sessionId }),
       navigation: sidebar,
       getThreadManager: () => threadManager,
       store: threadStore,

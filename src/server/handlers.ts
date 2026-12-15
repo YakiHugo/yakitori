@@ -95,7 +95,7 @@ export function createThreadServerHandlers(
   const handlers: ThreadServerHandlers = {
     close: coordinator.close,
     ...createSideSessionHandlers(options, coordinator),
-    async createSession(input = {}) {
+    async createSession(input = {}, reservedThreadId) {
       try {
         const request = await applySessionCreateDefaults(
           requireCreateSessionRequest(input),
@@ -119,6 +119,7 @@ export function createThreadServerHandlers(
               }).catch(() => undefined)
         const thread = await options.manager.createThread({
           ...request,
+          ...(reservedThreadId && { threadId: reservedThreadId }),
           ...(gitInfo === undefined ? {} : { gitInfo }),
           ...(request.parentSessionId === undefined
             ? {}

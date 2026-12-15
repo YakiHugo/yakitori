@@ -146,6 +146,7 @@ export type ServerHandlers = {
   >
   createSession(
     input?: unknown,
+    reservedThreadId?: string,
   ): Promise<ApplicationResult<ApiCreateSessionResponse>>
   listSessions(
     input?: unknown,

@@ -246,7 +246,11 @@ function restoreCollaborationTools(
   snapshot: SessionConfigurationSnapshot,
 ): string[] {
   const enabledTools = [...snapshot.enabledTools]
-  if (snapshot.collaborationToolsVersion !== undefined) return enabledTools
+  if (
+    enabledTools.includes("create_thread") ||
+    enabledTools.includes("list_models")
+  )
+    return enabledTools
   // Match the complete pre-thread-collaboration defaults, not merely the six
   // agent tools: a custom allowlist may intentionally include only those six.
   // These historical lists must not track future registry additions.
@@ -283,25 +287,31 @@ function restoreCollaborationTools(
     applicationDefaults,
     applicationDefaults.filter((name) => name !== "request_user_input_async"),
   ]
-  // Upgrade once without rewriting history. Restricted or unknown old lists
-  // and explicit current overrides remain authoritative.
-  if (
-    previousDefaults.some(
-      (defaults) =>
-        enabledTools.length === defaults.length &&
-        defaults.every((name) => enabledTools.includes(name)),
+  const messaging = [
+    "list_threads",
+    "read_thread",
+    "send_message_to_thread",
+    "wait_threads",
+  ]
+  const matches = (defaults: string[]) =>
+    enabledTools.length === defaults.length &&
+    defaults.every((name) => enabledTools.includes(name))
+  if (snapshot.collaborationToolsVersion === 2) {
+    // Only complete main-session defaults from before cross-engine creation.
+    const runtime = [...runtimeDefaults, "skill", "run_script", ...messaging]
+    const application = [...runtime, "configure_model_sources"]
+    if (
+      ![
+        runtime,
+        application,
+        [...application, "browser_inspect", "browser_act", "browser_wait"],
+      ].some(matches)
     )
-  ) {
-    for (const name of [
-      "list_threads",
-      "read_thread",
-      "send_message_to_thread",
-      "wait_threads",
-    ]) {
-      if (!enabledTools.includes(name)) enabledTools.push(name)
-    }
-  }
-  return enabledTools
+      return enabledTools
+  } else if (previousDefaults.some(matches)) {
+    enabledTools.push(...messaging)
+  } else return enabledTools
+  return [...enabledTools, "list_models", "create_thread"]
 }
 
 export function resolveModelRequestPolicy(

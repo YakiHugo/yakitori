@@ -34,7 +34,11 @@ import {
   EngineConfigUnavailableError,
   EngineSessionStateError,
 } from "./engines/engine.ts"
-import { isAcpModelControl } from "../protocol/acp-config.ts"
+import {
+  isAcpModelControl,
+  isAcpEffortControl,
+  isAcpModeControl,
+} from "../protocol/acp-config.ts"
 import { AcpRpcError } from "./engines/acp/stdio.ts"
 import type { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
@@ -340,7 +344,12 @@ export class ExternalSessionService {
       this.#creations.create(
         "",
         input.requestId,
-        JSON.stringify([input.cwd, input.projectId, input.title]),
+        JSON.stringify([
+          input.cwd,
+          input.projectId,
+          input.title,
+          ...(input.selection ? [input.selection] : []),
+        ]),
         (id) => this.#session(id),
         (id, recordIntent) => this.#create(id, input, { recordIntent }),
       ),
@@ -515,7 +524,9 @@ export class ExternalSessionService {
       engineSessionId === undefined
         ? await this.#engine.bind({
             ...target,
-            ...(input.config?.length ? { expectConfig: true } : {}),
+            ...(input.config?.length || input.selection
+              ? { expectConfig: true }
+              : {}),
             ...(side
               ? {
                   forkSource: side.forkSource,
@@ -564,10 +575,31 @@ export class ExternalSessionService {
       let selectedModel: string | undefined
       let selectedPermissionMode: string | undefined
       const choices = input.config ?? []
-      for (const { configId, value, explicit } of [
-        ...choices.filter((choice) => choice.configId === modelId),
-        ...choices.filter((choice) => choice.configId !== modelId),
-      ]) {
+      // A model change can replace the effort control, including its ID.
+      // Never let an agent supply a config ID or select a permission mode.
+      const selection = input.selection
+      const selectedControl = (model: boolean, value: string) => {
+        const current = this.#engine.configControls?.(binding) ?? []
+        const control = current.find(
+          model ? isAcpModelControl : isAcpEffortControl,
+        )
+        if (
+          !control ||
+          isAcpModeControl(control) ||
+          isAcpModelControl(control) !== model ||
+          current.find(({ id }) => id === control.id) !== control
+        )
+          throw new EngineConfigUnavailableError(
+            model ? "model" : "reasoning_effort",
+            value,
+          )
+        return { configId: control.id, value, explicit: true }
+      }
+      const apply = async ({
+        configId,
+        value,
+        explicit,
+      }: EngineConfigChoice) => {
         let accepted = false
         try {
           accepted =
@@ -589,6 +621,28 @@ export class ExternalSessionService {
         } else if (explicit) {
           throw new EngineConfigUnavailableError(configId, value)
         }
+      }
+      if (selection) {
+        await apply(selectedControl(true, selection.model))
+        if (selection.reasoningEffort !== undefined)
+          await apply(selectedControl(false, selection.reasoningEffort))
+        const current = this.#engine.configControls?.(binding) ?? []
+        if (current.find(isAcpModelControl)?.value !== selection.model)
+          throw new EngineConfigUnavailableError("model", selection.model)
+        if (
+          selection.reasoningEffort !== undefined &&
+          current.find(isAcpEffortControl)?.value !== selection.reasoningEffort
+        )
+          throw new EngineConfigUnavailableError(
+            "reasoning_effort",
+            selection.reasoningEffort,
+          )
+      } else {
+        for (const choice of [
+          ...choices.filter((choice) => choice.configId === modelId),
+          ...choices.filter((choice) => choice.configId !== modelId),
+        ])
+          await apply(choice)
       }
       this.#checkAccepting()
       let catalog: EngineSessionChange
