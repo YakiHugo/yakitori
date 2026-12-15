@@ -65,7 +65,6 @@ export async function createSmokeEnvironment(): Promise<
     CODEX_HOME: join(home, ".codex"),
     GROK_CREDENTIALS: join(home, "grok-auth.json"),
     YAKITORI_HOME: home,
-    YAKITORI_STORE_DIR: join(root, "store"),
     YAKITORI_WORKSPACE: workspace,
     YAKITORI_PROVIDER: "faux",
     YAKITORI_FAUX_SCENARIO: "text",

@@ -25,15 +25,35 @@ vi.mock("electron", async () => {
     app: Object.assign(new EventEmitter(), {
       whenReady: () => Promise.resolve(),
       isPackaged: false,
+      isReady: () => true,
+      getPath: (name: string) => `/tmp/yakitori-test-${name}`,
+      setPath: vi.fn(),
+      requestSingleInstanceLock: () => true,
       exit: shell.exit,
       quit: vi.fn(),
     }),
     BrowserWindow: class extends EventEmitter {
       webContents = contents
       isDestroyed = () => false
+      isMinimized = () => false
+      isMaximized = () => false
+      isFullScreen = () => false
+      getBounds = () => ({ x: 100, y: 100, width: 1440, height: 900 })
+      getNormalBounds = () => ({ x: 100, y: 100, width: 1440, height: 900 })
+      maximize = vi.fn()
+      setBackgroundColor = vi.fn()
+      restore = vi.fn()
+      show = vi.fn()
+      focus = vi.fn()
       loadURL = shell.load
     },
-    dialog: { showMessageBoxSync: shell.showMessageBox },
+    dialog: { showMessageBoxSync: shell.showMessageBox, showErrorBox: vi.fn() },
+    nativeTheme: { themeSource: "system", shouldUseDarkColors: false },
+    screen: {
+      getAllDisplays: () => [
+        { workArea: { x: 0, y: 0, width: 1920, height: 1080 } },
+      ],
+    },
   }
 })
 vi.mock("../../src/kernel/env-file.ts", () => ({

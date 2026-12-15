@@ -20,7 +20,7 @@
     "codex:sync": "node scripts/sync-codex-version.ts",
     "dev:gui": "vite --host 127.0.0.1 --strictPort",
     "dev:server": "pnpm build:computer && node src/server/start.ts",
-    "dev:shell": "YAKITORI_STORE_DIR=.yakitori-desktop ELECTRON_RENDERER_URL=http://127.0.0.1:5173 electron .",
+    "dev:shell": "YAKITORI_HOME=.yakitori-desktop ELECTRON_RENDERER_URL=http://127.0.0.1:5173 electron .",
     "build:gui": "vite build",
     "build:desktop": "pnpm build:computer && pnpm build:speech && vite build --mode desktop && node scripts/verify-desktop-prompts.ts",
     "build:computer": "node scripts/build-native.ts computer",

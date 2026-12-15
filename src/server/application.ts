@@ -9,6 +9,7 @@ import {
 import type { createRolloutAssets } from "../core/rollout-assets.ts"
 import { SessionDatabase } from "../core/session-database.ts"
 import { SqliteGoalStore } from "../core/sqlite-goal-store.ts"
+import { resolveYakitoriHome } from "../kernel/env-file.ts"
 import {
   createMateKernel,
   createSqliteMateStore,
@@ -144,7 +145,8 @@ export async function createYakitoriApplication(
   const engineConfigurations = readAcpEngineConfiguration(
     options.acpEngines ?? process.env.YAKITORI_ACP_ENGINES,
   )
-  const rootDir = options.rootDir ?? ".yakitori"
+  const rootDir = options.rootDir ?? resolveYakitoriHome()
+  const userConfigPath = options.userConfigPath ?? join(rootDir, "config.toml")
   const configuredSessionStoreRoot =
     options.sessionStoreRoot ?? join(rootDir, "sessions")
   const workspace = await resolveWorkspaceDirectory(
@@ -213,9 +215,7 @@ export async function createYakitoriApplication(
     await ensureWorkspaceProject(projectStore, workspace)
     const userConfig = createUserConfigStore({
       workspaceRoot: workspace,
-      ...(options.userConfigPath === undefined
-        ? {}
-        : { configPath: options.userConfigPath }),
+      configPath: userConfigPath,
     })
     computerPreview = new ComputerPreviewService(userConfig, (cause) =>
       reportOperationalFailure(reporter, {
@@ -274,9 +274,7 @@ export async function createYakitoriApplication(
     function createSessionUserConfig(root: string): UserConfigStore {
       return createUserConfigStore({
         workspaceRoot: root,
-        ...(options.userConfigPath === undefined
-          ? {}
-          : { configPath: options.userConfigPath }),
+        configPath: userConfigPath,
       })
     }
     const userConfiguration = await userConfig.readConfiguration()
@@ -387,7 +385,7 @@ export async function createYakitoriApplication(
       mateRevisionId: activeMate.currentRevision.id,
     }
     providerRuntime = await createProviderRuntime(
-      options,
+      { ...options, userConfigPath },
       userConfig,
       userConfiguration,
       reporter,
@@ -602,6 +600,7 @@ export async function createYakitoriApplication(
         const configuration = snapshot.configuration
         const discovered = await skillsSource.load({
           workingDirectory,
+          homeDir: rootDir,
           ...(configuration.projectRootMarkers === undefined
             ? {}
             : { projectRootMarkers: configuration.projectRootMarkers }),

@@ -69,7 +69,7 @@ test("healthy conversations remain usable alongside a session with invalid metad
   page.on("pageerror", (error) => errors.push(error.message))
   try {
     const owner = await SessionDatabase.open(
-      join(environment.root, "store", "sessions"),
+      join(environment.root, "home", "sessions"),
     )
     try {
       // Seed a head whose metadata cannot be decoded before the application

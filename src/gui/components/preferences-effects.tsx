@@ -12,11 +12,10 @@ import { useSessionStore } from "../store/renderer-stores.ts"
 export function applyAppearance(
   appearance: Preferences["appearance"],
   darkSystem: boolean,
-) {
-  document.documentElement.classList.toggle(
-    "dark",
-    appearance === "dark" || (appearance === "system" && darkSystem),
-  )
+): boolean {
+  const dark = appearance === "dark" || (appearance === "system" && darkSystem)
+  document.documentElement.classList.toggle("dark", dark)
+  return dark
 }
 
 export function PreferencesEffects() {
@@ -55,7 +54,10 @@ export function PreferencesEffects() {
   }, [locale, t])
   useLayoutEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)")
-    const apply = () => applyAppearance(appearance, media.matches)
+    const apply = () => {
+      const resolvedDark = applyAppearance(appearance, media.matches)
+      window.yakitoriDesktop?.setAppearance?.(appearance, resolvedDark)
+    }
     apply()
     media.addEventListener("change", apply)
     return () => media.removeEventListener("change", apply)

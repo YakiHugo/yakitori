@@ -116,8 +116,7 @@ in the composer. An empty installation starts with account setup available.
 
 | Name | Purpose |
 | --- | --- |
-| `YAKITORI_HOME` | User config and project registry root (default `~/.yakitori`) |
-| `YAKITORI_STORE_DIR` | Session store directory (default `YAKITORI_HOME`) |
+| `YAKITORI_HOME` | Unified user data root for config, credentials, sessions, and managed engines (default `~/.yakitori`) |
 | `YAKITORI_WORKSPACE` | Canonical workspace root (default `process.cwd()`) |
 | `YAKITORI_GUI_DIR` | Static GUI directory served by the server (default `./dist/gui` when present) |
 | `YAKITORI_ASSET_BASE_URL` | Optional externally accessible asset route base, including any deployment path prefix |
