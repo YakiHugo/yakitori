@@ -56,14 +56,14 @@ export function ActivityArchiveDialog({
     <SidebarDialog
       title={
         targets.length
-          ? t("Archive {0} priority chats?", targets.length)
+          ? t("Archive {0} chats?", targets.length)
           : t("Archive chats")
       }
       dismissible={!archiving}
       onClose={onClose}
     >
       {targets.length === 0 ? (
-        <p>{t("No matching priority chats remain.")}</p>
+        <p>{t("No matching chats remain.")}</p>
       ) : failures ? (
         <div role="alert" className="text-sm">
           <p>{t("These chats could not be archived.")}</p>

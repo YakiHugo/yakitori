@@ -421,7 +421,7 @@ test("keeps project drafts, opens mixed project rows and searches an archived AC
   }
 })
 
-test("archives only the saved project's Priority chats after reloading Activity view", async ({
+test("archives only the saved project's Active chats after reloading Activity view", async ({
   page,
 }) => {
   const env = await createSmokeEnvironment()
@@ -464,14 +464,14 @@ test("archives only the saved project's Priority chats after reloading Activity 
 
     await page.goto(server.url)
     await page
-      .getByRole("button", { name: "View activity, needs attention" })
+      .getByRole("button", { name: "View activity, active sessions" })
       .click()
     const sessions = page.getByRole("navigation", { name: "Sessions" })
-    const priority = sessions.getByRole("region", { name: "Priority" })
-    const priorityChat = (name: string) =>
-      priority.getByRole("button", { name, exact: true })
-    await expect(priorityChat("Review chat")).toBeVisible()
-    await expect(priorityChat("Workspace chat")).toBeVisible()
+    const active = sessions.getByRole("region", { name: "Active" })
+    const activeChat = (name: string) =>
+      active.getByRole("button", { name, exact: true })
+    await expect(activeChat("Review chat")).toBeVisible()
+    await expect(activeChat("Workspace chat")).toBeVisible()
     const options = page.getByRole("button", { name: "Activity view options" })
     await options.click()
     await page.getByRole("menuitem", { name: "Project", exact: true }).click()
@@ -479,19 +479,19 @@ test("archives only the saved project's Priority chats after reloading Activity 
       .getByRole("menuitemradio", { name: project.name, exact: true })
       .click()
     await page.reload()
-    await expect(priorityChat("Review chat")).toBeVisible()
-    await expect(priorityChat("Workspace chat")).toHaveCount(0)
+    await expect(activeChat("Review chat")).toBeVisible()
+    await expect(activeChat("Workspace chat")).toHaveCount(0)
 
     await options.click()
     await page
       .getByRole("menuitem", { name: "Archive chats", exact: true })
       .click()
     const dialog = page.getByRole("dialog", {
-      name: /^Archive 1 priority chat/,
+      name: /^Archive 1 chat/,
     })
     await dialog.getByRole("button", { name: "Archive", exact: true }).click()
     await expect(dialog).toBeHidden()
-    await expect(priorityChat("Review chat")).toBeVisible()
+    await expect(activeChat("Review chat")).toBeVisible()
     await rpc.request("engineSession/cancel", target)
     await expect(
       sessions.getByRole("button", { name: "Review chat", exact: true }),
