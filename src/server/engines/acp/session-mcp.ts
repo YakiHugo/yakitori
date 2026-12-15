@@ -34,6 +34,8 @@ import {
   type McpServerConfig,
 } from "../../../runtime/extensions/mcp-config.ts"
 import type { McpOAuth } from "../../../runtime/extensions/mcp-oauth.ts"
+import type { ThreadCollaboration } from "../../../runtime/thread-collaboration.ts"
+import { createAcpCollaboration } from "./collaboration.ts"
 
 type AcpStdioServer = Readonly<{
   name: string
@@ -65,6 +67,7 @@ export type AcpMcpInteraction = Readonly<{
 
 export type AcpSessionMcp = Readonly<{
   servers: readonly AcpMcpServer[]
+  collaboration?: ReturnType<typeof createAcpCollaboration>
   close(): Promise<void>
 }>
 
@@ -85,13 +88,20 @@ export async function openAcpSessionMcp(
   signal: AbortSignal,
   interaction?: AcpMcpInteraction,
   readParentHistory?: EngineParentHistory,
-  transportOptions?: Readonly<{ http?: boolean }>,
+  transportOptions?: Readonly<{
+    http?: boolean
+    collaboration?: ThreadCollaboration
+  }>,
 ): Promise<AcpSessionMcp> {
+  const collaboration = transportOptions?.collaboration
+    ? createAcpCollaboration(transportOptions.collaboration, cwd, signal)
+    : undefined
   // The bundled desktop server requires Yakitori's native turn ownership and cleanup.
   const entries = Object.entries(configs)
     .filter(
       ([name, config]) =>
         name !== computerUseServerName &&
+        (!collaboration || name !== "yakitori") &&
         (readParentHistory === undefined || name !== parentHistoryTool) &&
         config.enabled !== false,
     )
@@ -102,6 +112,13 @@ export async function openAcpSessionMcp(
       connect: () =>
         createPeer(name, config, cwd, environment, oauth, signal, interaction),
     }))
+  if (collaboration)
+    entries.push({
+      name: "yakitori",
+      required: false,
+      preconnect: false,
+      connect: () => createHostPeer(collaboration.server, signal),
+    })
   if (readParentHistory)
     entries.push({
       name: parentHistoryTool,
@@ -116,6 +133,7 @@ export async function openAcpSessionMcp(
       ? undefined
       : await mkdtemp(join(tmpdir(), "ymcp-"))
   const closeListeners: (() => Promise<void>)[] = []
+  if (collaboration) closeListeners.push(collaboration.finishTurn)
   let closing: Promise<void> | undefined
   const close = () => {
     closing ??= (async () => {
@@ -294,7 +312,7 @@ export async function openAcpSessionMcp(
         url: `http://127.0.0.1:${address.port}/${index}`,
         headers,
       }))
-      return { servers, close }
+      return { servers, close, ...(collaboration && { collaboration }) }
     }
     const setups = await Promise.allSettled(
       entries.map(
@@ -371,7 +389,7 @@ export async function openAcpSessionMcp(
       return setup.value
     })
     signal.throwIfAborted()
-    return { servers, close }
+    return { servers, close, ...(collaboration && { collaboration }) }
   } catch (error) {
     await close()
     throw error
@@ -484,6 +502,13 @@ function createParentHistoryPeer(
     )
     return server
   }
+  return createHostPeer(openServer, signal)
+}
+
+function createHostPeer(
+  openServer: () => Server,
+  signal: AbortSignal,
+): McpRelayPeer {
   const servers = new Set<Server>()
   const sockets = new Set<Socket>()
   return {
@@ -492,6 +517,7 @@ function createParentHistoryPeer(
       signal.throwIfAborted()
       const server = openServer()
       servers.add(server)
+      server.onclose = () => servers.delete(server)
       return server
     },
     async attach(peer: Socket) {

@@ -86,12 +86,6 @@ export type ObservedEngineEvent = Readonly<{
         content?: InputContent
         steered?: true
       }>
-    | Readonly<{
-        type: "permission.resolved"
-        requestId: string
-        turnId?: string
-        optionId: string
-      }>
 }>
 export type ExternalRequest = Readonly<{
   requestId: string

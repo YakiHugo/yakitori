@@ -309,7 +309,12 @@ export async function createYakitoriApplication(
         environment,
         signal,
         interaction,
-        { includeConfigured, readParentHistory, supportsHttpMcp },
+        {
+          includeConfigured,
+          includeCollaboration,
+          readParentHistory,
+          supportsHttpMcp,
+        },
       ) => {
         if (options.mcp === false) return undefined
         let configs: ReturnType<typeof resolveSessionMcpServers> = {}
@@ -324,7 +329,11 @@ export async function createYakitoriApplication(
           })
           configs = resolveSessionMcpServers(snapshot, cwd)
         }
-        if (!readParentHistory && Object.keys(configs).length === 0)
+        if (
+          !includeCollaboration &&
+          !readParentHistory &&
+          Object.keys(configs).length === 0
+        )
           return undefined
         const { openAcpSessionMcp } = await import(
           "./engines/acp/session-mcp.ts"
@@ -337,7 +346,10 @@ export async function createYakitoriApplication(
           signal,
           interaction,
           readParentHistory,
-          supportsHttpMcp ? { http: true } : undefined,
+          {
+            ...(supportsHttpMcp && { http: true }),
+            ...(includeCollaboration && { collaboration: threadCollaboration }),
+          },
         )
       },
       readSettings: async () => (await userConfig.readConfiguration()).engines,

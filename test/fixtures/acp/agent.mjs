@@ -242,6 +242,11 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     }
     const sessionId = `external-session-${process.pid}`
     if (m.method === "session/fork") forkedFrom = m.params.sessionId
+    if (process.env.ACP_TEST_MCP_SERVERS)
+      writeFileSync(
+        process.env.ACP_TEST_MCP_SERVERS,
+        JSON.stringify(m.params.mcpServers),
+      )
     parentHistory = m.params.mcpServers.find(
       ({ name }) => name === "yakitori_parent_history",
     )
