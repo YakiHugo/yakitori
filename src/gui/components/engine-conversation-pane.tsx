@@ -3,6 +3,7 @@ import {
   type ReactNode,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
 } from "react"
@@ -17,12 +18,22 @@ import type {
   EngineSessionQueue,
   EngineSessionSummary,
 } from "../../protocol/engine.ts"
-import { inputContent, inputContentText } from "../../protocol/user-input.ts"
+import {
+  type InputContent,
+  inputContent,
+  inputContentText,
+} from "../../protocol/user-input.ts"
 import type { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
+import {
+  createExecutionViewState,
+  type ExecutionView,
+  projectExecutionView,
+} from "../execution-view.ts"
 import { useChatInterrupt } from "../hooks/use-chat-interrupt.ts"
 import { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { formatElapsed } from "../lib/format.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { textInputDraft } from "../input-draft.ts"
 import { presentTool } from "../tool-presentation.ts"
@@ -38,6 +49,50 @@ import { ModelSelector } from "./model-selector.tsx"
 import { QueuedInputsView } from "./queued-inputs.tsx"
 import { SessionElicitation } from "./session-elicitation.tsx"
 import { TranscriptSurface } from "./transcript-surface.tsx"
+
+export type EngineStartingInput = Readonly<{
+  content: InputContent
+  startedAt: string
+}>
+
+const emptyExecutionView = projectExecutionView(createExecutionViewState())
+
+function EngineStartingStatus({
+  label,
+  startedAt,
+}: Readonly<{
+  label: string
+  startedAt: string
+}>) {
+  const { t } = useTranslation()
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const start = Date.parse(startedAt)
+  const elapsed = Number.isNaN(start)
+    ? undefined
+    : formatElapsed(Math.max(0, Math.floor((now - start) / 1000)), t)
+  return (
+    <section
+      className="conversation-response"
+      aria-label={t("Current response")}
+    >
+      <div className="turn-activity-header">
+        <span className="tool-running-label" role="status">
+          {t("Starting {0}…", label)}
+          {elapsed === undefined ? null : (
+            <span className="tabular-nums" aria-live="off">
+              {" "}
+              {elapsed}
+            </span>
+          )}
+        </span>
+      </div>
+    </section>
+  )
+}
 
 export function EngineConversationPane({
   apiBase,
@@ -65,6 +120,7 @@ export function EngineConversationPane({
   sending = false,
   stopping = false,
   pendingRequestId,
+  startingInput,
   submissionBlocked = false,
   error,
   emptyState,
@@ -115,6 +171,7 @@ export function EngineConversationPane({
   sending?: boolean
   stopping?: boolean
   pendingRequestId?: string | undefined
+  startingInput?: EngineStartingInput | undefined
   submissionBlocked?: boolean
   error?: string | undefined
   emptyState?: ReactNode
@@ -216,9 +273,31 @@ export function EngineConversationPane({
     stopping,
     onInterrupt: cancel,
   })
+  const hasTranscriptEntries =
+    (view?.executionView.entries.length ?? 0) > 0 ||
+    view?.activeTurnId !== undefined
+  const showStarting = startingInput !== undefined && !hasTranscriptEntries
+  const startingView = useMemo<ExecutionView | undefined>(() => {
+    if (!showStarting || !startingInput) return undefined
+    return {
+      ...emptyExecutionView,
+      entries: [
+        {
+          kind: "user_input",
+          inputId: "engine-starting-input",
+          text: inputContentText(startingInput.content),
+          content: startingInput.content,
+          ...(startingInput.content.references?.length
+            ? { contextAttachments: startingInput.content.references }
+            : {}),
+          at: startingInput.startedAt,
+        },
+      ],
+    }
+  }, [showStarting, startingInput])
   const scroll = usePinnedScroll(threadId, 0, {
     ...scrollPosition,
-    active: active && (!sessionId || view !== undefined),
+    active: active && (showStarting || !sessionId || view !== undefined),
   })
   const commands = [...extraCommands]
   const commandNames = new Set(commands.map(({ name }) => name.toLowerCase()))
@@ -318,7 +397,7 @@ export function EngineConversationPane({
         <TranscriptSurface
           containerRef={containerRef}
           scroll={scroll}
-          view={view?.executionView}
+          view={startingView ?? view?.executionView}
           label={t(side ? "Side chat messages" : "Engine conversation")}
           active={active}
           hasNavigation={!side}
@@ -339,14 +418,21 @@ export function EngineConversationPane({
               />
             ) : null
           }
-          emptyState={emptyState}
+          emptyState={showStarting ? undefined : emptyState}
           emptyTranscript={emptyTranscript}
           beforeMessages={beforeMessages}
           afterMessages={
-            active &&
-            sessionId && (
-              <SessionElicitation sessionId={sessionId} apiBase={apiBase} />
-            )
+            <>
+              {showStarting && startingInput && (
+                <EngineStartingStatus
+                  label={descriptor?.label ?? engineId ?? t("Engine")}
+                  startedAt={startingInput.startedAt}
+                />
+              )}
+              {active && sessionId && (
+                <SessionElicitation sessionId={sessionId} apiBase={apiBase} />
+              )}
+            </>
           }
         >
           <div className="conversation-dock-notices">

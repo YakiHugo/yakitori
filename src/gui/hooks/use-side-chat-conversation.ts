@@ -315,6 +315,7 @@ export function useSideChatConversation({
     anchorFailed: submission.anchorFailed,
     refreshAnchor: submission.refreshAnchor,
     pending: submission.pending,
+    startingInput: submission.startingInput,
     submissionBlocked:
       submission.anchorFailed || (!!sourceSessionId && !!sessionId && !view),
     activeTurnId,

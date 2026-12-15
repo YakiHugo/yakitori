@@ -20,6 +20,7 @@ export const zhCNTranscript = {
   Skipped: "已跳过",
   "Choose another model": "请重新选择模型",
   "Start a conversation first.": "请先开始一段对话。",
+  "Starting {0}…": "正在启动 {0}…",
   "The engine is working…": "引擎正在工作…",
   "Cited text": "引用文本",
   "Context compacted": "上下文已压缩",

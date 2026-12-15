@@ -6,6 +6,7 @@ import type {
 import type { ModelSelection } from "../../protocol/events.ts"
 import type { ExecutionView } from "../../protocol/execution-view.ts"
 import {
+  type InputContent,
   type InputDraft,
   inputContent,
   inputContentText,
@@ -65,6 +66,9 @@ export function useSideChatSubmission({
 }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()
+  const [startingInput, setStartingInput] = useState<
+    Readonly<{ content: InputContent; startedAt: string }> | undefined
+  >()
   const { sessionId } = tab
   const engineId = tab.origin?.engineId
   const first = useRef({
@@ -76,9 +80,12 @@ export function useSideChatSubmission({
     throughSeq: tab.origin?.throughSeq,
   })
   const observedAnchor = useRef<Promise<number> | undefined>(undefined)
-  const captured = useRef<Pick<ChatTab, "draft" | "excerpts"> | undefined>(
-    undefined,
-  )
+  const captured = useRef<
+    | (Pick<ChatTab, "draft" | "excerpts"> & {
+        clearedOptimistically?: boolean
+      })
+    | undefined
+  >(undefined)
   const draftId = useRef(`session_${tab.id.replace(/^workspace_/, "")}`)
   const anchor = useRef<
     Promise<{ rolloutId: string; throughSeq: number }> | undefined
@@ -122,7 +129,11 @@ export function useSideChatSubmission({
     const original = captured.current
     const store = useWorkspaceStore.getState()
     const current = store.tabs.find((entry) => entry.id === tab.id)
-    if (original && current?.kind === "chat") {
+    if (
+      original &&
+      !original.clearedOptimistically &&
+      current?.kind === "chat"
+    ) {
       const exact =
         sameInputDraft(current.draft, original.draft) &&
         current.excerpts === original.excerpts
@@ -166,6 +177,13 @@ export function useSideChatSubmission({
   useEffect(() => {
     if (view || external) reconcile()
   }, [view, external])
+  useEffect(() => {
+    if (
+      startingInput &&
+      ((view?.entries.length ?? 0) > 0 || activeTurnId !== undefined)
+    )
+      setStartingInput(undefined)
+  }, [startingInput, view, activeTurnId])
   const submit = async (parts: InputDraft, mode?: "auto" | "queue") => {
     if (
       submitting.current ||
@@ -198,7 +216,32 @@ export function useSideChatSubmission({
       })
     }
     const request = attempt.current
-    captured.current = { draft: tab.draft, excerpts: tab.excerpts }
+    const startedFromDraft = !sessionId && !!first.current.engineId
+    const submittedDraft = tab.draft
+    const submittedExcerpts = tab.excerpts
+    const restoreOptimisticDraft = () => {
+      if (mounted.current) setStartingInput(undefined)
+      if (!startedFromDraft) return
+      const store = useWorkspaceStore.getState()
+      const current = store.tabs.find((entry) => entry.id === tab.id)
+      if (
+        current?.kind === "chat" &&
+        !hasInputDraft(current.draft) &&
+        !current.excerpts.length
+      )
+        store.updateChatDraft(tab.id, submittedDraft, submittedExcerpts)
+    }
+    captured.current = {
+      draft: submittedDraft,
+      excerpts: submittedExcerpts,
+      clearedOptimistically: startedFromDraft,
+    }
+    if (startedFromDraft) {
+      setStartingInput({ content, startedAt: new Date().toISOString() })
+      useWorkspaceStore
+        .getState()
+        .updateChatDraft(tab.id, textInputDraft(""), [])
+    }
     try {
       let id = sessionId
       if (!id) {
@@ -248,6 +291,7 @@ export function useSideChatSubmission({
         if (result.status === "rejected") {
           inputRecoveryMemory.acknowledgeAdmission(request)
           attempt.current = undefined
+          restoreOptimisticDraft()
           setError(result.reason)
           return
         }
@@ -285,6 +329,7 @@ export function useSideChatSubmission({
         }
       }
     } catch (cause) {
+      restoreOptimisticDraft()
       if (cause instanceof ApiRequestError && cause.overloaded) {
         if (attempt.current === request && previousAttempt !== request) {
           inputRecoveryMemory.acknowledgeAdmission(request)
@@ -318,6 +363,7 @@ export function useSideChatSubmission({
   return {
     submit,
     pending,
+    startingInput,
     error,
     anchorFailed,
     refreshAnchor() {

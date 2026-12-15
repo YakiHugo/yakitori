@@ -131,6 +131,7 @@ export function EngineConversation() {
         sending={state.sending}
         stopping={state.stopping}
         pendingRequestId={state.pendingRequestId}
+        startingInput={state.startingSubmission}
         error={state.error}
         attachmentTarget={() => currentThread()}
         composer={{
