@@ -1,7 +1,22 @@
 .settings-nav {
   display: flex;
   flex-direction: column;
+  gap: 16px;
+}
+
+.settings-nav-section {
+  display: flex;
+  flex-direction: column;
   gap: 2px;
+}
+
+.settings-nav-section-label {
+  padding: 0 10px 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: color-mix(in oklab, var(--muted-foreground) 78%, transparent);
+  user-select: none;
 }
 
 .settings-nav button {
@@ -15,10 +30,6 @@
   font-size: 13px;
   text-align: left;
   color: var(--muted-foreground);
-}
-
-.settings-nav button:is([data-section="runtime"], [data-section="providers"]) {
-  margin-block-start: 14px;
 }
 
 .settings-nav button:hover,
@@ -62,7 +73,8 @@
 }
 
 .settings-row .ui-select-trigger {
-  max-width: min(100%, 200px);
+  width: 184px;
+  max-width: 100%;
   flex-shrink: 0;
 }
 
@@ -112,9 +124,10 @@
   display: flex;
   align-items: start;
   gap: 8px;
-  border-radius: 8px;
-  background: var(--muted);
-  padding: 12px;
+  border: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--foreground) 2.5%, transparent);
+  padding: 10px 14px;
   font-size: var(--text-caption);
   line-height: 1.6;
   color: var(--muted-foreground);
@@ -122,6 +135,7 @@
 
 .settings-hint svg {
   flex: none;
+  margin-top: 2px;
 }
 
 .settings-notification-check {
@@ -152,11 +166,20 @@
 .window-shell:has(.settings-page),
 .settings-page {
   --settings-nav-width: clamp(200px, 22vw, 224px);
+  --settings-sidebar-background: color-mix(
+    in oklab,
+    var(--muted) 52%,
+    var(--background)
+  );
 }
 
 @media (width >= 768px) {
   .window-shell:has(.settings-page) .window-navigation {
     width: var(--settings-nav-width);
+    align-self: stretch;
+    padding-right: 10px;
+    background: var(--settings-sidebar-background);
+    border-right: 1px solid var(--border);
   }
 }
 
@@ -164,6 +187,7 @@
   display: grid;
   --settings-gutter: clamp(24px, 3vw, 40px);
   --settings-top: 32px;
+  --settings-narrow: 720px;
   --settings-wide: 1180px;
   grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
@@ -179,21 +203,27 @@
   min-width: 0;
   flex-direction: column;
   border-right: 1px solid var(--border);
-  background: color-mix(in oklab, var(--muted) 52%, var(--background));
-  padding: 20px 12px;
+  background: var(--settings-sidebar-background);
+  padding: 10px 12px 20px;
   overflow-y: auto;
 }
 
+.settings-sidebar-header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
 .settings-back {
-  display: inline-flex;
-  width: fit-content;
+  display: flex;
+  width: 100%;
   align-items: center;
-  gap: 8px;
-  border-radius: 8px;
-  padding: 7px 9px;
+  gap: 10px;
+  border-radius: 9px;
+  padding: 8px 10px;
   color: var(--foreground);
   font-size: 13px;
   font-weight: 500;
+  text-align: left;
 }
 
 .settings-back:hover {
@@ -201,7 +231,7 @@
 }
 
 .settings-nav-group {
-  margin-top: 24px;
+  margin-top: 14px;
 }
 
 .settings-page-body {
@@ -218,13 +248,13 @@
 }
 
 .settings-content-inner {
-  max-width: var(--settings-wide);
+  max-width: var(--settings-narrow);
   margin-inline: auto;
   overflow-wrap: anywhere;
 }
 
-.settings-content-inner:not([data-section="usage"]) > * {
-  max-width: 900px;
+.settings-content-inner:is([data-section="usage"], [data-section="traffic"]) {
+  max-width: var(--settings-wide);
 }
 
 .settings-title {
@@ -242,7 +272,7 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 14px;
-  background: color-mix(in oklab, var(--background) 96%, var(--foreground));
+  background: color-mix(in oklab, var(--background) 95%, var(--foreground));
 }
 
 .settings-group > .settings-row:last-child {
@@ -278,9 +308,17 @@
   .settings-row:has(.ui-select-trigger) > div:first-child {
     flex-basis: 100%;
   }
+
+  .settings-row .ui-select-trigger {
+    width: 100%;
+  }
 }
 
 @media (width < 768px) {
+  .window-shell:has(.settings-page) .window-titlebar {
+    background: var(--settings-sidebar-background);
+  }
+
   .settings-page {
     --settings-top: 20px;
     --settings-gutter: 16px;
@@ -294,24 +332,37 @@
     padding: 8px 12px;
   }
 
+  .settings-sidebar-header {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  .settings-back {
+    width: fit-content;
+  }
+
   .settings-nav-group {
     margin-top: 4px;
   }
 
   .settings-nav {
     flex-direction: row;
+    gap: 2px;
     overflow-x: auto;
     padding: 4px;
+  }
+
+  .settings-nav-section {
+    display: contents;
+  }
+
+  .settings-nav-section-label {
+    display: none;
   }
 
   .settings-nav button {
     width: auto;
     flex: none;
     white-space: nowrap;
-  }
-
-  .settings-nav
-    button:is([data-section="runtime"], [data-section="providers"]) {
-    margin-block-start: 0;
   }
 }

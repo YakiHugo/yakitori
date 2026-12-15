@@ -250,9 +250,11 @@ describe("settings page", () => {
     expect(
       screen.getByRole("complementary", { name: "Settings navigation" }),
     ).toBeDefined()
-    expect(
-      screen.getByRole("navigation", { name: "Settings sections" }),
-    ).toBeDefined()
+    const nav = screen.getByRole("navigation", { name: "Settings sections" })
+    expect(nav.textContent).toContain("Preferences")
+    expect(nav.textContent).toContain("Execution")
+    expect(nav.textContent).toContain("Accounts & usage")
+    expect(nav.textContent).toContain("Diagnostics")
 
     await userEvent
       .setup()
@@ -266,6 +268,11 @@ describe("settings page", () => {
     useUiOverlayStore.setState({ settingsSection: "general" })
     render(<SettingsPage />)
 
+    expect(
+      screen.getByText(
+        "Applies to conversations and side chats. Use Shift + Enter to add a new line.",
+      ),
+    ).toBeDefined()
     await user.click(
       screen.getByRole("combobox", { name: "Dictation language" }),
     )
@@ -276,6 +283,11 @@ describe("settings page", () => {
       screen.getByRole("combobox", { name: "Send messages with" }),
     )
     await user.click(screen.getByRole("option", { name: "⌘ / Ctrl + Enter" }))
+    expect(
+      screen.getByText(
+        "Applies to conversations and side chats. Enter adds a new line. ⌘ / Ctrl + Enter sends your message.",
+      ),
+    ).toBeDefined()
     await user.click(screen.getByRole("button", { name: "Notifications" }))
     await user.click(
       screen.getByRole("combobox", { name: "When work finishes" }),

@@ -15,6 +15,7 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+  background: var(--background);
 }
 .window-navigation {
   display: flex;
@@ -56,9 +57,6 @@
   padding-right: 10px;
   background: var(--sidebar-background);
   border-right: 1px solid color-mix(in oklab, var(--foreground) 6%, transparent);
-}
-.window-titlebar:has(.workspace-header[data-open="false"]) {
-  background: var(--background);
 }
 .window-session-heading {
   display: flex;

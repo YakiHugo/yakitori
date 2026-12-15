@@ -28,21 +28,48 @@ import {
 import { SubscriptionsSection } from "./subscription-panel.tsx"
 import { UsageSection } from "./usage-section.tsx"
 
-const sections = [
-  { id: "general", label: "General", icon: Monitor },
-  { id: "notifications", label: "Notifications", icon: Bell },
-  { id: "runtime", label: "Runtime", icon: Cpu },
-  { id: "engines", label: "Engines", icon: Layers },
-  { id: "mcp", label: "MCP servers", icon: Plug },
-  { id: "providers", label: "Providers & accounts", icon: Server },
-  { id: "subscriptions", label: "Subscriptions", icon: CircleUserRound },
-  { id: "usage", label: "Usage", icon: ChartColumn },
-  { id: "traffic", label: "RPC traffic", icon: Activity },
-] as const satisfies readonly Readonly<{
+type SectionItem = Readonly<{
   id: SettingsSection
-  label: string
+  label: Message
   icon: typeof Monitor
-}>[]
+}>
+
+type SectionGroup = Readonly<{
+  label: Message
+  items: readonly SectionItem[]
+}>
+
+const sectionGroups: readonly SectionGroup[] = [
+  {
+    label: "Preferences",
+    items: [
+      { id: "general", label: "General", icon: Monitor },
+      { id: "notifications", label: "Notifications", icon: Bell },
+    ],
+  },
+  {
+    label: "Execution",
+    items: [
+      { id: "runtime", label: "Runtime", icon: Cpu },
+      { id: "engines", label: "Engines", icon: Layers },
+      { id: "mcp", label: "MCP servers", icon: Plug },
+    ],
+  },
+  {
+    label: "Accounts & usage",
+    items: [
+      { id: "providers", label: "Providers & accounts", icon: Server },
+      { id: "subscriptions", label: "Subscriptions", icon: CircleUserRound },
+      { id: "usage", label: "Usage", icon: ChartColumn },
+    ],
+  },
+  {
+    label: "Diagnostics",
+    items: [{ id: "traffic", label: "RPC traffic", icon: Activity }],
+  },
+]
+
+const sections = sectionGroups.flatMap((group) => group.items)
 
 const sectionAria: Record<SettingsSection, Message> = {
   general: "General settings",
@@ -95,33 +122,42 @@ export function SettingsPage() {
   return (
     <div className="settings-page">
       <aside className="settings-sidebar" aria-label={t("Settings navigation")}>
-        <button
-          type="button"
-          className="settings-back"
-          aria-label={t("Back to app")}
-          title={t("Back to app (Esc)")}
-          onClick={closeSettings}
-        >
-          <ArrowLeft size={16} />
-          <span>{t("Back to app")}</span>
-        </button>
+        <div className="settings-sidebar-header">
+          <button
+            type="button"
+            className="settings-back"
+            aria-label={t("Back to app")}
+            title={t("Back to app (Esc)")}
+            onClick={closeSettings}
+          >
+            <ArrowLeft size={16} />
+            <span>{t("Back to app")}</span>
+          </button>
+        </div>
         <div className="settings-nav-group">
           <nav
             ref={nav}
             aria-label={t("Settings sections")}
             className="settings-nav"
           >
-            {sections.map(({ id, label, icon: Icon }) => (
-              <button
-                type="button"
-                key={id}
-                data-section={id}
-                aria-current={section === id ? "page" : undefined}
-                onClick={() => openSettings(id)}
-              >
-                <Icon size={16} />
-                <span>{t(label)}</span>
-              </button>
+            {sectionGroups.map((group) => (
+              <div key={group.label} className="settings-nav-section">
+                <div className="settings-nav-section-label">
+                  {t(group.label)}
+                </div>
+                {group.items.map(({ id, label, icon: Icon }) => (
+                  <button
+                    type="button"
+                    key={id}
+                    data-section={id}
+                    aria-current={section === id ? "page" : undefined}
+                    onClick={() => openSettings(id)}
+                  >
+                    <Icon size={16} />
+                    <span>{t(label)}</span>
+                  </button>
+                ))}
+              </div>
             ))}
           </nav>
         </div>

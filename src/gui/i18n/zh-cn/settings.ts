@@ -199,6 +199,7 @@ export const zhCNSettings = {
   "Account name": "账号名称",
   "Account usage": "账号用量",
   Accounts: "账号",
+  "Accounts & usage": "账号与用量",
   "Activity heatmap": "活动热力图",
   "Add account": "添加账号",
   "Add an account": "前往添加账号",
@@ -222,7 +223,13 @@ export const zhCNSettings = {
   Appearance: "外观",
   "Dictation language": "听写语言",
   "Language spoken when dictating a message.": "选择听写消息时使用的语言。",
-  "Applies to conversations and side chats.": "适用于主聊和侧聊。",
+  "Applies to conversations and side chats. Use Shift + Enter to add a new line.":
+    "适用于主聊和侧聊。按 Shift + Enter 换行。",
+  "Applies to conversations and side chats. Enter adds a new line. ⌘ / Ctrl + Enter sends your message.":
+    "适用于主聊和侧聊。按 Enter 换行，按 ⌘ / Ctrl + Enter 发送。",
+  Diagnostics: "诊断",
+  Execution: "运行环境",
+  Preferences: "偏好设置",
   "Applying changes…": "正在应用更改…",
   Authentication: "身份验证",
   "Authentication is bound to this CLI account. Reconnect it if the CLI changes accounts.":
@@ -331,8 +338,6 @@ export const zhCNSettings = {
   "Enable {0}": "启用 {0}",
   "Enable plan usage": "授权使用套餐",
   "Enable this account": "启用此账号",
-  "Enter adds a new line. ⌘ / Ctrl + Enter sends your message.":
-    "按 Enter 换行，按 ⌘ / Ctrl + Enter 发送。",
   "Enter the API base URL to discover this account's models.":
     "输入 API 基础地址以发现此账号的模型。",
   "Enter valid JSON.": "请输入有效的 JSON。",
@@ -606,7 +611,6 @@ export const zhCNSettings = {
     "为各个连接设置不同的标签，例如「个人」或「工作」。邮箱相同的连接也会分别保存。",
   "Use automatic selection": "自动选择",
   "Use local CLI account": "使用本地 CLI 账号",
-  "Use Shift + Enter to add a new line.": "按 Shift + Enter 换行。",
   "User configuration file is unavailable.": "用户配置文件不可用。",
   "UTC · Local records": "UTC · 本地记录",
   Vendors: "模型服务商",

@@ -1,5 +1,4 @@
 import { useTranslation } from "../i18n/use-translation.ts"
-import { Keyboard } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
 import {
   getNotificationPermission,
@@ -87,7 +86,15 @@ export function GeneralSettingsSection() {
         </SettingRow>
         <SettingRow
           title={t("Send messages with")}
-          description={t("Applies to conversations and side chats.")}
+          description={
+            preferences.sendShortcut === "enter"
+              ? t(
+                  "Applies to conversations and side chats. Use Shift + Enter to add a new line.",
+                )
+              : t(
+                  "Applies to conversations and side chats. Enter adds a new line. ⌘ / Ctrl + Enter sends your message.",
+                )
+          }
         >
           <Select
             aria-label={t("Send messages with")}
@@ -99,14 +106,6 @@ export function GeneralSettingsSection() {
             ]}
           />
         </SettingRow>
-      </div>
-      <div className="settings-hint">
-        <Keyboard size={16} />
-        <span>
-          {preferences.sendShortcut === "enter"
-            ? t("Use Shift + Enter to add a new line.")
-            : t("Enter adds a new line. ⌘ / Ctrl + Enter sends your message.")}
-        </span>
       </div>
       {saveFailed && (
         <p role="alert" className="text-sm text-destructive">
