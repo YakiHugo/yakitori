@@ -1,4 +1,10 @@
 import type {
+  ClientStateReadParams,
+  ClientStateReadResponse,
+  ClientStateWriteParams,
+  ClientStateWriteResponse,
+} from "./client-state.ts"
+import type {
   WorkbenchListResponse,
   WorkbenchSearchResponse,
 } from "./workbench.ts"
@@ -328,6 +334,8 @@ export type RpcMethodParams = Readonly<
       "subscription/read": ApiReadSubscriptionRequest
       "config/read": ConfigReadParams
       "config/write": ConfigWriteParams
+      "clientState/read": ClientStateReadParams
+      "clientState/write": ClientStateWriteParams
       "userPreference/write": ApiUserModelPreference
     }
 >
@@ -406,6 +414,8 @@ export type RpcMethodResponses = Readonly<
       "subscription/read": ApiReadSubscriptionResponse
       "config/read": ConfigurationSnapshot
       "config/write": ConfigurationSnapshot
+      "clientState/read": ClientStateReadResponse
+      "clientState/write": ClientStateWriteResponse
       "userPreference/write": ApiUpdateUserModelPreferenceResponse
     }
 >

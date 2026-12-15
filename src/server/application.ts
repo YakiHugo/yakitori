@@ -21,6 +21,7 @@ import { computerUseServerName } from "../protocol/connections.ts"
 import type { SidebarChangedNotification } from "../protocol/rpc-methods.ts"
 import {
   browserOwnerChangedMethod,
+  configChangedMethod,
   goalChangedMethod,
   sessionCompletedMethod,
   sessionHistoryResetMethod,
@@ -47,6 +48,7 @@ import { initializeAppStateDatabase } from "./session-state-import.ts"
 import type { YakitoriApplicationOptions } from "./application-options.ts"
 import { createAssetLeaseCoordinator } from "./asset-lease-coordinator.ts"
 import { BrowserControl } from "./browser-control.ts"
+import { createClientStateStore } from "./client-state-store.ts"
 import { ComputerControl } from "./computer-control.ts"
 import { ComputerPreviewService } from "./computer-preview.ts"
 import { readAcpEngineConfiguration } from "./engine-configuration.ts"
@@ -211,6 +213,7 @@ export async function createYakitoriApplication(
       reportOperationalFailure: reporter,
     })
     const permissionGate = createPermissionGate()
+    const clientStateStore = createClientStateStore(database)
     const projectStore = createSqliteProjectStore(database)
     await ensureWorkspaceProject(projectStore, workspace)
     const userConfig = createUserConfigStore({
@@ -250,6 +253,7 @@ export async function createYakitoriApplication(
       write: async (preference) => {
         const result = await userConfig.write(preference)
         await publishSessionConfigurations()
+        broadcastNotification(configChangedMethod, {})
         return result
       },
       writeValue: async (input) => {
@@ -263,11 +267,13 @@ export async function createYakitoriApplication(
           )
             await computerPreview?.stopAll()
           await publishSessionConfigurations()
+          broadcastNotification(configChangedMethod, {})
           return result
         }
         const root = await resolveProjectConfigRoot(projectStore, input.cwd)
         const result = await createSessionUserConfig(root).writeValue(input)
         await publishSessionConfigurations()
+        broadcastNotification(configChangedMethod, {})
         return result
       },
     }
@@ -730,6 +736,7 @@ export async function createYakitoriApplication(
           chatgpt: chatGPTConnections,
           subscriptionUsage,
           userConfig: routedUserConfig,
+          clientState: clientStateStore,
           computerControl,
           ...(desktopBrowser === undefined
             ? {}

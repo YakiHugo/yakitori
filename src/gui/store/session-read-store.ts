@@ -1,14 +1,21 @@
 import { create } from "zustand"
 import type { ApiSessionSummary } from "../../protocol/application.ts"
+import {
+  listClientStateByPrefix,
+  subscribeClientState,
+  updateClientStateMax,
+} from "./client-state-store.ts"
 
-const STORAGE_PREFIX = "yakitori.sessionReadSeq:"
+const STORAGE_PREFIX = "sessionReadSeq:"
 
+// Store watermarks without apiBase so ephemeral desktop ports never invalidate
+// read state; the key still preserves the signature expected by callers.
 export function sessionReadKey(
-  apiBase: string,
+  _apiBase: string,
   sessionId: string,
   rolloutId: string,
 ): string {
-  return JSON.stringify([apiBase, sessionId, rolloutId])
+  return JSON.stringify([sessionId, rolloutId])
 }
 
 export function hasUnreadReply(
@@ -22,15 +29,12 @@ export function hasUnreadReply(
   )
 }
 
-function initialReadSeqs(): Record<string, number> {
-  const storage = globalThis.localStorage
+function readStoredSeqs(): Record<string, number> {
+  const stored = listClientStateByPrefix(STORAGE_PREFIX)
   const readSeqs: Record<string, number> = {}
-  for (let index = 0; index < (storage?.length ?? 0); index++) {
-    const key = storage.key(index)
-    if (!key?.startsWith(STORAGE_PREFIX)) continue
-    const seq = Number(storage.getItem(key))
-    if (Number.isSafeInteger(seq) && seq > 0)
-      readSeqs[key.slice(STORAGE_PREFIX.length)] = seq
+  for (const [key, raw] of Object.entries(stored)) {
+    const seq = Number(raw)
+    if (Number.isSafeInteger(seq) && seq > 0) readSeqs[key] = seq
   }
   return readSeqs
 }
@@ -54,42 +58,72 @@ type SessionReadStore = {
 }
 
 export const useSessionReadStore = create<SessionReadStore>((set, get) => ({
-  readSeqs: initialReadSeqs(),
+  readSeqs: readStoredSeqs(),
   markRead(apiBase, sessionId, rolloutId, completionSeq) {
     get().markManyRead(apiBase, [{ sessionId, rolloutId, completionSeq }])
   },
   markManyRead(apiBase, entries) {
     if (entries.length === 0) return
     const current = get().readSeqs
+    const stored = readStoredSeqs()
+    const monotonicUpdates: Record<string, number> = Object.create(null)
     let nextReadSeqs: Record<string, number> | undefined
     for (const { sessionId, rolloutId, completionSeq } of entries) {
       if (completionSeq <= 0) continue
       const key = sessionReadKey(apiBase, sessionId, rolloutId)
-      const stored = Number(localStorage.getItem(STORAGE_PREFIX + key))
-      const persisted = Number.isSafeInteger(stored) && stored > 0 ? stored : 0
+      const persisted = stored[key] ?? 0
       const active = (nextReadSeqs ?? current)[key] ?? 0
       const next = Math.max(active, persisted, completionSeq)
       // Reverting keeps the session ID but starts a new sequence space.
-      if (next > persisted)
-        localStorage.setItem(STORAGE_PREFIX + key, String(next))
+      if (next > persisted) monotonicUpdates[STORAGE_PREFIX + key] = next
       if (next > active) {
         nextReadSeqs ??= { ...current }
         nextReadSeqs[key] = next
       }
     }
+    if (Object.keys(monotonicUpdates).length > 0) {
+      updateClientStateMax(monotonicUpdates)
+    }
     if (nextReadSeqs !== undefined) set({ readSeqs: nextReadSeqs })
   },
   syncFromStorage() {
-    const stored = initialReadSeqs()
+    const stored = readStoredSeqs()
     const current = get().readSeqs
-    const readSeqs = { ...stored }
+    const readSeqs: Record<string, number> = { ...stored }
+    const monotonicUpdates: Record<string, number> = Object.create(null)
     for (const [key, seq] of Object.entries(current)) {
-      readSeqs[key] = Math.max(seq, stored[key] ?? 0)
+      const merged = Math.max(seq, stored[key] ?? 0)
+      readSeqs[key] = merged
       // Concurrent writes of the same session converge on the highest read.
-      if (seq > (stored[key] ?? 0))
-        localStorage.setItem(STORAGE_PREFIX + key, String(seq))
+      if (seq > (stored[key] ?? 0)) monotonicUpdates[STORAGE_PREFIX + key] = seq
     }
-    if (Object.entries(readSeqs).some(([key, seq]) => current[key] !== seq))
-      set({ readSeqs })
+    if (Object.keys(monotonicUpdates).length > 0) {
+      updateClientStateMax(monotonicUpdates)
+    }
+    const keys = new Set([...Object.keys(current), ...Object.keys(readSeqs)])
+    for (const key of keys) {
+      if (current[key] !== readSeqs[key]) {
+        set({ readSeqs })
+        return
+      }
+    }
   },
 }))
+
+subscribeClientState((changedKeys) => {
+  if (
+    changedKeys !== undefined &&
+    ![...changedKeys].some((key) => key.startsWith(STORAGE_PREFIX))
+  ) {
+    return
+  }
+  const stored = readStoredSeqs()
+  const current = useSessionReadStore.getState().readSeqs
+  const keys = new Set([...Object.keys(current), ...Object.keys(stored)])
+  for (const key of keys) {
+    if (current[key] !== stored[key]) {
+      useSessionReadStore.setState({ readSeqs: stored })
+      return
+    }
+  }
+})

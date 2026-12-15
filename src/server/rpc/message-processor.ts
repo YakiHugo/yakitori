@@ -6,6 +6,7 @@ import type {
 import type { BrowserControl } from "../browser-control.ts"
 import { browserOwnerChangedMethod } from "../../protocol/rpc-wire.ts"
 import type { ChatGPTConnections } from "../chatgpt-connections.ts"
+import type { ClientStateStore } from "../client-state-store.ts"
 import type { ComputerControl } from "../computer-control.ts"
 // Injection mirrors createYakitoriHttpServer so the production wiring stage
 // stays mechanical.
@@ -95,6 +96,7 @@ export type MessageProcessorOptions = Readonly<{
     refresh?: boolean,
   ) => Promise<ApiReadSubscriptionResponse>
   userConfig?: UserConfigStore
+  clientState?: ClientStateStore
   availableProviders?: readonly string[]
   reportOperationalFailure?: OperationalFailureReporter
   userAgent?: string
@@ -149,6 +151,7 @@ export class MessageProcessor {
       ) => Promise<ApiReadSubscriptionResponse>)
     | undefined
   private readonly userConfig: UserConfigStore | undefined
+  private readonly clientState: ClientStateStore | undefined
   private readonly computerControl: ComputerControl | undefined
   private readonly browserControl: BrowserControl | undefined
   private readonly computerPreview: ComputerPreviewService | undefined
@@ -181,6 +184,7 @@ export class MessageProcessor {
     this.providers = options.providers
     this.subscriptionUsage = options.subscriptionUsage
     this.userConfig = options.userConfig
+    this.clientState = options.clientState
     this.computerControl = options.computerControl
     this.browserControl = options.browserControl
     this.computerPreview = options.computerPreview
@@ -402,6 +406,7 @@ export class MessageProcessor {
       previewModel: this.previewModel,
       subscriptionUsage: this.subscriptionUsage,
       userConfig: this.userConfig,
+      clientState: this.clientState,
       ...(this.computerControl === undefined
         ? {}
         : { computerControl: this.computerControl }),

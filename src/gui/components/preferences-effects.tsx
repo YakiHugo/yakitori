@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect } from "react"
 import { startCompletionNotifications } from "../completion-notifications.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
+import { startClientStateSync } from "../store/client-state-store.ts"
 import {
   type Preferences,
   usePreferencesStore,
@@ -21,21 +22,34 @@ export function applyAppearance(
 export function PreferencesEffects() {
   const { locale, t } = useTranslation()
   const appearance = usePreferencesStore((state) => state.appearance)
-  const apiBase = useSessionStore((state) => state.apiBase)
-  useEffect(
-    () =>
-      startCompletionNotifications(
-        getAppRpcClient(apiBase),
-        apiBase,
-        (target) => {
-          void openCompletion(target).catch((error: unknown) => {
-            if (useSessionStore.getState().apiBase === apiBase)
-              useSessionStore.setState({ message: String(error) })
-          })
-        },
-      ),
-    [apiBase],
+  const hydratePreferences = usePreferencesStore(
+    (state) => state.hydratePreferences,
   )
+  const apiBase = useSessionStore((state) => state.apiBase)
+  useEffect(() => {
+    const client = getAppRpcClient(apiBase)
+    const sync = () => {
+      void hydratePreferences(apiBase).catch(() => {})
+    }
+    sync()
+    const stopConfig = client.subscribeToConfigChanges?.(sync) ?? (() => {})
+    const stopClientState = startClientStateSync(apiBase)
+    const stopCompletions = startCompletionNotifications(
+      client,
+      apiBase,
+      (target) => {
+        void openCompletion(target).catch((error: unknown) => {
+          if (useSessionStore.getState().apiBase === apiBase)
+            useSessionStore.setState({ message: String(error) })
+        })
+      },
+    )
+    return () => {
+      stopConfig()
+      stopClientState()
+      stopCompletions()
+    }
+  }, [apiBase, hydratePreferences])
   useLayoutEffect(() => {
     document.documentElement.lang = locale
     window.yakitoriDesktop?.setLocale?.(locale)

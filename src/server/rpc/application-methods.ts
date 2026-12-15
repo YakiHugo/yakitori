@@ -15,6 +15,13 @@ import type {
   SidebarChangedNotification,
 } from "../../protocol/rpc-methods.ts"
 import {
+  CLIENT_STATE_MAX_BATCH_SIZE,
+  CLIENT_STATE_MAX_KEY_LENGTH,
+  CLIENT_STATE_MAX_VALUE_LENGTH,
+  type ClientStateWriteParams,
+} from "../../protocol/client-state.ts"
+import {
+  clientStateChangedMethod,
   projectChangedMethod,
   sidebarChangedMethod,
 } from "../../protocol/rpc-wire.ts"
@@ -1195,6 +1202,49 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     },
   },
   {
+    method: "clientState/read",
+    scope: () => ({ kind: "globalSharedRead", name: "client-state" }),
+    async invoke(params, context) {
+      if (context.clientState === undefined)
+        throw unavailable("clientState/read")
+      requireParamsRecord(params ?? {}, "clientState/read")
+      return {
+        result: {
+          entries: context.clientState.read(),
+        },
+      }
+    },
+  },
+  {
+    method: "clientState/write",
+    scope: () => ({ kind: "global", name: "client-state" }),
+    async invoke(params, context) {
+      if (context.clientState === undefined)
+        throw unavailable("clientState/write")
+      const record = requireParamsRecord(params, "clientState/write")
+      const entries = parseClientStateEntries(record.entries)
+      const monotonicMax = parseClientStateMonotonic(record.monotonicMax)
+      const writeInput: ClientStateWriteParams = {
+        ...(entries === undefined ? {} : { entries }),
+        ...(monotonicMax === undefined ? {} : { monotonicMax }),
+      }
+      if (
+        Object.keys(entries ?? {}).length +
+          Object.keys(monotonicMax ?? {}).length >
+        CLIENT_STATE_MAX_BATCH_SIZE
+      ) {
+        throw invalidParams("clientState/write batch exceeds maximum size.")
+      }
+      const { entries: next, changed } = context.clientState.write(writeInput)
+      if (Object.keys(changed).length > 0) {
+        context.broadcastNotification(clientStateChangedMethod, { changed })
+      }
+      return {
+        result: { entries: next },
+      }
+    },
+  },
+  {
     method: "userPreference/write",
     scope: () => ({ kind: "global", name: "config" }),
     async invoke(params, context) {
@@ -1216,3 +1266,58 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     },
   },
 ]
+
+function isValidClientStateKey(key: string): boolean {
+  return (
+    key.length > 0 &&
+    key.length <= CLIENT_STATE_MAX_KEY_LENGTH &&
+    key !== "__proto__" &&
+    key !== "constructor" &&
+    key !== "prototype"
+  )
+}
+
+function parseClientStateEntries(
+  value: unknown,
+): Record<string, string | null> | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw invalidParams("entries must be an object.")
+  }
+  const parsed: Record<string, string | null> = Object.create(null)
+  for (const [key, entry] of Object.entries(value)) {
+    if (!isValidClientStateKey(key)) {
+      throw invalidParams("entries contains an invalid key.")
+    }
+    if (
+      entry !== null &&
+      (typeof entry !== "string" || entry.length > CLIENT_STATE_MAX_VALUE_LENGTH)
+    ) {
+      throw invalidParams(`entries.${key} must be a string or null.`)
+    }
+    parsed[key] = entry
+  }
+  return parsed
+}
+
+function parseClientStateMonotonic(
+  value: unknown,
+): Record<string, number> | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw invalidParams("monotonicMax must be an object.")
+  }
+  const parsed: Record<string, number> = Object.create(null)
+  for (const [key, entry] of Object.entries(value)) {
+    if (!isValidClientStateKey(key)) {
+      throw invalidParams("monotonicMax contains an invalid key.")
+    }
+    if (typeof entry !== "number" || !Number.isSafeInteger(entry) || entry <= 0) {
+      throw invalidParams(
+        `monotonicMax.${key} must be a positive safe integer.`,
+      )
+    }
+    parsed[key] = entry
+  }
+  return parsed
+}

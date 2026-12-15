@@ -76,6 +76,8 @@ for (const [width, height] of [
             effective: {},
             layers: [{ source: "user", path: "/config", version: "version" }],
           }
+        } else if (method === "clientState/read") {
+          result = { entries: {} }
         } else if (method === "initialize" || method === "initialized")
           result = {}
         else throw new Error(`Unexpected ${method}`)
@@ -212,12 +214,6 @@ test("Chinese dark mode keeps missing prices visible, preserves empty-period con
   await page.setViewportSize({ width: 1440, height: 900 })
   const asOf = new Date(2026, 9, 3, 14)
   await page.clock.setFixedTime(asOf)
-  await page.addInitScript(() => {
-    localStorage.setItem(
-      "yakitori.preferences",
-      JSON.stringify({ language: "zh-CN", appearance: "dark" }),
-    )
-  })
   await page.routeWebSocket("**/rpc", (socket) =>
     socket.onMessage((message) => {
       const { id, method, params } = JSON.parse(String(message)) as {
@@ -226,7 +222,16 @@ test("Chinese dark mode keeps missing prices visible, preserves empty-period con
         params: { range?: number }
       }
       let result: unknown = {}
-      if (method === "usage/read") {
+      if (method === "config/read") {
+        result = {
+          configuration: {
+            preferences: { language: "zh-CN", appearance: "dark" },
+          },
+          effective: {},
+          origins: {},
+          layers: [],
+        }
+      } else if (method === "usage/read") {
         result = {
           usage:
             params.range === 7
@@ -237,6 +242,8 @@ test("Chinese dark mode keeps missing prices visible, preserves empty-period con
         result = {
           providers: [{ id: "work", configuration: { enabled: true } }],
         }
+      } else if (method === "clientState/read") {
+        result = { entries: {} }
       } else if (method === "engine/list") {
         result = { engines: [] }
       } else if (method === "subscription/read") {

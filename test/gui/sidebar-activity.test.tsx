@@ -17,10 +17,16 @@ import {
   getAppRpcClient,
 } from "../../src/gui/lib/rpc-client.ts"
 import {
+  ACTIVITY_OPTIONS_STATE_KEY,
   activityTimeBucket,
   buildActivitySections,
   defaultActivityOptions,
 } from "../../src/gui/lib/sidebar-activity.ts"
+import {
+  getClientState,
+  resetClientStateForTests,
+  setClientState,
+} from "../../src/gui/store/client-state-store.ts"
 import { useEngineStore } from "../../src/gui/store/engine-store.ts"
 import {
   useSessionStore,
@@ -88,6 +94,7 @@ function externalSession(
 
 beforeEach(() => {
   localStorage.clear()
+  resetClientStateForTests()
   useSessionReadStore.setState({ readSeqs: {} })
   useSessionStore.setState(createInitialSessionState())
   useSidebarStore.setState(createInitialSidebarState())
@@ -264,13 +271,13 @@ describe("sidebar Activity View UI", () => {
       name: "Turn off activity view",
     })
     expect(activeToggle.getAttribute("aria-pressed")).toBe("true")
-    expect(localStorage.getItem("yakitori.sidebarActivityView")).toBe("true")
+    expect(getClientState("sidebarActivityView")).toBe("true")
     expect(screen.queryByText("Projects")).toBeNull()
     expect(loadSessions).toHaveBeenCalledWith(undefined)
     expect(screen.getByText("Active project session")).toBeDefined()
 
     await user.click(activeToggle)
-    expect(localStorage.getItem("yakitori.sidebarActivityView")).toBe("false")
+    expect(getClientState("sidebarActivityView")).toBe("false")
     expect(screen.getByText("Projects")).toBeDefined()
   })
 
@@ -455,8 +462,8 @@ describe("sidebar Activity View UI", () => {
   })
 
   it("confirms only original attention chats that still match the saved project", async () => {
-    localStorage.setItem(
-      "yakitori.sidebarActivityOptions",
+    setClientState(
+      ACTIVITY_OPTIONS_STATE_KEY,
       JSON.stringify({ projectId: "a", showPinned: true }),
     )
     const a = nativeSession("a1", "Archive me", {
@@ -597,8 +604,8 @@ describe("sidebar Activity View UI", () => {
   })
 
   it("marks filtered pinned and off-page replies together and leaves the timeline at its current page", async () => {
-    localStorage.setItem(
-      "yakitori.sidebarActivityOptions",
+    setClientState(
+      ACTIVITY_OPTIONS_STATE_KEY,
       JSON.stringify({ projectId: "a", showPinned: true }),
     )
     const pin = nativeSession("pin", "Pinned unread", {

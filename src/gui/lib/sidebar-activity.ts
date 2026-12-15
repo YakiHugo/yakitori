@@ -6,6 +6,11 @@ import {
 } from "../components/session-status.tsx"
 import type { Locale } from "../i18n/locale.ts"
 import type { Translate } from "../i18n/messages.ts"
+import {
+  getClientState,
+  removeClientState,
+  setClientState,
+} from "../store/client-state-store.ts"
 import type { SessionReadMark } from "../store/session-read-store.ts"
 import {
   allSessionsListKey,
@@ -46,12 +51,12 @@ export const defaultActivityOptions: ActivityOptions = {
   engineId: undefined,
 }
 
-const OPTIONS_STORAGE_KEY = "yakitori.sidebarActivityOptions"
+export const ACTIVITY_OPTIONS_STATE_KEY = "sidebarActivityOptions"
 const MS_PER_DAY = 86_400_000
 const archivedListKey = sessionListKey(undefined, { archived: true })
 
 export function readActivityOptions(): ActivityOptions {
-  const raw = globalThis.localStorage?.getItem(OPTIONS_STORAGE_KEY)
+  const raw = getClientState(ACTIVITY_OPTIONS_STATE_KEY)
   if (!raw) return defaultActivityOptions
   try {
     const parsed: unknown = JSON.parse(raw)
@@ -73,10 +78,10 @@ export function readActivityOptions(): ActivityOptions {
 
 export function writeActivityOptions(options: ActivityOptions): void {
   if (!hasNonDefaultActivityOptions(options)) {
-    globalThis.localStorage?.removeItem(OPTIONS_STORAGE_KEY)
+    removeClientState(ACTIVITY_OPTIONS_STATE_KEY)
     return
   }
-  globalThis.localStorage?.setItem(OPTIONS_STORAGE_KEY, JSON.stringify(options))
+  setClientState(ACTIVITY_OPTIONS_STATE_KEY, JSON.stringify(options))
 }
 
 export function isActivityFiltered(options: ActivityOptions): boolean {

@@ -34,6 +34,11 @@ import {
   workspaceDockMinWidth,
   workspaceMinWidth,
 } from "../lib/workbench-layout.ts"
+import {
+  getClientState,
+  setClientState,
+  subscribeClientState,
+} from "../store/client-state-store.ts"
 import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
 import {
   useProvidersStore,
@@ -93,6 +98,15 @@ function isEngineStepEvent(event: EngineEvent | undefined): boolean {
   )
 }
 
+function readSavedSidebarOpen(): boolean {
+  return getClientState("sidebarOpen") !== "false"
+}
+
+function readSavedWorkspaceSplit(): number | undefined {
+  const saved = Number(getClientState("workspaceSplit"))
+  return saved > 0 && saved < 1 ? saved : undefined
+}
+
 export function WorkspaceFrame({
   children,
   heading,
@@ -105,9 +119,16 @@ export function WorkspaceFrame({
   usageTarget?: UsageTarget | undefined
 }>) {
   const { t } = useTranslation()
-  const [dockedSidebarOpen, setDockedSidebarOpen] = useState(
-    () => localStorage.getItem("yakitori.sidebarOpen") !== "false",
+  const [dockedSidebarOpen, setDockedSidebarOpenState] = useState(
+    readSavedSidebarOpen,
   )
+  const setDockedSidebarOpen = (next: boolean | ((value: boolean) => boolean)) => {
+    setDockedSidebarOpenState((previous) => {
+      const resolved = typeof next === "function" ? next(previous) : next
+      setClientState("sidebarOpen", String(resolved))
+      return resolved
+    })
+  }
   const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false)
   const presentation = useWorkspaceStore(selectWorkspacePresentation)
   const { open: workspaceOpen, expanded, activeId } = presentation
@@ -413,10 +434,9 @@ export function WorkspaceFrame({
     1,
     shellWidth - (sidebarOpen && !sidebarOverlay ? sidebarWidth : 0),
   )
-  const [widthRatio, setWidthRatio] = useState<number | undefined>(() => {
-    const saved = Number(localStorage.getItem("yakitori.workspaceSplit"))
-    return saved > 0 && saved < 1 ? saved : undefined
-  })
+  const [widthRatio, setWidthRatio] = useState<number | undefined>(
+    readSavedWorkspaceSplit,
+  )
   const minimumWidth = Math.min(workspaceMinWidth, available)
   const maximumWidth = Math.max(minimumWidth, available - mainConversationMinWidth)
   const defaultWidth = Math.min(
@@ -639,12 +659,22 @@ export function WorkspaceFrame({
   }, [])
 
   useEffect(() => {
-    localStorage.setItem("yakitori.sidebarOpen", String(dockedSidebarOpen))
-  }, [dockedSidebarOpen])
+    return subscribeClientState((changedKeys) => {
+      if (changedKeys === undefined || changedKeys.has("sidebarOpen")) {
+        setDockedSidebarOpenState(readSavedSidebarOpen())
+      }
+      if (
+        !resizing &&
+        (changedKeys === undefined || changedKeys.has("workspaceSplit"))
+      ) {
+        setWidthRatio(readSavedWorkspaceSplit())
+      }
+    })
+  }, [resizing])
 
   useEffect(() => {
     if (!resizing && widthRatio !== undefined)
-      localStorage.setItem("yakitori.workspaceSplit", String(widthRatio))
+      setClientState("workspaceSplit", String(widthRatio))
   }, [widthRatio, resizing])
   useEffect(() => {
     if (!canOpenOverview) setOverviewOpen(false)

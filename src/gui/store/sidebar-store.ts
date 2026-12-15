@@ -6,17 +6,22 @@ import type {
 } from "../../protocol/application.ts"
 import type { EngineSessionSummary } from "../../protocol/engine.ts"
 import {
+  getClientState,
+  setClientState,
+  subscribeClientState,
+} from "./client-state-store.ts"
+import { type SessionStoreData, sessionTaskError } from "./session-state.ts"
+import type { ThreadGoal } from "../../protocol/goal.ts"
+import type { SessionSidebar, SidebarChange } from "../../protocol/sidebar.ts"
+import {
   externalWorkbenchSession,
   type WorkbenchSession,
 } from "../../protocol/workbench.ts"
-import type { ThreadGoal } from "../../protocol/goal.ts"
-import type { SessionSidebar, SidebarChange } from "../../protocol/sidebar.ts"
 import {
   ApiRequestError,
   type AppRpcClient,
   getAppRpcClient,
 } from "../lib/rpc-client.ts"
-import { type SessionStoreData, sessionTaskError } from "./session-state.ts"
 
 // The sidebar loads each expanded Project's sessions independently; the empty
 // key holds the All sessions view, including sessions without a live project.
@@ -118,15 +123,13 @@ export type SidebarStore = SidebarData & {
 export function createInitialSidebarState(): SidebarData {
   return {
     sidebar: { sections: [], entries: {} },
-    collapsedSections: initialCollapsedFlags("yakitori.collapsedSections"),
+    collapsedSections: initialCollapsedFlags("collapsedSections"),
     projects: [],
     projectsError: undefined,
     sessionsByProject: {},
     currentProject: undefined,
-    collapsedProjects: initialCollapsedFlags("yakitori.collapsedProjects"),
-    activityView:
-      globalThis.localStorage?.getItem("yakitori.sidebarActivityView") ===
-      "true",
+    collapsedProjects: initialCollapsedFlags("collapsedProjects"),
+    activityView: getClientState("sidebarActivityView") === "true",
   }
 }
 type NavigationSnapshot = Pick<SidebarData, "sidebar" | "sessionsByProject"> & {
@@ -422,8 +425,8 @@ export function findSessionSummary(
 }
 
 function initialCollapsedFlags(storageKey: string): Record<string, boolean> {
-  const raw = globalThis.localStorage.getItem(storageKey)
-  if (raw === null) return {}
+  const raw = getClientState(storageKey)
+  if (raw === undefined) return {}
   try {
     const parsed: unknown = JSON.parse(raw)
     if (
@@ -444,10 +447,7 @@ function initialCollapsedFlags(storageKey: string): Record<string, boolean> {
 export function persistCollapsedProjects(
   collapsedProjects: Readonly<Record<string, boolean>>,
 ): void {
-  globalThis.localStorage.setItem(
-    "yakitori.collapsedProjects",
-    JSON.stringify(collapsedProjects),
-  )
+  setClientState("collapsedProjects", JSON.stringify(collapsedProjects))
 }
 
 export function createSidebarRevisions() {
@@ -502,7 +502,7 @@ export function createSidebarStore(
   } = revisions
   const { runTask } = host
   const engineSummaries = new Map<string, EngineSessionSummary>()
-  return create<SidebarStore>()((set, get) => {
+  const store = create<SidebarStore>()((set, get) => {
     const snapshot = () => ({
       ...get(),
       selectedSession: host.read().selectedSession,
@@ -689,10 +689,7 @@ export function createSidebarStore(
       setActivityView(open) {
         if (get().activityView === open) return
         set({ activityView: open })
-        globalThis.localStorage?.setItem(
-          "yakitori.sidebarActivityView",
-          String(open),
-        )
+        setClientState("sidebarActivityView", String(open))
       },
       toggleActivityView() {
         get().setActivityView(!get().activityView)
@@ -968,10 +965,7 @@ export function createSidebarStore(
         if (open) delete collapsedSections[sectionId]
         else collapsedSections[sectionId] = true
         set({ collapsedSections })
-        globalThis.localStorage.setItem(
-          "yakitori.collapsedSections",
-          JSON.stringify(collapsedSections),
-        )
+        setClientState("collapsedSections", JSON.stringify(collapsedSections))
       },
       loadSidebar: async () => {
         const revision = ++revisions.sidebarReadRevision
@@ -1058,8 +1052,7 @@ export function createSidebarStore(
               ),
             )
             persistCollapsedProjects(collapsedProjects)
-            const remembered =
-              globalThis.localStorage.getItem("yakitori.project")
+            const remembered = getClientState("activeProject")
             // An empty remembered value is an explicit "No project" choice
             // (written by setNewSessionProject/selectSession); only a missing
             // key falls back to the first project.
@@ -1069,7 +1062,7 @@ export function createSidebarStore(
                 ? state.currentProject
                 : remembered === ""
                   ? undefined
-                  : remembered !== null && liveIds.has(remembered)
+                  : remembered !== undefined && liveIds.has(remembered)
                     ? remembered
                     : projects[0]?.id
             return {
@@ -1139,7 +1132,7 @@ export function createSidebarStore(
             ),
           }))
           persistCollapsedProjects(get().collapsedProjects)
-          globalThis.localStorage.setItem("yakitori.project", project.id)
+          setClientState("activeProject", project.id)
           openedId = project.id
         })
         host.markAction("project-open", false)
@@ -1249,4 +1242,32 @@ export function createSidebarStore(
       },
     }
   })
+  subscribeClientState((changedKeys) => {
+    if (
+      changedKeys !== undefined &&
+      !changedKeys.has("collapsedSections") &&
+      !changedKeys.has("collapsedProjects") &&
+      !changedKeys.has("sidebarActivityView")
+    ) {
+      return
+    }
+    const nextSections = initialCollapsedFlags("collapsedSections")
+    const nextProjects = initialCollapsedFlags("collapsedProjects")
+    const nextActivity = getClientState("sidebarActivityView") === "true"
+    const current = store.getState()
+    if (
+      JSON.stringify(current.collapsedSections) !==
+        JSON.stringify(nextSections) ||
+      JSON.stringify(current.collapsedProjects) !==
+        JSON.stringify(nextProjects) ||
+      current.activityView !== nextActivity
+    ) {
+      store.setState({
+        collapsedSections: nextSections,
+        collapsedProjects: nextProjects,
+        activityView: nextActivity,
+      })
+    }
+  })
+  return store
 }

@@ -8,6 +8,7 @@ import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { questionAnswerMemory } from "../question-answer-memory.ts"
 import type { SessionContext } from "./session-context.ts"
 import type { SessionStoreActions } from "./session-state.ts"
+import { setClientState } from "./client-state-store.ts"
 import { executionViewKey } from "./session-stream-cache.ts"
 export function createSessionComposerActions(
   context: SessionContext,
@@ -167,8 +168,5 @@ function sameModelSelection(
 export function persistModelSelections(
   modelSelections: Readonly<Record<string, ModelSelection>>,
 ): void {
-  globalThis.localStorage.setItem(
-    "yakitori.modelSelections",
-    JSON.stringify(modelSelections),
-  )
+  setClientState("modelSelections", JSON.stringify(modelSelections))
 }

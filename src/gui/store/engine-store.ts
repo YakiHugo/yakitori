@@ -37,12 +37,18 @@ import {
   getAppRpcClient,
 } from "../lib/rpc-client.ts"
 import { useSessionStore, useSidebarStore } from "./renderer-stores.ts"
+import {
+  getClientState,
+  readActiveSessionRecord,
+  removeClientState,
+  setClientState,
+  writeActiveSessionRecord,
+} from "./client-state-store.ts"
 import { createDraftThreadId } from "./session-state.ts"
 import { removeThreadScope } from "./thread-scope-store.ts"
 import { useWorkspaceStore } from "./workspace-store.ts"
 
-const selectionKey = "yakitori.engineSession"
-const pendingKey = (sessionId: string) => `yakitori.enginePending:${sessionId}`
+const pendingKey = (sessionId: string) => `enginePending:${sessionId}`
 type PendingEngineInput = Readonly<{
   requestId: string
   text?: string
@@ -52,7 +58,7 @@ type PendingEngineInput = Readonly<{
 const sendingRequests = new Set<string>()
 
 function pendingInput(sessionId: string): PendingEngineInput | undefined {
-  const stored = localStorage.getItem(pendingKey(sessionId))
+  const stored = getClientState(pendingKey(sessionId))
   if (!stored) return undefined
   if (!stored.startsWith("{")) return { requestId: stored }
   let input: unknown
@@ -95,7 +101,7 @@ function resolveMissingReceipt(
   const pending = pendingInput(id)
   if (!pending || pending.requestId !== requestId)
     return { pendingRequestId: undefined }
-  if (pending.text === undefined) localStorage.removeItem(pendingKey(id))
+  if (pending.text === undefined) removeClientState(pendingKey(id))
   const recovered =
     pending.text !== undefined &&
     !hasInputDraft(state.draft) &&
@@ -178,11 +184,8 @@ function createReceiptKey(
   ])
 }
 
-function preferenceKey(
-  engineId: string,
-  apiBase = useSessionStore.getState().apiBase,
-) {
-  return JSON.stringify(["yakitori.enginePreferences.v1", apiBase, engineId])
+function preferenceKey(engineId: string, _apiBase?: string) {
+  return JSON.stringify(["enginePreferences.v1", engineId])
 }
 
 // The client may answer approvals for this project. Never carry that decision
@@ -190,15 +193,10 @@ function preferenceKey(
 function approvalModeKey(
   engineId: string,
   projectId: string | undefined,
-  apiBase = useSessionStore.getState().apiBase,
+  _apiBase?: string,
 ) {
   if (!projectId) return undefined
-  return JSON.stringify([
-    "yakitori.engineApprovalMode.v1",
-    apiBase,
-    engineId,
-    projectId,
-  ])
+  return JSON.stringify(["engineApprovalMode.v1", engineId, projectId])
 }
 
 export function enginePreferences(
@@ -247,7 +245,7 @@ function storeEngineChoices(
     value,
     explicit: false,
   }))
-  localStorage.setItem(key, JSON.stringify(preferences))
+  setClientState(key, JSON.stringify(preferences))
   pendingModeChanges.delete(key)
   useEngineStore.setState((state) => ({
     enginePreferences: { ...state.enginePreferences, [key]: preferences },
@@ -278,7 +276,7 @@ export function rememberDraftEnginePreferences(
 function readEngineChoices(key: string) {
   let preferences: EngineConfigChoice[] = []
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]")
+    const stored: unknown = JSON.parse(getClientState(key) ?? "[]")
     if (Array.isArray(stored))
       preferences = stored.flatMap((choice) =>
         typeof choice?.configId === "string" && typeof choice.value === "string"
@@ -485,7 +483,9 @@ export function clearEngineSelection() {
   revision += 1
   stream?.close()
   stream = undefined
-  localStorage.removeItem(selectionKey)
+  if (readActiveSessionRecord()?.kind === "engine") {
+    writeActiveSessionRecord(undefined)
+  }
   useEngineStore.setState({
     engineId: undefined,
     draftProjectId: undefined,
@@ -506,11 +506,7 @@ export function clearEngineSelection() {
   })
 }
 function preferredEngineKey(projectId: string | undefined): string {
-  return JSON.stringify([
-    "yakitori.newSessionEngine",
-    useSessionStore.getState().apiBase,
-    projectId ?? null,
-  ])
+  return JSON.stringify(["newSessionEngine", projectId ?? null])
 }
 export function chooseNewEngine(
   engineId: string,
@@ -522,10 +518,10 @@ export function chooseNewEngine(
   useSessionStore.getState().clearSessionSelection(project)
   const { projectId } = project
   if (!engineId || engineId === "yakitori") {
-    localStorage.setItem(preferredEngineKey(projectId), "yakitori")
+    setClientState(preferredEngineKey(projectId), "yakitori")
     return
   }
-  localStorage.setItem(preferredEngineKey(projectId), engineId)
+  setClientState(preferredEngineKey(projectId), engineId)
   const cwd = useSidebarStore
     .getState()
     .projects.find((entry) => entry.id === projectId)?.roots[0]
@@ -609,7 +605,7 @@ export function startNewEngineSession(
   const state = useEngineStore.getState()
   const id =
     engineId ??
-    localStorage.getItem(preferredEngineKey(project.projectId)) ??
+    getClientState(preferredEngineKey(project.projectId)) ??
     (project.projectId === useSidebarStore.getState().currentProject
       ? state.engineId
       : undefined)
@@ -637,7 +633,7 @@ export function startNewEngineSession(
   }
   clearEngineSelection()
   if (engineId === "yakitori")
-    localStorage.setItem(preferredEngineKey(project.projectId), engineId)
+    setClientState(preferredEngineKey(project.projectId), engineId)
   useSessionStore.getState().setNewSessionProject(project.projectId)
   useSessionStore.getState().startNewSession(project.projectId)
 }
@@ -660,7 +656,7 @@ export async function selectEngineSession(
       state.drafts[draftKey(session.engineId, session.id)] ??
       textInputDraft(""),
   }))
-  localStorage.setItem(selectionKey, session.id)
+  writeActiveSessionRecord({ kind: "engine", sessionId: session.id })
   await refreshEngineSelection()
 }
 
@@ -668,7 +664,7 @@ export function forgetEngineSession(
   session: Pick<EngineSessionSummary, "id" | "engineId">,
 ) {
   if (useEngineStore.getState().sessionId === session.id) clearEngineSelection()
-  localStorage.removeItem(pendingKey(session.id))
+  removeClientState(pendingKey(session.id))
   useEngineStore.setState((state) => {
     const drafts = { ...state.drafts }
     const sessionThreadIds = { ...state.sessionThreadIds }
@@ -745,7 +741,7 @@ async function refreshEngineSelection(
             resolved &&
             pendingInput(id)?.requestId === current.pendingRequestId
           )
-            localStorage.removeItem(pendingKey(id))
+            removeClientState(pendingKey(id))
           const stopping =
             current.stopping && current.stoppingTurnId === view.activeTurnId
           // A read can confirm admission even when the send response was
@@ -792,7 +788,9 @@ export async function initializeEngineSessions(
   const rpc = client()
   const startupRevision = revision
   let fallbackId = startupSession?.id
-  let restore = localStorage.getItem(selectionKey)
+  const remembered = readActiveSessionRecord()
+  let restore: string | null =
+    remembered?.kind === "engine" ? remembered.sessionId : null
   const refreshCatalog = async () => {
     const read = ++catalogRevision
     const priorSelection = useEngineStore.getState()
@@ -837,17 +835,19 @@ export async function initializeEngineSessions(
           engineId: current.engineId,
         })
       useEngineStore.setState({ engines, sessions: [...merged.values()] })
-      if (
-        startupRevision === revision &&
-        localStorage.getItem(selectionKey) === restore
-      ) {
+      const currentRemembered = readActiveSessionRecord()
+      const currentRestore =
+        currentRemembered?.kind === "engine"
+          ? currentRemembered.sessionId
+          : null
+      if (startupRevision === revision && currentRestore === restore) {
         const session =
           (restore ? merged.get(restore) : undefined) ??
           (fallbackId ? merged.get(fallbackId) : undefined)
         if (session && session.id !== selection.sessionId)
           await selectEngineSession(session)
         else if (!session && restore !== null)
-          localStorage.removeItem(selectionKey)
+          writeActiveSessionRecord(undefined)
       }
       restore = null
       fallbackId = undefined
@@ -982,7 +982,7 @@ export async function sendEngineInput(
       sessionId = session.id
       if (sessionStorage.getItem(receiptKey) === requestId)
         sessionStorage.removeItem(receiptKey)
-      localStorage.setItem(selectionKey, sessionId)
+      writeActiveSessionRecord({ kind: "engine", sessionId })
       const draftAtCreation = readNewSessionDraft()
       setNewSessionDraft(textInputDraft(""))
       const boundThreadId = state.threadId ?? session.id
@@ -1027,7 +1027,7 @@ export async function sendEngineInput(
       ...(content === undefined ? {} : { content }),
       ...(sendMode === undefined ? {} : { mode: sendMode }),
     }
-    localStorage.setItem(pendingKey(sessionId), JSON.stringify(submission))
+    setClientState(pendingKey(sessionId), JSON.stringify(submission))
     if (!retry) newSubmission = { sessionId, requestId }
     sendingRequests.add(requestId)
     useEngineStore.setState({ pendingRequestId: requestId })
@@ -1038,7 +1038,7 @@ export async function sendEngineInput(
       })
       .finally(() => sendingRequests.delete(requestId))
     if (pendingInput(sessionId)?.requestId === requestId)
-      localStorage.removeItem(pendingKey(sessionId))
+      removeClientState(pendingKey(sessionId))
     if (result.status === "rejected") {
       if (
         useEngineStore.getState().sessionId === sessionId &&
@@ -1054,7 +1054,7 @@ export async function sendEngineInput(
       const parked = drafts[key]
       if (
         parked &&
-        localStorage.getItem(pendingKey(sessionId)) === null &&
+        getClientState(pendingKey(sessionId)) === undefined &&
         sameEngineDraft(parked, submittedDraft)
       )
         delete drafts[key]
@@ -1082,7 +1082,7 @@ export async function sendEngineInput(
         pendingInput(newSubmission.sessionId)?.requestId ===
           newSubmission.requestId
       )
-        localStorage.removeItem(pendingKey(newSubmission.sessionId))
+        removeClientState(pendingKey(newSubmission.sessionId))
       if (revision === captured)
         useEngineStore.setState({
           pendingRequestId: undefined,
@@ -1219,7 +1219,7 @@ export async function configureEngineSession(configId: string, value: string) {
     session?.id === sessionId
       ? approvalModeKey(engine.id, session.projectId)
       : undefined
-  const prior = approval && localStorage.getItem(approval)
+  const prior = approval ? getClientState(approval) : undefined
   const change = Symbol()
   if (approval) pendingModeChanges.set(approval, change)
   try {
@@ -1232,7 +1232,7 @@ export async function configureEngineSession(configId: string, value: string) {
     if (
       approval &&
       pendingModeChanges.get(approval) === change &&
-      localStorage.getItem(approval) === prior
+      getClientState(approval) === prior
     )
       storeEngineChoices(approval, [{ configId, value }])
     if (revision === captured) await refreshEngineSelection()

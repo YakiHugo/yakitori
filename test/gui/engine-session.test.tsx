@@ -10,6 +10,12 @@ import {
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  getClientState,
+  resetClientStateForTests,
+  setClientState,
+  writeActiveSessionRecord,
+} from "../../src/gui/store/client-state-store.ts"
 import { EngineSelector } from "../../src/gui/components/engine-selector.tsx"
 import { EngineConversation } from "../../src/gui/components/engine-session.tsx"
 import { SessionStatus } from "../../src/gui/components/session-status.tsx"
@@ -143,6 +149,7 @@ beforeEach(() => {
   request.mockReset()
   readEngineChanges.mockReset()
   localStorage.clear()
+  resetClientStateForTests()
   sessionStorage.clear()
   useEngineStore.setState({ ...initialEngineState, engines: [engine] }, true)
 })
@@ -154,9 +161,9 @@ describe("external engine workspace", () => {
     true,
   ])("keeps only an earlier unconfirmed engine send after overload (retry %s)", async (retry) => {
     const current = snapshot()
-    const key = `yakitori.enginePending:${current.session.id}`
+    const key = `enginePending:${current.session.id}`
     const prior = JSON.stringify({ requestId: "lost", text: "Try this" })
-    if (retry) localStorage.setItem(key, prior)
+    if (retry) setClientState(key, prior)
     useEngineStore.setState({
       engineId: engine.id,
       sessionId: current.session.id,
@@ -174,7 +181,7 @@ describe("external engine workspace", () => {
       pendingRequestId: undefined,
       sending: false,
     })
-    expect(localStorage.getItem(key)).toBe(retry ? prior : null)
+    expect(getClientState(key)).toBe(retry ? prior : undefined)
   })
 
   it("keeps the focused editor mounted when the first input binds the draft to a session", async () => {
@@ -1818,21 +1825,17 @@ describe("external engine workspace", () => {
     responses[0]?.({ status: "accepted", turnId: "first" })
     await first
     expect(
-      JSON.parse(
-        localStorage.getItem("yakitori.enginePending:external_session") ?? "{}",
-      ),
+      JSON.parse(getClientState("enginePending:external_session") ?? "{}"),
     ).toMatchObject({ requestId: receipts[1], text: "twice" })
     expect(useEngineStore.getState().pendingRequestId).toBe(receipts[1])
     responses[1]?.({ status: "accepted", turnId: "second" })
     await second
-    expect(
-      localStorage.getItem("yakitori.enginePending:external_session"),
-    ).toBeNull()
+    expect(getClientState("enginePending:external_session")).toBeUndefined()
   })
 
   it("recovers an unadmitted input after a reload and only resends on explicit submission", async () => {
-    localStorage.setItem(
-      "yakitori.enginePending:external_session",
+    setClientState(
+      "enginePending:external_session",
       JSON.stringify({
         requestId: "not-yet-admitted",
         text: "Recover this input",
@@ -1858,9 +1861,7 @@ describe("external engine workspace", () => {
       text: "Recover this input",
       mode: "queue",
     })
-    expect(
-      localStorage.getItem("yakitori.enginePending:external_session"),
-    ).toBeNull()
+    expect(getClientState("enginePending:external_session")).toBeUndefined()
   })
 
   it("reuses an uncertain project draft creation across reload and retires it after binding or explicitly starting over", async () => {
@@ -1939,7 +1940,7 @@ describe("external engine workspace", () => {
       sessionId: interrupted.session.id,
       draft: textInputDraft("First task"),
     })
-    localStorage.setItem("yakitori.enginePending:external_session", "old")
+    setClientState("enginePending:external_session", "old")
     request.mockImplementation(async (method) => {
       if (method === "engineSession/send")
         return { status: "accepted", turnId: "next" }
@@ -1947,9 +1948,7 @@ describe("external engine workspace", () => {
       return interrupted
     })
     await selectEngineSession(interrupted.session)
-    expect(
-      localStorage.getItem("yakitori.enginePending:external_session"),
-    ).toBeNull()
+    expect(getClientState("enginePending:external_session")).toBeUndefined()
     expect(useEngineStore.getState().draft.text).toBe("")
     render(<EngineConversation />)
     const user = userEvent.setup()
@@ -2043,15 +2042,13 @@ describe("external engine workspace", () => {
       request.mock.calls.filter(([method]) => method === "engineSession/send"),
     ).toHaveLength(1)
     expect(
-      JSON.parse(
-        localStorage.getItem("yakitori.enginePending:external_session") ?? "{}",
-      ),
+      JSON.parse(getClientState("enginePending:external_session") ?? "{}"),
     ).toMatchObject({ requestId: admission?.requestId, text: "do once" })
   })
   it("restores the saved external session ahead of a different first workbench row", async () => {
     const saved = snapshot()
     const first = { ...saved.session, id: "most_recent" }
-    localStorage.setItem("yakitori.engineSession", saved.session.id)
+    writeActiveSessionRecord({ kind: "engine", sessionId: saved.session.id })
     request.mockImplementation(async (method) => {
       if (method === "engineSession/list")
         return { sessions: [first, saved.session] }
@@ -2078,7 +2075,7 @@ describe("external engine workspace", () => {
         return { status: "accepted", turnId: "next" }
       throw new Error(`Unexpected ${method}`)
     })
-    localStorage.setItem("yakitori.engineSession", history.session.id)
+    writeActiveSessionRecord({ kind: "engine", sessionId: history.session.id })
     const boot = initializeEngineSessions()
     const changed = subscribeToEngineSessionChanges.mock.lastCall?.[0]
     if (!changed) throw new Error("Missing catalog subscription")

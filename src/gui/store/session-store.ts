@@ -14,6 +14,12 @@ import {
   type AppRpcClient,
   getAppRpcClient,
 } from "../lib/rpc-client.ts"
+import {
+  readActiveSessionRecord,
+  setClientState,
+  subscribeClientState,
+  writeActiveSessionRecord,
+} from "./client-state-store.ts"
 import type { createProvidersStore } from "./providers-store.ts"
 import {
   createSessionComposerActions,
@@ -25,6 +31,7 @@ import {
   createInitialSessionState,
   errorMessage,
   firstInputDraftSessionId,
+  readSavedModelSelections,
   resolveEffectiveModel,
   type SessionStore,
   stashSessionDraft,
@@ -295,6 +302,33 @@ export function createSessionStores(
             return
           }
         }
+        const rememberedSession = readActiveSessionRecord()
+        if (rememberedSession?.kind === "engine") {
+          const fallback = sidebarStore
+            .getState()
+            .sessionsByProject[sessionListKey(currentProject)]?.sessions.at(0)
+          return fallback && "engineId" in fallback ? fallback : undefined
+        }
+        if (rememberedSession?.kind === "native") {
+          try {
+            const response = await client.request("session/read", {
+              sessionId: rememberedSession.sessionId,
+            })
+            if (get().sessionSelectionIntentRevision !== intentRevision) return
+            if (!response.session.archived) {
+              await get().selectSession(rememberedSession.sessionId)
+              return
+            }
+          } catch (error) {
+            if (
+              !(error instanceof ApiRequestError) ||
+              error.code !== "not_found"
+            ) {
+              throw error
+            }
+          }
+          writeActiveSessionRecord(undefined)
+        }
         const session = sidebarStore
           .getState()
           .sessionsByProject[sessionListKey(currentProject)]?.sessions.at(0)
@@ -383,6 +417,7 @@ export function createSessionStores(
           commandPanel: undefined,
         })
         parkSelectedStream()
+        writeActiveSessionRecord(undefined)
         sidebarStore.setState({
           currentProject: projectId,
         })
@@ -422,7 +457,7 @@ export function createSessionStores(
             state.sessionSelectionIntentRevision + 1,
         })
         if (state.selection.sessionId === undefined) loadDraftSkills(projectId)
-        globalThis.localStorage.setItem("yakitori.project", projectId ?? "")
+        setClientState("activeProject", projectId ?? "")
       },
 
       createSession: async (title) => {
@@ -922,11 +957,9 @@ export function createSessionStores(
           })
         if (summary !== undefined) {
           sidebarStore.setState({ currentProject: summary.projectId })
-          globalThis.localStorage.setItem(
-            "yakitori.project",
-            summary.projectId ?? "",
-          )
+          setClientState("activeProject", summary.projectId ?? "")
         }
+        writeActiveSessionRecord({ kind: "native", sessionId })
         parkSelectedStream()
         const key = executionViewKey(get().apiBase, sessionId)
         const storedView = get().streamCache.executionViews.get(key)
@@ -1000,6 +1033,16 @@ export function createSessionStores(
     }
   })
   if (!sidebar) throw new Error("Session store did not initialize navigation.")
+  subscribeClientState((changedKeys) => {
+    if (changedKeys !== undefined && !changedKeys.has("modelSelections")) return
+    const nextSelections = readSavedModelSelections()
+    if (
+      JSON.stringify(session.getState().modelSelections) !==
+      JSON.stringify(nextSelections)
+    ) {
+      session.setState({ modelSelections: nextSelections })
+    }
+  })
   return { session, sidebar }
 }
 function retainedSessionDetail(

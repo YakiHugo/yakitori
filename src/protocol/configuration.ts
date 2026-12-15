@@ -1,5 +1,6 @@
 import type { ApiUserModelPreference } from "./application.ts"
 import type { AcpEngineSettings } from "./engine.ts"
+import type { Preferences } from "./preferences.ts"
 import type { ProviderConfiguration } from "./providers.ts"
 import type { UsageSourceId } from "./usage.ts"
 
@@ -17,6 +18,7 @@ export type XSearchConfiguration = Readonly<{
 }>
 
 export type ApplicationConfiguration = Readonly<{
+  preferences?: Preferences
   usage?: Readonly<{ disabledSources?: readonly UsageSourceId[] }>
   agents?: AgentConfiguration
   plugins?: Readonly<{ xSearch?: XSearchConfiguration }>

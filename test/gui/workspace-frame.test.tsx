@@ -10,6 +10,7 @@ import {
 import { userEvent } from "@testing-library/user-event"
 import { createRef, type ReactNode } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { setClientState } from "../../src/gui/store/client-state-store.ts"
 import type { BrowserPanelProps } from "../../src/gui/components/browser-panel.tsx"
 import { Composer } from "../../src/gui/components/composer.tsx"
 import { ConversationFind } from "../../src/gui/components/conversation-find.tsx"
@@ -367,7 +368,7 @@ it("resizes from the keyboard and keeps the width within its accessible bounds",
 })
 
 it("keeps the saved split proportion when the window resizes and reserves space for the conversation", () => {
-  localStorage.setItem("yakitori.workspaceSplit", "0.5")
+  setClientState("workspaceSplit", "0.5")
   measuredWidth = 1275
   render(
     <WorkspaceFrame>

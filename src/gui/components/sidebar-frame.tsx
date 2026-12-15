@@ -4,9 +4,15 @@ import {
   type Ref,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
 } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
+import {
+  getClientState,
+  setClientState,
+  subscribeClientState,
+} from "../store/client-state-store.ts"
 import type { UsageTarget } from "../lib/subscription-usage.ts"
 import {
   mainConversationMinWidth,
@@ -25,6 +31,11 @@ import { Sidebar } from "./sidebar.tsx"
 import { SidebarAccountUsage } from "./sidebar-account-usage.tsx"
 import { SidebarDragSurface } from "./sidebar-drag.tsx"
 
+function readSavedSidebarWidth(): number {
+  const saved = Number(getClientState("sidebarWidth"))
+  return Number.isFinite(saved) && saved >= 240 && saved <= 520 ? saved : 275
+}
+
 export function SidebarFrame({
   open,
   setOpen,
@@ -41,10 +52,8 @@ export function SidebarFrame({
     (state) => state.settingsSection !== undefined,
   )
   const openSettings = useUiOverlayStore((state) => state.openSettings)
-  const [preferredWidth, setPreferredWidth] = useState(() => {
-    const saved = Number(localStorage.getItem("yakitori.sidebarWidth"))
-    return Number.isFinite(saved) && saved >= 240 && saved <= 520 ? saved : 275
-  })
+  const [preferredWidth, setPreferredWidth] = useState(readSavedSidebarWidth)
+  const didResizeRef = useRef(false)
   const [windowWidth, setWindowWidth] = useState(window.innerWidth)
   const split = useWorkspaceStore((state) => {
     const { open, expanded } = selectWorkspacePresentation(state)
@@ -59,13 +68,21 @@ export function SidebarFrame({
     Math.min(520, windowWidth - reserved),
   )
   const width = Math.min(preferredWidth, maximumWidth)
-  const setWidth = (value: number) =>
+  const setWidth = (value: number) => {
+    didResizeRef.current = true
     setPreferredWidth(Math.max(minimumWidth, Math.min(maximumWidth, value)))
+  }
   const [resizing, setResizing] = useState(false)
   const [searching, setSearching] = useState(false)
   useEffect(() => {
-    if (!resizing)
-      localStorage.setItem("yakitori.sidebarWidth", String(preferredWidth))
+    return subscribeClientState((changedKeys) => {
+      if (changedKeys !== undefined && !changedKeys.has("sidebarWidth")) return
+      if (!resizing) setPreferredWidth(readSavedSidebarWidth())
+    })
+  }, [resizing])
+  useEffect(() => {
+    if (!resizing && didResizeRef.current)
+      setClientState("sidebarWidth", String(preferredWidth))
   }, [preferredWidth, resizing])
   useLayoutEffect(() => {
     document.documentElement.style.setProperty("--sidebar-width", `${width}px`)
@@ -158,7 +175,10 @@ export function SidebarFrame({
           aria-valuemax={maximumWidth}
           aria-valuenow={width}
           className="sidebar-resize"
-          onDoubleClick={() => setPreferredWidth(275)}
+          onDoubleClick={() => {
+            didResizeRef.current = true
+            setPreferredWidth(275)
+          }}
           onKeyDown={(event) => {
             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
             event.preventDefault()

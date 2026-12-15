@@ -13,6 +13,15 @@ import {
   xSearchModels,
 } from "../protocol/configuration.ts"
 import { isUsageSourceId } from "../protocol/usage.ts"
+import {
+  defaultPreferences,
+  isAppearance,
+  isDictationLocale,
+  isNotificationMode,
+  isPreferenceLanguage,
+  isSendShortcut,
+  type Preferences,
+} from "../protocol/preferences.ts"
 
 export type {
   ConfigLayerSnapshot,
@@ -93,6 +102,7 @@ export class ConfigVersionConflictError extends Error {
 }
 
 export type UserConfiguration = Readonly<{
+  preferences?: Preferences
   agents?: AgentConfiguration
   plugins?: NonNullable<ApplicationConfiguration["plugins"]>
   usage?: NonNullable<ApplicationConfiguration["usage"]>
@@ -212,6 +222,11 @@ async function writeConfigValue(
     throw new ConfigurationError(
       "Plugins must be configured in the user configuration.",
       { keyPath: "plugins" },
+    )
+  if (input.cwd !== undefined && input.keyPath[0] === "preferences")
+    throw new ConfigurationError(
+      "Preferences must be configured in the user configuration.",
+      { keyPath: "preferences" },
     )
   const document = await readConfigDocument(configPath)
   const version = document?.version ?? fingerprint("")
@@ -514,6 +529,11 @@ async function readProjectLayer(
       "Plugins must be configured in the user configuration.",
       { path, keyPath: "plugins" },
     )
+  if (value.preferences !== undefined)
+    throw new ConfigurationError(
+      "Preferences must be configured in the user configuration.",
+      { path, keyPath: "preferences" },
+    )
   return {
     source: "project",
     path,
@@ -649,6 +669,7 @@ async function configurationFromConfig(
 ): Promise<UserConfiguration> {
   const agents = agentsFromConfig(value.agents)
   const plugins = pluginsFromConfig(value.plugins)
+  const preferences = preferencesFromConfig(value.preferences)
   const engines = enginesFromConfig(value.engines)
   const usage = usageFromConfig(value.usage)
   const preference = preferenceFromConfig(value)
@@ -701,6 +722,7 @@ async function configurationFromConfig(
   }
   return {
     ...instructionConfiguration,
+    ...(preferences === undefined ? {} : { preferences }),
     ...(usage === undefined ? {} : { usage }),
     ...(engines === undefined ? {} : { engines }),
     ...(agents === undefined ? {} : { agents }),
@@ -725,6 +747,91 @@ async function configurationFromConfig(
     ...(shellEnvironmentPolicy === undefined ? {} : { shellEnvironmentPolicy }),
     ...(mcpServers === undefined ? {} : { mcpServers }),
     ...(hooks === undefined ? {} : { hooks }),
+  }
+}
+
+function preferencesFromConfig(
+  value: TomlValue | undefined,
+): Preferences | undefined {
+  if (value === undefined) return undefined
+  if (!isTomlTable(value)) {
+    throw new ConfigurationError("preferences must be a table.", {
+      keyPath: "preferences",
+    })
+  }
+  const allowedKeys = new Set([
+    "language",
+    "dictation_language",
+    "appearance",
+    "send_shortcut",
+    "notification_mode",
+    "notification_sound",
+  ])
+  for (const key of Object.keys(value)) {
+    if (!allowedKeys.has(key)) {
+      throw new ConfigurationError(`Unknown preferences field: ${key}.`, {
+        keyPath: `preferences.${key}`,
+      })
+    }
+  }
+  if (value.language !== undefined && !isPreferenceLanguage(value.language)) {
+    throw new ConfigurationError(
+      'preferences.language must be "system", "en", or "zh-CN".',
+      { keyPath: "preferences.language" },
+    )
+  }
+  if (
+    value.dictation_language !== undefined &&
+    !isDictationLocale(value.dictation_language)
+  ) {
+    throw new ConfigurationError(
+      'preferences.dictation_language must be "system", "zh-CN", or "en-US".',
+      { keyPath: "preferences.dictation_language" },
+    )
+  }
+  if (value.appearance !== undefined && !isAppearance(value.appearance)) {
+    throw new ConfigurationError(
+      'preferences.appearance must be "light", "dark", or "system".',
+      { keyPath: "preferences.appearance" },
+    )
+  }
+  if (
+    value.send_shortcut !== undefined &&
+    !isSendShortcut(value.send_shortcut)
+  ) {
+    throw new ConfigurationError(
+      'preferences.send_shortcut must be "enter" or "mod-enter".',
+      { keyPath: "preferences.send_shortcut" },
+    )
+  }
+  if (
+    value.notification_mode !== undefined &&
+    !isNotificationMode(value.notification_mode)
+  ) {
+    throw new ConfigurationError(
+      'preferences.notification_mode must be "off", "unfocused", or "always".',
+      { keyPath: "preferences.notification_mode" },
+    )
+  }
+  if (
+    value.notification_sound !== undefined &&
+    typeof value.notification_sound !== "boolean"
+  ) {
+    throw new ConfigurationError(
+      "preferences.notification_sound must be a boolean.",
+      { keyPath: "preferences.notification_sound" },
+    )
+  }
+  return {
+    language: value.language ?? defaultPreferences.language,
+    dictationLanguage:
+      value.dictation_language ?? defaultPreferences.dictationLanguage,
+    appearance: value.appearance ?? defaultPreferences.appearance,
+    sendShortcut: value.send_shortcut ?? defaultPreferences.sendShortcut,
+    notificationMode:
+      value.notification_mode ?? defaultPreferences.notificationMode,
+    notificationSound:
+      value.notification_sound ?? defaultPreferences.notificationSound,
   }
 }
 

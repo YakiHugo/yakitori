@@ -2,6 +2,10 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import {
+  getClientState,
+  setClientState,
+} from "../../src/gui/store/client-state-store.ts"
 import { SidebarFrame } from "../../src/gui/components/sidebar-frame.tsx"
 import {
   chooseNewEngine,
@@ -90,25 +94,25 @@ function expectWidth(width: number, maximum: number) {
 it("starts at 275 pixels with accessible 240–520 pixel resize bounds", () => {
   render(<Frame />)
   expectWidth(275, 520)
-  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("275")
+  expect(getClientState("sidebarWidth")).toBeUndefined()
 })
 
 it("temporarily fits the viewport without replacing the preferred width and restores it when space returns", () => {
-  localStorage.setItem("yakitori.sidebarWidth", "500")
+  setClientState("sidebarWidth", "500")
   useWorkspaceStore.getState().setOpen(true)
   render(<Frame />)
   expectWidth(500, 520)
 
   resizeViewport(1100)
   expectWidth(300, 300)
-  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("500")
+  expect(getClientState("sidebarWidth")).toBe("500")
 
   resizeViewport(1400)
   expectWidth(500, 520)
 })
 
 it("reserves room when the split workspace opens and restores the preferred width when it expands or closes", () => {
-  localStorage.setItem("yakitori.sidebarWidth", "500")
+  setClientState("sidebarWidth", "500")
   resizeViewport(1100)
   render(<Frame />)
   expectWidth(500, 520)
@@ -121,11 +125,11 @@ it("reserves room when the split workspace opens and restores the preferred widt
   expectWidth(300, 300)
   act(() => useWorkspaceStore.getState().setOpen(false))
   expectWidth(500, 520)
-  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("500")
+  expect(getClientState("sidebarWidth")).toBe("500")
 })
 
 it("reserves the minimum chat width beside docked panels and releases the budget for drawers", () => {
-  localStorage.setItem("yakitori.sidebarWidth", "500")
+  setClientState("sidebarWidth", "500")
   useWorkspaceStore.getState().setOpen(true)
   resizeViewport(1040)
   render(<Frame />)
@@ -139,7 +143,7 @@ it("reserves the minimum chat width beside docked panels and releases the budget
   expectWidth(500, 520)
   resizeViewport(470)
   expectWidth(470, 470)
-  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("500")
+  expect(getClientState("sidebarWidth")).toBe("500")
 })
 
 it("adjusts the divider with arrow keys, stops at the minimum, and resets to 275 on double click", () => {
@@ -156,11 +160,11 @@ it("adjusts the divider with arrow keys, stops at the minimum, and resets to 275
   expectWidth(256, 520)
   fireEvent.doubleClick(divider)
   expectWidth(275, 520)
-  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("275")
+  expect(getClientState("sidebarWidth")).toBe("275")
 })
 
 it("limits keyboard resizing to the space available beside the split workspace", () => {
-  localStorage.setItem("yakitori.sidebarWidth", "320")
+  setClientState("sidebarWidth", "320")
   useWorkspaceStore.getState().setOpen(true)
   resizeViewport(1100)
   render(<Frame />)
@@ -169,11 +173,11 @@ it("limits keyboard resizing to the space available beside the split workspace",
   expectWidth(300, 300)
   fireEvent.keyDown(divider, { key: "ArrowRight" })
   expectWidth(300, 300)
-  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("300")
+  expect(getClientState("sidebarWidth")).toBe("300")
 })
 
 it("resets the preferred width to 275 while constrained and reveals that default when space returns", () => {
-  localStorage.setItem("yakitori.sidebarWidth", "500")
+  setClientState("sidebarWidth", "500")
   useWorkspaceStore.getState().setOpen(true)
   resizeViewport(1040)
   render(<Frame />)
@@ -183,12 +187,13 @@ it("resets the preferred width to 275 while constrained and reveals that default
     screen.getByRole("separator", { name: "Sidebar width" }),
   )
   expectWidth(240, 240)
-  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("275")
+  expect(getClientState("sidebarWidth")).toBe("275")
   resizeViewport(1400)
   expectWidth(275, 520)
 })
 
 it("resizes relative to the sidebar edge and saves the clamped width on release", () => {
+  setClientState("sidebarWidth", "275")
   render(<Frame />)
   const divider = screen.getByRole("separator", { name: "Sidebar width" })
   const captured = new Set<number>()
@@ -210,9 +215,9 @@ it("resizes relative to the sidebar edge and saves the clamped width on release"
   expectWidth(240, 520)
   fireEvent.pointerMove(divider, { pointerId: 1, clientX: 800 })
   expectWidth(520, 520)
-  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("275")
+  expect(getClientState("sidebarWidth")).toBe("275")
   fireEvent.pointerUp(divider, { pointerId: 1 })
-  expect(localStorage.getItem("yakitori.sidebarWidth")).toBe("520")
+  expect(getClientState("sidebarWidth")).toBe("520")
 })
 
 it("keeps the selected external engine when the new-session shortcut clears native selection", async () => {

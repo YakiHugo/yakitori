@@ -2,6 +2,7 @@ import type { ModelRoutePreviewer } from "../../protocol/model-routing.ts"
 import type { ApplicationResult } from "../application-result.ts"
 import type { BrowserControl } from "../browser-control.ts"
 import type { ChatGPTConnections } from "../chatgpt-connections.ts"
+import type { ClientStateStore } from "../client-state-store.ts"
 import type { ComputerControl } from "../computer-control.ts"
 import type { ComputerPreviewService } from "../computer-preview.ts"
 import type { EngineRegistry } from "../engine-registry.ts"
@@ -58,6 +59,7 @@ export type RpcMethodContext = Readonly<{
       ) => Promise<ApiReadSubscriptionResponse>)
     | undefined
   userConfig: UserConfigStore | undefined
+  clientState: ClientStateStore | undefined
   availableProviders: readonly string[] | undefined
   diagnostics(): Pick<ApiServerDiagnostics, "gauges" | "rpc">
   // Emits a server→client notification to every initialized connection.
