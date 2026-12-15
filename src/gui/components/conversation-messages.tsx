@@ -13,7 +13,12 @@ import {
 import type { ModelToolContentBlock } from "../../protocol/conversation.ts"
 import { answerTextParts } from "../../protocol/model-output.ts"
 import { parseUserQuestions } from "../../protocol/user-interaction.ts"
-import { groupConversationActivity } from "../conversation-activity.ts"
+import { buildComputerAppContext } from "../computer-activity.ts"
+import {
+  groupConversationActivity,
+  isComputerOnlyBatch,
+  isComputerToolEntry,
+} from "../conversation-activity.ts"
 import {
   type ActiveModelRetry,
   type ExecutionEntry,
@@ -27,6 +32,8 @@ import { useSessionStore } from "../store/renderer-stores.ts"
 import { useThreadScopeState } from "../store/thread-scope-store.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { ActivityBatch } from "./activity-batch.tsx"
+import { ComputerActivityCard } from "./computer-activity-card.tsx"
+import { ComputerActivityContext } from "./computer-activity-context.ts"
 import { AgentMessageCell } from "./cells/agent-message-cell.tsx"
 import { AssistantMessageCell } from "./cells/assistant-message-cell.tsx"
 import { HostedToolCell } from "./cells/hosted-tool-cell.tsx"
@@ -663,8 +670,11 @@ const TurnBlock = memo(
         )
           activity.push(entry)
         if (entry.kind === "tool") {
+          const skipComputerImages = isComputerToolEntry(entry)
           const parts = entry.resultContent?.filter(
-            (part) => part.type !== "text",
+            (part) =>
+              part.type !== "text" &&
+              !(skipComputerImages && part.type === "image"),
           )
           if (parts !== undefined && parts.length > 0)
             pushActivityMedia({
@@ -756,6 +766,10 @@ const TurnBlock = memo(
       )
         void loadActivity()
     }, [expanded, activityPage, loadingActivity, activityError, loadActivity])
+    const computerAppContext = useMemo(
+      () => buildComputerAppContext(entries),
+      [entries],
+    )
     const activityLabel = (
       <TurnActivityLabel
         id={labelId}
@@ -765,10 +779,11 @@ const TurnBlock = memo(
       />
     )
     return (
-      <section
-        className="conversation-response"
-        aria-label={active ? t("Current response") : t("Response")}
-      >
+      <ComputerActivityContext.Provider value={computerAppContext}>
+        <section
+          className="conversation-response"
+          aria-label={active ? t("Current response") : t("Response")}
+        >
         {entries.length > 0 || active || hasDisclosure ? (
           <div>
             <div className="turn-activity-header" data-completed={completed}>
@@ -903,14 +918,26 @@ const TurnBlock = memo(
                           }
                         >
                           {item.kind === "batch" ? (
-                            <ActivityBatch entries={item.entries}>
-                              {item.entries.map((entry) => (
-                                <EntryCell
-                                  key={executionEntryKey(entry)}
-                                  entry={entry}
-                                />
-                              ))}
-                            </ActivityBatch>
+                            isComputerOnlyBatch(item.entries) ? (
+                              <ComputerActivityCard entries={item.entries}>
+                                {item.entries.map((entry) => (
+                                  <EntryCell
+                                    key={executionEntryKey(entry)}
+                                    entry={entry}
+                                    separateMedia={false}
+                                  />
+                                ))}
+                              </ComputerActivityCard>
+                            ) : (
+                              <ActivityBatch entries={item.entries}>
+                                {item.entries.map((entry) => (
+                                  <EntryCell
+                                    key={executionEntryKey(entry)}
+                                    entry={entry}
+                                  />
+                                ))}
+                              </ActivityBatch>
+                            )
                           ) : (
                             <EntryCell entry={item.entry} />
                           )}
@@ -929,7 +956,8 @@ const TurnBlock = memo(
             at={timing?.completedAt ?? visibleAnswer.at}
           />
         ) : null}
-      </section>
+        </section>
+      </ComputerActivityContext.Provider>
     )
   },
   (previous, next) =>
@@ -950,7 +978,8 @@ const TurnBlock = memo(
 
 const EntryCell = memo(function EntryCell({
   entry,
-}: Readonly<{ entry: ExecutionEntry }>) {
+  separateMedia = true,
+}: Readonly<{ entry: ExecutionEntry; separateMedia?: boolean }>) {
   const scope = useContext(ConversationScopeContext)
   if (entry.kind === "permission" && entry.state === "requested") {
     const prompt = scope?.renderApproval?.(entry)
@@ -960,12 +989,17 @@ const EntryCell = memo(function EntryCell({
     <TranscriptPresenterSlot
       name="entry"
       context={{ entry }}
-      fallback={<DefaultEntryCell entry={entry} />}
+      fallback={
+        <DefaultEntryCell entry={entry} separateMedia={separateMedia} />
+      }
     />
   )
 })
 
-function DefaultEntryCell({ entry }: Readonly<{ entry: ExecutionEntry }>) {
+function DefaultEntryCell({
+  entry,
+  separateMedia = true,
+}: Readonly<{ entry: ExecutionEntry; separateMedia?: boolean }>) {
   const { workspaceRoot, sessionId, apiBase } = useConversationScope()
   const openAgent = async (agentId: string) => {
     if (sessionId) useWorkspaceStore.getState().openAgents(sessionId, agentId)
@@ -1001,7 +1035,7 @@ function DefaultEntryCell({ entry }: Readonly<{ entry: ExecutionEntry }>) {
           workspaceRoot={workspaceRoot}
           onOpenSession={openAgent}
           apiBase={apiBase}
-          separateMedia
+          separateMedia={separateMedia}
         />
       )
     case "hosted_tool":

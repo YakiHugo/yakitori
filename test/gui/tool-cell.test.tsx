@@ -580,6 +580,41 @@ describe("tool cell", () => {
       `${expected}/rollouts/rollout_1/assets/tools/call_screenshot/screenshot.png`,
     )
   })
+
+  it("renders Yakitori computer MCP calls with natural app-aware wording", () => {
+    const { container } = render(
+      <ToolCell
+        computerContext={{
+          byPid: new Map([[77, "Notes"]]),
+          byWindowId: new Map(),
+          bySnapshotId: new Map(),
+        }}
+        entry={{
+          kind: "tool",
+          toolCallId: "tool_computer_observe",
+          turnId: "turn_1",
+          state: "completed",
+          resultText: "Captured window",
+          execution: {
+            itemId: "item_computer_observe",
+            toolCallId: "tool_computer_observe",
+            name: "computer__observe",
+            input: { action: "observe", mode: "vision", pid: 77 },
+            requiresPermission: false,
+            type: "mcp_tool_call",
+            server: "computer",
+            tool: "observe",
+            arguments: { action: "observe", mode: "vision", pid: 77 },
+          },
+        }}
+      />,
+    )
+    const cell = container.querySelector(".tool-cell")
+    expect(cell?.getAttribute("data-computer")).toBe("true")
+    expect(cell?.textContent).toContain("Looked at Notes")
+    expect(cell?.textContent).not.toContain("pid 77")
+    expect(cell?.textContent).not.toContain("MCP")
+  })
 })
 
 function collaborationEntry(
