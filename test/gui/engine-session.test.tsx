@@ -795,15 +795,76 @@ describe("external engine workspace", () => {
     })
     startNewEngineSession()
     expect(useEngineStore.getState().sessionId).toBeUndefined()
-    expect(useEngineStore.getState().draft.text).toBe("")
-    useEngineStore.setState({ draft: textInputDraft("New external input") })
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
+    useSessionStore
+      .getState()
+      .setPromptDraft(textInputDraft("New external input"))
     chooseNewEngine("")
+    expect(useSessionStore.getState().promptDraft?.text).toBe(
+      "New external input",
+    )
     chooseNewEngine(engine.id)
-    expect(useEngineStore.getState().draft.text).toBe("New external input")
+    expect(useSessionStore.getState().promptDraft?.text).toBe(
+      "New external input",
+    )
     await selectEngineSession(first)
     expect(useEngineStore.getState().draft.text).toBe("First unfinished input")
     await selectEngineSession(second)
     expect(useEngineStore.getState().draft.text).toBe("Second unfinished input")
+  })
+
+  it("uses a single new-session draft across native and external engines and clears it once sent", async () => {
+    const secondEngine: EngineDescriptor = {
+      ...engine,
+      id: "second-external",
+      label: "Second External",
+    }
+    useEngineStore.setState({ engines: [engine, secondEngine] })
+    const created = snapshot()
+    request.mockImplementation(async (method) => {
+      if (method === "engineSession/create") return created
+      if (method === "engineSession/send")
+        return { status: "accepted", turnId: "first" }
+      if (method === "engineSession/read") return created
+      return {}
+    })
+
+    // Typing on a new Yakitori session is the exact same draft when switching engines.
+    useSessionStore.setState({
+      selection: {},
+      promptDraft: textInputDraft("Single new-session prompt"),
+      newSessionPrompt: textInputDraft("Single new-session prompt"),
+    })
+    chooseNewEngine(engine.id)
+    const { unmount } = render(<EngineConversation />)
+    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
+    expect(editor.textContent).toBe("Single new-session prompt")
+
+    await pastePrompt(editor, " — edited")
+    expect(useSessionStore.getState().promptDraft?.text).toBe(
+      "Single new-session prompt — edited",
+    )
+    expect(useEngineStore.getState().draft.text).toBe("")
+
+    chooseNewEngine(secondEngine.id)
+    expect(useSessionStore.getState().promptDraft?.text).toBe(
+      "Single new-session prompt — edited",
+    )
+
+    // Returning to Yakitori reads the same draft without copying.
+    chooseNewEngine("yakitori")
+    expect(useSessionStore.getState().promptDraft?.text).toBe(
+      "Single new-session prompt — edited",
+    )
+
+    // Submitting on an external engine clears the single new-session draft.
+    chooseNewEngine(engine.id)
+    await act(async () => fireEvent.keyDown(editor, { key: "Enter" }))
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
+    expect(useSessionStore.getState().newSessionPrompt).toBeUndefined()
+    chooseNewEngine("yakitori")
+    expect(useSessionStore.getState().promptDraft).toBeUndefined()
+    unmount()
   })
 
   it("consumes a parked draft only after acceptance and preserves later edits in another session", async () => {

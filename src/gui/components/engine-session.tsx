@@ -86,8 +86,20 @@ export function EngineConversation() {
     [snapshot, state.view],
   )
   const [renaming, setRenaming] = useState(false)
+  const newSessionDraft = useSessionStore((app) => app.promptDraft)
+  const newSessionExcerpts = useSessionStore((app) => app.promptExcerpts)
+  const newSessionFocusRevision = useSessionStore(
+    (app) => app.composerFocusRevision,
+  )
   const threadId = state.threadId ?? sessionId
-  const excerpts = state.draft.references ?? []
+  const draft =
+    sessionId === undefined
+      ? (newSessionDraft ?? textInputDraft(""))
+      : state.draft
+  const excerpts =
+    sessionId === undefined
+      ? newSessionExcerpts
+      : (state.draft.references ?? [])
   const inheritedSummary = summary?.inheritedContext?.summary
   const currentThread = () => {
     const current = useEngineStore.getState()
@@ -122,46 +134,70 @@ export function EngineConversation() {
         error={state.error}
         attachmentTarget={() => currentThread()}
         composer={{
-          draft: state.draft,
+          draft,
           excerpts,
           excerptOwnerId: `engine:${threadId}`,
-          focusRevision: state.composerFocusRevision,
+          focusRevision:
+            sessionId === undefined
+              ? state.composerFocusRevision + newSessionFocusRevision
+              : state.composerFocusRevision,
           isCurrentDraft: (expected) => {
             const current = currentThread()
-            return (
-              current !== undefined && sameInputDraft(current.draft, expected)
-            )
+            if (current === undefined) return false
+            const activeDraft =
+              current.sessionId === undefined
+                ? (useSessionStore.getState().promptDraft ?? textInputDraft(""))
+                : current.draft
+            return sameInputDraft(activeDraft, expected)
           },
-          setPromptDraft: (draft) =>
+          setPromptDraft: (nextDraft) => {
+            if (sessionId === undefined) {
+              useSessionStore.getState().setPromptDraft(nextDraft)
+              return
+            }
             useEngineStore.setState((current) => ({
-              draft: inputContent(draft, current.draft.references),
-            })),
-          removePromptExcerpt: (id) =>
-            useEngineStore.setState(({ draft }) => ({
+              draft: inputContent(nextDraft, current.draft.references),
+            }))
+          },
+          removePromptExcerpt: (id) => {
+            if (sessionId === undefined) {
+              useSessionStore.getState().removePromptExcerpt(id)
+              return
+            }
+            useEngineStore.setState(({ draft: currentDraft }) => ({
               draft: inputContent(
-                draft,
-                draft.references?.filter((excerpt) => excerpt.id !== id),
+                currentDraft,
+                currentDraft.references?.filter((excerpt) => excerpt.id !== id),
               ),
-            })),
-          updatePromptExcerpt: (excerpt) =>
-            useEngineStore.setState(({ draft }) => ({
+            }))
+          },
+          updatePromptExcerpt: (excerpt) => {
+            if (sessionId === undefined) {
+              useSessionStore.getState().updatePromptExcerpt(excerpt)
+              return
+            }
+            useEngineStore.setState(({ draft: currentDraft }) => ({
               draft: inputContent(
-                draft,
-                draft.references?.map((current) =>
+                currentDraft,
+                currentDraft.references?.map((current) =>
                   current.id === excerpt.id ? excerpt : current,
                 ),
               ),
-            })),
+            }))
+          },
         }}
-        onSubmit={(draft, mode) => {
-          const submitted = useEngineStore.getState().draft
+        onSubmit={(submittedParts, mode) => {
+          const submitted =
+            sessionId === undefined
+              ? (useSessionStore.getState().promptDraft ?? textInputDraft(""))
+              : useEngineStore.getState().draft
           const parent =
             snapshot?.session.id === sessionId ? snapshot : undefined
           const sideProjectId =
             parent?.session.projectId ?? state.draftProjectId
           const sideCwd = parent?.session.cwd ?? state.draftCwd
           if (
-            submitWorkbenchCommand(draft, {
+            submitWorkbenchCommand(submittedParts, {
               hasExcerpts: excerpts.length > 0,
               sessionId: workbenchSession?.id,
               sectionId: sidebarEntry?.sectionId,
@@ -185,14 +221,23 @@ export function EngineConversation() {
                     },
                   }
                 : undefined,
-              clearDraft: () =>
-                useEngineStore.setState({ draft: textInputDraft("") }),
+              clearDraft: () => {
+                if (sessionId === undefined) {
+                  useSessionStore.getState().setPromptDraft(textInputDraft(""))
+                  return
+                }
+                useEngineStore.setState({ draft: textInputDraft("") })
+              },
               isCurrentDraft: () => {
                 const current = useEngineStore.getState()
-                return (
-                  current.sessionId === workbenchSession?.id &&
-                  current.draft === submitted
-                )
+                if (current.sessionId !== workbenchSession?.id) return false
+                if (current.sessionId === undefined)
+                  return sameInputDraft(
+                    useSessionStore.getState().promptDraft ??
+                      textInputDraft(""),
+                    submitted,
+                  )
+                return current.draft === submitted
               },
               onMissingSession: () =>
                 useEngineStore.setState({
@@ -202,7 +247,7 @@ export function EngineConversation() {
           )
             return
           const content = inputContent(
-            draft,
+            submittedParts,
             excerpts.length ? excerpts : undefined,
           )
           void sendEngineInput(

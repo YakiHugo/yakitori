@@ -12,6 +12,7 @@ import {
   startNewEngineSession,
   useEngineStore,
 } from "../../src/gui/store/engine-store.ts"
+import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import type {
   EngineDescriptor,
   EngineRpcParams,
@@ -363,13 +364,13 @@ it("does not send with a stale bypass when a retried create recovers an earlier 
     return respond(method, params)
   }
   chooseNewEngine(engine.id, project)
-  useEngineStore.setState({ draft: createUserInput("keep this") })
+  useSessionStore.getState().setPromptDraft(createUserInput("keep this"))
   await configureEngineSession("mode", "yakitori:bypass")
   await sendEngineInput("keep this")
   await configureEngineSession("mode", "default")
   await sendEngineInput("keep this")
   expect(rpc.requestsFor("engineSession/send")).toEqual([])
-  expect(useEngineStore.getState().draft.text).toBe("keep this")
+  expect(useSessionStore.getState().promptDraft?.text).toBe("keep this")
   expect(useEngineStore.getState().error).toBeTruthy()
   canConfigure = true
   await sendEngineInput("keep this")

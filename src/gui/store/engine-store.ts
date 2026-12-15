@@ -16,7 +16,11 @@ import {
 } from "../../protocol/acp-config.ts"
 import { ApiErrorCode } from "../../protocol/application.ts"
 import { isJsonObject } from "../../protocol/json.ts"
-import { isInputContent, type InputContent } from "../../protocol/user-input.ts"
+import {
+  inputContent,
+  isInputContent,
+  type InputContent,
+} from "../../protocol/user-input.ts"
 import {
   engineInputAwaitingAcknowledgement,
   projectEngineSession,
@@ -418,6 +422,38 @@ function sameEngineDraft(left: InputContent, right: InputContent): boolean {
   )
 }
 
+function readNewSessionDraft(): InputContent {
+  const session = useSessionStore.getState()
+  const promptDraft =
+    session.selection.sessionId === undefined
+      ? session.promptDraft
+      : session.newSessionPrompt
+  const promptExcerpts =
+    session.selection.sessionId === undefined
+      ? session.promptExcerpts
+      : session.newSessionExcerpts
+  return inputContent(
+    promptDraft ?? textInputDraft(""),
+    promptExcerpts.length ? promptExcerpts : undefined,
+  )
+}
+
+function setNewSessionDraft(draft: InputContent): void {
+  const { references, ...body } = draft
+  const nextPrompt = hasInputDraft(body) ? body : undefined
+  const nextExcerpts = references?.length ? [...references] : []
+  useSessionStore.setState((current) => ({
+    newSessionPrompt: nextPrompt,
+    newSessionExcerpts: nextExcerpts,
+    ...(current.selection.sessionId === undefined
+      ? {
+          promptDraft: nextPrompt,
+          promptExcerpts: nextExcerpts,
+        }
+      : {}),
+  }))
+}
+
 export function clearEngineSelection() {
   const state = useEngineStore.getState()
   const drafts = { ...state.drafts }
@@ -429,9 +465,11 @@ export function clearEngineSelection() {
       state.draftProjectId,
       state.draftCwd,
     )
-    if (hasInputDraft(state.draft) || state.draft.references?.length)
-      drafts[key] = state.draft
-    else delete drafts[key]
+    if (state.sessionId !== undefined) {
+      if (hasInputDraft(state.draft) || state.draft.references?.length)
+        drafts[key] = state.draft
+      else delete drafts[key]
+    }
     // Returning to a parked draft must use the latest project permission,
     // or no saved permission at all if the draft has no project.
     if (
@@ -493,13 +531,10 @@ export function chooseNewEngine(
     .projects.find((entry) => entry.id === projectId)?.roots[0]
   useEngineStore.setState((state) => ({
     engineId,
-    threadId: createDraftThreadId(),
+    threadId: useSessionStore.getState().newSessionThreadId,
     composerFocusRevision: state.composerFocusRevision + 1,
     draftProjectId: projectId,
     draftCwd: cwd,
-    draft:
-      state.drafts[draftKey(engineId, undefined, projectId, cwd)] ??
-      textInputDraft(""),
   }))
   loadEnginePreferences(engineId, projectId)
   void refreshDraftEngineCatalog(engineId)
@@ -594,7 +629,7 @@ export function startNewEngineSession(
       const key = createReceiptKey(id, project.projectId, state.draftCwd)
       if (sessionStorage.getItem(key) !== null) {
         sessionStorage.removeItem(key)
-        useEngineStore.setState({ draft: textInputDraft("") })
+        setNewSessionDraft(textInputDraft(""))
       }
     }
     chooseNewEngine(id, project)
@@ -905,6 +940,8 @@ export async function sendEngineInput(
   )
     return
   const engineId = state.engineId
+  const startedFromDraft = state.sessionId === undefined
+  const submittedDraft = startedFromDraft ? readNewSessionDraft() : state.draft
   const captured = revision
   useEngineStore.setState({ sending: true, error: undefined })
   let creatingReceiptKey: string | undefined
@@ -945,20 +982,31 @@ export async function sendEngineInput(
       if (sessionStorage.getItem(receiptKey) === requestId)
         sessionStorage.removeItem(receiptKey)
       localStorage.setItem(selectionKey, sessionId)
+      const draftAtCreation = readNewSessionDraft()
+      setNewSessionDraft(textInputDraft(""))
+      const boundThreadId = state.threadId ?? session.id
+      useSessionStore.setState((current) => {
+        if (current.newSessionThreadId !== boundThreadId) return {}
+        const nextThreadId = createDraftThreadId()
+        return {
+          newSessionThreadId: nextThreadId,
+          ...(current.selection.sessionId === undefined
+            ? { threadId: nextThreadId }
+            : {}),
+        }
+      })
       useEngineStore.setState((current) => {
-        const drafts = { ...current.drafts }
         const draftOverrides = { ...current.draftOverrides }
         const key = draftKey(engineId, undefined, currentProject, cwd)
-        delete drafts[key]
         delete draftOverrides[key]
         return {
           sessionId,
           snapshot: created,
-          drafts,
+          draft: draftAtCreation,
           draftOverrides,
           sessionThreadIds: {
             ...current.sessionThreadIds,
-            [session.id]: state.threadId ?? session.id,
+            [session.id]: boundThreadId,
           },
         }
       })
@@ -1006,7 +1054,7 @@ export async function sendEngineInput(
       if (
         parked &&
         localStorage.getItem(pendingKey(sessionId)) === null &&
-        sameEngineDraft(parked, state.draft)
+        sameEngineDraft(parked, submittedDraft)
       )
         delete drafts[key]
       return {
@@ -1016,7 +1064,7 @@ export async function sendEngineInput(
           current.pendingRequestId === requestId)
           ? {
               pendingRequestId: undefined,
-              draft: sameEngineDraft(current.draft, state.draft)
+              draft: sameEngineDraft(current.draft, submittedDraft)
                 ? textInputDraft("")
                 : current.draft,
             }
