@@ -114,7 +114,7 @@ it.each([
     <MarkdownView
       text={`![Chart](${source})`}
       workspaceRoot="/repo"
-      imageContext={{ kind: "conversation", workspaceRoot: "/repo" }}
+      imageScope="conversation"
     />,
   )
   expect(screen.queryByRole("img")).toBeNull()
@@ -163,7 +163,8 @@ it("performs one controlled asset refresh on image load error and then fails cle
   render(
     <MarkdownView
       text="![Chart](/outside/chart.png)"
-      imageContext={{ kind: "conversation", sessionId: "session_1" }}
+      imageScope="conversation"
+      sessionId="session_1"
     />,
   )
   const first = await screen.findByRole("img", { name: "Chart" })
@@ -278,11 +279,8 @@ it.each([
     <MarkdownView
       text={`![Chart](${source})`}
       workspaceRoot="/repo"
-      imageContext={{
-        kind: "conversation",
-        workspaceRoot: "/repo",
-        sessionId: "session_abc",
-      }}
+      imageScope="conversation"
+      sessionId="session_abc"
     />,
   )
   const image = await screen.findByRole("img", { name: "Chart" })
@@ -305,7 +303,8 @@ it("loads an absolute conversation image even when no workspace root is attached
   render(
     <MarkdownView
       text="![Chart](/outside/chart.png)"
-      imageContext={{ kind: "conversation", sessionId: "session_abc" }}
+      imageScope="conversation"
+      sessionId="session_abc"
     />,
   )
   const image = await screen.findByRole("img", { name: "Chart" })
@@ -337,7 +336,7 @@ it.each([
     <MarkdownView
       text={`![Chart](${source})`}
       workspaceRoot="/repo"
-      imageContext={{ kind: "conversation", workspaceRoot: "/repo" }}
+      imageScope="conversation"
     />,
   )
   expect(screen.queryByRole("img")).toBeNull()
@@ -355,11 +354,7 @@ it.each([
       text={`![Chart](${source})`}
       workspaceRoot="/repo"
       documentPath="/repo/docs/README.md"
-      imageContext={{
-        kind: "workspace-document",
-        workspaceRoot: "/repo",
-        documentPath: "/repo/docs/README.md",
-      }}
+      imageScope="workspace-document"
     />,
   )
   await screen.findByText("Image unavailable · Chart")

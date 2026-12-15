@@ -486,11 +486,7 @@ function FilePreview({
                   text={preview.content}
                   workspaceRoot={cwd}
                   documentPath={absolutePath}
-                  imageContext={{
-                    kind: "workspace-document",
-                    workspaceRoot: cwd,
-                    documentPath: absolutePath,
-                  }}
+                  imageScope="workspace-document"
                   className="file-preview-markdown"
                   allowRawHtml
                 />

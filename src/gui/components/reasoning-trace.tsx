@@ -1,6 +1,7 @@
+import { useContext } from "react"
 import type { ExecutionEntry } from "../execution-view.ts"
 import { LiveTextNotice } from "./cells/live-text-notice.tsx"
-import { useConversationScope } from "./conversation-scope.tsx"
+import { ConversationScopeContext } from "./conversation-scope.tsx"
 import { MarkdownView } from "./markdown.tsx"
 
 export function reasoningSections(text: string): {
@@ -60,7 +61,7 @@ export function ReasoningTrace({
   workspaceRoot: string | undefined
   apiBase?: string | undefined
 }>) {
-  const { sessionId } = useConversationScope()
+  const sessionId = useContext(ConversationScopeContext)?.sessionId
   return (
     <div className="reasoning-trace text-detail text-muted-foreground">
       {entries.map((entry) => {
@@ -84,11 +85,8 @@ export function ReasoningTrace({
                     streaming={active && entry.status === "streaming"}
                     className="markdown-compact"
                     workspaceRoot={workspaceRoot}
-                    imageContext={{
-                      kind: "conversation",
-                      workspaceRoot,
-                      sessionId,
-                    }}
+                    imageScope="conversation"
+                    sessionId={sessionId}
                     apiBase={apiBase}
                   />
                 ) : null}

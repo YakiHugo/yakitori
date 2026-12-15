@@ -477,7 +477,8 @@ export const MarkdownView = memo(function MarkdownView({
   className,
   workspaceRoot,
   documentPath,
-  imageContext,
+  imageScope,
+  sessionId,
   apiBase: apiBaseOverride,
   streaming = false,
   allowRawHtml = false,
@@ -489,7 +490,8 @@ export const MarkdownView = memo(function MarkdownView({
   className?: string
   workspaceRoot?: string | undefined
   documentPath?: string | undefined
-  imageContext?: MarkdownImageContext | undefined
+  imageScope?: MarkdownImageContext["kind"] | undefined
+  sessionId?: string | undefined
   apiBase?: string | undefined
   streaming?: boolean
   allowRawHtml?: boolean
@@ -499,16 +501,27 @@ export const MarkdownView = memo(function MarkdownView({
 }>) {
   const defaultApiBase = useSessionStore((state) => state.apiBase)
   const apiBase = apiBaseOverride ?? defaultApiBase
-  const resolvedImageContext = useMemo<MarkdownImageContext>(
-    () =>
-      imageContext ??
-      (documentPath && workspaceRoot
+  const resolvedImageContext = useMemo<MarkdownImageContext>(() => {
+    if (imageScope === "conversation") {
+      return { kind: "conversation", workspaceRoot, sessionId }
+    }
+    if (imageScope === "restricted") return { kind: "restricted" }
+    if (imageScope === "workspace-document") {
+      return documentPath && workspaceRoot
         ? { kind: "workspace-document", workspaceRoot, documentPath }
-        : workspaceRoot
-          ? { kind: "workspace-only", workspaceRoot }
-          : { kind: "restricted" }),
-    [imageContext, documentPath, workspaceRoot],
-  )
+        : { kind: "restricted" }
+    }
+    if (imageScope === "workspace-only") {
+      return workspaceRoot
+        ? { kind: "workspace-only", workspaceRoot }
+        : { kind: "restricted" }
+    }
+    return documentPath && workspaceRoot
+      ? { kind: "workspace-document", workspaceRoot, documentPath }
+      : workspaceRoot
+        ? { kind: "workspace-only", workspaceRoot }
+        : { kind: "restricted" }
+  }, [imageScope, documentPath, workspaceRoot, sessionId])
   const citations = useMemo(
     () =>
       streaming || allowRawHtml || citationListId === undefined

@@ -57,11 +57,8 @@ export function AssistantMessageCell({
         text={entry.text}
         streaming={entry.status === "streaming"}
         workspaceRoot={workspaceRoot}
-        imageContext={{
-          kind: "conversation",
-          workspaceRoot,
-          sessionId,
-        }}
+        imageScope="conversation"
+        sessionId={sessionId}
         sources={entry.sources}
         citationListId={citationListId}
       />

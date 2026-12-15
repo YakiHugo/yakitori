@@ -126,11 +126,8 @@ it("loads verified absolute external images in conversation context while keepin
       <MarkdownView
         text={`![External](${source})`}
         workspaceRoot={cwd}
-        imageContext={{
-          kind: "conversation",
-          workspaceRoot: cwd,
-          sessionId: "session_test",
-        }}
+        imageScope="conversation"
+        sessionId="session_test"
         apiBase="http://127.0.0.1:8787"
       />,
     )
@@ -154,11 +151,8 @@ it("loads verified absolute external images in conversation context while keepin
       <MarkdownView
         text={`![Blocked](${source})`}
         workspaceRoot={cwd}
-        imageContext={{
-          kind: "conversation",
-          workspaceRoot: cwd,
-          sessionId: "session_test",
-        }}
+        imageScope="conversation"
+        sessionId="session_test"
         apiBase="http://127.0.0.1:8787"
       />,
     )
@@ -174,11 +168,7 @@ it("loads verified absolute external images in conversation context while keepin
         text={`![DocOutside](${source})`}
         workspaceRoot={cwd}
         documentPath={join(cwd, "docs", "README.md")}
-        imageContext={{
-          kind: "workspace-document",
-          workspaceRoot: cwd,
-          documentPath: join(cwd, "docs", "README.md"),
-        }}
+        imageScope="workspace-document"
         apiBase="http://127.0.0.1:8787"
       />,
     )
