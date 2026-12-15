@@ -102,6 +102,7 @@ export function SideChatPanel({
     anchorFailed,
     refreshAnchor,
     pending,
+    startingInput,
     submissionBlocked,
     activeTurnId,
     isStopping,
@@ -268,6 +269,7 @@ export function SideChatPanel({
           onConfigure={pane.onConfigure}
           onRespondPermission={pane.onRespondPermission}
           sending={pending}
+          startingInput={startingInput}
           stopping={isStopping}
           submissionBlocked={submissionBlocked}
         />

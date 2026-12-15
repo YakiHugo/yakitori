@@ -111,6 +111,12 @@ function resolveMissingReceipt(
   return { pendingRequestId: undefined, ...recovered }
 }
 
+export type EngineStartingSubmission = Readonly<{
+  engineId: string
+  content: InputContent
+  startedAt: string
+}>
+
 type EngineState = {
   engines: readonly EngineDescriptor[]
   sessions: readonly EngineSessionSummary[]
@@ -124,6 +130,7 @@ type EngineState = {
   composerFocusRevision: number
   view?: ReturnType<typeof projectEngineSession> | undefined
   snapshot?: EngineSessionSnapshot | undefined
+  startingSubmission?: EngineStartingSubmission | undefined
   pendingRequestId?: string | undefined
   draft: InputContent
   drafts: Record<string, InputContent>
@@ -521,6 +528,7 @@ export function clearEngineSelection() {
     sessionId: undefined,
     threadId: undefined,
     snapshot: undefined,
+    startingSubmission: undefined,
     view: undefined,
     pendingRequestId: undefined,
     draft: textInputDraft(""),
@@ -779,6 +787,11 @@ async function refreshEngineSelection(
             snapshot,
             view,
             loading: false,
+            startingSubmission:
+              view.executionView.entries.length > 0 ||
+              view.activeTurnId !== undefined
+                ? undefined
+                : current.startingSubmission,
             pendingRequestId: resolved ? undefined : current.pendingRequestId,
             draft:
               accepted &&
@@ -797,7 +810,11 @@ async function refreshEngineSelection(
       },
       (error) => {
         if (revision === captured)
-          useEngineStore.setState({ error: String(error), loading: false })
+          useEngineStore.setState({
+            error: String(error),
+            loading: false,
+            startingSubmission: undefined,
+          })
       },
       initialSnapshot,
     )
@@ -969,9 +986,29 @@ export async function sendEngineInput(
     return
   const engineId = state.engineId
   const startedFromDraft = state.sessionId === undefined
-  const submittedDraft = startedFromDraft ? readNewSessionDraft() : state.draft
+  const submittedContent = content ?? textInputDraft(text)
+  const newDraft = startedFromDraft ? readNewSessionDraft() : undefined
+  const submittedDraft =
+    startedFromDraft && newDraft
+      ? hasInputDraft(newDraft) || newDraft.references?.length
+        ? newDraft
+        : submittedContent
+      : state.draft
   const captured = revision
-  useEngineStore.setState({ sending: true, error: undefined })
+  useEngineStore.setState({
+    sending: true,
+    error: undefined,
+    ...(startedFromDraft
+      ? {
+          startingSubmission: {
+            engineId,
+            content: submittedContent,
+            startedAt: new Date().toISOString(),
+          },
+        }
+      : {}),
+  })
+  if (startedFromDraft) setNewSessionDraft(textInputDraft(""))
   let creatingReceiptKey: string | undefined
   let newSubmission: { sessionId: string; requestId: string } | undefined
   try {
@@ -1011,8 +1048,11 @@ export async function sendEngineInput(
       if (sessionStorage.getItem(receiptKey) === requestId)
         sessionStorage.removeItem(receiptKey)
       writeActiveSessionRecord({ kind: "engine", sessionId })
-      const draftAtCreation = readNewSessionDraft()
-      setNewSessionDraft(textInputDraft(""))
+      const typedDuringStart = readNewSessionDraft()
+      const hasTypedDuringStart =
+        hasInputDraft(typedDuringStart) ||
+        Boolean(typedDuringStart.references?.length)
+      if (hasTypedDuringStart) setNewSessionDraft(textInputDraft(""))
       const boundThreadId = state.threadId ?? session.id
       useSessionStore.setState((current) => {
         if (current.newSessionThreadId !== boundThreadId) return {}
@@ -1031,7 +1071,7 @@ export async function sendEngineInput(
         return {
           sessionId,
           snapshot: created,
-          draft: draftAtCreation,
+          ...(hasTypedDuringStart ? { draft: typedDuringStart } : {}),
           draftOverrides,
           sessionThreadIds: {
             ...current.sessionThreadIds,
@@ -1059,14 +1099,18 @@ export async function sendEngineInput(
     if (!retry) newSubmission = { sessionId, requestId }
     sendingRequests.add(requestId)
     useEngineStore.setState({ pendingRequestId: requestId })
-    const result = await client()
-      .request("engineSession/send", {
-        sessionId,
-        ...submission,
-      })
-      .finally(() => sendingRequests.delete(requestId))
-    if (pendingInput(sessionId)?.requestId === requestId)
-      removeClientState(pendingKey(sessionId))
+    const sendPromise = client().request("engineSession/send", {
+      sessionId,
+      ...submission,
+    })
+    let result: Awaited<typeof sendPromise>
+    try {
+      result = await sendPromise
+      if (pendingInput(sessionId)?.requestId === requestId)
+        removeClientState(pendingKey(sessionId))
+    } finally {
+      sendingRequests.delete(requestId)
+    }
     if (result.status === "rejected") {
       if (
         useEngineStore.getState().sessionId === sessionId &&
@@ -1093,9 +1137,11 @@ export async function sendEngineInput(
           current.pendingRequestId === requestId)
           ? {
               pendingRequestId: undefined,
-              draft: sameEngineDraft(current.draft, submittedDraft)
-                ? textInputDraft("")
-                : current.draft,
+              draft:
+                !startedFromDraft &&
+                sameEngineDraft(current.draft, submittedDraft)
+                  ? textInputDraft("")
+                  : current.draft,
             }
           : {}),
       }
@@ -1103,6 +1149,18 @@ export async function sendEngineInput(
     if (revision !== captured) return
     void refreshEngineSelection()
   } catch (error) {
+    const restoreFailedDraft = (current: EngineState) => {
+      if (!startedFromDraft) return {}
+      if (current.sessionId === undefined) {
+        const existing = readNewSessionDraft()
+        if (!hasInputDraft(existing) && !existing.references?.length)
+          setNewSessionDraft(submittedDraft)
+        return {}
+      }
+      return !hasInputDraft(current.draft) && !current.draft.references?.length
+        ? { draft: submittedDraft }
+        : {}
+    }
     if (error instanceof ApiRequestError && error.overloaded) {
       // Only this attempt was refused. A prior lost send still needs its ID.
       if (
@@ -1111,11 +1169,15 @@ export async function sendEngineInput(
           newSubmission.requestId
       )
         removeClientState(pendingKey(newSubmission.sessionId))
-      if (revision === captured)
+      if (revision === captured) {
+        const current = useEngineStore.getState()
         useEngineStore.setState({
           pendingRequestId: undefined,
+          startingSubmission: undefined,
+          ...restoreFailedDraft(current),
           error: translate("The server is busy. Try again in a moment."),
         })
+      }
       return
     }
     if (creatingReceiptKey && isRejectedDraftConfig(error)) {
@@ -1139,7 +1201,10 @@ export async function sendEngineInput(
       void reloadEngineDescriptors().catch(console.error)
     }
     if (revision === captured) {
+      const current = useEngineStore.getState()
       useEngineStore.setState({
+        startingSubmission: undefined,
+        ...restoreFailedDraft(current),
         error: `${String(error)} Input was not automatically retried.`,
       })
       await refreshEngineSelection()

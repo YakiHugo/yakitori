@@ -207,6 +207,21 @@ describe("external engine workspace", () => {
     ).toBe(true)
     await pastePrompt(editor, "First engine prompt")
     fireEvent.keyDown(editor, { key: "Enter" })
+    expect(
+      screen.getByRole("textbox", { name: "Message the Mate" }) === editor,
+    ).toBe(true)
+    expect(document.activeElement === editor).toBe(true)
+    expect(editor.textContent).toBe("")
+    expect(
+      editor.closest(".conversation-surface")?.hasAttribute("data-empty"),
+    ).toBe(false)
+    expect(screen.getByText("First engine prompt")).toBeTruthy()
+    expect(screen.getByRole("status").textContent).toContain(
+      "Starting External Agent…",
+    )
+    expect(screen.getByRole("button", { name: "Sending" })).toBeTruthy()
+    expect(screen.queryByText(/Input acknowledgement is pending/)).toBeNull()
+    expect(screen.queryByRole("alert")).toBeNull()
     await act(async () => created.resolve(snapshot()))
     expect(
       screen.getByRole("textbox", { name: "Message the Mate" }) === editor,
@@ -216,7 +231,10 @@ describe("external engine workspace", () => {
       editor.closest(".conversation-surface")?.hasAttribute("data-empty"),
     ).toBe(false)
     expect(screen.getByRole("button", { name: "Sending" })).toBeTruthy()
-    expect(screen.queryByRole("status")).toBeNull()
+    expect(screen.getByRole("status").textContent).toContain(
+      "Starting External Agent…",
+    )
+    expect(screen.queryByText(/Input acknowledgement is pending/)).toBeNull()
     expect(screen.queryByRole("alert")).toBeNull()
     await act(async () =>
       accepted.resolve({ status: "accepted", turnId: "first" }),

@@ -109,6 +109,7 @@ export function ComposerSurface({
   modeControls,
   importAttachments,
   readingAttachments,
+  inFlightAttachments,
   attachmentError,
   onAttachmentError,
   fileSearchRoot,
@@ -151,6 +152,7 @@ export function ComposerSurface({
   modeControls?: ReactNode
   importAttachments: ComposerAttachmentImport
   readingAttachments: boolean
+  inFlightAttachments?: readonly UserAttachment[] | undefined
   attachmentError?: string | undefined
   onAttachmentError(error: string | undefined): void
   fileSearchRoot?: string | undefined
@@ -207,19 +209,32 @@ export function ComposerSurface({
   // A recalled input temporarily replaces the editor, but this surface still
   // owns the unsent snapshot, including across session-keyed editor remounts.
   const parkedOwner = useRef<InputDraft | undefined>(undefined)
-  const currentOwner = useRef({ parts, apiBase, onAttachmentError })
+  const currentOwner = useRef({
+    parts,
+    apiBase,
+    onAttachmentError,
+    inFlightAttachments,
+  })
   useLayoutEffect(() => {
-    currentOwner.current = { parts, apiBase, onAttachmentError }
+    currentOwner.current = {
+      parts,
+      apiBase,
+      onAttachmentError,
+      inFlightAttachments,
+    }
   })
   const releaseParked = useCallback(
     (previous: InputDraft, next: InputDraft = textInputDraft("")) => {
-      const live = new Set(
-        [currentOwner.current.parts, next].flatMap((draft) =>
+      const live = new Set([
+        ...[currentOwner.current.parts, next].flatMap((draft) =>
           inputAttachmentOwnership
             .resolveDraft(currentOwner.current.apiBase, draft)
             .attachments.map((attachment) => assetSourceKey(attachment.file)),
         ),
-      )
+        ...(currentOwner.current.inFlightAttachments ?? []).map((attachment) =>
+          assetSourceKey(attachment.file),
+        ),
+      ])
       const unused = inputContentAttachments(
         inputAttachmentOwnership.resolveDraft(
           currentOwner.current.apiBase,
@@ -934,7 +949,16 @@ export function ComposerSurface({
                 }}
                 onPasteAttachments={(images) => void addFiles(images)}
                 onDiscardAttachments={(images) => {
-                  void discardDraftAttachments(images, apiBase).catch(
+                  const retained = new Set(
+                    (inFlightAttachments ?? []).map((attachment) =>
+                      assetSourceKey(attachment.file),
+                    ),
+                  )
+                  const discardable = images.filter(
+                    (image) => !retained.has(assetSourceKey(image.file)),
+                  )
+                  if (!discardable.length) return
+                  void discardDraftAttachments(discardable, apiBase).catch(
                     (error: unknown) =>
                       onAttachmentError(
                         error instanceof Error

@@ -16,6 +16,7 @@ import {
   ApiRequestError,
   type SessionStreamHandlers,
 } from "../../src/gui/lib/rpc-client.ts"
+import { useEngineStore } from "../../src/gui/store/engine-store.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
@@ -685,4 +686,80 @@ it("shows engine context and configures the bound side chat only while idle", as
   expect(smart.disabled).toBe(true)
   await user.click(smart)
   expect(calls("engineSession/configure")).toHaveLength(2)
+})
+
+it("shows the optimistic first message and starting status for a new external side chat and restores the draft on failure", async () => {
+  const created = Promise.withResolvers<EngineSessionSnapshot>()
+  const parentSnapshot: EngineSessionSnapshot = {
+    session: {
+      id: "parent_session",
+      engineId: "external",
+      cwd: "/repo",
+      createdAt: 0,
+      updatedAt: 0,
+    },
+    events: [],
+    cursor: 0,
+    requests: [],
+    history: "observed",
+  }
+  useEngineStore.setState({
+    engines: [
+      {
+        id: "external",
+        label: "Antigravity",
+        kind: "acp",
+        available: true,
+        capabilities: {
+          resume: false,
+          load: true,
+          list: false,
+          fork: false,
+          steer: false,
+          queue: false,
+          subagents: false,
+          prompt: {},
+        },
+      },
+    ],
+  })
+  const store = useWorkspaceStore.getState()
+  const existing = store.tabs[0]
+  if (existing) store.closeTab(existing.id)
+  const tabId = store.addTab("chat", "parent_session", {
+    engineId: "external",
+    throughSeq: 1,
+    cwd: "/repo",
+  })
+  rpc.request.mockImplementation(async (method) => {
+    if (method === "engineSession/read") return parentSnapshot
+    if (method === "engineSession/createSideChat") return created.promise
+    if (method === "engineSession/send")
+      return { status: "accepted", turnId: "side-turn" }
+    if (method === "engineSession/subscribe") return { cursor: 0 }
+    if (method === "session/elicitation/list") return { requests: [] }
+    return {}
+  })
+  render(<Panel />)
+
+  const editor = screen.getByRole("textbox", { name: "Message side chat" })
+  const user = userEvent.setup()
+  await user.click(editor)
+  await user.keyboard("Explain this function{Enter}")
+
+  expect(editor.textContent).toBe("")
+  expect(screen.getByText("Explain this function")).toBeTruthy()
+  expect(screen.getByRole("status").textContent).toContain(
+    "Starting Antigravity…",
+  )
+
+  await act(async () => created.reject(new Error("Engine failed to start")))
+  await screen.findByText(/Engine failed to start/)
+  expect(screen.queryByRole("status")).toBeNull()
+  const restored = useWorkspaceStore
+    .getState()
+    .tabs.find((entry) => entry.id === tabId)
+  expect(restored?.kind === "chat" ? restored.draft.text : undefined).toBe(
+    "Explain this function",
+  )
 })
