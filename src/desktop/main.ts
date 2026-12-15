@@ -6,11 +6,17 @@ import {
   BrowserControlError,
   type DesktopBrowser,
 } from "../protocol/desktop-browser.ts"
-import { loadLocalEnvFile, resolveYakitoriHome } from "../kernel/env-file.ts"
+import { loadLocalEnvFile } from "../kernel/env-file.ts"
 import { registerAppUpdates } from "./app-update-bridge.ts"
 import { registerAttachmentImporter } from "./attachment-importer.ts"
 import { registerClipboardWriter } from "./clipboard-writer.ts"
 import { registerCompletionNotifications } from "./completion-notifications.ts"
+import {
+  formatStartupError,
+  hasExplicitUserDataDir,
+  resolveDesktopHome,
+  resolveDevUserDataPath,
+} from "./desktop-host.ts"
 import { registerProjectPicker } from "./project-picker.ts"
 import { registerResourceOpener } from "./resource-opener.ts"
 import { type ServerProcess, spawnServerProcess } from "./server-process.ts"
@@ -32,14 +38,33 @@ const testBackground = process.env.YAKITORI_TEST_BACKGROUND === "1"
 
 let serverProcess: ServerProcess | undefined
 let browserController: DesktopBrowser | undefined
+let mainWindow: BrowserWindow | undefined
 let stopping = false
 let allowQuit = false
 let forcing = false
 let shutdown: Promise<void> | undefined
 let appUpdates: Awaited<ReturnType<typeof registerAppUpdates>> | undefined
 
-// .then(start, failStartup) would miss rejections from start() itself.
-void app.whenReady().then(start).catch(failStartup)
+// Keep dev Electron userData isolated from packaged installs unless the caller
+// passed an explicit --user-data-dir (e.g. smoke tests or update relaunches).
+if (!app.isPackaged && !hasExplicitUserDataDir(process.argv)) {
+  app.setPath("userData", resolveDevUserDataPath(app.getPath("appData")))
+}
+
+const singleInstance = app.requestSingleInstanceLock()
+if (!singleInstance) {
+  app.quit()
+} else {
+  app.on("second-instance", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  })
+
+  // .then(start, failStartup) would miss rejections from start() itself.
+  void app.whenReady().then(start).catch(failStartup)
+}
 
 app.on("window-all-closed", () => {
   // Single-window local tool: closing the window always exits the app.
@@ -88,24 +113,22 @@ app.on("will-quit", (event) => {
     })
 })
 
-// Thin shell: the main process only spawns/manages the sidecar server child
-// and the window. Dev and prod share the topology; only the spawn differs.
+// Desktop host: owns app identity, single-instance locking, dev/prod userData
+// isolation, native OS bridges/sandboxes, and the sidecar lifecycle. Runtime,
+// config.toml, and sessions.sqlite live in the Node sidecar under YAKITORI_HOME.
 async function start(): Promise<void> {
   if (testBackground && process.platform === "darwin") app.dock?.hide()
 
-  // All state lives in one user-level home shared by every app form (codex's
-  // CODEX_HOME pattern); YAKITORI_STORE_DIR overrides it for isolated stores.
-  // Dev loads the checkout .env; packaged installs have no checkout, so they
-  // load keys from the home .env instead.
-  const yakitoriHome = resolveYakitoriHome()
+  // All business state lives under one YAKITORI_HOME (config.toml, credentials,
+  // sessions.sqlite, managed engines). Dev loads the checkout .env first so
+  // YAKITORI_HOME can be configured there; packaged installs load <home>/.env.
+  const yakitoriHome = resolveDesktopHome({
+    isPackaged: app.isPackaged,
+    appRoot,
+    loadEnvFile: loadLocalEnvFile,
+  })
   mkdirSync(yakitoriHome, { recursive: true })
-  loadLocalEnvFile(
-    app.isPackaged
-      ? path.join(yakitoriHome, ".env")
-      : path.join(appRoot, ".env"),
-  )
   const workspace = await resolveWorkspace()
-  const storeDir = process.env.YAKITORI_STORE_DIR || yakitoriHome
   const desktopBrowser: DesktopBrowser = {
     request(input, owner, signal) {
       if (!browserController)
@@ -124,7 +147,7 @@ async function start(): Promise<void> {
       await browserController?.closeSession(sessionId)
     },
   }
-  console.log(`yakitori: store=${storeDir}`)
+  console.log(`yakitori: home=${yakitoriHome}`)
   const child = app.isPackaged
     ? await spawnServerProcess({
         desktopBrowser,
@@ -144,7 +167,7 @@ async function start(): Promise<void> {
             "yakitori-computer",
           ),
           YAKITORI_WORKSPACE: workspace,
-          YAKITORI_STORE_DIR: storeDir,
+          YAKITORI_HOME: yakitoriHome,
           YAKITORI_GUI_DIR: path.join(process.resourcesPath, "gui"),
         },
       })
@@ -161,7 +184,7 @@ async function start(): Promise<void> {
           PORT: process.env.PORT ?? "4142",
           YAKITORI_DESKTOP_BROWSER: "1",
           YAKITORI_WORKSPACE: workspace,
-          YAKITORI_STORE_DIR: storeDir,
+          YAKITORI_HOME: yakitoriHome,
         },
       })
   serverProcess = child
@@ -284,6 +307,10 @@ async function openMainWindow(
       ),
     },
   })
+  mainWindow = window
+  window.on("closed", () => {
+    if (mainWindow === window) mainWindow = undefined
+  })
   registerProjectPicker(window)
   registerResourceOpener(workspace, window)
   registerClipboardWriter(window)
@@ -390,6 +417,9 @@ async function loadWithRetry(
 
 function failStartup(error: unknown): void {
   console.error("yakitori: startup failed", error)
+  if (!testBackground && process.env.CI !== "true" && app.isReady()) {
+    dialog.showErrorBox("Yakitori failed to start", formatStartupError(error))
+  }
   stopping = true
   // Startup may already have spawned the sidecar (e.g. the window load
   // failed); stop it before exiting so no orphaned server is left behind.

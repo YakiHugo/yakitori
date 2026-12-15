@@ -123,7 +123,7 @@ it.each([
       cwd: root,
       env: {
         ...process.env,
-        YAKITORI_STORE_DIR: join(root, "store"),
+        YAKITORI_HOME: join(root, "store"),
         YAKITORI_WORKSPACE: root,
         YAKITORI_PROVIDER: "faux",
         HOST: "127.0.0.1",

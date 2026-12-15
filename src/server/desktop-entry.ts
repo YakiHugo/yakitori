@@ -11,7 +11,7 @@ const host = "127.0.0.1"
 // PORT=0 binds an ephemeral port: the parent reads the bound URL from stdout
 // and never guesses, which kills the port-collision class of bugs.
 const port = Number(process.env.PORT ?? 0)
-const rootDir = process.env.YAKITORI_STORE_DIR || resolveYakitoriHome()
+const rootDir = resolveYakitoriHome()
 const guiStaticDir = process.env.YAKITORI_GUI_DIR
 
 await runYakitoriServerProcess({

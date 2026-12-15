@@ -7,7 +7,7 @@ loadLocalEnvFile(".env")
 
 const host = process.env.HOST ?? "127.0.0.1"
 const port = Number(process.env.PORT ?? 4141)
-const rootDir = process.env.YAKITORI_STORE_DIR || resolveYakitoriHome()
+const rootDir = resolveYakitoriHome()
 const guiStaticDir = resolveGuiStaticDir()
 
 await runYakitoriServerProcess({

@@ -1,6 +1,6 @@
 import { open, realpath, stat } from "node:fs/promises"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
+import { resolveYakitoriHome } from "../kernel/env-file.ts"
 
 export type InstructionPrefix = Readonly<{
   text: string
@@ -11,7 +11,7 @@ export type InstructionPrefix = Readonly<{
 export type InstructionDiagnostic = Readonly<{ path: string; message: string }>
 
 export function instructionHome(): string {
-  return process.env.YAKITORI_HOME ?? join(homedir(), ".yakitori")
+  return resolveYakitoriHome()
 }
 
 export function isFileSystemError(

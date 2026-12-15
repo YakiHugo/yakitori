@@ -100,7 +100,6 @@ async function start(
         ...process.env,
         PORT: "0",
         YAKITORI_PROVIDER: "faux",
-        YAKITORI_STORE_DIR: root,
         YAKITORI_HOME: root,
         YAKITORI_WORKSPACE: root,
         YAKITORI_ACP_ENGINES: JSON.stringify(acpEngines),

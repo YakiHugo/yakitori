@@ -86,7 +86,7 @@ describe("user shell environment", () => {
         BASH_ENV: "/tmp/bash-env",
         ENV: "/tmp/sh-env",
         ZDOTDIR: "/tmp/zsh",
-        YAKITORI_STORE_DIR: "secret",
+        YAKITORI_HOME: "secret",
         ELECTRON_RUN_AS_NODE: "1",
       }),
     ).toEqual({
@@ -104,7 +104,7 @@ describe("user shell environment", () => {
       BASH_ENV: "/tmp/bash-env",
       ENV: "/tmp/sh-env",
       ZDOTDIR: "/tmp/zsh",
-      YAKITORI_STORE_DIR: "secret",
+      YAKITORI_HOME: "secret",
     })
   })
 

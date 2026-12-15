@@ -25,15 +25,23 @@ vi.mock("electron", async () => {
     app: Object.assign(new EventEmitter(), {
       whenReady: () => Promise.resolve(),
       isPackaged: false,
+      isReady: () => true,
+      getPath: (name: string) => `/tmp/yakitori-test-${name}`,
+      setPath: vi.fn(),
+      requestSingleInstanceLock: () => true,
       exit: shell.exit,
       quit: vi.fn(),
     }),
     BrowserWindow: class extends EventEmitter {
       webContents = contents
       isDestroyed = () => false
+      isMinimized = () => false
+      restore = vi.fn()
+      show = vi.fn()
+      focus = vi.fn()
       loadURL = shell.load
     },
-    dialog: { showMessageBoxSync: shell.showMessageBox },
+    dialog: { showMessageBoxSync: shell.showMessageBox, showErrorBox: vi.fn() },
   }
 })
 vi.mock("../../src/kernel/env-file.ts", () => ({
