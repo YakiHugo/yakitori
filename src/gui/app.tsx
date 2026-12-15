@@ -1,9 +1,5 @@
 import { GitFork } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import {
-  isAcpModelControl,
-  resolveDraftControls,
-} from "../protocol/acp-config.ts"
 import type { UsageTarget } from "./lib/subscription-usage.ts"
 import { ArchivedConversationBar } from "./components/archived-conversation-bar.tsx"
 import { Composer } from "./components/composer.tsx"
@@ -34,7 +30,7 @@ import {
 } from "./hooks/use-composer-route.ts"
 import { useTranslation } from "./i18n/use-translation.ts"
 import { UNCONFIRMED_INPUT_NOTICE } from "./input-recovery-memory.ts"
-import { useEngineStore } from "./store/engine-store.ts"
+import { selectExternalModel, useEngineStore } from "./store/engine-store.ts"
 import {
   useExecutionView,
   useProvidersStore,
@@ -47,21 +43,7 @@ export function App() {
   const { t } = useTranslation()
   const externalSession = useEngineStore((state) => state.engineId)
   const externalThreadId = useEngineStore((state) => state.threadId)
-  const externalModel = useEngineStore((state) => {
-    if (state.engineId === undefined) return undefined
-    const modelControl = state.view?.chrome.controls.find(isAcpModelControl)
-    if (modelControl?.value) return modelControl.value
-    if (state.snapshot?.session.selectedModel)
-      return state.snapshot.session.selectedModel
-    const engine = state.engines.find((entry) => entry.id === state.engineId)
-    const draftControl = engine?.catalog
-      ? resolveDraftControls(
-          engine.catalog,
-          state.enginePreferences[state.engineId] ?? [],
-        ).find(isAcpModelControl)
-      : undefined
-    return draftControl?.value
-  })
+  const externalModel = useEngineStore(selectExternalModel)
   const taskMessage = useSessionStore((state) => state.message)
   const providersError = useProvidersStore((state) => state.providersError)
   const message = taskMessage || providersError

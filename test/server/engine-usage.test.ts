@@ -111,21 +111,21 @@ describe("parseAntigravityUsage", () => {
     expect(buckets).toEqual([
       {
         name: "Gemini Models · Weekly",
-        usedPercent: expect.closeTo(4.7, 5),
+        usedPercent: 4.7,
         window: "Weekly",
         group: "Gemini Models",
         resetsAt: Date.parse("2026-12-18T04:58:37Z"),
       },
       {
         name: "Gemini Models · 5-hour",
-        usedPercent: expect.closeTo(3.6, 5),
+        usedPercent: 3.6,
         window: "5-hour",
         group: "Gemini Models",
         resetsAt: Date.parse("2026-12-13T18:40:42Z"),
       },
       {
         name: "Claude and GPT models · Weekly",
-        usedPercent: expect.closeTo(6.2, 5),
+        usedPercent: 6.2,
         window: "Weekly",
         group: "Claude and GPT models",
         resetsAt: Date.parse("2026-12-20T08:39:54Z"),
@@ -137,6 +137,33 @@ describe("parseAntigravityUsage", () => {
         group: "Claude and GPT models",
       },
     ])
+  })
+
+  it("avoids IEEE-754 double-subtraction rounding bias at .xx5 remaining fractions", () => {
+    const stdout = JSON.stringify({
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                { window: "5h", remaining_fraction: 0.285 },
+                { window: "weekly", remaining_fraction: 0.565 },
+                { name: "Extra", remaining_fraction: 0.575 },
+              ],
+            },
+          ],
+        },
+      },
+    })
+    const buckets = parseAntigravityUsage(stdout) ?? []
+    expect(
+      buckets.map((bucket) =>
+        Math.round(Math.min(100, Math.max(0, 100 - bucket.usedPercent))),
+      ),
+    ).toEqual([29, 57, 58])
   })
 })
 
@@ -668,6 +695,48 @@ describe("UsageSnapshotCache", () => {
     expect(afterGlobal.subscription.usage).toEqual({
       status: "available",
       buckets: [{ name: "Weekly", usedPercent: 5, window: "Weekly" }],
+    })
+  })
+
+  it("starts a fresh load when refresh supersedes an in-flight non-refresh read and prevents stale cache overwrite", async () => {
+    const cache = new UsageSnapshotCache({ ttlMs: 30_000 })
+    const makeResponse = (percent: number): ApiReadSubscriptionResponse => ({
+      fetchedAt: Date.now(),
+      subscription: {
+        provider: "antigravity",
+        displayName: "Antigravity",
+        availability: "available",
+        usage: {
+          status: "available",
+          buckets: [{ name: "5-hour", usedPercent: percent, window: "5-hour" }],
+        },
+      },
+    })
+
+    const initial = Promise.withResolvers<ApiReadSubscriptionResponse>()
+    const refreshed = Promise.withResolvers<ApiReadSubscriptionResponse>()
+    const initialLoader = vi.fn(() => initial.promise)
+    const refreshLoader = vi.fn(() => refreshed.promise)
+
+    const passiveRead = cache.get("antigravity", initialLoader, false)
+    const forcedRead = cache.get("antigravity", refreshLoader, true)
+    const concurrentForced = cache.get("antigravity", refreshLoader, true)
+    expect(initialLoader).toHaveBeenCalledTimes(1)
+    expect(refreshLoader).toHaveBeenCalledTimes(1)
+    expect(concurrentForced).toBe(forcedRead)
+    expect(forcedRead).not.toBe(passiveRead)
+
+    refreshed.resolve(makeResponse(29))
+    await forcedRead
+    // The earlier non-refresh probe finishes later with pre-turn data (28% used)
+    // and must not replace the fresher forced-refresh snapshot in cache.
+    initial.resolve(makeResponse(28))
+    await passiveRead
+
+    const cached = await cache.get("antigravity", async () => makeResponse(99))
+    expect(cached.subscription.usage).toEqual({
+      status: "available",
+      buckets: [{ name: "5-hour", usedPercent: 29, window: "5-hour" }],
     })
   })
 })

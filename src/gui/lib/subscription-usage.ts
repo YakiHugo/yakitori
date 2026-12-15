@@ -138,6 +138,14 @@ export function groupBuckets(
   return groups
 }
 
+// Launching heavyweight external engine CLIs (e.g. `agy`, which unpacks ~1 GB
+// per spawn) uses a 5-minute automatic refresh floor; explicit resets still refresh.
+export const ENGINE_USAGE_REFRESH_MS = 5 * 60_000
+// Grace window after `resetsAt` to absorb local clock skew and upstream rollover delay.
+export const BUCKET_RESET_GRACE_MS = 3_000
+// Stay well below Chromium's 32-bit signed setTimeout ceiling (~24.85 days) so monthly resets don't overflow.
+export const MAX_RESET_TIMER_DELAY_MS = 24 * 60 * 60 * 1_000
+
 export function hasExpiredBucketReset(
   buckets: readonly ApiRateLimitBucket[],
   updatedAt: number | undefined,
@@ -152,4 +160,31 @@ export function hasExpiredBucketReset(
       (updatedAt === undefined || updatedAt < resetMs)
     )
   })
+}
+
+export function nextBucketResetAt(
+  buckets: readonly ApiRateLimitBucket[],
+  updatedAt: number | undefined,
+  options?: Readonly<{
+    activeModel?: string | undefined
+    includeAllBuckets?: boolean
+  }>,
+): number | undefined {
+  const candidates = options?.includeAllBuckets
+    ? buckets
+    : selectCandidateBuckets(buckets, options?.activeModel)
+  let earliest: number | undefined
+  for (const bucket of candidates) {
+    if (bucket.usedPercent <= 0) continue
+    const resetMs = bucket.resetsAt
+    if (resetMs === undefined || !Number.isFinite(resetMs)) continue
+    if (updatedAt !== undefined && updatedAt >= resetMs) continue
+    if (earliest === undefined || resetMs < earliest) earliest = resetMs
+  }
+  return earliest
+}
+
+export function nextResetTimerDelay(resetAt: number, now: number): number {
+  const target = resetAt + BUCKET_RESET_GRACE_MS
+  return Math.min(Math.max(0, target - now), MAX_RESET_TIMER_DELAY_MS)
 }
