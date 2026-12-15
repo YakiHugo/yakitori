@@ -165,11 +165,16 @@ export function useSideChatConversation({
       : [])
   const config = mergeEngineChoices(defaults, overrides)
   const activeTurnId = view?.activeTurnId
+  const sideReadSeq = Math.max(
+    completionSeq ?? 0,
+    external?.session.sideActivity?.latestCompletionSeq ?? 0,
+    external?.session.sideActivity?.latestFailureSeq ?? 0,
+  )
   useVisibleSessionRead(
     apiBase,
     sessionId,
     native?.rolloutId ?? external?.session.sideActivity?.rolloutId,
-    completionSeq ?? external?.session.sideActivity?.latestCompletionSeq,
+    sideReadSeq > 0 ? sideReadSeq : undefined,
     active,
   )
   const submission = useSideChatSubmission({

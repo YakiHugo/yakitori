@@ -477,6 +477,7 @@ export type ApiSideChatSummary = Readonly<{
   running: boolean
   lastTurnStatus?: "completed" | "interrupted" | "failed"
   latestCompletionSeq?: number
+  latestFailureSeq?: number
 }>
 
 export type ApiSessionSummary = Readonly<{

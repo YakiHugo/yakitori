@@ -6,6 +6,7 @@ import { useSessionStore } from "../store/renderer-stores.ts"
 import {
   hasUnreadReply,
   type SessionReadMark,
+  sessionReadKey,
   useSessionReadStore,
 } from "../store/session-read-store.ts"
 import { ActivitySpinner } from "./activity-spinner.tsx"
@@ -36,7 +37,65 @@ export function unreadSessionEntries(
   return unread
 }
 
-export function sessionActivityFlags(session: WorkbenchSession): Readonly<{
+function unseenFailureState(
+  session: WorkbenchSession,
+  readSeqs: Readonly<Record<string, number>>,
+  apiBase: string,
+): Readonly<{ failed: boolean; marks: SessionReadMark[] }> {
+  let failed = false
+  const marks: SessionReadMark[] = []
+  if (session.status === "failed") {
+    if ("engineId" in session) {
+      failed = true
+    } else {
+      const readSeq =
+        readSeqs[sessionReadKey(apiBase, session.id, session.rolloutId)] ?? 0
+      if (session.seq > readSeq) {
+        failed = true
+        marks.push({
+          sessionId: session.id,
+          rolloutId: session.rolloutId,
+          completionSeq: session.seq,
+        })
+      }
+    }
+  }
+  for (const side of session.sideChats ?? []) {
+    if (side.lastTurnStatus !== "failed") continue
+    if (side.latestFailureSeq === undefined) {
+      failed = true
+      continue
+    }
+    const readSeq =
+      readSeqs[sessionReadKey(apiBase, side.id, side.rolloutId)] ?? 0
+    if (side.latestFailureSeq > readSeq) {
+      failed = true
+      marks.push({
+        sessionId: side.id,
+        rolloutId: side.rolloutId,
+        completionSeq: side.latestFailureSeq,
+      })
+    }
+  }
+  return { failed, marks }
+}
+
+export function attentionReadEntries(
+  session: WorkbenchSession,
+  readSeqs: Readonly<Record<string, number>>,
+  apiBase: string,
+): SessionReadMark[] {
+  return [
+    ...unreadSessionEntries(session, readSeqs, apiBase),
+    ...unseenFailureState(session, readSeqs, apiBase).marks,
+  ]
+}
+
+export function sessionActivityFlags(
+  session: WorkbenchSession,
+  readSeqs: Readonly<Record<string, number>> = {},
+  apiBase = "",
+): Readonly<{
   waiting: boolean
   working: boolean
   background: boolean
@@ -53,9 +112,7 @@ export function sessionActivityFlags(session: WorkbenchSession): Readonly<{
       activity?.status === "running" ||
       children.some((side) => side.running),
     background: activity?.status === "background",
-    failed:
-      session.status === "failed" ||
-      children.some((side) => side.lastTurnStatus === "failed"),
+    failed: unseenFailureState(session, readSeqs, apiBase).failed,
   }
 }
 
@@ -64,7 +121,7 @@ function resolveSessionStatus(
   readSeqs: Readonly<Record<string, number>>,
   apiBase: string,
 ) {
-  const flags = sessionActivityFlags(session)
+  const flags = sessionActivityFlags(session, readSeqs, apiBase)
   if (flags.waiting) return "waiting"
   if (flags.working) return "working"
   if (flags.background) return "background"

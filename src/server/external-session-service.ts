@@ -1861,6 +1861,9 @@ export class ExternalSessionService {
                 updatedAt: new Date(observed.createdAt).toISOString(),
                 ...(event.type === "turn.status" ? { running: !terminal } : {}),
                 ...(completed ? { latestCompletionSeq: observed.seq } : {}),
+                ...(event.type === "turn.status" && event.status === "failed"
+                  ? { latestFailureSeq: observed.seq }
+                  : {}),
                 ...(terminal
                   ? {
                       lastTurnStatus: completed
