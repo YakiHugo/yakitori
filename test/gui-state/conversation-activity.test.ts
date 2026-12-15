@@ -271,4 +271,66 @@ describe("conversation activity", () => {
       { kind: "batch", id: expect.any(String), entries: calls },
     ])
   })
+
+  it("summarizes computer MCP calls separately from generic MCP calls and commands", () => {
+    const calls = [
+      tool("computer_observe", {
+        type: "mcp_tool_call",
+        server: "computer",
+        tool: "observe",
+        arguments: { action: "list" },
+      }),
+      tool("computer_click", {
+        type: "mcp_tool_call",
+        server: "computer",
+        tool: "input",
+        arguments: { action: "click", element: 3 },
+      }),
+      tool("other_mcp", {
+        type: "mcp_tool_call",
+        server: "docs",
+        tool: "search",
+        arguments: {},
+      }),
+    ]
+    expect(summarizeToolBatch(calls)).toBe("2 computer actions · 1 MCP call")
+  })
+
+  it("isolates contiguous computer calls into their own batch with stable identity", () => {
+    const readBefore = tool("read_before")
+    const computerList = tool("computer_list", {
+      type: "mcp_tool_call",
+      server: "computer",
+      tool: "observe",
+      arguments: { action: "list" },
+    })
+    const computerClick = tool("computer_click", {
+      type: "mcp_tool_call",
+      server: "computer",
+      tool: "input",
+      arguments: { action: "click", element: 3 },
+    })
+    const readAfter = tool("read_after")
+
+    const initial = groupConversationActivity([
+      readBefore,
+      { ...computerList, state: "requested" },
+    ])
+    const grouped = groupConversationActivity([
+      readBefore,
+      computerList,
+      computerClick,
+      readAfter,
+    ])
+
+    expect(grouped).toEqual([
+      { kind: "batch", id: expect.any(String), entries: [readBefore] },
+      {
+        kind: "batch",
+        id: initial[1]?.kind === "batch" ? initial[1].id : "missing",
+        entries: [computerList, computerClick],
+      },
+      { kind: "batch", id: expect.any(String), entries: [readAfter] },
+    ])
+  })
 })

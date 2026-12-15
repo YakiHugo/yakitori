@@ -1,10 +1,24 @@
+import { isComputerToolEntry as isComputerEntry } from "./computer-activity.ts"
 import { type ExecutionEntry, executionEntryKey } from "./execution-view.ts"
 
 type ToolEntry = Extract<ExecutionEntry, { kind: "tool" }>
+
+export function isComputerToolEntry(entry: ExecutionEntry): boolean {
+  return isComputerEntry(entry)
+}
 export type ActivityBatchEntry = Extract<
   ExecutionEntry,
   { kind: "reasoning" | "tool" | "hosted_tool" }
 >
+
+export function isComputerOnlyBatch(
+  entries: readonly ActivityBatchEntry[],
+): entries is readonly [ToolEntry, ...ToolEntry[]] {
+  return (
+    entries.length > 0 &&
+    entries.every((entry) => entry.kind === "tool" && isComputerEntry(entry))
+  )
+}
 
 export function rawReasoningPreview(
   entry: ActivityBatchEntry,
@@ -52,6 +66,14 @@ export function groupConversationActivity(
         entry.execution.type !== "collaboration_tool_call" &&
         entry.execution.name !== "request_user_input_async")
     ) {
+      const nextComputer = isComputerToolEntry(entry)
+      const currentComputer =
+        batch.length > 0 &&
+        batch[0] !== undefined &&
+        isComputerToolEntry(batch[0])
+      // Keep contiguous computer-use actions in their own batch so the
+      // transcript can render one morphing preview/summary card for them.
+      if (batch.length > 0 && nextComputer !== currentComputer) flushBatch()
       batch.push(entry)
       continue
     }
@@ -63,9 +85,14 @@ export function groupConversationActivity(
 }
 
 export function summarizeToolBatch(entries: readonly ToolEntry[]): string {
-  const counts = new Map<ToolEntry["execution"]["type"], number>()
+  const counts = new Map<
+    ToolEntry["execution"]["type"] | "computer_action",
+    number
+  >()
   for (const entry of entries) {
-    const type = entry.execution.type
+    const type = isComputerToolEntry(entry)
+      ? "computer_action"
+      : entry.execution.type
     counts.set(type, (counts.get(type) ?? 0) + 1)
   }
   // Counts describe calls, not distinct paths: rereading a file is still a
@@ -79,6 +106,7 @@ export function summarizeToolBatch(entries: readonly ToolEntry[]): string {
         command_execution: ["command", "commands"],
         web_search: ["web search", "web searches"],
         web_fetch: ["page fetch", "page fetches"],
+        computer_action: ["computer action", "computer actions"],
         mcp_tool_call: ["MCP call", "MCP calls"],
         dynamic_tool_call: ["tool call", "tool calls"],
         collaboration_tool_call: ["collaboration call", "collaboration calls"],

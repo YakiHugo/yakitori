@@ -9,6 +9,7 @@ import {
   FileText,
   Globe,
   LoaderCircle,
+  Monitor,
   Plug,
   Search,
   Terminal,
@@ -16,7 +17,9 @@ import {
   Wrench,
 } from "lucide-react"
 import { useId, useState } from "react"
+import { computerUseServerName } from "../../../protocol/connections.ts"
 import { parseUserQuestions } from "../../../protocol/user-interaction.ts"
+import type { ComputerAppContext } from "../../computer-activity.ts"
 import type { ExecutionEntry } from "../../execution-view.ts"
 import { useTranslation } from "../../i18n/use-translation.ts"
 import {
@@ -28,6 +31,7 @@ import { cn } from "../../lib/utils.ts"
 import { useSessionStore } from "../../store/renderer-stores.ts"
 import { useActivityDetail } from "../activity-disclosure.ts"
 import { presentTool, type ToolTarget } from "../../tool-presentation.ts"
+import { useComputerActivityContext } from "../computer-activity-context.ts"
 import { useConversationScope } from "../conversation-scope.tsx"
 import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
 import { TranscriptPresenterSlot } from "../transcript-presenters.tsx"
@@ -45,17 +49,24 @@ export function ToolCell({
   onOpenSession,
   separateMedia = false,
   apiBase: apiBaseOverride,
+  computerContext: computerContextOverride,
 }: Readonly<{
   entry: ToolEntry
   workspaceRoot?: string | undefined
   onOpenSession?: ((sessionId: string) => Promise<void>) | undefined
   separateMedia?: boolean
   apiBase?: string | undefined
+  computerContext?: ComputerAppContext | undefined
 }>) {
   const { t } = useTranslation()
   const storeApiBase = useSessionStore((state) => state.apiBase)
   const apiBase = apiBaseOverride ?? storeApiBase
-  const presentation = presentTool(entry, t)
+  const computerContextFromTree = useComputerActivityContext()
+  const presentation = presentTool(
+    entry,
+    t,
+    computerContextOverride ?? computerContextFromTree,
+  )
   const resultParts = separateMedia
     ? entry.resultContent?.filter((part) => part.type === "text")
     : entry.resultContent
@@ -91,21 +102,26 @@ export function ToolCell({
         ]
           .filter(Boolean)
           .join(" ")
+  const isComputer =
+    entry.execution.type === "mcp_tool_call" &&
+    entry.execution.server === computerUseServerName
   const Icon = active
     ? LoaderCircle
     : failed
       ? CircleAlert
-      : {
-          command_execution: Terminal,
-          file_change: FilePenLine,
-          file_read: FileText,
-          file_search: Search,
-          web_fetch: Globe,
-          web_search: Globe,
-          collaboration_tool_call: Users,
-          mcp_tool_call: Plug,
-          dynamic_tool_call: Wrench,
-        }[entry.execution.type]
+      : isComputer
+        ? Monitor
+        : {
+            command_execution: Terminal,
+            file_change: FilePenLine,
+            file_read: FileText,
+            file_search: Search,
+            web_fetch: Globe,
+            web_search: Globe,
+            collaboration_tool_call: Users,
+            mcp_tool_call: Plug,
+            dynamic_tool_call: Wrench,
+          }[entry.execution.type]
 
   if (!entry.resultError && entry.output !== undefined) {
     if (
@@ -139,6 +155,7 @@ export function ToolCell({
         failed ? "failed" : interrupted ? "interrupted" : entry.state
       }
       data-origin={entry.origin ?? "local"}
+      data-computer={isComputer ? "true" : undefined}
       data-notice={
         presentation.meta.some(
           (part) => part === "partial" || part === "timed out",

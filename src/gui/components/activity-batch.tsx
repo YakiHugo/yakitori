@@ -1,7 +1,8 @@
-import { Brain, ChevronRight, LoaderCircle, Wrench } from "lucide-react"
+import { Brain, ChevronRight, LoaderCircle, Monitor, Wrench } from "lucide-react"
 import { type ReactNode, useId } from "react"
 import {
   type ActivityBatchEntry,
+  isComputerToolEntry,
   rawReasoningPreview,
   summarizeToolBatch,
 } from "../conversation-activity.ts"
@@ -53,11 +54,15 @@ export function ActivityBatch({
     ]
       .filter(Boolean)
       .join(", ") || "Reasoning"
+  const computerOnly =
+    hosted.length === 0 && tools.length > 0 && tools.every(isComputerToolEntry)
   const Icon = active
     ? LoaderCircle
-    : tools.length + hosted.length > 0
-      ? Wrench
-      : Brain
+    : computerOnly
+      ? Monitor
+      : tools.length + hosted.length > 0
+        ? Wrench
+        : Brain
 
   return (
     <Collapsible

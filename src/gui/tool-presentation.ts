@@ -1,4 +1,11 @@
+import { computerUseServerName } from "../protocol/connections.ts"
 import type { FileChange, ToolExecutionItem } from "../protocol/events.ts"
+import {
+  type ComputerAppContext,
+  EMPTY_COMPUTER_APP_CONTEXT,
+  isComputerToolExecution,
+  resolveComputerAppName,
+} from "./computer-activity.ts"
 import type { ExecutionEntry, ToolDiff } from "./execution-view.ts"
 import { type Translate, translators } from "./i18n/messages.ts"
 
@@ -105,6 +112,7 @@ export type ToolPresentation = {
 export function presentTool(
   tool: ToolEntry,
   t: Translate = translators.en,
+  computerContext: ComputerAppContext = EMPTY_COMPUTER_APP_CONTEXT,
 ): ToolPresentation {
   const entry =
     tool.streamOutput === undefined
@@ -128,7 +136,7 @@ export function presentTool(
     case "collaboration_tool_call":
       return presentCollaboration(entry, entry.execution, t)
     case "mcp_tool_call":
-      return presentMcpToolCall(entry, entry.execution)
+      return presentMcpToolCall(entry, entry.execution, t, computerContext)
     case "dynamic_tool_call":
       return presentUnknown(entry, entry.execution)
   }
@@ -554,7 +562,11 @@ function presentCollaboration(
 function presentMcpToolCall(
   entry: ToolEntry,
   execution: ExecutionOf<"mcp_tool_call">,
+  t: Translate,
+  computerContext: ComputerAppContext,
 ): ToolPresentation {
+  if (execution.server === computerUseServerName)
+    return presentComputerToolCall(entry, execution, t, computerContext)
   return {
     verb: humanize(execution.tool),
     activeVerb: `${humanize(execution.tool)}…`,
@@ -564,6 +576,276 @@ function presentMcpToolCall(
     ...(entry.resultText === undefined
       ? {}
       : { detail: { kind: "text" as const, text: entry.resultText } }),
+  }
+}
+
+export type ComputerBatchPresentation = Readonly<{
+  headline: string
+  subtitle: string
+  active: boolean
+  failed: boolean
+  interrupted: boolean
+}>
+
+export function presentComputerBatch(
+  entries: readonly [ToolEntry, ...ToolEntry[]],
+  t: Translate = translators.en,
+  computerContext: ComputerAppContext = EMPTY_COMPUTER_APP_CONTEXT,
+): ComputerBatchPresentation {
+  const activeEntry = entries.findLast((entry) => entry.state === "requested")
+  const active = activeEntry !== undefined
+  const failed = entries.some(
+    (entry) => entry.state === "failed" || entry.resultError === true,
+  )
+  const interrupted = entries.some((entry) => entry.state === "interrupted")
+
+  let headline: string
+  if (active) {
+    const current = presentTool(activeEntry, t, computerContext)
+    headline = [current.activeVerb, current.subject].filter(Boolean).join(" ")
+  } else if (entries.length === 1) {
+    const single = presentTool(entries[0], t, computerContext)
+    headline = [single.verb, single.subject].filter(Boolean).join(" ")
+  } else {
+    const allObserve = entries.every(
+      (entry) =>
+        isComputerToolExecution(entry.execution) &&
+        entry.execution.tool === "observe",
+    )
+    const allList =
+      allObserve &&
+      entries.every((entry) => {
+        if (!isComputerToolExecution(entry.execution)) return false
+        const args =
+          recordOf(entry.execution.arguments) ?? recordOf(entry.execution.input)
+        return stringOf(args?.action) === "list"
+      })
+    let appName: string | undefined
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const candidate = entries[index]
+      if (candidate === undefined) continue
+      const resolved = resolveComputerAppName(candidate, computerContext)
+      if (resolved !== undefined) {
+        appName = resolved
+        break
+      }
+    }
+    if (allList) headline = t("Listed Mac apps")
+    else if (allObserve)
+      headline =
+        appName === undefined
+          ? t("Looked at desktop")
+          : t("Looked at {0}", appName)
+    else
+      headline =
+        appName === undefined ? t("Used computer") : t("Used {0}", appName)
+  }
+
+  const subtitle = active
+    ? t("Using computer")
+    : t(
+        entries.length === 1
+          ? "Computer · {0} action"
+          : "Computer · {0} actions",
+        entries.length,
+      )
+
+  return { headline, subtitle, active, failed, interrupted }
+}
+
+function presentComputerToolCall(
+  entry: ToolEntry,
+  execution: ExecutionOf<"mcp_tool_call">,
+  t: Translate,
+  computerContext: ComputerAppContext,
+): ToolPresentation {
+  // Never echo typed text, pasted/clipboard payloads, or field selectors in the header.
+  const args = recordOf(execution.arguments) ?? recordOf(execution.input)
+  const action = stringOf(args?.action)
+  const appName = resolveComputerAppName(entry, computerContext)
+  const detail =
+    entry.resultText === undefined
+      ? undefined
+      : { kind: "text" as const, text: entry.resultText }
+
+  let verb: string
+  let activeVerb: string
+  let subject = ""
+  let subjectTone: "code" | "text" = "text"
+
+  if (execution.tool === "observe") {
+    switch (action) {
+      case "list":
+        verb = t("Listed Mac apps")
+        activeVerb = t("Listing Mac apps")
+        break
+      case "query":
+        verb = appName ? t("Inspected {0}", appName) : t("Inspected desktop")
+        activeVerb = appName
+          ? t("Inspecting {0}", appName)
+          : t("Inspecting desktop")
+        break
+      case "zoom":
+        verb = appName
+          ? t("Zoomed in on {0}", appName)
+          : t("Zoomed in on screen")
+        activeVerb = appName
+          ? t("Zooming in on {0}", appName)
+          : t("Zooming in on screen")
+        break
+      case "wait_for":
+      case "wait_for_change":
+        verb = appName ? t("Waited for {0}", appName) : t("Waited for screen")
+        activeVerb = appName
+          ? t("Waiting for {0}", appName)
+          : t("Waiting for screen")
+        break
+      default:
+        verb = appName ? t("Looked at {0}", appName) : t("Looked at desktop")
+        activeVerb = appName
+          ? t("Looking at {0}", appName)
+          : t("Looking at desktop")
+    }
+  } else if (execution.tool === "input") {
+    switch (action) {
+      case "click":
+      case "press":
+        verb = appName ? t("Clicked in {0}", appName) : t("Clicked")
+        activeVerb = appName ? t("Clicking in {0}", appName) : t("Clicking")
+        break
+      case "type":
+        verb = appName ? t("Typed text in {0}", appName) : t("Typed text")
+        activeVerb = appName
+          ? t("Typing text in {0}", appName)
+          : t("Typing text")
+        break
+      case "key": {
+        verb = appName ? t("Pressed key in {0}", appName) : t("Pressed key")
+        activeVerb = appName
+          ? t("Pressing key in {0}", appName)
+          : t("Pressing key")
+        const key = stringOf(args?.key)
+        if (key) {
+          subject = truncateLine(key, 48)
+          subjectTone = "code"
+        }
+        break
+      }
+      case "keys": {
+        verb = appName ? t("Pressed keys in {0}", appName) : t("Pressed keys")
+        activeVerb = appName
+          ? t("Pressing keys in {0}", appName)
+          : t("Pressing keys")
+        const keys = Array.isArray(args?.keys)
+          ? args.keys.filter((value): value is string => typeof value === "string")
+          : []
+        if (keys.length > 0 && keys.length <= 3) {
+          subject = truncateLine(keys.join(" "), 48)
+          subjectTone = "code"
+        }
+        break
+      }
+      case "paste":
+        verb = appName ? t("Pasted in {0}", appName) : t("Pasted")
+        activeVerb = appName ? t("Pasting in {0}", appName) : t("Pasting")
+        break
+      case "scroll":
+        verb = appName ? t("Scrolled in {0}", appName) : t("Scrolled")
+        activeVerb = appName ? t("Scrolling in {0}", appName) : t("Scrolling")
+        break
+      case "drag":
+        verb = appName ? t("Dragged in {0}", appName) : t("Dragged")
+        activeVerb = appName ? t("Dragging in {0}", appName) : t("Dragging")
+        break
+      case "hover":
+        verb = appName ? t("Hovered in {0}", appName) : t("Hovered")
+        activeVerb = appName ? t("Hovering in {0}", appName) : t("Hovering")
+        break
+      case "set_value":
+        verb = appName ? t("Updated field in {0}", appName) : t("Updated field")
+        activeVerb = appName
+          ? t("Updating field in {0}", appName)
+          : t("Updating field")
+        break
+      case "select_text":
+        verb = appName ? t("Selected text in {0}", appName) : t("Selected text")
+        activeVerb = appName
+          ? t("Selecting text in {0}", appName)
+          : t("Selecting text")
+        break
+      case "perform_action":
+        verb = appName
+          ? t("Interacted with {0}", appName)
+          : t("Performed UI action")
+        activeVerb = appName
+          ? t("Interacting with {0}", appName)
+          : t("Performing UI action")
+        break
+      case "invoke_menu": {
+        verb = appName ? t("Used menu in {0}", appName) : t("Used menu")
+        activeVerb = appName
+          ? t("Using menu in {0}", appName)
+          : t("Using menu")
+        const path = Array.isArray(args?.path)
+          ? args.path.filter((value): value is string => typeof value === "string")
+          : []
+        if (path.length > 0) subject = truncateLine(path.join(" → "), 80)
+        break
+      }
+      case "sequence":
+        verb = appName
+          ? t("Performed actions in {0}", appName)
+          : t("Performed desktop actions")
+        activeVerb = appName
+          ? t("Performing actions in {0}", appName)
+          : t("Performing desktop actions")
+        break
+      default:
+        verb = appName ? t("Used {0}", appName) : t("Used computer")
+        activeVerb = appName ? t("Using {0}", appName) : t("Using computer")
+    }
+  } else if (execution.tool === "app") {
+    switch (action) {
+      case "launch":
+        verb = appName ? t("Opened {0}", appName) : t("Opened app")
+        activeVerb = appName ? t("Opening {0}", appName) : t("Opening app")
+        break
+      case "window":
+        verb = appName
+          ? t("Adjusted {0} window", appName)
+          : t("Adjusted window")
+        activeVerb = appName
+          ? t("Adjusting {0} window", appName)
+          : t("Adjusting window")
+        break
+      case "clipboard":
+        verb = t("Accessed clipboard")
+        activeVerb = t("Accessing clipboard")
+        break
+      case "isolation":
+        verb = appName
+          ? t("Managed isolated window for {0}", appName)
+          : t("Managed isolated display")
+        activeVerb = appName
+          ? t("Managing isolated window for {0}", appName)
+          : t("Managing isolated display")
+        break
+      default:
+        verb = appName ? t("Managed {0}", appName) : t("Managed app")
+        activeVerb = appName ? t("Managing {0}", appName) : t("Managing app")
+    }
+  } else {
+    verb = appName ? t("Used {0}", appName) : t("Used computer")
+    activeVerb = appName ? t("Using {0}", appName) : t("Using computer")
+  }
+
+  return {
+    verb,
+    activeVerb,
+    subject,
+    subjectTone,
+    meta: [],
+    ...(detail === undefined ? {} : { detail }),
   }
 }
 
