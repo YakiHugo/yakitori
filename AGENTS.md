@@ -62,6 +62,10 @@ Propose updates when repeated work establishes a durable convention. Edit
 - **GUI copy.** Use the existing translator with English text as the key.
   Update the matching dictionary in `src/gui/i18n/zh-cn/` and preserve numbered
   placeholders.
+- **UI/UX demos.** Every UI/UX change or proposal must include a demo image
+  or concrete demo sample — capture the actual rendered UI for implemented
+  changes, and provide a demo image, rendered mockup or runnable sample when
+  proposing UI/UX designs.
 
 ## Local verification
 
@@ -78,7 +82,7 @@ Use `.test.ts` for new Node contracts and `.test.tsx` for happy-dom interactions
 Register new `test/smoke/*.spec.ts` files in the appropriate project's
 `testMatch` in `playwright.config.ts` or Playwright will skip them.
 For visual changes, inspect the rendered result in the affected state and
-viewport. When asked to show the result, capture the actual UI.
+viewport and include a captured UI screenshot or demo sample with the result.
 
 CI runs both Vitest projects and the full Chromium suite. The macOS Desktop
 workflow covers native contracts, packaging, Electron bridges, sidecars,
