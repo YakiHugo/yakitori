@@ -150,9 +150,7 @@ export function App() {
       <WorkspaceFrame
         usageTarget={usageTarget}
         heading={
-          settingsOpen ? (
-            <span>{t("Settings")}</span>
-          ) : externalSession !== undefined ? (
+          settingsOpen ? null : externalSession !== undefined ? (
             <EngineSessionHeading />
           ) : showSessionHeader ? (
             <SessionHeader />
