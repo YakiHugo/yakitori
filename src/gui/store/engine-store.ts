@@ -934,6 +934,7 @@ export async function sendEngineInput(
       const created = await ensureDraftApprovalMode(rpc, result, config)
       creatingReceiptKey = undefined
       const session = created.session
+      useSidebarStore.getState().applyEngineSummary(session)
       useEngineStore.setState((current) => ({
         sessions: [
           ...current.sessions.filter((entry) => entry.id !== session.id),

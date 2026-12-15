@@ -8,7 +8,7 @@ import type {
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
-import { useSessionStore } from "../store/renderer-stores.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
 import { Button } from "./ui/button.tsx"
 import { Select } from "./ui/select.tsx"
@@ -171,6 +171,7 @@ function HistorySessions({
         { engineId, historyId },
       )
       if (openRequest.current !== historyId) return
+      useSidebarStore.getState().applyEngineSummary(session)
       onOpen()
       void selectEngineSession(session)
     } catch (cause) {

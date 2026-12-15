@@ -287,6 +287,45 @@ describe("sidebar status authority", () => {
     expect(firstRow()).toMatchObject({ active: true, status: "waiting" })
   })
 
+  it("advances updatedAt and title and reorders loaded lists when a background native session updates", async () => {
+    const older = sessionSummary({
+      id: "older_session",
+      title: "Original title",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      status: "idle",
+      active: false,
+    })
+    const newer = sessionSummary({
+      id: "newer_session",
+      title: "Newer session",
+      updatedAt: "2026-11-02T00:00:00.000Z",
+      status: "idle",
+      active: false,
+    })
+    await boot([newer, older])
+    fakeRef.current.respond = (method) => {
+      if (method === "session/summary")
+        return sessionSummary({
+          ...older,
+          seq: 5,
+          title: "Updated title",
+          updatedAt: "2026-11-03T00:00:00.000Z",
+          active: true,
+          status: "working",
+        })
+      throw new ApiRequestError("not found", "not_found")
+    }
+    fakeRef.current.emitSidebarChanged({ sessionId: older.id })
+    await vi.waitFor(() => expect(firstRow()?.id).toBe("older_session"))
+    expect(firstRow()).toMatchObject({
+      id: "older_session",
+      title: "Updated title",
+      updatedAt: "2026-11-03T00:00:00.000Z",
+      active: true,
+      status: "working",
+    })
+  })
+
   it("advances the completion watermark without projecting detail status", async () => {
     await boot()
     fakeRef.current.streams[0]?.emitSnapshot({ session })
