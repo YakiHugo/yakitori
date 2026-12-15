@@ -15,14 +15,10 @@ import {
 import { useContext, useEffect, useRef, useState } from "react"
 import type { ApiProject } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import {
-  type ActivityPriority,
-  hasAttentionSessions,
-} from "../lib/sidebar-activity.ts"
+import { hasActiveSessions } from "../lib/sidebar-activity.ts"
 import { cn } from "../lib/utils.ts"
 import { startNewEngineSession, useEngineStore } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
-import { useSessionReadStore } from "../store/session-read-store.ts"
 import {
   allSessionsListKey,
   needsInitialSessionPage,
@@ -66,21 +62,17 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
   const toggleActivityView = useSidebarStore(
     (state) => state.toggleActivityView,
   )
-  const apiBase = useSessionStore((state) => state.apiBase)
   const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
   const deletingIds = useEngineStore((state) => state.deletingSessionIds)
-  const readSeqs = useSessionReadStore((state) => state.readSeqs)
-  const needsAttention =
-    !activityView &&
-    hasAttentionSessions(sessionsByProject, deletingIds, readSeqs, apiBase)
+  const hasActive =
+    !activityView && hasActiveSessions(sessionsByProject, deletingIds)
   const activityButtonLabel = activityView
     ? t("Turn off activity view")
-    : needsAttention
-      ? t("View activity, needs attention")
+    : hasActive
+      ? t("View activity, active sessions")
       : t("Activity view")
   const projects = useSidebarStore((state) => state.projects)
   const [showAll, setShowAll] = useState(false)
-  const [priority, setPriority] = useState<ActivityPriority>(() => new Map())
   const loadSessions = useSidebarStore((state) => state.loadSessions)
   const allList = sessionsByProject[allSessionsListKey]
   // Boot chooses the first list after projects load. An explicit expansion
@@ -105,13 +97,13 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
                 aria-label={activityButtonLabel}
                 aria-pressed={activityView}
                 data-active={activityView}
-                data-attention={needsAttention}
+                data-attention={hasActive}
                 className="sidebar-icon sidebar-activity-toggle"
                 onClick={toggleActivityView}
               >
                 <span className="sidebar-activity-action-icon">
                   <ListFilter size={16} />
-                  {needsAttention && (
+                  {hasActive && (
                     <span
                       className="sidebar-activity-unread-badge"
                       aria-hidden="true"
@@ -173,10 +165,7 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
       >
         <nav ref={navRef} aria-label={t("Sessions")} className="px-2 pb-4">
           {activityView ? (
-            <SidebarActivityView
-              previousPriority={priority}
-              onPriorityChange={setPriority}
-            />
+            <SidebarActivityView />
           ) : (
             <>
               <SidebarGroups

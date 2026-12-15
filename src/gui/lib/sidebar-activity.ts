@@ -1,5 +1,6 @@
 import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import {
+  attentionReadEntries,
   sessionActivityFlags,
   unreadSessionEntries,
 } from "../components/session-status.tsx"
@@ -13,7 +14,7 @@ import {
 } from "../store/sidebar-store.ts"
 
 export type ActivityOptions = Readonly<{
-  showPriority: boolean
+  showActive: boolean
   showPinned: boolean
   // undefined = all projects, "" = no project, otherwise project id
   projectId: string | undefined
@@ -21,16 +22,8 @@ export type ActivityOptions = Readonly<{
   engineId: string | undefined
 }>
 
-const urgencyOrder = [
-  "waiting",
-  "failed",
-  "unread",
-  "working",
-  "background",
-] as const
-type ActivityUrgency = (typeof urgencyOrder)[number]
-// Keep the last live urgency until an idle chat is explicitly cleared.
-export type ActivityPriority = ReadonlyMap<string, ActivityUrgency>
+const activeOrder = ["waiting", "working", "background"] as const
+const attentionOrder = ["failed", "unread"] as const
 
 export type ActivityGroup = Readonly<{
   key: string
@@ -39,17 +32,16 @@ export type ActivityGroup = Readonly<{
 }>
 
 export type ActivitySections = Readonly<{
-  priority: readonly WorkbenchSession[]
+  active: readonly WorkbenchSession[]
+  attention: readonly WorkbenchSession[]
   pinned: readonly WorkbenchSession[]
   groups: readonly ActivityGroup[]
-  priorityState: ActivityPriority
-  readPriorityIds: ReadonlySet<string>
   unreadAllEntries: readonly SessionReadMark[]
 }>
 
 export const defaultActivityOptions: ActivityOptions = {
-  showPriority: true,
-  showPinned: false,
+  showActive: true,
+  showPinned: true,
   projectId: undefined,
   engineId: undefined,
 }
@@ -67,8 +59,8 @@ export function readActivityOptions(): ActivityOptions {
       return defaultActivityOptions
     const record = parsed as Record<string, unknown>
     return {
-      showPriority: record.showPriority !== false,
-      showPinned: record.showPinned === true,
+      showActive: record.showActive !== false,
+      showPinned: record.showPinned !== false,
       projectId:
         typeof record.projectId === "string" ? record.projectId : undefined,
       engineId:
@@ -95,7 +87,7 @@ export function hasNonDefaultActivityOptions(
   options: ActivityOptions,
 ): boolean {
   return (
-    !options.showPriority || options.showPinned || isActivityFiltered(options)
+    !options.showActive || !options.showPinned || isActivityFiltered(options)
   )
 }
 
@@ -105,8 +97,17 @@ function sessionAttention(
   apiBase: string,
 ) {
   const unread = unreadSessionEntries(session, readSeqs, apiBase)
-  const flags = { ...sessionActivityFlags(session), unread: unread.length > 0 }
-  return { urgency: urgencyOrder.find((status) => flags[status]), unread }
+  const readMarks = attentionReadEntries(session, readSeqs, apiBase)
+  const flags = {
+    ...sessionActivityFlags(session, readSeqs, apiBase),
+    unread: unread.length > 0,
+  }
+  const active = activeOrder.find((status) => flags[status])
+  const attention =
+    active === undefined
+      ? attentionOrder.find((status) => flags[status])
+      : undefined
+  return { active, attention, readMarks }
 }
 
 function compareByUpdatedDesc(
@@ -169,7 +170,6 @@ export function collectActivitySessions(
   deletingIds: ReadonlySet<string>,
   readSeqs: Readonly<Record<string, number>>,
   apiBase: string,
-  previousPriority: ActivityPriority,
 ): WorkbenchSession[] {
   const globalList = sessionsByProject[allSessionsListKey]
   const hasGlobalPage =
@@ -179,12 +179,13 @@ export function collectActivitySessions(
     sessionsByProject,
     deletingIds,
   )) {
+    const state = sessionAttention(session, readSeqs, apiBase)
     if (
       !hasGlobalPage ||
       inGlobalList ||
-      previousPriority.has(session.id) ||
       session.sectionId === "pinned" ||
-      sessionAttention(session, readSeqs, apiBase).urgency !== undefined
+      state.active !== undefined ||
+      state.attention !== undefined
     ) {
       sessions.push(session)
     }
@@ -192,18 +193,16 @@ export function collectActivitySessions(
   return sessions
 }
 
-export function hasAttentionSessions(
+export function hasActiveSessions(
   sessionsByProject: Readonly<Record<string, ProjectSessionList>>,
   deletingIds: ReadonlySet<string>,
-  readSeqs: Readonly<Record<string, number>>,
-  apiBase: string,
 ): boolean {
   for (const { session } of cachedActivityRows(
     sessionsByProject,
     deletingIds,
   )) {
-    if (sessionAttention(session, readSeqs, apiBase).urgency !== undefined)
-      return true
+    const flags = sessionActivityFlags(session)
+    if (activeOrder.some((status) => flags[status])) return true
   }
   return false
 }
@@ -267,7 +266,6 @@ export function activityTimeBucket(
 export function buildActivitySections(
   input: Readonly<{
     sessions: readonly WorkbenchSession[]
-    previousPriority: ActivityPriority
     readSeqs: Readonly<Record<string, number>>
     apiBase: string
     options: ActivityOptions
@@ -276,41 +274,38 @@ export function buildActivitySections(
     t: Translate
   }>,
 ): ActivitySections {
-  const { sessions, previousPriority, readSeqs, apiBase, options, locale, t } =
-    input
+  const { sessions, readSeqs, apiBase, options, locale, t } = input
   const now = input.now ?? new Date()
 
-  const nextPriority = new Map<string, ActivityUrgency>()
-  let changedUrgency = false
-  const readPriorityIds = new Set<string>()
-  const priorityRows: { session: WorkbenchSession; rank: number }[] = []
+  const activeRows: { session: WorkbenchSession; rank: number }[] = []
+  const attentionRows: { session: WorkbenchSession; rank: number }[] = []
   const pinned: WorkbenchSession[] = []
   const timelineSessions: WorkbenchSession[] = []
   const unreadAllEntries: SessionReadMark[] = []
   for (const session of sessions) {
-    const { urgency, unread } = sessionAttention(session, readSeqs, apiBase)
-    const previousUrgency = previousPriority.get(session.id)
-    const stickyUrgency = urgency ?? previousUrgency
-    if (stickyUrgency !== undefined) {
-      nextPriority.set(session.id, stickyUrgency)
-      if (stickyUrgency !== previousUrgency) changedUrgency = true
-    }
     if (!matchesActivityFilter(session, options)) continue
-    unreadAllEntries.push(...unread)
-    if (options.showPinned && session.sectionId === "pinned") {
+    const { active, attention, readMarks } = sessionAttention(
+      session,
+      readSeqs,
+      apiBase,
+    )
+    unreadAllEntries.push(...readMarks)
+    if (options.showActive && active !== undefined) {
+      activeRows.push({ session, rank: activeOrder.indexOf(active) })
+    } else if (options.showActive && attention !== undefined) {
+      attentionRows.push({ session, rank: attentionOrder.indexOf(attention) })
+    } else if (options.showPinned && session.sectionId === "pinned") {
       pinned.push(session)
-    } else if (options.showPriority && stickyUrgency !== undefined) {
-      priorityRows.push({ session, rank: urgencyOrder.indexOf(stickyUrgency) })
-      if (urgency === undefined) readPriorityIds.add(session.id)
     } else {
       timelineSessions.push(session)
     }
   }
-  priorityRows.sort(
-    (left, right) =>
-      left.rank - right.rank ||
-      compareByUpdatedDesc(left.session, right.session),
-  )
+  const sortRanked = (
+    left: { session: WorkbenchSession; rank: number },
+    right: { session: WorkbenchSession; rank: number },
+  ) => left.rank - right.rank || compareByUpdatedDesc(left.session, right.session)
+  activeRows.sort(sortRanked)
+  attentionRows.sort(sortRanked)
 
   const groups: {
     key: string
@@ -328,14 +323,10 @@ export function buildActivitySections(
   }
 
   return {
-    priority: priorityRows.map(({ session }) => session),
+    active: activeRows.map(({ session }) => session),
+    attention: attentionRows.map(({ session }) => session),
     pinned: pinned.sort(comparePinned),
     groups,
-    priorityState:
-      changedUrgency || nextPriority.size !== previousPriority.size
-        ? nextPriority
-        : previousPriority,
-    readPriorityIds,
     unreadAllEntries,
   }
 }

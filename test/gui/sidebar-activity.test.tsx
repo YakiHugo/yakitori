@@ -28,6 +28,7 @@ import {
 } from "../../src/gui/store/renderer-stores.ts"
 import {
   hasUnreadReply,
+  sessionReadKey,
   useSessionReadStore,
 } from "../../src/gui/store/session-read-store.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
@@ -104,7 +105,7 @@ afterEach(() => {
 })
 
 describe("sidebar activity grouping logic", () => {
-  it("ranks Priority by urgency and groups idle sessions into local calendar buckets", () => {
+  it("separates Active and Needs attention and groups idle sessions into local calendar buckets", () => {
     const now = new Date(2026, 11, 11, 13, 0, 0) // Fri, Dec 11 2026 local
     const atLocal = (
       year: number,
@@ -128,6 +129,7 @@ describe("sidebar activity grouping logic", () => {
       }),
       nativeSession("failed", "Failed run", {
         status: "failed",
+        seq: 6,
         updatedAt: atLocal(2026, 11, 9, 9),
       }),
       nativeSession("waiting", "Needs approval", {
@@ -157,7 +159,6 @@ describe("sidebar activity grouping logic", () => {
 
     const result = buildActivitySections({
       sessions,
-      previousPriority: new Map(),
       readSeqs: {},
       apiBase: "http://127.0.0.1:4173",
       options: defaultActivityOptions,
@@ -166,13 +167,12 @@ describe("sidebar activity grouping logic", () => {
       t: translators["zh-CN"],
     })
 
-    expect(result.priority.map((s) => s.id)).toEqual([
+    expect(result.active.map((s) => s.id)).toEqual([
       "waiting",
-      "failed",
-      "unread",
       "working",
       "ext_bg",
     ])
+    expect(result.attention.map((s) => s.id)).toEqual(["failed", "unread"])
     expect(result.groups.map((g) => g.label)).toEqual([
       "今天",
       "昨天",
@@ -186,8 +186,8 @@ describe("sidebar activity grouping logic", () => {
     ])
     expect(result.unreadAllEntries.map((entry) => entry.sessionId)).toEqual([
       "unread",
+      "failed",
     ])
-    expect(result.readPriorityIds.size).toBe(0)
   })
 
   it("formats weekday and month buckets cleanly in English", () => {
@@ -212,7 +212,7 @@ describe("sidebar activity grouping logic", () => {
 })
 
 describe("sidebar Activity View UI", () => {
-  it("shows attention indicator when OFF, toggles Activity View, and persists across reloads", async () => {
+  it("shows active indicator only when a session is active, toggles Activity View, and persists across reloads", async () => {
     const loadSessions = vi.fn(async () => true)
     useSidebarStore.setState({
       projects: [project("project_1", "yakitori")],
@@ -232,8 +232,28 @@ describe("sidebar Activity View UI", () => {
     render(<App />)
 
     expect(screen.getByText("Projects")).toBeDefined()
+    // Unread-only sessions do not light up the active badge.
+    const idleToggle = screen.getByRole("button", { name: "Activity view" })
+    expect(idleToggle.getAttribute("aria-pressed")).toBe("false")
+    expect(idleToggle.getAttribute("data-attention")).toBe("false")
+
+    act(() => {
+      useSidebarStore.setState({
+        sessionsByProject: {
+          project_1: {
+            sessions: [
+              nativeSession("s1", "Active project session", {
+                projectId: "project_1",
+                active: true,
+                status: "working",
+              }),
+            ],
+          },
+        },
+      })
+    })
     const toggle = screen.getByRole("button", {
-      name: "View activity, needs attention",
+      name: "View activity, active sessions",
     })
     expect(toggle.getAttribute("aria-pressed")).toBe("false")
     expect(toggle.getAttribute("data-attention")).toBe("true")
@@ -247,14 +267,14 @@ describe("sidebar Activity View UI", () => {
     expect(localStorage.getItem("yakitori.sidebarActivityView")).toBe("true")
     expect(screen.queryByText("Projects")).toBeNull()
     expect(loadSessions).toHaveBeenCalledWith(undefined)
-    expect(screen.getByText("Unread project session")).toBeDefined()
+    expect(screen.getByText("Active project session")).toBeDefined()
 
     await user.click(activeToggle)
     expect(localStorage.getItem("yakitori.sidebarActivityView")).toBe("false")
     expect(screen.getByText("Projects")).toBeDefined()
   })
 
-  it("keeps read chats sticky in Priority until Remove read chats from Priority sweeps them into date buckets", async () => {
+  it("clears unread and failed chats out of Needs attention as soon as they are viewed", async () => {
     const now = new Date()
     const yesterday = new Date(
       now.getFullYear(),
@@ -264,15 +284,16 @@ describe("sidebar Activity View UI", () => {
     ).toISOString()
     const selectSession = vi.fn(async (id: string) => {
       useSessionStore.setState({ selection: { sessionId: id } })
+      const apiBase = useSessionStore.getState().apiBase
       if (id === "s_unread") {
         useSessionReadStore
           .getState()
-          .markRead(
-            useSessionStore.getState().apiBase,
-            "s_unread",
-            "rollout_s_unread",
-            4,
-          )
+          .markRead(apiBase, "s_unread", "rollout_s_unread", 4)
+      }
+      if (id === "s_failed") {
+        useSessionReadStore
+          .getState()
+          .markRead(apiBase, "s_failed", "rollout_s_failed", 6)
       }
     })
     useSessionStore.setState({ selectSession })
@@ -281,6 +302,11 @@ describe("sidebar Activity View UI", () => {
       sessionsByProject: {
         "": {
           sessions: [
+            nativeSession("s_failed", "Failed yesterday", {
+              updatedAt: yesterday,
+              status: "failed",
+              seq: 6,
+            }),
             nativeSession("s_unread", "Unread from yesterday", {
               updatedAt: yesterday,
               latestCompletionSeq: 4,
@@ -290,66 +316,68 @@ describe("sidebar Activity View UI", () => {
             }),
           ],
         },
+        "sidebar:section:pinned": { sessions: [] },
       },
     })
     const user = userEvent.setup()
     render(<App />)
 
-    // Before reading, Remove read chats from Priority button is not shown.
+    const attentionSection = screen.getByRole("region", {
+      name: "Needs attention",
+    })
     expect(
-      screen.queryByRole("button", { name: "Remove read chats from Priority" }),
-    ).toBeNull()
-    const prioritySection = screen.getByRole("region", { name: "Priority" })
+      within(attentionSection).getByRole("button", {
+        name: "Failed yesterday",
+      }),
+    ).toBeDefined()
     expect(
-      within(prioritySection).getByRole("button", {
+      within(attentionSection).getByRole("button", {
         name: "Unread from yesterday",
       }),
     ).toBeDefined()
 
-    // Clicking marks it read; it stays in Priority and reveals Remove read chats from Priority.
+    // Clicking the failed chat marks it seen and moves it into Yesterday immediately.
     await user.click(
-      within(prioritySection).getByRole("button", {
-        name: "Unread from yesterday",
+      within(attentionSection).getByRole("button", {
+        name: "Failed yesterday",
       }),
     )
     expect(
-      within(screen.getByRole("region", { name: "Priority" })).getByRole(
-        "button",
-        { name: "Unread from yesterday" },
-      ),
-    ).toBeDefined()
-    const clearButton = screen.getByRole("button", {
-      name: "Remove read chats from Priority",
-    })
-
-    // Switching to another chat still keeps it in Priority until explicitly cleared.
-    await user.click(screen.getByRole("button", { name: "Idle today" }))
-    expect(
-      within(screen.getByRole("region", { name: "Priority" })).getByRole(
-        "button",
-        { name: "Unread from yesterday" },
-      ),
-    ).toBeDefined()
-
-    // Clicking Remove read chats from Priority sweeps it into Yesterday and shows empty Priority note.
-    await user.click(clearButton)
-    expect(
-      screen.queryByRole("button", { name: "Remove read chats from Priority" }),
+      within(
+        screen.getByRole("region", { name: "Needs attention" }),
+      ).queryByRole("button", { name: "Failed yesterday" }),
     ).toBeNull()
     expect(
-      within(screen.getByRole("region", { name: "Priority" })).getByText(
-        "Nothing needs attention",
+      within(screen.getByRole("region", { name: "Yesterday" })).getByRole(
+        "button",
+        { name: "Failed yesterday" },
       ),
     ).toBeDefined()
-    const yesterdaySection = screen.getByRole("region", { name: "Yesterday" })
+
+    // Clicking the unread chat clears Needs attention completely and shows empty Active state.
+    await user.click(
+      within(screen.getByRole("region", { name: "Needs attention" })).getByRole(
+        "button",
+        { name: "Unread from yesterday" },
+      ),
+    )
     expect(
-      within(yesterdaySection).getByRole("button", {
-        name: "Unread from yesterday",
-      }),
+      screen.queryByRole("region", { name: "Needs attention" }),
+    ).toBeNull()
+    expect(
+      within(screen.getByRole("region", { name: "Active" })).getByText(
+        "No active sessions",
+      ),
+    ).toBeDefined()
+    expect(
+      within(screen.getByRole("region", { name: "Yesterday" })).getByRole(
+        "button",
+        { name: "Unread from yesterday" },
+      ),
     ).toBeDefined()
   })
 
-  it("marks all unread Priority chats and side chats as read via options menu and Shift+Escape", async () => {
+  it("marks unread replies, failed sessions, and side chats as read via options menu and Shift+Escape", async () => {
     const now = new Date().toISOString()
     useSidebarStore.setState({
       activityView: true,
@@ -359,6 +387,11 @@ describe("sidebar Activity View UI", () => {
             nativeSession("s_main", "Main unread", {
               updatedAt: now,
               latestCompletionSeq: 9,
+            }),
+            nativeSession("s_failed", "Main failed", {
+              updatedAt: now,
+              status: "failed",
+              seq: 5,
             }),
             nativeSession("s_side", "Side chat unread", {
               updatedAt: now,
@@ -375,6 +408,7 @@ describe("sidebar Activity View UI", () => {
             }),
           ],
         },
+        "sidebar:section:pinned": { sessions: [] },
       },
     })
     const user = userEvent.setup()
@@ -385,14 +419,13 @@ describe("sidebar Activity View UI", () => {
     )
     await user.click(screen.getByRole("menuitem", { name: "Mark all as read" }))
 
-    // Both chats stay in Priority as read until Remove read chats from Priority is clicked.
-    const clearButton = screen.getByRole("button", {
-      name: "Remove read chats from Priority",
-    })
-    await user.click(clearButton)
-    expect(screen.getByText("Nothing needs attention")).toBeDefined()
+    // All unread/failed chats leave Needs attention immediately.
+    expect(
+      screen.queryByRole("region", { name: "Needs attention" }),
+    ).toBeNull()
+    expect(screen.getByText("No active sessions")).toBeDefined()
 
-    // New unread reply arrives; Shift+Escape clears its unread state.
+    // New unread reply arrives; Shift+Escape clears it immediately.
     act(() => {
       useSidebarStore.setState({
         sessionsByProject: {
@@ -404,25 +437,24 @@ describe("sidebar Activity View UI", () => {
               }),
             ],
           },
+          "sidebar:section:pinned": { sessions: [] },
         },
       })
     })
     expect(
-      within(screen.getByRole("region", { name: "Priority" })).getByText(
+      within(screen.getByRole("region", { name: "Needs attention" })).getByText(
         "Main unread",
       ),
     ).toBeDefined()
-    expect(
-      screen.queryByRole("button", { name: "Remove read chats from Priority" }),
-    ).toBeNull()
 
     fireEvent.keyDown(window, { key: "Escape", shiftKey: true })
     expect(
-      screen.getByRole("button", { name: "Remove read chats from Priority" }),
-    ).toBeDefined()
+      screen.queryByRole("region", { name: "Needs attention" }),
+    ).toBeNull()
+    expect(screen.getByText("No active sessions")).toBeDefined()
   })
 
-  it("confirms only original priority chats that still belong to the saved project", async () => {
+  it("confirms only original attention chats that still match the saved project", async () => {
     localStorage.setItem(
       "yakitori.sidebarActivityOptions",
       JSON.stringify({ projectId: "a", showPinned: true }),
@@ -431,7 +463,7 @@ describe("sidebar Activity View UI", () => {
       projectId: "a",
       latestCompletionSeq: 2,
     })
-    const pinned = nativeSession("a2", "Pinned during confirmation", {
+    const readCandidate = nativeSession("a2", "Read during confirmation", {
       projectId: "a",
       latestCompletionSeq: 2,
     })
@@ -443,7 +475,7 @@ describe("sidebar Activity View UI", () => {
       activityView: true,
       projects: [],
       sessionsByProject: {
-        "": { sessions: [a, pinned, b] },
+        "": { sessions: [a, readCandidate, b] },
         "sidebar:section:pinned": { sessions: [] },
       },
     })
@@ -457,25 +489,31 @@ describe("sidebar Activity View UI", () => {
       activity.getByRole("button", { name: "Activity view options" }),
     )
     await user.click(screen.getByRole("menuitem", { name: "Archive chats" }))
-    expect(screen.getByText("Archive 2 priority chats?")).toBeDefined()
+    expect(screen.getByText("Archive 2 chats?")).toBeDefined()
 
     const arrived = nativeSession("a3", "New arrival", {
       projectId: "a",
       status: "waiting",
     })
-    act(() =>
+    act(() => {
+      useSessionReadStore
+        .getState()
+        .markRead(
+          useSessionStore.getState().apiBase,
+          readCandidate.id,
+          readCandidate.rolloutId,
+          2,
+        )
       useSidebarStore.setState({
         projects: [project("a", "alpha"), project("b", "beta")],
         sessionsByProject: {
-          "": { sessions: [arrived, a, { ...pinned, sectionId: "pinned" }, b] },
-          "sidebar:section:pinned": {
-            sessions: [{ ...pinned, sectionId: "pinned" }],
-          },
+          "": { sessions: [arrived, a, readCandidate, b] },
+          "sidebar:section:pinned": { sessions: [] },
         },
-      }),
-    )
+      })
+    })
     const dialog = within(screen.getByRole("dialog"))
-    expect(dialog.getByText("Archive 1 priority chats?")).toBeDefined()
+    expect(dialog.getByText("Archive 1 chats?")).toBeDefined()
     const request = vi
       .spyOn(getAppRpcClient(useSessionStore.getState().apiBase), "request")
       .mockResolvedValueOnce({
@@ -505,7 +543,10 @@ describe("sidebar Activity View UI", () => {
     const done = nativeSession("done", "Finished", { latestCompletionSeq: 4 })
     useSidebarStore.setState({
       activityView: true,
-      sessionsByProject: { "": { sessions: [waiting, done] } },
+      sessionsByProject: {
+        "": { sessions: [waiting, done] },
+        "sidebar:section:pinned": { sessions: [] },
+      },
     })
     const user = userEvent.setup()
     render(<App />)
@@ -553,56 +594,6 @@ describe("sidebar Activity View UI", () => {
     expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual(
       [],
     )
-  })
-
-  it("clears only visible read chats and keeps other projects' priority across defaults and view switches", async () => {
-    const a = nativeSession("a1", "Alpha reply", {
-      projectId: "a",
-      latestCompletionSeq: 3,
-    })
-    const b = nativeSession("b1", "Beta reply", {
-      projectId: "b",
-      latestCompletionSeq: 5,
-    })
-    localStorage.setItem(
-      "yakitori.sidebarActivityOptions",
-      JSON.stringify({ projectId: "a" }),
-    )
-    useSidebarStore.setState({
-      activityView: true,
-      projects: [project("a", "alpha"), project("b", "beta")],
-      sessionsByProject: {
-        "": { sessions: [a, b] },
-        a: { sessions: [a] },
-        b: { sessions: [b] },
-        "sidebar:section:pinned": { sessions: [] },
-      },
-    })
-    const user = userEvent.setup()
-    render(<App />)
-    act(() =>
-      useSessionReadStore
-        .getState()
-        .markManyRead(useSessionStore.getState().apiBase, [
-          { sessionId: "a1", rolloutId: "rollout_a1", completionSeq: 3 },
-          { sessionId: "b1", rolloutId: "rollout_b1", completionSeq: 5 },
-        ]),
-    )
-    await user.click(
-      screen.getByRole("button", { name: "Remove read chats from Priority" }),
-    )
-    await user.click(
-      screen.getByRole("button", { name: "Activity view options" }),
-    )
-    await user.click(screen.getByRole("menuitem", { name: "Restore defaults" }))
-    await user.click(
-      screen.getByRole("button", { name: "Turn off activity view" }),
-    )
-    await user.click(screen.getByRole("button", { name: "Activity view" }))
-    const priority = within(screen.getByRole("region", { name: "Priority" }))
-    expect(priority.getByText("Beta reply")).toBeDefined()
-    expect(priority.queryByText("Alpha reply")).toBeNull()
-    expect(screen.getByText("Alpha reply")).toBeDefined()
   })
 
   it("marks filtered pinned and off-page replies together and leaves the timeline at its current page", async () => {
@@ -674,10 +665,6 @@ describe("sidebar Activity View UI", () => {
   })
 
   it("retries a pinned cursor independently and allows marking read with just a pinned unread chat", async () => {
-    localStorage.setItem(
-      "yakitori.sidebarActivityOptions",
-      JSON.stringify({ showPinned: true }),
-    )
     const pinned = nativeSession("more", "Older pinned chat", {
       sectionId: "pinned",
       latestCompletionSeq: 4,
@@ -706,7 +693,11 @@ describe("sidebar Activity View UI", () => {
       "workbench/list",
       expect.objectContaining({ sectionId: "pinned", cursor: "more-pins" }),
     )
-    expect(region.getByText("Older pinned chat")).toBeDefined()
+    expect(
+      within(screen.getByRole("region", { name: "Needs attention" })).getByText(
+        "Older pinned chat",
+      ),
+    ).toBeDefined()
     expect(
       region.getByRole("button", { name: "Show more pinned chats" }),
     ).toBeDefined()
@@ -721,9 +712,10 @@ describe("sidebar Activity View UI", () => {
         ),
       ).toBe(false),
     )
+    expect(region.getByText("Older pinned chat")).toBeDefined()
   })
 
-  it("toggles Priority section and Pinned section, archives priority chats, and paginates", async () => {
+  it("shows Active, Needs attention, and Pinned by default, toggles them, archives attention chats, and paginates", async () => {
     const now = new Date().toISOString()
     const loadSessions = vi.fn(async () => true)
     const changeSidebar = vi.fn(async () => true)
@@ -746,6 +738,11 @@ describe("sidebar Activity View UI", () => {
         },
       ],
     })
+    const pinnedIdle = nativeSession("s_pinned", "Pinned chat", {
+      projectId: "p1",
+      sectionId: "pinned",
+      updatedAt: now,
+    })
     useSidebarStore.setState({
       activityView: true,
       projects: [project("p1", "alpha"), project("p2", "beta")],
@@ -753,12 +750,7 @@ describe("sidebar Activity View UI", () => {
         "": {
           nextCursor: "cursor_2",
           sessions: [
-            nativeSession("s_pinned", "Pinned chat", {
-              projectId: "p1",
-              sectionId: "pinned",
-              updatedAt: now,
-              latestCompletionSeq: 2,
-            }),
+            pinnedIdle,
             nativeSession("s_alpha", "Alpha unread", {
               projectId: "p1",
               updatedAt: now,
@@ -771,14 +763,7 @@ describe("sidebar Activity View UI", () => {
           ],
         },
         "sidebar:section:pinned": {
-          sessions: [
-            nativeSession("s_pinned", "Pinned chat", {
-              projectId: "p1",
-              sectionId: "pinned",
-              updatedAt: now,
-              latestCompletionSeq: 2,
-            }),
-          ],
+          sessions: [pinnedIdle],
         },
       },
       loadSessions,
@@ -791,27 +776,21 @@ describe("sidebar Activity View UI", () => {
     expect(within(sidebarNav).getAllByText("alpha").length).toBeGreaterThan(0)
     expect(within(sidebarNav).getByText("beta")).toBeDefined()
 
-    // Toggle Pinned on in Activity view options.
-    await user.click(
-      screen.getByRole("button", { name: "Activity view options" }),
-    )
-    await user.click(screen.getByRole("menuitemradio", { name: "Pinned" }))
-
+    // Pinned section is shown by default when pinned chats exist.
     const pinnedRegion = screen.getByRole("region", { name: "Pinned" })
     expect(within(pinnedRegion).getByText("Pinned chat")).toBeDefined()
-    // Pinned chat is not duplicated in Priority.
     expect(
-      within(screen.getByRole("region", { name: "Priority" })).queryByText(
-        "Pinned chat",
-      ),
+      within(
+        screen.getByRole("region", { name: "Needs attention" }),
+      ).queryByText("Pinned chat"),
     ).toBeNull()
 
-    // Archive priority chats opens confirmation dialog and archives only Priority items.
+    // Archive chats opens confirmation dialog and archives Needs attention items.
     await user.click(
       screen.getByRole("button", { name: "Activity view options" }),
     )
     await user.click(screen.getByRole("menuitem", { name: "Archive chats" }))
-    expect(screen.getByText("Archive 1 priority chats?")).toBeDefined()
+    expect(screen.getByText("Archive 1 chats?")).toBeDefined()
     expect(screen.getByText("Recent chats won't be archived.")).toBeDefined()
     await user.click(screen.getByRole("button", { name: "Archive" }))
     expect(changeSidebar).toHaveBeenCalledWith(
@@ -819,14 +798,15 @@ describe("sidebar Activity View UI", () => {
       expect.objectContaining({ id: "s_alpha" }),
     )
 
-    // Hide Priority section moves controls to the Pinned header.
+    // Hide Active section moves controls to the Pinned header.
     await user.click(
       screen.getByRole("button", { name: "Activity view options" }),
     )
-    await user.click(
-      screen.getByRole("menuitemradio", { name: "Priority section" }),
-    )
-    expect(screen.queryByRole("region", { name: "Priority" })).toBeNull()
+    await user.click(screen.getByRole("menuitemradio", { name: "Active" }))
+    expect(screen.queryByRole("region", { name: "Active" })).toBeNull()
+    expect(
+      screen.queryByRole("region", { name: "Needs attention" }),
+    ).toBeNull()
     expect(
       within(screen.getByRole("region", { name: "Pinned" })).getByRole(
         "button",
@@ -834,16 +814,50 @@ describe("sidebar Activity View UI", () => {
       ),
     ).toBeDefined()
 
-    // Restore defaults restores Priority section and hides Pinned.
+    // Hide Pinned too, then Restore defaults brings both back.
+    await user.click(
+      screen.getByRole("button", { name: "Activity view options" }),
+    )
+    await user.click(screen.getByRole("menuitemradio", { name: "Pinned" }))
+    expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull()
+
     await user.click(
       screen.getByRole("button", { name: "Activity view options" }),
     )
     await user.click(screen.getByRole("menuitem", { name: "Restore defaults" }))
-    expect(screen.getByRole("region", { name: "Priority" })).toBeDefined()
-    expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull()
+    expect(
+      screen.getByRole("region", { name: "Needs attention" }),
+    ).toBeDefined()
+    expect(screen.getByRole("region", { name: "Pinned" })).toBeDefined()
 
     // Show more appends the next page.
     await user.click(screen.getByRole("button", { name: "Show more" }))
     expect(loadSessions).toHaveBeenCalledWith(undefined, { append: true })
+  })
+
+  it("clears failed status indicator on a viewed session via read watermark", async () => {
+    const apiBase = useSessionStore.getState().apiBase
+    const failed = nativeSession("s_err", "Failed task", {
+      status: "failed",
+      seq: 8,
+    })
+    useSidebarStore.setState({
+      activityView: true,
+      sessionsByProject: {
+        "": { sessions: [failed] },
+        "sidebar:section:pinned": { sessions: [] },
+      },
+    })
+    render(<App />)
+    expect(screen.getByRole("status", { name: "Failed" })).toBeDefined()
+
+    act(() => {
+      useSessionReadStore.setState({
+        readSeqs: {
+          [sessionReadKey(apiBase, failed.id, failed.rolloutId)]: 8,
+        },
+      })
+    })
+    expect(screen.queryByRole("status", { name: "Failed" })).toBeNull()
   })
 })

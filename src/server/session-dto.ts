@@ -120,6 +120,9 @@ export async function sideChatsByParent(
       ...(thread.latestCompletionSeq === undefined
         ? {}
         : { latestCompletionSeq: thread.latestCompletionSeq }),
+      ...(thread.latestTurnOutcome === "failed"
+        ? { latestFailureSeq: thread.seq + 1 }
+        : {}),
     })
     grouped.set(owner, siblings)
   }

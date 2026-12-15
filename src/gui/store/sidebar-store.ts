@@ -299,6 +299,14 @@ export function withGoal<T extends ApiSessionSummary>(
   return { ...base, ...(goal === null ? {} : { goal }) } as T
 }
 
+function newerTimestamp(current: string, incoming: string): string {
+  const currentMs = Date.parse(current)
+  const incomingMs = Date.parse(incoming)
+  if (Number.isNaN(currentMs)) return incoming
+  if (Number.isNaN(incomingMs)) return current
+  return incomingMs > currentMs ? incoming : current
+}
+
 function withSidebarStatus(
   session: ApiSessionSummary,
   status: ApiSessionSummary,
@@ -311,6 +319,8 @@ function withSidebarStatus(
   )
   return {
     ...base,
+    updatedAt: newerTimestamp(session.updatedAt, status.updatedAt),
+    ...(status.title === undefined ? {} : { title: status.title }),
     ...(status.sideChats ? { sideChats: status.sideChats } : {}),
     seq: Math.max(session.seq, status.seq),
     active: status.active === true,
@@ -325,15 +335,19 @@ function projectSessionSummary(
   summary: ApiSessionSummary,
 ): ProjectSessionList {
   if (summary.placement === "side") return list
-  if (list.sessions.some((session) => session.id === summary.id))
-    return {
-      ...list,
-      sessions: list.sessions.map((session) =>
-        session.id === summary.id && !("engineId" in session)
-          ? withSidebarStatus(session, summary)
-          : session,
-      ),
+  if (list.sessions.some((session) => session.id === summary.id)) {
+    let reordered = false
+    const sessions = list.sessions.map((session) => {
+      if (session.id !== summary.id || "engineId" in session) return session
+      const next = withSidebarStatus(session, summary)
+      if (next.updatedAt !== session.updatedAt) reordered = true
+      return next
+    })
+    if (reordered && !key.startsWith("sidebar:section:")) {
+      sessions.sort((left, right) => compareSidebarSessions(key, left, right))
     }
+    return { ...list, sessions }
+  }
   const agent = summary.metadata?.agent
   if (
     typeof agent === "object" &&

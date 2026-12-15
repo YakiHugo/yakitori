@@ -1,11 +1,10 @@
 import { expect, it } from "vitest"
 import { translators } from "../../src/gui/i18n/messages.ts"
 import {
-  type ActivityPriority,
   buildActivitySections,
   collectActivitySessions,
   defaultActivityOptions,
-  hasAttentionSessions,
+  hasActiveSessions,
 } from "../../src/gui/lib/sidebar-activity.ts"
 import { sessionReadKey } from "../../src/gui/store/session-read-store.ts"
 import type { ApiSessionSummary } from "../../src/protocol/application.ts"
@@ -13,10 +12,8 @@ import type { WorkbenchExternalSession } from "../../src/protocol/workbench.ts"
 
 const timestamp = "2026-12-11T08:00:00Z"
 const apiBase = "http://localhost"
-const emptyPriority: ActivityPriority = new Map()
 const view = {
   apiBase,
-  previousPriority: emptyPriority,
   readSeqs: {},
   options: defaultActivityOptions,
   locale: "en",
@@ -52,7 +49,7 @@ function acp(
   }
 }
 
-it("reorders incoming and existing Priority rows by live urgency, update time, then ID", () => {
+it("ranks Active (waiting > working > background) and Needs attention (failed > unread) by update time then ID", () => {
   const alpha = native("alpha", {
     active: true,
     updatedAt: "2026-12-11T16:00:00+08:00",
@@ -69,12 +66,13 @@ it("reorders incoming and existing Priority rows by live urgency, update time, t
     ...view,
     sessions: [alpha, background, zulu, foreground],
   })
-  expect(initial.priority.map((session) => session.id)).toEqual([
+  expect(initial.active.map((session) => session.id)).toEqual([
     "foreground",
     "zulu",
     "alpha",
     "background",
   ])
+  expect(initial.attention).toEqual([])
 
   const updated = buildActivitySections({
     ...view,
@@ -84,24 +82,29 @@ it("reorders incoming and existing Priority rows by live urgency, update time, t
         activity: { status: "background", pendingApprovalCount: 0 },
       },
       zulu,
-      { ...background, latestCompletionSeq: 5 },
+      {
+        ...background,
+        activity: { status: "idle", pendingApprovalCount: 0 },
+        latestCompletionSeq: 5,
+      },
       { ...alpha, updatedAt: "2026-12-11T10:00:00Z" },
-      native("new-failure", { status: "failed" }),
+      native("new-failure", { status: "failed", seq: 4 }),
       native("new-wait", { status: "waiting" }),
     ],
-    previousPriority: initial.priorityState,
   })
-  expect(updated.priority.map((session) => session.id)).toEqual([
+  expect(updated.active.map((session) => session.id)).toEqual([
     "new-wait",
-    "new-failure",
-    "background",
     "alpha",
     "zulu",
     "foreground",
   ])
+  expect(updated.attention.map((session) => session.id)).toEqual([
+    "new-failure",
+    "background",
+  ])
 })
 
-it("uses the most urgent parent or side-chat signal when a conversation is also running", () => {
+it("keeps running parents in Active while routing idle parents with unseen side-chat failures or replies to Needs attention", () => {
   const side = (id: string) => ({
     id,
     rolloutId: `rollout_${id}`,
@@ -114,13 +117,12 @@ it("uses the most urgent parent or side-chat signal when a conversation is also 
     }),
     native("working", { sideChats: [{ ...side("running"), running: true }] }),
     native("side-unread", {
-      active: true,
       sideChats: [{ ...side("completed"), latestCompletionSeq: 3 }],
     }),
     native("side-failure", {
-      latestCompletionSeq: 2,
-      active: true,
-      sideChats: [{ ...side("failed"), lastTurnStatus: "failed" }],
+      sideChats: [
+        { ...side("failed"), lastTurnStatus: "failed", latestFailureSeq: 6 },
+      ],
     }),
     acp("approval", {
       activity: { status: "waiting_approval", pendingApprovalCount: 1 },
@@ -128,129 +130,87 @@ it("uses the most urgent parent or side-chat signal when a conversation is also 
     }),
   ]
   const initial = buildActivitySections({ ...view, sessions })
-  expect(initial.priority.map((session) => session.id)).toEqual([
+  expect(initial.active.map((session) => session.id)).toEqual([
     "approval",
-    "side-failure",
-    "side-unread",
     "working",
     "background",
+  ])
+  expect(initial.attention.map((session) => session.id)).toEqual([
+    "side-failure",
+    "side-unread",
   ])
 
   const read = buildActivitySections({
     ...view,
     sessions,
-    previousPriority: initial.priorityState,
     readSeqs: {
       [sessionReadKey(apiBase, "completed", "rollout_completed")]: 3,
+      [sessionReadKey(apiBase, "failed", "rollout_failed")]: 6,
     },
   })
-  expect(read.priority.map((session) => session.id)).toEqual([
+  expect(read.active.map((session) => session.id)).toEqual([
     "approval",
-    "side-failure",
     "working",
-    "side-unread",
     "background",
   ])
-  expect(read.readPriorityIds.size).toBe(0)
+  expect(read.attention).toEqual([])
+  expect(
+    read.groups.flatMap((group) => group.sessions.map((session) => session.id)),
+  ).toEqual(["side-unread", "side-failure"])
 })
 
-it("keeps a read project-only chat at its last urgency while its row is still cached", () => {
-  const unread = native("old-unread", {
-    projectId: "project",
+it("clears failed and unread chats back to Pinned or date buckets as soon as they are viewed", () => {
+  const failed = native("failed", { status: "failed", seq: 7 })
+  const pinnedUnread = native("pinned-unread", {
+    sectionId: "pinned",
     latestCompletionSeq: 5,
   })
-  const recent = native("recent", {
+  const pinnedActive = native("pinned-active", {
+    sectionId: "pinned",
     active: true,
-    updatedAt: "2026-12-12T08:00:00Z",
   })
-  const lists = {
-    "": { sessions: [recent], nextCursor: "older" },
-    project: { sessions: [unread, native("old-idle")] },
-  }
-  const sections = (
-    previousPriority: ActivityPriority,
-    readSeqs: Readonly<Record<string, number>> = {},
-    deletingIds = new Set<string>(),
-  ) =>
-    buildActivitySections({
-      ...view,
-      sessions: collectActivitySessions(
-        lists,
-        deletingIds,
-        readSeqs,
-        apiBase,
-        previousPriority,
-      ),
-      previousPriority,
-      readSeqs,
-    })
-  const initial = sections(emptyPriority)
-  expect(initial.priority.map((session) => session.id)).toEqual([
-    "old-unread",
-    "recent",
+  const pinnedIdle = native("pinned-idle", { sectionId: "pinned" })
+  const sessions = [failed, pinnedUnread, pinnedActive, pinnedIdle]
+
+  const before = buildActivitySections({ ...view, sessions })
+  expect(before.active.map((s) => s.id)).toEqual(["pinned-active"])
+  expect(before.attention.map((s) => s.id)).toEqual([
+    "failed",
+    "pinned-unread",
+  ])
+  expect(before.pinned.map((s) => s.id)).toEqual(["pinned-idle"])
+  expect(before.unreadAllEntries).toEqual([
+    { sessionId: "failed", rolloutId: "rollout_failed", completionSeq: 7 },
+    {
+      sessionId: "pinned-unread",
+      rolloutId: "rollout_pinned-unread",
+      completionSeq: 5,
+    },
   ])
 
-  const readSeqs = { [sessionReadKey(apiBase, unread.id, unread.rolloutId)]: 5 }
-  const read = sections(initial.priorityState, readSeqs)
-  expect(read.priority.map((session) => session.id)).toEqual([
-    "old-unread",
-    "recent",
-  ])
-  expect(read.readPriorityIds).toEqual(new Set(["old-unread"]))
-  expect(read.groups).toEqual([])
-
-  const removed = sections(read.priorityState, readSeqs, new Set([unread.id]))
-  expect(removed.priority.map((session) => session.id)).toEqual(["recent"])
-  expect(removed.priorityState.has(unread.id)).toBe(false)
-})
-
-it("clears only idle Priority rows rendered under the current project, engine and Pinned settings", () => {
-  const sessions = [
-    native("visible", { projectId: "p" }),
-    native("other-project", { projectId: "q" }),
-    native("pin", { projectId: "p", sectionId: "pinned" }),
-    acp("external", { projectId: "p" }),
-  ]
-  const admitted = buildActivitySections({
-    ...view,
-    sessions: sessions.map((session) => ({ ...session, active: true })),
-  })
-  const filtered = buildActivitySections({
+  const after = buildActivitySections({
     ...view,
     sessions,
-    previousPriority: admitted.priorityState,
-    options: {
-      ...view.options,
-      projectId: "p",
-      engineId: "yakitori",
-      showPinned: true,
+    readSeqs: {
+      [sessionReadKey(apiBase, failed.id, failed.rolloutId)]: 7,
+      [sessionReadKey(apiBase, pinnedUnread.id, pinnedUnread.rolloutId)]: 5,
     },
   })
-  expect(filtered.readPriorityIds).toEqual(new Set(["visible"]))
-  expect(filtered.pinned.map((session) => session.id)).toEqual(["pin"])
-  const remaining = new Map(filtered.priorityState)
-  for (const id of filtered.readPriorityIds) remaining.delete(id)
-
-  const all = buildActivitySections({
-    ...view,
-    sessions,
-    previousPriority: remaining,
-  })
-  expect(all.readPriorityIds).toEqual(
-    new Set(["external", "other-project", "pin"]),
-  )
-  const external = buildActivitySections({
-    ...view,
-    sessions,
-    previousPriority: remaining,
-    options: { ...view.options, engineId: "native" },
-  })
-  expect(external.priority.map((session) => session.id)).toEqual(["external"])
-  expect(external.groups).toEqual([])
+  expect(after.active.map((s) => s.id)).toEqual(["pinned-active"])
+  expect(after.attention).toEqual([])
+  expect(after.pinned.map((s) => s.id)).toEqual([
+    "pinned-unread",
+    "pinned-idle",
+  ])
+  expect(
+    after.groups.flatMap((group) => group.sessions.map((s) => s.id)),
+  ).toEqual(["failed"])
 })
 
-it("uses the same live rows for the attention indicator and the Priority section", () => {
+it("shows the active indicator only for live active sessions and ignores unread, failed, archived, and side rows", () => {
   const idle = native("global")
+  const unread = native("unread", { latestCompletionSeq: 5 })
+  const failed = native("failed", { status: "failed", seq: 4 })
   const lists = {
     project: {
       sessions: [
@@ -259,27 +219,29 @@ it("uses the same live rows for the attention indicator and the Priority section
       ],
     },
     "sidebar:archived": {
-      sessions: [native("archived", { latestCompletionSeq: 3 })],
+      sessions: [native("archived", { active: true })],
     },
-    "": { sessions: [idle] },
+    "": { sessions: [idle, unread, failed] },
   }
-  expect(hasAttentionSessions(lists, new Set(), {}, apiBase)).toBe(false)
+  expect(hasActiveSessions(lists, new Set())).toBe(false)
+  expect(
+    hasActiveSessions(
+      {
+        ...lists,
+        "": { sessions: [{ ...idle, active: true }, unread, failed] },
+      },
+      new Set(),
+    ),
+  ).toBe(true)
   const result = buildActivitySections({
     ...view,
-    sessions: collectActivitySessions(
-      lists,
-      new Set(),
-      {},
-      apiBase,
-      emptyPriority,
-    ),
+    sessions: collectActivitySessions(lists, new Set(), {}, apiBase),
   })
-  expect(result.priority).toEqual([])
-  expect(
-    result.groups.flatMap((group) =>
-      group.sessions.map((session) => session.id),
-    ),
-  ).toEqual(["global"])
+  expect(result.active).toEqual([])
+  expect(result.attention.map((session) => session.id)).toEqual([
+    "failed",
+    "unread",
+  ])
 })
 
 it("keeps cached project rows on the timeline until the first global page is available", () => {
@@ -292,7 +254,6 @@ it("keeps cached project rows on the timeline until the first global page is ava
     new Set(),
     {},
     apiBase,
-    emptyPriority,
   )
   expect(pending.map((session) => session.id)).toEqual(["cached"])
   const hydrated = collectActivitySessions(
@@ -303,7 +264,6 @@ it("keeps cached project rows on the timeline until the first global page is ava
     new Set(),
     {},
     apiBase,
-    emptyPriority,
   )
   expect(hydrated.map((session) => session.id)).toEqual(["recent"])
 })

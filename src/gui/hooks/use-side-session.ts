@@ -264,6 +264,10 @@ export function useSideSession(
       },
     },
   }
+  const latestOutcomeSeq =
+    native?.session.status === "failed"
+      ? Math.max(latestCompletionSeq ?? 0, native.session.seq)
+      : latestCompletionSeq
   return {
     native: native?.session,
     external,
@@ -274,9 +278,8 @@ export function useSideSession(
     loadTurnActivity,
     hasInheritedHistory: inheritedBoundary > 0,
     completionSeq:
-      latestCompletionSeq !== undefined &&
-      latestCompletionSeq > inheritedBoundary
-        ? latestCompletionSeq
+      latestOutcomeSeq !== undefined && latestOutcomeSeq > inheritedBoundary
+        ? latestOutcomeSeq
         : undefined,
   }
 }

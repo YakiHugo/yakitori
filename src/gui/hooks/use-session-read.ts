@@ -46,8 +46,12 @@ export function useSessionRead(visible = true): void {
       state.hydratingSessionId !== undefined
     )
       return
-    const seq = session.latestCompletionSeq
-    if (seq !== undefined && state.execution.lastSeq >= seq) return seq
+    const seq =
+      session.status === "failed"
+        ? Math.max(session.latestCompletionSeq ?? 0, session.seq)
+        : session.latestCompletionSeq
+    if (seq !== undefined && seq > 0 && state.execution.lastSeq >= seq)
+      return seq
   })
   const engine = useEngineStore((state) => state.engineId)
   const externalId = useEngineStore((state) => state.sessionId)

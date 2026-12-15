@@ -2,27 +2,18 @@ import {
   Archive,
   CheckCheck,
   Cpu,
-  Eraser,
   Folder,
   RotateCcw,
   SlidersHorizontal,
   X,
 } from "lucide-react"
-import {
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react"
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import type { ApiProject } from "../../protocol/application.ts"
 import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
 import {
   type ActivityOptions,
-  type ActivityPriority,
   buildActivitySections,
   collectActivitySessions,
   defaultActivityOptions,
@@ -47,14 +38,13 @@ import {
   sidebarSessionPageSize,
 } from "../store/sidebar-store.ts"
 import { EngineIcon, resolveEngineIdentity } from "./engine-icon.tsx"
-import { unreadSessionEntries } from "./session-status.tsx"
+import { attentionReadEntries } from "./session-status.tsx"
 import { ActivityArchiveDialog } from "./sidebar-activity-archive.tsx"
 import {
   SidebarSessionDialogs,
   SidebarSessionRow,
 } from "./sidebar-sessions.tsx"
 import { SidebarMenu } from "./sidebar-surfaces.tsx"
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 
 function projectNameFor(project: ApiProject): string {
   if (project.name.trim() !== "") return project.name
@@ -63,13 +53,7 @@ function projectNameFor(project: ApiProject): string {
   return root.split("/").filter(Boolean).at(-1) ?? root
 }
 
-export function SidebarActivityView({
-  previousPriority,
-  onPriorityChange,
-}: Readonly<{
-  previousPriority: ActivityPriority
-  onPriorityChange(value: ActivityPriority): void
-}>) {
+export function SidebarActivityView() {
   const { t, locale } = useTranslation()
   const apiBase = useSessionStore((state) => state.apiBase)
   const engines = useEngineStore((state) => state.engines)
@@ -119,29 +103,17 @@ export function SidebarActivityView({
         deletingIds,
         readSeqs,
         apiBase,
-        previousPriority,
       ),
-    [sessionsByProject, deletingIds, readSeqs, apiBase, previousPriority],
+    [sessionsByProject, deletingIds, readSeqs, apiBase],
   )
   const sections = buildActivitySections({
     sessions,
-    previousPriority,
     readSeqs,
     apiBase,
     options,
     locale,
     t,
   })
-  const { priorityState } = sections
-  useLayoutEffect(() => {
-    if (priorityState !== previousPriority) onPriorityChange(priorityState)
-  }, [priorityState, previousPriority, onPriorityChange])
-
-  const clearReadChats = () => {
-    const remaining = new Map(priorityState)
-    for (const id of sections.readPriorityIds) remaining.delete(id)
-    onPriorityChange(remaining)
-  }
 
   const canMarkAll =
     list !== undefined &&
@@ -170,7 +142,7 @@ export function SidebarActivityView({
             !deletingIds.has(session.id) &&
             matchesActivityFilter(session, options)
           ) {
-            entries.push(...unreadSessionEntries(session, readSeqs, apiBase))
+            entries.push(...attentionReadEntries(session, readSeqs, apiBase))
           }
         }
         cursor = page.nextCursor
@@ -224,6 +196,7 @@ export function SidebarActivityView({
     }
   }
 
+  const archiveCandidates = [...sections.active, ...sections.attention]
   const filterActive = isActivityFiltered(options)
   const optionsModified = hasNonDefaultActivityOptions(options)
   const timelineComplete =
@@ -252,12 +225,12 @@ export function SidebarActivityView({
         }
         items={[
           {
-            label: t("Priority section"),
-            checked: options.showPriority,
+            label: t("Active"),
+            checked: options.showActive,
             action: () =>
               updateOptions({
                 ...options,
-                showPriority: !options.showPriority,
+                showActive: !options.showActive,
               }),
           },
           {
@@ -363,39 +336,16 @@ export function SidebarActivityView({
           {
             label: t("Archive chats"),
             icon: <Archive size={15} />,
-            disabled: !options.showPriority || sections.priority.length === 0,
+            disabled: !options.showActive || archiveCandidates.length === 0,
             action: () =>
               setArchiveIds(
-                new Set(sections.priority.map((session) => session.id)),
+                new Set(archiveCandidates.map((session) => session.id)),
               ),
           },
         ]}
       >
         {null}
       </SidebarMenu>
-      {sections.readPriorityIds.size > 0 && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label={t("Remove read chats from Priority")}
-              className="sidebar-icon sidebar-activity-action"
-              onClick={clearReadChats}
-            >
-              <span className="sidebar-activity-action-icon">
-                <Eraser size={14} />
-                <span
-                  className="sidebar-activity-unread-badge"
-                  aria-hidden="true"
-                />
-              </span>
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom" sideOffset={6}>
-            {t("Remove read chats from Priority")}
-          </TooltipContent>
-        </Tooltip>
-      )}
     </div>
   )
 
@@ -405,14 +355,23 @@ export function SidebarActivityView({
     return projectNames.get(session.projectId)
   }
 
+  const showActiveSection =
+    options.showActive &&
+    (sections.active.length > 0 || sections.attention.length === 0)
+  const showAttentionSection =
+    options.showActive && sections.attention.length > 0
   const showPinnedSection =
     options.showPinned &&
     (sections.pinned.length > 0 ||
       pinnedList?.loading ||
       pinnedList?.error !== undefined ||
       pinnedList?.nextCursor !== undefined)
-  const controlsOnPinned = !options.showPriority && showPinnedSection
-  const controlsOnFirstGroup = !options.showPriority && !showPinnedSection
+  const controlsOnActive = showActiveSection
+  const controlsOnAttention = !showActiveSection && showAttentionSection
+  const controlsOnPinned =
+    !showActiveSection && !showAttentionSection && showPinnedSection
+  const controlsOnFirstGroup =
+    !showActiveSection && !showAttentionSection && !showPinnedSection
 
   return (
     <div className="sidebar-activity" data-sidebar-activity-view="true">
@@ -459,24 +418,24 @@ export function SidebarActivityView({
           {readError}
         </p>
       )}
-      {options.showPriority && (
+      {showActiveSection && (
         <section
           className="sidebar-activity-group"
-          aria-label={t("Priority")}
-          data-activity-group="priority"
+          aria-label={t("Active")}
+          data-activity-group="active"
         >
           <div className="sidebar-activity-header">
             <span className="text-xs font-medium text-muted-foreground">
-              {t("Priority")}
+              {t("Active")}
             </span>
-            {controls}
+            {controlsOnActive ? controls : null}
           </div>
-          {sections.priority.length > 0 ? (
-            sections.priority.map((session) => (
+          {sections.active.length > 0 ? (
+            sections.active.map((session) => (
               <SidebarSessionRow
                 key={session.id}
                 session={session}
-                layoutKey="activity:priority"
+                layoutKey="activity:active"
                 draggable={false}
                 secondaryLabel={secondaryLabelFor(session)}
                 onRename={setRenaming}
@@ -484,10 +443,34 @@ export function SidebarActivityView({
               />
             ))
           ) : timelineComplete ? (
-            <p className="sidebar-activity-empty">
-              {t("Nothing needs attention")}
-            </p>
+            <p className="sidebar-activity-empty">{t("No active sessions")}</p>
           ) : null}
+        </section>
+      )}
+
+      {showAttentionSection && (
+        <section
+          className="sidebar-activity-group"
+          aria-label={t("Needs attention")}
+          data-activity-group="attention"
+        >
+          <div className="sidebar-activity-header">
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("Needs attention")}
+            </span>
+            {controlsOnAttention ? controls : null}
+          </div>
+          {sections.attention.map((session) => (
+            <SidebarSessionRow
+              key={session.id}
+              session={session}
+              layoutKey="activity:attention"
+              draggable={false}
+              secondaryLabel={secondaryLabelFor(session)}
+              onRename={setRenaming}
+              onDelete={setPendingDelete}
+            />
+          ))}
         </section>
       )}
 
@@ -592,7 +575,7 @@ export function SidebarActivityView({
 
       {archiveIds && (
         <ActivityArchiveDialog
-          candidates={sections.priority.filter((session) =>
+          candidates={archiveCandidates.filter((session) =>
             archiveIds.has(session.id),
           )}
           onClose={() => setArchiveIds(undefined)}
