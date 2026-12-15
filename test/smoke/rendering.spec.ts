@@ -2861,3 +2861,117 @@ test("hides tool media when activity collapses and restores it on expand and reo
   await preview.getByRole("button", { name: "Actual size" }).click()
   await expect(preview.getByRole("img")).toHaveCSS("height", "1280px")
 })
+
+test("keeps transcript scrollbar and navigation rail independent of the floating dock", async ({
+  page,
+  renderingApp,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 640 })
+  for (let index = 1; index <= 6; index += 1) {
+    const prompt = `Turn ${index}: check scrollbar and navigation layering`
+    await renderingApp.send(prompt)
+    await renderingApp.append(
+      prompt,
+      Array.from(
+        { length: 6 },
+        (_, line) =>
+          `Response ${index}.${line + 1}: enough vertical content to require scrolling down behind the floating composer dock.`,
+      ).join("\n\n"),
+    )
+    await renderingApp.finish(prompt)
+  }
+
+  const viewport = page.locator(".conversation-transcript-viewport")
+  const dock = page.locator(".conversation-dock")
+  const navigation = page.getByRole("navigation", {
+    name: "Conversation messages",
+  })
+  const markers = navigation.locator(".conversation-marker")
+  const thumb = page.locator(
+    '.conversation-surface [data-slot="scroll-area-thumb"]',
+  )
+  await expect(navigation).toBeVisible()
+  await expect(markers).toHaveCount(6)
+
+  await viewport.evaluate((node) => {
+    node.scrollTop = node.scrollHeight
+  })
+  await viewport.hover({ position: { x: 120, y: 120 } })
+  await expect(thumb).toBeVisible()
+
+  const hitThumbAtBottom = async () => {
+    const dockBox = await dock.boundingBox()
+    const thumbBox = await thumb.boundingBox()
+    if (!dockBox || !thumbBox)
+      throw new Error("Expected dock and scrollbar thumb to be rendered.")
+    expect(thumbBox.y + thumbBox.height).toBeGreaterThan(dockBox.y + 8)
+    const probeX = thumbBox.x + thumbBox.width / 2
+    const probeY = thumbBox.y + thumbBox.height - 4
+    return page.evaluate(
+      ({ x, y }) => {
+        const hit = document.elementFromPoint(x, y)
+        return Boolean(
+          hit?.closest(
+            '[data-slot="scroll-area-thumb"], [data-slot="scroll-area-scrollbar"]',
+          ),
+        )
+      },
+      { x: probeX, y: probeY },
+    )
+  }
+  expect(await hitThumbAtBottom()).toBe(true)
+
+  const navBefore = await navigation.boundingBox()
+  const firstMarkerBefore = await markers.first().boundingBox()
+  const dockBefore = await dock.boundingBox()
+  if (!navBefore || !firstMarkerBefore || !dockBefore)
+    throw new Error("Navigation rail or dock bounds are missing.")
+
+  await page.locator("html").evaluate((node) => node.classList.add("dark"))
+  await viewport.hover({ position: { x: 120, y: 120 } })
+  await expect(thumb).toBeVisible()
+  await page.screenshot({
+    path: testInfo.outputPath("scrollbar-and-nav-normal-dark.png"),
+  })
+
+  const input = page.getByRole("textbox", { name: "Message the Mate" })
+  await input.fill(
+    Array.from({ length: 10 }, (_, line) => `Draft line ${line + 1}`).join("\n"),
+  )
+  await expect
+    .poll(async () => (await dock.boundingBox())?.height ?? 0)
+    .toBeGreaterThan(dockBefore.height + 60)
+
+  const navAfter = await navigation.boundingBox()
+  const firstMarkerAfter = await markers.first().boundingBox()
+  if (!navAfter || !firstMarkerAfter)
+    throw new Error("Navigation rail bounds missing after composer grew.")
+  expect(Math.abs(navAfter.y - navBefore.y)).toBeLessThan(1)
+  expect(Math.abs(navAfter.height - navBefore.height)).toBeLessThan(1)
+  expect(Math.abs(firstMarkerAfter.y - firstMarkerBefore.y)).toBeLessThan(1)
+  expect(
+    Math.abs(firstMarkerAfter.height - firstMarkerBefore.height),
+  ).toBeLessThan(1)
+
+  await viewport.evaluate((node) => {
+    node.scrollTop = node.scrollHeight
+  })
+  await viewport.hover({ position: { x: 120, y: 120 } })
+  await expect(thumb).toBeVisible()
+  expect(await hitThumbAtBottom()).toBe(true)
+  await page.screenshot({
+    path: testInfo.outputPath("scrollbar-and-nav-tall-composer-dark.png"),
+  })
+
+  // Also verify narrow viewport where composer fills pane width minus padding.
+  await page.setViewportSize({ width: 520, height: 640 })
+  await viewport.evaluate((node) => {
+    node.scrollTop = node.scrollHeight
+  })
+  await viewport.hover({ position: { x: 120, y: 120 } })
+  await expect(thumb).toBeVisible()
+  expect(await hitThumbAtBottom()).toBe(true)
+  await page.screenshot({
+    path: testInfo.outputPath("scrollbar-narrow-dark.png"),
+  })
+})
