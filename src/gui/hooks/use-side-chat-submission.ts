@@ -365,6 +365,7 @@ export function useSideChatSubmission({
     pending,
     startingInput,
     error,
+    clearError: useCallback(() => setError(undefined), []),
     anchorFailed,
     refreshAnchor() {
       setAnchorFailed(false)

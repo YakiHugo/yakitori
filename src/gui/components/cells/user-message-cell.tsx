@@ -16,6 +16,7 @@ import {
 import { isUnmodifiedEscape } from "../../lib/escape-key.ts"
 import { usePreferencesStore } from "../../store/preferences-store.ts"
 import { useSessionStore } from "../../store/renderer-stores.ts"
+import { useNoticeStore } from "../../store/notice-store.ts"
 import { useThreadScopeState } from "../../store/thread-scope-store.ts"
 import { useWorkspaceStore } from "../../store/workspace-store.ts"
 import { ContextExcerpts } from "../context-excerpts.tsx"
@@ -123,7 +124,6 @@ export function UserMessageCell({
     entry.content,
   )
   const [preview, setPreview] = useState<ImageAttachment>()
-  const [openError, setOpenError] = useState<string>()
   const edited = trimInputDraft(draft)
   const editorRef = useRef<PromptEditorHandle>(null)
   useLayoutEffect(() => {
@@ -241,7 +241,6 @@ export function UserMessageCell({
           </div>
         </>
       ) : null}
-      {openError === undefined ? null : <p role="alert">{openError}</p>}
       {editable && editing ? (
         <form
           className="conversation-inline-edit w-full rounded-2xl bg-muted p-4"
@@ -265,11 +264,14 @@ export function UserMessageCell({
             onOpenDocument={(document) => {
               void openPdfAttachment(document, apiBase).catch(
                 (error: unknown) =>
-                  setOpenError(
-                    error instanceof Error
-                      ? error.message
-                      : t("Could not open PDF."),
-                  ),
+                  useNoticeStore.getState().push({
+                    message:
+                      error instanceof Error
+                        ? error.message
+                        : t("Could not open PDF."),
+                    tone: "error",
+                    key: `open-pdf:${entry.inputId}`,
+                  }),
               )
             }}
             onKeyDown={(event) => {

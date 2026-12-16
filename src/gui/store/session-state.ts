@@ -54,6 +54,7 @@ export type SessionStoreData = {
   execution: ExecutionViewState
   inFlightActions: ReadonlySet<string>
   message: string | typeof UNCONFIRMED_INPUT_NOTICE | undefined
+  messageKind: "connection" | "warning" | "error" | undefined
   modelSelections: Record<string, ModelSelection>
   restoringModelSelectionFor: string | undefined
   // The active session's live composer state. Drafts of inactive sessions
@@ -92,6 +93,7 @@ export type SessionStoreData = {
 
 export type SessionStoreActions = {
   dismissInputRecoveryNotice(): void
+  dismissMessage(): void
   boot(): Promise<WorkbenchExternalSession | undefined>
   clearSessionSelection(input?: {
     projectId: string | undefined
@@ -170,6 +172,7 @@ export function createInitialSessionState(): SessionStoreData {
     execution: createExecutionViewState(),
     inFlightActions: new Set(),
     message: undefined,
+    messageKind: undefined,
     modelSelections: initialModelSelections(),
     restoringModelSelectionFor: undefined,
     draftModelSelection: undefined,

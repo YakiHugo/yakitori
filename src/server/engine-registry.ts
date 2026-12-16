@@ -920,6 +920,15 @@ export class EngineRegistry {
     )
   }
 
+  acknowledgeRequest(
+    input: EngineRpcParams["engineSession/acknowledgeRequest"],
+  ) {
+    return this.#service(input.sessionId, true).acknowledgeRequest(
+      input.sessionId,
+      input.requestId,
+    )
+  }
+
   async close(): Promise<void> {
     this.#closed = true
     this.#shutdown.abort()

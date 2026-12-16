@@ -53,6 +53,7 @@ import {
 } from "./composer-suggestions.tsx"
 import { ContextExcerpts } from "./context-excerpts.tsx"
 import { DictationBar, DictationButton } from "./dictation-bar.tsx"
+import { ComposerNoticeTray, type NoticeItem } from "./notice-primitives.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
 import { openPdfAttachment, PdfAttachmentCard } from "./pdf-attachment.tsx"
 import {
@@ -112,6 +113,7 @@ export function ComposerSurface({
   inFlightAttachments,
   attachmentError,
   onAttachmentError,
+  notices,
   fileSearchRoot,
   label,
   sideChatTarget,
@@ -155,6 +157,7 @@ export function ComposerSurface({
   inFlightAttachments?: readonly UserAttachment[] | undefined
   attachmentError?: string | undefined
   onAttachmentError(error: string | undefined): void
+  notices?: readonly NoticeItem[] | undefined
   fileSearchRoot?: string | undefined
   label?: string
   sideChatTarget?: string
@@ -547,6 +550,8 @@ export function ComposerSurface({
   const submit = (mode?: "auto" | "queue") => {
     if (!canSend) return
     setHistoryNavigation(undefined)
+    dictation.clearError()
+    onAttachmentError(undefined)
     // Preserve source metadata in durable history and admission identity.
     // Runtime projects it to the selected model before preparing image bytes.
     onSubmit(trimInputDraft(parts), mode)
@@ -656,6 +661,13 @@ export function ComposerSurface({
         return true
       }
     }
+    if (event.key === "Escape" && (dictation.error || attachmentError)) {
+      event.preventDefault()
+      event.stopPropagation()
+      dictation.clearError()
+      onAttachmentError(undefined)
+      return true
+    }
     if (event.key === "ArrowUp") {
       const cursorAtStart = cursor === 0 && !hasSelection
       if (activeHistoryNavigation === undefined && !cursorAtStart) return false
@@ -707,6 +719,47 @@ export function ComposerSurface({
     return false
   }
 
+  useEffect(() => {
+    if (attachmentError === undefined) return
+    const timer = setTimeout(() => onAttachmentError(undefined), 4500)
+    return () => clearTimeout(timer)
+  }, [attachmentError, onAttachmentError])
+
+  const trayNotices: NoticeItem[] = [
+    ...(notices ?? []),
+    ...(dictation.error
+      ? [
+          {
+            id: "composer:dictation-error",
+            tone: "error" as const,
+            role: "alert" as const,
+            message: dictation.error.message,
+            ...(dictation.error.pane
+              ? {
+                  action: {
+                    label: t("Open System Settings"),
+                    kind: "link" as const,
+                    onClick: dictation.openSettings,
+                  },
+                }
+              : {}),
+            onDismiss: dictation.clearError,
+          },
+        ]
+      : []),
+    ...(attachmentError === undefined
+      ? []
+      : [
+          {
+            id: "composer:attachment-error",
+            tone: "error" as const,
+            role: "alert" as const,
+            message: attachmentError,
+            onDismiss: () => onAttachmentError(undefined),
+          },
+        ]),
+  ]
+
   return (
     <footer
       ref={surfaceRef}
@@ -738,7 +791,8 @@ export function ComposerSurface({
             {sideChatTarget}
           </p>
         )}
-        <div className="composer-card relative overflow-visible rounded-[18px] border bg-card shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_7%,transparent),0_8px_24px_-10px_color-mix(in_oklab,var(--foreground)_14%,transparent)] transition-shadow focus-within:shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_8%,transparent),0_10px_30px_-10px_color-mix(in_oklab,var(--foreground)_20%,transparent)]">
+        <ComposerNoticeTray items={trayNotices} />
+        <div className="composer-card relative z-[2] overflow-visible rounded-[18px] border bg-card shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_7%,transparent),0_8px_24px_-10px_color-mix(in_oklab,var(--foreground)_14%,transparent)] transition-shadow focus-within:shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_8%,transparent),0_10px_30px_-10px_color-mix(in_oklab,var(--foreground)_20%,transparent)]">
           <div
             ref={contextPanelRef}
             hidden={dictating || (!addMenuOpen && !menuOpen && !commandPanel)}
@@ -919,6 +973,8 @@ export function ComposerSurface({
                     setAddMenuOpen(false)
                     setDismissedQuery(undefined)
                     setHistoryNavigation(undefined)
+                    dictation.clearError()
+                    if (importCount.current === 0) onAttachmentError(undefined)
                   }
                   setPromptDraft(text)
                 }}
@@ -1107,26 +1163,6 @@ export function ComposerSurface({
             </div>
           </div>
         </div>
-
-        {dictation.error && (
-          <p role="alert" className="mt-1.5 px-3 text-xs text-destructive">
-            {dictation.error.message}{" "}
-            {dictation.error.pane && (
-              <button
-                type="button"
-                className="underline"
-                onClick={dictation.openSettings}
-              >
-                {t("Open System Settings")}
-              </button>
-            )}
-          </p>
-        )}
-        {attachmentError === undefined ? null : (
-          <p role="alert" className="mt-1.5 px-3 text-xs text-destructive">
-            {attachmentError}
-          </p>
-        )}
       </form>
       {previewAttachment === undefined ||
       previewAttachment.mediaType === "application/pdf" ? null : (

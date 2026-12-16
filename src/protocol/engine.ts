@@ -270,6 +270,7 @@ export type EngineSessionSnapshot = Readonly<{
     turnId?: string
     queueId?: string
     reason?: string
+    acknowledged?: true
   }>[]
   queue?: EngineSessionQueue
 }>
@@ -372,6 +373,10 @@ export type EngineRpcParams = {
     optionId: string
     turnId?: string
   }
+  "engineSession/acknowledgeRequest": {
+    sessionId: string
+    requestId: string
+  }
 }
 
 export type EngineRpcResponses = {
@@ -405,6 +410,7 @@ export type EngineRpcResponses = {
   "engineSession/cancel": { status: "requested" | "not_running" }
   "engineSession/configure": boolean
   "engineSession/respondPermission": boolean
+  "engineSession/acknowledgeRequest": boolean
 }
 
 import type {

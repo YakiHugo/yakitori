@@ -21,6 +21,7 @@ import {
   NativeComposer,
   NativeConversationPane,
 } from "./native-conversation-pane.tsx"
+import type { NoticeItem } from "./notice-primitives.tsx"
 
 type ChatTab = Extract<WorkspaceTab, { kind: "chat" }>
 type ReadingPosition = ScrollPosition & { expanded: boolean }
@@ -99,6 +100,7 @@ export function SideChatPanel({
     inheritedSummary,
     hasInheritedHistory,
     issue,
+    dismissIssue,
     anchorFailed,
     refreshAnchor,
     pending,
@@ -217,29 +219,30 @@ export function SideChatPanel({
       <h3>{t("Side chat")}</h3>
     </div>
   )
-  const notice = issue && (
-    <p
-      role="alert"
-      className="rounded-xl border bg-background p-3 text-sm text-destructive"
-    >
-      {issue}
-      {anchorFailed && (
-        <button
-          type="button"
-          className="ml-2 underline"
-          onClick={refreshAnchor}
-        >
-          {t("Capture current parent history")}
-        </button>
-      )}
-    </p>
-  )
+  const sideNotices: readonly NoticeItem[] | undefined = issue
+    ? [
+        {
+          id: `side:${tabId}:issue`,
+          tone: "error",
+          role: "alert",
+          message: issue,
+          ...(anchorFailed
+            ? {
+                action: {
+                  label: t("Capture current parent history"),
+                  kind: "link",
+                  onClick: refreshAnchor,
+                },
+              }
+            : { onDismiss: dismissIssue }),
+        },
+      ]
+    : undefined
   const surface = {
     side: true,
     active,
     beforeMessages,
     emptyTranscript,
-    footerNotice: notice,
     scrollPosition,
   }
   return (
@@ -268,6 +271,8 @@ export function SideChatPanel({
           onCancel={onCancel}
           onConfigure={pane.onConfigure}
           onRespondPermission={pane.onRespondPermission}
+          onAcknowledgeRequest={pane.onAcknowledgeRequest}
+          notices={sideNotices}
           sending={pending}
           startingInput={startingInput}
           stopping={isStopping}
@@ -310,6 +315,7 @@ export function SideChatPanel({
             sending={pending}
             busy={!!activeTurnId}
             stopping={isStopping}
+            notices={sideNotices}
             onSubmit={onSubmit}
             onCancel={onCancel}
             submissionBlocked={submissionBlocked}

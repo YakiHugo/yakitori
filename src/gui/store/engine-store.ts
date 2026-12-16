@@ -44,6 +44,7 @@ import {
   setClientState,
   writeActiveSessionRecord,
 } from "./client-state-store.ts"
+import { useNoticeStore } from "./notice-store.ts"
 import { createDraftThreadId } from "./session-state.ts"
 import { removeThreadScope } from "./thread-scope-store.ts"
 import { useWorkspaceStore } from "./workspace-store.ts"
@@ -735,8 +736,10 @@ export async function deleteEngineSession(
         return true
       },
       (cause: unknown) => {
-        useSessionStore.setState({
+        useNoticeStore.getState().push({
           message: cause instanceof Error ? cause.message : String(cause),
+          tone: "error",
+          key: `delete-engine:${session.id}`,
         })
         return false
       },
@@ -787,6 +790,7 @@ async function refreshEngineSelection(
             snapshot,
             view,
             loading: false,
+            error: undefined,
             startingSubmission:
               view.executionView.entries.length > 0 ||
               view.activeTurnId !== undefined
@@ -1253,6 +1257,7 @@ export async function answerEnginePermission(
   const sessionId = useEngineStore.getState().sessionId
   if (!sessionId) return
   const captured = revision
+  useEngineStore.setState({ error: undefined })
   try {
     const accepted = await client().request("engineSession/respondPermission", {
       sessionId,
@@ -1266,6 +1271,53 @@ export async function answerEnginePermission(
   } catch (error) {
     if (revision === captured) useEngineStore.setState({ error: String(error) })
   }
+}
+
+export async function acknowledgeEngineRequest(
+  requestId: string,
+): Promise<boolean> {
+  const sessionId = useEngineStore.getState().sessionId
+  if (!sessionId) return false
+  const captured = revision
+  useEngineStore.setState({ error: undefined })
+  try {
+    const acknowledged = await client().request(
+      "engineSession/acknowledgeRequest",
+      { sessionId, requestId },
+    )
+    if (pendingInput(sessionId)?.requestId === requestId)
+      removeClientState(pendingKey(sessionId))
+    if (revision === captured) {
+      useEngineStore.setState((current) => {
+        if (current.sessionId !== sessionId) return {}
+        const pendingRequestId =
+          current.pendingRequestId === requestId
+            ? undefined
+            : current.pendingRequestId
+        if (!current.snapshot) return { pendingRequestId }
+        const requests = current.snapshot.requests.map((entry) =>
+          entry.requestId === requestId
+            ? { ...entry, acknowledged: true as const }
+            : entry,
+        )
+        const nextSnapshot = { ...current.snapshot, requests }
+        return {
+          pendingRequestId,
+          snapshot: nextSnapshot,
+          view: projectEngineSession(nextSnapshot),
+        }
+      })
+      await refreshEngineSelection()
+    }
+    return acknowledged
+  } catch (error) {
+    if (revision === captured) useEngineStore.setState({ error: String(error) })
+    return false
+  }
+}
+
+export function dismissEngineError(): void {
+  useEngineStore.setState({ error: undefined })
 }
 
 export async function configureEngineSession(configId: string, value: string) {
@@ -1315,6 +1367,7 @@ export async function configureEngineSession(configId: string, value: string) {
   const prior = approval ? getClientState(approval) : undefined
   const change = Symbol()
   if (approval) pendingModeChanges.set(approval, change)
+  useEngineStore.setState({ error: undefined })
   try {
     const accepted = await client().request("engineSession/configure", {
       sessionId,

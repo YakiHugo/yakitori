@@ -8,6 +8,7 @@ import {
   initialEngineState,
   useEngineStore,
 } from "../../src/gui/store/engine-store.ts"
+import { useNoticeStore } from "../../src/gui/store/notice-store.ts"
 import {
   useSessionStore,
   useSidebarStore,
@@ -36,6 +37,7 @@ const conversation = {
 beforeEach(() => {
   fakeRef.current = new FakeRpcClient()
   useEngineStore.setState(initialEngineState, true)
+  useNoticeStore.getState().reset()
   setTestRendererState(
     {
       sessionsByProject: {
@@ -101,7 +103,10 @@ it.each([
   })
   if (result === "fails") {
     expect(rows()).toHaveLength(2)
-    expect(useSessionStore.getState().message).toBe("Engine did not stop")
+    expect(useSessionStore.getState().message).toBeUndefined()
+    expect(useNoticeStore.getState().notices).toMatchObject([
+      { message: "Engine did not stop", tone: "error" },
+    ])
   } else {
     expect(rows()).toHaveLength(0)
   }

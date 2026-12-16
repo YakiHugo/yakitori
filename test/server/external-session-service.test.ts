@@ -1344,3 +1344,101 @@ it("inherits the answered prefix of sealed ACP history immediately after takeove
     await service.close()
   }
 })
+
+it("acknowledges unknown receipts explicitly and auto-acknowledges interrupted turns on next accepted send", async () => {
+  const database = await databasePath()
+  const changes: EngineSessionChange[] = []
+  const first = testEngine()
+  const service = createExternalSessionService({
+    engine: first.engine,
+    database,
+    publish: (change) => changes.push(change),
+  })
+  let sessionId: string
+  try {
+    const created = await service.create({ cwd: "/project" })
+    sessionId = created.id
+    await service.send(sessionId, {
+      requestId: "req_1",
+      text: "Interrupted turn",
+    })
+  } finally {
+    await service.close()
+  }
+
+  // Reopen the store to mark the unfinished accepted turn as unknown (with turnId).
+  const second = testEngine()
+  const reopened = createExternalSessionService({
+    engine: second.engine,
+    database,
+    publish: (change) => changes.push(change),
+  })
+  try {
+    const before = reopened.read(sessionId)
+    expect(before?.requests).toMatchObject([
+      { requestId: "req_1", status: "unknown", turnId: "turn-req_1" },
+    ])
+    expect(before?.requests[0]?.acknowledged).toBeUndefined()
+
+    // Sending a subsequent prompt automatically retires the prior interrupted turn's notice.
+    await reopened.send(sessionId, {
+      requestId: "req_2",
+      text: "Follow up turn",
+    })
+    const afterFollowUp = reopened.read(sessionId)
+    expect(afterFollowUp?.requests).toMatchObject([
+      {
+        requestId: "req_1",
+        status: "unknown",
+        turnId: "turn-req_1",
+        acknowledged: true,
+      },
+      { requestId: "req_2", status: "accepted" },
+    ])
+    expect(reopened.acknowledgeRequest(sessionId, "req_1")).toBe(false)
+  } finally {
+    await reopened.close()
+  }
+
+  // Reopen again: req_2 became unknown; explicit acknowledgeRequest persists across restart.
+  const third = testEngine()
+  const reopenedAgain = createExternalSessionService({
+    engine: third.engine,
+    database,
+    publish: (change) => changes.push(change),
+  })
+  try {
+    const beforeAckCount = changes.length
+    expect(reopenedAgain.acknowledgeRequest(sessionId, "req_2")).toBe(true)
+    expect(changes.slice(beforeAckCount)).toMatchObject([
+      {
+        sessionId,
+        receipts: [{ requestId: "req_2", status: "unknown", acknowledged: true }],
+      },
+    ])
+    expect(
+      reopenedAgain
+        .read(sessionId)
+        ?.requests.find((entry) => entry.requestId === "req_2"),
+    ).toMatchObject({ status: "unknown", acknowledged: true })
+  } finally {
+    await reopenedAgain.close()
+  }
+
+  const fourth = testEngine()
+  const verified = createExternalSessionService({
+    engine: fourth.engine,
+    database,
+  })
+  try {
+    expect(
+      verified
+        .read(sessionId)
+        ?.requests.every(
+          (entry) => entry.status !== "unknown" || entry.acknowledged === true,
+        ),
+    ).toBe(true)
+  } finally {
+    await verified.close()
+  }
+})

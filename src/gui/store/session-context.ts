@@ -98,7 +98,7 @@ export function createSessionContext(
         get().message === UNCONFIRMED_INPUT_NOTICE
       )
     )
-      set({ message: undefined })
+      set({ message: undefined, messageKind: undefined })
     try {
       await task()
       return true
@@ -110,7 +110,10 @@ export function createSessionContext(
           get().message === UNCONFIRMED_INPUT_NOTICE
         )
       )
-        set({ message: errorMessage(error, "Request failed.") })
+        set({
+          message: errorMessage(error, "Request failed."),
+          messageKind: "error",
+        })
       return false
     } finally {
       if (tracksBusy) {
@@ -378,7 +381,11 @@ export function createSessionContext(
 
   const sidebarStore = createSidebarStore(revisions, {
     read: get,
-    setMessage: (message) => set({ message }),
+    setMessage: (message) =>
+      set({
+        message,
+        messageKind: message === undefined ? undefined : "error",
+      }),
     markAction: (key, active) =>
       set((state) => {
         const inFlightActions = new Set(state.inFlightActions)

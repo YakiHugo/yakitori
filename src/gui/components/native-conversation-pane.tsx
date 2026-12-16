@@ -514,6 +514,7 @@ export function NativeComposer({
   attachmentTarget,
   attachmentError,
   onAttachmentError,
+  notices,
   onSubmit,
   onResume,
   submissionBlocked,
@@ -625,9 +626,20 @@ export function NativeComposer({
       }}
       readingAttachments={readingAttachments}
       submissionBlocked={submissionBlocked === true || routeError !== undefined}
-      attachmentError={
-        (onAttachmentError ? attachmentError : localError) ?? routeError
-      }
+      notices={[
+        ...(notices ?? []),
+        ...(routeError === undefined
+          ? []
+          : [
+              {
+                id: "native:route-error",
+                tone: "error" as const,
+                role: "alert" as const,
+                message: routeError,
+              },
+            ]),
+      ]}
+      attachmentError={onAttachmentError ? attachmentError : localError}
       onAttachmentError={onAttachmentError ?? setLocalError}
     />
   )

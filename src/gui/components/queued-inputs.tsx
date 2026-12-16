@@ -8,6 +8,7 @@ import {
 import { useTranslation } from "../i18n/use-translation.ts"
 import { textInputDraft, trimInputDraft } from "../input-draft.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
+import { useNoticeStore } from "../store/notice-store.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 import { openPdfAttachment } from "./pdf-attachment.tsx"
 import { PromptEditor } from "./prompt-editor.tsx"
@@ -66,7 +67,6 @@ export function QueuedInputsView({
   const [expanded, setExpanded] = useState(false)
   const listId = useId()
   const [editingId, setEditingId] = useState<string>()
-  const [openError, setOpenError] = useState<string>()
   const [editingParts, setEditingParts] = useState<InputDraft>(
     textInputDraft(""),
   )
@@ -126,7 +126,6 @@ export function QueuedInputsView({
         </button>
       )}
       <div id={listId} className="min-h-0 space-y-1 overflow-y-auto">
-        {openError === undefined ? null : <p role="alert">{openError}</p>}
         {(expanded ? queued : queued.slice(0, 1)).map((item, index) => (
           <div
             key={item.id}
@@ -153,11 +152,14 @@ export function QueuedInputsView({
                   onOpenDocument={(document) => {
                     void openPdfAttachment(document, apiBase).catch(
                       (error: unknown) =>
-                        setOpenError(
-                          error instanceof Error
-                            ? error.message
-                            : t("Could not open PDF."),
-                        ),
+                        useNoticeStore.getState().push({
+                          message:
+                            error instanceof Error
+                              ? error.message
+                              : t("Could not open PDF."),
+                          tone: "error",
+                          key: `open-pdf:queue:${item.id}`,
+                        }),
                     )
                   }}
                   onKeyDown={(event) => {
