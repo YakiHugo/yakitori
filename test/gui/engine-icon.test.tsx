@@ -87,6 +87,12 @@ describe("engine icon branding", () => {
       engineBrand({ id: "gemini-acp", label: "Gemini", kind: "acp" }),
     ).toBe("gemini")
     expect(
+      engineBrand({ id: "grok", label: "Custom", kind: "acp" }),
+    ).toBe("grok")
+    expect(
+      engineBrand({ id: "custom", label: "Grok Build", kind: "acp" }),
+    ).toBe("grok")
+    expect(
       engineBrand({ id: "opencode", label: "OpenCode", kind: "acp" }),
     ).toBe("opencode")
     expect(engineBrand(customEngine)).toBeUndefined()

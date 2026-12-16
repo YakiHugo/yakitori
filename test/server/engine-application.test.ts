@@ -1946,10 +1946,11 @@ it("discovers known executables without launching them, writing settings or chan
   const bin = join(root, "bin")
   await mkdir(bin)
   const marker = join(root, "started")
-  for (const name of ["agy", "codex", "cursor", "agent", "unrelated", "pi-acp"])
+  for (const name of ["agy", "codex", "cursor", "grok", "unrelated", "pi-acp"])
     await writeFile(join(bin, name), `#!/bin/sh\ntouch "${marker}"\n`, {
       mode: 0o700,
     })
+  await symlink(join(bin, "grok"), join(bin, "agent"))
   await mkdir(join(bin, "gemini"))
   await writeFile(join(bin, "opencode"), "not executable", { mode: 0o600 })
   await symlink(join(bin, "agy"), join(root, "agy"))
@@ -1972,6 +1973,13 @@ it("discovers known executables without launching them, writing settings or chan
       suggestedId: "antigravity",
       args: ["acp"],
       executable: join(bin, "agy"),
+    }),
+    expect.objectContaining({
+      suggestedId: "grok",
+      templateId: "grok",
+      label: "Grok Build",
+      args: ["agent", "stdio"],
+      executable: join(bin, "grok"),
     }),
     expect.objectContaining({
       cliPath: join(bin, "codex"),
@@ -2056,6 +2064,18 @@ it("installs a verified Cursor release, rolls back failures and never uninstalls
               version,
               distribution: { npx: { package: "untrusted" } },
             },
+            {
+              id: "grok-build",
+              name: "Grok Build",
+              version,
+              website: "https://x.ai/cli",
+              distribution: {
+                npx: {
+                  package: `@xai-official/grok@${version}`,
+                  args: ["agent", "stdio"],
+                },
+              },
+            },
           ],
         })
       }
@@ -2067,6 +2087,15 @@ it("installs a verified Cursor release, rolls back failures and never uninstalls
   try {
     const { entries } = await rpc.call("engine/registry", {})
     expect(entries.find(({ id }) => id === "codex-acp")?.source).toBeUndefined()
+    expect(entries.find(({ id }) => id === "grok-build")).toMatchObject({
+      id: "grok-build",
+      templateId: "grok",
+      name: "Grok Build",
+      website: "https://x.ai/cli",
+    })
+    expect(
+      entries.find(({ id }) => id === "grok-build")?.source,
+    ).toBeUndefined()
     await expect(
       rpc.call("engine/install", { templateId: "codex", version }),
     ).rejects.toThrow("unavailable")

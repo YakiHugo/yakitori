@@ -5,6 +5,7 @@ import claude from "../assets/engines/claude.svg"
 import codex from "../assets/engines/codex.png"
 import cursor from "../assets/engines/cursor.svg"
 import gemini from "../assets/engines/gemini.png"
+import grok from "../assets/engines/grok.svg"
 import opencode from "../assets/engines/opencode.svg"
 import { cn } from "../lib/utils.ts"
 import { YakitoriMascot } from "./yakitori-mascot.tsx"
@@ -16,6 +17,7 @@ export const engineBrandIcons = {
   codex,
   cursor,
   gemini,
+  grok,
   opencode,
 } as const
 
@@ -40,6 +42,9 @@ const brands = new Map<string, ExternalEngineBrand>([
   ["cursoragent", "cursor"],
   ["gemini", "gemini"],
   ["geminicli", "gemini"],
+  ["grok", "grok"],
+  ["grokbuild", "grok"],
+  ["grokcli", "grok"],
   ["opencode", "opencode"],
 ])
 
