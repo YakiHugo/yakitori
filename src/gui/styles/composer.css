@@ -64,6 +64,9 @@
 .composer-card:focus-within {
   border-color: var(--ring);
 }
+.conversation-surface[data-empty] .prompt-editor .ProseMirror {
+  min-height: 56px;
+}
 .prompt-editor .ProseMirror p {
   margin: 0;
 }
