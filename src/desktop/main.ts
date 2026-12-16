@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { release } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { app, BrowserWindow, dialog, nativeTheme, screen } from "electron"
@@ -29,6 +30,7 @@ import {
   readWindowState,
   resolveInitialWindowBackgroundColor,
   resolveInitialWindowBounds,
+  resolveMacTrafficLightPosition,
   writeWindowStateAtomic,
 } from "./window-state.ts"
 import { registerWorkspaceBrowser } from "./workspace-browser.ts"
@@ -320,7 +322,7 @@ async function openMainWindow(
     ...(process.platform === "darwin"
       ? {
           titleBarStyle: "hiddenInset" as const,
-          trafficLightPosition: { x: 14, y: 14 },
+          trafficLightPosition: resolveMacTrafficLightPosition(release()),
           vibrancy: "sidebar" as const,
         }
       : {}),

@@ -13,10 +13,13 @@
   display: flex;
   align-items: center;
   align-self: stretch;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   padding-inline: 8px 12px;
   flex-shrink: 0;
+}
+.workspace-header[data-open="false"] {
+  padding-inline-start: 0;
 }
 .workspace-header[data-open="true"] {
   flex: 0 1 var(--workspace-width);
@@ -421,6 +424,9 @@
   .workspace-header {
     gap: 4px;
     padding-inline: 4px;
+  }
+  .workspace-header[data-open="false"] {
+    padding-inline-start: 0;
   }
 }
 .workspace-header[data-open="true"][data-expanded="false"][data-overlay="false"] {

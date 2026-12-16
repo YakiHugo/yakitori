@@ -130,6 +130,16 @@ export function resolveInitialWindowBackgroundColor(
   return resolvedDark ? "#0a0a0a" : "#ffffff"
 }
 
+export function resolveMacTrafficLightPosition(
+  darwinRelease: string,
+): Readonly<{ x: number; y: number }> {
+  // Center the native window controls inside the 40pt `.window-titlebar`.
+  // macOS 26 (Darwin 25+) enlarged traffic lights from 12pt to 14pt.
+  const major = Number.parseInt(darwinRelease.split(".")[0] ?? "", 10)
+  const buttonDiameter = Number.isFinite(major) && major >= 25 ? 14 : 12
+  return { x: 14, y: (40 - buttonDiameter) / 2 }
+}
+
 function parseBounds(value: unknown): WindowBounds | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return undefined

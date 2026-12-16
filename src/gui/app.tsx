@@ -311,6 +311,11 @@ function SessionHeader() {
   return (
     <div className="window-session-heading">
       <div className="flex min-w-0 items-center gap-2">
+        <EngineIcon
+          engine={engine}
+          title={engine.label}
+          className="window-engine-icon"
+        />
         <h2 className="truncate text-sm font-semibold">
           {session.title ?? t("Untitled session")}
         </h2>
@@ -332,10 +337,6 @@ function SessionHeader() {
           </button>
         ) : null}
       </div>
-      <span className="window-engine-label" title={engine.label}>
-        <EngineIcon engine={engine} className="window-engine-icon" />
-        <span>{engine.label}</span>
-      </span>
       <SessionRename />
     </div>
   )

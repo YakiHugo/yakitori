@@ -160,7 +160,7 @@ describe("engine icon branding", () => {
     )
   })
 
-  it("shows the engine icon alongside the label in the external window heading", () => {
+  it("shows only the engine icon before the title in the external window heading", () => {
     useEngineStore.setState({
       engineId: "antigravity",
       sessionId: "ext_agy",
@@ -177,12 +177,19 @@ describe("engine icon branding", () => {
       ],
     })
 
-    render(<EngineSessionHeading />)
+    const { container } = render(<EngineSessionHeading />)
 
-    const heading = screen.getByText("Antigravity").closest(".window-engine-label")
-    expect(heading).not.toBeNull()
+    const title = screen.getByRole("heading", { name: "Android Phone layout" })
+    const icon = container.querySelector(
+      '.window-session-heading .window-engine-icon[data-brand="antigravity"]',
+    )
+    expect(icon).not.toBeNull()
+    expect(icon?.getAttribute("title")).toBe("Antigravity")
+    expect(icon?.querySelector("img")).not.toBeNull()
     expect(
-      heading?.querySelector('.engine-icon[data-brand="antigravity"] img'),
-    ).not.toBeNull()
+      (icon?.compareDocumentPosition(title) ?? 0) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0)
+    expect(screen.queryByText("Antigravity")).toBeNull()
   })
 })

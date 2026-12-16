@@ -44,6 +44,11 @@ export function EngineSessionHeading() {
   return (
     <div className="window-session-heading">
       <div className="flex min-w-0 items-center gap-2">
+        <EngineIcon
+          engine={engine}
+          title={engine.label}
+          className="window-engine-icon"
+        />
         {summary && (
           <SessionStatus session={externalWorkbenchSession(summary)} />
         )}
@@ -53,10 +58,6 @@ export function EngineSessionHeading() {
             : (title ?? summary?.title ?? t("Untitled session"))}
         </h2>
       </div>
-      <span className="window-engine-label" title={engine.label}>
-        <EngineIcon engine={engine} className="window-engine-icon" />
-        <span>{engine.label}</span>
-      </span>
     </div>
   )
 }

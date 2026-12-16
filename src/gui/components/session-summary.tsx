@@ -262,7 +262,7 @@ function SummaryPopover({
       <button
         ref={trigger}
         type="button"
-        className="session-summary-trigger"
+        className="sidebar-icon session-summary-trigger"
         aria-label={t("Session context")}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -281,7 +281,7 @@ function SummaryPopover({
             })
         }}
       >
-        <Monitor size={14} aria-hidden="true" />
+        <Monitor size={16} aria-hidden="true" />
       </button>
       {anchor
         ? createPortal(

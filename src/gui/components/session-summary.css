@@ -1,16 +1,7 @@
 .session-summary-trigger {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  color: var(--muted-foreground);
-  font-size: 12px;
   -webkit-app-region: no-drag;
 }
 
-.session-summary-trigger:hover,
 .session-summary-trigger[aria-expanded="true"] {
   background: var(--accent);
   color: var(--foreground);
