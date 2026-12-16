@@ -356,6 +356,8 @@ export type EngineRpcParams = {
   "engineSession/send": {
     sessionId: string
     requestId: string
+    /** A welcome-page first input must target its own still-empty creation. */
+    creationRequestId?: string
     text: string
     content?: InputContent
     mode?: "auto" | "queue"

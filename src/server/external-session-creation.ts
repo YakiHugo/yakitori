@@ -35,6 +35,14 @@ export class ExternalSessionCreation<Session> {
       .run(this.#engineId, sessionId)
   }
 
+  ownsMainSession(requestId: string, sessionId: string): boolean {
+    return !!this.#database
+      .prepare(
+        "SELECT 1 FROM external_creations WHERE engine_id=? AND scope='' AND request_id=? AND session_id=?",
+      )
+      .get(this.#engineId, requestId, sessionId)
+  }
+
   create(
     scope: string,
     requestId: string | undefined,
