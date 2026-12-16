@@ -267,6 +267,10 @@ test("a lost create reply cannot steer a running session from a new welcome draf
     ).toBeVisible()
     await page.locator(`[data-drag-id="${sessionId}"]`).click()
     await editor.fill("hold for steer")
+    // The composer accepts edits while the selected session is still loading.
+    await expect(
+      page.getByRole("button", { name: "Send", exact: true }),
+    ).toBeEnabled()
     await editor.press("Enter")
     await expect(page.getByText("Original prompt is running.")).toBeVisible()
     await newSession.click()
