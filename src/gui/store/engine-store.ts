@@ -4,6 +4,7 @@ import type {
   EngineCatalog,
   EngineConfigChoice,
   EngineDescriptor,
+  EngineSendResult,
   EngineSessionSnapshot,
   EngineSessionSummary,
 } from "../../protocol/engine.ts"
@@ -20,6 +21,7 @@ import {
   inputContent,
   isInputContent,
   type InputContent,
+  type InputDraft,
 } from "../../protocol/user-input.ts"
 import {
   engineInputAwaitingAcknowledgement,
@@ -36,7 +38,6 @@ import {
   type AppRpcClient,
   getAppRpcClient,
 } from "../lib/rpc-client.ts"
-import { useSessionStore, useSidebarStore } from "./renderer-stores.ts"
 import {
   getClientState,
   readActiveSessionRecord,
@@ -44,6 +45,16 @@ import {
   setClientState,
   writeActiveSessionRecord,
 } from "./client-state-store.ts"
+import { useNoticeStore } from "./notice-store.ts"
+import {
+  beginFirstInput,
+  type EngineFirstInput,
+  finishFirstInput,
+  firstInputScope,
+  forgetFirstInput,
+  recoverableFirstInputs,
+} from "./engine-first-input.ts"
+import { useSessionStore, useSidebarStore } from "./renderer-stores.ts"
 import { createDraftThreadId } from "./session-state.ts"
 import { removeThreadScope } from "./thread-scope-store.ts"
 import { useWorkspaceStore } from "./workspace-store.ts"
@@ -51,11 +62,15 @@ import { useWorkspaceStore } from "./workspace-store.ts"
 const pendingKey = (sessionId: string) => `enginePending:${sessionId}`
 type PendingEngineInput = Readonly<{
   requestId: string
+  creationRequestId?: string
   text?: string
   content?: InputContent
   mode?: "auto" | "queue"
 }>
-const sendingRequests = new Set<string>()
+const sendingRequests = new Map<
+  string,
+  { confirmed: boolean; first: boolean }
+>()
 
 function pendingInput(sessionId: string): PendingEngineInput | undefined {
   const stored = getClientState(pendingKey(sessionId))
@@ -71,6 +86,8 @@ function pendingInput(sessionId: string): PendingEngineInput | undefined {
   if (
     !isJsonObject(input) ||
     typeof input.requestId !== "string" ||
+    (input.creationRequestId !== undefined &&
+      typeof input.creationRequestId !== "string") ||
     typeof input.text !== "string" ||
     (input.content !== undefined && !isInputContent(input.content)) ||
     (input.mode !== undefined &&
@@ -80,6 +97,9 @@ function pendingInput(sessionId: string): PendingEngineInput | undefined {
     return undefined
   return {
     requestId: input.requestId,
+    ...(input.creationRequestId === undefined
+      ? {}
+      : { creationRequestId: input.creationRequestId }),
     text: input.text,
     ...(input.content === undefined ? {} : { content: input.content }),
     ...(input.mode === undefined ? {} : { mode: input.mode }),
@@ -130,6 +150,15 @@ type EngineState = {
   view?: ReturnType<typeof projectEngineSession> | undefined
   snapshot?: EngineSessionSnapshot | undefined
   startingSubmission?: EngineStartingSubmission | undefined
+  recoveries: readonly EngineFirstInput[]
+  retry?:
+    | Readonly<{
+        input: EngineFirstInput
+        scope: string
+        draft: InputDraft | undefined
+        excerpts: InputContent["references"]
+      }>
+    | undefined
   pendingRequestId?: string | undefined
   draft: InputContent
   drafts: Record<string, InputContent>
@@ -147,6 +176,7 @@ export const initialEngineState: EngineState = {
   sessions: [],
   draft: textInputDraft(""),
   drafts: {},
+  recoveries: [],
   enginePreferences: {},
   draftOverrides: {},
   catalogRefreshing: new Set(),
@@ -173,20 +203,6 @@ function draftKey(
       ? [engineId, sessionId]
       : [engineId, null, projectId ?? null, cwd ?? null],
   )
-}
-
-function createReceiptKey(
-  engineId: string,
-  projectId?: string,
-  cwd?: string,
-): string {
-  return JSON.stringify([
-    "yakitori.engineCreate",
-    useSessionStore.getState().apiBase,
-    engineId,
-    projectId ?? null,
-    cwd ?? null,
-  ])
 }
 
 function preferenceKey(engineId: string, _apiBase?: string) {
@@ -485,6 +501,56 @@ function setNewSessionDraft(draft: InputContent): void {
   }))
 }
 
+function currentFirstInputScope(state: EngineState) {
+  if (!state.engineId || state.sessionId !== undefined) return
+  return firstInputScope(
+    useSessionStore.getState().apiBase,
+    state.engineId,
+    state.draftProjectId,
+    state.draftCwd,
+  )
+}
+
+function bindRecoveredInput(scope: string, input: EngineFirstInput) {
+  const { promptDraft, promptExcerpts } = useSessionStore.getState()
+  useEngineStore.setState((state) => ({
+    retry: { scope, input, draft: promptDraft, excerpts: promptExcerpts },
+    composerFocusRevision: state.composerFocusRevision + 1,
+  }))
+}
+
+function activeRetry(state: EngineState) {
+  const retry = state.retry
+  if (!retry || retry.scope !== currentFirstInputScope(state)) return
+  const { promptDraft, promptExcerpts } = useSessionStore.getState()
+  // Re-editing to identical text still starts a distinct submission.
+  if (retry.draft === promptDraft && retry.excerpts === promptExcerpts)
+    return retry.input
+}
+
+export function restoreFirstInput(input: EngineFirstInput) {
+  const state = useEngineStore.getState()
+  const scope = currentFirstInputScope(state)
+  if (!scope || state.sending || !state.recoveries.includes(input)) return
+  const draft = readNewSessionDraft()
+  if (hasInputDraft(draft) || draft.references?.length) return
+  setNewSessionDraft(input.content)
+  bindRecoveredInput(scope, input)
+}
+
+export function discardFirstInput(input: EngineFirstInput) {
+  const state = useEngineStore.getState()
+  const scope = currentFirstInputScope(state)
+  if (!scope || !state.recoveries.includes(input)) return
+  forgetFirstInput(scope, input.createId)
+  useEngineStore.setState({
+    recoveries: state.recoveries.filter((entry) => entry !== input),
+    ...(state.retry?.input.createId === input.createId
+      ? { retry: undefined }
+      : {}),
+  })
+}
+
 export function clearEngineSelection() {
   const state = useEngineStore.getState()
   const drafts = { ...state.drafts }
@@ -527,6 +593,8 @@ export function clearEngineSelection() {
     threadId: undefined,
     snapshot: undefined,
     startingSubmission: undefined,
+    recoveries: [],
+    retry: undefined,
     view: undefined,
     pendingRequestId: undefined,
     draft: textInputDraft(""),
@@ -553,6 +621,9 @@ export function chooseNewEngine(
   const { projectId } = project
   if (!engineId || engineId === "yakitori") {
     setClientState(preferredEngineKey(projectId), "yakitori")
+    useSessionStore.setState((state) => ({
+      composerFocusRevision: state.composerFocusRevision + 1,
+    }))
     return
   }
   setClientState(preferredEngineKey(projectId), engineId)
@@ -565,6 +636,14 @@ export function chooseNewEngine(
     composerFocusRevision: state.composerFocusRevision + 1,
     draftProjectId: projectId,
     draftCwd: cwd,
+    recoveries: recoverableFirstInputs(
+      firstInputScope(
+        useSessionStore.getState().apiBase,
+        engineId,
+        projectId,
+        cwd,
+      ),
+    ),
   }))
   loadEnginePreferences(engineId, projectId)
   void refreshDraftEngineCatalog(engineId)
@@ -637,6 +716,9 @@ export function startNewEngineSession(
   engineId?: string,
 ): void {
   const state = useEngineStore.getState()
+  // The unedited failed submission remains available via Restore draft.
+  // Never clear follow-up typing or a draft carried through the engine picker.
+  if (activeRetry(state)) setNewSessionDraft(textInputDraft(""))
   const id =
     engineId ??
     getClientState(preferredEngineKey(project.projectId)) ??
@@ -649,19 +731,6 @@ export function startNewEngineSession(
     id !== "yakitori" &&
     engines.some((engine) => engine.id === id && engine.available)
   ) {
-    // Entering the same draft explicitly abandons an uncertain creation.
-    // Returning to a parked draft keeps its receipt available for a retry.
-    if (
-      state.sessionId === undefined &&
-      state.engineId === id &&
-      state.draftProjectId === project.projectId
-    ) {
-      const key = createReceiptKey(id, project.projectId, state.draftCwd)
-      if (sessionStorage.getItem(key) !== null) {
-        sessionStorage.removeItem(key)
-        setNewSessionDraft(textInputDraft(""))
-      }
-    }
     chooseNewEngine(id, project)
     return
   }
@@ -757,6 +826,8 @@ async function refreshEngineSelection(
           // A read can confirm admission even when the send response was
           // lost while this session's draft was parked by navigation.
           const accepted = resolved && receipt.status !== "rejected"
+          const sending = receipt && sendingRequests.get(receipt.requestId)
+          if (accepted && sending) sending.confirmed = true
           return {
             snapshot,
             view,
@@ -770,6 +841,7 @@ async function refreshEngineSelection(
             pendingRequestId: resolved ? undefined : current.pendingRequestId,
             draft:
               accepted &&
+              !sending?.first &&
               (receipt.input.content === undefined
                 ? !current.draft.attachments.length &&
                   !current.draft.references?.length &&
@@ -959,6 +1031,9 @@ export async function sendEngineInput(
       !content?.references?.length)
   )
     return
+  const apiBase = useSessionStore.getState().apiBase
+  const rpc = getAppRpcClient(apiBase)
+  const sameApiBase = () => useSessionStore.getState().apiBase === apiBase
   const engineId = state.engineId
   const startedFromDraft = state.sessionId === undefined
   const submittedContent = content ?? textInputDraft(text)
@@ -970,9 +1045,32 @@ export async function sendEngineInput(
         : submittedContent
       : state.draft
   const captured = revision
+  const scope = currentFirstInputScope(state)
+  const restored = activeRetry(state)
+  const retryInput =
+    restored && sameEngineDraft(restored.content, submittedContent)
+      ? restored
+      : undefined
+  const firstInput = scope
+    ? (retryInput ?? {
+        createId: `request_${crypto.randomUUID()}`,
+        inputId: `request_${crypto.randomUUID()}`,
+        content: submittedContent,
+        ...(mode === undefined ? {} : { mode }),
+      })
+    : undefined
+  if (scope && firstInput) {
+    try {
+      beginFirstInput(scope, firstInput)
+    } catch (error) {
+      useEngineStore.setState({ error: String(error) })
+      return
+    }
+  }
   useEngineStore.setState({
     sending: true,
     error: undefined,
+    retry: undefined,
     ...(startedFromDraft
       ? {
           startingSubmission: {
@@ -983,208 +1081,320 @@ export async function sendEngineInput(
         }
       : {}),
   })
-  if (startedFromDraft) setNewSessionDraft(textInputDraft(""))
-  let creatingReceiptKey: string | undefined
+  if (startedFromDraft) {
+    setNewSessionDraft(textInputDraft(""))
+    // Reserve this workspace for the captured submission immediately. A
+    // second welcome page must never inherit a still-pending thread.
+    const nextThreadId = createDraftThreadId()
+    useSessionStore.setState({
+      newSessionThreadId: nextThreadId,
+      threadId: nextThreadId,
+    })
+  }
+  let sessionId = state.sessionId
+  const sending = { confirmed: false, first: startedFromDraft }
   let newSubmission: { sessionId: string; requestId: string } | undefined
   try {
-    let sessionId = state.sessionId
-    if (sessionId === undefined) {
+    if (firstInput) {
       const currentProject = state.draftProjectId
       const cwd = state.draftCwd
-      const receiptKey = createReceiptKey(engineId, currentProject, cwd)
-      creatingReceiptKey = receiptKey
-      const requestId =
-        sessionStorage.getItem(receiptKey) ?? `request_${crypto.randomUUID()}`
-      sessionStorage.setItem(receiptKey, requestId)
+      const draftOverridesKey = draftKey(
+        engineId,
+        undefined,
+        currentProject,
+        cwd,
+      )
+      const capturedDraftOverrides = state.draftOverrides[draftOverridesKey]
       const config = engineCreationChoices(
         state.engines.find((entry) => entry.id === engineId),
         currentDraftEngineChoices(state),
       )
-      const rpc = client()
       const result = await rpc.request("engineSession/create", {
         engineId,
-        requestId,
+        requestId: firstInput.createId,
         ...(cwd === undefined ? {} : { cwd }),
         ...(currentProject === undefined ? {} : { projectId: currentProject }),
         ...(config.length ? { config } : {}),
       })
+      const outstanding = sameApiBase()
+        ? pendingInput(result.session.id)
+        : undefined
+      if (
+        (outstanding && outstanding.requestId !== firstInput.inputId) ||
+        result.requests.some(
+          (request) => request.requestId !== firstInput.inputId,
+        ) ||
+        result.events.some(
+          ({ event }) =>
+            event.type === "input.submitted" &&
+            event.requestId !== firstInput.inputId,
+        )
+      ) {
+        throw new Error(
+          translate(
+            "This session already has messages. Start a new session to send this draft.",
+          ),
+        )
+      }
       const created = await ensureDraftApprovalMode(rpc, result, config)
-      creatingReceiptKey = undefined
       const session = created.session
-      useSidebarStore.getState().applyEngineSummary(session)
-      useEngineStore.setState((current) => ({
-        sessions: [
-          ...current.sessions.filter((entry) => entry.id !== session.id),
-          session,
-        ],
-      }))
-      if (revision !== captured) return
       sessionId = session.id
-      if (sessionStorage.getItem(receiptKey) === requestId)
-        sessionStorage.removeItem(receiptKey)
-      writeActiveSessionRecord({ kind: "engine", sessionId })
-      const typedDuringStart = readNewSessionDraft()
-      const hasTypedDuringStart =
-        hasInputDraft(typedDuringStart) ||
-        Boolean(typedDuringStart.references?.length)
-      if (hasTypedDuringStart) setNewSessionDraft(textInputDraft(""))
-      const boundThreadId = state.threadId ?? session.id
-      useSessionStore.setState((current) => {
-        if (current.newSessionThreadId !== boundThreadId) return {}
-        const nextThreadId = createDraftThreadId()
-        return {
-          newSessionThreadId: nextThreadId,
-          ...(current.selection.sessionId === undefined
-            ? { threadId: nextThreadId }
-            : {}),
-        }
-      })
-      useEngineStore.setState((current) => {
-        const draftOverrides = { ...current.draftOverrides }
-        const key = draftKey(engineId, undefined, currentProject, cwd)
-        delete draftOverrides[key]
-        return {
-          sessionId,
-          snapshot: created,
-          ...(hasTypedDuringStart ? { draft: typedDuringStart } : {}),
-          draftOverrides,
-          sessionThreadIds: {
-            ...current.sessionThreadIds,
-            [session.id]: boundThreadId,
-          },
-        }
-      })
-      void refreshEngineSelection(false, created)
+      if (sameApiBase()) {
+        useSidebarStore.getState().applyEngineSummary(session)
+        useEngineStore.setState((current) => {
+          const draftOverrides =
+            current.draftOverrides[draftOverridesKey] === capturedDraftOverrides
+              ? Object.fromEntries(
+                  Object.entries(current.draftOverrides).filter(
+                    ([key]) => key !== draftOverridesKey,
+                  ),
+                )
+              : current.draftOverrides
+          return {
+            sessionThreadIds: {
+              ...current.sessionThreadIds,
+              [session.id]: state.threadId ?? session.id,
+            },
+            sessions: [
+              ...current.sessions.filter((entry) => entry.id !== session.id),
+              session,
+            ],
+            draftOverrides,
+          }
+        })
+      }
+      if (revision === captured && sameApiBase()) {
+        writeActiveSessionRecord({ kind: "engine", sessionId })
+        const typedDuringStart = readNewSessionDraft()
+        const hasTypedDuringStart =
+          hasInputDraft(typedDuringStart) ||
+          Boolean(typedDuringStart.references?.length)
+        if (hasTypedDuringStart) setNewSessionDraft(textInputDraft(""))
+        useEngineStore.setState((current) => {
+          const draftOverrides = { ...current.draftOverrides }
+          delete draftOverrides[draftOverridesKey]
+          return {
+            sessionId,
+            snapshot: created,
+            ...(hasTypedDuringStart ? { draft: typedDuringStart } : {}),
+            draftOverrides,
+            recoveries: [],
+          }
+        })
+        void refreshEngineSelection(false, created)
+      }
     }
-    const pending = pendingInput(sessionId)
+    if (sessionId === undefined) throw new Error("Missing engine session")
+    const activeSessionId = sessionId
+    const pending =
+      !firstInput && sameApiBase() ? pendingInput(activeSessionId) : undefined
     const retry =
       pending?.text === text &&
       JSON.stringify(pending.content) === JSON.stringify(content)
         ? pending
         : undefined
-    const requestId = retry?.requestId ?? `request_${crypto.randomUUID()}`
-    const sendMode = retry ? retry.mode : mode
+    const requestId =
+      firstInput?.inputId ??
+      retry?.requestId ??
+      `request_${crypto.randomUUID()}`
+    const sendMode = firstInput ? firstInput.mode : retry ? retry.mode : mode
+    const creationRequestId = firstInput?.createId ?? retry?.creationRequestId
     const submission = {
       requestId,
+      ...(creationRequestId === undefined ? {} : { creationRequestId }),
       text,
       ...(content === undefined ? {} : { content }),
       ...(sendMode === undefined ? {} : { mode: sendMode }),
     }
-    setClientState(pendingKey(sessionId), JSON.stringify(submission))
-    if (!retry) newSubmission = { sessionId, requestId }
-    sendingRequests.add(requestId)
-    useEngineStore.setState({ pendingRequestId: requestId })
-    const sendPromise = client().request("engineSession/send", {
-      sessionId,
-      ...submission,
-    })
-    let result: Awaited<typeof sendPromise>
+    if (sameApiBase())
+      setClientState(pendingKey(activeSessionId), JSON.stringify(submission))
+    if (scope && firstInput) forgetFirstInput(scope, firstInput.createId)
+    if (!retry) newSubmission = { sessionId: activeSessionId, requestId }
+    sendingRequests.set(requestId, sending)
+    if (
+      sameApiBase() &&
+      useEngineStore.getState().sessionId === activeSessionId
+    )
+      useEngineStore.setState({ pendingRequestId: requestId })
+    let result: EngineSendResult
     try {
-      result = await sendPromise
-      if (pendingInput(sessionId)?.requestId === requestId)
-        removeClientState(pendingKey(sessionId))
+      result = await rpc.request("engineSession/send", {
+        sessionId: activeSessionId,
+        ...submission,
+      })
+      if (
+        sameApiBase() &&
+        pendingInput(activeSessionId)?.requestId === requestId
+      )
+        removeClientState(pendingKey(activeSessionId))
     } finally {
       sendingRequests.delete(requestId)
     }
     if (result.status === "rejected") {
       if (
-        useEngineStore.getState().sessionId === sessionId &&
+        sameApiBase() &&
+        useEngineStore.getState().sessionId === activeSessionId &&
         useEngineStore.getState().pendingRequestId === requestId
       )
         useEngineStore.setState({ pendingRequestId: undefined })
-      throw new Error(result.reason)
+      throw new Error(
+        result.reason === "first_input_conflict"
+          ? translate(
+              "This session already has messages. Start a new session to send this draft.",
+            )
+          : result.reason,
+      )
     }
+    if (!sameApiBase()) return
     // A successful send consumes only its snapshot, even after navigation.
     useEngineStore.setState((current) => {
       const drafts = { ...current.drafts }
-      const key = draftKey(engineId, sessionId)
+      const key = draftKey(engineId, activeSessionId)
       const parked = drafts[key]
       if (
         parked &&
-        getClientState(pendingKey(sessionId)) === undefined &&
-        sameEngineDraft(parked, submittedDraft)
+        getClientState(pendingKey(activeSessionId)) === undefined &&
+        sameEngineDraft(parked, state.draft)
       )
         delete drafts[key]
       return {
         drafts,
-        ...(current.sessionId === sessionId &&
+        ...(current.sessionId === activeSessionId &&
         (current.pendingRequestId === undefined ||
           current.pendingRequestId === requestId)
           ? {
               pendingRequestId: undefined,
               draft:
-                !startedFromDraft &&
-                sameEngineDraft(current.draft, submittedDraft)
+                !startedFromDraft && sameEngineDraft(current.draft, state.draft)
                   ? textInputDraft("")
                   : current.draft,
             }
           : {}),
       }
     })
-    if (revision !== captured) return
-    void refreshEngineSelection()
+    if (useEngineStore.getState().sessionId === activeSessionId)
+      void refreshEngineSelection()
   } catch (error) {
+    // A durable receipt can arrive before a late transport failure, even
+    // while the session is selected and then parked again.
+    if (sending.confirmed) return
     const restoreFailedDraft = (current: EngineState) => {
       if (!startedFromDraft) return {}
       if (current.sessionId === undefined) {
         const existing = readNewSessionDraft()
-        if (!hasInputDraft(existing) && !existing.references?.length)
+        if (!hasInputDraft(existing) && !existing.references?.length) {
           setNewSessionDraft(submittedDraft)
+          if (scope && firstInput) {
+            if (isRejectedDraftConfig(error))
+              forgetFirstInput(scope, firstInput.createId)
+            else bindRecoveredInput(scope, firstInput)
+          }
+        }
         return {}
       }
       return !hasInputDraft(current.draft) && !current.draft.references?.length
         ? { draft: submittedDraft }
         : {}
     }
+    const parkFailedDraft = () => {
+      if (!startedFromDraft || sessionId === undefined) return
+      const key = draftKey(engineId, sessionId)
+      useEngineStore.setState((current) => {
+        const existing = current.drafts[key]
+        if (
+          existing &&
+          (hasInputDraft(existing) || Boolean(existing.references?.length))
+        )
+          return {}
+        return {
+          drafts: {
+            ...current.drafts,
+            [key]: submittedDraft,
+          },
+        }
+      })
+    }
+    const isForeground =
+      sameApiBase() &&
+      (revision === captured ||
+        (sessionId !== undefined &&
+          useEngineStore.getState().sessionId === sessionId))
     if (error instanceof ApiRequestError && error.overloaded) {
       // Only this attempt was refused. A prior lost send still needs its ID.
       if (
+        sameApiBase() &&
         newSubmission &&
         pendingInput(newSubmission.sessionId)?.requestId ===
           newSubmission.requestId
       )
         removeClientState(pendingKey(newSubmission.sessionId))
-      if (revision === captured) {
+      const busyMessage = translate("The server is busy. Try again in a moment.")
+      if (isForeground) {
         const current = useEngineStore.getState()
         useEngineStore.setState({
           pendingRequestId: undefined,
           startingSubmission: undefined,
           ...restoreFailedDraft(current),
-          error: translate("The server is busy. Try again in a moment."),
+          error: busyMessage,
+        })
+      } else if (sameApiBase()) {
+        parkFailedDraft()
+        useNoticeStore.getState().push({
+          message: busyMessage,
+          tone: "error",
+          key: `engine-send:${sessionId ?? engineId}`,
         })
       }
       return
     }
-    if (creatingReceiptKey && isRejectedDraftConfig(error)) {
-      sessionStorage.removeItem(creatingReceiptKey)
-      const key = draftKey(
-        engineId,
-        undefined,
-        state.draftProjectId,
-        state.draftCwd,
-      )
-      useEngineStore.setState((current) => ({
-        draftOverrides: {
-          ...current.draftOverrides,
-          [key]: removeRejectedDraftChoice(
-            current.draftOverrides[key] ?? [],
-            error,
-          ),
-        },
-      }))
-      forgetRejectedEnginePreference(engineId, state.draftProjectId, error)
-      void reloadEngineDescriptors().catch(console.error)
+    if (firstInput && isRejectedDraftConfig(error)) {
+      if (sameApiBase()) {
+        const key = draftKey(
+          engineId,
+          undefined,
+          state.draftProjectId,
+          state.draftCwd,
+        )
+        useEngineStore.setState((current) => ({
+          draftOverrides: {
+            ...current.draftOverrides,
+            [key]: removeRejectedDraftChoice(
+              current.draftOverrides[key] ?? [],
+              error,
+            ),
+          },
+        }))
+        forgetRejectedEnginePreference(engineId, state.draftProjectId, error)
+        void reloadEngineDescriptors().catch(console.error)
+      }
     }
-    if (revision === captured) {
+    const message = `${String(error)} Input was not automatically retried.`
+    if (isForeground) {
       const current = useEngineStore.getState()
       useEngineStore.setState({
         startingSubmission: undefined,
         ...restoreFailedDraft(current),
-        error: `${String(error)} Input was not automatically retried.`,
+        error: message,
       })
       await refreshEngineSelection()
+    } else if (sameApiBase()) {
+      if (
+        sessionId !== undefined &&
+        getClientState(pendingKey(sessionId)) === undefined
+      )
+        parkFailedDraft()
+      useNoticeStore.getState().push({
+        message,
+        tone: "error",
+        key: `engine-send:${sessionId ?? engineId}`,
+      })
     }
   } finally {
+    if (scope && firstInput) {
+      finishFirstInput(firstInput.createId)
+      if (currentFirstInputScope(useEngineStore.getState()) === scope)
+        useEngineStore.setState({ recoveries: recoverableFirstInputs(scope) })
+    }
     if (revision === captured) useEngineStore.setState({ sending: false })
   }
 }

@@ -227,7 +227,10 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
         {locked ? (
           <span className="engine-caption">{current?.label}</span>
         ) : engines.some((engine) => engine.kind === "acp") ? (
+          // Retire the old trigger so menu dismissal cannot refocus it
+          // after the new engine has focused the shared draft.
           <Select
+            key={selected}
             size="sm"
             variant="ghost"
             className="engine-caption"
