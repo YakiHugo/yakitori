@@ -892,6 +892,32 @@ describe("external engine workspace", () => {
     unmount()
   })
 
+  it("does not let the previous editor steer a session selected before React commits navigation", async () => {
+    const running = snapshot([
+      { type: "turn.status", turnId: "in-progress", status: "running" },
+    ])
+    request.mockImplementation(async (method) =>
+      method === "engineSession/send"
+        ? { status: "accepted", turnId: "in-progress" }
+        : running,
+    )
+    chooseNewEngine(engine.id)
+    useSessionStore.getState().setPromptDraft(textInputDraft("New topic"))
+    render(<EngineConversation />)
+    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
+    await act(async () => {
+      const selected = selectEngineSession(running.session)
+      fireEvent.keyDown(editor, { key: "Enter" })
+      await selected
+    })
+    expect(request).not.toHaveBeenCalledWith(
+      "engineSession/send",
+      expect.anything(),
+    )
+    expect(useEngineStore.getState().sessionId).toBe(running.session.id)
+    expect(useSessionStore.getState().promptDraft?.text).toBe("New topic")
+  })
+
   it("consumes a parked draft only after acceptance and preserves later edits in another session", async () => {
     const accepted = Promise.withResolvers<{
       status: "accepted"
@@ -1882,7 +1908,7 @@ describe("external engine workspace", () => {
     expect(getClientState("enginePending:external_session")).toBeUndefined()
   })
 
-  it("reuses an uncertain project draft creation across reload and retires it after binding or explicitly starting over", async () => {
+  it("offers an interrupted first input after reload and retries its creation only when restored", async () => {
     const creations: string[] = []
     let loseResponse = true
     request.mockImplementation(async (method, params) => {
@@ -1898,19 +1924,31 @@ describe("external engine workspace", () => {
       return snapshot()
     })
     const project = { projectId: "project_a" }
+    useSessionStore.setState({ promptDraft: undefined, promptExcerpts: [] })
     chooseNewEngine(engine.id, project)
     await sendEngineInput("once")
     expect(useEngineStore.getState().error).toMatch(/closed after create/)
     // A reload loses renderer memory but keeps this window's session storage.
     useEngineStore.setState({ ...initialEngineState, engines: [engine] }, true)
+    useSessionStore.setState({ promptDraft: undefined, promptExcerpts: [] })
     chooseNewEngine(engine.id, project)
+    const ui = render(<EngineConversation />)
+    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
+    expect(editor.textContent).toBe("")
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Restore draft" }))
+    expect(editor.textContent).toBe("once")
+    expect(creations).toHaveLength(1)
     loseResponse = false
-    await sendEngineInput("once")
+    await act(async () => fireEvent.keyDown(editor, { key: "Enter" }))
+    ui.unmount()
     expect(useEngineStore.getState().sessionId).toBe(snapshot().session.id)
     expect(creations[0]).toMatch(/^request_/)
     expect(creations[1]).toBe(creations[0])
     loseResponse = true
     startNewEngineSession(project)
+    expect(useEngineStore.getState().recoveries).toEqual([])
     await sendEngineInput("next")
     expect(creations[2]).not.toBe(creations[0])
     startNewEngineSession(project)
@@ -1918,15 +1956,16 @@ describe("external engine workspace", () => {
     expect(creations[3]).not.toBe(creations[2])
   })
 
-  it("does not send after an asynchronous create returns to an abandoned draft", async () => {
+  it("completes the first send in the background when the user navigates away during create", async () => {
     let complete: ((value: EngineSessionSnapshot) => void) | undefined
-    request.mockImplementation((method) =>
-      method === "engine/refreshCatalog"
-        ? Promise.resolve(engine)
-        : new Promise<EngineSessionSnapshot>((resolve) => {
-            complete = resolve
-          }),
-    )
+    request.mockImplementation((method) => {
+      if (method === "engine/refreshCatalog") return Promise.resolve(engine)
+      if (method === "engineSession/send")
+        return Promise.resolve({ status: "accepted", turnId: "turn" })
+      return new Promise<EngineSessionSnapshot>((resolve) => {
+        complete = resolve
+      })
+    })
     chooseNewEngine("external")
     const pending = sendEngineInput("hello")
     chooseNewEngine("")
@@ -1935,8 +1974,10 @@ describe("external engine workspace", () => {
     expect(request.mock.calls.map(([method]) => method)).toEqual([
       "engine/refreshCatalog",
       "engineSession/create",
+      "engineSession/send",
     ])
     expect(useEngineStore.getState().engineId).toBeUndefined()
+    expect(useEngineStore.getState().sessionId).toBeUndefined()
   })
 
   it("allows a fresh prompt after restoring an admitted turn whose completion was lost", async () => {

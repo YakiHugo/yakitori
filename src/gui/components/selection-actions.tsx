@@ -34,6 +34,7 @@ export function SelectionActions({
   const [position, setPosition] = useState({ top: 0, left: 0 })
   const menu = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    let capturedRange: Range | undefined
     const capture = (event: Event) => {
       if (
         event instanceof KeyboardEvent &&
@@ -104,6 +105,7 @@ export function SelectionActions({
         return
       }
       const anchor = selectionOffsets(source, range)
+      capturedRange = range
       setCaptured({
         excerpt: {
           id: `excerpt_${crypto.randomUUID()}`,
@@ -139,7 +141,14 @@ export function SelectionActions({
       document.removeEventListener("keyup", capture)
       document.removeEventListener("pointerdown", close)
       document.removeEventListener("keydown", keydown)
-      window.getSelection()?.removeAllRanges()
+      // The next editor may already have placed its caret during layout.
+      const selection = window.getSelection()
+      if (
+        capturedRange &&
+        selection?.rangeCount &&
+        selection.getRangeAt(0) === capturedRange
+      )
+        selection.removeAllRanges()
     }
   }, [sourceRoot])
 

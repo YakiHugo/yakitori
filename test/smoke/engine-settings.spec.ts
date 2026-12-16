@@ -17,7 +17,7 @@ async function isolateEnginePath(root: string) {
   )
 }
 
-test("previews an engine drag and keeps one new-session draft across engines", async ({
+test("keeps one editable draft across engine drags, clicks and menu selections", async ({
   page,
 }) => {
   const environment = await createSmokeEnvironment()
@@ -48,7 +48,7 @@ test("previews an engine drag and keeps one new-session draft across engines", a
     const codex = page.getByRole("button", { name: "Switch to Codex" })
     const claude = page.getByRole("button", { name: "Switch to Claude Code" })
     await expect(picker).toHaveText("Yakitori")
-    await editor.fill("Shared draft")
+    await editor.fill("第一段")
     const center = await picker.boundingBox()
     const right = await codex.boundingBox()
     if (!center || !right) throw new Error("Missing engine controls")
@@ -63,17 +63,20 @@ test("previews an engine drag and keeps one new-session draft across engines", a
     await page.mouse.down()
     await page.mouse.move(center.x + center.width / 2, y, { steps: 5 })
     await expect(picker).toHaveText("Yakitori")
-    await expect(editor).toHaveText("Shared draft")
+    await expect(editor).toHaveText("第一段")
     expect((await codex.boundingBox())?.x).toBeLessThan(center.x)
     await page.mouse.up()
     await expect(picker).toHaveText("Codex")
-    await expect(editor).toHaveText("Shared draft")
-    await editor.fill("Edited shared draft")
+    await expect(editor).toBeFocused()
+    await page.keyboard.insertText("，第二段")
+    await expect(editor).toHaveText("第一段，第二段")
     await claude.click()
     await expect(picker).toHaveText("Claude Code")
-    await expect(editor).toHaveText("Edited shared draft")
+    await expect(editor).toHaveText("第一段，第二段")
     await page.getByRole("button", { name: "Switch to Yakitori" }).click()
-    await expect(editor).toHaveText("Edited shared draft")
+    await expect(editor).toBeFocused()
+    await page.keyboard.insertText("，第三段")
+    await expect(editor).toHaveText("第一段，第二段，第三段")
     const replay = page.getByRole("button", {
       name: "Replay Yakitori animation",
     })
@@ -97,14 +100,206 @@ test("previews an engine drag and keeps one new-session draft across engines", a
           ),
       ),
     ).toBe(true)
-    await expect(editor).toHaveText("Edited shared draft")
+    await expect(editor).toHaveText("第一段，第二段，第三段")
     await page.emulateMedia({ reducedMotion: "reduce" })
     await expect(replay).toHaveCount(0)
     await expect(picker).toHaveText("Yakitori")
     await picker.click()
     await page.getByRole("option", { name: "Codex", exact: true }).click()
-    await expect(editor).toHaveText("Edited shared draft")
+    await expect(editor).toHaveText("第一段，第二段，第三段")
+    await picker.click()
+    await page.getByRole("option", { name: "Claude Code", exact: true }).click()
+    await expect(picker).toHaveText("Claude Code")
+    await expect(editor).toBeFocused()
+    await page.keyboard.insertText("。")
+    await expect(editor).toHaveText("第一段，第二段，第三段。")
   } finally {
+    await server?.stop()
+    await environment.cleanup()
+  }
+})
+
+test("a draft switched to Yakitori goes to a new session while the previous ACP turn is running", async ({
+  page,
+}) => {
+  const environment = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  let client: ReturnType<typeof createAppRpcClient> | undefined
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: environment.root,
+      env: {
+        ...environment.env,
+        YAKITORI_GUI_DIR: resolve("dist/gui"),
+        YAKITORI_ACP_ENGINES: JSON.stringify([
+          {
+            id: "antigravity",
+            label: "Antigravity",
+            command: process.execPath,
+            args: [resolve("test/fixtures/acp/agent.mjs"), "steering"],
+          },
+        ]),
+      },
+    })
+    client = createAppRpcClient({ apiBase: server.url })
+    await page.goto(server.url)
+    const editor = page.getByRole("textbox", { name: "Message the Mate" })
+    const picker = page.getByRole("combobox", { name: "New session engine" })
+    await picker.click()
+    await page.getByRole("option", { name: "Antigravity", exact: true }).click()
+    await editor.fill("hold for steer")
+    await editor.press("Enter")
+    await expect(page.getByText("Original prompt is running.")).toBeVisible()
+    const [previous] = (await client.request("engineSession/list", {})).sessions
+    if (!previous) throw new Error("Missing running session")
+    await editor.fill("Keep in the first conversation")
+    await page.getByRole("button", { name: "New session", exact: true }).click()
+    await expect(picker).toHaveText("Antigravity")
+    await expect(editor).toBeEmpty()
+    await editor.fill("帮我看看")
+    await picker.click()
+    await page.getByRole("option", { name: "Yakitori", exact: true }).click()
+    await expect(editor).toBeFocused()
+    await page.keyboard.insertText("新的会话")
+    await page.keyboard.press("Enter")
+    const main = page.getByRole("main")
+    await expect(
+      main.getByText("帮我看看新的会话", { exact: true }),
+    ).toBeVisible()
+    await expect(
+      main.getByText("Hello from faux.", { exact: true }),
+    ).toBeVisible()
+    const original = await client.request("engineSession/read", {
+      sessionId: previous.id,
+    })
+    expect(original.requests.map(({ input }) => input.text)).toEqual([
+      "hold for steer",
+    ])
+    await page.locator(`[data-drag-id="${previous.id}"]`).click()
+    await expect(editor).toHaveText("Keep in the first conversation")
+    await expect(main.getByText("Original prompt is running.")).toBeVisible()
+  } finally {
+    client?.close()
+    await server?.stop()
+    await environment.cleanup()
+  }
+})
+
+test("a lost create reply cannot steer a running session from a new welcome draft", async ({
+  page,
+}) => {
+  const environment = await createSmokeEnvironment()
+  let server: ServerProcess | undefined
+  let client: ReturnType<typeof createAppRpcClient> | undefined
+  let interrupted: { id: string; reject(): void } | undefined
+  await page.routeWebSocket("**/rpc", (socket) => {
+    const peer = socket.connectToServer()
+    let create: number | undefined
+    socket.onMessage((message) => {
+      if (!interrupted && typeof message === "string") {
+        const frame = JSON.parse(message)
+        if (frame.method === "engineSession/create") create = frame.id
+      }
+      peer.send(message)
+    })
+    peer.onMessage((message) => {
+      if (create !== undefined && typeof message === "string") {
+        const frame = JSON.parse(message)
+        if (frame.id === create) {
+          create = undefined
+          interrupted = {
+            id: frame.result.session.id,
+            reject: () =>
+              socket.send(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: frame.id,
+                  error: { code: -32603, message: "Create reply lost" },
+                }),
+              ),
+          }
+          return
+        }
+      }
+      socket.send(message)
+    })
+  })
+  try {
+    server = await spawnServerProcess({
+      command: process.execPath,
+      args: [resolve("src/server/start.ts")],
+      cwd: environment.root,
+      env: {
+        ...environment.env,
+        YAKITORI_GUI_DIR: resolve("dist/gui"),
+        YAKITORI_ACP_ENGINES: JSON.stringify([
+          {
+            id: "antigravity",
+            label: "Antigravity",
+            command: process.execPath,
+            args: [resolve("test/fixtures/acp/agent.mjs"), "steering"],
+          },
+        ]),
+      },
+    })
+    const rpc = createAppRpcClient({ apiBase: server.url })
+    client = rpc
+    await page.goto(server.url)
+    const editor = page.getByRole("textbox", { name: "Message the Mate" })
+    const picker = page.getByRole("combobox", { name: "New session engine" })
+    const newSession = page.getByRole("button", {
+      name: "New session",
+      exact: true,
+    })
+    await picker.click()
+    await page.getByRole("option", { name: "Antigravity", exact: true }).click()
+    await editor.fill("Interrupted first prompt")
+    await editor.press("Enter")
+    await expect.poll(() => interrupted?.id).toBeTruthy()
+    if (!interrupted) throw new Error("No creation reply")
+    const sessionId = interrupted.id
+    await newSession.click()
+    interrupted.reject()
+    await expect(
+      page.getByRole("button", { name: "Restore draft" }),
+    ).toBeVisible()
+    await page.locator(`[data-drag-id="${sessionId}"]`).click()
+    await editor.fill("hold for steer")
+    // The composer accepts edits while the selected session is still loading.
+    await expect(
+      page.getByRole("button", { name: "Send", exact: true }),
+    ).toBeEnabled()
+    await editor.press("Enter")
+    await expect(page.getByText("Original prompt is running.")).toBeVisible()
+    await newSession.click()
+    await picker.click()
+    await page.getByRole("option", { name: "Yakitori", exact: true }).click()
+    await editor.fill("新的")
+    await picker.click()
+    await page.getByRole("option", { name: "Antigravity", exact: true }).click()
+    await expect(editor).toBeFocused()
+    await page.keyboard.insertText("问题")
+    await expect(editor).toHaveText("新的问题")
+    await editor.press("Enter")
+    await expect
+      .poll(async () => {
+        const { sessions } = await rpc.request("engineSession/list", {})
+        const other = sessions.find(({ id }) => id !== sessionId)
+        if (!other) return []
+        const read = await rpc.request("engineSession/read", {
+          sessionId: other.id,
+        })
+        return read.requests.map(({ input }) => input.text)
+      })
+      .toEqual(["新的问题"])
+    const original = await rpc.request("engineSession/read", { sessionId })
+    expect(original.requests.map(({ input }) => input.text)).toEqual([
+      "hold for steer",
+    ])
+  } finally {
+    client?.close()
     await server?.stop()
     await environment.cleanup()
   }

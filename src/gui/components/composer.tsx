@@ -105,12 +105,6 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const draft =
     useSessionStore((state) => state.promptDraft) ?? textInputDraft("")
   const excerpts = useSessionStore((state) => state.promptExcerpts)
-  const removePromptExcerpt = useSessionStore(
-    (state) => state.removePromptExcerpt,
-  )
-  const updatePromptExcerpt = useSessionStore(
-    (state) => state.updatePromptExcerpt,
-  )
   const sessionSkillsError = useSessionStore(
     (state) => state.sessionSkillsError,
   )
@@ -163,20 +157,22 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const hasQueuedInputs = useSessionStore(
     (state) => state.queuedItems.length > 0,
   )
+  const currentComposer = () => {
+    const current = useSessionStore.getState()
+    if (
+      current.apiBase === apiBase &&
+      selectCurrentThreadId(current) === threadId &&
+      current.selection.sessionId === sessionId &&
+      current.sessionSelectionIntentRevision === selectionRevision
+    )
+      return current
+  }
   return (
     <NativeComposer
       view={view}
       model={effectiveModel}
       preview={preview}
-      attachmentTarget={() => {
-        const current = useSessionStore.getState()
-        if (
-          current.apiBase === apiBase &&
-          selectCurrentThreadId(current) === threadId &&
-          current.sessionSelectionIntentRevision === selectionRevision
-        )
-          return current.selection
-      }}
+      attachmentTarget={() => currentComposer()?.selection}
       sessionId={sessionId}
       editorKey={threadId}
       excerptOwnerId={`main:${threadId}`}
@@ -214,25 +210,17 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
           sameInputDraft(current.promptDraft ?? textInputDraft(""), expected)
         )
       }}
-      setPromptDraft={setPromptDraft}
-      removePromptExcerpt={(id) => {
-        if (
-          useSessionStore.getState().sessionSelectionIntentRevision ===
-          selectionRevision
-        )
-          removePromptExcerpt(id)
-      }}
-      updatePromptExcerpt={(excerpt) => {
-        if (
-          useSessionStore.getState().sessionSelectionIntentRevision ===
-          selectionRevision
-        )
-          updatePromptExcerpt(excerpt)
-      }}
+      setPromptDraft={(next) => currentComposer()?.setPromptDraft(next)}
+      removePromptExcerpt={(id) => currentComposer()?.removePromptExcerpt(id)}
+      updatePromptExcerpt={(excerpt) =>
+        currentComposer()?.updatePromptExcerpt(excerpt)
+      }
       onSubmit={(parts, mode) => {
+        const current = currentComposer()
+        if (!current) return
         const text = inputContentText(parts)
         const images = inputContentAttachments(parts)
-        const selected = useSessionStore.getState().selectedSession
+        const selected = current.selectedSession
         const projectId =
           selected?.projectId ?? useSidebarStore.getState().currentProject
         if (
@@ -251,10 +239,9 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
             },
             clearDraft: () => setPromptDraft(textInputDraft("")),
             isCurrentDraft: () => {
-              const current = useSessionStore.getState()
+              const current = currentComposer()
               return (
-                current.selection.sessionId === sessionId &&
-                current.sessionSelectionIntentRevision === selectionRevision &&
+                current !== undefined &&
                 sameInputDraft(
                   trimInputDraft(current.promptDraft ?? textInputDraft("")),
                   parts,

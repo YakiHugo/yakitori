@@ -887,6 +887,7 @@ export class EngineRegistry {
         ...(input.content === undefined ? {} : { content: input.content }),
       },
       input.mode,
+      input.creationRequestId,
     )
   }
 

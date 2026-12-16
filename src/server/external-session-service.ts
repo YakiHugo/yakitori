@@ -814,15 +814,26 @@ export class ExternalSessionService {
     id: string,
     input: EngineInput,
     mode: "auto" | "queue" = "auto",
+    creationRequestId?: string,
   ): Promise<EngineSendResult> {
     return this.#run(async () => {
+      if (
+        creationRequestId !== undefined &&
+        !this.#creations.ownsMainSession(creationRequestId, id)
+      )
+        return { status: "rejected", reason: "first_input_conflict" }
       const key = `${id}\0${input.requestId}`
       const pending = this.#sending.get(key)
       if (pending)
         return isDeepStrictEqual(pending.input, input)
           ? pending.result
           : { status: "rejected", reason: "request_conflict" }
-      const result = this.#admit(id, input, mode)
+      const result = this.#admit(
+        id,
+        input,
+        mode,
+        creationRequestId !== undefined,
+      )
       this.#sending.set(key, { input, result })
       try {
         return await result
@@ -859,6 +870,7 @@ export class ExternalSessionService {
     id: string,
     input: EngineInput,
     mode: "auto" | "queue",
+    firstInput: boolean,
   ): Promise<EngineSendResult> {
     const session = this.#require(id)
     const row = this.#database
@@ -899,9 +911,12 @@ export class ExternalSessionService {
       }
     const running =
       externalSessionActivity(this.#database, id).activeTurnId !== undefined
-    const starting = this.#requests(id).some(
-      ({ status }) => status === "pending",
-    )
+    // Check after replay and before recording admission, without yielding.
+    // Another client may have sent input since the create snapshot was read.
+    const requests = this.#requests(id)
+    if (firstInput && (running || requests.length))
+      return { status: "rejected", reason: "first_input_conflict" }
+    const starting = requests.some(({ status }) => status === "pending")
     if (
       mode === "queue" ||
       starting ||

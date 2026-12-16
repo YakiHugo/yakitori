@@ -279,6 +279,41 @@ it("retains Antigravity's discovered model settings when a new session reports c
   ).toMatchObject(expected)
 })
 
+it("only admits a first input to its own empty creation and allows replay without steering", async () => {
+  const rpc = await start(true, false, undefined, "steering")
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+    requestId: "create-a",
+  })
+  const first = {
+    sessionId: session.id,
+    creationRequestId: "create-a",
+    requestId: "first",
+    text: "hold for steer",
+  }
+  expect(
+    await rpc.call("engineSession/send", {
+      ...first,
+      creationRequestId: "create-b",
+    }),
+  ).toMatchObject({ status: "rejected" })
+  const accepted = await rpc.call("engineSession/send", first)
+  expect(accepted.status).toBe("accepted")
+  expect(await rpc.call("engineSession/send", first)).toMatchObject({
+    status: "accepted",
+    replayed: true,
+  })
+  expect(
+    await rpc.call("engineSession/send", {
+      ...first,
+      requestId: "other",
+      text: "second draft",
+    }),
+  ).toMatchObject({ status: "rejected" })
+  const read = await rpc.call("engineSession/read", { sessionId: session.id })
+  expect(read.requests.map(({ input }) => input.text)).toEqual([first.text])
+})
+
 it.each([
   "steering",
   "agy-1.5.0",

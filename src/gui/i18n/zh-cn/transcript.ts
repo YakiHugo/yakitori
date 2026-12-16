@@ -21,6 +21,12 @@ export const zhCNTranscript = {
   "Choose another model": "请重新选择模型",
   "Start a conversation first.": "请先开始一段对话。",
   "Starting {0}…": "正在启动 {0}…",
+  "Session creation was interrupted. Restore the draft to retry.":
+    "会话创建中断。恢复草稿后可重试。",
+  "Restore draft": "恢复草稿",
+  "Discard saved draft": "丢弃已保存的草稿",
+  "This session already has messages. Start a new session to send this draft.":
+    "此会话已有消息。请新建会话后再发送这份草稿。",
   "The engine is working…": "引擎正在工作…",
   "Cited text": "引用文本",
   "Context compacted": "上下文已压缩",

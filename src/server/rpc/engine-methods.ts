@@ -293,11 +293,13 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
   ),
   entry("engineSession/send", (registry, params) => {
     const mode = params.mode
+    const creationRequestId = optional(params, "creationRequestId")
     if (mode !== undefined && mode !== "auto" && mode !== "queue")
       throw new EngineRegistryError("Invalid engine input mode.")
     return registry.send({
       sessionId: string(params, "sessionId"),
       requestId: string(params, "requestId"),
+      ...(creationRequestId === undefined ? {} : { creationRequestId }),
       ...prompt(params),
       ...(mode === undefined ? {} : { mode }),
     })

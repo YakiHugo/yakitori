@@ -4,14 +4,20 @@ import { externalWorkbenchSession } from "../../protocol/workbench.ts"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { sameInputDraft, textInputDraft } from "../input-draft.ts"
+import {
+  hasInputDraft,
+  sameInputDraft,
+  textInputDraft,
+} from "../input-draft.ts"
 import {
   acknowledgeEngineRequest,
   answerEnginePermission,
   cancelEngineTurn,
   configureEngineSession,
   currentDraftEngineChoices,
+  discardFirstInput,
   dismissEngineError,
+  restoreFirstInput,
   sendEngineInput,
   useEngineStore,
 } from "../store/engine-store.ts"
@@ -108,9 +114,21 @@ export function EngineConversation() {
     const current = useEngineStore.getState()
     if (
       useSessionStore.getState().apiBase === apiBase &&
+      current.engineId === state.engineId &&
       (current.threadId ?? current.sessionId) === threadId
     )
       return current
+  }
+  // Navigation updates the stores before React replaces the previous editor.
+  // A late event must never inherit the newly selected send destination.
+  const ownsComposer = () => {
+    const current = currentThread()
+    return (
+      current !== undefined &&
+      current.sessionId === sessionId &&
+      current.draftProjectId === state.draftProjectId &&
+      current.draftCwd === state.draftCwd
+    )
   }
   const cancel = (turnId: string) => {
     if (useEngineStore.getState().sessionId === sessionId)
@@ -136,6 +154,30 @@ export function EngineConversation() {
         pendingRequestId={state.pendingRequestId}
         startingInput={state.startingSubmission}
         error={state.error}
+        notices={
+          !sessionId &&
+          !state.sending &&
+          !hasInputDraft(draft) &&
+          !excerpts.length
+            ? state.recoveries.map((input) => ({
+                id: input.createId,
+                tone: "warning",
+                message: t(
+                  "Session creation was interrupted. Restore the draft to retry.",
+                ),
+                detail:
+                  input.content.text ||
+                  input.content.attachments.map((item) => item.name).join(", "),
+                action: {
+                  label: t("Restore draft"),
+                  kind: "button",
+                  onClick: () => restoreFirstInput(input),
+                },
+                dismissLabel: t("Discard saved draft"),
+                onDismiss: () => discardFirstInput(input),
+              }))
+            : undefined
+        }
         attachmentTarget={() => currentThread()}
         composer={{
           draft,
@@ -155,6 +197,7 @@ export function EngineConversation() {
             return sameInputDraft(activeDraft, expected)
           },
           setPromptDraft: (nextDraft) => {
+            if (!ownsComposer()) return
             if (sessionId === undefined) {
               useSessionStore.getState().setPromptDraft(nextDraft)
               return
@@ -164,6 +207,7 @@ export function EngineConversation() {
             }))
           },
           removePromptExcerpt: (id) => {
+            if (!ownsComposer()) return
             if (sessionId === undefined) {
               useSessionStore.getState().removePromptExcerpt(id)
               return
@@ -176,6 +220,7 @@ export function EngineConversation() {
             }))
           },
           updatePromptExcerpt: (excerpt) => {
+            if (!ownsComposer()) return
             if (sessionId === undefined) {
               useSessionStore.getState().updatePromptExcerpt(excerpt)
               return
@@ -191,6 +236,7 @@ export function EngineConversation() {
           },
         }}
         onSubmit={(submittedParts, mode) => {
+          if (!ownsComposer()) return
           const submitted =
             sessionId === undefined
               ? (useSessionStore.getState().promptDraft ?? textInputDraft(""))
@@ -233,8 +279,8 @@ export function EngineConversation() {
                 useEngineStore.setState({ draft: textInputDraft("") })
               },
               isCurrentDraft: () => {
+                if (!ownsComposer()) return false
                 const current = useEngineStore.getState()
-                if (current.sessionId !== workbenchSession?.id) return false
                 if (current.sessionId === undefined)
                   return sameInputDraft(
                     useSessionStore.getState().promptDraft ??
