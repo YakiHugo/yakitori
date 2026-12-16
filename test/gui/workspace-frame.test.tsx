@@ -308,6 +308,16 @@ it("keeps a dirty file tab until its edits are explicitly discarded", async () =
   await user.click(screen.getByRole("button", { name: "Close notes.txt" }))
   await user.click(screen.getByRole("button", { name: "Discard changes" }))
   expect(screen.queryByRole("tab", { name: /notes.txt/ })).toBeNull()
+  expect(
+    screen.getByRole("tab", { name: "Changes", selected: true }),
+  ).toBeDefined()
+  await user.click(screen.getByRole("button", { name: "Close Changes" }))
+  expect(
+    screen.queryByRole("complementary", { name: "Workspace" }),
+  ).toBeNull()
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Show workspace" }),
+  )
 })
 
 it("restores the collapsed workspace, width, and selected tab after remounting", async () => {
@@ -489,6 +499,10 @@ it("restores each session's workspace tabs and roots across selection changes", 
       selectedSession: session("session-two", "/session/two"),
     }),
   )
+  expect(
+    screen.queryByRole("complementary", { name: "Workspace" }),
+  ).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Show workspace" }))
   await addView(user, "Changes")
   expect(screen.getByText("Changes at /session/two")).toBeDefined()
   expect(screen.queryByRole("tab", { name: "Files" })).toBeNull()
@@ -578,7 +592,8 @@ it("keeps a hidden skill tab bound to its owning session", () => {
   ).toBe("session-one")
 })
 
-it("does not show the previous session's root while the next session hydrates", () => {
+it("does not show the previous session's root while the next session hydrates", async () => {
+  const user = userEvent.setup()
   useSessionStore.setState({
     selection: { sessionId: "session-one" },
     selectedSession: session("session-one", "/session/one"),
@@ -596,6 +611,10 @@ it("does not show the previous session's root while the next session hydrates", 
   )
   expect(screen.queryByText("Changes at /session/one")).toBeNull()
   expect(screen.queryByText("Changes at /project/one")).toBeNull()
+  expect(
+    screen.queryByRole("complementary", { name: "Workspace" }),
+  ).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Show workspace" }))
   expect(
     (screen.getByRole("button", { name: "Files" }) as HTMLButtonElement)
       .disabled,
@@ -620,9 +639,12 @@ it("restores each session's workspace visibility and expansion", async () => {
       selectedSession: session("session-two", "/session/two"),
     }),
   )
-  await user.click(
-    screen.getByRole("button", { name: "Restore workspace size" }),
-  )
+  expect(screen.getByRole("button", { name: "Show workspace" })).toBeDefined()
+  expect(
+    selectWorkspacePresentation(useWorkspaceStore.getState()),
+  ).toMatchObject({ open: false, expanded: false })
+  await user.click(screen.getByRole("button", { name: "Show workspace" }))
+  await addView(user, "Files")
   await user.click(screen.getByRole("button", { name: "Hide workspace" }))
   act(() =>
     useSessionStore.setState({
@@ -692,7 +714,7 @@ it("hides file and side chat tabs from other sessions and restores their drafts"
   expect(screen.getByRole("tab", { name: "work.ts" })).toBeDefined()
 })
 
-it("keeps a new tab while switching views and returns to it after the last view closes", async () => {
+it("closes the workspace when the last tab closes and resets expansion", async () => {
   const user = userEvent.setup()
   useWorkspaceStore.setState({
     tabs: [],
@@ -727,14 +749,51 @@ it("keeps a new tab while switching views and returns to it after the last view 
     screen.getByRole("tab", { name: "Browser", selected: true }),
   ).toBeDefined()
 
+  await user.click(screen.getByRole("button", { name: "Expand workspace" }))
   await user.click(screen.getByRole("button", { name: "Close Browser" }))
+  expect(
+    screen.queryByRole("complementary", { name: "Workspace" }),
+  ).toBeNull()
+  expect(screen.queryByRole("tab", { name: "New tab" })).toBeNull()
+  expect(
+    selectWorkspacePresentation(useWorkspaceStore.getState()),
+  ).toMatchObject({ open: false, expanded: false, activeId: undefined })
   expect(document.activeElement).toBe(
-    screen.getByRole("tab", { name: "New tab", selected: true }),
+    screen.getByRole("button", { name: "Show workspace" }),
   )
+
+  await user.click(screen.getByRole("button", { name: "Show workspace" }))
+  expect(
+    screen.getByRole("button", { name: "Expand workspace" }),
+  ).toBeDefined()
   await addView(user, "Browser")
   await user.click(screen.getByRole("button", { name: "Add workspace tab" }))
   await user.click(screen.getByRole("button", { name: "Close Browser" }))
+  expect(
+    screen.getByRole("tab", { name: "New tab", selected: true }),
+  ).toBeDefined()
   await user.click(screen.getByRole("button", { name: "Close New tab" }))
+  expect(
+    screen.queryByRole("complementary", { name: "Workspace" }),
+  ).toBeNull()
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Show workspace" }),
+  )
+
+  await user.click(screen.getByRole("button", { name: "Show workspace" }))
+  await user.click(screen.getByRole("button", { name: "Expand workspace" }))
+  await user.click(screen.getByRole("button", { name: "Close New tab" }))
+  expect(
+    selectWorkspacePresentation(useWorkspaceStore.getState()),
+  ).toMatchObject({ open: false, expanded: false })
+
+  act(() => useWorkspaceStore.getState().openFile("draft.txt", "/project/one"))
+  await user.click(screen.getByRole("button", { name: "Change file" }))
+  await user.click(screen.getByRole("button", { name: "Close draft.txt" }))
+  await user.click(screen.getByRole("button", { name: "Discard changes" }))
+  expect(
+    screen.queryByRole("complementary", { name: "Workspace" }),
+  ).toBeNull()
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Show workspace" }),
   )

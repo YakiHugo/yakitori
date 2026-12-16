@@ -163,7 +163,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       draft !== undefined &&
       current.tabs.some((tab) => tab.workspaceSessionId === undefined)
     ) {
-      // Claim early tabs without losing the unallocated draft's empty presentation.
+      // Claim early tabs without leaving the unallocated draft open with no tabs.
       set({
         sessionId,
         tabs: current.tabs.map((tab) =>
@@ -173,7 +173,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         ),
         presentationBySession: {
           ...current.presentationBySession,
-          "": { ...draft, activeId: undefined },
+          "": { open: false, expanded: false, activeId: undefined },
           [sessionId]: draft,
         },
       })
@@ -183,13 +183,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       (tab) => tab.workspaceSessionId === sessionId,
     )
     const { open, expanded } = selectWorkspacePresentation(current)
+    const canOpen = Boolean(existing) && !sessionId?.startsWith("draft_")
     set({
       sessionId,
       presentationBySession: {
         ...current.presentationBySession,
         [key]: {
-          open: sessionId?.startsWith("draft_") ? false : open,
-          expanded: sessionId?.startsWith("draft_") ? false : expanded,
+          open: canOpen && open,
+          expanded: canOpen && expanded,
           activeId: existing?.id,
         },
       },
@@ -346,6 +347,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       presentationBySession: Object.fromEntries(
         Object.entries(current.presentationBySession).map(
           ([session, presentation]) => {
+            const ownerSession = session || undefined
             const recentChatIds = presentation.recentChatIds?.filter(
               (other) => other !== id,
             )
@@ -361,21 +363,26 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
               activeId =
                 previous?.id ??
                 remaining.findLast(
-                  (tab) => tab.workspaceSessionId === (session || undefined),
+                  (tab) => tab.workspaceSessionId === ownerSession,
                 )?.id
             }
+            const emptied =
+              closed.workspaceSessionId === ownerSession &&
+              !remaining.some((tab) => tab.workspaceSessionId === ownerSession)
             return [
               session,
               {
                 ...presentation,
                 activeId,
-                ...(restore
-                  ? {
-                      open: presentation.open && restore.open && !!activeId,
-                      expanded: false,
-                      goalReturn: undefined,
-                    }
-                  : {}),
+                ...(emptied
+                  ? { open: false, expanded: false, goalReturn: undefined }
+                  : restore
+                    ? {
+                        open: presentation.open && restore.open && !!activeId,
+                        expanded: false,
+                        goalReturn: undefined,
+                      }
+                    : {}),
                 ...(recentChatIds ? { recentChatIds } : {}),
               },
             ]

@@ -24,7 +24,7 @@ it("starts each app window closed even when the previous window had an open work
   ).toBe(false)
 })
 
-it("inherits pane sizing only on first entry and remembers an empty new-session workspace", async () => {
+it("keeps unvisited empty sessions closed while remembering explicitly opened ones", async () => {
   const { useWorkspaceStore } = await import(
     "../../src/gui/store/workspace-store.ts"
   )
@@ -34,18 +34,21 @@ it("inherits pane sizing only on first entry and remembers an empty new-session 
   store.setSession("first")
   expect(
     selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({
-    open: true,
-    expanded: true,
+  ).toEqual({
+    open: false,
+    expanded: false,
+    activeId: undefined,
   })
-  store.setOpen(false)
-  store.setExpanded(false)
+  store.setOpen(true)
+  store.setExpanded(true)
+  store.adoptAgentBrowser("browser_second", "second")
   store.setSession("second")
   expect(
     selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({
-    open: false,
-    expanded: false,
+  ).toEqual({
+    open: true,
+    expanded: true,
+    activeId: "browser_second",
   })
   store.setSession(undefined)
   expect(selectWorkspacePresentation(useWorkspaceStore.getState())).toEqual({
@@ -61,9 +64,10 @@ it("inherits pane sizing only on first entry and remembers an empty new-session 
   store.setSession("first")
   expect(
     selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({
-    open: false,
-    expanded: false,
+  ).toEqual({
+    open: true,
+    expanded: true,
+    activeId: undefined,
   })
 })
 
@@ -120,7 +124,7 @@ it("reuses the current root's subagent tab while keeping other roots separate", 
   ).not.toHaveProperty("selectedAgentId")
 })
 
-it("keeps file and browser tabs in their opening session and preserves an emptied panel", async () => {
+it("keeps file and browser tabs in their opening session and closes the panel when emptied", async () => {
   const { useWorkspaceStore } = await import(
     "../../src/gui/store/workspace-store.ts"
   )
@@ -137,6 +141,13 @@ it("keeps file and browser tabs in their opening session and preserves an emptie
 
   first.setSession("session-two")
   expect(
+    selectWorkspacePresentation(useWorkspaceStore.getState()),
+  ).toEqual({
+    open: false,
+    expanded: false,
+    activeId: undefined,
+  })
+  expect(
     useWorkspaceStore
       .getState()
       .tabs.filter((tab) => tab.workspaceSessionId === "session-two")
@@ -151,16 +162,29 @@ it("keeps file and browser tabs in their opening session and preserves an emptie
   expect(
     selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
   ).toBe(selectWorkspacePresentation(first).activeId)
+  useWorkspaceStore.getState().setExpanded(true)
   for (const tab of useWorkspaceStore
     .getState()
     .tabs.filter((entry) => entry.workspaceSessionId === "session-one")) {
     useWorkspaceStore.getState().closeTab(tab.id)
   }
+  expect(
+    selectWorkspacePresentation(useWorkspaceStore.getState()),
+  ).toEqual({
+    open: false,
+    expanded: false,
+    activeId: undefined,
+    goalReturn: undefined,
+  })
   useWorkspaceStore.getState().setSession("session-two")
   useWorkspaceStore.getState().setSession("session-one")
   expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
-  ).toBeUndefined()
+    selectWorkspacePresentation(useWorkspaceStore.getState()),
+  ).toMatchObject({
+    open: false,
+    expanded: false,
+    activeId: undefined,
+  })
   expect(
     useWorkspaceStore
       .getState()
@@ -368,6 +392,34 @@ it("repairs an inactive session's selection without changing the active session"
   expect(
     useWorkspaceStore.getState().tabs.some((tab) => tab.id === removed),
   ).toBe(false)
+})
+
+it("closes an inactive session's panel when its last tab closes without affecting the active session", async () => {
+  const { useWorkspaceStore } = await import(
+    "../../src/gui/store/workspace-store.ts"
+  )
+  const store = useWorkspaceStore.getState()
+  store.setSession("first")
+  const firstTab = store.addTab("files")
+  store.setExpanded(true)
+  store.setSession("second")
+  const secondTab = store.addTab("browser")
+  store.closeTab(firstTab)
+  expect(
+    selectWorkspacePresentation(useWorkspaceStore.getState()),
+  ).toMatchObject({
+    open: true,
+    expanded: false,
+    activeId: secondTab,
+  })
+  store.setSession("first")
+  expect(
+    selectWorkspacePresentation(useWorkspaceStore.getState()),
+  ).toMatchObject({
+    open: false,
+    expanded: false,
+    activeId: undefined,
+  })
 })
 
 it("cannot activate or add excerpts to a tab owned by another session", async () => {

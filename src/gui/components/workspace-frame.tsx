@@ -547,6 +547,10 @@ export function WorkspaceFrame({
   }
   const focusSelectedTab = () => {
     const workspace = selectWorkspacePresentation(useWorkspaceStore.getState())
+    if (!workspace.open) {
+      workspaceToggle.current?.focus()
+      return
+    }
     document
       .getElementById(`workspace-tab-${workspace.activeId ?? emptyLauncher.id}`)
       ?.focus()
@@ -559,12 +563,9 @@ export function WorkspaceFrame({
     focusSelectedTab()
   }
   const requestClose = (tab: WorkspaceTab) => {
-    if (
-      tab === emptyLauncher ||
-      (tab.kind === "launcher" && visibleTabs.length === 1)
-    ) {
+    if (tab === emptyLauncher) {
       flushSync(() => {
-        if (tab !== emptyLauncher) closeTab(tab.id)
+        useWorkspaceStore.getState().setExpanded(false)
         setOpen(false)
       })
       workspaceToggle.current?.focus()
@@ -1289,8 +1290,11 @@ export function WorkspaceFrame({
             name={workspaceTabPresentation(closingFile, t).label}
             onCancel={() => setClosingFile(undefined)}
             onDiscard={() => {
-              closeTab(closingFile.id)
-              setClosingFile(undefined)
+              flushSync(() => {
+                closeTab(closingFile.id)
+                setClosingFile(undefined)
+              })
+              focusSelectedTab()
             }}
           />
         ) : null}

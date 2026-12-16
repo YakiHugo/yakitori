@@ -2101,6 +2101,12 @@ test("an ACP side command sends to its own conversation and reopens from its par
     await page
       .getByRole("button", { name: /^Close (Side chat|permission)$/i })
       .click()
+    await expect(
+      page.getByRole("complementary", { name: "Workspace", exact: true }),
+    ).toBeHidden()
+    await page
+      .getByRole("button", { name: "Show workspace", exact: true })
+      .click()
     const history = page.getByRole("region", { name: "Side chat history" })
     await history
       .getByRole("button", { name: "permission", exact: true })
@@ -2230,6 +2236,12 @@ test("side chat history survives closing, reopening and promotion", async ({
       .getByRole("button", { name: "Close Side chat", exact: true })
       .click()
     await expect(side).toHaveCount(0)
+    await expect(
+      page.getByRole("complementary", { name: "Workspace", exact: true }),
+    ).toBeHidden()
+    await page
+      .getByRole("button", { name: "Show workspace", exact: true })
+      .click()
     const history = page.getByRole("region", { name: "Side chat history" })
     await history
       .getByRole("button", { name: "Side chat", exact: true })
@@ -2248,7 +2260,13 @@ test("side chat history survives closing, reopening and promotion", async ({
       .getByRole("button", { name: "Move to main conversations" })
       .click()
     await expect(
-      page.getByRole("main").getByText("Explain the response", { exact: true }),
+      page.getByRole("complementary", { name: "Workspace", exact: true }),
+    ).toBeHidden()
+    await expect(
+      page
+        .getByRole("main")
+        .getByRole("paragraph")
+        .filter({ hasText: "Explain the response" }),
     ).toBeVisible()
     expect(errors).toEqual([])
   } finally {
@@ -2471,16 +2489,11 @@ test("window history restores sessions and drafts without creating duplicate con
     await expect(workspace).toHaveAttribute("data-expanded", "false")
     await page.getByRole("button", { name: "Files", exact: true }).click()
     await page.getByRole("button", { name: "Close Files", exact: true }).click()
-    const newTab = page.getByRole("tab", {
-      name: "New tab",
-      selected: true,
-    })
-    await expect(newTab).toBeVisible()
+    await expect(workspace).toBeHidden()
     await back.click()
     await expect(files).toHaveAttribute("aria-selected", "true")
     await forward.click()
-    await expect(workspace).toBeVisible()
-    await expect(newTab).toBeVisible()
+    await expect(workspace).toBeHidden()
     expect(creations).toBe(1)
     expect((await client.request("session/list", {})).sessions).toHaveLength(1)
     await page.getByRole("button", { name: "Settings", exact: true }).click()
