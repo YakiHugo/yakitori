@@ -6,6 +6,7 @@ import type { ExecutionEntry } from "../../execution-view.ts"
 import type { Message } from "../../i18n/messages.ts"
 import { openUrlTarget } from "../../lib/open-resource.ts"
 import { useActivityDetail } from "../activity-disclosure.ts"
+import { spinActivityIcon } from "../activity-motion.ts"
 import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
 import { Collapsible, CollapsibleTrigger } from "../ui/collapsible.tsx"
 
@@ -51,11 +52,8 @@ export function HostedToolCell({
     <>
       <Icon
         aria-hidden="true"
-        className={
-          tool.status === "running"
-            ? "size-4 shrink-0 animate-spin"
-            : "size-4 shrink-0"
-        }
+        ref={tool.status === "running" ? spinActivityIcon : undefined}
+        className="size-4 shrink-0"
       />
       <span className="min-w-0 truncate">
         {t(toolLabels[tool.kind])}

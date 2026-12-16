@@ -1,38 +1,120 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { ActivitySpinner } from "../../src/gui/components/activity-spinner.tsx"
 import { ImageLightbox } from "../../src/gui/components/image-lightbox.tsx"
+import { TurnActivityLabel } from "../../src/gui/components/turn-activity-label.tsx"
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
-it("owns the activity frame timer only while the spinner is mounted", () => {
+function activityViewport() {
   vi.useFakeTimers()
-  vi.spyOn(window, "matchMedia").mockReturnValue({
-    matches: false,
-  } as MediaQueryList)
-  const { unmount } = render(<ActivitySpinner />)
-  expect(screen.getByRole("status").textContent).toBe("⠋")
-  act(() => vi.advanceTimersByTime(100))
-  expect(screen.getByRole("status").textContent).toBe("⠙")
-  act(() => vi.advanceTimersByTime(900))
-  expect(screen.getByRole("status").textContent).toBe("⠋")
+  const intersections = new Map<Element, (visible: boolean) => void>()
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private readonly notify: (
+          entries: Partial<IntersectionObserverEntry>[],
+        ) => void,
+      ) {}
+      observe(target: Element) {
+        intersections.set(target, (isIntersecting) =>
+          this.notify([{ target, isIntersecting }]),
+        )
+      }
+      unobserve(target: Element) {
+        intersections.delete(target)
+      }
+      disconnect() {}
+    },
+  )
+  return (node: Element, visible: boolean) => {
+    const change = intersections.get(node)
+    if (!change) throw new Error("Missing activity observer")
+    change(visible)
+  }
+}
+
+it("shares one timer across visible indicators and stops when all are hidden", () => {
+  const show = activityViewport()
+  const { unmount } = render(
+    <>
+      <ActivitySpinner label="One" />
+      <ActivitySpinner label="Two" />
+    </>,
+  )
+  const first = screen.getByRole("status", { name: "One" })
+  const second = screen.getByRole("status", { name: "Two" })
+  show(first, true)
+  show(second, true)
+  expect(vi.getTimerCount()).toBe(1)
+  vi.advanceTimersByTime(100)
+  expect(first.textContent).toBe("⠙")
+  expect(second.textContent).toBe("⠙")
+  show(first, false)
+  vi.advanceTimersByTime(100)
+  expect(first.textContent).toBe("⠋")
+  expect(second.textContent).toBe("⠹")
+  show(second, false)
+  expect(vi.getTimerCount()).toBe(0)
+  show(first, true)
+  vi.advanceTimersByTime(1000)
+  expect(first.textContent).toBe("⠋")
   unmount()
   expect(vi.getTimerCount()).toBe(0)
 })
 
-it("does not animate activity when reduced motion was requested at mount", () => {
-  vi.useFakeTimers()
-  vi.spyOn(window, "matchMedia").mockReturnValue({
-    matches: true,
-  } as MediaQueryList)
+it("only resumes visible activity when both page and motion settings allow it", () => {
+  const show = activityViewport()
+  const media = window.matchMedia("(prefers-reduced-motion: reduce)")
+  const reduced = vi.spyOn(media, "matches", "get").mockReturnValue(true)
+  vi.spyOn(window, "matchMedia").mockReturnValue(media)
   render(<ActivitySpinner />)
-  act(() => vi.advanceTimersByTime(500))
-  expect(screen.getByRole("status").textContent).toBe("⠋")
+  const spinner = screen.getByRole("status")
+  show(spinner, true)
+  expect(vi.getTimerCount()).toBe(0)
+  reduced.mockReturnValue(false)
+  media.dispatchEvent(new Event("change"))
+  vi.advanceTimersByTime(100)
+  expect(spinner.textContent).toBe("⠙")
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true)
+  document.dispatchEvent(new Event("visibilitychange"))
+  expect(vi.getTimerCount()).toBe(0)
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event("visibilitychange"))
+  vi.advanceTimersByTime(100)
+  expect(spinner.textContent).toBe("⠙")
+  reduced.mockReturnValue(true)
+  media.dispatchEvent(new Event("change"))
+  expect(spinner.textContent).toBe("⠋")
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it("leaves the label still between sweeps and clears motion on completion", () => {
+  const show = activityViewport()
+  const props = { id: "work", timing: undefined, retry: undefined }
+  const { rerender } = render(<TurnActivityLabel {...props} active />)
+  const label = screen.getByRole("status")
+  show(label, true)
+  const position = () => label.style.backgroundPosition
+  vi.advanceTimersByTime(500)
+  expect(position()).toBe("")
+  vi.advanceTimersByTime(500)
+  expect(position()).not.toBe("")
+  vi.advanceTimersByTime(600)
+  expect(position()).toBe("")
+  vi.advanceTimersByTime(1900)
+  expect(position()).toBe("")
+  vi.advanceTimersByTime(500)
+  expect(position()).not.toBe("")
+  rerender(<TurnActivityLabel {...props} active={false} />)
+  expect(position()).toBe("")
   expect(vi.getTimerCount()).toBe(0)
 })
 

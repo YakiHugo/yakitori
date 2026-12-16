@@ -17,6 +17,7 @@ import { cn } from "../lib/utils.ts"
 import { useThreadScopeState } from "../store/thread-scope-store.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { presentComputerBatch } from "../tool-presentation.ts"
+import { sweepActivityLabel } from "./activity-motion.ts"
 import { useComputerActivityContext } from "./computer-activity-context.ts"
 import { useConversationScope } from "./conversation-scope.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
@@ -145,6 +146,7 @@ export function ComputerActivityCard({
 
               <span className="computer-card-copy">
                 <span
+                  ref={summary.active ? sweepActivityLabel : undefined}
                   className={cn(
                     "computer-card-headline",
                     summary.active && "tool-running-label",

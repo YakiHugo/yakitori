@@ -8,6 +8,7 @@ import {
   useSessionReadStore,
 } from "../store/session-read-store.ts"
 import type { WorkspaceTab } from "../store/workspace-store.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 import { UnreadDot } from "./session-status.tsx"
 import { workspaceTabPresentation } from "./workspace-views.ts"
 
@@ -162,8 +163,8 @@ export function WorkspaceTabStrip({
                   >
                     {running ? (
                       <LoaderCircle
+                        ref={spinActivityIcon}
                         size={13}
-                        className="motion-safe:animate-spin"
                         aria-hidden
                       />
                     ) : (
