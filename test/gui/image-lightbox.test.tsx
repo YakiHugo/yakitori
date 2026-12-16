@@ -299,4 +299,52 @@ describe("ImageLightbox interactions", () => {
     })
     expect(revokeObjectUrl).not.toHaveBeenCalled()
   })
+
+  it("does not leave backdrop clicks suppressed after a cancelled or clickless drag", () => {
+    vi.useFakeTimers()
+    const { viewport, onClose } = setupLoadedLightbox()
+
+    // Cancelled drags never emit a click event, so the next backdrop click must close immediately.
+    fireEvent.pointerDown(viewport, {
+      pointerId: 1,
+      button: 0,
+      clientX: 200,
+      clientY: 150,
+    })
+    fireEvent.pointerMove(viewport, {
+      pointerId: 1,
+      clientX: 260,
+      clientY: 180,
+    })
+    fireEvent.pointerCancel(viewport, {
+      pointerId: 1,
+      clientX: 260,
+      clientY: 180,
+    })
+    fireEvent.click(viewport)
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    // A pointerUp that does not dispatch a synthetic click clears suppression after the event turn.
+    fireEvent.pointerDown(viewport, {
+      pointerId: 2,
+      button: 0,
+      clientX: 200,
+      clientY: 150,
+    })
+    fireEvent.pointerMove(viewport, {
+      pointerId: 2,
+      clientX: 260,
+      clientY: 180,
+    })
+    fireEvent.pointerUp(viewport, {
+      pointerId: 2,
+      clientX: 260,
+      clientY: 180,
+    })
+    act(() => {
+      vi.runOnlyPendingTimers()
+    })
+    fireEvent.click(viewport)
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
 })

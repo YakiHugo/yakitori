@@ -99,6 +99,11 @@ html[data-desktop="macos"]
   .window-titlebar :is(button, [role="tablist"], [popover]) {
   -webkit-app-region: no-drag;
 }
+/* Top-layer modal dialogs overlap the titlebar and must not yield clicks to window dragging. */
+html[data-desktop="macos"]:has(dialog[open]) .window-titlebar,
+html[data-desktop="macos"] dialog[open] {
+  -webkit-app-region: no-drag;
+}
 @media (max-width: 699px) {
   .window-heading {
     margin-left: 6px;

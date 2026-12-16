@@ -174,3 +174,56 @@ test("supports trackpad pinch zoom, drag-to-pan, double-click, rotate, copy, dow
     page.getByRole("button", { name: "Preview screenshot-design.png" }),
   ).toBeFocused()
 })
+
+test("clears macOS titlebar drag region while open so the close button responds on the first click", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await page.goto(`${baseUrl}?open=0`)
+
+  await page.evaluate(() => {
+    document.documentElement.dataset.desktop = "macos"
+    const titlebar = document.createElement("header")
+    titlebar.className = "window-titlebar"
+    document.body.prepend(titlebar)
+  })
+
+  const appRegion = () =>
+    page.evaluate(() => {
+      const titlebar = document.querySelector(".window-titlebar")
+      const dialog = document.querySelector("dialog[open]")
+      return {
+        titlebar: titlebar
+          ? getComputedStyle(titlebar).getPropertyValue("-webkit-app-region")
+          : "",
+        dialog: dialog
+          ? getComputedStyle(dialog).getPropertyValue("-webkit-app-region")
+          : "",
+      }
+    })
+
+  expect((await appRegion()).titlebar).toBe("drag")
+
+  const trigger = page.getByRole("button", {
+    name: "Preview screenshot-design.png",
+  })
+  await trigger.click()
+
+  const dialog = page.getByRole("dialog", {
+    name: "Preview screenshot-design.png",
+  })
+  await expect(dialog).toBeVisible()
+  expect(await appRegion()).toEqual({
+    titlebar: "no-drag",
+    dialog: "no-drag",
+  })
+
+  const closeButton = dialog.getByRole("button", {
+    name: "Close preview",
+    exact: true,
+  })
+  await closeButton.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  expect((await appRegion()).titlebar).toBe("drag")
+})
