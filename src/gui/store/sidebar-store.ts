@@ -10,7 +10,12 @@ import {
   setClientState,
   subscribeClientState,
 } from "./client-state-store.ts"
-import { type SessionStoreData, sessionTaskError } from "./session-state.ts"
+import { useNoticeStore } from "./notice-store.ts"
+import {
+  errorMessage,
+  type SessionStoreData,
+  sessionTaskError,
+} from "./session-state.ts"
 import type { ThreadGoal } from "../../protocol/goal.ts"
 import type { SessionSidebar, SidebarChange } from "../../protocol/sidebar.ts"
 import {
@@ -81,12 +86,19 @@ type SidebarData = {
   // Whether the sidebar shows the chronological Activity View instead of
   // project/section groups (persisted locally).
   activityView: boolean
+  // Sessions currently being deleted; hidden optimistically across all sidebar
+  // lists until the delete request settles.
+  deletingSessionIds: ReadonlySet<string>
 }
 export type SidebarStore = SidebarData & {
   setActivityView(open: boolean): void
   toggleActivityView(): void
   applyEngineSummary(summary: EngineSessionSummary): void
-  removeEngineSessionFromLists(sessionId: string): void
+  removeSessionFromLists(sessionId: string): void
+  runSessionDelete(
+    sessionId: string,
+    perform: () => Promise<void>,
+  ): Promise<boolean>
   invalidateSessionListReads(): void
   subscribeToNavigation(client: AppRpcClient): void
 
@@ -130,6 +142,7 @@ export function createInitialSidebarState(): SidebarData {
     currentProject: undefined,
     collapsedProjects: initialCollapsedFlags("collapsedProjects"),
     activityView: getClientState("sidebarActivityView") === "true",
+    deletingSessionIds: new Set(),
   }
 }
 type NavigationSnapshot = Pick<SidebarData, "sidebar" | "sessionsByProject"> & {
@@ -695,7 +708,9 @@ export function createSidebarStore(
         get().setActivityView(!get().activityView)
       },
       invalidateSessionListReads,
-      removeEngineSessionFromLists(sessionId) {
+      removeSessionFromLists(sessionId) {
+        summarySnapshots.delete(sessionId)
+        goalSnapshots.delete(sessionId)
         engineSummaries.delete(sessionId)
         invalidateSessionListReads()
         set((state) => ({
@@ -711,6 +726,32 @@ export function createSidebarStore(
             ]),
           ),
         }))
+      },
+      async runSessionDelete(sessionId, perform) {
+        if (get().deletingSessionIds.has(sessionId)) return false
+        set((state) => ({
+          deletingSessionIds: new Set(state.deletingSessionIds).add(sessionId),
+        }))
+        let removed = false
+        try {
+          await perform()
+          get().removeSessionFromLists(sessionId)
+          removed = true
+        } catch (cause) {
+          useNoticeStore.getState().push({
+            message: errorMessage(cause, "Request failed."),
+            tone: "error",
+            key: `delete-session:${sessionId}`,
+          })
+        } finally {
+          set((state) => {
+            const deletingSessionIds = new Set(state.deletingSessionIds)
+            deletingSessionIds.delete(sessionId)
+            return { deletingSessionIds }
+          })
+        }
+        if (removed) await get().refreshSidebar()
+        return removed
       },
       applyEngineSummary(summary) {
         const previous = engineSummaries.get(summary.id)

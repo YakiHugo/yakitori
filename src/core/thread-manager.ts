@@ -17,6 +17,7 @@ import type {
   ModelContextSettings,
   SideChatOrigin,
   StoredThread,
+  ThreadMetadata,
 } from "./rollout.ts"
 import { Session, type SessionTaskRunner } from "./session.ts"
 import { SessionStatus } from "./session-io.ts"
@@ -592,6 +593,10 @@ export class ThreadManager {
 
   readStoredThread(threadId: string): Promise<StoredThread | undefined> {
     return this.#store.readThread(threadId)
+  }
+
+  readThreadMetadata(threadId: string): Promise<ThreadMetadata | undefined> {
+    return this.#store.readThreadMetadata(threadId)
   }
 
   async discardThread(threadId: string): Promise<void> {

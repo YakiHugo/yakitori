@@ -1094,6 +1094,98 @@ describe("agent runtime", () => {
     await secondRuntime.close()
     await secondManager.shutdown()
   })
+
+  it("cancels a child run interrupted before its resumed thread starts", async () => {
+    const graph = memoryGraphStore()
+    const store = new MemoryThreadStore()
+    const controls = new Map<string, AgentControl>()
+    const resumeEntered = deferred<void>()
+    const resumeRelease = deferred<void>()
+    let startedAfterClose = false
+    let interceptResumeFor: string | undefined
+    let manager!: ThreadManager
+    const runtime = createAgentRuntime({
+      graphStore: graph.store,
+      getThreadManager: () => manager,
+    })
+    manager = new ThreadManager({
+      store,
+      createTurnProcessor(stored) {
+        const control = runtime.registerThread(stored)
+        controls.set(stored.metadata.id, control)
+        return {
+          createTask() {
+            return {
+              async run(_session, execution) {
+                if (stored.metadata.id === interceptResumeFor) {
+                  startedAfterClose = true
+                  await new Promise<void>((resolve) => {
+                    execution.signal.addEventListener("abort", () => resolve(), {
+                      once: true,
+                    })
+                  })
+                }
+                return { answerItemIds: [] }
+              },
+            }
+          },
+        }
+      },
+    })
+    const root = await manager.createThread()
+    const control = controls.get(root.id)
+    if (control === undefined) throw new Error("missing root control")
+    const child = await control.bind(root.id, TARGET).spawn({
+      taskName: "worker",
+      message: "initial",
+      agentType: "general",
+      forkTurns: "none",
+    })
+    await control.bind(root.id, TARGET).wait(1_000)
+
+    interceptResumeFor = child.agentId
+    const originalResume = manager.resumeThread.bind(manager)
+    let blockChildResume = false
+    manager.resumeThread = async (threadId) => {
+      if (threadId === child.agentId && blockChildResume) {
+        blockChildResume = false
+        resumeEntered.resolve()
+        await resumeRelease.promise
+        return originalResume(threadId)
+      }
+      return originalResume(threadId)
+    }
+
+    // Evict the idle child right after steerChild misses so runChild must
+    // resume it through requireThread while closeAgent races to interrupt it.
+    const liveChild = manager.getThread(child.agentId)
+    if (liveChild === undefined) throw new Error("missing live child")
+    const originalSteer = liveChild.steer.bind(liveChild)
+    liveChild.steer = async (input, expectedTurnId) => {
+      const result = await originalSteer(input, expectedTurnId)
+      await manager.closeThread(child.agentId)
+      blockChildResume = true
+      return result
+    }
+
+    await control.bind(root.id, TARGET).followup({
+      target: child.agentId,
+      message: "second task",
+    })
+    await resumeEntered.promise
+
+    const discarding = runtime.discardThread(root.id)
+    await Promise.resolve()
+    resumeRelease.resolve()
+    await discarding
+
+    expect(startedAfterClose).toBe(false)
+    expect(await store.readThread(root.id)).toBeUndefined()
+    expect(await store.readThread(child.agentId)).toBeUndefined()
+
+    await runtime.close()
+    await manager.shutdown()
+  })
 })
 
 async function createStoredChild(input: {

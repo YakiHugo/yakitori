@@ -78,6 +78,8 @@ export function initializeSessionJournal(db: DatabaseSync) {
        (coalesce(json_extract(payload,'$.turnId'),json_extract(payload,'$.context.turnId'),json_extract(payload,'$.item.turnId'))) VIRTUAL;
      ALTER TABLE session_events ADD COLUMN item_id TEXT GENERATED ALWAYS AS
        (coalesce(json_extract(payload,'$.item.id'),json_extract(payload,'$.item.itemId'))) VIRTUAL;`,
+    `CREATE INDEX IF NOT EXISTS session_events_instruction_hash
+       ON session_events(instruction_hash);`,
   ])
 }
 

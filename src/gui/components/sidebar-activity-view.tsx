@@ -59,7 +59,7 @@ export function SidebarActivityView() {
   const { t, locale } = useTranslation()
   const apiBase = useSessionStore((state) => state.apiBase)
   const engines = useEngineStore((state) => state.engines)
-  const deletingIds = useEngineStore((state) => state.deletingSessionIds)
+  const deletingIds = useSidebarStore((state) => state.deletingSessionIds)
   const projects = useSidebarStore((state) => state.projects)
   const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
   const loadSessions = useSidebarStore((state) => state.loadSessions)

@@ -46,6 +46,7 @@ export function createAgentRuntime(input: {
   const controls = new Map<string, AgentControl>()
   const threadRoots = new Map<string, string>()
   const provisionalThreads = new Set<string>()
+  const activeChildRuns = new Map<string, AbortController>()
   const pendingDeletions = new Map<
     string,
     { readonly rootThreadId: string; readonly path: string }
@@ -126,38 +127,57 @@ export function createAgentRuntime(input: {
     },
 
     async runChild(request) {
-      const thread = await requireThread(
-        input.getThreadManager(),
-        request.sessionId,
-      )
-      const submission = await thread.startIfIdle({
-        ...(request.messageId === undefined
-          ? {}
-          : { submissionId: request.messageId }),
-        source: "agent",
-        content: createUserInput(request.message),
-        // Follow-ups keep the recipient's configured model and use the same
-        // fingerprint whether accepted as steering or as a fresh Turn.
-        ...(request.messageId === undefined
-          ? { modelSelection: toModelSelection(request.target) }
-          : {}),
-      })
-      if (submission.type !== "started" && submission.type !== "replayed") {
-        const reason =
-          submission.type === "not_submitted"
-            ? submission.reason
-            : "unexpected_steering"
-        throw new Error(
-          `Agent ${request.sessionId} could not start its queued task: ${reason}.`,
+      const controller = new AbortController()
+      activeChildRuns.set(request.sessionId, controller)
+      let onAbort: (() => void) | undefined
+      try {
+        const thread = await requireThread(
+          input.getThreadManager(),
+          request.sessionId,
         )
-      }
-      const status = await waitForFinalStatus(thread)
-      return (
-        agentRunOutcomeFromStatus(status) ?? {
-          type: "errored",
-          error: `Agent entered terminal status ${status}.`,
+        // A parent close/delete can race thread load before startIfIdle runs.
+        if (controller.signal.aborted) return { type: "interrupted" }
+        onAbort = () => {
+          void thread.interrupt("interrupted by parent agent")
         }
-      )
+        controller.signal.addEventListener("abort", onAbort, { once: true })
+        const submission = await thread.startIfIdle({
+          ...(request.messageId === undefined
+            ? {}
+            : { submissionId: request.messageId }),
+          source: "agent",
+          content: createUserInput(request.message),
+          // Follow-ups keep the recipient's configured model and use the same
+          // fingerprint whether accepted as steering or as a fresh Turn.
+          ...(request.messageId === undefined
+            ? { modelSelection: toModelSelection(request.target) }
+            : {}),
+        })
+        if (submission.type !== "started" && submission.type !== "replayed") {
+          if (controller.signal.aborted) return { type: "interrupted" }
+          const reason =
+            submission.type === "not_submitted"
+              ? submission.reason
+              : "unexpected_steering"
+          throw new Error(
+            `Agent ${request.sessionId} could not start its queued task: ${reason}.`,
+          )
+        }
+        if (controller.signal.aborted)
+          await thread.interrupt("interrupted by parent agent")
+        const status = await waitForFinalStatus(thread)
+        return (
+          agentRunOutcomeFromStatus(status) ?? {
+            type: "errored",
+            error: `Agent entered terminal status ${status}.`,
+          }
+        )
+      } finally {
+        if (onAbort !== undefined)
+          controller.signal.removeEventListener("abort", onAbort)
+        if (activeChildRuns.get(request.sessionId) === controller)
+          activeChildRuns.delete(request.sessionId)
+      }
     },
 
     async steerChild(request) {
@@ -214,6 +234,7 @@ export function createAgentRuntime(input: {
     },
 
     async interruptChild(sessionId) {
+      activeChildRuns.get(sessionId)?.abort()
       const thread = input.getThreadManager().getThread(sessionId)
       await thread?.interrupt("interrupted by parent agent")
     },
@@ -374,12 +395,12 @@ export function createAgentRuntime(input: {
 
     async discardThread(threadId) {
       const manager = input.getThreadManager()
-      const stored = await manager.readStoredThread(threadId)
-      if (stored === undefined) {
+      const metadata = await manager.readThreadMetadata(threadId)
+      if (metadata === undefined) {
         await discardStoredSubtree(threadId)
         return
       }
-      const registration = readAgentRegistration(stored.metadata)
+      const registration = readAgentRegistration(metadata)
       const rootThreadId = registration?.rootSessionId ?? threadId
       const control = controlForRoot(rootThreadId)
       if (registration !== undefined) control.registerAgent(registration)
