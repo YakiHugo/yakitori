@@ -3,8 +3,8 @@ import {
   FolderSearch,
   ImagePlus,
   LoaderCircle,
+  Play,
   Plus,
-  Square,
   X,
 } from "lucide-react"
 import {
@@ -114,6 +114,7 @@ export function ComposerSurface({
   attachmentError,
   onAttachmentError,
   notices,
+  queuedTray,
   fileSearchRoot,
   label,
   sideChatTarget,
@@ -158,6 +159,7 @@ export function ComposerSurface({
   attachmentError?: string | undefined
   onAttachmentError(error: string | undefined): void
   notices?: readonly NoticeItem[] | undefined
+  queuedTray?: ReactNode
   fileSearchRoot?: string | undefined
   label?: string
   sideChatTarget?: string
@@ -783,15 +785,12 @@ export function ComposerSurface({
           void addFiles(Array.from(event.dataTransfer.files))
         }}
       >
-        {sideChatTarget && (
-          <p
-            className="mb-1.5 w-fit max-w-full truncate rounded bg-background px-1 text-xs text-muted-foreground"
-            title={sideChatTarget}
-          >
-            {sideChatTarget}
-          </p>
+        {(queuedTray || trayNotices.length > 0) && (
+          <div className="composer-dock-tray">
+            {queuedTray}
+            <ComposerNoticeTray items={trayNotices} embedded />
+          </div>
         )}
-        <ComposerNoticeTray items={trayNotices} />
         <div className="composer-card relative z-[2] overflow-visible rounded-[18px] border bg-card shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_7%,transparent),0_8px_24px_-10px_color-mix(in_oklab,var(--foreground)_14%,transparent)] transition-shadow focus-within:shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_8%,transparent),0_10px_30px_-10px_color-mix(in_oklab,var(--foreground)_20%,transparent)]">
           <div
             ref={contextPanelRef}
@@ -896,14 +895,14 @@ export function ComposerSurface({
                 onChange={updatePromptExcerpt}
               />
               {attachments.length > 0 ? (
-                <div className="flex gap-2 overflow-x-auto px-4 pt-3">
+                <div className="flex items-center gap-2 overflow-x-auto px-4 pt-3 pb-0.5">
                   {attachments.map((attachment, index) => (
                     <div
                       // biome-ignore lint/suspicious/noArrayIndexKey: Part slots distinguish repeated references to the same asset.
                       key={`${index}:${assetSourceKey(attachment.file)}`}
                       className={
                         attachment.mediaType === "application/pdf"
-                          ? "relative shrink-0 max-w-72"
+                          ? "relative shrink-0 max-w-60"
                           : "group/image relative size-14 shrink-0 rounded-xl border bg-muted shadow-sm"
                       }
                     >
@@ -911,6 +910,8 @@ export function ComposerSurface({
                         <PdfAttachmentCard
                           attachment={attachment}
                           apiBase={apiBase}
+                          compact
+                          onError={onAttachmentError}
                         />
                       ) : (
                         <button
@@ -1027,7 +1028,7 @@ export function ComposerSurface({
               />
             </div>
           </div>
-          <div className="composer-toolbar flex min-h-12 items-center justify-between gap-3 px-2.5 pb-2.5">
+          <div className="composer-toolbar flex min-h-11 items-center justify-between gap-3 px-2.5 pb-2.5">
             {dictation.phase ? (
               <>
                 <DictationBar
@@ -1038,10 +1039,11 @@ export function ComposerSurface({
                 />
                 <Button
                   type="button"
+                  variant="ghost"
                   size="icon-sm"
                   disabled
                   aria-label={sendLabel ?? t("Send")}
-                  className="size-7 rounded-full"
+                  className="size-7 rounded-full bg-muted text-muted-foreground disabled:opacity-60"
                 >
                   <ArrowUp />
                 </Button>
@@ -1062,7 +1064,7 @@ export function ComposerSurface({
                   aria-expanded={addMenuOpen}
                   aria-controls={`${suggestionsId}-add`}
                   title={t("Add context")}
-                  className={`relative rounded-full text-muted-foreground hover:text-foreground ${addMenuOpen ? "z-20" : ""}`}
+                  className={`relative size-7 rounded-full text-muted-foreground hover:text-foreground ${addMenuOpen ? "z-20" : ""}`}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
                     editorRef.current?.focus()
@@ -1097,24 +1099,26 @@ export function ComposerSurface({
               {canResume ? (
                 <Button
                   type="button"
+                  variant="ghost"
                   size="icon-sm"
                   disabled={busy || sending || readingAttachments}
                   aria-busy={sending}
                   aria-label={sending ? t("Resuming") : t("Resume")}
                   title={t("Resume the interrupted turn")}
-                  className="rounded-full"
+                  className="size-7 rounded-full border border-foreground/15 bg-foreground/12 text-foreground hover:bg-foreground/20 disabled:opacity-60"
                   onClick={onResume}
                 >
                   {sending ? (
-                    <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+                    <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
                   ) : (
-                    <ArrowUp />
+                    <Play className="size-3.5 translate-x-[0.5px] fill-current" />
                   )}
                   <span className="sr-only">{t("Resume")}</span>
                 </Button>
               ) : activeTurnId === undefined ? (
                 <Button
                   type="submit"
+                  variant={canSend ? "default" : "ghost"}
                   size="icon-sm"
                   disabled={!canSend}
                   aria-busy={sending}
@@ -1124,10 +1128,16 @@ export function ComposerSurface({
                       ? t("Sending…")
                       : (attachmentBlockReason ?? t("Send message"))
                   }
-                  className="rounded-full"
+                  className={
+                    canSend
+                      ? "size-7 rounded-full"
+                      : sending
+                        ? "size-7 rounded-full bg-foreground/14 text-foreground disabled:opacity-100"
+                        : "size-7 rounded-full bg-muted text-muted-foreground disabled:opacity-60"
+                  }
                 >
                   {sending ? (
-                    <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+                    <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
                   ) : (
                     <ArrowUp />
                   )}
@@ -1140,6 +1150,7 @@ export function ComposerSurface({
                 // unchanged input path while the turn is active.
                 <Button
                   type="button"
+                  variant={stopping ? "ghost" : "default"}
                   size="icon-sm"
                   disabled={stopping}
                   aria-busy={stopping}
@@ -1147,13 +1158,20 @@ export function ComposerSurface({
                     stopping ? t("Stopping") : (stopLabel ?? t("Interrupt"))
                   }
                   title={stopping ? t("Stopping") : t("Interrupt (Esc)")}
-                  className="rounded-full"
+                  className={
+                    stopping
+                      ? "size-7 rounded-full bg-muted text-muted-foreground disabled:opacity-60"
+                      : "size-7 rounded-full"
+                  }
                   onClick={onCancel}
                 >
                   {stopping ? (
-                    <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+                    <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
                   ) : (
-                    <Square />
+                    <span
+                      aria-hidden="true"
+                      className="size-[9px] rounded-[2px] bg-current"
+                    />
                   )}
                   <span className="sr-only">
                     {stopping ? t("Stopping") : t("Interrupt")}

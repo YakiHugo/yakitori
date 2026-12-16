@@ -93,6 +93,56 @@ describe("queued inputs", () => {
       screen.getByRole("button", { name: "Cancel queued input" }),
     ).toHaveProperty("disabled", true)
   })
+
+  it("shows reorder controls only for movable directions while an expanded multi-item queue is open", async () => {
+    const user = userEvent.setup()
+    const reorderQueuedInputs = vi.fn(async () => {})
+    useSessionStore.setState({
+      queuedItems: [
+        ...seedQueuedInput(),
+        {
+          id: "input_2",
+          sessionId: "session_1",
+          input: {
+            submissionId: "request_2",
+            content: inputFixture(inputParts("second")),
+          },
+          createdAt: "2026-01-01T00:00:01.000Z",
+        },
+      ],
+      reorderQueuedInputs,
+    })
+    render(
+      <TooltipProvider>
+        <QueuedInputs embedded />
+      </TooltipProvider>,
+    )
+
+    expect(
+      screen.queryByRole("button", { name: "Move queued input up" }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole("button", { name: "Move queued input down" }),
+    ).toBeNull()
+
+    await user.click(
+      screen.getByRole("button", { name: "1 more message queued" }),
+    )
+    expect(
+      screen.getAllByRole("button", { name: "Move queued input up" }),
+    ).toHaveLength(1)
+    expect(
+      screen.getAllByRole("button", { name: "Move queued input down" }),
+    ).toHaveLength(1)
+
+    await user.click(
+      screen.getByRole("button", { name: "Move queued input down" }),
+    )
+    expect(reorderQueuedInputs).toHaveBeenCalledExactlyOnceWith([
+      "input_2",
+      "input_1",
+    ])
+  })
 })
 
 function seedQueuedInput() {

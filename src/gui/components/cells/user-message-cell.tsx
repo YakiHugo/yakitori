@@ -48,7 +48,7 @@ function MessageText({ text }: Readonly<{ text: string }>) {
             key={offset}
             title={node.attrs.path}
             aria-label={t("View {0} skill", node.attrs.name)}
-            className="mx-0.5 inline cursor-pointer rounded-md bg-current/10 px-1.5 py-0.5 font-medium hover:bg-current/15 focus-visible:outline-2 focus-visible:outline-offset-2"
+            className="mx-0.5 inline-flex cursor-pointer items-center rounded-md bg-current/10 px-1.5 py-0.5 align-baseline font-medium leading-[1.35] hover:bg-current/15 focus-visible:outline-2 focus-visible:outline-offset-2"
             onClick={() =>
               useWorkspaceStore
                 .getState()
@@ -62,7 +62,7 @@ function MessageText({ text }: Readonly<{ text: string }>) {
             // biome-ignore lint/suspicious/noArrayIndexKey: ProseMirror supplies document offsets, not array indices; admitted messages are immutable.
             key={offset}
             title={node.attrs.path}
-            className="mx-0.5 inline rounded-md bg-current/10 px-1.5 py-0.5 font-medium"
+            className="mx-0.5 inline-flex items-center rounded-md bg-current/10 px-1.5 py-0.5 align-baseline font-medium leading-[1.35]"
           >
             @{node.attrs.name}
           </span>

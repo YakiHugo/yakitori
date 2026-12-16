@@ -130,6 +130,7 @@
 }
 
 /* Anchor 1: Composer-owned tray seamlessly tucked onto the composer's top edge. */
+.composer-dock-tray,
 .composer-notice-tray {
   width: calc(100% - 24px);
   margin: 0 auto -12px;
@@ -139,6 +140,23 @@
   border-bottom: 0;
   background: color-mix(in oklab, var(--muted) 42%, var(--background));
   overflow: hidden;
+}
+
+.composer-dock-tray:empty {
+  display: none;
+}
+
+.composer-dock-tray > * + * {
+  border-top: 1px solid var(--border);
+}
+
+.composer-notice-tray[data-embedded="true"] {
+  width: 100%;
+  margin: 0;
+  padding-bottom: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .composer-notice-tray[data-detached="true"] {
