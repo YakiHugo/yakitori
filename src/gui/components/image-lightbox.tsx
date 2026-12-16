@@ -274,6 +274,9 @@ export function ImageLightbox({
   const pendingAnchorRef = useRef<ZoomAnchor | undefined>(undefined)
   const dragRef = useRef<DragState | undefined>(undefined)
   const suppressBackdropClickRef = useRef(false)
+  const suppressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  )
   const mountedRef = useRef(true)
   const timersRef = useRef(new Set<ReturnType<typeof setTimeout>>())
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
@@ -689,8 +692,15 @@ export function ImageLightbox({
     }
   }
 
+  const clearSuppressedBackdropClick = useCallback(() => {
+    clearScheduledTimer(suppressTimerRef.current)
+    suppressTimerRef.current = undefined
+    suppressBackdropClickRef.current = false
+  }, [clearScheduledTimer])
+
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
+    clearSuppressedBackdropClick()
     const viewport = viewportRef.current
     if (!viewport) return
     dragRef.current = {
@@ -761,7 +771,16 @@ export function ImageLightbox({
     const viewport = viewportRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     if (drag.moved) {
-      suppressBackdropClickRef.current = true
+      clearSuppressedBackdropClick()
+      if (event.type !== "pointercancel") {
+        suppressBackdropClickRef.current = true
+        // Reset after the current event turn so a drag that never dispatches a
+        // synthetic click (e.g. released outside) cannot swallow the next click.
+        suppressTimerRef.current = scheduleTimer(() => {
+          suppressTimerRef.current = undefined
+          suppressBackdropClickRef.current = false
+        }, 0)
+      }
       if (viewport?.hasPointerCapture?.(event.pointerId))
         viewport.releasePointerCapture(event.pointerId)
       setDragging(false)
@@ -818,7 +837,7 @@ export function ImageLightbox({
       }}
       onClick={(event) => {
         if (suppressBackdropClickRef.current) {
-          suppressBackdropClickRef.current = false
+          clearSuppressedBackdropClick()
           return
         }
         if (
