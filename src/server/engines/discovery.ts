@@ -43,6 +43,14 @@ export const engineTemplates: readonly EngineTemplate[] = [
     guideUrl: "https://geminicli.com/docs/get-started/installation/",
   },
   {
+    templateId: "grok",
+    registryId: "grok-build",
+    label: "Grok Build",
+    command: "grok",
+    args: ["agent", "stdio"],
+    guideUrl: "https://x.ai/cli",
+  },
+  {
     templateId: "opencode",
     registryId: "opencode",
     label: "OpenCode",
