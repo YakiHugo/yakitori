@@ -16,7 +16,9 @@ import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 
-export function QueuedInputs() {
+export function QueuedInputs({
+  embedded = false,
+}: Readonly<{ embedded?: boolean }> = {}) {
   const apiBase = useSessionStore((state) => state.apiBase)
   const queued = useSessionStore((state) => state.queuedItems)
   const inFlightActions = useSessionStore((state) => state.inFlightActions)
@@ -33,6 +35,7 @@ export function QueuedInputs() {
       key={queued[0]?.sessionId}
       apiBase={apiBase}
       queued={queued}
+      embedded={embedded}
       cancelQueuedInput={cancelQueuedInput}
       updateQueuedInput={updateQueuedInput}
       reorderQueuedInputs={reorderQueuedInputs}
@@ -46,6 +49,7 @@ export function QueuedInputsView({
   apiBase,
   queued,
   paused = false,
+  embedded = false,
   startDisabled = false,
   cancelPending,
   cancelQueuedInput,
@@ -56,6 +60,7 @@ export function QueuedInputsView({
   apiBase: string
   queued: readonly { id: string; input: { content: InputContent } }[]
   paused?: boolean
+  embedded?: boolean
   startDisabled?: boolean
   cancelPending?: (id: string) => boolean
   cancelQueuedInput(id: string): Promise<unknown>
@@ -108,16 +113,23 @@ export function QueuedInputsView({
   }
 
   return (
-    <div className="queued-inputs">
+    <div
+      className="queued-inputs"
+      data-embedded={embedded ? "true" : undefined}
+    >
       {queued.length > 1 && (
         <button
           type="button"
-          className="flex min-h-6 shrink-0 items-center gap-1 self-start text-caption font-medium"
+          className="queued-inputs-toggle flex min-h-7 w-full shrink-0 items-center gap-1.5 px-3 py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
           aria-controls={listId}
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >
-          <ChevronDown className={expanded ? "size-4 rotate-180" : "size-4"} />
+          <ChevronDown
+            className={
+              expanded ? "size-3.5 rotate-180 transition-transform" : "size-3.5 transition-transform"
+            }
+          />
           {expanded
             ? t("Collapse queue")
             : queued.length === 2
@@ -125,13 +137,16 @@ export function QueuedInputsView({
               : t("{0} more messages queued", queued.length - 1)}
         </button>
       )}
-      <div id={listId} className="min-h-0 space-y-1 overflow-y-auto">
+      <div
+        id={listId}
+        className="queued-inputs-list min-h-0 flex-1 overflow-y-auto"
+      >
         {(expanded ? queued : queued.slice(0, 1)).map((item, index) => (
           <div
             key={item.id}
-            className="queued-input-row flex items-center gap-1 text-caption"
+            className="queued-input-row flex items-center gap-1.5 text-[12.5px]"
           >
-            <Badge variant="secondary">
+            <Badge variant="secondary" className="shrink-0">
               {paused ? t("Queue paused") : t("queued")}
             </Badge>
             {editingId === item.id ? (
@@ -203,49 +218,53 @@ export function QueuedInputsView({
                     setEditingParts(item.input.content)
                   }}
                 >
-                  <Pencil />
+                  <Pencil className="size-3.5" />
                 </QueueButton>
-                <QueueButton
-                  label={t("Move queued input up")}
-                  disabled={index === 0}
-                  onClick={() => {
-                    const ids = queued.map((entry) => entry.id)
-                    const [moved] = ids.splice(index, 1)
-                    if (moved !== undefined) {
-                      ids.splice(index - 1, 0, moved)
-                      void reorderQueuedInputs(ids)
-                    }
-                  }}
-                >
-                  <ArrowUp />
-                </QueueButton>
-                <QueueButton
-                  label={t("Move queued input down")}
-                  disabled={index === queued.length - 1}
-                  onClick={() => {
-                    const ids = queued.map((entry) => entry.id)
-                    const [moved] = ids.splice(index, 1)
-                    if (moved !== undefined) {
-                      ids.splice(index + 1, 0, moved)
-                      void reorderQueuedInputs(ids)
-                    }
-                  }}
-                >
-                  <ArrowDown />
-                </QueueButton>
+                {expanded && queued.length > 1 && index > 0 && (
+                  <QueueButton
+                    label={t("Move queued input up")}
+                    onClick={() => {
+                      const ids = queued.map((entry) => entry.id)
+                      const [moved] = ids.splice(index, 1)
+                      if (moved !== undefined) {
+                        ids.splice(index - 1, 0, moved)
+                        void reorderQueuedInputs(ids)
+                      }
+                    }}
+                  >
+                    <ArrowUp className="size-3.5" />
+                  </QueueButton>
+                )}
+                {expanded &&
+                  queued.length > 1 &&
+                  index < queued.length - 1 && (
+                    <QueueButton
+                      label={t("Move queued input down")}
+                      onClick={() => {
+                        const ids = queued.map((entry) => entry.id)
+                        const [moved] = ids.splice(index, 1)
+                        if (moved !== undefined) {
+                          ids.splice(index + 1, 0, moved)
+                          void reorderQueuedInputs(ids)
+                        }
+                      }}
+                    >
+                      <ArrowDown className="size-3.5" />
+                    </QueueButton>
+                  )}
                 <QueueButton
                   label={t("Start queued input")}
                   disabled={startDisabled}
                   onClick={() => void startQueuedInput(item.id)}
                 >
-                  <Play />
+                  <Play className="size-3.5" />
                 </QueueButton>
                 <QueueButton
                   label={t("Cancel queued input")}
                   disabled={cancelPending?.(item.id) === true}
                   onClick={() => void cancelQueuedInput(item.id)}
                 >
-                  <X />
+                  <X className="size-3.5" />
                 </QueueButton>
               </>
             )}

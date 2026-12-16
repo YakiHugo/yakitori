@@ -1,4 +1,4 @@
-import { Check, Trash2, X } from "lucide-react"
+import { Check, Trash2 } from "lucide-react"
 import {
   type Ref,
   useEffect,
@@ -20,7 +20,6 @@ export function ExcerptCommentEditor({
   number,
   onChange,
   onSave,
-  onCancel,
   onRemove,
 }: Readonly<{
   value: string
@@ -29,7 +28,6 @@ export function ExcerptCommentEditor({
   number: number
   onChange(value: string): void
   onSave(): void
-  onCancel(): void
   onRemove?: (() => void) | undefined
 }>) {
   const { t } = useTranslation()
@@ -122,6 +120,17 @@ export function ExcerptCommentEditor({
       data-dictating={dictating ? "" : undefined}
     >
       <div className="context-excerpt-edit-row">
+        {!dictating && !creating && onRemove && (
+          <button
+            type="button"
+            className="context-excerpt-icon"
+            aria-label={t("Remove excerpt {0}", number)}
+            title={t("Remove annotation")}
+            onClick={onRemove}
+          >
+            <Trash2 size={14} />
+          </button>
+        )}
         <textarea
           ref={input}
           aria-label={t("Excerpt comment (optional)")}
@@ -151,33 +160,7 @@ export function ExcerptCommentEditor({
             cancel={() => dictation.cancel()}
           />
         ) : (
-          <>
-            {!creating && onRemove && (
-              <button
-                type="button"
-                className="context-excerpt-icon"
-                aria-label={t("Remove excerpt {0}", number)}
-                title={t("Remove annotation")}
-                onClick={onRemove}
-              >
-                <Trash2 size={14} />
-              </button>
-            )}
-            {!creating && (
-              <button
-                type="button"
-                className="context-excerpt-icon"
-                aria-label={t("Cancel comment")}
-                title={t("Cancel · Esc")}
-                onClick={onCancel}
-              >
-                <X size={15} />
-              </button>
-            )}
-            {dictation.available && (
-              <DictationButton onClick={dictation.start} />
-            )}
-          </>
+          dictation.available && <DictationButton onClick={dictation.start} />
         )}
         <button
           type="button"
@@ -187,7 +170,7 @@ export function ExcerptCommentEditor({
           disabled={dictating}
           onClick={onSave}
         >
-          <Check size={16} />
+          <Check size={15} />
         </button>
       </div>
       {dictation.error && (

@@ -129,7 +129,7 @@ export function EngineModeControls({
         title={label}
         className={cn(
           "gap-1.5",
-          iconOnly && "size-7 justify-center p-0",
+          iconOnly && "size-7 justify-center rounded-full p-0",
           isAcpBypassOption(control.value) &&
             "text-amber-800 dark:text-amber-400",
         )}

@@ -38,6 +38,7 @@ import { useThreadScopeState } from "../store/thread-scope-store.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 import type { ComposerCommand } from "./composer-suggestions.tsx"
 import { NativeComposer } from "./native-conversation-pane.tsx"
+import { QueuedInputs } from "./queued-inputs.tsx"
 import { SessionCommandPanel } from "./session-command-panel.tsx"
 import {
   submitWorkbenchCommand,
@@ -158,6 +159,9 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
   const activeTurnId = view.activeTurnId
   const unconfirmedDelivery = useSessionStore(
     (state) => state.message === UNCONFIRMED_INPUT_NOTICE,
+  )
+  const hasQueuedInputs = useSessionStore(
+    (state) => state.queuedItems.length > 0,
   )
   return (
     <NativeComposer
@@ -348,6 +352,7 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       }
       attachmentError={attachmentError}
       onAttachmentError={setAttachmentError}
+      queuedTray={!busy && hasQueuedInputs ? <QueuedInputs embedded /> : undefined}
       notices={
         unconfirmedDelivery
           ? [

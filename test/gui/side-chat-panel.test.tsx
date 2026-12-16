@@ -123,14 +123,14 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-it("identifies the side chat above the draft and in the empty editor", () => {
+it("identifies the side chat in the empty editor without a redundant header above the composer", () => {
   const [tab] = useWorkspaceStore.getState().tabs
   if (tab?.kind !== "chat") throw new Error("Expected the side chat draft")
   useWorkspaceStore.setState({
     tabs: [{ ...tab, title: "Review the patch", draft: inputParts("") }],
   })
   render(<Panel />)
-  expect(screen.getByText("Send to side chat · Review the patch")).toBeDefined()
+  expect(screen.queryByText("Send to side chat · Review the patch")).toBeNull()
   expect(
     screen
       .getByRole("textbox", { name: "Message side chat" })

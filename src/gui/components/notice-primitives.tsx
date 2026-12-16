@@ -102,9 +102,11 @@ export function NoticeRow({ item }: Readonly<{ item: NoticeItem }>) {
 export function ComposerNoticeTray({
   items,
   detached = false,
+  embedded = false,
 }: Readonly<{
   items: readonly NoticeItem[]
   detached?: boolean
+  embedded?: boolean
 }>) {
   const { t } = useTranslation()
   if (items.length === 0) return null
@@ -112,6 +114,7 @@ export function ComposerNoticeTray({
     <section
       className="composer-notice-tray"
       data-detached={detached ? "true" : "false"}
+      data-embedded={embedded ? "true" : undefined}
       aria-label={t("Input notices")}
     >
       {items.map((item) => (

@@ -278,7 +278,6 @@ export function ContextExcerpts({
                     onChange?.(value ? { ...excerpt, comment: value } : excerpt)
                   }}
                   onSave={save}
-                  onCancel={cancel}
                   onRemove={
                     onRemove &&
                     (() => {

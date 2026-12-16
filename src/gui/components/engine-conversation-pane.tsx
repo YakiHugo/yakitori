@@ -538,49 +538,52 @@ export function EngineConversationPane({
             ) : null}
             {footerNotice}
           </div>
-          {!composerReplacement && queue?.items.length ? (
-            <QueuedInputsView
-              key={sessionId}
-              apiBase={apiBase}
-              queued={queue.items.map(({ id, content, text }) => ({
-                id,
-                input: { content: content ?? textInputDraft(text) },
-              }))}
-              paused={queue.paused}
-              startDisabled={
-                inputBlocked ||
-                sending ||
-                !!activeTurnId ||
-                !!view?.permissions.length
-              }
-              updateQueuedInput={(queueId, draft) => {
-                const content = inputContent(
-                  draft,
-                  queue.items.find(({ id }) => id === queueId)?.content
-                    ?.references,
-                )
-                return queueAction({
-                  action: "update",
-                  queueId,
-                  text: inputContentText(content),
-                  content,
-                })
-              }}
-              reorderQueuedInputs={(queueIds) =>
-                queueAction({ action: "reorder", queueIds })
-              }
-              cancelQueuedInput={(queueId) =>
-                queueAction({ action: "cancel", queueId })
-              }
-              startQueuedInput={(queueId) =>
-                queueAction({ action: "start", queueId })
-              }
-            />
-          ) : null}
           {composerReplacement ?? (
             <ComposerSurface
               {...composer}
               notices={composerNotices}
+              queuedTray={
+                queue?.items.length ? (
+                  <QueuedInputsView
+                    key={sessionId}
+                    apiBase={apiBase}
+                    embedded
+                    queued={queue.items.map(({ id, content, text }) => ({
+                      id,
+                      input: { content: content ?? textInputDraft(text) },
+                    }))}
+                    paused={queue.paused}
+                    startDisabled={
+                      inputBlocked ||
+                      sending ||
+                      !!activeTurnId ||
+                      !!view?.permissions.length
+                    }
+                    updateQueuedInput={(queueId, draft) => {
+                      const content = inputContent(
+                        draft,
+                        queue.items.find(({ id }) => id === queueId)?.content
+                          ?.references,
+                      )
+                      return queueAction({
+                        action: "update",
+                        queueId,
+                        text: inputContentText(content),
+                        content,
+                      })
+                    }}
+                    reorderQueuedInputs={(queueIds) =>
+                      queueAction({ action: "reorder", queueIds })
+                    }
+                    cancelQueuedInput={(queueId) =>
+                      queueAction({ action: "cancel", queueId })
+                    }
+                    startQueuedInput={(queueId) =>
+                      queueAction({ action: "start", queueId })
+                    }
+                  />
+                ) : undefined
+              }
               setPromptDraft={(draft) => {
                 if (draft.text.length || draft.attachments.length) warm()
                 composer.setPromptDraft(draft)

@@ -15,7 +15,6 @@ import {
   type NoticeItem,
 } from "./components/notice-primitives.tsx"
 import { PreferencesEffects } from "./components/preferences-effects.tsx"
-import { QueuedInputs } from "./components/queued-inputs.tsx"
 import { GoalBar } from "./components/session-goal.tsx"
 import {
   EngineSessionSummary,
@@ -248,7 +247,6 @@ export function App() {
               loading={hydrating}
               emptyState={emptySession ? <NewSessionWelcome /> : undefined}
             >
-              {hydrating ? null : <QueuedInputs />}
               {hydrating ? null : <GoalBar />}
               <SessionComposer route={route} />
             </Transcript>

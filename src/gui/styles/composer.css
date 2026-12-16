@@ -64,9 +64,6 @@
 .composer-card:focus-within {
   border-color: var(--ring);
 }
-.conversation-surface[data-empty] .prompt-editor .ProseMirror {
-  min-height: 56px;
-}
 .prompt-editor .ProseMirror p {
   margin: 0;
 }
@@ -81,15 +78,16 @@
   color: var(--muted-foreground);
 }
 .prompt-skill {
-  display: inline;
-  padding: 2px 5px;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
   margin-inline: 1px;
   border-radius: 6px;
   background: var(--muted);
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
   white-space: nowrap;
   font-weight: 500;
+  line-height: 1.35;
+  vertical-align: baseline;
 }
 .prompt-skill-icon {
   padding-right: 4px;
@@ -99,7 +97,8 @@
   border: 0;
   color: inherit;
   cursor: pointer;
-  font: inherit;
+  font-family: inherit;
+  font-size: inherit;
 }
 .prompt-editor button.prompt-skill:focus-visible {
   outline: 2px solid var(--ring);
