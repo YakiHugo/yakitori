@@ -11,6 +11,7 @@ import {
   SingleActivityToggle,
   useActivityBatchDisclosure,
 } from "./activity-disclosure.ts"
+import { spinActivityIcon, sweepActivityLabel } from "./activity-motion.ts"
 import { TranscriptDisclosureContent } from "./transcript-disclosure.tsx"
 import { Collapsible, CollapsibleTrigger } from "./ui/collapsible.tsx"
 
@@ -81,9 +82,11 @@ export function ActivityBatch({
         >
           <Icon
             aria-hidden="true"
-            className={cn("size-4 shrink-0", active && "animate-spin")}
+            ref={active ? spinActivityIcon : undefined}
+            className="size-4 shrink-0"
           />
           <span
+            ref={active ? sweepActivityLabel : undefined}
             className={cn(
               "min-w-0 truncate",
               preview && "max-w-1/2 shrink-0",

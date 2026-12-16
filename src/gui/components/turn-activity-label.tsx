@@ -2,6 +2,7 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { useEffect, useState } from "react"
 import type { ActiveModelRetry, TurnTiming } from "../execution-view.ts"
 import { formatElapsed } from "../lib/format.ts"
+import { sweepActivityLabel } from "./activity-motion.ts"
 
 export function TurnActivityLabel({
   id,
@@ -45,6 +46,7 @@ export function TurnActivityLabel({
   return (
     <span
       id={id}
+      ref={active ? sweepActivityLabel : undefined}
       className={active ? "tool-running-label" : undefined}
       role={active ? "status" : undefined}
     >

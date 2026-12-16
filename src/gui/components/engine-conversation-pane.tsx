@@ -43,6 +43,7 @@ import type { ComposerCommand } from "./composer-suggestions.tsx"
 import { ComposerSurface } from "./composer-surface.tsx"
 import { ContextWindowIndicator } from "./context-window-indicator.tsx"
 import { ConversationFind } from "./conversation-find.tsx"
+import { sweepActivityLabel } from "./activity-motion.ts"
 import { ConversationScopeContext } from "./conversation-scope.tsx"
 import { EngineModeControls } from "./engine-mode-controls.tsx"
 import { ModelSelector } from "./model-selector.tsx"
@@ -81,7 +82,11 @@ function EngineStartingStatus({
       aria-label={t("Current response")}
     >
       <div className="turn-activity-header">
-        <span className="tool-running-label" role="status">
+        <span
+          ref={sweepActivityLabel}
+          className="tool-running-label"
+          role="status"
+        >
           {t("Starting {0}…", label)}
           {elapsed === undefined ? null : (
             <span className="tabular-nums" aria-live="off">

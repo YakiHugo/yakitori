@@ -406,6 +406,30 @@ async function expectMermaidDiagram(
     expect(nodeLabels).toHaveLength(expectedNodeCount)
 }
 
+test("working labels sweep intermittently and remain readable with reduced motion", async ({
+  page,
+  renderingApp,
+}, testInfo) => {
+  const prompt = "Review how the activity indicators render."
+  await renderingApp.send(prompt)
+  await renderingApp.append(prompt, "Checking the conversation and sidebar.")
+  const response = page.getByRole("region", { name: "Current response" })
+  const status = response.getByRole("status").filter({ hasText: "Working" })
+  await expect(status).toBeVisible()
+  await expect(status).toHaveCSS("animation-name", "none")
+  const position = () =>
+    status.evaluate((node) => getComputedStyle(node).backgroundPosition)
+  const rest = await position()
+  await expect.poll(position).not.toBe(rest)
+  await page.screenshot({ path: testInfo.outputPath("working-indicators.png") })
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await expect(status).toHaveCSS("background-image", "none")
+  await expect(status).not.toHaveCSS("color", "rgba(0, 0, 0, 0)")
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  await expect.poll(position).not.toBe(rest)
+  await renderingApp.finish(prompt)
+})
+
 test("Escape dismisses the model menu before interrupting the focused conversation", async ({
   page,
   renderingApp,
@@ -2060,6 +2084,11 @@ test("streams command output, restores it on reconnect, and reopens the final re
       .toEqual(lines)
   }
   await checkLines(await openTool(live), [first])
+  const icon = live.locator(".tool-icon")
+  await expect(icon).toHaveCSS("animation-name", "none")
+  const rotation = () => icon.evaluate((node) => getComputedStyle(node).rotate)
+  const initialRotation = await rotation()
+  await expect.poll(rotation).not.toBe(initialRotation)
   await page.reload()
   await checkLines(await openTool(live), [first])
   await writeFile(join(renderingApp.workspace, ".command-release"), "")
