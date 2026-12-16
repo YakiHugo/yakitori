@@ -208,10 +208,10 @@ export function SidebarSessionDialogs({
 }>) {
   const { t } = useTranslation()
   const deleteSession = useSessionStore((state) => state.deleteSession)
-  const inFlight = useSessionStore((state) => state.inFlightActions)
   const changeSidebar = useSidebarStore((state) => state.changeSidebar)
-  const [deleting, setDeleting] = useState(false)
-  const [deleteError, setDeleteError] = useState<string>()
+  const deletingSessionIds = useSidebarStore(
+    (state) => state.deletingSessionIds,
+  )
 
   return (
     <>
@@ -228,11 +228,7 @@ export function SidebarSessionDialogs({
       {pendingDelete && (
         <SidebarDialog
           title={t("Delete conversation?")}
-          dismissible={!deleting}
-          onClose={() => {
-            setDeleteError(undefined)
-            onCloseDelete()
-          }}
+          onClose={onCloseDelete}
         >
           <p className="text-sm text-muted-foreground">
             {t(
@@ -241,40 +237,18 @@ export function SidebarSessionDialogs({
                 : "Running side chats will stop. This conversation and its attached side chats will be permanently deleted, and unsaved file drafts will close.",
             )}
           </p>
-          {deleteError && <p role="alert">{deleteError}</p>}
           <div className="mt-5 flex justify-end gap-2">
-            <Button
-              variant="ghost"
-              disabled={deleting}
-              onClick={() => {
-                setDeleteError(undefined)
-                onCloseDelete()
-              }}
-            >
+            <Button variant="ghost" onClick={onCloseDelete}>
               {t("Cancel")}
             </Button>
             <Button
               variant="destructive"
-              disabled={deleting || inFlight.has(`delete:${pendingDelete.id}`)}
-              onClick={async () => {
-                if ("engineId" in pendingDelete) {
-                  setDeleteError(undefined)
-                  onCloseDelete()
-                  void deleteEngineSession(pendingDelete)
-                  return
-                }
-                setDeleting(true)
-                try {
-                  await deleteSession(pendingDelete.id)
-                  setDeleteError(undefined)
-                  onCloseDelete()
-                } catch (cause) {
-                  setDeleteError(
-                    cause instanceof Error ? cause.message : String(cause),
-                  )
-                } finally {
-                  setDeleting(false)
-                }
+              disabled={deletingSessionIds.has(pendingDelete.id)}
+              onClick={() => {
+                const target = pendingDelete
+                onCloseDelete()
+                if ("engineId" in target) void deleteEngineSession(target)
+                else void deleteSession(target.id)
               }}
             >
               {t("Confirm")}
@@ -303,7 +277,7 @@ export function SessionItems({
   const nativeId = useSessionStore((state) => state.selection.sessionId)
   const externalId = useEngineStore((state) => state.sessionId)
   const selectedId = externalId ?? nativeId
-  const deletingEngineSessionIds = useEngineStore(
+  const deletingSessionIds = useSidebarStore(
     (state) => state.deletingSessionIds,
   )
   const loadSessions = useSidebarStore((state) => state.loadSessions)
@@ -311,7 +285,7 @@ export function SessionItems({
   const [renaming, setRenaming] = useState<WorkbenchSession>()
   const [pendingDelete, setPendingDelete] = useState<WorkbenchSession>()
   const sessions = (list?.sessions ?? []).filter(
-    (session) => !deletingEngineSessionIds.has(session.id),
+    (session) => !deletingSessionIds.has(session.id),
   )
   const [visibleCount, setVisibleCount] = useState(5)
   // The reference shows five recent rows per project, with an explicit reveal.

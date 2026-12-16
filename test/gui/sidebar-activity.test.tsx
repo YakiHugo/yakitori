@@ -102,7 +102,6 @@ beforeEach(() => {
     engineId: undefined,
     sessionId: undefined,
     engines: [],
-    deletingSessionIds: new Set(),
   })
 })
 

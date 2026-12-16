@@ -837,68 +837,73 @@ export function createSessionStores(
         set((state) => ({
           inFlightActions: new Set(state.inFlightActions).add(key),
         }))
-        await runTask(async () => {
-          await getAppRpcClient(get().apiBase).request("session/delete", {
-            sessionId,
+        try {
+          await sidebarStore
+            .getState()
+            .runSessionDelete(sessionId, async () => {
+              await getAppRpcClient(get().apiBase).request("session/delete", {
+                sessionId,
+              })
+              const removedThreadId =
+                get().sessionThreadIds[sessionId] ?? sessionId
+              useWorkspaceStore.getState().removeSession(removedThreadId)
+              removeThreadScope(removedThreadId)
+              removeThreadScope(`${get().apiBase}:${removedThreadId}`)
+              const viewKey = executionViewKey(get().apiBase, sessionId)
+              get().streamCache.backgroundStreams.drop(viewKey)
+              get().streamCache.executionViews.delete(viewKey)
+              releaseUnsentSession(sessionId)
+              unpublishedSessionIds.delete(sessionId)
+              if (get().selection.sessionId === sessionId) {
+                closeStream()
+                set((state) => {
+                  const sessionDrafts = { ...state.sessionDrafts }
+                  delete sessionDrafts[sessionId]
+                  return {
+                    selection: {},
+                    threadId: state.newSessionThreadId,
+                    sessionThreadIds: Object.fromEntries(
+                      Object.entries(state.sessionThreadIds).filter(
+                        ([id]) => id !== sessionId,
+                      ),
+                    ),
+                    sessionSelectionIntentRevision:
+                      state.sessionSelectionIntentRevision + 1,
+                    selectedSession: undefined,
+                    execution: createExecutionViewState(),
+                    queuedItems: [],
+                    historyBefore: undefined,
+                    promptDraft: state.newSessionPrompt,
+                    promptExcerpts: state.newSessionExcerpts,
+                    sessionSkills: [],
+                    sessionDrafts,
+                  }
+                })
+              } else if (
+                get().sessionDrafts[sessionId] !== undefined ||
+                get().sessionThreadIds[sessionId] !== undefined
+              ) {
+                set((state) => {
+                  const sessionDrafts = { ...state.sessionDrafts }
+                  delete sessionDrafts[sessionId]
+                  return {
+                    sessionDrafts,
+                    sessionThreadIds: Object.fromEntries(
+                      Object.entries(state.sessionThreadIds).filter(
+                        ([id]) => id !== sessionId,
+                      ),
+                    ),
+                  }
+                })
+              }
+            })
+        } finally {
+          set((state) => {
+            const inFlightActions = new Set(state.inFlightActions)
+            inFlightActions.delete(key)
+            return { inFlightActions }
           })
-          const removedThreadId = get().sessionThreadIds[sessionId] ?? sessionId
-          useWorkspaceStore.getState().removeSession(removedThreadId)
-          removeThreadScope(removedThreadId)
-          removeThreadScope(`${get().apiBase}:${removedThreadId}`)
-          const viewKey = executionViewKey(get().apiBase, sessionId)
-          get().streamCache.backgroundStreams.drop(viewKey)
-          get().streamCache.executionViews.delete(viewKey)
-          releaseUnsentSession(sessionId)
-          unpublishedSessionIds.delete(sessionId)
-          if (get().selection.sessionId === sessionId) {
-            closeStream()
-            set((state) => {
-              const sessionDrafts = { ...state.sessionDrafts }
-              delete sessionDrafts[sessionId]
-              return {
-                selection: {},
-                threadId: state.newSessionThreadId,
-                sessionThreadIds: Object.fromEntries(
-                  Object.entries(state.sessionThreadIds).filter(
-                    ([id]) => id !== sessionId,
-                  ),
-                ),
-                sessionSelectionIntentRevision:
-                  state.sessionSelectionIntentRevision + 1,
-                selectedSession: undefined,
-                execution: createExecutionViewState(),
-                queuedItems: [],
-                historyBefore: undefined,
-                promptDraft: state.newSessionPrompt,
-                promptExcerpts: state.newSessionExcerpts,
-                sessionSkills: [],
-                sessionDrafts,
-              }
-            })
-          } else if (
-            get().sessionDrafts[sessionId] !== undefined ||
-            get().sessionThreadIds[sessionId] !== undefined
-          ) {
-            set((state) => {
-              const sessionDrafts = { ...state.sessionDrafts }
-              delete sessionDrafts[sessionId]
-              return {
-                sessionDrafts,
-                sessionThreadIds: Object.fromEntries(
-                  Object.entries(state.sessionThreadIds).filter(
-                    ([id]) => id !== sessionId,
-                  ),
-                ),
-              }
-            })
-          }
-          await sidebarStore.getState().refreshSidebar()
-        })
-        set((state) => {
-          const inFlightActions = new Set(state.inFlightActions)
-          inFlightActions.delete(key)
-          return { inFlightActions }
-        })
+        }
       },
 
       selectSession: async (sessionId, suppliedSummary) => {

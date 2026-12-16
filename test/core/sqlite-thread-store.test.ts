@@ -473,3 +473,25 @@ it.each([
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it("indexes instruction_hash so deleting a session avoids full session_events scans", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-index-"))
+  const owner = await SessionDatabase.open(root)
+  try {
+    const plan = owner.connection
+      .prepare(
+        `EXPLAIN QUERY PLAN DELETE FROM instruction_blobs WHERE hash NOT IN (
+          SELECT instruction_hash FROM session_events WHERE instruction_hash IS NOT NULL
+        )`,
+      )
+      .all()
+      .map((row) => String(row.detail))
+    expect(
+      plan.some((detail) => detail.includes("session_events_instruction_hash")),
+    ).toBe(true)
+    expect(plan.some((detail) => detail === "SCAN session_events")).toBe(false)
+  } finally {
+    await owner.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})

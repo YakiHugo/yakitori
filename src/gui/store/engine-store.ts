@@ -44,7 +44,6 @@ import {
   setClientState,
   writeActiveSessionRecord,
 } from "./client-state-store.ts"
-import { useNoticeStore } from "./notice-store.ts"
 import { createDraftThreadId } from "./session-state.ts"
 import { removeThreadScope } from "./thread-scope-store.ts"
 import { useWorkspaceStore } from "./workspace-store.ts"
@@ -121,7 +120,6 @@ export type EngineStartingSubmission = Readonly<{
 type EngineState = {
   engines: readonly EngineDescriptor[]
   sessions: readonly EngineSessionSummary[]
-  deletingSessionIds: ReadonlySet<string>
   engineId?: string | undefined
   draftProjectId?: string | undefined
   draftCwd?: string | undefined
@@ -147,7 +145,6 @@ type EngineState = {
 export const initialEngineState: EngineState = {
   engines: [],
   sessions: [],
-  deletingSessionIds: new Set(),
   draft: textInputDraft(""),
   drafts: {},
   enginePreferences: {},
@@ -722,36 +719,10 @@ export function forgetEngineSession(
 export async function deleteEngineSession(
   session: Pick<EngineSessionSummary, "id" | "engineId">,
 ) {
-  const { deletingSessionIds } = useEngineStore.getState()
-  if (deletingSessionIds.has(session.id)) return
-  useEngineStore.setState({
-    deletingSessionIds: new Set(deletingSessionIds).add(session.id),
+  await useSidebarStore.getState().runSessionDelete(session.id, async () => {
+    await client().request("engineSession/delete", { sessionId: session.id })
+    forgetEngineSession(session)
   })
-  const removed = await client()
-    .request("engineSession/delete", { sessionId: session.id })
-    .then(
-      () => {
-        forgetEngineSession(session)
-        useSidebarStore.getState().removeEngineSessionFromLists(session.id)
-        return true
-      },
-      (cause: unknown) => {
-        useNoticeStore.getState().push({
-          message: cause instanceof Error ? cause.message : String(cause),
-          tone: "error",
-          key: `delete-engine:${session.id}`,
-        })
-        return false
-      },
-    )
-    .finally(() => {
-      useEngineStore.setState((state) => {
-        const deletingSessionIds = new Set(state.deletingSessionIds)
-        deletingSessionIds.delete(session.id)
-        return { deletingSessionIds }
-      })
-    })
-  if (removed) await useSidebarStore.getState().refreshSidebar()
 }
 
 async function refreshEngineSelection(

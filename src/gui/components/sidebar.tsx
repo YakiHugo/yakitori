@@ -62,7 +62,7 @@ export function Sidebar({ onSearch }: Readonly<{ onSearch(): void }>) {
     (state) => state.toggleActivityView,
   )
   const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
-  const deletingIds = useEngineStore((state) => state.deletingSessionIds)
+  const deletingIds = useSidebarStore((state) => state.deletingSessionIds)
   const hasActive =
     !activityView && hasActiveSessions(sessionsByProject, deletingIds)
   const activityButtonLabel = activityView
