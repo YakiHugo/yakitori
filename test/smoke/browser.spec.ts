@@ -1033,6 +1033,7 @@ test("interface language switches immediately and survives a reload", async ({
       env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
     })
     await page.goto(server.url)
+    await expect(page.locator(".new-session-scope")).toHaveText("workspace?")
     await page
       .getByRole("textbox", { name: "Message the Mate" })
       .fill("Keep this draft")
@@ -1045,9 +1046,59 @@ test("interface language switches immediately and survives a reload", async ({
       "简体中文",
     )
     await page.getByRole("button", { name: "返回应用", exact: true }).click()
-    await expect(
-      page.getByRole("heading", { name: "想在 workspace 中做些什么？" }),
-    ).toBeVisible()
+    const zhHeading = page.getByRole("heading", {
+      name: "想在 workspace 中做些什么？",
+    })
+    await expect(zhHeading).toBeVisible()
+    const zhGaps = await zhHeading.evaluate((heading) => {
+      const button = heading.querySelector(".new-session-project")
+      if (!button) throw new Error("Missing project button in welcome heading")
+      const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT)
+      let before: { node: Text; index: number } | undefined
+      let after: { node: Text; index: number } | undefined
+      let seenButton = false
+      while (walker.nextNode()) {
+        const node = walker.currentNode as Text
+        if (button.contains(node)) {
+          seenButton = true
+          continue
+        }
+        const text = node.data
+        if (!seenButton) {
+          for (let i = text.length - 1; i >= 0; i -= 1) {
+            if (!/\s/.test(text[i] ?? "")) {
+              before = { node, index: i }
+              break
+            }
+          }
+        } else if (!after) {
+          for (let i = 0; i < text.length; i += 1) {
+            if (!/\s/.test(text[i] ?? "")) {
+              after = { node, index: i }
+              break
+            }
+          }
+        }
+      }
+      if (!before || !after) {
+        throw new Error("Missing surrounding text in welcome heading")
+      }
+      const range = document.createRange()
+      range.setStart(before.node, before.index)
+      range.setEnd(before.node, before.index + 1)
+      const beforeRect = range.getBoundingClientRect()
+      range.setStart(after.node, after.index)
+      range.setEnd(after.node, after.index + 1)
+      const afterRect = range.getBoundingClientRect()
+      const buttonRect = button.getBoundingClientRect()
+      return {
+        leftGap: buttonRect.left - beforeRect.right,
+        rightGap: afterRect.left - buttonRect.right,
+      }
+    })
+    expect(zhGaps.leftGap).toBeGreaterThan(2)
+    expect(zhGaps.rightGap).toBeGreaterThan(2)
+    expect(Math.abs(zhGaps.rightGap - zhGaps.leftGap)).toBeLessThan(2)
     await expect(
       page.getByRole("textbox", { name: "给 Mate 发消息" }),
     ).toHaveText("Keep this draft")
