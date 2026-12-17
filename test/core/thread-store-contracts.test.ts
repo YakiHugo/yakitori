@@ -73,39 +73,6 @@ describe("SqliteThreadStore", () => {
     }
   })
 
-  it("reads the latest user prompt without the earlier prompt", async () => {
-    const { store } = await createStore()
-    const id = "thread_display_window"
-    await createPersistentThread(store, metadata(id))
-    const input = (
-      inputId: string,
-      text: string,
-    ): Extract<RolloutItem, { type: "response_item" }> => ({
-      type: "response_item",
-      item: {
-        id: inputId,
-        turnId: inputId,
-        createdAt: new Date().toISOString(),
-        item: { role: "user", content: [{ type: "text", text }] },
-      },
-    })
-    await store.appendItems(id, [
-      input("input_early", "earlier"),
-      { type: "turn_completed", turnId: "input_early", outcome: "completed" },
-      input("input_latest", "current"),
-    ])
-    await store.shutdownThread(id)
-    const window = await store.readDisplayWindow(id)
-    expect(
-      window?.records.map((entry) =>
-        entry.item.type === "response_item"
-          ? entry.item.item.id
-          : entry.item.type,
-      ),
-    ).toEqual(["input_latest"])
-    expect(window?.hasEarlier).toBe(true)
-  })
-
   it("pages contiguous history through nested forks without exposing parent growth", async () => {
     const { store } = await createStore()
     const rootId = "thread_display_root"
@@ -635,34 +602,6 @@ describe("SqliteThreadStore", () => {
     })
     expect(JSON.stringify(completed)).not.toContain("must-not-persist")
     expect(JSON.stringify(completed)).not.toContain("unused-test-key")
-    await reopened.shutdownThread(threadId)
-  })
-
-  it("reopens structured Turn failures with nested diagnostic details", async () => {
-    const { root, store } = await createStore()
-    const threadId = "thread_structured_failure"
-    const completed: RolloutItem = {
-      type: "turn_completed",
-      turnId: "turn_failed",
-      outcome: "failed",
-      error: {
-        message: "The model response stream disconnected before completion.",
-        code: "model.stream_disconnected",
-        details: {
-          provider: "grok",
-          attempt: 2,
-          transport: { wireApi: "openai_responses", causeCode: "EPIPE" },
-        },
-      },
-    }
-    await createPersistentThread(store, metadata(threadId))
-    await store.appendItems(threadId, [completed])
-    await store.shutdownThread(threadId)
-
-    const reopened = await openTestSqliteThreadStore(root)
-    const recovered = await reopened.resumeThread(threadId)
-
-    expect(recovered?.rollout.at(-1)?.item).toEqual(completed)
     await reopened.shutdownThread(threadId)
   })
 

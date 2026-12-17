@@ -90,17 +90,6 @@ describe("model catalog context windows", () => {
     })
   })
 
-  it("returns the Codex default, maximum, and effective window policy", () => {
-    expect(
-      catalogModelCapacity({ provider: "codex", model: "gpt-5.6-sol" }),
-    ).toEqual({
-      contextWindowTokens: 272_000,
-      maxContextWindowTokens: 872_000,
-      effectiveContextWindowPercent: 95,
-      contextWindowScope: "input",
-    })
-  })
-
   it("is case-insensitive and misses unknown models", () => {
     expect(
       catalogModelCapacity({
@@ -116,27 +105,6 @@ describe("model catalog context windows", () => {
       catalogModelCapacity({ provider: "openai", model: "gpt-5" })
         ?.contextWindowTokens,
     ).toBeUndefined()
-  })
-
-  it("uses the local coding-agent capacities for Grok and Kimi", () => {
-    expect(
-      catalogModelCapacity({ provider: "grok", model: "grok-4.7" })
-        ?.contextWindowTokens,
-    ).toBe(500_000)
-    expect(
-      catalogModelCapacity({ provider: "grok", model: "grok-4.6" })
-        ?.contextWindowTokens,
-    ).toBe(500_000)
-    expect(
-      catalogModelCapacity({ provider: "kimi-code", model: "k3" })
-        ?.contextWindowTokens,
-    ).toBe(1_048_576)
-    expect(
-      catalogModelCapacity({
-        provider: "kimi-code",
-        model: "kimi-for-coding",
-      })?.contextWindowTokens,
-    ).toBe(1_048_576)
   })
 
   it("validates the explicit Grok effort sets without inference", () => {

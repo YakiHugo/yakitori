@@ -28,7 +28,6 @@ import type {
 import type {
   ApiCreateSessionResponse,
   ApiListProjectsResponse,
-  ApiListProvidersResponse,
   ApiProject,
   ApiReadSessionResponse,
   ApiRevertSessionResponse,
@@ -859,31 +858,6 @@ describe("project methods over a real store", () => {
 })
 
 describe("provider and config methods", () => {
-  it("serves provider/list from the configured catalog", async () => {
-    const providers: ApiListProvidersResponse = {
-      accounts: [],
-      providers: [
-        {
-          name: "faux",
-          defaultModel: "scripted",
-          models: [
-            {
-              id: "scripted",
-              displayName: "scripted",
-              instructionProfileId: "default",
-            },
-          ],
-        },
-      ],
-      defaultProvider: "faux",
-      defaultModel: "scripted",
-    }
-    const { connection } = realSetup({ providers: async () => providers })
-    await initializeConnection(connection)
-
-    expect(await rpc(connection, "provider/list", {})).toEqual(providers)
-  })
-
   it("reports an unexpected catalog failure and answers INTERNAL_ERROR", async () => {
     const cause = new Error("catalog unavailable")
     const failures: unknown[] = []

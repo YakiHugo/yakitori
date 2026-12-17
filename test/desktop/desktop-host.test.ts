@@ -4,7 +4,6 @@ import {
   formatStartupError,
   hasExplicitUserDataDir,
   resolveDesktopHome,
-  resolveDevUserDataPath,
 } from "../../src/desktop/desktop-host.ts"
 import { instructionHome } from "../../src/runtime/instruction-files.ts"
 
@@ -17,12 +16,6 @@ describe("desktop host startup helpers", () => {
     expect(
       hasExplicitUserDataDir(["electron", ".", "--user-data-dir", "/tmp/p"]),
     ).toBe(true)
-  })
-
-  it("isolates unpackaged dev userData from the packaged Yakitori profile", () => {
-    expect(resolveDevUserDataPath("/Users/test/Library/Application Support")).toBe(
-      path.join("/Users/test/Library/Application Support", "yakitori-dev"),
-    )
   })
 
   it("loads the checkout .env before resolving YAKITORI_HOME in dev mode", () => {

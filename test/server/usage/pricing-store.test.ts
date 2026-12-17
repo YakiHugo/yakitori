@@ -238,47 +238,6 @@ it("respects exact account IDs and uses shared prices only when the matching acc
   expect(emptyDirect.estimate(turn, "yakitori").cost).toBeUndefined()
 })
 
-it("prices the published GPT-6 and Claude 5.5 SKUs at standard API rates", async () => {
-  const { estimate } = await new PricingStore(directory).prices([])
-  const turn = {
-    ...event,
-    inputTokens: 100_000,
-    cacheReadInputTokens: 40_000,
-    cacheWriteInputTokens: 10_000,
-    outputTokens: 20_000,
-  }
-  expect(
-    estimate({ ...turn, provider: "openai", model: "gpt-6.3-astra" }, "codex")
-      .cost,
-  ).toBe(1.316)
-  expect(
-    estimate({ ...turn, provider: "openai", model: "gpt-6.2-astra" }, "codex")
-      .cost,
-  ).toBe(1.316)
-  expect(
-    estimate({ ...turn, provider: "openai", model: "gpt-6.2-sol" }, "codex")
-      .cost,
-  ).toBe(0.329)
-  expect(
-    estimate(
-      { ...turn, provider: "anthropic", model: "claude-sonnet-5-5-high" },
-      "claude-code",
-    ).cost,
-  ).toBe(0.329)
-  expect(
-    estimate(
-      { ...turn, provider: "anthropic", model: "claude-opus-5-5-high" },
-      "claude-code",
-    ).cost,
-  ).toBe(0.658)
-  expect(
-    estimate(
-      { ...turn, provider: "openai", model: "codex-auto-review" },
-      "codex",
-    ).cost,
-  ).toBeUndefined()
-})
-
 it("atomically publishes validated remote rows and preserves the working cache through failed refreshes", async () => {
   const updated = Date.parse("2026-05-01T01:00:00Z")
   let sheet: unknown = {

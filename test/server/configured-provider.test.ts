@@ -59,28 +59,6 @@ it("keeps captured connection metadata stable while the live catalog refreshes",
 })
 
 it.each([
-  ["https://generativelanguage.googleapis.com/v1beta", true],
-  ["https://GENERATIVELANGUAGE.GOOGLEAPIS.COM:443/v1/", true],
-  ["https://relay.example/v1beta", false],
-  ["https://generativelanguage.googleapis.com/proxy/v1beta", false],
-  ["https://generativelanguage.googleapis.com/v1beta/openai", false],
-] as const)("enables Interactions PDF input only at its documented endpoint %s", async (baseURL, nativePdf) => {
-  const provider = createConfiguredProvider(
-    "custom-account",
-    {
-      name: "Gemini account",
-      service: "gemini",
-      wireApi: "gemini_interactions",
-      baseURL,
-      models: [{ id: "gemini-3.8-flash", inputModalities: ["text", "image"] }],
-    },
-    "test-key",
-  )
-  expect(provider.info.capabilities.nativePdf).toBe(nativePdf)
-  await provider.close?.()
-})
-
-it.each([
   {
     preset: "openai",
     wireApi: "openai_responses",

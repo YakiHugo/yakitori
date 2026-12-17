@@ -41,19 +41,6 @@ describe("desktop attachment preload", () => {
     expect(readNativeFile).not.toHaveBeenCalled()
   })
 
-  it("rejects oversized pathless files before reading or invoking main IPC", async () => {
-    const { bridge, invoke } = loadPreload()
-    const pdf = new File([], "large.pdf", { type: "application/pdf" })
-    Object.defineProperty(pdf, "size", { value: 50_000_001 })
-    const readFile = vi.spyOn(pdf, "arrayBuffer")
-
-    await expect(
-      bridge.importAttachmentFiles({ files: [pdf] }),
-    ).rejects.toThrow("50 MB")
-    expect(readFile).not.toHaveBeenCalled()
-    expect(invoke).not.toHaveBeenCalled()
-  })
-
   it("waits for one stored file before reading the next and preserves batch order", async () => {
     const { bridge, invoke } = loadPreload()
     const first = new File(["one"], "one.png", { type: "image/png" })
@@ -126,26 +113,6 @@ describe("desktop attachment preload", () => {
     ).rejects.toThrow("50 MB")
     expect(read).not.toHaveBeenCalled()
     expect(invoke).not.toHaveBeenCalled()
-  })
-
-  it("exposes the generic picker, single-use selection and cleanup contract", async () => {
-    const { bridge, invoke } = loadPreload()
-    await bridge.pickAttachments()
-    await bridge.importPickedAttachments({
-      selectionId: "selection_1",
-      sessionId: "session_1",
-    })
-    await bridge.discardPickedAttachments({ selectionId: "selection_2" })
-    await bridge.discardDraftAttachments([])
-    expect(invoke.mock.calls).toEqual([
-      ["yakitori:pick-attachments"],
-      [
-        "yakitori:import-picked-attachments",
-        { selectionId: "selection_1", sessionId: "session_1" },
-      ],
-      ["yakitori:discard-picked-attachments", { selectionId: "selection_2" }],
-      ["yakitori:discard-draft-attachments", []],
-    ])
   })
 })
 

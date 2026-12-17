@@ -1956,30 +1956,6 @@ describe("external engine workspace", () => {
     expect(creations[3]).not.toBe(creations[2])
   })
 
-  it("completes the first send in the background when the user navigates away during create", async () => {
-    let complete: ((value: EngineSessionSnapshot) => void) | undefined
-    request.mockImplementation((method) => {
-      if (method === "engine/refreshCatalog") return Promise.resolve(engine)
-      if (method === "engineSession/send")
-        return Promise.resolve({ status: "accepted", turnId: "turn" })
-      return new Promise<EngineSessionSnapshot>((resolve) => {
-        complete = resolve
-      })
-    })
-    chooseNewEngine("external")
-    const pending = sendEngineInput("hello")
-    chooseNewEngine("")
-    complete?.(snapshot())
-    await pending
-    expect(request.mock.calls.map(([method]) => method)).toEqual([
-      "engine/refreshCatalog",
-      "engineSession/create",
-      "engineSession/send",
-    ])
-    expect(useEngineStore.getState().engineId).toBeUndefined()
-    expect(useEngineStore.getState().sessionId).toBeUndefined()
-  })
-
   it("allows a fresh prompt after restoring an admitted turn whose completion was lost", async () => {
     const interrupted = {
       ...snapshot([

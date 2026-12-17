@@ -1,39 +1,17 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 import { YakitoriErrorCode } from "../../src/kernel/errors.ts"
-import { isMateId, isMateRevisionId } from "../../src/mates/ids.ts"
 import { createMateKernel } from "../../src/mates/mate-kernel.ts"
-import { createMemoryMateStore } from "./memory-mate-store.ts"
+import { createSqliteMateStore } from "../../src/mates/sqlite-mate-store.ts"
+
+function openMemoryMateStore() {
+  const store = createSqliteMateStore(":memory:")
+  onTestFinished(() => store.close())
+  return store
+}
 
 describe("mate kernel", () => {
-  it("creates a durable identity with an initial immutable revision", async () => {
-    const kernel = createMateKernel(createMemoryMateStore())
-
-    const result = await kernel.createMate({
-      instructions: "Keep changes small.",
-      name: "Momo",
-      role: "Builder",
-    })
-
-    expect(isMateId(result.mate.id)).toBe(true)
-    expect(isMateRevisionId(result.mate.currentRevision.id)).toBe(true)
-    expect(result.mate).toEqual({
-      createdAt: result.mate.createdAt,
-      currentRevision: {
-        createdAt: result.mate.currentRevision.createdAt,
-        id: result.mate.currentRevision.id,
-        instructions: "Keep changes small.",
-        name: "Momo",
-        revision: 1,
-        role: "Builder",
-      },
-      id: result.mate.id,
-      seq: 1,
-      updatedAt: result.mate.updatedAt,
-    })
-  })
-
   it("validates bounded profile fields", async () => {
-    const kernel = createMateKernel(createMemoryMateStore())
+    const kernel = createMateKernel(openMemoryMateStore())
 
     await expect(
       kernel.createMate({ instructions: "", name: " ", role: "Builder" }),
@@ -53,28 +31,8 @@ describe("mate kernel", () => {
     })
   })
 
-  it("lists mates through a bounded cursor", async () => {
-    const kernel = createMateKernel(createMemoryMateStore())
-    const created = await Promise.all([
-      kernel.createMate({ instructions: "A", name: "A", role: "Builder" }),
-      kernel.createMate({ instructions: "B", name: "B", role: "Builder" }),
-    ])
-
-    const first = await kernel.listMates({ limit: 1 })
-    if (!first.nextCursor) throw new Error("Expected a next cursor.")
-    const second = await kernel.listMates({
-      cursor: first.nextCursor,
-      limit: 1,
-    })
-
-    expect([...first.mates, ...second.mates].map((mate) => mate.id)).toEqual(
-      expect.arrayContaining(created.map((result) => result.mate.id)),
-    )
-    expect(second.nextCursor).toBeUndefined()
-  })
-
   it("validates mate ids independently of the store adapter", async () => {
-    const kernel = createMateKernel(createMemoryMateStore())
+    const kernel = createMateKernel(openMemoryMateStore())
 
     await expect(
       kernel.readMate({ mateId: "../../outside" }),

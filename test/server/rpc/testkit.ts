@@ -30,7 +30,7 @@ import { inputFixture } from "../../fixtures/user-input.ts"
 
 // A malformed inbound frame can only be answered with a null id, which the
 // typed envelope does not admit.
-export type TestFrame =
+type TestFrame =
   | JsonRpcMessage
   | Readonly<{ id: null; error: { code: number; message: string } }>
 
@@ -348,7 +348,7 @@ export function makePendingPermission(
   }
 }
 
-export function makeKernelEvent(
+function makeKernelEvent(
   sessionId: string,
   seq: number,
   event: KernelEvent,

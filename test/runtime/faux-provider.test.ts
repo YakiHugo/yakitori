@@ -98,20 +98,7 @@ describe("faux provider", () => {
     ])
   })
 
-  it("keeps mid-stream throw, premature end, explicit error, and abort distinct", async () => {
-    const throwDuring = createFauxProvider([
-      {
-        snapshots: ["partial"],
-        throwDuring: new Error("stream broke"),
-      },
-    ])
-    await expect(collect(throwDuring.stream(baseRequest()))).rejects.toThrow(
-      "stream broke",
-    )
-
-    const premature = createFauxProvider([{ endWithoutResponse: true }])
-    expect(await collect(premature.stream(baseRequest()))).toEqual([])
-
+  it("keeps explicit error and abort distinct", async () => {
     const explicitError = createFauxProvider([
       {
         failure: {

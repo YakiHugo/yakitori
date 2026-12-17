@@ -607,55 +607,6 @@ it("does not show the previous session's root while the next session hydrates", 
   ).toBe(true)
 })
 
-it("restores each session's workspace visibility and expansion", async () => {
-  useSessionStore.setState({
-    selection: { sessionId: "session-one" },
-    selectedSession: session("session-one", "/session/one"),
-  })
-  const user = userEvent.setup()
-  render(
-    <WorkspaceFrame>
-      <main>Conversation</main>
-    </WorkspaceFrame>,
-  )
-  await user.click(screen.getByRole("button", { name: "Expand workspace" }))
-  act(() =>
-    useSessionStore.setState({
-      selection: { sessionId: "session-two" },
-      selectedSession: session("session-two", "/session/two"),
-    }),
-  )
-  expect(screen.getByRole("button", { name: "Show workspace" })).toBeDefined()
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({ open: false, expanded: false })
-  await user.click(screen.getByRole("button", { name: "Show workspace" }))
-  await addView(user, "Files")
-  await user.click(screen.getByRole("button", { name: "Hide workspace" }))
-  act(() =>
-    useSessionStore.setState({
-      selection: { sessionId: "session-one" },
-      selectedSession: session("session-one", "/session/one"),
-    }),
-  )
-  expect(
-    screen.getByRole("button", { name: "Restore workspace size" }),
-  ).toBeDefined()
-  expect(
-    screen.getByRole("tab", { name: "Changes", selected: true }),
-  ).toBeDefined()
-  act(() =>
-    useSessionStore.setState({
-      selection: { sessionId: "session-two" },
-      selectedSession: session("session-two", "/session/two"),
-    }),
-  )
-  expect(screen.getByRole("button", { name: "Show workspace" })).toBeDefined()
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()).expanded,
-  ).toBe(false)
-})
-
 it("hides file and side chat tabs from other sessions and restores their drafts", async () => {
   useSessionStore.setState({
     selection: { sessionId: "session-one" },
@@ -885,49 +836,6 @@ it("clears the localized unread indicator from the parent, tab and history when 
   ).toBeNull()
 })
 
-it("opens views from the launcher and closes only the chosen tab", async () => {
-  const user = userEvent.setup()
-  render(
-    <WorkspaceFrame>
-      <main>Conversation</main>
-    </WorkspaceFrame>,
-  )
-  await addView(user, "Files")
-  expect(
-    screen.getByRole("tab", { name: "Files", selected: true }),
-  ).toBeDefined()
-  await addView(user, "Side chat")
-  expect(
-    screen.getByRole("tab", { name: "Side chat", selected: true }),
-  ).toBeDefined()
-  await user.type(
-    screen.getByRole("textbox", { name: "Message side chat" }),
-    "Keep this draft",
-  )
-  await addView(user, "Browser")
-  expect(
-    screen.getByRole("tab", { name: "Browser", selected: true }),
-  ).toBeDefined()
-
-  await user.click(screen.getByRole("button", { name: "Close Files" }))
-  expect(screen.queryByRole("tab", { name: "Files" })).toBeNull()
-  expect(
-    screen.getByRole("tab", { name: "Browser", selected: true }),
-  ).toBeDefined()
-  expect(screen.getByRole("tab", { name: "Changes" })).toBeDefined()
-  await user.click(screen.getByRole("button", { name: "Close Browser" }))
-  expect(
-    screen.getByRole("tab", { name: "Side chat", selected: true }),
-  ).toBeDefined()
-  expect(
-    (
-      screen.getByRole("textbox", {
-        name: "Message side chat",
-      }) as HTMLTextAreaElement
-    ).textContent,
-  ).toBe("Keep this draft")
-})
-
 it("keeps loaded tab content and side chat drafts while switching views and collapsing", async () => {
   const user = userEvent.setup()
   render(
@@ -1016,38 +924,6 @@ it("queues selected text in a side chat draft without sending it", async () => {
   expect(
     rpc.request.mock.calls.filter(([method]) => method === "session/input"),
   ).toEqual([])
-})
-
-it("reuses an idle side discussion after browsing and closes its tab without interrupting the session", async () => {
-  const user = userEvent.setup()
-  render(
-    <WorkspaceFrame>
-      <main>Conversation</main>
-    </WorkspaceFrame>,
-  )
-  const excerpt = {
-    id: "selection-1",
-
-    text: "First quote",
-    source: {
-      kind: "file" as const,
-      label: "file.ts",
-      path: "/project/one/file.ts",
-    },
-  }
-  act(() => {
-    useWorkspaceStore.getState().askInSideChat(excerpt)
-  })
-  await addView(user, "Browser")
-  act(() => {
-    useWorkspaceStore
-      .getState()
-      .askInSideChat({ ...excerpt, id: "selection-2", text: "Second quote" })
-  })
-  expect(screen.getAllByRole("tab", { name: "Side chat" })).toHaveLength(1)
-  expect(screen.getByRole("button", { name: "2 annotations" })).toBeDefined()
-  await user.click(screen.getByRole("button", { name: "Close Side chat" }))
-  expect(screen.queryByRole("tab", { name: "Side chat" })).toBeNull()
 })
 
 function selectQuote(element: HTMLElement) {

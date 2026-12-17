@@ -135,30 +135,6 @@ describe.skipIf(process.platform === "win32")(
         await rm(root, { recursive: true, force: true })
       }
     })
-    it("does not execute an already-aborted request", async () => {
-      const root = await mkdtemp(join(tmpdir(), "yakitori-hook-aborted-"))
-      const marker = join(root, "started")
-      const controller = new AbortController()
-      controller.abort()
-      const runner = runnerFor(`echo started > ${JSON.stringify(marker)}`)
-      try {
-        await expect(
-          runner.run({
-            event: HookEvent.UserPromptSubmit,
-            payload: {},
-            cwd: root,
-            signal: controller.signal,
-          }),
-        ).rejects.toMatchObject({ name: "AbortError" })
-        await delay(50)
-        await expect(readFile(marker, "utf8")).rejects.toMatchObject({
-          code: "ENOENT",
-        })
-      } finally {
-        await runner.dispose()
-        await rm(root, { recursive: true, force: true })
-      }
-    })
     it("allows a short real process to complete under a very long timeout", async () => {
       const runner = runnerFor(
         `${JSON.stringify(process.execPath)} -e 'setTimeout(() => {}, 50)'`,

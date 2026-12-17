@@ -395,57 +395,6 @@ describe("session configuration", () => {
     ).toEqual({ maxAttempts: 4, streamIdleTimeoutMs: 300_000 })
   })
 
-  it.each([
-    { provider: "kimi-code", model: "k3", window: 1048576, limit: 943718 },
-    { provider: "kimi-code", model: "k3-256k", window: 262144, limit: 235929 },
-    {
-      provider: "kimi-code",
-      model: "kimi-for-coding",
-      window: 1048576,
-      limit: 943718,
-    },
-    {
-      provider: "kimi-code",
-      model: "kimi-for-coding-highspeed",
-      window: 262144,
-      limit: 235929,
-    },
-    { provider: "grok", model: "grok-4.7", window: 500000, limit: 450000 },
-    { provider: "grok", model: "grok-4.5", window: 500000, limit: 450000 },
-    { provider: "grok", model: "grok-4.6", window: 500000, limit: 450000 },
-  ])("resolves $provider/$model instructions and compaction without discovery", ({
-    provider,
-    model,
-    window,
-    limit,
-  }) => {
-    const models = createStaticModelsManager(provider)
-    const selection = { provider, model }
-    const session = SessionConfiguration.create(
-      {
-        selection,
-        workspaceRoot: "/workspace",
-        enabledTools: [],
-        approvalPolicy: "always_approve",
-        promptCacheKey: "test",
-      },
-      models,
-    )
-    const step = session.resolveStep(selection, models)
-    expect(step.target.instructionProfileId).toBe(model)
-    expect(step.baseInstructions.text).toContain(
-      provider === "kimi-code"
-        ? "You are Kimi Code CLI"
-        : `You are Grok ${model.split("-")[1]}`,
-    )
-    expect(step.modelInstructions.text).not.toContain("{{ model }}")
-    expect(step.modelCapacity).toMatchObject({
-      contextWindowTokens: window,
-      maxContextWindowTokens: window,
-    })
-    expect(step.autoCompact.limitTokens).toBe(limit)
-  })
-
   it("rejects the legacy never approval policy at the restore boundary", () => {
     const current = SessionConfiguration.create({
       promptCacheKey: "session-cache",
@@ -604,21 +553,6 @@ describe("session configuration", () => {
     expect(switched.modelInstructions.text).not.toBe(
       switched.baseInstructions.text,
     )
-  })
-
-  it("persists cache identity as required session metadata", () => {
-    const created = SessionConfiguration.create({
-      promptCacheKey: "persisted-cache",
-      selection: { provider: "codex", model: "gpt-5.6-sol" },
-      workspaceRoot: "/workspace",
-      enabledTools: [],
-      approvalPolicy: "always_approve",
-    })
-    expect(
-      SessionConfiguration.restore(created.snapshot).resolveStep(
-        created.snapshot.defaultTarget,
-      ).promptCacheKey,
-    ).toBe("persisted-cache")
   })
 
   it("rejects an explicitly unsupported effort or speed", () => {

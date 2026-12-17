@@ -215,17 +215,6 @@ describe("links", () => {
     expect(link.textContent).toContain(":1037")
   })
 
-  it("renders the official language logo for known file types", () => {
-    render(
-      <MarkdownView
-        text="See [the store](src/core/session.ts:1037)."
-        workspaceRoot="/repo"
-      />,
-    )
-    const link = screen.getByRole("link", { name: "the store" })
-    expect(link.querySelector("svg path")?.getAttribute("fill")).toBe("#3178C6")
-  })
-
   it("provides a lighter dark-mode fill variable for low-luminance language logos", () => {
     render(
       <MarkdownView

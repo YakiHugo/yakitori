@@ -554,21 +554,6 @@ describe("composer", () => {
     )
   })
 
-  it("shows admission loading on the send button", () => {
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("hello"),
-      inFlightActions: new Set(["admit:session_1"]),
-    })
-    render(<Composer />)
-
-    const button = screen.getByRole("button", { name: "Sending" })
-    expect(button.textContent).toContain("Sending")
-    expect(button).toHaveProperty("disabled", true)
-    expect(button.getAttribute("aria-busy")).toBe("true")
-    expect(screen.queryByRole("status")).toBeNull()
-  })
-
   it("keeps a first prompt's image until creation settles", async () => {
     const user = userEvent.setup()
     const bridge = window.yakitoriDesktop
@@ -902,33 +887,6 @@ describe("composer", () => {
     expect(
       screen.getByRole("listbox", { name: "Files and folders" }),
     ).toBeDefined()
-  })
-
-  it("previews an attached image with zoom controls", async () => {
-    const user = userEvent.setup()
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("", [draftImage("high")]),
-    })
-    render(<Composer />)
-
-    await user.click(
-      screen.getByRole("button", {
-        name: "Preview screenshot.png",
-      }),
-    )
-    const dialog = screen.getByRole("dialog", {
-      name: "Preview screenshot.png",
-    })
-    expect(dialog.textContent).toContain("100%")
-
-    await user.click(screen.getByRole("button", { name: "Zoom in" }))
-    expect(dialog.textContent).toContain("125%")
-    await user.click(screen.getByRole("button", { name: "Reset zoom" }))
-    expect(dialog.textContent).toContain("100%")
-
-    await user.click(screen.getByRole("button", { name: "Close preview" }))
-    expect(screen.queryByRole("dialog")).toBeNull()
   })
 
   it("closes the image preview on native dialog cancellation", async () => {

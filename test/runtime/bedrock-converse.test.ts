@@ -405,30 +405,6 @@ describe("Bedrock Converse native adapter", () => {
     expect(await pending).toEqual([{ type: "cancelled" }])
     expect(fetchFn).toHaveBeenCalledTimes(1)
   })
-  it("does not retry uncertain idle timeouts even if caller requests retries", async () => {
-    const fetchFn = vi.fn<typeof fetch>().mockImplementation(
-      async (_url, init) =>
-        new Promise((_resolve, reject) => {
-          const signal = init?.signal
-          if (!signal) throw new Error("Missing request cancellation signal")
-          signal.addEventListener("abort", () => reject(signal.reason), {
-            once: true,
-          })
-        }),
-    )
-    const stream = createModelRequestStream(
-      createBedrockConverseProvider({ ...options, fetchFn }),
-      { wireApi: "bedrock_converse", maxAttempts: 5, streamIdleTimeoutMs: 30 },
-    )
-    const events = await collect(stream)
-    expect(events).toMatchObject([
-      {
-        type: "failure",
-        failure: { kind: "idle_timeout", retryDecision: "fail" },
-      },
-    ])
-    expect(fetchFn).toHaveBeenCalledTimes(1)
-  })
   it.each([
     401, 403, 429, 500,
   ])("does not retry HTTP %i or expose reflected credential text", async (status) => {

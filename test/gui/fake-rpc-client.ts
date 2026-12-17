@@ -100,7 +100,7 @@ export class FakeSessionStream implements SessionStream {
   }
 }
 
-export type FakeRequest = {
+type FakeRequest = {
   readonly method: string
   readonly params: unknown
 }
@@ -268,12 +268,6 @@ export class FakeRpcClient {
     }
   }
 
-  emitMcpStatusChanged(notification: McpStatusChangedNotification): void {
-    for (const listener of [...this.mcpStatusChangedListeners]) {
-      listener(notification)
-    }
-  }
-
   emitProjectChanged(notification: ProjectChangedNotification): void {
     for (const listener of [...this.projectChangeListeners]) {
       listener(notification)
@@ -307,14 +301,10 @@ export class FakeRpcClient {
     for (const listener of this.queueChangeListeners) listener(sessionId)
   }
 
-  readonly elicitationChangeListeners = new Set<
-    (sessionId: string | undefined) => void
-  >()
   subscribeToElicitationChanges(
-    listener: (sessionId: string | undefined) => void,
+    _listener: (sessionId: string | undefined) => void,
   ): () => void {
-    this.elicitationChangeListeners.add(listener)
-    return () => this.elicitationChangeListeners.delete(listener)
+    return () => {}
   }
 
   readonly sessionHistoryListeners = new Set<

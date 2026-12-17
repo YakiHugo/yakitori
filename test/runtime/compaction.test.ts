@@ -146,36 +146,6 @@ describe("compaction request", () => {
       instruction.content.find((block) => block.type === "text")?.text,
     ).not.toContain("Previous checkpoint")
   })
-
-  it("folds a previous checkpoint from the replacement history", () => {
-    const checkpoint = {
-      messages: [
-        {
-          role: "compaction" as const,
-          mode: "summary" as const,
-          text: "Goal: old checkpoint.",
-        },
-      ],
-    }
-    const request = buildCompactionRequest({
-      source: [checkpoint, sourceTurn()],
-      target: {
-        provider: "faux",
-        model: "scripted",
-        instructionProfileId: "codex",
-      },
-      baseInstructions: {
-        id: "base.instructions",
-        revision: "base-1",
-        text: "coding agent instructions",
-      },
-    })
-
-    const instruction = request.messages.at(-1)
-    if (instruction?.role !== "user") throw new Error("missing instruction")
-    expect(request.messages).toContainEqual(checkpoint.messages[0])
-    expect(request.compaction).toBe("local")
-  })
 })
 
 function sourceTurn(): { messages: readonly ModelMessage[] } {

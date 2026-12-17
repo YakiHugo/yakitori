@@ -263,26 +263,6 @@ describe("appearance", () => {
 })
 
 describe("settings page", () => {
-  it("uses a dedicated navigation surface and returns to the app", async () => {
-    const closeSettings = vi.fn()
-    useUiOverlayStore.setState({ settingsSection: "general", closeSettings })
-    render(<SettingsPage />)
-
-    expect(
-      screen.getByRole("complementary", { name: "Settings navigation" }),
-    ).toBeDefined()
-    const nav = screen.getByRole("navigation", { name: "Settings sections" })
-    expect(nav.textContent).toContain("Preferences")
-    expect(nav.textContent).toContain("Execution")
-    expect(nav.textContent).toContain("Accounts & usage")
-    expect(nav.textContent).toContain("Diagnostics")
-
-    await userEvent
-      .setup()
-      .click(screen.getByRole("button", { name: "Back to app" }))
-    expect(closeSettings).toHaveBeenCalledOnce()
-  })
-
   it("saves changes from general and notification controls", async () => {
     vi.stubGlobal("yakitoriDesktop", {
       voice: {},

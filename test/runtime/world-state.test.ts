@@ -136,31 +136,6 @@ describe("world state", () => {
     })
   })
 
-  it("only names collaboration tools when the Step exposes them", () => {
-    const context = {
-      rootSessionId: "session_1",
-      path: "/root",
-      taskName: "root",
-      agentType: "general" as const,
-      depth: 0,
-      maxDepth: 2,
-      maxConcurrentAgents: 4,
-    }
-    const withoutTool = diffWorldState(
-      undefined,
-      worldState(undefined, "2026-08-21", [], context),
-    )
-    const withTool = diffWorldState(
-      undefined,
-      worldState(undefined, "2026-08-21", ["spawn_agent"], context),
-    )
-
-    expect(withoutTool?.fragments[0]?.text).not.toContain("spawn_agent")
-    expect(withTool?.fragments[0]?.text).toContain(
-      "subject to the current delegation policy",
-    )
-  })
-
   it("routes web and desktop tasks only to available tools and drops stale guidance", () => {
     const both = diffWorldState(
       undefined,

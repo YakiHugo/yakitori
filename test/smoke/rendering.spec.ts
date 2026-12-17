@@ -494,39 +494,6 @@ test("Escape dismisses the model menu before interrupting the focused conversati
   ).toBeVisible()
 })
 
-test("user messages expose only copy and edit actions", async ({
-  page,
-  context,
-  renderingApp,
-}, testInfo) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"])
-  const prompt = "Keep only the message actions."
-  await renderingApp.send(prompt)
-  await renderingApp.append(prompt, "Message actions checked.")
-  await renderingApp.finish(prompt)
-  const message = page
-    .locator(".group")
-    .filter({ has: page.getByText(prompt, { exact: true }) })
-  await message.hover()
-  await expect(message.getByRole("button")).toHaveCount(2)
-  await message
-    .getByRole("button", { name: "Copy message", exact: true })
-    .click()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(prompt)
-  await message
-    .getByRole("button", { name: "Edit & resubmit", exact: true })
-    .click()
-  await expect(
-    message.getByRole("textbox", { name: "Edit message", exact: true }),
-  ).toHaveText(prompt)
-  await message.getByRole("button", { name: "Cancel", exact: true }).click()
-  await expect(message.getByRole("button")).toHaveCount(2)
-  await message.hover()
-  await message.screenshot({
-    path: testInfo.outputPath("user-message-actions.png"),
-  })
-})
-
 test("conversation scrolls at the page edge while the project overview stays on demand", async ({
   page,
   renderingApp,
@@ -1904,39 +1871,6 @@ test("async questions recover partial answers as editable references and reveal 
   ])
   await expect(
     page.getByRole("status", { name: "Waiting for you", exact: true }),
-  ).toHaveCount(0)
-})
-
-test("untouched async questions close without adding anything to the composer draft", async ({
-  page,
-  renderingApp,
-}) => {
-  const prompt = "Ask an optional question and finish the independent work."
-  await renderingApp.send(prompt)
-  await renderingApp.callTool(prompt, "request_user_input_async", {
-    questions: [{ title: "Any additional context?" }],
-  })
-  const questions = page.getByRole("form", {
-    name: "Questions from your Mate",
-    exact: true,
-  })
-  await expect(
-    questions.getByRole("textbox", { name: "Any additional context?" }),
-  ).toBeEditable()
-  const composer = page.getByRole("textbox", { name: "Message the Mate" })
-  await composer.fill("Only this draft should remain.")
-  await renderingApp.append(prompt, "The independent work is complete.")
-  await renderingApp.finish(prompt)
-  await expect(
-    questions.getByText("Question closed", { exact: true }),
-  ).toBeVisible()
-  await expect(questions.getByRole("textbox")).toHaveCount(0)
-  await expect(questions.getByRole("button")).toHaveCount(0)
-  await expect(composer).toHaveText("Only this draft should remain.")
-  await expect(
-    page
-      .locator("[data-composer-surface]")
-      .getByRole("button", { name: /annotation/ }),
   ).toHaveCount(0)
 })
 

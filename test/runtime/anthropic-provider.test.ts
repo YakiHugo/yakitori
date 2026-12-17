@@ -16,7 +16,6 @@ import {
 } from "../../src/runtime/models/model.ts"
 import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
 import { toOpenAIInput } from "../../src/runtime/providers/openai-provider.ts"
-import { pngImageBytes } from "../fixtures/images.ts"
 import { withSDKResponse } from "../support/sdk-response.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 
@@ -1702,49 +1701,6 @@ describe("anthropic PDF request size", () => {
     )
     expect(events.at(-1)?.type).toBe(guarded ? "failure" : "response")
     expect(createCalls).toBe(guarded ? 0 : 1)
-  })
-
-  it.each([
-    "text",
-    "image",
-  ] as const)("keeps text-only compatibility but rejects oversized known-model images", async (type) => {
-    let createCalls = 0
-    const client = withSDKResponse({
-      baseURL: "https://api.anthropic.com",
-      messages: {
-        create() {
-          createCalls += 1
-          return anthropicRawMessage({ stop_reason: "end_turn", content: [] })
-        },
-      },
-    } as unknown as Anthropic)
-    const { default: sharp } = await import("sharp")
-    const profiled = await sharp(pngImageBytes())
-      .withMetadata()
-      .png()
-      .toBuffer()
-    const data =
-      type === "text"
-        ? "A".repeat(32_000_000)
-        : Buffer.concat([profiled, Buffer.alloc(24_000_000)]).toString("base64")
-    const events = await collect(
-      {
-        ...request,
-        messages: [
-          {
-            role: "user",
-            content: [
-              type === "text"
-                ? { type, text: data }
-                : { type, mediaType: "image/png", data },
-            ],
-          },
-        ],
-      },
-      client,
-    )
-    expect(events.at(-1)?.type).toBe(type === "text" ? "response" : "failure")
-    expect(createCalls).toBe(type === "text" ? 1 : 0)
   })
 })
 

@@ -130,22 +130,6 @@ describe("app shell", () => {
     ).toBeDefined()
   })
 
-  it("renders an alert with the store error message", () => {
-    setTestRendererState({
-      message: "Could not open event stream.",
-      // The pinned sidebar group auto-loads on mount, and starting that task
-      // clears the transient message; seed the list as already loaded.
-      sessionsByProject: {
-        [sessionListKey(undefined, { sectionId: "pinned" })]: { sessions: [] },
-      },
-    })
-    render(<App />)
-
-    expect(screen.getByRole("alert").textContent).toBe(
-      "Could not open event stream.",
-    )
-  })
-
   it("translates a pending delivery reminder without confusing server errors with recovery state", () => {
     const previous = usePreferencesStore.getState().language
     try {

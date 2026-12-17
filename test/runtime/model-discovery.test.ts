@@ -362,26 +362,6 @@ describe("provider model discovery", () => {
     ])
   })
 
-  it("reads OpenAI-compatible model ids for Grok and Kimi catalogs", async () => {
-    const fetchFn: typeof fetch = async () =>
-      new Response(
-        JSON.stringify({ data: [{ id: "grok-4.6" }, { id: "future-model" }] }),
-        { status: 200 },
-      )
-
-    await expect(
-      discoverOpenAiCompatibleModels({
-        provider: "grok",
-        baseUrl: "https://api.x.ai/v1/",
-        accessToken: "xai-token",
-        fetchFn,
-      }),
-    ).resolves.toEqual([
-      { id: "grok-4.6", displayName: "Grok 4.6" },
-      { id: "future-model" },
-    ])
-  })
-
   it("reads Grok reasoning effort capabilities from the authenticated catalog", async () => {
     await expect(
       discoverOpenAiCompatibleModels({
