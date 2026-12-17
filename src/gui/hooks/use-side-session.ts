@@ -5,6 +5,7 @@ import type { createEngineSessionProjection } from "../../shared/acp-execution-v
 import {
   appendTurnActivityPage,
   createExecutionViewState,
+  executionEntries,
   type ExecutionViewState,
   prependExecutionState,
   projectExecutionView,
@@ -42,14 +43,24 @@ export function useSideSession(
   }>()
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(false)
+  const [historyRevision, setHistoryRevision] = useState(0)
+  const [streamGeneration, setStreamGeneration] = useState(0)
   const currentNative = useRef(native)
   currentNative.current = native
   const reading = useRef(false)
+  const streamTarget = useRef({ id, engineId, streamGeneration })
 
   useEffect(() => {
-    setNative(undefined)
-    setExternalView(undefined)
-    setError(undefined)
+    const targetChanged =
+      streamTarget.current.id !== id ||
+      streamTarget.current.engineId !== engineId
+    streamTarget.current = { id, engineId, streamGeneration }
+    if (targetChanged) {
+      setNative(undefined)
+      setExternalView(undefined)
+      setError(undefined)
+      setHistoryRevision(0)
+    }
     if (!id) return
     let current = true
     const fail = (cause: unknown) => {
@@ -82,6 +93,12 @@ export function useSideSession(
       onSnapshot(snapshot) {
         if (!current) return
         const session = snapshot.session
+        const previousRolloutId = currentNative.current?.session.rolloutId
+        if (
+          previousRolloutId !== undefined &&
+          previousRolloutId !== session.rolloutId
+        )
+          setHistoryRevision((value) => value + 1)
         const boundary = session.inheritedThroughSeq ?? 0
         setNative({
           session,
@@ -129,7 +146,9 @@ export function useSideSession(
           )
       },
       onHistoryReset() {
-        if (current) setNative(undefined)
+        if (!current) return
+        setNative(undefined)
+        setHistoryRevision((value) => value + 1)
       },
       onReady() {
         if (current) setError(undefined)
@@ -141,7 +160,7 @@ export function useSideSession(
       current = false
       stream.close()
     }
-  }, [client, id, engineId])
+  }, [client, id, engineId, streamGeneration])
 
   const loadEarlier = useCallback(
     async (options?: { beforePrepend(): void }) => {
@@ -230,6 +249,22 @@ export function useSideSession(
   }
 
   const { external, engine } = externalView ?? {}
+  const ownInputIds = useMemo(() => {
+    const ids = new Set<string>()
+    if (!native) return ids
+    for (const entry of executionEntries(native.own)) {
+      if (entry.kind === "user_input") ids.add(entry.inputId)
+    }
+    return ids
+  }, [native])
+  const resync = useCallback(
+    () => setStreamGeneration((value) => value + 1),
+    [],
+  )
+  const latestRolloutId = useCallback(
+    () => currentNative.current?.session.rolloutId,
+    [],
+  )
   const view = useMemo(
     () =>
       native
@@ -273,6 +308,10 @@ export function useSideSession(
     external,
     engine,
     view,
+    historyRevision,
+    ownInputIds,
+    resync,
+    latestRolloutId,
     error,
     clearError: useCallback(() => setError(undefined), []),
     history,

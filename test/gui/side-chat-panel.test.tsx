@@ -763,3 +763,295 @@ it("shows the optimistic first message and starting status for a new external si
     "Explain this function",
   )
 })
+
+it("edits own native side-chat messages via session/revert while keeping inherited turns read-only", async () => {
+  const tab = useWorkspaceStore.getState().tabs[0]
+  if (!tab) throw new Error("Missing tab")
+  useWorkspaceStore.getState().bindSideChat(tab.id, child)
+  const mainRevert = vi.fn(async () => {})
+  useSessionStore.setState({ busy: true, revertSession: mainRevert })
+  const revertResponse = Promise.withResolvers<Record<string, unknown>>()
+  let attempts = 0
+  rpc.request.mockImplementation(async (method) => {
+    if (method === "session/elicitation/list") return { requests: [] }
+    if (method === "session/revert") {
+      attempts += 1
+      if (attempts === 1) throw new Error("Temporary revert failure")
+      return revertResponse.promise
+    }
+    return {}
+  })
+  render(<Panel />)
+  const emitSnapshot = (
+    rolloutId: string,
+    ownPrompt: string,
+    ownInputId: string,
+    ownReply: string,
+  ) => {
+    const handlers = rpc.openSessionStream.mock.calls.at(-1)?.[2]
+    if (!handlers) throw new Error("Expected side stream subscription")
+    act(() =>
+      handlers.onSnapshot({
+        session: {
+          ...detail,
+          rolloutId,
+          inheritedThroughSeq: 3,
+          latestCompletionSeq: 6,
+          seq: 6,
+          counts: { ...detail.counts, inputs: 2, turns: 2 },
+        },
+        completedTurns: [
+          {
+            turnId: "inherited-turn",
+            inputId: "inherited-input",
+            startedAt: "2026-11-01T00:00:00.000Z",
+            completedAt: "2026-11-01T00:00:01.000Z",
+            completionSeq: 3,
+            outcome: "completed",
+            activityCount: 0,
+            events: [
+              createEventEnvelope({
+                sessionId: child,
+                seq: 1,
+                event: {
+                  type: "input.admitted",
+                  data: {
+                    requestId: "req-inherited",
+                    inputId: "inherited-input",
+                    role: "user",
+                    content: inputFixture(inputParts("Parent question")),
+                  },
+                },
+              }),
+              createEventEnvelope({
+                sessionId: child,
+                seq: 2,
+                event: {
+                  type: "item.completed",
+                  data: {
+                    turnId: "inherited-turn",
+                    item: {
+                      type: "agent_message",
+                      itemId: "inherited-reply",
+                      content: [{ type: "text", text: "Parent conclusion" }],
+                    },
+                  },
+                },
+              }),
+              createEventEnvelope({
+                sessionId: child,
+                seq: 3,
+                event: {
+                  type: "turn.completed",
+                  data: {
+                    turnId: "inherited-turn",
+                    outcome: { status: "completed" },
+                  },
+                },
+              }),
+            ],
+          },
+          {
+            turnId: "own-turn",
+            inputId: ownInputId,
+            startedAt: "2026-11-01T00:01:00.000Z",
+            completedAt: "2026-11-01T00:01:02.000Z",
+            completionSeq: 6,
+            outcome: "completed",
+            activityCount: 0,
+            events: [
+              createEventEnvelope({
+                sessionId: child,
+                seq: 4,
+                event: {
+                  type: "input.admitted",
+                  data: {
+                    requestId: "req-own",
+                    inputId: ownInputId,
+                    role: "user",
+                    content: inputFixture(inputParts(ownPrompt)),
+                  },
+                },
+              }),
+              createEventEnvelope({
+                sessionId: child,
+                seq: 5,
+                event: {
+                  type: "item.completed",
+                  data: {
+                    turnId: "own-turn",
+                    item: {
+                      type: "agent_message",
+                      itemId: "own-reply",
+                      content: [{ type: "text", text: ownReply }],
+                    },
+                  },
+                },
+              }),
+              createEventEnvelope({
+                sessionId: child,
+                seq: 6,
+                event: {
+                  type: "turn.completed",
+                  data: {
+                    turnId: "own-turn",
+                    outcome: { status: "completed" },
+                  },
+                },
+              }),
+            ],
+          },
+        ],
+      }),
+    )
+  }
+  emitSnapshot(
+    "child-history-1",
+    "Side question",
+    "own-input-1",
+    "Side conclusion",
+  )
+
+  const user = userEvent.setup()
+  // Expand inherited turns to verify inherited messages stay read-only.
+  await user.click(
+    screen.getByRole("button", { name: "Show inherited conversation" }),
+  )
+  expect(screen.getByText("Parent question")).toBeDefined()
+  expect(screen.getByText("Parent conclusion")).toBeDefined()
+
+  // Main session busy state must not disable side-chat message editing.
+  const editButtons = screen.getAllByRole("button", {
+    name: "Edit & resubmit",
+  })
+  expect(editButtons).toHaveLength(1)
+  expect(editButtons[0]).toHaveProperty("disabled", false)
+
+  await user.click(screen.getByRole("button", { name: "Edit & resubmit" }))
+  const editor = screen.getByRole("textbox", { name: "Edit message" })
+  await pastePrompt(editor, "Refined side question", true)
+  await user.click(screen.getByRole("button", { name: "Send" }))
+
+  // Failed revert surfaces error in side chat and preserves inline draft for retry.
+  expect(await screen.findByText(/Temporary revert failure/)).toBeDefined()
+  expect(screen.getByRole("textbox", { name: "Edit message" }).textContent).toBe(
+    "Refined side question",
+  )
+  expect(mainRevert).not.toHaveBeenCalled()
+
+  // Retry succeeds, targets the side chat session, and resyncs stream when rollout changes.
+  const streamsBefore = rpc.openSessionStream.mock.calls.length
+  await user.click(screen.getByRole("button", { name: "Send" }))
+  expect(calls("session/revert")).toHaveLength(2)
+  expect(calls("session/revert")[1]).toMatchObject({
+    sessionId: child,
+    atInputId: "own-input-1",
+    reason: "edit",
+    content: inputFixture(inputParts("Refined side question")),
+  })
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+    "disabled",
+    true,
+  )
+
+  await act(async () => {
+    revertResponse.resolve({
+      session: { ...detail, rolloutId: "child-history-2", seq: 4 },
+      historyEndSeqExclusive: 3,
+    })
+    await revertResponse.promise
+  })
+  expect(rpc.openSessionStream.mock.calls.length).toBe(streamsBefore + 1)
+  emitSnapshot(
+    "child-history-2",
+    "Refined side question",
+    "own-input-2",
+    "Updated conclusion",
+  )
+  expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull()
+  expect(screen.getByText("Refined side question")).toBeDefined()
+  expect(screen.getByText("Updated conclusion")).toBeDefined()
+})
+
+it("keeps external side-chat messages non-editable", async () => {
+  const sessionId = "ext-side-1"
+  useEngineStore.setState({
+    engines: [
+      {
+        id: "external",
+        label: "Antigravity",
+        kind: "acp",
+        available: true,
+        capabilities: {
+          resume: false,
+          load: true,
+          list: false,
+          fork: false,
+          steer: false,
+          queue: false,
+          subagents: false,
+          prompt: {},
+        },
+      },
+    ],
+  })
+  const store = useWorkspaceStore.getState()
+  const existing = store.tabs[0]
+  if (existing) store.closeTab(existing.id)
+  const tabId = store.addTab("chat", "parent_ext", {
+    engineId: "external",
+    throughSeq: 1,
+    cwd: "/repo",
+  })
+  store.bindSideChat(tabId, sessionId)
+  const snapshot: EngineSessionSnapshot = {
+    session: {
+      id: sessionId,
+      engineId: "external",
+      cwd: "/repo",
+      createdAt: 0,
+      updatedAt: 0,
+    },
+    events: [
+      {
+        seq: 1,
+        createdAt: 1,
+        event: {
+          type: "input.submitted",
+          requestId: "req-1",
+          turnId: "turn-1",
+          text: "Check timeout",
+        },
+      },
+      {
+        seq: 2,
+        createdAt: 2,
+        event: {
+          type: "session.update",
+          turnId: "turn-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Use 30s timeout with backoff." },
+          },
+        },
+      },
+      {
+        seq: 3,
+        createdAt: 3,
+        event: { type: "turn.status", turnId: "turn-1", status: "completed" },
+      },
+    ],
+    cursor: 3,
+    requests: [],
+    history: "observed",
+  }
+  rpc.request.mockImplementation(async (method) => {
+    if (method === "engineSession/read") return snapshot
+    if (method === "engineSession/subscribe") return { cursor: 3 }
+    if (method === "session/elicitation/list") return { requests: [] }
+    return {}
+  })
+  render(<Panel />)
+  await screen.findByText("Use 30s timeout with backoff.")
+  expect(screen.queryByRole("button", { name: "Edit & resubmit" })).toBeNull()
+})
