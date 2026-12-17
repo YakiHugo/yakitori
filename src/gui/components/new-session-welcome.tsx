@@ -24,9 +24,17 @@ export function NewSessionWelcome() {
   const pickerRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const project = projects.find((entry) => entry.id === projectId)
-  const [beforeProject, afterProject] = t("What should we build in {0}?").split(
-    "{0}",
-  )
+  const [beforeProject, afterProject = ""] = t(
+    "What should we build in {0}?",
+  ).split("{0}")
+  // Keep immediately attached punctuation (such as "?") inside the inline-flex
+  // scope so it stays glued to the project name, while placing whitespace-
+  // separated suffixes back in the heading flow so flex does not trim their
+  // leading space or trap multi-word copy inside one flex item.
+  const suffixBreak = afterProject.search(/\s/)
+  const attachedAfter =
+    suffixBreak === -1 ? afterProject : afterProject.slice(0, suffixBreak)
+  const trailingAfter = suffixBreak === -1 ? "" : afterProject.slice(suffixBreak)
   const heading = project
     ? t("What should we build in {0}?", project.name)
     : t("What should we build?")
@@ -65,8 +73,9 @@ export function NewSessionWelcome() {
             </span>
             {!project && <ChevronDown size={12} aria-hidden="true" />}
           </button>
-          {project && afterProject}
+          {project && attachedAfter}
         </span>
+        {project && trailingAfter}
       </h2>
       <div
         ref={pickerRef}
