@@ -99,12 +99,11 @@ export function hasNonDefaultActivityOptions(
 function sessionAttention(
   session: WorkbenchSession,
   readSeqs: Readonly<Record<string, number>>,
-  apiBase: string,
 ) {
-  const unread = unreadSessionEntries(session, readSeqs, apiBase)
-  const readMarks = attentionReadEntries(session, readSeqs, apiBase)
+  const unread = unreadSessionEntries(session, readSeqs)
+  const readMarks = attentionReadEntries(session, readSeqs)
   const flags = {
-    ...sessionActivityFlags(session, readSeqs, apiBase),
+    ...sessionActivityFlags(session, readSeqs),
     unread: unread.length > 0,
   }
   const active = activeOrder.find((status) => flags[status])
@@ -174,7 +173,6 @@ export function collectActivitySessions(
   sessionsByProject: Readonly<Record<string, ProjectSessionList>>,
   deletingIds: ReadonlySet<string>,
   readSeqs: Readonly<Record<string, number>>,
-  apiBase: string,
 ): WorkbenchSession[] {
   const globalList = sessionsByProject[allSessionsListKey]
   const hasGlobalPage =
@@ -184,7 +182,7 @@ export function collectActivitySessions(
     sessionsByProject,
     deletingIds,
   )) {
-    const state = sessionAttention(session, readSeqs, apiBase)
+    const state = sessionAttention(session, readSeqs)
     if (
       !hasGlobalPage ||
       inGlobalList ||
@@ -272,14 +270,13 @@ export function buildActivitySections(
   input: Readonly<{
     sessions: readonly WorkbenchSession[]
     readSeqs: Readonly<Record<string, number>>
-    apiBase: string
     options: ActivityOptions
     now?: Date
     locale: Locale
     t: Translate
   }>,
 ): ActivitySections {
-  const { sessions, readSeqs, apiBase, options, locale, t } = input
+  const { sessions, readSeqs, options, locale, t } = input
   const now = input.now ?? new Date()
 
   const activeRows: { session: WorkbenchSession; rank: number }[] = []
@@ -289,11 +286,7 @@ export function buildActivitySections(
   const unreadAllEntries: SessionReadMark[] = []
   for (const session of sessions) {
     if (!matchesActivityFilter(session, options)) continue
-    const { active, attention, readMarks } = sessionAttention(
-      session,
-      readSeqs,
-      apiBase,
-    )
+    const { active, attention, readMarks } = sessionAttention(session, readSeqs)
     unreadAllEntries.push(...readMarks)
     if (options.showActive && active !== undefined) {
       activeRows.push({ session, rank: activeOrder.indexOf(active) })
@@ -308,7 +301,8 @@ export function buildActivitySections(
   const sortRanked = (
     left: { session: WorkbenchSession; rank: number },
     right: { session: WorkbenchSession; rank: number },
-  ) => left.rank - right.rank || compareByUpdatedDesc(left.session, right.session)
+  ) =>
+    left.rank - right.rank || compareByUpdatedDesc(left.session, right.session)
   activeRows.sort(sortRanked)
   attentionRows.sort(sortRanked)
 

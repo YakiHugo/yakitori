@@ -6,12 +6,16 @@ import { PreferencesEffects } from "../../src/gui/components/preferences-effects
 import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
 import {
   defaultPreferences,
+  ensurePreferencesSync,
   normalizePreferences,
   type Preferences,
   setPreferencesPersistenceForTests,
   usePreferencesStore,
 } from "../../src/gui/store/preferences-store.ts"
-import { useUiOverlayStore } from "../../src/gui/store/renderer-stores.ts"
+import {
+  useSessionStore,
+  useUiOverlayStore,
+} from "../../src/gui/store/renderer-stores.ts"
 
 let savedPreferences: Preferences = defaultPreferences
 let failNextWrite: Error | undefined
@@ -341,5 +345,35 @@ describe("settings page", () => {
       expect(appearance.textContent).toBe("Dark")
       expect(savedPreferences.appearance).toBe("dark")
     })
+  })
+
+  it("shares an in-flight boot hydration with PreferencesEffects without dropping a slow read", async () => {
+    let resolveRead!: (value: Preferences) => void
+    const read = vi.fn(
+      () =>
+        new Promise<Preferences>((resolve) => {
+          resolveRead = resolve
+        }),
+    )
+    setPreferencesPersistenceForTests({
+      read,
+      async write(_apiBase, next) {
+        return next
+      },
+    })
+    const apiBase = useSessionStore.getState().apiBase
+    const boot = ensurePreferencesSync(apiBase)
+    expect(read).toHaveBeenCalledTimes(1)
+
+    const { unmount } = render(<PreferencesEffects />)
+    expect(read).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveRead({ ...defaultPreferences, appearance: "dark" })
+      await boot.ready
+    })
+    expect(usePreferencesStore.getState().appearance).toBe("dark")
+    unmount()
+    boot.stop()
   })
 })

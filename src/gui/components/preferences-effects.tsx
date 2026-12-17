@@ -6,6 +6,7 @@ import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { startClientStateSync } from "../store/client-state-store.ts"
 import {
   type Preferences,
+  startPreferencesSync,
   usePreferencesStore,
 } from "../store/preferences-store.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
@@ -22,17 +23,10 @@ export function applyAppearance(
 export function PreferencesEffects() {
   const { locale, t } = useTranslation()
   const appearance = usePreferencesStore((state) => state.appearance)
-  const hydratePreferences = usePreferencesStore(
-    (state) => state.hydratePreferences,
-  )
   const apiBase = useSessionStore((state) => state.apiBase)
   useEffect(() => {
     const client = getAppRpcClient(apiBase)
-    const sync = () => {
-      void hydratePreferences(apiBase).catch(() => {})
-    }
-    sync()
-    const stopConfig = client.subscribeToConfigChanges?.(sync) ?? (() => {})
+    const stopPreferences = startPreferencesSync(apiBase)
     const stopClientState = startClientStateSync(apiBase)
     const stopCompletions = startCompletionNotifications(
       client,
@@ -45,11 +39,11 @@ export function PreferencesEffects() {
       },
     )
     return () => {
-      stopConfig()
+      stopPreferences()
       stopClientState()
       stopCompletions()
     }
-  }, [apiBase, hydratePreferences])
+  }, [apiBase])
   useLayoutEffect(() => {
     document.documentElement.lang = locale
     window.yakitoriDesktop?.setLocale?.(locale)

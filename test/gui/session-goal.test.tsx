@@ -121,7 +121,6 @@ async function choose(
 
 it("keeps review routing separate from chat preferences and remembers only a successful save", async () => {
   const user = userEvent.setup()
-  const apiBase = useSessionStore.getState().apiBase
   const chat = { provider: "chat", model: "normal" }
   useSessionStore.setState({ modelSelections: { [session.id]: chat } })
   useProvidersStore.setState({
@@ -155,16 +154,14 @@ it("keeps review routing separate from chat preferences and remembers only a suc
   const save = screen.getByRole("button", { name: "Save" })
   await waitFor(() => expect(save).toHaveProperty("disabled", false))
   await user.click(save)
-  expect(reviewerForGoal(apiBase, undefined)).toEqual({ kind: "self" })
+  expect(reviewerForGoal(undefined)).toEqual({ kind: "self" })
   rejected = false
   await user.click(save)
   const reviewer = {
     kind: "native",
     selection: { provider: "review", model: "inspector", effort: "high" },
   }
-  await waitFor(() =>
-    expect(reviewerForGoal(apiBase, undefined)).toEqual(reviewer),
-  )
+  await waitFor(() => expect(reviewerForGoal(undefined)).toEqual(reviewer))
   expect(fakeRef.current.requestsFor("goal/set")[1]?.params).toMatchObject({
     reviewer,
   })
@@ -281,9 +278,7 @@ it("uses the ACP model's effort choices and refuses a missing saved option witho
   await choose(user, "Review engine", "Self (follow this conversation)")
   expect(screen.queryByText(notice)).toBeNull()
   await user.click(screen.getByRole("button", { name: "Save" }))
-  expect(
-    reviewerForGoal(useSessionStore.getState().apiBase, undefined),
-  ).toEqual({ kind: "self" })
+  expect(reviewerForGoal(undefined)).toEqual({ kind: "self" })
 })
 
 describe("session goal", () => {

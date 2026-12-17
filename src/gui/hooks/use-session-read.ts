@@ -8,7 +8,6 @@ import {
 } from "../store/workspace-store.ts"
 
 export function useVisibleSessionRead(
-  apiBase: string,
   sessionId: string | undefined,
   rolloutId: string | undefined,
   completionSeq: number | undefined,
@@ -20,7 +19,7 @@ export function useVisibleSessionRead(
       if (document.visibilityState === "visible" && document.hasFocus())
         useSessionReadStore
           .getState()
-          .markRead(apiBase, sessionId, rolloutId, completionSeq)
+          .markRead(sessionId, rolloutId, completionSeq)
     }
     read()
     window.addEventListener("focus", read)
@@ -29,11 +28,10 @@ export function useVisibleSessionRead(
       window.removeEventListener("focus", read)
       document.removeEventListener("visibilitychange", read)
     }
-  }, [apiBase, sessionId, rolloutId, completionSeq, visible])
+  }, [sessionId, rolloutId, completionSeq, visible])
 }
 
 export function useSessionRead(visible = true): void {
-  const apiBase = useSessionStore((state) => state.apiBase)
   const nativeId = useSessionStore((state) => state.selection.sessionId)
   const nativeRollout = useSessionStore(
     (state) => state.selectedSession?.rolloutId,
@@ -75,7 +73,6 @@ export function useSessionRead(visible = true): void {
   })
 
   useVisibleSessionRead(
-    apiBase,
     engine ? externalId : nativeId,
     engine ? externalId : nativeRollout,
     engine ? externalSeq : nativeSeq,

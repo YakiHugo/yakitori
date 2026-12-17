@@ -8,24 +8,17 @@ import {
 
 const STORAGE_PREFIX = "sessionReadSeq:"
 
-// Store watermarks without apiBase so ephemeral desktop ports never invalidate
-// read state; the key still preserves the signature expected by callers.
-export function sessionReadKey(
-  _apiBase: string,
-  sessionId: string,
-  rolloutId: string,
-): string {
+export function sessionReadKey(sessionId: string, rolloutId: string): string {
   return JSON.stringify([sessionId, rolloutId])
 }
 
 export function hasUnreadReply(
   readSeqs: Readonly<Record<string, number>>,
-  apiBase: string,
   session: Pick<ApiSessionSummary, "id" | "rolloutId" | "latestCompletionSeq">,
 ): boolean {
   return (
     (session.latestCompletionSeq ?? 0) >
-    (readSeqs[sessionReadKey(apiBase, session.id, session.rolloutId)] ?? 0)
+    (readSeqs[sessionReadKey(session.id, session.rolloutId)] ?? 0)
   )
 }
 
@@ -47,65 +40,31 @@ export type SessionReadMark = Readonly<{
 
 type SessionReadStore = {
   readSeqs: Record<string, number>
-  markRead(
-    apiBase: string,
-    sessionId: string,
-    rolloutId: string,
-    completionSeq: number,
-  ): void
-  markManyRead(apiBase: string, entries: readonly SessionReadMark[]): void
-  syncFromStorage(): void
+  markRead(sessionId: string, rolloutId: string, completionSeq: number): void
+  markManyRead(entries: readonly SessionReadMark[]): void
 }
 
-export const useSessionReadStore = create<SessionReadStore>((set, get) => ({
+export const useSessionReadStore = create<SessionReadStore>((_set, get) => ({
   readSeqs: readStoredSeqs(),
-  markRead(apiBase, sessionId, rolloutId, completionSeq) {
-    get().markManyRead(apiBase, [{ sessionId, rolloutId, completionSeq }])
+  markRead(sessionId, rolloutId, completionSeq) {
+    get().markManyRead([{ sessionId, rolloutId, completionSeq }])
   },
-  markManyRead(apiBase, entries) {
+  markManyRead(entries) {
     if (entries.length === 0) return
     const current = get().readSeqs
-    const stored = readStoredSeqs()
     const monotonicUpdates: Record<string, number> = Object.create(null)
-    let nextReadSeqs: Record<string, number> | undefined
     for (const { sessionId, rolloutId, completionSeq } of entries) {
       if (completionSeq <= 0) continue
-      const key = sessionReadKey(apiBase, sessionId, rolloutId)
-      const persisted = stored[key] ?? 0
-      const active = (nextReadSeqs ?? current)[key] ?? 0
-      const next = Math.max(active, persisted, completionSeq)
+      const key = sessionReadKey(sessionId, rolloutId)
       // Reverting keeps the session ID but starts a new sequence space.
-      if (next > persisted) monotonicUpdates[STORAGE_PREFIX + key] = next
-      if (next > active) {
-        nextReadSeqs ??= { ...current }
-        nextReadSeqs[key] = next
+      const next = Math.max(current[key] ?? 0, completionSeq)
+      const storageKey = STORAGE_PREFIX + key
+      if (next > (monotonicUpdates[storageKey] ?? 0)) {
+        monotonicUpdates[storageKey] = next
       }
     }
     if (Object.keys(monotonicUpdates).length > 0) {
       updateClientStateMax(monotonicUpdates)
-    }
-    if (nextReadSeqs !== undefined) set({ readSeqs: nextReadSeqs })
-  },
-  syncFromStorage() {
-    const stored = readStoredSeqs()
-    const current = get().readSeqs
-    const readSeqs: Record<string, number> = { ...stored }
-    const monotonicUpdates: Record<string, number> = Object.create(null)
-    for (const [key, seq] of Object.entries(current)) {
-      const merged = Math.max(seq, stored[key] ?? 0)
-      readSeqs[key] = merged
-      // Concurrent writes of the same session converge on the highest read.
-      if (seq > (stored[key] ?? 0)) monotonicUpdates[STORAGE_PREFIX + key] = seq
-    }
-    if (Object.keys(monotonicUpdates).length > 0) {
-      updateClientStateMax(monotonicUpdates)
-    }
-    const keys = new Set([...Object.keys(current), ...Object.keys(readSeqs)])
-    for (const key of keys) {
-      if (current[key] !== readSeqs[key]) {
-        set({ readSeqs })
-        return
-      }
     }
   },
 }))

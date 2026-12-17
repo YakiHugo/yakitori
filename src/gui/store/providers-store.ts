@@ -69,6 +69,11 @@ function hasExpiredReset(
   )
 }
 
+type SubscriptionTargets = Readonly<{
+  providerIds: readonly ApiSubscriptionProvider[]
+  engineIds: readonly string[]
+}>
+
 type ProvidersData = {
   defaultModel: string | undefined
   defaultProvider: string | undefined
@@ -76,11 +81,7 @@ type ProvidersData = {
   providers: ApiProviderSummary[]
   providersError: string | undefined
   subscriptionsError: string | undefined
-  subscriptionsByProvider: Record<
-    ApiSubscriptionProvider,
-    SubscriptionUsageState
-  >
-  subscriptionsByEngine: Record<string, SubscriptionUsageState>
+  subscriptionTargets: SubscriptionTargets
   usageByTarget: Record<string, SubscriptionUsageState>
   userPreference: ApiUserModelPreference | undefined
   usage: UsageState
@@ -110,8 +111,7 @@ export function createInitialProvidersState(): ProvidersData {
     accounts: [],
     providers: [],
     providersError: undefined,
-    subscriptionsByProvider: {},
-    subscriptionsByEngine: {},
+    subscriptionTargets: { providerIds: [], engineIds: [] },
     usageByTarget: {},
     subscriptionsError: undefined,
     userPreference: undefined,
@@ -139,8 +139,8 @@ export function createProvidersStore(readApiBase: () => string) {
       lastAttemptAt.clear()
       inFlightTargetReads.clear()
       set({
+        subscriptionTargets: { providerIds: [], engineIds: [] },
         usageByTarget: {},
-        subscriptionsByEngine: {},
       })
     }
 
@@ -200,37 +200,12 @@ export function createProvidersStore(readApiBase: () => string) {
       targetReadRevisions.set(key, revision)
       lastAttemptAt.set(key, now)
 
-      set((state) => {
-        const nextLoading = subscriptionUsageLoading(state.usageByTarget[key])
-        return {
-          usageByTarget: {
-            ...state.usageByTarget,
-            [key]: nextLoading,
-          },
-          ...(target.kind === "account" &&
-          Object.hasOwn(state.subscriptionsByProvider, target.id)
-            ? {
-                subscriptionsByProvider: {
-                  ...state.subscriptionsByProvider,
-                  [target.id]: subscriptionUsageLoading(
-                    state.subscriptionsByProvider[target.id],
-                  ),
-                },
-              }
-            : {}),
-          ...(target.kind === "engine" &&
-          Object.hasOwn(state.subscriptionsByEngine, target.id)
-            ? {
-                subscriptionsByEngine: {
-                  ...state.subscriptionsByEngine,
-                  [target.id]: subscriptionUsageLoading(
-                    state.subscriptionsByEngine[target.id],
-                  ),
-                },
-              }
-            : {}),
-        }
-      })
+      set((state) => ({
+        usageByTarget: {
+          ...state.usageByTarget,
+          [key]: subscriptionUsageLoading(state.usageByTarget[key]),
+        },
+      }))
 
       const run = async () => {
         try {
@@ -260,24 +235,6 @@ export function createProvidersStore(readApiBase: () => string) {
               ...state.usageByTarget,
               [key]: nextState,
             },
-            ...(target.kind === "account" &&
-            Object.hasOwn(state.subscriptionsByProvider, target.id)
-              ? {
-                  subscriptionsByProvider: {
-                    ...state.subscriptionsByProvider,
-                    [target.id]: nextState,
-                  },
-                }
-              : {}),
-            ...(target.kind === "engine" &&
-            Object.hasOwn(state.subscriptionsByEngine, target.id)
-              ? {
-                  subscriptionsByEngine: {
-                    ...state.subscriptionsByEngine,
-                    [target.id]: nextState,
-                  },
-                }
-              : {}),
           }))
         } catch {
           if (
@@ -294,32 +251,6 @@ export function createProvidersStore(readApiBase: () => string) {
                 error: "Could not update usage." as const,
               },
             },
-            ...(target.kind === "account" &&
-            Object.hasOwn(state.subscriptionsByProvider, target.id)
-              ? {
-                  subscriptionsByProvider: {
-                    ...state.subscriptionsByProvider,
-                    [target.id]: {
-                      ...state.subscriptionsByProvider[target.id],
-                      loading: false,
-                      error: "Could not update usage." as const,
-                    },
-                  },
-                }
-              : {}),
-            ...(target.kind === "engine" &&
-            Object.hasOwn(state.subscriptionsByEngine, target.id)
-              ? {
-                  subscriptionsByEngine: {
-                    ...state.subscriptionsByEngine,
-                    [target.id]: {
-                      ...state.subscriptionsByEngine[target.id],
-                      loading: false,
-                      error: "Could not update usage." as const,
-                    },
-                  },
-                }
-              : {}),
           }))
         }
       }
@@ -447,37 +378,43 @@ export function createProvidersStore(readApiBase: () => string) {
           return
 
         const resolvedEngineIds =
-          engineIds ?? Object.keys(get().subscriptionsByEngine)
+          engineIds ?? get().subscriptionTargets.engineIds
         const validKeys = new Set([
-          ...providers.map((id) => `account:${id}`),
-          ...resolvedEngineIds.map((id) => `engine:${id}`),
+          ...providers.map((id) => usageTargetKey({ kind: "account", id })),
+          ...resolvedEngineIds.map((id) =>
+            usageTargetKey({ kind: "engine", id }),
+          ),
         ])
 
-        set((state) => ({
-          subscriptionsByProvider: Object.fromEntries(
-            providers.map((provider) => [
-              provider,
-              subscriptionUsageLoading(state.subscriptionsByProvider[provider]),
-            ]),
-          ),
-          ...(engineIds === undefined
-            ? {}
-            : {
-                subscriptionsByEngine: Object.fromEntries(
-                  engineIds.map((engineId) => [
-                    engineId,
-                    subscriptionUsageLoading(
-                      state.subscriptionsByEngine[engineId],
-                    ),
-                  ]),
-                ),
-                usageByTarget: Object.fromEntries(
+        set((state) => {
+          const nextUsageByTarget: Record<string, SubscriptionUsageState> =
+            engineIds === undefined
+              ? { ...state.usageByTarget }
+              : Object.fromEntries(
                   Object.entries(state.usageByTarget).filter(([key]) =>
                     validKeys.has(key),
                   ),
-                ),
-              }),
-        }))
+                )
+          for (const provider of providers) {
+            const key = usageTargetKey({ kind: "account", id: provider })
+            nextUsageByTarget[key] = subscriptionUsageLoading(
+              state.usageByTarget[key],
+            )
+          }
+          for (const engineId of engineIds ?? []) {
+            const key = usageTargetKey({ kind: "engine", id: engineId })
+            nextUsageByTarget[key] = subscriptionUsageLoading(
+              state.usageByTarget[key],
+            )
+          }
+          return {
+            subscriptionTargets: {
+              providerIds: providers,
+              engineIds: resolvedEngineIds,
+            },
+            usageByTarget: nextUsageByTarget,
+          }
+        })
 
         await Promise.all([
           ...providers.map((provider) =>
@@ -491,19 +428,29 @@ export function createProvidersStore(readApiBase: () => string) {
       readTargetUsage,
       subscriptionsFresh: () => {
         const now = Date.now()
+        const { subscriptionTargets, usageByTarget } = get()
         const entries: ReadonlyArray<
-          readonly [SubscriptionUsageState, number]
+          readonly [SubscriptionUsageState | undefined, number]
         > = [
-          ...Object.values(get().subscriptionsByProvider).map(
-            (state) => [state, SUBSCRIPTIONS_FRESH_MS] as const,
+          ...subscriptionTargets.providerIds.map(
+            (id) =>
+              [
+                usageByTarget[usageTargetKey({ kind: "account", id })],
+                SUBSCRIPTIONS_FRESH_MS,
+              ] as const,
           ),
-          ...Object.values(get().subscriptionsByEngine).map(
-            (state) => [state, ENGINE_USAGE_REFRESH_MS] as const,
+          ...subscriptionTargets.engineIds.map(
+            (id) =>
+              [
+                usageByTarget[usageTargetKey({ kind: "engine", id })],
+                ENGINE_USAGE_REFRESH_MS,
+              ] as const,
           ),
         ]
         return (
           entries.length > 0 &&
           entries.every(([state, freshMs]) => {
+            if (state === undefined) return false
             const threshold = isTransientUnavailable(state)
               ? TRANSIENT_ERROR_STALE_MS
               : freshMs

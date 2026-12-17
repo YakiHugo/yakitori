@@ -219,7 +219,7 @@ export function WorkspaceLauncher({
             const unread =
               !chat.running &&
               chat.lastTurnStatus !== "failed" &&
-              hasUnreadReply(readSeqs, apiBase, chat)
+              hasUnreadReply(readSeqs, chat)
             return (
               <fieldset key={chat.id} aria-label={title}>
                 <button

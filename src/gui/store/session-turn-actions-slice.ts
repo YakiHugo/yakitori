@@ -739,10 +739,7 @@ export function createSessionTurnActions(
               (latest?.goal?.id === response.goal.id &&
                 latest.goal.objective === response.goal.objective))
           )
-            rememberGoalReviewer(
-              apiBase,
-              response.goal.reviewer ?? { kind: "self" },
-            )
+            rememberGoalReviewer(response.goal.reviewer ?? { kind: "self" })
           if (latest !== goalAtRequest) return
           goalSnapshots.set(input.sessionId, { goal: response.goal })
           applyGoal(input.sessionId, response.goal)

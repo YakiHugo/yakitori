@@ -112,19 +112,12 @@ export function SidebarActivityView() {
     projects.map((project) => [project.id, projectNameFor(project)]),
   )
   const sessions = useMemo(
-    () =>
-      collectActivitySessions(
-        sessionsByProject,
-        deletingIds,
-        readSeqs,
-        apiBase,
-      ),
-    [sessionsByProject, deletingIds, readSeqs, apiBase],
+    () => collectActivitySessions(sessionsByProject, deletingIds, readSeqs),
+    [sessionsByProject, deletingIds, readSeqs],
   )
   const sections = buildActivitySections({
     sessions,
     readSeqs,
-    apiBase,
     options,
     locale,
     t,
@@ -157,12 +150,12 @@ export function SidebarActivityView() {
             !deletingIds.has(session.id) &&
             matchesActivityFilter(session, options)
           ) {
-            entries.push(...attentionReadEntries(session, readSeqs, apiBase))
+            entries.push(...attentionReadEntries(session, readSeqs))
           }
         }
         cursor = page.nextCursor
       }
-      markManyRead(apiBase, entries)
+      markManyRead(entries)
     } catch (error) {
       if (!(error instanceof ApiRequestError)) throw error
       setReadError(error.message)
