@@ -1,7 +1,6 @@
 import { useId } from "react"
 import type {
   ApiRateLimits,
-  ApiSubscriptionProvider,
   ApiSubscriptionSummary,
 } from "../../protocol/application.ts"
 import type { Locale } from "../i18n/locale.ts"
@@ -15,6 +14,8 @@ import {
 import {
   formatBucketWindow,
   groupBuckets,
+  type UsageTarget,
+  usageTargetKey,
 } from "../lib/subscription-usage.ts"
 import { Button } from "./ui/button.tsx"
 import { AccountFinancials } from "./account-financials.tsx"
@@ -22,11 +23,10 @@ import { AccountFinancials } from "./account-financials.tsx"
 export function SubscriptionsSection() {
   const { t } = useTranslation()
   const navigate = useUiOverlayStore((state) => state.setProviderSettingsPage)
-  const states = useProvidersStore((state) => state.subscriptionsByProvider)
-  const engineStates = useProvidersStore((state) => state.subscriptionsByEngine)
+  const { providerIds, engineIds } = useProvidersStore(
+    (state) => state.subscriptionTargets,
+  )
   const error = useProvidersStore((state) => state.subscriptionsError)
-  const providerIds = Object.keys(states)
-  const engineIds = Object.keys(engineStates)
   return (
     <div className="subscription-list">
       {error ? <p role="alert">{error}</p> : null}
@@ -41,62 +41,37 @@ export function SubscriptionsSection() {
         </div>
       ) : null}
       {providerIds.map((provider) => (
-        <ProviderUsageCard
+        <TargetUsageCard
           key={provider}
-          provider={provider}
-          displayName={
-            states[provider]?.subscription?.displayName ?? t("Account usage")
-          }
+          target={{ kind: "account", id: provider }}
+          fallbackLabel={t("Account usage")}
         />
       ))}
       {engineIds.map((engineId) => (
-        <EngineUsageCard
+        <TargetUsageCard
           key={`engine:${engineId}`}
-          engineId={engineId}
-          displayName={
-            engineStates[engineId]?.subscription?.displayName ?? engineId
-          }
+          target={{ kind: "engine", id: engineId }}
+          fallbackLabel={engineId}
         />
       ))}
     </div>
   )
 }
 
-function EngineUsageCard({
-  engineId,
-  displayName,
+function TargetUsageCard({
+  target,
+  fallbackLabel,
 }: Readonly<{
-  engineId: string
-  displayName: string
+  target: UsageTarget
+  fallbackLabel: string
 }>) {
-  const state = useProvidersStore(
-    (store) => store.subscriptionsByEngine[engineId],
-  )
+  const key = usageTargetKey(target)
+  const state = useProvidersStore((store) => store.usageByTarget[key])
   if (!state) return null
   return (
     <SubscriptionUsageCard
-      provider={`engine-${engineId}`}
-      displayName={displayName}
-      state={state}
-    />
-  )
-}
-
-function ProviderUsageCard({
-  provider,
-  displayName,
-}: Readonly<{
-  provider: ApiSubscriptionProvider
-  displayName: string
-}>) {
-  const state = useProvidersStore(
-    (store) => store.subscriptionsByProvider[provider],
-  )
-  if (!state) return null
-  return (
-    <SubscriptionUsageCard
-      provider={provider}
-      displayName={displayName}
+      provider={target.kind === "engine" ? `engine-${target.id}` : target.id}
+      displayName={state.subscription?.displayName ?? fallbackLabel}
       state={state}
     />
   )

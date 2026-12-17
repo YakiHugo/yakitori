@@ -3226,9 +3226,9 @@ describe("model selection", () => {
       session_2: { provider: "kimi-code", model: "k2" },
     }
     expect(useSessionStore.getState().modelSelections).toEqual(expected)
-    expect(
-      JSON.parse(getClientState("modelSelections") ?? "{}"),
-    ).toEqual(expected)
+    expect(JSON.parse(getClientState("modelSelections") ?? "{}")).toEqual(
+      expected,
+    )
     expect(createInitialSessionState().modelSelections).toEqual(expected)
 
     useSessionStore.getState().setModelSelection("session_1", undefined)
@@ -3395,9 +3395,13 @@ describe("model selection", () => {
         .promise
     }
     useProvidersStore.setState({
-      subscriptionsByProvider: {
-        codex: { loading: false },
-        grok: {
+      subscriptionTargets: {
+        providerIds: ["codex", "grok", "kimi-code"],
+        engineIds: [],
+      },
+      usageByTarget: {
+        "account:codex": { loading: false },
+        "account:grok": {
           loading: false,
           updatedAt: 100,
           subscription: {
@@ -3407,7 +3411,7 @@ describe("model selection", () => {
             usage: { status: "unavailable" },
           },
         },
-        "kimi-code": { loading: false },
+        "account:kimi-code": { loading: false },
       },
     })
 
@@ -3435,15 +3439,14 @@ describe("model selection", () => {
     })
     await vi.waitFor(() => {
       expect(
-        useProvidersStore.getState().subscriptionsByProvider.codex?.loading,
+        useProvidersStore.getState().usageByTarget["account:codex"]?.loading,
       ).toBe(false)
     })
     expect(
-      useProvidersStore.getState().subscriptionsByProvider.grok?.loading,
+      useProvidersStore.getState().usageByTarget["account:grok"]?.loading,
     ).toBe(true)
     expect(
-      useProvidersStore.getState().subscriptionsByProvider["kimi-code"]
-        ?.loading,
+      useProvidersStore.getState().usageByTarget["account:kimi-code"]?.loading,
     ).toBe(true)
 
     pending.grok.reject(new Error("billing unavailable"))
@@ -3459,7 +3462,7 @@ describe("model selection", () => {
     await loading
 
     expect(
-      useProvidersStore.getState().subscriptionsByProvider.codex?.subscription,
+      useProvidersStore.getState().usageByTarget["account:codex"]?.subscription,
     ).toMatchObject({
       provider: "codex",
       plan: "pro",
@@ -3469,7 +3472,7 @@ describe("model selection", () => {
       },
     })
     expect(
-      useProvidersStore.getState().subscriptionsByProvider.grok,
+      useProvidersStore.getState().usageByTarget["account:grok"],
     ).toMatchObject({
       loading: false,
       error: "Could not update usage.",
@@ -3477,12 +3480,62 @@ describe("model selection", () => {
       subscription: { provider: "grok" },
     })
     expect(
-      useProvidersStore.getState().subscriptionsByProvider["kimi-code"],
+      useProvidersStore.getState().usageByTarget["account:kimi-code"],
     ).toMatchObject({
       loading: false,
       updatedAt: 123_457,
       subscription: { provider: "kimi-code" },
     })
+  })
+
+  it("marks subscriptions stale when an account changes availability or apiBase switches", async () => {
+    const now = Date.now()
+    useProvidersStore.setState({
+      accounts: [
+        {
+          name: "codex",
+          displayName: "Codex",
+          availability: "available",
+          models: [],
+        },
+      ],
+      subscriptionTargets: { providerIds: ["codex"], engineIds: [] },
+      usageByTarget: {
+        "account:codex": {
+          loading: false,
+          updatedAt: now,
+          subscription: {
+            provider: "codex",
+            displayName: "Codex",
+            availability: "available",
+            usage: { status: "unavailable" },
+          },
+        },
+      },
+    })
+    expect(useProvidersStore.getState().subscriptionsFresh()).toBe(true)
+
+    fakeRef.current.respond = (method) => {
+      if (method === "provider/list") {
+        return {
+          accounts: [
+            {
+              name: "codex",
+              displayName: "Codex",
+              availability: "requires_login",
+              models: [],
+            },
+          ],
+          providers: [],
+        }
+      }
+      return notFound()
+    }
+    await useProvidersStore.getState().loadProviders()
+    expect(
+      useProvidersStore.getState().usageByTarget["account:codex"],
+    ).toBeUndefined()
+    expect(useProvidersStore.getState().subscriptionsFresh()).toBe(false)
   })
 
   it("projects a sent prompt immediately and reconciles its durable admission", async () => {
@@ -4820,15 +4873,15 @@ describe("model selection", () => {
         defaultModel: useProvidersStore.getState().defaultModel,
       }),
     ).toEqual({ provider: "faux", model: "new-global-default" })
-    expect(
-      JSON.parse(getClientState("modelSelections") ?? "{}"),
-    ).toMatchObject({
-      session_1: {
-        provider: "codex",
-        model: "gpt-5.6-sol",
-        effort: "high",
+    expect(JSON.parse(getClientState("modelSelections") ?? "{}")).toMatchObject(
+      {
+        session_1: {
+          provider: "codex",
+          model: "gpt-5.6-sol",
+          effort: "high",
+        },
       },
-    })
+    )
   })
 
   it("restores the Session model before admitting its next input", async () => {

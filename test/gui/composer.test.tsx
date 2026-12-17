@@ -33,7 +33,10 @@ import {
 } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { removeThreadScope } from "../../src/gui/store/thread-scope-store.ts"
-import { selectWorkspacePresentation, useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
+import {
+  selectWorkspacePresentation,
+  useWorkspaceStore,
+} from "../../src/gui/store/workspace-store.ts"
 import {
   createEventEnvelope,
   EventType,
@@ -2039,7 +2042,7 @@ describe("goal command", () => {
       kind: "native",
       selection: { provider: "test", model: "review", effort: "high" },
     } as const
-    rememberGoalReviewer(useSessionStore.getState().apiBase, reviewer)
+    rememberGoalReviewer(reviewer)
     useSessionStore.setState({
       admitInput,
       setGoal,
@@ -2076,7 +2079,7 @@ describe("goal command", () => {
     ["paused", "self"],
   ] as const)("selects the reviewer for /goal text after a %s goal", async (status, expectedKind) => {
     const setGoal = vi.fn().mockResolvedValue(true)
-    rememberGoalReviewer(useSessionStore.getState().apiBase, {
+    rememberGoalReviewer({
       kind: "native",
       selection: { provider: "test", model: "preferred" },
     })
@@ -2675,9 +2678,7 @@ describe("model selector", () => {
         },
       ])
     })
-    expect(
-      JSON.parse(getClientState("modelSelections") ?? "{}"),
-    ).toEqual({
+    expect(JSON.parse(getClientState("modelSelections") ?? "{}")).toEqual({
       session_1: { provider: "openai", model: "gpt-5.1-codex", effort: "low" },
     })
 
@@ -2913,9 +2914,7 @@ describe("model selector", () => {
         speed: "fast",
       },
     })
-    expect(
-      JSON.parse(getClientState("modelSelections") ?? "{}"),
-    ).toEqual({
+    expect(JSON.parse(getClientState("modelSelections") ?? "{}")).toEqual({
       session_1: {
         provider: "codex",
         model: "gpt-5.6-sol",

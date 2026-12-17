@@ -11,9 +11,7 @@ import type { ApiSessionSummary } from "../../src/protocol/application.ts"
 import type { WorkbenchExternalSession } from "../../src/protocol/workbench.ts"
 
 const timestamp = "2026-12-11T08:00:00Z"
-const apiBase = "http://localhost"
 const view = {
-  apiBase,
   readSeqs: {},
   options: defaultActivityOptions,
   locale: "en",
@@ -144,8 +142,8 @@ it("keeps running parents in Active while routing idle parents with unseen side-
     ...view,
     sessions,
     readSeqs: {
-      [sessionReadKey(apiBase, "completed", "rollout_completed")]: 3,
-      [sessionReadKey(apiBase, "failed", "rollout_failed")]: 6,
+      [sessionReadKey("completed", "rollout_completed")]: 3,
+      [sessionReadKey("failed", "rollout_failed")]: 6,
     },
   })
   expect(read.active.map((session) => session.id)).toEqual([
@@ -174,10 +172,7 @@ it("clears failed and unread chats back to Pinned or date buckets as soon as the
 
   const before = buildActivitySections({ ...view, sessions })
   expect(before.active.map((s) => s.id)).toEqual(["pinned-active"])
-  expect(before.attention.map((s) => s.id)).toEqual([
-    "failed",
-    "pinned-unread",
-  ])
+  expect(before.attention.map((s) => s.id)).toEqual(["failed", "pinned-unread"])
   expect(before.pinned.map((s) => s.id)).toEqual(["pinned-idle"])
   expect(before.unreadAllEntries).toEqual([
     { sessionId: "failed", rolloutId: "rollout_failed", completionSeq: 7 },
@@ -192,8 +187,8 @@ it("clears failed and unread chats back to Pinned or date buckets as soon as the
     ...view,
     sessions,
     readSeqs: {
-      [sessionReadKey(apiBase, failed.id, failed.rolloutId)]: 7,
-      [sessionReadKey(apiBase, pinnedUnread.id, pinnedUnread.rolloutId)]: 5,
+      [sessionReadKey(failed.id, failed.rolloutId)]: 7,
+      [sessionReadKey(pinnedUnread.id, pinnedUnread.rolloutId)]: 5,
     },
   })
   expect(after.active.map((s) => s.id)).toEqual(["pinned-active"])
@@ -235,7 +230,7 @@ it("shows the active indicator only for live active sessions and ignores unread,
   ).toBe(true)
   const result = buildActivitySections({
     ...view,
-    sessions: collectActivitySessions(lists, new Set(), {}, apiBase),
+    sessions: collectActivitySessions(lists, new Set(), {}),
   })
   expect(result.active).toEqual([])
   expect(result.attention.map((session) => session.id)).toEqual([
@@ -253,7 +248,6 @@ it("keeps cached project rows on the timeline until the first global page is ava
     },
     new Set(),
     {},
-    apiBase,
   )
   expect(pending.map((session) => session.id)).toEqual(["cached"])
   const hydrated = collectActivitySessions(
@@ -263,7 +257,6 @@ it("keeps cached project rows on the timeline until the first global page is ava
     },
     new Set(),
     {},
-    apiBase,
   )
   expect(hydrated.map((session) => session.id)).toEqual(["recent"])
 })

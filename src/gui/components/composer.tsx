@@ -294,7 +294,9 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
               sessionId ?? (await useSessionStore.getState().createSession())
             if (goalSessionId === undefined) return
             if (goalCommand === "") {
-              if (useSessionStore.getState().selection.sessionId !== goalSessionId)
+              if (
+                useSessionStore.getState().selection.sessionId !== goalSessionId
+              )
                 return
               setPromptDraft(attachmentInputDraft(parts.attachments))
               openGoal("edit")
@@ -304,7 +306,6 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
               sessionId: goalSessionId,
               objective: goalCommand,
               reviewer: reviewerForGoal(
-                apiBase,
                 isTerminalGoal(selected?.goal) ? undefined : selected?.goal,
               ),
               status: "active",
@@ -339,7 +340,9 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       }
       attachmentError={attachmentError}
       onAttachmentError={setAttachmentError}
-      queuedTray={!busy && hasQueuedInputs ? <QueuedInputs embedded /> : undefined}
+      queuedTray={
+        !busy && hasQueuedInputs ? <QueuedInputs embedded /> : undefined
+      }
       notices={
         unconfirmedDelivery
           ? [

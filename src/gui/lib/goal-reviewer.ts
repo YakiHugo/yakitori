@@ -15,10 +15,7 @@ export function isTerminalGoal(goal: ThreadGoal | undefined): boolean {
   )
 }
 
-export function reviewerForGoal(
-  _apiBase: string,
-  goal: ThreadGoal | undefined,
-): GoalReviewer {
+export function reviewerForGoal(goal: ThreadGoal | undefined): GoalReviewer {
   // An older goal without a reviewer always follows its own session.
   if (goal) return goal.reviewer ?? { kind: "self" }
   try {
@@ -32,9 +29,6 @@ export function reviewerForGoal(
   return { kind: "self" }
 }
 
-export function rememberGoalReviewer(
-  _apiBase: string,
-  reviewer: GoalReviewer,
-) {
+export function rememberGoalReviewer(reviewer: GoalReviewer) {
   setClientState(GOAL_REVIEWER_KEY, JSON.stringify(reviewer))
 }

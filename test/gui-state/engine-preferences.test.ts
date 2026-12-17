@@ -1,6 +1,11 @@
 import "./setup-store-environment.ts"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import {
+  applyClientStateNotification,
+  hydrateClientState,
+  resetClientStateForTests,
+} from "../../src/gui/store/client-state-store.ts"
+import {
   answerEnginePermission,
   chooseNewEngine,
   clearEngineSelection,
@@ -760,4 +765,58 @@ it("parks the prompt and notifies the user if a background send after creation i
 
   await selectEngineSession(createdSession)
   expect(useEngineStore.getState().draft.text).toBe("keep my prompt")
+})
+
+it("updates cached engine preferences when client state hydrates or changes across windows", async () => {
+  resetClientStateForTests()
+  reopen()
+  chooseNewEngine(engine.id, project)
+
+  const sharedKey = JSON.stringify(["enginePreferences.v1", engine.id])
+  const approvalKey = JSON.stringify([
+    "engineApprovalMode.v1",
+    engine.id,
+    project.projectId,
+  ])
+
+  applyClientStateNotification(
+    {
+      changed: {
+        [sharedKey]: JSON.stringify([
+          { configId: "model", value: "fast" },
+          { configId: "mode", value: "yakitori:bypass" },
+        ]),
+        [approvalKey]: JSON.stringify([
+          { configId: "mode", value: "accept-edits" },
+        ]),
+      },
+    },
+    useSessionStore.getState().apiBase,
+  )
+
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([
+    { configId: "model", value: "fast", explicit: false },
+    { configId: "mode", value: "accept-edits", explicit: false },
+  ])
+
+  const respond = rpc.respond
+  rpc.respond = (method, params) => {
+    if (method === "clientState/read") {
+      return {
+        entries: {
+          [sharedKey]: JSON.stringify([{ configId: "model", value: "pro" }]),
+          [approvalKey]: JSON.stringify([
+            { configId: "mode", value: "default" },
+          ]),
+        },
+      }
+    }
+    return respond(method, params)
+  }
+  await hydrateClientState(useSessionStore.getState().apiBase)
+
+  expect(currentDraftEngineChoices(useEngineStore.getState())).toEqual([
+    { configId: "model", value: "pro", explicit: false },
+    { configId: "mode", value: "default", explicit: false },
+  ])
 })

@@ -161,7 +161,7 @@ export function useSideChatConversation({
       explicit: false,
     })) ??
     (descriptor && preferences
-      ? enginePreferences(descriptor, projectId, preferences, apiBase)
+      ? enginePreferences(descriptor, projectId, preferences)
       : [])
   const config = mergeEngineChoices(defaults, overrides)
   const activeTurnId = view?.activeTurnId
@@ -171,7 +171,6 @@ export function useSideChatConversation({
     external?.session.sideActivity?.latestFailureSeq ?? 0,
   )
   useVisibleSessionRead(
-    apiBase,
     sessionId,
     native?.rolloutId ?? external?.session.sideActivity?.rolloutId,
     sideReadSeq > 0 ? sideReadSeq : undefined,

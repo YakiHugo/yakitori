@@ -199,18 +199,22 @@ describe("sidebar", () => {
       },
     ] as const satisfies readonly ApiSubscriptionSummary[]
     useProvidersStore.setState({
-      subscriptionsByProvider: {
-        codex: {
+      subscriptionTargets: {
+        providerIds: ["codex", "grok", "kimi-code"],
+        engineIds: [],
+      },
+      usageByTarget: {
+        "account:codex": {
           subscription: subscriptions[0],
           loading: false,
           updatedAt: Date.now(),
         },
-        grok: {
+        "account:grok": {
           subscription: subscriptions[1],
           loading: true,
           updatedAt: Date.now(),
         },
-        "kimi-code": {
+        "account:kimi-code": {
           subscription: subscriptions[2],
           loading: false,
           updatedAt: Date.now(),
@@ -282,10 +286,14 @@ describe("sidebar", () => {
       usage: { status: "unavailable", reason: "not_supported" },
     }
     useProvidersStore.setState({
-      subscriptionsByProvider: {
-        codex: { loading: false },
-        grok: { loading: false },
-        "kimi-code": { subscription: kimi, loading: false },
+      subscriptionTargets: {
+        providerIds: ["codex", "grok", "kimi-code"],
+        engineIds: [],
+      },
+      usageByTarget: {
+        "account:codex": { loading: false },
+        "account:grok": { loading: false },
+        "account:kimi-code": { subscription: kimi, loading: false },
       },
       loadSubscriptions,
     })

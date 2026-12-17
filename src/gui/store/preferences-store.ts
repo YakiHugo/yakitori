@@ -59,14 +59,26 @@ let persistence: PreferencesPersistence = rpcPersistence
 let activeApiBase = resolveInitialApiBase()
 let pendingWrite = Promise.resolve()
 let hydrateGeneration = 0
+let hydrated = false
+
+type PreferencesSync = {
+  readonly apiBase: string
+  readonly stopSubscription: () => void
+  initialRead: Promise<Preferences> | undefined
+  refs: number
+}
+let activeSync: PreferencesSync | undefined
 
 export function setPreferencesPersistenceForTests(
   next?: PreferencesPersistence,
 ): void {
+  activeSync?.stopSubscription()
+  activeSync = undefined
   persistence = next ?? rpcPersistence
   activeApiBase = resolveInitialApiBase()
   pendingWrite = Promise.resolve()
   hydrateGeneration += 1
+  hydrated = false
 }
 
 type PreferencesStore = Preferences & {
@@ -83,7 +95,10 @@ export const usePreferencesStore = create<PreferencesStore>()((set, get) => ({
     activeApiBase = apiBase
     const generation = ++hydrateGeneration
     const loaded = await persistence.read(apiBase)
-    if (generation === hydrateGeneration) set(loaded)
+    if (generation === hydrateGeneration) {
+      hydrated = true
+      set(loaded)
+    }
     return loaded
   },
   updatePreferences(patch, apiBase = activeApiBase) {
@@ -110,4 +125,83 @@ function extractPreferences(state: Preferences): Preferences {
     notificationMode: state.notificationMode,
     notificationSound: state.notificationSound,
   }
+}
+
+export function ensurePreferencesSync(apiBase: string): Readonly<{
+  ready: Promise<Preferences>
+  stop(): void
+}> {
+  let sync: PreferencesSync
+  let ready: Promise<Preferences>
+  const runHydrate = () =>
+    usePreferencesStore.getState().hydratePreferences(apiBase)
+  if (activeSync?.apiBase === apiBase) {
+    sync = activeSync
+    sync.refs += 1
+    if (sync.initialRead !== undefined) {
+      ready = sync.initialRead
+    } else if (!hydrated) {
+      const read = runHydrate()
+      sync.initialRead = read
+      void read.then(
+        () => {
+          if (sync.initialRead === read) sync.initialRead = undefined
+        },
+        () => {
+          if (sync.initialRead === read) sync.initialRead = undefined
+        },
+      )
+      ready = read
+    } else {
+      ready = Promise.resolve(
+        extractPreferences(usePreferencesStore.getState()),
+      )
+    }
+  } else {
+    activeSync?.stopSubscription()
+    activeApiBase = apiBase
+    hydrated = false
+    const client = getAppRpcClient(apiBase)
+    const stopSubscription =
+      client.subscribeToConfigChanges?.(() => {
+        void usePreferencesStore
+          .getState()
+          .hydratePreferences(apiBase)
+          .catch(() => {})
+      }) ?? (() => {})
+    const read = runHydrate()
+    sync = {
+      apiBase,
+      stopSubscription,
+      initialRead: read,
+      refs: 1,
+    }
+    activeSync = sync
+    void read.then(
+      () => {
+        if (sync.initialRead === read) sync.initialRead = undefined
+      },
+      () => {
+        if (sync.initialRead === read) sync.initialRead = undefined
+      },
+    )
+    ready = read
+  }
+  let stopped = false
+  return {
+    ready,
+    stop() {
+      if (stopped) return
+      stopped = true
+      sync.refs = Math.max(0, sync.refs - 1)
+      if (sync.refs === 0 && activeSync === sync) {
+        activeSync = undefined
+        sync.stopSubscription()
+      }
+    },
+  }
+}
+
+export function startPreferencesSync(apiBase: string): () => void {
+  return ensurePreferencesSync(apiBase).stop
 }

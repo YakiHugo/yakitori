@@ -2,7 +2,6 @@ import { CircleAlert, CirclePause } from "lucide-react"
 import type { ReactNode } from "react"
 import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { useSessionStore } from "../store/renderer-stores.ts"
 import {
   hasUnreadReply,
   type SessionReadMark,
@@ -14,7 +13,6 @@ import { ActivitySpinner } from "./activity-spinner.tsx"
 export function unreadSessionEntries(
   session: WorkbenchSession,
   readSeqs: Readonly<Record<string, number>>,
-  apiBase: string,
 ): SessionReadMark[] {
   const external = "engineId" in session
   const entries = [
@@ -25,7 +23,7 @@ export function unreadSessionEntries(
   for (const entry of entries) {
     if (
       entry.latestCompletionSeq !== undefined &&
-      hasUnreadReply(readSeqs, apiBase, entry)
+      hasUnreadReply(readSeqs, entry)
     ) {
       unread.push({
         sessionId: entry.id,
@@ -40,7 +38,6 @@ export function unreadSessionEntries(
 function unseenFailureState(
   session: WorkbenchSession,
   readSeqs: Readonly<Record<string, number>>,
-  apiBase: string,
 ): Readonly<{ failed: boolean; marks: SessionReadMark[] }> {
   let failed = false
   const marks: SessionReadMark[] = []
@@ -49,7 +46,7 @@ function unseenFailureState(
       failed = true
     } else {
       const readSeq =
-        readSeqs[sessionReadKey(apiBase, session.id, session.rolloutId)] ?? 0
+        readSeqs[sessionReadKey(session.id, session.rolloutId)] ?? 0
       if (session.seq > readSeq) {
         failed = true
         marks.push({
@@ -66,8 +63,7 @@ function unseenFailureState(
       failed = true
       continue
     }
-    const readSeq =
-      readSeqs[sessionReadKey(apiBase, side.id, side.rolloutId)] ?? 0
+    const readSeq = readSeqs[sessionReadKey(side.id, side.rolloutId)] ?? 0
     if (side.latestFailureSeq > readSeq) {
       failed = true
       marks.push({
@@ -83,18 +79,16 @@ function unseenFailureState(
 export function attentionReadEntries(
   session: WorkbenchSession,
   readSeqs: Readonly<Record<string, number>>,
-  apiBase: string,
 ): SessionReadMark[] {
   return [
-    ...unreadSessionEntries(session, readSeqs, apiBase),
-    ...unseenFailureState(session, readSeqs, apiBase).marks,
+    ...unreadSessionEntries(session, readSeqs),
+    ...unseenFailureState(session, readSeqs).marks,
   ]
 }
 
 export function sessionActivityFlags(
   session: WorkbenchSession,
   readSeqs: Readonly<Record<string, number>> = {},
-  apiBase = "",
 ): Readonly<{
   waiting: boolean
   working: boolean
@@ -112,23 +106,20 @@ export function sessionActivityFlags(
       activity?.status === "running" ||
       children.some((side) => side.running),
     background: activity?.status === "background",
-    failed: unseenFailureState(session, readSeqs, apiBase).failed,
+    failed: unseenFailureState(session, readSeqs).failed,
   }
 }
 
 function resolveSessionStatus(
   session: WorkbenchSession,
   readSeqs: Readonly<Record<string, number>>,
-  apiBase: string,
 ) {
-  const flags = sessionActivityFlags(session, readSeqs, apiBase)
+  const flags = sessionActivityFlags(session, readSeqs)
   if (flags.waiting) return "waiting"
   if (flags.working) return "working"
   if (flags.background) return "background"
   if (flags.failed) return "failed"
-  return unreadSessionEntries(session, readSeqs, apiBase).length > 0
-    ? "unread"
-    : "idle"
+  return unreadSessionEntries(session, readSeqs).length > 0 ? "unread" : "idle"
 }
 
 export function UnreadDot() {
@@ -149,10 +140,9 @@ export function SessionStatus({
   idleIcon,
 }: Readonly<{ session: WorkbenchSession; idleIcon?: ReactNode }>) {
   const { t } = useTranslation()
-  const apiBase = useSessionStore((state) => state.apiBase)
   const external = "engineId" in session
   const status = useSessionReadStore(({ readSeqs }) =>
-    resolveSessionStatus(session, readSeqs, apiBase),
+    resolveSessionStatus(session, readSeqs),
   )
   const showIdleIcon = status === "idle" && idleIcon !== undefined
   const label = {

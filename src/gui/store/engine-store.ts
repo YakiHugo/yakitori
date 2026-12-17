@@ -40,9 +40,11 @@ import {
 } from "../lib/rpc-client.ts"
 import {
   getClientState,
+  listClientStateByPrefix,
   readActiveSessionRecord,
   removeClientState,
   setClientState,
+  subscribeClientState,
   writeActiveSessionRecord,
 } from "./client-state-store.ts"
 import { useNoticeStore } from "./notice-store.ts"
@@ -205,17 +207,16 @@ function draftKey(
   )
 }
 
-function preferenceKey(engineId: string, _apiBase?: string) {
+const ENGINE_PREFERENCES_KEY_PREFIX = '["enginePreferences.v1",'
+const ENGINE_APPROVAL_MODE_KEY_PREFIX = '["engineApprovalMode.v1",'
+
+function preferenceKey(engineId: string) {
   return JSON.stringify(["enginePreferences.v1", engineId])
 }
 
 // The client may answer approvals for this project. Never carry that decision
 // to another project along with engine-wide preferences like model or effort.
-function approvalModeKey(
-  engineId: string,
-  projectId: string | undefined,
-  _apiBase?: string,
-) {
+function approvalModeKey(engineId: string, projectId: string | undefined) {
   if (!projectId) return undefined
   return JSON.stringify(["engineApprovalMode.v1", engineId, projectId])
 }
@@ -224,12 +225,11 @@ export function enginePreferences(
   engine: EngineDescriptor,
   projectId: string | undefined,
   preferences: EngineState["enginePreferences"],
-  apiBase?: string,
 ) {
-  const shared = preferences[preferenceKey(engine.id, apiBase)] ?? []
+  const shared = preferences[preferenceKey(engine.id)] ?? []
   if (!engine.clientPermissionModes) return shared
   const mode = antigravityPermissionControl(engine.catalog?.controls ?? [])
-  const key = approvalModeKey(engine.id, projectId, apiBase)
+  const key = approvalModeKey(engine.id, projectId)
   const approval = key ? preferences[key] : undefined
   return [
     ...shared.filter(({ configId }) => configId !== "mode"),
@@ -316,6 +316,27 @@ function readEngineChoices(key: string) {
   return preferences
 }
 
+function readStoredEngineChoices(key: string): EngineConfigChoice[] {
+  const choices = readEngineChoices(key)
+  return key.startsWith(ENGINE_PREFERENCES_KEY_PREFIX)
+    ? choices.filter(({ value }) => value !== clientBypassMode)
+    : choices
+}
+
+function readAllStoredEnginePreferences(): EngineState["enginePreferences"] {
+  const next: Record<string, readonly EngineConfigChoice[]> = {}
+  for (const prefix of [
+    ENGINE_PREFERENCES_KEY_PREFIX,
+    ENGINE_APPROVAL_MODE_KEY_PREFIX,
+  ]) {
+    for (const suffix of Object.keys(listClientStateByPrefix(prefix))) {
+      const key = prefix + suffix
+      next[key] = readStoredEngineChoices(key)
+    }
+  }
+  return next
+}
+
 export function loadEnginePreferences(
   engineId: string,
   projectId: string | undefined,
@@ -323,17 +344,15 @@ export function loadEnginePreferences(
   const key = preferenceKey(engineId)
   const approval = approvalModeKey(engineId, projectId)
   const current = useEngineStore.getState().enginePreferences
-  if (current[key] && !approval) return
+  const shared = readStoredEngineChoices(key)
+  const approvalChoices = approval
+    ? readStoredEngineChoices(approval)
+    : undefined
   useEngineStore.setState({
     enginePreferences: {
       ...current,
-      [key]:
-        current[key] ??
-        readEngineChoices(key).filter(
-          ({ value }) => value !== clientBypassMode,
-        ),
-      // Another window may have revoked bypass since the last draft.
-      ...(approval ? { [approval]: readEngineChoices(approval) } : {}),
+      [key]: shared,
+      ...(approval && approvalChoices ? { [approval]: approvalChoices } : {}),
     },
   })
 }
@@ -1328,7 +1347,9 @@ export async function sendEngineInput(
           newSubmission.requestId
       )
         removeClientState(pendingKey(newSubmission.sessionId))
-      const busyMessage = translate("The server is busy. Try again in a moment.")
+      const busyMessage = translate(
+        "The server is busy. Try again in a moment.",
+      )
       if (isForeground) {
         const current = useEngineStore.getState()
         useEngineStore.setState({
@@ -1570,3 +1591,26 @@ export async function configureEngineSession(configId: string, value: string) {
       pendingModeChanges.delete(approval)
   }
 }
+
+subscribeClientState((changedKeys) => {
+  if (changedKeys === undefined) {
+    useEngineStore.setState({
+      enginePreferences: readAllStoredEnginePreferences(),
+    })
+    return
+  }
+  const relevant = [...changedKeys].filter(
+    (key) =>
+      key.startsWith(ENGINE_PREFERENCES_KEY_PREFIX) ||
+      key.startsWith(ENGINE_APPROVAL_MODE_KEY_PREFIX),
+  )
+  if (relevant.length === 0) return
+  useEngineStore.setState((state) => {
+    const next = { ...state.enginePreferences }
+    for (const key of relevant) {
+      if (getClientState(key) === undefined) delete next[key]
+      else next[key] = readStoredEngineChoices(key)
+    }
+    return { enginePreferences: next }
+  })
+})

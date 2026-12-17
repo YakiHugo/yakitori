@@ -15,6 +15,14 @@ let hydratingCount = 0
 let writeChain = Promise.resolve()
 let hydrateGeneration = 0
 
+type ClientStateSync = {
+  readonly apiBase: string
+  readonly stopSubscription: () => void
+  initialRead: Promise<Readonly<Record<string, string>>> | undefined
+  refs: number
+}
+let activeSync: ClientStateSync | undefined
+
 const listeners = new Set<(changedKeys?: ReadonlySet<string>) => void>()
 
 function emitChange(changedKeys?: ReadonlySet<string>): void {
@@ -183,15 +191,75 @@ export function applyClientStateNotification(
   if (changed.size > 0) emitChange(changed)
 }
 
+export function ensureClientStateSync(apiBase: string): Readonly<{
+  ready: Promise<Readonly<Record<string, string>>>
+  stop(): void
+}> {
+  let sync: ClientStateSync
+  let ready: Promise<Readonly<Record<string, string>>>
+  if (activeSync?.apiBase === apiBase) {
+    sync = activeSync
+    sync.refs += 1
+    if (sync.initialRead !== undefined) {
+      ready = sync.initialRead
+    } else if (!hydrated) {
+      const read = hydrateClientState(apiBase)
+      sync.initialRead = read
+      void read.then(
+        () => {
+          if (sync.initialRead === read) sync.initialRead = undefined
+        },
+        () => {
+          if (sync.initialRead === read) sync.initialRead = undefined
+        },
+      )
+      ready = read
+    } else {
+      ready = Promise.resolve(entries)
+    }
+  } else {
+    activeSync?.stopSubscription()
+    activeApiBase = apiBase
+    const client = getAppRpcClient(apiBase)
+    const stopSubscription =
+      client.subscribeToClientStateChanges?.((notification) => {
+        applyClientStateNotification(notification, apiBase)
+      }) ?? (() => {})
+    const read = hydrateClientState(apiBase)
+    sync = {
+      apiBase,
+      stopSubscription,
+      initialRead: read,
+      refs: 1,
+    }
+    activeSync = sync
+    void read.then(
+      () => {
+        if (sync.initialRead === read) sync.initialRead = undefined
+      },
+      () => {
+        if (sync.initialRead === read) sync.initialRead = undefined
+      },
+    )
+    ready = read
+  }
+  let stopped = false
+  return {
+    ready,
+    stop() {
+      if (stopped) return
+      stopped = true
+      sync.refs = Math.max(0, sync.refs - 1)
+      if (sync.refs === 0 && activeSync === sync) {
+        activeSync = undefined
+        sync.stopSubscription()
+      }
+    },
+  }
+}
+
 export function startClientStateSync(apiBase: string): () => void {
-  activeApiBase = apiBase
-  const client = getAppRpcClient(apiBase)
-  void hydrateClientState(apiBase).catch(() => {})
-  return (
-    client.subscribeToClientStateChanges?.((notification) => {
-      applyClientStateNotification(notification, apiBase)
-    }) ?? (() => {})
-  )
+  return ensureClientStateSync(apiBase).stop
 }
 
 export function subscribeClientState(
@@ -240,6 +308,8 @@ export function writeActiveSessionRecord(
 export function resetClientStateForTests(
   initial: Readonly<Record<string, string>> = {},
 ): void {
+  activeSync?.stopSubscription()
+  activeSync = undefined
   activeApiBase = undefined
   entries = Object.create(null)
   for (const [key, value] of Object.entries(initial)) {

@@ -241,7 +241,7 @@ function GoalForm({ session }: Readonly<{ session: ApiSessionDetail }>) {
   }>(scope, "goal.edits", {})
   const savedObjective = session.goal?.objective ?? ""
   const savedBudget = session.goal?.tokenBudget?.toString() ?? ""
-  const savedReviewer = reviewerForGoal(apiBase, session.goal)
+  const savedReviewer = reviewerForGoal(session.goal)
   const draft = edits.objective ?? savedObjective
   const budgetDraft = edits.budget ?? savedBudget
   const requested = edits.reviewer ?? savedReviewer

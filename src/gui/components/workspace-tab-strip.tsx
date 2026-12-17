@@ -2,7 +2,6 @@ import { CircleAlert, Ellipsis, LoaderCircle, Plus, X } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { ApiSideChatSummary } from "../../protocol/application.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { useSessionStore } from "../store/renderer-stores.ts"
 import {
   hasUnreadReply,
   useSessionReadStore,
@@ -30,7 +29,6 @@ export function WorkspaceTabStrip({
   onManageChat?(id: string, action: "promote" | "delete"): void
 }>) {
   const { t } = useTranslation()
-  const apiBase = useSessionStore((state) => state.apiBase)
   const reads = useSessionReadStore((state) => state.readSeqs)
   const [menu, setMenu] = useState<string>()
   const actions = useRef<HTMLDivElement>(null)
@@ -104,8 +102,7 @@ export function WorkspaceTabStrip({
             : activity?.lastTurnStatus === "failed"
               ? t("Failed")
               : undefined
-          const unread =
-            activity && !status && hasUnreadReply(reads, apiBase, activity)
+          const unread = activity && !status && hasUnreadReply(reads, activity)
           const selected = id === activeId
           return (
             <div

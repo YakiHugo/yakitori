@@ -166,7 +166,6 @@ describe("sidebar activity grouping logic", () => {
     const result = buildActivitySections({
       sessions,
       readSeqs: {},
-      apiBase: "http://127.0.0.1:4173",
       options: defaultActivityOptions,
       now,
       locale: "zh-CN",
@@ -290,16 +289,15 @@ describe("sidebar Activity View UI", () => {
     ).toISOString()
     const selectSession = vi.fn(async (id: string) => {
       useSessionStore.setState({ selection: { sessionId: id } })
-      const apiBase = useSessionStore.getState().apiBase
       if (id === "s_unread") {
         useSessionReadStore
           .getState()
-          .markRead(apiBase, "s_unread", "rollout_s_unread", 4)
+          .markRead("s_unread", "rollout_s_unread", 4)
       }
       if (id === "s_failed") {
         useSessionReadStore
           .getState()
-          .markRead(apiBase, "s_failed", "rollout_s_failed", 6)
+          .markRead("s_failed", "rollout_s_failed", 6)
       }
     })
     useSessionStore.setState({ selectSession })
@@ -367,9 +365,7 @@ describe("sidebar Activity View UI", () => {
         { name: "Unread from yesterday" },
       ),
     )
-    expect(
-      screen.queryByRole("region", { name: "Needs attention" }),
-    ).toBeNull()
+    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull()
     expect(
       within(screen.getByRole("region", { name: "Active" })).getByText(
         "No active sessions",
@@ -426,9 +422,7 @@ describe("sidebar Activity View UI", () => {
     await user.click(screen.getByRole("menuitem", { name: "Mark all as read" }))
 
     // All unread/failed chats leave Needs attention immediately.
-    expect(
-      screen.queryByRole("region", { name: "Needs attention" }),
-    ).toBeNull()
+    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull()
     expect(screen.getByText("No active sessions")).toBeDefined()
 
     // New unread reply arrives; Shift+Escape clears it immediately.
@@ -454,9 +448,7 @@ describe("sidebar Activity View UI", () => {
     ).toBeDefined()
 
     fireEvent.keyDown(window, { key: "Escape", shiftKey: true })
-    expect(
-      screen.queryByRole("region", { name: "Needs attention" }),
-    ).toBeNull()
+    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull()
     expect(screen.getByText("No active sessions")).toBeDefined()
   })
 
@@ -504,12 +496,7 @@ describe("sidebar Activity View UI", () => {
     act(() => {
       useSessionReadStore
         .getState()
-        .markRead(
-          useSessionStore.getState().apiBase,
-          readCandidate.id,
-          readCandidate.rolloutId,
-          2,
-        )
+        .markRead(readCandidate.id, readCandidate.rolloutId, 2)
       useSidebarStore.setState({
         projects: [project("a", "alpha"), project("b", "beta")],
         sessionsByProject: {
@@ -642,7 +629,7 @@ describe("sidebar Activity View UI", () => {
     const apiBase = useSessionStore.getState().apiBase
     const unread = (
       s: Pick<ApiSessionSummary, "id" | "rolloutId" | "latestCompletionSeq">,
-    ) => hasUnreadReply(useSessionReadStore.getState().readSeqs, apiBase, s)
+    ) => hasUnreadReply(useSessionReadStore.getState().readSeqs, s)
     const request = vi
       .spyOn(getAppRpcClient(apiBase), "request")
       .mockResolvedValueOnce({ sessions: [tail], nextCursor: "last" })
@@ -711,11 +698,7 @@ describe("sidebar Activity View UI", () => {
     fireEvent.keyDown(window, { key: "Escape", shiftKey: true })
     await waitFor(() =>
       expect(
-        hasUnreadReply(
-          useSessionReadStore.getState().readSeqs,
-          apiBase,
-          pinned,
-        ),
+        hasUnreadReply(useSessionReadStore.getState().readSeqs, pinned),
       ).toBe(false),
     )
     expect(region.getByText("Older pinned chat")).toBeDefined()
@@ -810,9 +793,7 @@ describe("sidebar Activity View UI", () => {
     )
     await user.click(screen.getByRole("menuitemradio", { name: "Active" }))
     expect(screen.queryByRole("region", { name: "Active" })).toBeNull()
-    expect(
-      screen.queryByRole("region", { name: "Needs attention" }),
-    ).toBeNull()
+    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull()
     expect(
       within(screen.getByRole("region", { name: "Pinned" })).getByRole(
         "button",
@@ -842,7 +823,6 @@ describe("sidebar Activity View UI", () => {
   })
 
   it("clears failed status indicator on a viewed session via read watermark", async () => {
-    const apiBase = useSessionStore.getState().apiBase
     const failed = nativeSession("s_err", "Failed task", {
       status: "failed",
       seq: 8,
@@ -860,7 +840,7 @@ describe("sidebar Activity View UI", () => {
     act(() => {
       useSessionReadStore.setState({
         readSeqs: {
-          [sessionReadKey(apiBase, failed.id, failed.rolloutId)]: 8,
+          [sessionReadKey(failed.id, failed.rolloutId)]: 8,
         },
       })
     })
