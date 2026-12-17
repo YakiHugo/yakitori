@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useContext } from "react"
+import type { InputContent } from "../../protocol/user-input.ts"
 import type { ExecutionEntry } from "../execution-view.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 import { selectCurrentThreadId } from "../store/session-state.ts"
@@ -19,6 +20,9 @@ export type ConversationScope = {
   workspaceRoot: string | undefined
   capabilities: ConversationCapabilities
   interactiveQuestions: boolean
+  canEditInput?(inputId: string): boolean
+  editBusy?: boolean
+  onEditInput?(inputId: string, content: InputContent): Promise<void>
   renderApproval?(
     entry: Extract<ExecutionEntry, { kind: "permission" }>,
   ): ReactNode

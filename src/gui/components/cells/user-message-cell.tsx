@@ -103,11 +103,16 @@ export function UserMessageCell({
   queued: boolean
 }>) {
   const { t } = useTranslation()
-  const busy = useSessionStore((state) => state.busy)
-  const { sessionId, threadId, apiBase, capabilities } = useConversationScope()
-  const { editable } = capabilities
-  const goalInputId = useSessionStore(
-    (state) => state.selectedSession?.goal?.inputId,
+  const scope = useConversationScope()
+  const { sessionId, threadId, apiBase, capabilities } = scope
+  const storeBusy = useSessionStore((state) => state.busy)
+  const busy = scope.editBusy ?? storeBusy
+  const editable =
+    capabilities.editable && (scope.canEditInput?.(entry.inputId) ?? true)
+  const goalInputId = useSessionStore((state) =>
+    state.selectedSession?.id === sessionId
+      ? state.selectedSession?.goal?.inputId
+      : undefined,
   )
   const sentAsGoal =
     editable && goalInputId !== undefined && goalInputId === entry.inputId
@@ -133,6 +138,13 @@ export function UserMessageCell({
   }, [editing])
   const contextAttachments = entry.contextAttachments ?? []
   const displayParts = entry.replayedParts ?? inputDisplayParts(entry.content)
+  const submitEdit = () => {
+    if ((!hasInputDraft(edited) && contextAttachments.length === 0) || busy)
+      return
+    const content = inputContent(edited)
+    if (scope.onEditInput) void scope.onEditInput(entry.inputId, content)
+    else void revertSession(entry.inputId, "edit", content)
+  }
 
   return (
     <div className="group flex flex-col items-end gap-1.5">
@@ -246,12 +258,7 @@ export function UserMessageCell({
           className="conversation-inline-edit w-full rounded-2xl bg-muted p-4"
           onSubmit={(event) => {
             event.preventDefault()
-            if (
-              (!hasInputDraft(edited) && contextAttachments.length === 0) ||
-              busy
-            )
-              return
-            void revertSession(entry.inputId, "edit", inputContent(edited))
+            submitEdit()
           }}
         >
           <PromptEditor
@@ -286,15 +293,7 @@ export function UserMessageCell({
                 !event.altKey &&
                 (sendShortcut === "enter" || event.metaKey || event.ctrlKey)
               ) {
-                if (
-                  !busy &&
-                  (hasInputDraft(edited) || contextAttachments.length > 0)
-                )
-                  void revertSession(
-                    entry.inputId,
-                    "edit",
-                    inputContent(edited),
-                  )
+                submitEdit()
                 return true
               }
               return false

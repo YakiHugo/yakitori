@@ -2268,7 +2268,7 @@ test("side chat history survives closing, reopening and promotion", async ({
     ).toBeVisible()
     await expect(
       side.getByRole("button", { name: "Edit & resubmit" }),
-    ).toHaveCount(0)
+    ).toHaveCount(1)
     const source = sideResponse.locator(
       "xpath=ancestor::*[@data-context-session-id][1]",
     )
@@ -2287,6 +2287,9 @@ test("side chat history survives closing, reopening and promotion", async ({
     await expect(
       side.getByText("Hello from faux.", { exact: true }),
     ).toHaveCount(2)
+    await expect(
+      side.getByRole("button", { name: "Edit & resubmit" }),
+    ).toHaveCount(1)
     await page
       .getByRole("button", { name: "Close Side chat", exact: true })
       .click()

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   acpModelDependencies,
   isAcpModelControl,
@@ -8,7 +8,7 @@ import {
 import type { EngineConfigChoice } from "../../protocol/engine.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
-import type { InputDraft } from "../../protocol/user-input.ts"
+import type { InputContent, InputDraft } from "../../protocol/user-input.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
@@ -63,6 +63,8 @@ export function useSideChatConversation({
   const [error, setError] = useState<string>()
   const [stopping, setStopping] = useState<string>()
   const [resolving, setResolving] = useState<string>()
+  const [reverting, setReverting] = useState(false)
+  const revertingRef = useRef(false)
   // The draft inherits its model when the tab opens, before the fork exists.
   const [selection, setSelection] = useState<ModelSelection | undefined>(() => {
     if (sessionId || engineId) return undefined
@@ -196,6 +198,29 @@ export function useSideChatConversation({
     },
   })
   const isStopping = !!activeTurnId && activeTurnId === stopping
+  const onEditInput = async (atInputId: string, content: InputContent) => {
+    if (!sessionId || engineId || revertingRef.current || submission.pending)
+      return
+    revertingRef.current = true
+    setReverting(true)
+    setError(undefined)
+    try {
+      const response = await client.request("session/revert", {
+        sessionId,
+        atInputId,
+        reason: "edit",
+        content,
+        ...(selectedModel ? { modelSelection: selectedModel } : {}),
+      })
+      if (session.latestRolloutId() !== response.session.rolloutId)
+        session.resync()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      revertingRef.current = false
+      setReverting(false)
+    }
+  }
   const onCancel = async () => {
     if (!sessionId || !activeTurnId || isStopping) return
     setError(undefined)
@@ -287,8 +312,12 @@ export function useSideChatConversation({
       }
     : {
         kind: "native" as const,
+        historyRevision: session.historyRevision,
         history: session.history,
         loadTurnActivity: session.loadTurnActivity,
+        canEditInput: (inputId: string) => session.ownInputIds.has(inputId),
+        editBusy: submission.pending || reverting,
+        onEditInput,
         model: selectedModel,
         preview,
         changeModel: setSelection,
@@ -336,7 +365,9 @@ export function useSideChatConversation({
     pending: submission.pending,
     startingInput: submission.startingInput,
     submissionBlocked:
-      submission.anchorFailed || (!!sourceSessionId && !!sessionId && !view),
+      submission.anchorFailed ||
+      reverting ||
+      (!!sourceSessionId && !!sessionId && !view),
     activeTurnId,
     isStopping,
     onSubmit: (parts: InputDraft, mode?: "auto" | "queue") => {

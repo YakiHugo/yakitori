@@ -283,6 +283,7 @@ export function SideChatPanel({
         <NativeConversationPane
           {...surface}
           sessionTitle={tab.title}
+          historyRevision={pane.historyRevision}
           scope={{
             sessionId,
             threadId,
@@ -290,10 +291,13 @@ export function SideChatPanel({
             workspaceRoot,
             loadTurnActivity: pane.loadTurnActivity,
             capabilities: {
-              editable: false,
+              editable: true,
               supportsContextExcerpts: true,
               historyOwnership: "canonical",
             },
+            canEditInput: pane.canEditInput,
+            editBusy: pane.editBusy,
+            onEditInput: pane.onEditInput,
             interactiveQuestions: false,
           }}
           view={view}
