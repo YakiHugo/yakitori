@@ -37,10 +37,6 @@ export function createTurnId(): string {
   return createPrefixedId(IdPrefix.Turn)
 }
 
-export function isIdWithPrefix(value: string, prefix: IdPrefix): boolean {
-  return value.startsWith(`${prefix}_`)
-}
-
 export function isGeneratedSessionId(value: string): boolean {
   return /^session_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
     value,

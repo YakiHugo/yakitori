@@ -7,12 +7,6 @@ import { validateModelImage } from "../models/prepare-model-image.ts"
 
 export const rekaVisionModel = "reka-edge-2603"
 
-export function isRekaEndpoint(baseURL: string): boolean {
-  return (
-    URL.parse(baseURL)?.href.replace(/\/$/, "") === "https://api.reka.ai/v1"
-  )
-}
-
 // Hosted API contracts, checked 2026-11-03 (not the self-hosted vLLM defaults):
 // https://docs.reka.ai/chat/models
 // https://docs.reka.ai/chat/multimodal

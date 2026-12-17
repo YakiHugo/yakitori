@@ -14,16 +14,6 @@ import { removeUpdateDirectory } from "./update-filesystem.ts"
 
 const exec = promisify(execFile)
 
-export type DesktopUpdateInstallerConfig = {
-  parentPid: number
-  preparedAppPath: string
-  targetAppPath: string
-  logPath?: string
-  relaunchArgs?: string[]
-  cleanupDirectory?: string
-  resultPath?: string
-}
-
 async function run(
   command: string,
   args: string[],
