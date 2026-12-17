@@ -20,7 +20,8 @@
 }
 .selection-actions button:hover,
 .context-excerpt-pill:hover,
-.context-excerpt-popover button:hover {
+.context-excerpt-source:hover,
+.context-excerpt-icon:not(.context-excerpt-save):hover:enabled {
   background: var(--accent);
 }
 .selection-actions-divider {

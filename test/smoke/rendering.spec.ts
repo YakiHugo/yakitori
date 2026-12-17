@@ -1259,6 +1259,45 @@ test("selected text opens a source comment and keeps the composer draft across n
     expect(editorBounds.y).toBeGreaterThanOrEqual(8)
     expect(editorBounds.y + editorBounds.height).toBeLessThanOrEqual(692)
   }
+  const saveComment = narrowEditor.getByRole("button", {
+    name: "Save comment",
+    exact: true,
+  })
+  const removeComment = narrowEditor.getByRole("button", {
+    name: "Remove excerpt 2",
+    exact: true,
+  })
+  const saveStyleBeforeHover = await saveComment.evaluate((element) => {
+    const style = getComputedStyle(element)
+    return { backgroundColor: style.backgroundColor, opacity: style.opacity }
+  })
+  await removeComment.hover()
+  await expect
+    .poll(() =>
+      removeComment.evaluate(
+        (element) => getComputedStyle(element).backgroundColor,
+      ),
+    )
+    .not.toBe("rgba(0, 0, 0, 0)")
+  await saveComment.hover()
+  await expect
+    .poll(() =>
+      saveComment.evaluate((element) => {
+        const style = getComputedStyle(element)
+        return {
+          backgroundColor: style.backgroundColor,
+          opacity: style.opacity,
+        }
+      }),
+    )
+    .toEqual({
+      backgroundColor: saveStyleBeforeHover.backgroundColor,
+      opacity: "0.85",
+    })
+  await narrowEditor.screenshot({
+    path: testInfo.outputPath("annotation-editor-save-hover-dark.png"),
+    animations: "disabled",
+  })
   await page.screenshot({
     path: testInfo.outputPath("annotation-editor-dark-narrow.png"),
     animations: "disabled",
