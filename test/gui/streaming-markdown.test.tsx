@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { Plugin } from "unified"
 import { afterEach, expect, it, vi } from "vitest"
 import { MarkdownView } from "../../src/gui/components/markdown.tsx"
+import { TranscriptDisclosureContent } from "../../src/gui/components/transcript-disclosure.tsx"
 import { markdownRemarkPlugins } from "../../src/shared/markdown-plugins.ts"
 
 afterEach(() => {
@@ -66,6 +67,27 @@ it("shows the leading update immediately and keeps flushing during a burst", () 
     vi.advanceTimersByTime(50)
   })
   expect(container.textContent).toBe("ABCDEF")
+})
+
+it("suspends a queued update when an enclosing disclosure closes", () => {
+  vi.useFakeTimers()
+  const view = (text: string, open: boolean) => (
+    <TranscriptDisclosureContent id="activity" open={open}>
+      <TranscriptDisclosureContent id="reasoning" open>
+        <MarkdownView text={text} streaming />
+      </TranscriptDisclosureContent>
+    </TranscriptDisclosureContent>
+  )
+  const { container, rerender } = render(view("A", true))
+  rerender(view("AB", true))
+  rerender(view("ABC", true))
+  rerender(view("ABC", false))
+  act(() => {
+    vi.advanceTimersByTime(100)
+  })
+  expect(container.textContent).toBe("AB")
+  rerender(view("ABCD", true))
+  expect(container.textContent).toBe("ABCD")
 })
 
 it("cancels pending text on replacement and immediately settles the authoritative final Markdown", () => {

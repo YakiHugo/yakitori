@@ -63,6 +63,7 @@ import {
 import { MarkdownTable } from "./markdown-table.tsx"
 import { MermaidDiagram } from "./mermaid-diagram.tsx"
 import { CopyIconButton } from "./response-actions.tsx"
+import { TranscriptVisibilityContext } from "./transcript-disclosure.tsx"
 
 // Model streams commonly deliver several deltas within one animation window;
 // this brief quiet period coalesces them while keeping completed blocks prompt.
@@ -558,19 +559,22 @@ function useMarkdownSections(
   text: string,
   enabled: boolean,
 ): MarkdownFrame["sections"] {
+  const visible = useContext(TranscriptVisibilityContext)
   const [frame, setFrame] = useState(() =>
     enabled ? streamingFrame(text) : undefined,
   )
   const lastInput = useRef(text)
   const lastFlush = useRef<number | undefined>(undefined)
   useLayoutEffect(() => {
-    const appended = text.startsWith(lastInput.current)
-    lastInput.current = text
-    if (!enabled) {
+    // Closed disclosures retain their children. Cancel queued work and
+    // show the latest text immediately when the disclosure reopens.
+    if (!enabled || !visible) {
       lastFlush.current = undefined
-      if (frame) setFrame(undefined)
+      if (!enabled && frame) setFrame(undefined)
       return
     }
+    const appended = text.startsWith(lastInput.current)
+    lastInput.current = text
     if (frame?.text === text) return
     function flush() {
       lastFlush.current = performance.now()
@@ -584,7 +588,7 @@ function useMarkdownSections(
     }
     const timer = window.setTimeout(flush, remaining)
     return () => window.clearTimeout(timer)
-  }, [text, enabled, frame])
+  }, [text, enabled, visible, frame])
 
   return enabled && frame ? frame.sections : [{ offset: 0, text }]
 }
