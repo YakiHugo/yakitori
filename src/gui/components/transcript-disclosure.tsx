@@ -1,4 +1,6 @@
-import { type ReactNode, useState } from "react"
+import { createContext, type ReactNode, useContext, useState } from "react"
+
+export const TranscriptVisibilityContext = createContext(true)
 
 // Transcript content can contain expensive Markdown and diff trees. Mount it
 // on first use, then hide it without replaying layout animations or discarding
@@ -16,6 +18,7 @@ export function TranscriptDisclosureContent({
   children: ReactNode
   refreshWhenClosed?: boolean
 }>) {
+  const parentVisible = useContext(TranscriptVisibilityContext)
   const [rendered, setRendered] = useState(() => (open ? children : null))
   // Keep the last visible tree while closed: stream deltas should not parse
   // hidden Markdown. Reopening reconciles it with the latest content.
@@ -28,7 +31,9 @@ export function TranscriptDisclosureContent({
     setRendered(children)
   return (
     <div id={id} className={className} hidden={!open} aria-hidden={!open}>
-      {rendered}
+      <TranscriptVisibilityContext value={open && parentVisible}>
+        {rendered}
+      </TranscriptVisibilityContext>
     </div>
   )
 }

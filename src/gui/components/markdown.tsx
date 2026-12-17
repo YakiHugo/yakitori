@@ -3,11 +3,14 @@ import { Globe } from "lucide-react"
 import type { MouseEvent, ReactNode } from "react"
 import {
   createContext,
+  Fragment,
   isValidElement,
   memo,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react"
 import type { Components, ExtraProps } from "react-markdown"
@@ -38,7 +41,10 @@ import {
   type InlineCitation,
 } from "../lib/markdown-citations.ts"
 import { openFileTarget, openUrlTarget } from "../lib/open-resource.ts"
-import { createStreamingMarkdownPlugin } from "../lib/streaming-markdown.ts"
+import {
+  type MarkdownFrame,
+  streamingFrame,
+} from "../lib/streaming-markdown.ts"
 import {
   type BundledLanguage,
   normalizeLanguage,
@@ -57,6 +63,7 @@ import {
 import { MarkdownTable } from "./markdown-table.tsx"
 import { MermaidDiagram } from "./mermaid-diagram.tsx"
 import { CopyIconButton } from "./response-actions.tsx"
+import { TranscriptVisibilityContext } from "./transcript-disclosure.tsx"
 
 // Model streams commonly deliver several deltas within one animation window;
 // this brief quiet period coalesces them while keeping completed blocks prompt.
@@ -129,7 +136,7 @@ function highlight(
   }
 }
 
-function FencedCode({
+const FencedCode = memo(function FencedCode({
   code,
   language,
 }: {
@@ -174,7 +181,7 @@ function FencedCode({
       )}
     </div>
   )
-}
+})
 
 function MarkdownPre({
   node,
@@ -544,6 +551,75 @@ function createMarkdownComponents(
   }
 }
 
+// Limit continuous bursts to 20 display updates/s. A quiet stream pays no
+// delay, and the deadline is measured from the last flush, not the last token.
+const streamIntervalMs = 50
+
+function useMarkdownSections(
+  text: string,
+  enabled: boolean,
+): MarkdownFrame["sections"] {
+  const visible = useContext(TranscriptVisibilityContext)
+  const [frame, setFrame] = useState(() =>
+    enabled ? streamingFrame(text) : undefined,
+  )
+  const lastInput = useRef(text)
+  const lastFlush = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    // Closed disclosures retain their children. Cancel queued work and
+    // show the latest text immediately when the disclosure reopens.
+    if (!enabled || !visible) {
+      lastFlush.current = undefined
+      if (!enabled && frame) setFrame(undefined)
+      return
+    }
+    const appended = text.startsWith(lastInput.current)
+    lastInput.current = text
+    if (frame?.text === text) return
+    function flush() {
+      lastFlush.current = performance.now()
+      setFrame(streamingFrame(text, appended ? frame : undefined))
+    }
+    const remaining =
+      (lastFlush.current ?? 0) + streamIntervalMs - performance.now()
+    if (!appended || lastFlush.current === undefined || remaining <= 0) {
+      flush()
+      return
+    }
+    const timer = window.setTimeout(flush, remaining)
+    return () => window.clearTimeout(timer)
+  }, [text, enabled, visible, frame])
+
+  return enabled && frame ? frame.sections : [{ offset: 0, text }]
+}
+
+const MarkdownSection = memo(function MarkdownSection({
+  text,
+  streaming,
+  components,
+  remarkPlugins,
+  rehypePlugins,
+}: Readonly<{
+  text: string
+  streaming: boolean
+  components: Components
+  remarkPlugins: PluggableList
+  rehypePlugins: PluggableList
+}>) {
+  return (
+    <MarkdownStreamingSourceContext value={streaming ? text : undefined}>
+      <Markdown
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={rehypePlugins}
+        components={components}
+        urlTransform={markdownUrlTransform}
+      >
+        {text}
+      </Markdown>
+    </MarkdownStreamingSourceContext>
+  )
+})
+
 export const MarkdownView = memo(function MarkdownView({
   text,
   className,
@@ -594,18 +670,20 @@ export const MarkdownView = memo(function MarkdownView({
         ? { kind: "workspace-only", workspaceRoot }
         : { kind: "restricted" }
   }, [imageScope, documentPath, workspaceRoot, sessionId])
+  const citationSources =
+    streaming || allowRawHtml || citationListId === undefined
+      ? undefined
+      : sources
   const citations = useMemo(
     () =>
-      streaming || allowRawHtml || citationListId === undefined
-        ? []
-        : (sources ?? []).flatMap((source, index) =>
-            (source.mentions ?? []).map((mention) => ({
-              ...mention,
-              source,
-              number: index + 1,
-            })),
-          ),
-    [sources, streaming, allowRawHtml, citationListId],
+      (citationSources ?? []).flatMap((source, index) =>
+        (source.mentions ?? []).map((mention) => ({
+          ...mention,
+          source,
+          number: index + 1,
+        })),
+      ),
+    [citationSources],
   )
   const components = useMemo(
     () =>
@@ -628,15 +706,13 @@ export const MarkdownView = memo(function MarkdownView({
       compactImages,
     ],
   )
-  const useIncrementalParser =
-    streaming && /(?:^|\n) {0,3}(?:`{3}|~{3})/.test(text)
+  const sections = useMarkdownSections(text, streaming && !allowRawHtml)
   const remarkPlugins = useMemo<PluggableList>(
     () => [
       ...markdownRemarkPlugins,
-      ...(useIncrementalParser ? [createStreamingMarkdownPlugin()] : []),
       ...(citations.length ? [createMarkdownCitationPlugin(citations)] : []),
     ],
-    [useIncrementalParser, citations],
+    [citations],
   )
   const rehypePlugins = useMemo<PluggableList>(() => {
     const plugins: PluggableList = []
@@ -647,16 +723,22 @@ export const MarkdownView = memo(function MarkdownView({
   }, [allowRawHtml])
   return (
     <div className={cn("markdown", className)}>
-      <MarkdownStreamingSourceContext value={streaming ? text : undefined}>
-        <Markdown
-          remarkPlugins={remarkPlugins}
-          rehypePlugins={rehypePlugins}
-          components={components}
-          urlTransform={markdownUrlTransform}
-        >
-          {text}
-        </Markdown>
-      </MarkdownStreamingSourceContext>
+      {sections.map(({ offset, text, fence }) => (
+        <Fragment key={offset}>
+          {offset > 0 ? "\n" : null}
+          {fence ? (
+            <FencedCode {...fence} />
+          ) : (
+            <MarkdownSection
+              text={text}
+              streaming={streaming}
+              components={components}
+              remarkPlugins={remarkPlugins}
+              rehypePlugins={rehypePlugins}
+            />
+          )}
+        </Fragment>
+      ))}
     </div>
   )
 })
