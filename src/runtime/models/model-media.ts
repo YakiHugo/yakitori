@@ -1,5 +1,6 @@
 import { InvalidImageDataError } from "../../kernel/image-metadata.ts"
 import type { RolloutAssets } from "../../core/rollout-assets.ts"
+import { formatPromptMentionContext } from "../../shared/prompt-mentions.ts"
 import { formatInputContext } from "../input-context.ts"
 import type {
   ModelImageBlock,
@@ -110,6 +111,13 @@ export async function prepareModelMedia(
     }
     if (message.role === "user") {
       const { contextAttachments, ...user } = message
+      const userText = content
+        .filter((block) => block.type === "text")
+        .map((block) => block.text)
+        .join("\n")
+      const mentionContext = formatPromptMentionContext(userText)
+      if (mentionContext !== undefined)
+        content.push({ type: "text", text: mentionContext })
       if (contextAttachments?.length)
         content.push({
           type: "text",

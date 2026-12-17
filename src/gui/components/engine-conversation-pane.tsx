@@ -104,6 +104,7 @@ export function EngineConversationPane({
   apiBase,
   engineId,
   sessionId,
+  parentSessionId,
   threadId,
   session,
   descriptor,
@@ -136,6 +137,7 @@ export function EngineConversationPane({
   emptyTranscript,
   beforeMessages,
   extraCommands = [],
+  onOpenSideChat,
   composerReplacement,
   footerNotice,
   scrollPosition,
@@ -143,6 +145,7 @@ export function EngineConversationPane({
   apiBase: string
   engineId: string | undefined
   sessionId: string | undefined
+  parentSessionId?: string | undefined
   threadId: string | undefined
   session?: EngineSessionSummary | undefined
   descriptor?: EngineDescriptor | undefined
@@ -191,6 +194,7 @@ export function EngineConversationPane({
   emptyTranscript?: ReactNode
   beforeMessages?: ReactNode
   extraCommands?: readonly ComposerCommand[]
+  onOpenSideChat?: (() => void) | undefined
   composerReplacement?: ReactNode
   footerNotice?: ReactNode
   scrollPosition?: Omit<
@@ -595,7 +599,10 @@ export function EngineConversationPane({
                 composer.setPromptDraft(draft)
               }}
               sessionId={sessionId}
+              parentSessionId={parentSessionId}
+              engineId={engineId}
               editorKey={threadId}
+              onOpenSideChat={onOpenSideChat}
               sessionSkills={[]}
               apiBase={apiBase}
               inFlightAttachments={startingInput?.content.attachments}

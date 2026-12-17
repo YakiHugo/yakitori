@@ -22,6 +22,7 @@ import {
   useEngineStore,
 } from "../store/engine-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { ArchivedConversationBar } from "./archived-conversation-bar.tsx"
 import { EngineConversationPane } from "./engine-conversation-pane.tsx"
 import { EngineIcon, resolveEngineIdentity } from "./engine-icon.tsx"
@@ -308,6 +309,27 @@ export function EngineConversation() {
         }}
         onCancel={cancel}
         onConfigure={configureEngineSession}
+        onOpenSideChat={
+          state.engineId
+            ? () => {
+                const currentEngineId = state.engineId
+                if (!currentEngineId) return
+                const parent =
+                  snapshot?.session.id === sessionId ? snapshot : undefined
+                const sideProjectId =
+                  parent?.session.projectId ?? state.draftProjectId
+                const sideCwd = parent?.session.cwd ?? state.draftCwd
+                useWorkspaceStore.getState().addTab("chat", sessionId, {
+                  engineId: currentEngineId,
+                  ...(parent
+                    ? { throughSeq: parent.events.at(-1)?.seq ?? 0 }
+                    : {}),
+                  ...(sideCwd ? { cwd: sideCwd } : {}),
+                  ...(sideProjectId ? { projectId: sideProjectId } : {}),
+                })
+              }
+            : undefined
+        }
         queue={snapshot?.queue}
         draftControls={
           !sessionId && descriptor?.catalog

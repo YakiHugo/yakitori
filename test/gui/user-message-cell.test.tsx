@@ -208,6 +208,62 @@ describe("skill mentions", () => {
       workspaceSessionId: "session_1",
     })
   })
+
+  it("renders side-chat and browser-tab mentions as clickable chips that reopen their workspace targets", async () => {
+    const user = userEvent.setup()
+    useWorkspaceStore.setState({
+      sessionId: "session_1",
+      presentationBySession: {
+        "": { open: false, expanded: false, activeId: undefined },
+        session_1: { open: false, expanded: false, activeId: undefined },
+      },
+      tabs: [],
+    })
+    const text =
+      "Use [@Cache root cause](yakitori://side-chat/side_cache) and [@ACP Spec](yakitori://browser-tab/tab_acp?url=https%3A%2F%2Fagentclientprotocol.com)"
+    render(
+      <UserMessageCell
+        entry={{
+          ...entry,
+          text,
+          content: inputParts(text),
+        }}
+        queued={false}
+      />,
+    )
+    await user.click(
+      screen.getByRole("button", { name: "Open side chat Cache root cause" }),
+    )
+    expect(
+      useWorkspaceStore
+        .getState()
+        .tabs.find(
+          (tab) =>
+            tab.id ===
+            selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
+        ),
+    ).toMatchObject({
+      kind: "chat",
+      sessionId: "side_cache",
+      title: "Cache root cause",
+    })
+
+    await user.click(
+      screen.getByRole("button", { name: "Open browser tab ACP Spec" }),
+    )
+    expect(
+      useWorkspaceStore
+        .getState()
+        .tabs.find(
+          (tab) =>
+            tab.id ===
+            selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
+        ),
+    ).toMatchObject({
+      kind: "browser",
+      initialUrl: "https://agentclientprotocol.com",
+    })
+  })
 })
 
 describe("user message revert actions", () => {

@@ -92,9 +92,30 @@
   line-height: 1.35;
   vertical-align: baseline;
 }
+.prompt-side-chat {
+  background: color-mix(in oklab, #8b5cf6 15%, var(--muted));
+  color: color-mix(in oklab, #6d28d9 85%, var(--foreground));
+}
+.dark .prompt-side-chat {
+  background: color-mix(in oklab, #8b5cf6 22%, transparent);
+  color: #ddd6fe;
+}
+.prompt-browser-tab {
+  background: color-mix(in oklab, #10b981 14%, var(--muted));
+  color: color-mix(in oklab, #047857 85%, var(--foreground));
+}
+.dark .prompt-browser-tab {
+  background: color-mix(in oklab, #10b981 20%, transparent);
+  color: #a7f3d0;
+}
 .prompt-skill-icon {
   padding-right: 4px;
   color: var(--muted-foreground);
+}
+.prompt-side-chat .prompt-skill-icon,
+.prompt-browser-tab .prompt-skill-icon {
+  color: currentColor;
+  opacity: 0.72;
 }
 .prompt-editor button.prompt-skill {
   border: 0;

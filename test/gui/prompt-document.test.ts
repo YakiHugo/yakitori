@@ -1,12 +1,15 @@
 import { expect, it } from "vitest"
 import {
+  browserTabMentionText,
   parsePrompt,
   parsePromptParts,
   promptOffset,
   promptPosition,
   serializePromptParts,
+  sessionMentionText,
 } from "../../src/gui/components/prompt-document.ts"
 import { createUserInput } from "../../src/protocol/user-input.ts"
+import { formatPromptMentionContext } from "../../src/shared/prompt-mentions.ts"
 
 it("roundtrips multiline text and inline path-qualified skills without moving them", () => {
   const text = "请用 [$review](/skills/review/SKILL.md) 检查\n\n然后测试 🐣"
@@ -69,4 +72,59 @@ it("keeps images out of the document while roundtripping text and an inline PDF"
   expect(serializePromptParts(doc)).toEqual(
     createUserInput(text, [pdf], [pdfRange]),
   )
+})
+
+it("roundtrips side chat, conversation, and browser tab mentions as atomic nodes and formats retrieval context", () => {
+  const sideChat = sessionMentionText({
+    kind: "side_chat",
+    sessionId: "sess_side_1",
+    title: "排查缓存失效 [v2]",
+  })
+  const conversation = sessionMentionText({
+    kind: "session",
+    sessionId: "sess_main_2",
+    title: "ACP 协议对齐",
+  })
+  const browserTab = browserTabMentionText({
+    kind: "browser_tab",
+    tabId: "workspace_tab_1",
+    title: "ACP Spec",
+    url: "https://agentclientprotocol.com/spec?v=1",
+  })
+  const text = `结合 ${sideChat} 与 ${conversation}，再看 ${browserTab} 和 [@app.tsx](src/gui/app.tsx)`
+  const doc = parsePrompt(text)
+  expect(serializePromptParts(doc).text).toBe(text)
+  expect(doc.firstChild?.child(1).type.name).toBe("session")
+  expect(doc.firstChild?.child(1).attrs).toMatchObject({
+    kind: "side_chat",
+    sessionId: "sess_side_1",
+    title: "排查缓存失效 [v2］",
+  })
+  expect(doc.firstChild?.child(3).type.name).toBe("session")
+  expect(doc.firstChild?.child(3).attrs).toMatchObject({
+    kind: "session",
+    sessionId: "sess_main_2",
+  })
+  expect(doc.firstChild?.child(5).type.name).toBe("browser_tab")
+  expect(doc.firstChild?.child(5).attrs).toMatchObject({
+    tabId: "workspace_tab_1",
+    title: "ACP Spec",
+    url: "https://agentclientprotocol.com/spec?v=1",
+  })
+  expect(doc.firstChild?.child(7).type.name).toBe("file")
+
+  // Duplicate session mentions deduplicate in model-facing reference blocks, while ordinary files stay out.
+  const context = formatPromptMentionContext(`${text} ${sideChat}`)
+  expect(context).toContain("[Referenced side chat]")
+  expect(context).toContain('"sess_side_1"')
+  expect(context).toContain("sideChatCursor")
+  expect(context).toContain("[Referenced conversation]")
+  expect(context).toContain('"sess_main_2"')
+  expect(context).toContain("[Referenced browser tab]")
+  expect(context).toContain("https://agentclientprotocol.com/spec?v=1")
+  expect(context).not.toContain("src/gui/app.tsx")
+  expect(context?.match(/\[Referenced side chat\]/g)).toHaveLength(1)
+  expect(
+    formatPromptMentionContext("Look at [@app.tsx](src/gui/app.tsx)"),
+  ).toBeUndefined()
 })

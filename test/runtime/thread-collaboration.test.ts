@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { PersistContext } from "../../src/core/thread-store.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
+import { createSessionId } from "../../src/kernel/ids.ts"
 import { RepeatedToolCalls } from "../../src/runtime/repeated-tool-calls.ts"
 import { createThreadCollaboration } from "../../src/runtime/thread-collaboration.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
@@ -949,6 +950,76 @@ describe("independent session collaboration", () => {
       })
       expect(JSON.stringify(projected)).toContain("retry")
       expect(projected?.toolContentTruncated).toBe(true)
+    } finally {
+      await f.cleanup()
+    }
+  })
+
+  it("reports the side-chat fork checkpoint in read_thread and lets callers jump directly to side-chat turns or read inherited history", async () => {
+    const f = await fixture([
+      { content: [{ type: "text", text: "Parent answer" }] },
+      { content: [{ type: "text", text: "TTL drifted by 60s." }] },
+    ])
+    try {
+      const parentTurn = await f.source.startIfIdle({
+        content: createUserInput("Parent question"),
+      })
+      if (parentTurn.type !== "started") throw new Error("Expected parent turn")
+      await expect.poll(() => f.source.status).toBe("idle")
+      await f.store.flushThread(f.source.id)
+      const parentSummary = await f.store.readThreadSummary(f.source.id)
+      const inheritedThroughSeq = parentSummary?.latestCompletionSeq
+      if (!parentSummary || inheritedThroughSeq === undefined)
+        throw new Error("Expected parent completion seq")
+
+      const side = await f.manager.createSideThread({
+        threadId: createSessionId(),
+        source: {
+          threadId: f.source.id,
+          rolloutId: parentSummary.rolloutId,
+          throughSeq: inheritedThroughSeq,
+        },
+      })
+      const sideTurn = await side.startIfIdle({
+        content: createUserInput("Why did cache expire?"),
+      })
+      if (sideTurn.type !== "started") throw new Error("Expected side turn")
+      await expect.poll(() => side.status).toBe("idle")
+      await f.store.flushThread(side.id)
+
+      const control = f.service.bind(f.source.id)
+      const firstPage = await control.read({ threadId: side.id, limit: 2 })
+      if (!("items" in firstPage)) throw new Error("Expected transcript page")
+      expect(firstPage.sideChat).toMatchObject({
+        parentThreadId: f.source.id,
+      })
+      expect(firstPage.sideChat?.inheritedItemCount).toBeGreaterThanOrEqual(2)
+      expect(firstPage.sideChat?.ownItemCount).toBeGreaterThanOrEqual(2)
+      expect(firstPage.sideChat?.checkpointItemId).toBeTypeOf("string")
+      expect(firstPage.sideChat?.firstSideChatItemId).toBeTypeOf("string")
+      const sideChatCursor = firstPage.sideChat?.sideChatCursor
+      expect(sideChatCursor).toBeTypeOf("string")
+      if (sideChatCursor === undefined)
+        throw new Error("Expected sideChatCursor")
+
+      // Earlier inherited history remains readable from page 1.
+      expect(firstPage.items.map((item) => item.text).join("\n")).toContain(
+        "Parent question",
+      )
+
+      // Jumping to sideChatCursor reads directly from the side chat's own turns.
+      const ownPage = await control.read({
+        threadId: side.id,
+        cursor: sideChatCursor,
+      })
+      if (!("items" in ownPage)) throw new Error("Expected own transcript page")
+      expect(ownPage.items[0]?.itemId).toBe(
+        firstPage.sideChat?.firstSideChatItemId,
+      )
+      const ownText = ownPage.items.map((item) => item.text).join("\n")
+      expect(ownText).toContain("Why did cache expire?")
+      expect(ownText).toContain("TTL drifted by 60s.")
+      expect(ownText).not.toContain("Parent question")
     } finally {
       await f.cleanup()
     }

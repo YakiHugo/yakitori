@@ -5,24 +5,51 @@ import type {
   UserAttachment,
 } from "../../protocol/asset-types.ts"
 import type { InputDraft } from "../../protocol/user-input.ts"
+import {
+  type BrowserTabMention,
+  browserTabMentionText,
+  type FileMention,
+  fileMentionText,
+  PROMPT_MENTION_PATTERN,
+  parseStructuredMentionTarget,
+  type SessionMention,
+  sessionMentionText,
+  type SkillMention,
+  skillMentionText,
+} from "../../shared/prompt-mentions.ts"
 import { draftFromEditorParts, draftToEditorParts } from "../input-draft.ts"
 
-export type SkillMention = Readonly<{ name: string; path: string }>
-export type FileMention = Readonly<{ name: string; path: string }>
-
-export function skillMentionText(mention: SkillMention): string {
-  return `[$${mention.name}](${mention.path})`
+export type {
+  BrowserTabMention,
+  FileMention,
+  SessionMention,
+  SkillMention,
 }
-
-export function fileMentionText(mention: FileMention): string {
-  return `[@${mention.name}](${mention.path})`
+export {
+  browserTabMentionText,
+  fileMentionText,
+  sessionMentionText,
+  skillMentionText,
 }
 
 function mentionText(node: Node): string {
   if (node.type.name === "document") return "\uFFFC"
-  return node.type.name === "skill"
-    ? skillMentionText({ name: node.attrs.name, path: node.attrs.path })
-    : fileMentionText({ name: node.attrs.name, path: node.attrs.path })
+  if (node.type.name === "skill")
+    return skillMentionText({ name: node.attrs.name, path: node.attrs.path })
+  if (node.type.name === "session")
+    return sessionMentionText({
+      kind: node.attrs.kind as "session" | "side_chat",
+      sessionId: node.attrs.sessionId as string,
+      title: node.attrs.title as string,
+    })
+  if (node.type.name === "browser_tab")
+    return browserTabMentionText({
+      kind: "browser_tab",
+      tabId: node.attrs.tabId as string,
+      title: node.attrs.title as string,
+      ...(node.attrs.url ? { url: node.attrs.url as string } : {}),
+    })
+  return fileMentionText({ name: node.attrs.name, path: node.attrs.path })
 }
 
 // The same path-qualified representation is understood by runtime/skills.ts.
@@ -94,6 +121,48 @@ const promptSchema = new Schema({
         node.attrs.name,
       ],
     },
+    session: {
+      group: "inline",
+      inline: true,
+      atom: true,
+      selectable: true,
+      attrs: { kind: { default: "session" }, sessionId: {}, title: {} },
+      toDOM: (node) => [
+        "span",
+        {
+          class:
+            node.attrs.kind === "side_chat"
+              ? "prompt-skill prompt-side-chat"
+              : "prompt-skill prompt-session",
+          "data-mention-kind": node.attrs.kind,
+          "data-session-id": node.attrs.sessionId,
+          contenteditable: "false",
+          title: `${node.attrs.title} (${node.attrs.sessionId})`,
+        },
+        ["span", { "aria-hidden": "true", class: "prompt-skill-icon" }, "@"],
+        node.attrs.title,
+      ],
+    },
+    browser_tab: {
+      group: "inline",
+      inline: true,
+      atom: true,
+      selectable: true,
+      attrs: { tabId: {}, title: {}, url: { default: null } },
+      toDOM: (node) => [
+        "span",
+        {
+          class: "prompt-skill prompt-browser-tab",
+          "data-mention-kind": "browser_tab",
+          "data-tab-id": node.attrs.tabId,
+          ...(node.attrs.url ? { "data-tab-url": node.attrs.url } : {}),
+          contenteditable: "false",
+          title: node.attrs.url ?? node.attrs.title,
+        },
+        ["span", { "aria-hidden": "true", class: "prompt-skill-icon" }, "@"],
+        node.attrs.title,
+      ],
+    },
   },
 })
 
@@ -104,15 +173,45 @@ export function parsePrompt(text: string): Node {
     text.split("\n").map((line) => {
       const content: Node[] = []
       let offset = 0
-      for (const match of line.matchAll(/\[([$@])([^\]\n]+)\]\(([^)\n]+)\)/g)) {
+      for (const match of line.matchAll(PROMPT_MENTION_PATTERN)) {
         if (match.index > offset)
           content.push(promptSchema.text(line.slice(offset, match.index)))
-        content.push(
-          promptSchema.node(match[1] === "$" ? "skill" : "file", {
-            name: match[2],
-            path: match[3],
-          }),
-        )
+        const label = match[2] ?? ""
+        const target = match[3] ?? ""
+        if (match[1] === "$") {
+          content.push(
+            promptSchema.node("skill", {
+              name: label,
+              path: target,
+            }),
+          )
+        } else {
+          const structured = parseStructuredMentionTarget(label, target)
+          if (structured?.kind === "browser_tab") {
+            content.push(
+              promptSchema.node("browser_tab", {
+                tabId: structured.tabId,
+                title: structured.title,
+                url: structured.url ?? null,
+              }),
+            )
+          } else if (structured) {
+            content.push(
+              promptSchema.node("session", {
+                kind: structured.kind,
+                sessionId: structured.sessionId,
+                title: structured.title,
+              }),
+            )
+          } else {
+            content.push(
+              promptSchema.node("file", {
+                name: label,
+                path: target,
+              }),
+            )
+          }
+        }
         offset = match.index + match[0].length
       }
       if (offset < line.length)

@@ -266,6 +266,8 @@ function readTranscriptPage(
         : [],
     ),
   )
+  const isSideChat = stored.metadata.placement === "side"
+  const inheritedThroughSeq = stored.metadata.inheritedThroughSeq ?? 0
   return paginateTranscript(request, {
     limit,
     scope: transcriptScope(request),
@@ -283,8 +285,68 @@ function readTranscriptPage(
         role: envelope.item.role,
         text: () => transcriptText(envelope),
       })),
+    ...(isSideChat
+      ? {
+          sideChat(through, scope, anchor) {
+            if (indexed !== undefined) {
+              return {
+                ...(stored.metadata.parentThreadId === undefined
+                  ? {}
+                  : { parentThreadId: stored.metadata.parentThreadId }),
+              }
+            }
+            const visible = records.slice(0, through)
+            const inheritedCount = visible.filter(
+              ({ record }) => record.seq <= inheritedThroughSeq,
+            ).length
+            const ownCount = visible.length - inheritedCount
+            const checkpointItemId =
+              inheritedCount > 0
+                ? visible[inheritedCount - 1]?.envelope.id
+                : undefined
+            const firstSideChatItemId =
+              ownCount > 0 ? visible[inheritedCount]?.envelope.id : undefined
+            const canJump =
+              request.turnId === undefined &&
+              request.itemId === undefined &&
+              inheritedCount > 0 &&
+              ownCount > 0
+            return {
+              ...(stored.metadata.parentThreadId === undefined
+                ? {}
+                : { parentThreadId: stored.metadata.parentThreadId }),
+              inheritedItemCount: inheritedCount,
+              ownItemCount: ownCount,
+              ...(checkpointItemId === undefined ? {} : { checkpointItemId }),
+              ...(firstSideChatItemId === undefined
+                ? {}
+                : { firstSideChatItemId }),
+              ...(canJump
+                ? {
+                    sideChatCursor: cursorFor(scope, {
+                      index: inheritedCount,
+                      offset: 0,
+                      through,
+                      anchor,
+                    }),
+                  }
+                : {}),
+            }
+          },
+        }
+      : {}),
   })
 }
+
+export type SideChatTranscriptCheckpoint = Readonly<{
+  parentThreadId?: string
+  inheritedItemCount?: number
+  ownItemCount?: number
+  checkpointItemId?: string
+  firstSideChatItemId?: string
+  sideChatCursor?: string
+  inheritedParentThroughSeq?: number
+}>
 
 export function paginateTranscript(
   request: ReadThreadInput,
@@ -301,6 +363,11 @@ export function paginateTranscript(
       role: string
       text(): string
     }[]
+    sideChat?(
+      through: number,
+      scope: string,
+      anchor: string,
+    ): SideChatTranscriptCheckpoint | undefined
   },
 ) {
   const { scope, count: itemCount } = source
@@ -388,6 +455,7 @@ export function paginateTranscript(
     }
   }
   const truncated = index < envelopes.length
+  const sideChat = source.sideChat?.(through, scope, anchor)
   return {
     threadId: request.threadId,
     representation: "model_content_json" as const,
@@ -395,6 +463,7 @@ export function paginateTranscript(
       itemCount: through,
       newerItemsAvailable: itemCount > through,
     },
+    ...(sideChat === undefined ? {} : { sideChat }),
     items,
     truncated,
     ...(truncated

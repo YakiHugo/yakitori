@@ -5,6 +5,7 @@ import { isAbsolute, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { isJsonObject } from "../../../protocol/json.ts"
 import { isBrowserNavigation } from "../../../protocol/workspace-browser-url.ts"
+import { formatPromptMentionContext } from "../../../shared/prompt-mentions.ts"
 import type {
   EngineAdapter,
   EngineBinding,
@@ -1177,6 +1178,9 @@ export class AcpEngine implements EngineAdapter {
     if (text) prompt.push({ type: "text", text })
     for (const index of content.attachments.keys())
       if (!bound.has(index)) await appendAttachment(index)
+    const mentionContext = formatPromptMentionContext(content.text)
+    if (mentionContext !== undefined)
+      prompt.push({ type: "text", text: mentionContext })
     for (const reference of content.references ?? []) {
       if (!capabilities?.embeddedContext)
         throw new Error("This engine does not accept embedded context.")

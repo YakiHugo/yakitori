@@ -151,7 +151,7 @@ it("searches the side conversation's workspace without offering main workbench c
   await pastePrompt(editor, "main")
   await waitFor(() =>
     expect(
-      screen.getByRole("listbox", { name: "Files and folders" }).textContent,
+      screen.getByRole("listbox", { name: "Context" }).textContent,
     ).toContain("main.ts"),
   )
   expect(calls("workspace/findFiles")).toMatchObject([{ cwd: "/repo" }])

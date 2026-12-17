@@ -3,8 +3,10 @@ import {
   FolderSearch,
   ImagePlus,
   LoaderCircle,
+  MessageSquarePlus,
   Play,
   Plus,
+  Target,
   X,
 } from "lucide-react"
 import {
@@ -35,6 +37,11 @@ import {
   pickAttachments as selectAttachments,
   validateAttachmentFiles,
 } from "../composer-attachments.ts"
+import {
+  browserTabMentionTarget,
+  sessionMentionTarget,
+} from "../../shared/prompt-mentions.ts"
+import { useComposerMentionSources } from "../hooks/use-composer-mention-sources.ts"
 import { useDictation } from "../hooks/use-dictation.ts"
 import { useWorkspaceFileSearch } from "../hooks/use-workspace-file-search.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
@@ -50,6 +57,7 @@ import {
   type ComposerCommand,
   type ComposerSuggestion,
   ComposerSuggestions,
+  isSuggestionDisabled,
 } from "./composer-suggestions.tsx"
 import { ContextExcerpts } from "./context-excerpts.tsx"
 import { DictationBar, DictationButton } from "./dictation-bar.tsx"
@@ -58,14 +66,57 @@ import { ComposerNoticeTray, type NoticeItem } from "./notice-primitives.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
 import { openPdfAttachment, PdfAttachmentCard } from "./pdf-attachment.tsx"
 import {
+  browserTabMentionText,
   fileMentionText,
   promptPartsText,
+  sessionMentionText,
   skillMentionText,
 } from "./prompt-document.ts"
 import { PromptEditor, type PromptEditorHandle } from "./prompt-editor.tsx"
 import { Button } from "./ui/button.tsx"
 
 const NO_COMMANDS: readonly ComposerCommand[] = []
+
+function shortDirectoryLabel(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean)
+  return parts.at(-1) ?? path
+}
+
+function hostFromUrl(url: string | undefined): string {
+  if (!url) return ""
+  try {
+    return new URL(url).host || url
+  } catch {
+    return url
+  }
+}
+
+function nextEnabledSuggestionIndex(
+  items: readonly ComposerSuggestion[],
+  current: number,
+  delta: 1 | -1,
+): number {
+  if (items.length === 0) return 0
+  for (let step = 1; step <= items.length; step++) {
+    const candidate = (current + delta * step + items.length) % items.length
+    const item = items[candidate]
+    if (item && !isSuggestionDisabled(item)) return candidate
+  }
+  return 0
+}
+
+function firstEnabledSuggestionIndex(
+  items: readonly ComposerSuggestion[],
+): number {
+  const index = items.findIndex((item) => !isSuggestionDisabled(item))
+  return index === -1 ? 0 : index
+}
+
+function matchesActionQuery(query: string, ...terms: string[]): boolean {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return true
+  return terms.some((term) => term.toLowerCase().includes(needle))
+}
 
 export type ComposerAttachmentImport = (
   prepare: () => Promise<
@@ -82,6 +133,8 @@ export type ComposerAttachmentImport = (
 // presentation are shared by the main conversation and temporary chats.
 export function ComposerSurface({
   sessionId,
+  parentSessionId,
+  engineId,
   editorKey,
   draft: parts,
   excerptOwnerId,
@@ -124,10 +177,14 @@ export function ComposerSurface({
   className = "conversation-composer-footer pt-3 pb-3",
   commands = NO_COMMANDS,
   allowAttachments = true,
+  onOpenGoal,
+  onOpenSideChat,
   sendLabel,
   stopLabel,
 }: Readonly<{
   sessionId?: string | undefined
+  parentSessionId?: string | undefined
+  engineId?: string | undefined
   editorKey?: string | number | undefined
   draft: InputDraft
   excerptOwnerId?: string
@@ -170,6 +227,8 @@ export function ComposerSurface({
   className?: string
   commands?: readonly ComposerCommand[]
   allowAttachments?: boolean
+  onOpenGoal?: (() => void) | undefined
+  onOpenSideChat?: (() => void) | undefined
   sendLabel?: string
   stopLabel?: string
 }>) {
@@ -347,31 +406,202 @@ export function ComposerSurface({
   const tokenEnd =
     cursor + (/^[\p{L}\p{N}_:./-]*/u.exec(draft.slice(cursor))?.[0].length ?? 0)
   const queryKey = `${sessionId}:${fileSearchRoot}:${tokenStart}:${trigger}:${query}`
-  const matchingSkills: ComposerSuggestion[] = [...sessionSkills]
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .filter(
-      (skill) =>
-        !draft.includes(skillMentionText(skill)) &&
-        `${skill.name} ${skill.description}`
-          .toLowerCase()
-          .includes(query.toLowerCase()),
-    )
-    .map((skill) => ({
-      kind: "skill",
-      name: skill.name,
-      description: skill.description,
-      skill,
-    }))
+  const menuOpen =
+    !dictating &&
+    token !== null &&
+    !hasSelection &&
+    dismissedQuery !== queryKey &&
+    (trigger !== "/" || commands.length > 0)
+  const mentionSources = useComposerMentionSources({
+    open: addMenuOpen || (menuOpen && trigger === "@"),
+    query: addMenuOpen ? "" : trigger === "@" ? query : "",
+    apiBase,
+    sessionId,
+    parentSessionId,
+    engineId,
+  })
+  const filterSkills = (skillQuery: string): ComposerSuggestion[] =>
+    [...sessionSkills]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .filter(
+        (skill) =>
+          !draft.includes(skillMentionText(skill)) &&
+          `${skill.name} ${skill.description}`
+            .toLowerCase()
+            .includes(skillQuery.toLowerCase()),
+      )
+      .map((skill) => ({
+        kind: "skill",
+        name: skill.name,
+        description: skill.description,
+        skill,
+      }))
+  const matchingSkills = filterSkills(query)
+  const buildContextSuggestions = (
+    contextQuery: string,
+    includeFilesAction: boolean,
+  ): ComposerSuggestion[] => {
+    const items: ComposerSuggestion[] = []
+    if (includeFilesAction) {
+      items.push({
+        kind: "action",
+        id: "files",
+        name: t("Files and folders"),
+        ariaLabel: t("Files and folders"),
+        description: searchFiles
+          ? t("Type to search files or conversations")
+          : t("Select a project to browse"),
+        icon: FolderSearch,
+        disabled: !searchFiles,
+        onSelect: () => {
+          setAddMenuOpen(false)
+          if (!searchFiles) return
+          const padBefore =
+            selection.from > 0 && !/\s/u.test(draft[selection.from - 1] ?? "")
+              ? " "
+              : ""
+          const padAfter =
+            selection.to < draft.length &&
+            !/\s/u.test(draft[selection.to] ?? "")
+              ? " "
+              : ""
+          editorRef.current?.replaceRange(
+            selection.from,
+            selection.to,
+            `${padBefore}@${padAfter}`,
+            padBefore.length + 1,
+          )
+        },
+      })
+    }
+    if (
+      allowAttachments &&
+      matchesActionQuery(
+        contextQuery,
+        t("Images or PDFs"),
+        "images",
+        "pdf",
+        "attachment",
+        t("Attach from your computer"),
+      )
+    ) {
+      items.push({
+        kind: "action",
+        id: "attachments",
+        name: t("Images or PDFs"),
+        ariaLabel: t("Add images or PDFs"),
+        description: t("Attach from your computer"),
+        shortcut: "⌘U",
+        icon: ImagePlus,
+        onSelect: () => {
+          void pickAttachments()
+        },
+      })
+    }
+    if (
+      onOpenGoal &&
+      matchesActionQuery(
+        contextQuery,
+        t("Goal"),
+        "goal",
+        t("Set a persistent goal for this session"),
+      )
+    ) {
+      items.push({
+        kind: "action",
+        id: "goal",
+        name: t("Goal"),
+        description: t("Set a persistent goal for this session"),
+        icon: Target,
+        onSelect: () => {
+          setAddMenuOpen(false)
+          onOpenGoal()
+        },
+      })
+    }
+    if (
+      onOpenSideChat &&
+      matchesActionQuery(
+        contextQuery,
+        t("New side chat"),
+        "side",
+        t("Side chat"),
+        t("Explore in a parallel side chat"),
+      )
+    ) {
+      items.push({
+        kind: "action",
+        id: "side-chat",
+        name: t("New side chat"),
+        description: t("Explore in a parallel side chat"),
+        icon: MessageSquarePlus,
+        onSelect: () => {
+          setAddMenuOpen(false)
+          onOpenSideChat()
+        },
+      })
+    }
+    for (const chat of mentionSources.sideChats) {
+      if (draft.includes(sessionMentionTarget("side_chat", chat.id))) continue
+      items.push({
+        kind: "side_chat",
+        name: chat.title,
+        description: "",
+        sessionId: chat.id,
+        running: chat.running,
+        open: chat.open,
+      })
+    }
+    items.push(...filterSkills(contextQuery))
+    for (const conversation of mentionSources.conversations) {
+      if (draft.includes(sessionMentionTarget("session", conversation.id)))
+        continue
+      items.push({
+        kind: "session",
+        name: conversation.title,
+        description: conversation.workingDirectory
+          ? shortDirectoryLabel(conversation.workingDirectory)
+          : "",
+        sessionId: conversation.id,
+        engineLabel: conversation.engineLabel,
+      })
+    }
+    for (const tab of mentionSources.browserTabs) {
+      if (draft.includes(browserTabMentionTarget(tab.id))) continue
+      items.push({
+        kind: "browser_tab",
+        name: tab.title,
+        description: hostFromUrl(tab.url),
+        tabId: tab.id,
+        url: tab.url,
+      })
+    }
+    return items
+  }
+  const addMenuItems: ComposerSuggestion[] = addMenuOpen
+    ? buildContextSuggestions("", true)
+    : []
+  const fileSuggestions: ComposerSuggestion[] = (
+    fileMatches?.key === queryKey ? fileMatches.items : []
+  ).map((file) => ({
+    kind: "file",
+    name: file.name,
+    description: file.path,
+    file,
+  }))
+  const atBaseSuggestions: ComposerSuggestion[] =
+    trigger === "@" ? buildContextSuggestions(query, false) : []
+  const showTrailingFileHint =
+    trigger === "@" &&
+    query === "" &&
+    searchFiles !== undefined &&
+    atBaseSuggestions.length > 0
   const suggestions: ComposerSuggestion[] =
     trigger === "@"
-      ? (fileMatches?.key === queryKey ? fileMatches.items : []).map(
-          (file) => ({
-            kind: "file",
-            name: file.name,
-            description: file.path,
-            file,
-          }),
-        )
+      ? [
+          ...atBaseSuggestions,
+          ...(showTrailingFileHint ? [] : fileSuggestions),
+        ]
       : [
           ...(trigger === "/" &&
           tokenStart === 0 &&
@@ -384,22 +614,20 @@ export function ComposerSurface({
             : []),
           ...matchingSkills,
         ]
-  const menuOpen =
-    !dictating &&
-    token !== null &&
-    !hasSelection &&
-    dismissedQuery !== queryKey &&
-    (trigger !== "/" || commands.length > 0) &&
-    (trigger !== "@" || searchFiles !== undefined)
   const activeHighlight =
     highlight?.query === queryKey
-      ? Math.min(highlight.index, suggestions.length - 1)
-      : 0
+      ? Math.min(highlight.index, Math.max(0, suggestions.length - 1))
+      : firstEnabledSuggestionIndex(suggestions)
+  const highlightedAddItem = addMenuItems[addHighlight]
+  const activeAddHighlight =
+    highlightedAddItem && !isSuggestionDisabled(highlightedAddItem)
+      ? addHighlight
+      : firstEnabledSuggestionIndex(addMenuItems)
 
   useLayoutEffect(() => {
     const panel = contextPanelRef.current
     const composer = panel?.parentElement
-    if (!menuOpen || !panel || !composer) return
+    if ((!menuOpen && !addMenuOpen) || !panel || !composer) return
     const updateAvailableHeight = () => {
       panel.style.setProperty(
         "--composer-popup-available",
@@ -419,7 +647,7 @@ export function ComposerSurface({
       window.removeEventListener("resize", updateAvailableHeight)
       window.removeEventListener("scroll", updateAvailableHeight, true)
     }
-  }, [menuOpen])
+  }, [menuOpen, addMenuOpen])
 
   useEffect(() => {
     if (trigger !== "@" || searchFiles === undefined || !menuOpen) return
@@ -530,26 +758,61 @@ export function ComposerSurface({
     })
   }
 
-  const pickAddAction = (action: "files" | "image") => {
+  const insertInlineMentionAtSelection = (mention: string) => {
+    const padBefore =
+      selection.from > 0 && !/\s/u.test(draft[selection.from - 1] ?? "")
+        ? " "
+        : ""
+    const padAfter =
+      selection.to < draft.length && !/\s/u.test(draft[selection.to] ?? "")
+        ? " "
+        : " "
+    editorRef.current?.replaceRange(
+      selection.from,
+      selection.to,
+      `${padBefore}${mention}${padAfter}`,
+    )
+  }
+
+  const pickAddMenuItem = (item: ComposerSuggestion): void => {
+    if (isSuggestionDisabled(item)) return
     setAddMenuOpen(false)
-    if (action === "image") {
-      void pickAttachments()
-    } else if (searchFiles) {
-      const prefix =
-        selection.from > 0 && !/\s/u.test(draft[selection.from - 1] ?? "")
-          ? " "
-          : ""
-      const suffix =
-        selection.to < draft.length && !/\s/u.test(draft[selection.to] ?? "")
-          ? " "
-          : ""
-      editorRef.current?.replaceRange(
-        selection.from,
-        selection.to,
-        `${prefix}@${suffix}`,
-        prefix.length + 1,
-      )
+    if (item.kind === "action") {
+      item.onSelect()
+      editorRef.current?.focus()
+      return
     }
+    if (item.kind === "side_chat") {
+      insertInlineMentionAtSelection(
+        sessionMentionText({
+          kind: "side_chat",
+          sessionId: item.sessionId,
+          title: item.name,
+        }),
+      )
+    } else if (item.kind === "session") {
+      insertInlineMentionAtSelection(
+        sessionMentionText({
+          kind: "session",
+          sessionId: item.sessionId,
+          title: item.name,
+        }),
+      )
+    } else if (item.kind === "browser_tab") {
+      insertInlineMentionAtSelection(
+        browserTabMentionText({
+          kind: "browser_tab",
+          tabId: item.tabId,
+          title: item.name,
+          url: item.url,
+        }),
+      )
+    } else if (item.kind === "skill") {
+      insertInlineMentionAtSelection(skillMentionText(item.skill))
+    } else if (item.kind === "file") {
+      insertInlineMentionAtSelection(fileMentionText(item.file))
+    }
+    editorRef.current?.focus()
   }
 
   const submit = (mode?: "auto" | "queue") => {
@@ -589,14 +852,50 @@ export function ComposerSurface({
   }
 
   const pickSuggestion = (item: ComposerSuggestion): void => {
+    if (isSuggestionDisabled(item)) return
     setDismissedQuery(queryKey)
     setHighlight(undefined)
+    const trailingSpace = /^\s/u.test(draft.slice(tokenEnd)) ? "" : " "
     if (item.kind === "command") pickCommand(item)
+    else if (item.kind === "action") {
+      editorRef.current?.replaceRange(tokenStart, tokenEnd, "")
+      item.onSelect()
+    } else if (item.kind === "side_chat")
+      editorRef.current?.replaceRange(
+        tokenStart,
+        tokenEnd,
+        `${sessionMentionText({
+          kind: "side_chat",
+          sessionId: item.sessionId,
+          title: item.name,
+        })}${trailingSpace}`,
+      )
+    else if (item.kind === "session")
+      editorRef.current?.replaceRange(
+        tokenStart,
+        tokenEnd,
+        `${sessionMentionText({
+          kind: "session",
+          sessionId: item.sessionId,
+          title: item.name,
+        })}${trailingSpace}`,
+      )
+    else if (item.kind === "browser_tab")
+      editorRef.current?.replaceRange(
+        tokenStart,
+        tokenEnd,
+        `${browserTabMentionText({
+          kind: "browser_tab",
+          tabId: item.tabId,
+          title: item.name,
+          url: item.url,
+        })}${trailingSpace}`,
+      )
     else if (item.kind === "file")
       editorRef.current?.replaceRange(
         tokenStart,
         tokenEnd,
-        `${fileMentionText(item.file)}${/^\s/u.test(draft.slice(tokenEnd)) ? "" : " "}`,
+        `${fileMentionText(item.file)}${trailingSpace}`,
       )
     else
       editorRef.current?.replaceRange(
@@ -611,6 +910,21 @@ export function ComposerSurface({
     if (event.isComposing || event.keyCode === 229) return false
     if (dictating) return false
     if (event.key === "Escape" && !isUnmodifiedEscape(event)) return false
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === "u" &&
+      allowAttachments &&
+      !sending &&
+      !readingAttachments
+    ) {
+      event.preventDefault()
+      setAddMenuOpen(false)
+      setDismissedQuery(queryKey)
+      void pickAttachments()
+      return true
+    }
     if (addMenuOpen) {
       if (event.key === "Escape") {
         event.preventDefault()
@@ -621,13 +935,22 @@ export function ComposerSurface({
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault()
         setAddHighlight(
-          searchFiles ? (allowAttachments && addHighlight === 0 ? 1 : 0) : 1,
+          nextEnabledSuggestionIndex(
+            addMenuItems,
+            activeAddHighlight,
+            event.key === "ArrowDown" ? 1 : -1,
+          ),
         )
         return true
       }
-      if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+      const item = addMenuItems[activeAddHighlight]
+      if (
+        item &&
+        !isSuggestionDisabled(item) &&
+        ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab")
+      ) {
         event.preventDefault()
-        pickAddAction(addHighlight === 0 && searchFiles ? "files" : "image")
+        pickAddMenuItem(item)
         return true
       }
     }
@@ -648,17 +971,18 @@ export function ComposerSurface({
         if (suggestions.length > 0)
           setHighlight({
             query: queryKey,
-            index:
-              (activeHighlight +
-                (event.key === "ArrowDown" ? 1 : -1) +
-                suggestions.length) %
-              suggestions.length,
+            index: nextEnabledSuggestionIndex(
+              suggestions,
+              activeHighlight,
+              event.key === "ArrowDown" ? 1 : -1,
+            ),
           })
         return true
       }
       const item = suggestions[activeHighlight]
       if (
         item &&
+        !isSuggestionDisabled(item) &&
         ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab")
       ) {
         event.preventDefault()
@@ -805,55 +1129,16 @@ export function ComposerSurface({
             className="composer-suggestion-panel absolute bottom-full left-0 z-20 mb-1.5 w-full overflow-hidden rounded-[20px] border bg-popover shadow-[0_12px_32px_-16px_color-mix(in_oklab,var(--foreground)_15%,transparent),0_2px_8px_-4px_color-mix(in_oklab,var(--foreground)_10%,transparent)]"
           >
             {addMenuOpen ? (
-              <div
+              <ComposerSuggestions
                 id={`${suggestionsId}-add`}
-                role="listbox"
-                aria-label={t("Add context")}
-                className="p-2 text-sm"
-              >
-                <div className="px-2 pt-1 pb-1.5 text-[13px] text-muted-foreground">
-                  {t("Add")}
-                </div>
-                <button
-                  type="button"
-                  role="option"
-                  aria-label={t("Files and folders")}
-                  aria-selected={addHighlight === 0}
-                  disabled={!searchFiles}
-                  title={
-                    searchFiles ? undefined : t("Select a project to browse")
-                  }
-                  onMouseDown={(event) => event.preventDefault()}
-                  onMouseEnter={() => {
-                    if (searchFiles) setAddHighlight(0)
-                  }}
-                  onClick={() => pickAddAction("files")}
-                  className={`flex w-full items-center gap-2 rounded-xl px-2 py-1 text-left text-[14px] leading-5 transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${addHighlight === 0 ? "bg-accent text-foreground" : "text-foreground/80 hover:bg-accent/60"}`}
-                >
-                  <FolderSearch className="size-4 shrink-0 text-muted-foreground" />
-                  <span>{t("Files and folders")}</span>
-                  {!searchFiles ? (
-                    <span className="truncate text-muted-foreground">
-                      {t("Select a project to browse")}
-                    </span>
-                  ) : null}
-                </button>
-                {allowAttachments && (
-                  <button
-                    type="button"
-                    role="option"
-                    aria-label={t("Add images or PDFs")}
-                    aria-selected={addHighlight === 1}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onMouseEnter={() => setAddHighlight(1)}
-                    onClick={() => pickAddAction("image")}
-                    className={`flex w-full items-center gap-2 rounded-xl px-2 py-1 text-left text-[14px] leading-5 transition-colors ${addHighlight === 1 ? "bg-accent text-foreground" : "text-foreground/80 hover:bg-accent/60"}`}
-                  >
-                    <ImagePlus className="size-4 shrink-0 text-muted-foreground" />
-                    <span>{t("Images or PDFs")}</span>
-                  </button>
-                )}
-              </div>
+                items={addMenuItems}
+                activeIndex={activeAddHighlight}
+                listLabel="Add context"
+                showHeaders
+                error={undefined}
+                onHighlight={setAddHighlight}
+                onPick={pickAddMenuItem}
+              />
             ) : menuOpen ? (
               <ComposerSuggestions
                 id={suggestionsId}
@@ -861,18 +1146,26 @@ export function ComposerSurface({
                 activeIndex={activeHighlight}
                 listLabel={
                   trigger === "@"
-                    ? "Files and folders"
+                    ? "Context"
                     : trigger === "$"
                       ? "Skills"
                       : "Slash commands"
                 }
-                showHeaders={query.length === 0}
+                showHeaders={trigger === "@" || query.length === 0}
+                trailingHint={
+                  showTrailingFileHint
+                    ? {
+                        section: "Files and folders",
+                        text: t("Type to search files or conversations"),
+                      }
+                    : undefined
+                }
                 error={trigger === "@" ? undefined : sessionSkillsError}
                 emptyLabel={
                   trigger === "@"
                     ? query === ""
-                      ? t("Type to search for files")
-                      : t("No matching files")
+                      ? t("Type to search files or conversations")
+                      : t("No matching context")
                     : undefined
                 }
                 onHighlight={(index) =>
@@ -1057,7 +1350,11 @@ export function ComposerSurface({
               hidden={dictating}
               className="composer-toolbar-context relative flex items-center gap-1"
             >
-              {(allowAttachments || searchFiles) && (
+              {(allowAttachments ||
+                searchFiles ||
+                onOpenGoal ||
+                onOpenSideChat ||
+                sessionId !== undefined) && (
                 <Button
                   ref={addContextRef}
                   type="button"
