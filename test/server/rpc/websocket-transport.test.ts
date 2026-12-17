@@ -75,7 +75,7 @@ describe("websocket RPC transport", () => {
     }
   })
 
-  it("serves initialize and session/list over a real WebSocket alongside REST", async () => {
+  it("serves initialize and workbench/list over a real WebSocket alongside REST", async () => {
     const server = createYakitoriHttpServer({
       handlers: createFakeHandlers(),
       userAgent: "yakitori/1.2.3",
@@ -94,7 +94,7 @@ describe("websocket RPC transport", () => {
         expect(initialize).toMatchObject({
           result: { userAgent: "yakitori/1.2.3" },
         })
-        const list = await client.request("session/list")
+        const list = await client.request("workbench/list")
         expect(list).toMatchObject({ result: { sessions: [] } })
         const ping = await client.request("server/ping", {})
         expect(ping).toMatchObject({ result: {} })
@@ -212,8 +212,7 @@ describe("websocket RPC transport", () => {
       await client.request("initialize", {
         clientInfo: { name: "test-client", version: "0.0.0" },
       })
-      await client.request("session/subscribe", { sessionId: "session_1" })
-      await client.waitFor((frame) => frame.method === "session/liveReady")
+      await client.request("session/open", { sessionId: "session_1" })
 
       // Stall the peer at the TCP level so the server-side socket buffer
       // fills and notifications pile up in the outbound queue. The payload
@@ -253,8 +252,7 @@ describe("websocket RPC transport", () => {
       await client.request("initialize", {
         clientInfo: { name: "test-client", version: "0.0.0" },
       })
-      await client.request("session/subscribe", { sessionId: "session_1" })
-      await client.waitFor((frame) => frame.method === "session/liveReady")
+      await client.request("session/open", { sessionId: "session_1" })
       const socket = (client.ws as unknown as { _socket: Socket })._socket
       socket.pause()
       const padding = "x".repeat(256 * 1024)
@@ -300,16 +298,14 @@ describe("websocket RPC transport", () => {
       await first.request("initialize", {
         clientInfo: { name: "test-client", version: "0.0.0" },
       })
-      await first.request("session/subscribe", { sessionId: "session_1" })
-      await first.waitFor((frame) => frame.method === "session/liveReady")
+      await first.request("session/open", { sessionId: "session_1" })
 
       const second = connect(port)
       await second.open
       await second.request("initialize", {
         clientInfo: { name: "test-client", version: "0.0.0" },
       })
-      await second.request("session/subscribe", { sessionId: "session_1" })
-      await second.waitFor((frame) => frame.method === "session/liveReady")
+      await second.request("session/open", { sessionId: "session_1" })
 
       eventHub.publishDurable([makeTurnStarted("session_1", 2, "turn_2")])
       await first.waitFor((frame) => frame.method === "session/event")
@@ -464,7 +460,7 @@ describe("websocket RPC transport", () => {
     // The production sequence: stop accepting, drain with WS still admitted,
     // then disconnect WS so the listener close can complete.
     const httpShutdown = beginHttpServerShutdown(server)
-    const list = await client.request("session/list")
+    const list = await client.request("workbench/list")
     expect(list).toMatchObject({ result: { sessions: [] } })
 
     const clean = await shutdownHttpApplication({

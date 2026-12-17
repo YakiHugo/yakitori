@@ -375,7 +375,7 @@ export async function runIndependentSessionFlow(
     })
     await expect
       .poll(async () =>
-        (await client.request("session/list", {})).sessions.some(
+        (await client.request("workbench/list", {})).sessions.some(
           (item) => item.id === workerId && (item.latestCompletionSeq ?? 0) > 0,
         ),
       )
@@ -400,7 +400,9 @@ export async function runIndependentSessionFlow(
       requests.filter(
         (entry) =>
           entry.path?.startsWith("/worker/") &&
-          JSON.stringify(entry.body.messages).includes("Work in a fresh session"),
+          JSON.stringify(entry.body.messages).includes(
+            "Work in a fresh session",
+          ),
       )
     expect(delegatedRequests()).toHaveLength(0)
     await approval.getByRole("button", { name: "Allow", exact: true }).click()
@@ -413,7 +415,7 @@ export async function runIndependentSessionFlow(
     // regardless of how quickly either provider or the store commits.
     await expect
       .poll(async () =>
-        (await client.request("session/list", {})).sessions.some(
+        (await client.request("workbench/list", {})).sessions.some(
           (session) =>
             session.id !== workerId && (session.latestCompletionSeq ?? 0) > 0,
         ),
@@ -435,9 +437,10 @@ export async function runIndependentSessionFlow(
       name: "Select model and effort",
     })
     await expect(selector).toContainText("shared")
-    const sessions = (await client.request("session/list", {})).sessions
+    const sessions = (await client.request("workbench/list", {})).sessions
     const child = sessions.find((session) => session.id === workerId)
-    if (child === undefined) throw new Error("Independent session is missing")
+    if (child === undefined || !("conversationId" in child))
+      throw new Error("Independent session is missing")
     expect(child.conversationId).toBe(child.id)
     expect(
       (await client.request("session/read", { sessionId: child.id })).session
@@ -492,7 +495,8 @@ export async function runBudgetedGoal(page: Page): Promise<void> {
     .fill("1")
   await page.getByRole("button", { name: "Start goal", exact: true }).click()
   await expect(
-    page.getByRole("region", { name: "Goal details" })
+    page
+      .getByRole("region", { name: "Goal details" })
       .getByText("Goal limited", { exact: true }),
   ).toBeVisible()
   await expect(
@@ -509,13 +513,17 @@ export async function runBudgetedGoal(page: Page): Promise<void> {
     page.getByText("Verify the persistent goal runtime", { exact: true }),
   ).toBeVisible()
   await page.getByRole("button", { name: "Edit goal", exact: true }).click()
-  await page.getByRole("textbox", { name: "Goal", exact: true }).fill("Unsent edit")
+  await page
+    .getByRole("textbox", { name: "Goal", exact: true })
+    .fill("Unsent edit")
   await page.getByRole("button", { name: "Clear goal", exact: true }).click()
   await expect(page.getByText("Goal limited", { exact: true })).toHaveCount(0)
   await expect(page.getByRole("tab", { name: "Goal" })).toHaveCount(0)
   await composer.fill("/goal")
   await page.getByRole("button", { name: "Send", exact: true }).click()
-  await expect(page.getByRole("textbox", { name: "Goal", exact: true })).toHaveValue("")
+  await expect(
+    page.getByRole("textbox", { name: "Goal", exact: true }),
+  ).toHaveValue("")
   await page.getByRole("button", { name: "Close Goal", exact: true }).click()
 }
 

@@ -1,6 +1,5 @@
 import { isKernelEvent } from "../../kernel/index.ts"
 import type {
-  LiveSessionSnapshot,
   OpenSessionSnapshot,
   SessionPermissionRequestParams,
   SessionPermissionRequestResult,
@@ -10,7 +9,6 @@ import {
   sessionEventMethod,
   sessionPermissionRequestedMethod,
   sessionPermissionRequestMethod,
-  sessionLiveReadyMethod,
   sessionSubscriptionErrorMethod,
   sessionTransientMethod,
 } from "../../protocol/rpc-wire.ts"
@@ -41,25 +39,22 @@ const maxOpenSnapshotAttempts = 3
 
 type SubscriptionEntry = { close(): void; keepOnReset(): boolean }
 
-export type SessionSubscribeInput = Readonly<{
+export type SessionOpenInput = Readonly<{
   connectionId: number
   sessionId: string
 }>
 
-export type SessionSubscribeOutcome<T = LiveSessionSnapshot> =
+export type SessionOpenOutcome =
   | Readonly<{
       ok: true
-      response: T
+      response: OpenSessionSnapshot
       // Called after the transport writes the response to this connection.
       startLiveDelivery(): Promise<void>
     }>
   | Readonly<{ ok: false; result: ApplicationResult<never> }>
 
 export type SessionSubscriptions = Readonly<{
-  subscribe(input: SessionSubscribeInput): Promise<SessionSubscribeOutcome>
-  open(
-    input: SessionSubscribeInput,
-  ): Promise<SessionSubscribeOutcome<OpenSessionSnapshot>>
+  open(input: SessionOpenInput): Promise<SessionOpenOutcome>
   unsubscribe(connectionId: number, sessionId: string): void
   removeConnection(connectionId: number): void
 }>
@@ -269,19 +264,13 @@ export function createSessionSubscriptions(
     retirePermissionsForTurn(sessionId)
   }
 
-  async function subscribe<T>(
-    input: SessionSubscribeInput,
-    readResponse: (
-      snapshot: LiveSessionSnapshot,
-    ) => Promise<ApplicationResult<T>>,
-    maxAttempts = 1,
-  ): Promise<SessionSubscribeOutcome<T>> {
-    // A repeat subscribe replaces only this connection’s existing listener.
+  async function open(input: SessionOpenInput): Promise<SessionOpenOutcome> {
+    // A repeat open replaces only this connection’s existing listener.
     remove(input.connectionId, input.sessionId)
 
     let live = false
     let closed = false
-    let opening = maxAttempts > 1
+    let opening = true
     let invalidated = false
     let lastSeq = 0
     const buffered: SessionDelivery[] = []
@@ -379,20 +368,35 @@ export function createSessionSubscriptions(
     }
 
     const readAttempt = async (): Promise<
-      ApplicationResult<{ snapshot: LiveSessionSnapshot; response: T }>
+      ApplicationResult<OpenSessionSnapshot>
     > => {
       const snapshot = await options.handlers.readLiveSession({
         sessionId: input.sessionId,
       })
       if (closed || invalidated) return invalidatedSnapshot
       if (!snapshot.ok) return snapshot
-      const response = await readResponse(snapshot.value)
-      return response.ok
-        ? {
-            ok: true,
-            value: { snapshot: snapshot.value, response: response.value },
-          }
-        : response
+      const history = await options.handlers.listCompletedTurns({
+        sessionId: input.sessionId,
+        rolloutId: snapshot.value.session.rolloutId,
+        view: "summary",
+        through: snapshot.value.watermarkSeq,
+        activeTurnId: snapshot.value.activeTurn?.turnId,
+      })
+      if (closed || invalidated) return invalidatedSnapshot
+      if (!history.ok) return history
+      if (
+        history.value.view !== "summary" ||
+        history.value.seq !== snapshot.value.watermarkSeq ||
+        history.value.rolloutId !== snapshot.value.session.rolloutId
+      )
+        return {
+          ok: false,
+          error: {
+            code: "conflict",
+            message: "Session history changed while opening.",
+          },
+        }
+      return { ok: true, value: { ...snapshot.value, history: history.value } }
     }
 
     let captured: Awaited<ReturnType<typeof readAttempt>>
@@ -410,7 +414,7 @@ export function createSessionSubscriptions(
           captured.ok ||
           closed ||
           captured.error.code !== "conflict" ||
-          attempt >= maxAttempts
+          attempt >= maxOpenSnapshotAttempts
         )
           break
       }
@@ -425,14 +429,14 @@ export function createSessionSubscriptions(
       removeOwnedSubscription()
       return { ok: false, result: captured }
     }
-    const { snapshot, response } = captured.value
-    const watermark = snapshot.watermarkSeq
+    const response = captured.value
+    const watermark = response.watermarkSeq
     lastSeq = watermark
     // Entries the snapshot no longer lists belong to Turns that ended while
     // nobody was subscribed; rejecting them with the turn-transition marker
     // keeps the pending map bounded and their continuations silent.
     const snapshotPendingIds = new Set(
-      snapshot.session.pendingPermissions.map(
+      response.session.pendingPermissions.map(
         (permission) => permission.permissionRequestId,
       ),
     )
@@ -467,18 +471,13 @@ export function createSessionSubscriptions(
     const startLiveDelivery = async (): Promise<void> => {
       try {
         if (closed) return
-        options.notify(input.connectionId, sessionLiveReadyMethod, {
-          sessionId: input.sessionId,
-          seq: watermark,
-        })
-        // Still-pending permissions replay on every (re)subscribe so the
-        // client can resolve them without a separate fetch; requests already
-        // buffered live during replay win over the older snapshot read. Each
-        // replayed permission also re-sends its answer channel as a
-        // session/permission/request (register-or-reuse dedupe) so a
-        // reconnected client can answer.
+        // Still-pending permissions replay on every (re)open so the client can
+        // resolve them without a separate fetch; requests already buffered live
+        // during open win over the older snapshot read. Each replayed permission
+        // also re-sends its answer channel as a session/permission/request
+        // (register-or-reuse dedupe) so a reconnected client can answer.
         for (const permission of unbufferedPendingPermissions(
-          snapshot.session.pendingPermissions,
+          response.session.pendingPermissions,
           buffered,
         )) {
           options.sendRequest(
@@ -492,13 +491,13 @@ export function createSessionSubscriptions(
         }
         reconcileBufferedSessionDeliveries(
           buffered,
-          snapshot.session.activeTurnId,
+          response.session.activeTurnId,
           deliver,
         )
         buffered.length = 0
         live = true
       } catch (error) {
-        // The subscribe response is already sent, so a replay failure cannot
+        // The open response is already sent, so a replay failure cannot
         // become an error response. A replaced or closed subscription must
         // not terminate the current subscription for the same session.
         if (!closed) {
@@ -524,36 +523,7 @@ export function createSessionSubscriptions(
   }
 
   return {
-    subscribe: (input) =>
-      subscribe(input, async (snapshot) => ({ ok: true, value: snapshot })),
-    open: (input) =>
-      subscribe(
-        input,
-        async (snapshot) => {
-          const history = await options.handlers.listCompletedTurns({
-            sessionId: input.sessionId,
-            rolloutId: snapshot.session.rolloutId,
-            view: "summary",
-            through: snapshot.watermarkSeq,
-            activeTurnId: snapshot.activeTurn?.turnId,
-          })
-          if (!history.ok) return history
-          if (
-            history.value.view !== "summary" ||
-            history.value.seq !== snapshot.watermarkSeq ||
-            history.value.rolloutId !== snapshot.session.rolloutId
-          )
-            return {
-              ok: false,
-              error: {
-                code: "conflict",
-                message: "Session history changed while opening.",
-              },
-            }
-          return { ok: true, value: { ...snapshot, history: history.value } }
-        },
-        maxOpenSnapshotAttempts,
-      ),
+    open,
     unsubscribe: remove,
     removeConnection(connectionId) {
       for (const [sessionId, set] of bySession) {

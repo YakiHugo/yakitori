@@ -10,7 +10,7 @@ import type {
   ProjectUpdateParams,
   SessionActivityResponse,
   SessionInputStatusResponse,
-  SessionSubscribeParams,
+  SessionOpenParams,
   SessionUnsubscribeParams,
   SidebarChangedNotification,
 } from "../../protocol/rpc-methods.ts"
@@ -45,16 +45,13 @@ import {
   ApiErrorCode,
   type ApiListAgentsResponse,
   type ApiListProjectsResponse,
-  type ApiListSessionsResponse,
   type ApiListSkillsResponse,
   type ApiReadGoalResponse,
-  type ApiReadProjectResponse,
   type ApiReadSessionResponse,
   type ApiReadUsageResponse,
   type ApiResumeTurnResponse,
   type ApiRevertSessionResponse,
   type ApiSearchSessionOccurrencesResponse,
-  type ApiSearchSessionsResponse,
   type ApiServerDiagnostics,
   type ApiSessionSummary,
   type ApiSetGoalResponse,
@@ -82,8 +79,8 @@ import {
 } from "./method-types.ts"
 import type { RequestSerializationScope } from "./serialization.ts"
 
-function parseSessionSubscribeParams(params: unknown): SessionSubscribeParams {
-  const record = requireParamsRecord(params, "session/subscribe")
+function parseSessionOpenParams(params: unknown): SessionOpenParams {
+  const record = requireParamsRecord(params, "session/open")
   const sessionId = record.sessionId
   if (typeof sessionId !== "string" || sessionId.trim() === "") {
     throw invalidParams("sessionId must be a non-empty string.")
@@ -103,7 +100,7 @@ function parseSessionUnsubscribeParams(
 }
 
 function parseProjectListParams(params: unknown): ProjectListParams {
-  // Missing params are an empty page request, matching session/list.
+  // Missing params are an empty page request, matching workbench/list.
   const record = requireParamsRecord(params ?? {}, "project/list")
   const cursor = record.cursor
   if (cursor !== undefined && typeof cursor !== "string") {
@@ -526,21 +523,10 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     () => undefined,
     (handlers, params) => handlers.searchWorkbench(params),
   ),
-  handlerEntry<ApiListSessionsResponse>(
-    "session/list",
-    // Unserialized, mirroring Codex's thread/list.
-    () => undefined,
-    (handlers, params) => handlers.listSessions(params),
-  ),
   handlerEntry<ApiListAgentsResponse>(
     "agent/list",
     sessionScope,
     (handlers, params) => handlers.listAgents(params),
-  ),
-  handlerEntry<ApiSearchSessionsResponse>(
-    "session/search",
-    () => ({ kind: "global", name: "session-search" }),
-    (handlers, params) => handlers.searchSessions(params),
   ),
   handlerEntry<ApiSearchSessionOccurrencesResponse>(
     "session/searchOccurrences",
@@ -758,28 +744,11 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     shutdownContinuation: true,
   },
   {
-    method: "session/subscribe",
-    shutdownContinuation: true,
-    scope: sessionSharedReadScope,
-    async invoke(params, context) {
-      const request = parseSessionSubscribeParams(params)
-      const outcome = await context.subscriptions.subscribe({
-        connectionId: context.connectionId,
-        sessionId: request.sessionId,
-      })
-      if (!outcome.ok) return { result: adaptHandlerResult(outcome.result) }
-      return {
-        result: outcome.response,
-        afterResponse: outcome.startLiveDelivery,
-      }
-    },
-  },
-  {
     method: "session/open",
     shutdownContinuation: true,
     scope: sessionSharedReadScope,
     async invoke(params, context) {
-      const { sessionId } = parseSessionSubscribeParams(params)
+      const { sessionId } = parseSessionOpenParams(params)
       const outcome = await context.subscriptions.open({
         sessionId,
         connectionId: context.connectionId,
@@ -817,21 +786,6 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
               : { nextCursor: page.nextCursor }),
           } satisfies ApiListProjectsResponse,
         }
-      } catch (error) {
-        mapProjectStoreError(error)
-      }
-    },
-  },
-  {
-    method: "project/read",
-    scope: () => ({ kind: "globalSharedRead", name: "projects" }),
-    async invoke(params, context) {
-      const store = requireProjectStore(context, "project/read")
-      const request = parseProjectIdParams(params, "project/read")
-      try {
-        const project = await store.readProject(request.projectId)
-        if (project === undefined) throw projectNotFound(request.projectId)
-        return { result: { project } satisfies ApiReadProjectResponse }
       } catch (error) {
         mapProjectStoreError(error)
       }
@@ -1291,7 +1245,8 @@ function parseClientStateEntries(
     }
     if (
       entry !== null &&
-      (typeof entry !== "string" || entry.length > CLIENT_STATE_MAX_VALUE_LENGTH)
+      (typeof entry !== "string" ||
+        entry.length > CLIENT_STATE_MAX_VALUE_LENGTH)
     ) {
       throw invalidParams(`entries.${key} must be a string or null.`)
     }
@@ -1312,7 +1267,11 @@ function parseClientStateMonotonic(
     if (!isValidClientStateKey(key)) {
       throw invalidParams("monotonicMax contains an invalid key.")
     }
-    if (typeof entry !== "number" || !Number.isSafeInteger(entry) || entry <= 0) {
+    if (
+      typeof entry !== "number" ||
+      !Number.isSafeInteger(entry) ||
+      entry <= 0
+    ) {
       throw invalidParams(
         `monotonicMax.${key} must be a positive safe integer.`,
       )

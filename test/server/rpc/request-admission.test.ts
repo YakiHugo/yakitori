@@ -31,7 +31,7 @@ describe("process-wide RPC admission", () => {
     requestGate.close()
     try {
       await expect(
-        connection.sendRequest("session/list", {}),
+        connection.sendRequest("workbench/list", {}),
       ).resolves.toMatchObject({
         error: { message: "Server is shutting down." },
       })

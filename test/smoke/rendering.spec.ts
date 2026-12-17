@@ -319,8 +319,7 @@ test("opens an unread background result without another history request", async 
         }
         if (
           frame.params?.sessionId === returningTo &&
-          (frame.method === "session/subscribe" ||
-            frame.method === "session/open" ||
+          (frame.method === "session/open" ||
             frame.method === "session/turns/list" ||
             frame.method === "session/read")
         )

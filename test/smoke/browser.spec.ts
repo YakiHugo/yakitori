@@ -430,7 +430,7 @@ test("browser display requests respect session ownership and takeover follows th
     await page.goto(server.url)
     await runFauxTurn(page)
     const client = createAppRpcClient({ apiBase: server.url })
-    const { sessions } = await client.request("session/list", {})
+    const { sessions } = await client.request("workbench/list", {})
     expect(sessions).toHaveLength(1)
     const ownerSessionId = sessions[0]?.id
     if (!ownerSessionId) throw new Error("Missing owning session")
@@ -890,8 +890,9 @@ test("edit and undo replace history in one session across open windows", async (
     await page.goto(server.url)
     await runFauxTurn(page)
     client = createAppRpcClient({ apiBase: server.url })
-    const original = (await client.request("session/list", {})).sessions[0]
-    if (!original) throw new Error("Missing original session")
+    const original = (await client.request("workbench/list", {})).sessions[0]
+    if (!original || !("rolloutId" in original))
+      throw new Error("Missing original session")
     await client.request("sidebar/update", {
       type: "session",
       sessionId: original.id,
@@ -948,10 +949,13 @@ test("edit and undo replace history in one session across open windows", async (
       .filter({ hasText: "Edited stable prompt" })
     const inputId = await edited.getAttribute("data-context-message-id")
     if (!inputId) throw new Error("Missing edited input")
-    const replacement = (await client.request("session/list", {})).sessions
+    const replacement = (await client.request("workbench/list", {})).sessions
     expect(replacement).toHaveLength(1)
-    expect(replacement[0]?.id).toBe(original.id)
-    expect(replacement[0]?.rolloutId).not.toBe(original.rolloutId)
+    const replaced = replacement[0]
+    if (!replaced || !("rolloutId" in replaced))
+      throw new Error("Missing replacement session")
+    expect(replaced.id).toBe(original.id)
+    expect(replaced.rolloutId).not.toBe(original.rolloutId)
     const undone = await client.request("session/revert", {
       sessionId: original.id,
       atInputId: inputId,
@@ -969,7 +973,7 @@ test("edit and undo replace history in one session across open windows", async (
       ).toHaveCount(0)
     }
     await expect(composer).toHaveText("Unsent follow-up")
-    const listed = (await client.request("session/list", {})).sessions
+    const listed = (await client.request("workbench/list", {})).sessions
     expect(listed.map(({ id }) => id)).toEqual([original.id])
     expect(listed[0]).toMatchObject({
       title: "Stable conversation",
@@ -2431,10 +2435,14 @@ test("window history restores sessions and drafts without creating duplicate con
     await page.getByRole("button", { name: "New session", exact: true }).click()
     await expect(project).toBeEnabled()
     const client = createAppRpcClient({ apiBase: server.url })
-    expect((await client.request("session/list", {})).sessions).toHaveLength(0)
+    expect((await client.request("workbench/list", {})).sessions).toHaveLength(
+      0,
+    )
     expect(creations).toBe(0)
     await runFauxTurn(page)
-    expect((await client.request("session/list", {})).sessions).toHaveLength(1)
+    expect((await client.request("workbench/list", {})).sessions).toHaveLength(
+      1,
+    )
     await expect(
       page.locator(
         '.sidebar-session [data-sidebar-drag="session"][aria-current="true"]',
@@ -2495,7 +2503,9 @@ test("window history restores sessions and drafts without creating duplicate con
     await forward.click()
     await expect(workspace).toBeHidden()
     expect(creations).toBe(1)
-    expect((await client.request("session/list", {})).sessions).toHaveLength(1)
+    expect((await client.request("workbench/list", {})).sessions).toHaveLength(
+      1,
+    )
     await page.getByRole("button", { name: "Settings", exact: true }).click()
     await page
       .getByRole("button", { name: "Notifications", exact: true })

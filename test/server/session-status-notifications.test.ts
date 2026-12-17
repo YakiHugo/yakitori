@@ -61,7 +61,7 @@ it("publishes one sidebar refresh per running transition for the affected sessio
     if (!admitted.ok) throw new Error(admitted.error.message)
     await entered.promise
     await expect.poll(sidebarChanges).toEqual([{ sessionId }])
-    const snapshot = await client.request("session/subscribe", {
+    const snapshot = await client.request("session/open", {
       sessionId,
     })
     expect(snapshot).toMatchObject({

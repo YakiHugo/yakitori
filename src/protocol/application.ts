@@ -173,10 +173,6 @@ export type ApiProject = {
   readonly updatedAt: number
 }
 
-export type ApiReadProjectResponse = {
-  readonly project: ApiProject
-}
-
 export type ApiCreateProjectResponse = {
   readonly project: ApiProject
 }

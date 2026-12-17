@@ -276,8 +276,19 @@ export function createFakeHandlers(
         behavior: "allow" as const,
       }),
     readSessionEvents: async () => okResult({ events: [] }),
-    listCompletedTurns: async () =>
-      okResult({ view: "outline", rolloutId: "session_1", seq: 1, turns: [] }),
+    listCompletedTurns: async (input) => {
+      const request = input as {
+        view?: "summary" | "outline"
+        rolloutId?: string
+        through?: number
+      }
+      return okResult({
+        view: request.view ?? "outline",
+        rolloutId: request.rolloutId ?? "session_1",
+        seq: request.through ?? 1,
+        turns: [],
+      })
+    },
     readLiveSession: async (input) => {
       const snapshot = await (overrides.readSession ?? base.readSession)(input)
       if (!snapshot.ok) return snapshot
