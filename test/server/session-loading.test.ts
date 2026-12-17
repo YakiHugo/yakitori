@@ -8,7 +8,7 @@ import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { PersistContext } from "../../src/core/thread-store.ts"
 import { createEventEnvelope } from "../../src/kernel/events.ts"
 import type {
-  LiveSessionSnapshot,
+  OpenSessionSnapshot,
   SessionActivityResponse,
 } from "../../src/protocol/rpc-methods.ts"
 import type { SessionTurnsResponse } from "../../src/protocol/session-turns.ts"
@@ -238,11 +238,11 @@ describe("bounded session loading", () => {
       },
     )
     const replay = vi.spyOn(handlers, "readSessionEvents")
-    const frame = await connection.sendRequest("session/subscribe", {
+    const frame = await connection.sendRequest("session/open", {
       sessionId,
     })
     if (!("result" in frame)) throw new Error("Expected live snapshot.")
-    const snapshot = frame.result as LiveSessionSnapshot
+    const snapshot = frame.result as OpenSessionSnapshot
     expect(snapshot).toMatchObject({ session: { seq: 17 }, watermarkSeq: 17 })
     expect(snapshot).not.toHaveProperty("activeTurn")
     expect(snapshot).not.toHaveProperty("events")
@@ -573,7 +573,7 @@ describe("bounded session loading", () => {
         ],
       },
     })
-    const live = await connection.sendRequest("session/subscribe", {
+    const live = await connection.sendRequest("session/open", {
       sessionId,
     })
     expect(live).toMatchObject({ result: { watermarkSeq: 16 } })

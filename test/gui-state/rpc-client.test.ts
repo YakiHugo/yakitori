@@ -290,10 +290,6 @@ describe("app RPC client", () => {
         event: { type: "turn.completed", data: { turnId: "turn_1" } },
       },
     })
-    reconnected.emitMessage({
-      method: "session/liveReady",
-      params: { sessionId: "background", seq: 5 },
-    })
     expect(completed).toHaveBeenCalledOnce()
     reconnected.emitMessage({
       method: "session/completed",
@@ -352,7 +348,7 @@ describe("app RPC client", () => {
 
   it("rejects requests with the server error and preserves data.code", async () => {
     const client = createAppRpcClient({ apiBase: "http://api.test" })
-    const pending = client.request("session/list", {})
+    const pending = client.request("workbench/list", {})
     const socket = FakeWebSocket.instances[0]
     completeHandshake(socket)
     await flushMicrotasks()
@@ -370,7 +366,7 @@ describe("app RPC client", () => {
 
   it("rejects in-flight requests when the socket drops", async () => {
     const client = createAppRpcClient({ apiBase: "http://api.test" })
-    const pending = client.request("session/list", {})
+    const pending = client.request("workbench/list", {})
     const socket = FakeWebSocket.instances[0]
     completeHandshake(socket)
     await flushMicrotasks()
@@ -663,10 +659,6 @@ describe("app RPC client", () => {
         : { id: 1, error: { code: -32603, message: "Old replay failed" } },
     )
     await flushMicrotasks()
-    socket.emitMessage({
-      method: "session/liveReady",
-      params: { sessionId: "session_1", seq: 5 },
-    })
     socket.emitMessage({
       method: "session/subscriptionError",
       params: { sessionId: "session_1", message: "Old replay failed" },
@@ -977,10 +969,6 @@ describe("app RPC client", () => {
     first.emitMessage({
       method: "session/transient",
       params: { type: "assistant.delta", sessionId: "session_1" },
-    })
-    first.emitMessage({
-      method: "session/liveReady",
-      params: { sessionId: "session_1", seq: 1 },
     })
     expect(onError).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({

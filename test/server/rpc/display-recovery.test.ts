@@ -10,7 +10,7 @@ import {
   createCoalescingDeltaPublisher,
   type LiveSessionEvent,
 } from "../../../src/runtime/live-events.ts"
-import type { LiveSessionSnapshot } from "../../../src/protocol/rpc-methods.ts"
+import type { OpenSessionSnapshot } from "../../../src/protocol/rpc-methods.ts"
 import {
   createFakeHandlers,
   createTestProcessor,
@@ -60,11 +60,11 @@ it("restores an active response over RPC without replaying tools or duplicating 
     client: TestConnection,
     state: ExecutionViewState,
   ) => {
-    const response = await client.sendRequest("session/subscribe", {
+    const response = await client.sendRequest("session/open", {
       sessionId,
     })
     if (!("result" in response)) throw new Error("Subscription failed")
-    const snapshot = response.result as LiveSessionSnapshot
+    const snapshot = response.result as OpenSessionSnapshot
     expect(client.notifications("session/event")).toEqual([])
     state = createExecutionViewState()
     for (const event of snapshot.activeTurn?.events ?? []) {
@@ -78,9 +78,6 @@ it("restores an active response over RPC without replaying tools or duplicating 
       type: "replay_completed",
       session: snapshot.session,
     })
-    await client.waitForFrame(
-      (frame) => "method" in frame && frame.method === "session/liveReady",
-    )
     await flush()
     for (const frame of client.frames) {
       if (!("method" in frame)) continue

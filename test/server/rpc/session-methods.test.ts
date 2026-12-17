@@ -22,15 +22,17 @@ import {
 import { createThreadServerHandlers } from "../../../src/server/handlers.ts"
 import type { ThreadServerHandlers } from "../../../src/server/session-handler-contract.ts"
 import type {
+  WorkbenchListResponse,
+  WorkbenchSearchResponse,
+} from "../../../src/protocol/workbench.ts"
+import type {
   ApiCreateSessionResponse,
   ApiListProjectsResponse,
   ApiListProvidersResponse,
-  ApiListSessionsResponse,
   ApiProject,
   ApiReadSessionResponse,
   ApiRevertSessionResponse,
   ApiSearchSessionOccurrencesResponse,
-  ApiSearchSessionsResponse,
 } from "../../../src/server/protocol.ts"
 import { MessageProcessor } from "../../../src/server/rpc/message-processor.ts"
 import {
@@ -165,9 +167,9 @@ describe("session methods over real handlers", () => {
       ]),
     })
 
-    const tasks = await rpc<ApiSearchSessionsResponse>(
+    const tasks = await rpc<WorkbenchSearchResponse>(
       connection,
-      "session/search",
+      "workbench/search",
       { searchTerm: "NEEDLE" },
     )
     expect(tasks.data).toEqual([
@@ -198,9 +200,9 @@ describe("session methods over real handlers", () => {
       title: "RPC slice",
     })
 
-    const listed = await rpc<ApiListSessionsResponse>(
+    const listed = await rpc<WorkbenchListResponse>(
       connection,
-      "session/list",
+      "workbench/list",
       { limit: 10 },
     )
     expect(listed.sessions).toEqual([
@@ -422,10 +424,7 @@ describe("session methods over real handlers", () => {
     const created = await createSession(connection)
     const sessionId = created.session.id
 
-    await rpc(connection, "session/subscribe", { sessionId, after: 1 })
-    await connection.waitForFrame(
-      (frame) => "method" in frame && frame.method === "session/liveReady",
-    )
+    await rpc(connection, "session/open", { sessionId })
 
     await rpc(connection, "session/input", {
       sessionId,
@@ -500,7 +499,7 @@ describe("session methods over real handlers", () => {
       { sessionId },
     )
 
-    const live = await rpc(connection, "session/subscribe", { sessionId })
+    const live = await rpc(connection, "session/open", { sessionId })
     expect(live).toMatchObject({ watermarkSeq: snapshot.session.seq })
     expect(live).not.toHaveProperty("activeTurn")
     expect(connection.notifications("session/event")).toEqual([])
@@ -607,12 +606,6 @@ describe("project methods over a real store", () => {
         observer.notifications("project/changed").map((frame) => frame.params),
       ).toEqual([{ projectId: created.project.id, changeType: "created" }])
 
-      expect(
-        await rpc(connection, "project/read", {
-          projectId: created.project.id,
-        }),
-      ).toEqual(created)
-
       // A no-op update returns the project but suppresses the notification.
       const noop = await rpc<{ project: ApiProject }>(
         connection,
@@ -657,8 +650,9 @@ describe("project methods over a real store", () => {
         "renamed",
       ])
 
-      const missing = await rpcError(connection, "project/read", {
+      const missing = await rpcError(connection, "project/update", {
         projectId: second.project.id,
+        name: "missing",
       })
       expect(missing).toMatchObject({
         code: INTERNAL_ERROR,
@@ -813,9 +807,9 @@ describe("project methods over a real store", () => {
         data: { code: "invalid_input" },
       })
 
-      const filtered = await rpc<ApiListSessionsResponse>(
+      const filtered = await rpc<WorkbenchListResponse>(
         connection,
-        "session/list",
+        "workbench/list",
         { projectId },
       )
       expect(filtered.sessions.map((entry) => entry.id)).toEqual([
@@ -827,9 +821,9 @@ describe("project methods over a real store", () => {
         "project/create",
         { roots: ["/work/beta"] },
       )
-      const empty = await rpc<ApiListSessionsResponse>(
+      const empty = await rpc<WorkbenchListResponse>(
         connection,
-        "session/list",
+        "workbench/list",
         { projectId: other.project.id },
       )
       expect(empty.sessions).toEqual([])
@@ -843,18 +837,18 @@ describe("project methods over a real store", () => {
         { sessionId: session.session.id },
       )
       expect(read.session.projectId).toBeUndefined()
-      const unfiltered = await rpc<ApiListSessionsResponse>(
+      const unfiltered = await rpc<WorkbenchListResponse>(
         connection,
-        "session/list",
+        "workbench/list",
         {},
       )
       expect(unfiltered.sessions).toEqual([
         expect.objectContaining({ id: session.session.id }),
       ])
       expect(unfiltered.sessions[0]?.projectId).toBeUndefined()
-      const orphanedFilter = await rpc<ApiListSessionsResponse>(
+      const orphanedFilter = await rpc<WorkbenchListResponse>(
         connection,
-        "session/list",
+        "workbench/list",
         { projectId },
       )
       expect(orphanedFilter.sessions).toEqual([])
@@ -998,10 +992,7 @@ describe("permission requests over real handlers", () => {
     const created = await createSession(connection)
     const sessionId = created.session.id
 
-    await rpc(connection, "session/subscribe", { sessionId })
-    await connection.waitForFrame(
-      (frame) => "method" in frame && frame.method === "session/liveReady",
-    )
+    await rpc(connection, "session/open", { sessionId })
 
     // The runtime waits on the gate; its request publication flows to the
     // subscribed connection as a transient plus a server→client request.
@@ -1092,12 +1083,12 @@ it("publishes sidebar changes across connections and requires restoring an archi
     ).session,
   ).toMatchObject({ title: "Renamed", archived: true, sectionId: "pinned" })
   expect(
-    (await rpc<ApiListSessionsResponse>(connection, "session/list", {}))
+    (await rpc<WorkbenchListResponse>(connection, "workbench/list", {}))
       .sessions,
   ).toEqual([])
   expect(
     (
-      await rpc<ApiListSessionsResponse>(connection, "session/list", {
+      await rpc<WorkbenchListResponse>(connection, "workbench/list", {
         archived: true,
       })
     ).sessions,
@@ -1124,7 +1115,7 @@ it("publishes sidebar changes across connections and requires restoring an archi
   })
   expect(
     (
-      await rpc<ApiSearchSessionsResponse>(connection, "session/search", {
+      await rpc<WorkbenchSearchResponse>(connection, "workbench/search", {
         searchTerm: "Renamed",
       })
     ).data,

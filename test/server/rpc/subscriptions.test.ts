@@ -59,7 +59,7 @@ function subscribeSetup(options: {
 }
 
 async function subscribe(connection: TestConnection): Promise<JsonRpcResponse> {
-  const response = await connection.sendRequest("session/subscribe", {
+  const response = await connection.sendRequest("session/open", {
     sessionId,
   })
   expect(response).toHaveProperty("result")
@@ -162,7 +162,7 @@ describe("buffered turn lifecycle", () => {
   })
 })
 
-describe("session/subscribe", () => {
+describe("session/open", () => {
   it.each([
     false,
     true,
@@ -219,9 +219,6 @@ describe("session/subscribe", () => {
     const connection = openTestConnection(processor)
     await initializeConnection(connection)
     await subscribe(connection)
-    await connection.waitForFrame(
-      (frame) => "method" in frame && frame.method === "session/liveReady",
-    )
     await flush()
 
     // Snapshot progress is already covered by the watermark. Only a retry
@@ -247,25 +244,19 @@ describe("session/subscribe", () => {
     const connection = openTestConnection(processor)
     await initializeConnection(connection)
     await subscribe(connection)
-    await connection.waitForFrame(
-      (frame) => "method" in frame && frame.method === "session/liveReady",
-    )
     expect(
       processor.pendingServerRequests.resolve(request.id, { action: "cancel" }),
     ).toBe(true)
     await expect(request.response).resolves.toEqual({ action: "cancel" })
   })
 
-  it("delivers live durable and transient events after replay-complete; transient carries no cursor", async () => {
+  it("delivers live durable and transient events after open; transient carries no cursor", async () => {
     const { processor, eventHub } = subscribeSetup({
       detail: { seq: 0, activeTurnId: "turn_1" },
     })
     const connection = openTestConnection(processor)
     await initializeConnection(connection)
     await subscribe(connection)
-    await connection.waitForFrame(
-      (frame) => "method" in frame && frame.method === "session/liveReady",
-    )
 
     const event = makeTurnStarted(sessionId, 1, "turn_1")
     eventHub.publishDurable([event])
@@ -314,12 +305,12 @@ describe("session/subscribe", () => {
     const methods = connection.frames.map((frame) =>
       "method" in frame ? frame.method : "response",
     )
-    const replayCompleteAt = methods.indexOf("session/liveReady")
-    expect(replayCompleteAt).toBeGreaterThan(0)
-    // The buffered transient and durable event follow replay-complete in
+    const openResponseAt = methods.lastIndexOf("response")
+    expect(openResponseAt).toBeGreaterThan(0)
+    // The buffered transient and durable event follow the open response in
     // their original publish order.
-    expect(methods.slice(replayCompleteAt)).toEqual([
-      "session/liveReady",
+    expect(methods.slice(openResponseAt)).toEqual([
+      "response",
       "session/transient",
       "session/event",
     ])
@@ -362,7 +353,7 @@ describe("session/subscribe", () => {
     expect(connection.notifications("session/transient")).toHaveLength(0)
   })
 
-  it("replays a still-pending permission after replay-complete", async () => {
+  it("replays a still-pending permission after the open response", async () => {
     const permission = makePendingPermission({ permissionRequestId: "perm_1" })
     const { processor } = subscribeSetup({
       detail: { seq: 0, pendingPermissions: [permission] },
@@ -370,7 +361,7 @@ describe("session/subscribe", () => {
     const connection = openTestConnection(processor)
     await initializeConnection(connection)
 
-    await subscribe(connection)
+    const openResponse = await subscribe(connection)
     await connection.waitForFrame(
       (frame) =>
         "method" in frame && frame.method === "session/permissionRequested",
@@ -383,7 +374,7 @@ describe("session/subscribe", () => {
     ).toEqual([{ sessionId, ...permission }])
     expect(
       frameIndex(connection, "session/permissionRequested"),
-    ).toBeGreaterThan(frameIndex(connection, "session/liveReady"))
+    ).toBeGreaterThan(connection.frames.indexOf(openResponse))
   })
 
   it("does not replay a pending permission that already arrived live during replay", async () => {
@@ -447,7 +438,7 @@ describe("session/subscribe", () => {
     const connection = openTestConnection(processor)
     await initializeConnection(connection)
     try {
-      const response = await connection.sendRequest("session/subscribe", {
+      const response = await connection.sendRequest("session/open", {
         sessionId,
       })
       expect(response).toMatchObject({
@@ -505,12 +496,12 @@ describe("session/subscribe", () => {
       notify,
       sendRequest: () => {},
     })
-    const first = subscriptions.subscribe({
+    const first = subscriptions.open({
       connectionId: 1,
       sessionId,
     })
     const firstResult = first.catch((error: unknown) => error)
-    const replacement = await subscriptions.subscribe({
+    const replacement = await subscriptions.open({
       connectionId: 1,
       sessionId,
     })
@@ -567,7 +558,7 @@ describe("session/subscribe", () => {
     connection.sendRaw(
       JSON.stringify({
         id: 42,
-        method: "session/subscribe",
+        method: "session/open",
         params: { sessionId },
       }),
     )
@@ -755,7 +746,7 @@ describe("session history reset", () => {
         resolvePermission,
       }),
     })
-    const outcome = await subscriptions.subscribe({
+    const outcome = await subscriptions.open({
       connectionId: 1,
       sessionId,
     })
@@ -802,7 +793,7 @@ describe("session history reset", () => {
         readSessionEvents: async () => okResult({ events: [] }),
       }),
     })
-    const initial = await subscriptions.subscribe({
+    const initial = await subscriptions.open({
       connectionId: 1,
       sessionId,
     })
@@ -810,13 +801,13 @@ describe("session history reset", () => {
     await initial.startLiveDelivery()
     const oldRequest = pendingRequests.pendingForSession(sessionId)[0]
     expect(oldRequest).toBeDefined()
-    const oldSnapshot = subscriptions.subscribe({
+    const oldSnapshot = subscriptions.open({
       connectionId: 2,
       sessionId,
     })
     expect(reads).toBe(2)
     eventHub.resetSession(sessionId)
-    const replacement = await subscriptions.subscribe({
+    const replacement = await subscriptions.open({
       connectionId: 2,
       sessionId,
     })
@@ -855,12 +846,6 @@ describe("subscription fan-out", () => {
     })
     await subscribe(connectionA)
     await subscribe(connectionB)
-    await connectionA.waitForFrame(
-      (frame) => "method" in frame && frame.method === "session/liveReady",
-    )
-    await connectionB.waitForFrame(
-      (frame) => "method" in frame && frame.method === "session/liveReady",
-    )
 
     eventHub.publishDurable([makeTurnStarted(sessionId, 1, "turn_1")])
     eventHub.publishTransient(makeAssistantDelta(sessionId, "turn_1", "hel"))
@@ -885,9 +870,6 @@ describe("subscription fan-out", () => {
     const connection = openTestConnection(processor)
     await initializeConnection(connection)
     await subscribe(connection)
-    await connection.waitForFrame(
-      (frame) => "method" in frame && frame.method === "session/liveReady",
-    )
 
     const unsubscribed = await connection.sendRequest("session/unsubscribe", {
       sessionId,
@@ -911,9 +893,6 @@ describe("subscription fan-out", () => {
     await initializeConnection(connectionB)
     await subscribe(connectionA)
     await subscribe(connectionB)
-    await connectionB.waitForFrame(
-      (frame) => "method" in frame && frame.method === "session/liveReady",
-    )
     const framesBefore = connectionA.frames.length
 
     await expect(processor.closeConnection(connectionA.id)).resolves.toBe(
@@ -986,9 +965,7 @@ describe("session/permission/request", () => {
 
   async function subscribeAndDrain(connection: TestConnection): Promise<void> {
     await subscribe(connection)
-    await connection.waitForFrame(
-      (frame) => "method" in frame && frame.method === "session/liveReady",
-    )
+    await flush()
   }
 
   it("sends a server request for a live permission and resolves it from the answer", async () => {
@@ -1239,9 +1216,6 @@ describe("session/permission/request", () => {
     const connection = openTestConnection(processor)
     await initializeConnection(connection)
     await subscribe(connection)
-    await connection.waitForFrame(
-      (frame) => "method" in frame && frame.method === "session/liveReady",
-    )
     eventHub.publishTransient(
       makePermissionRequested(sessionId, "turn_1", "perm_1"),
     )

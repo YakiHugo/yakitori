@@ -45,7 +45,7 @@ describe("initialize handshake", () => {
     })
     const connection = openTestConnection(processor)
 
-    const response = await connection.sendRequest("session/list")
+    const response = await connection.sendRequest("workbench/list")
 
     expect(response).toMatchObject({
       error: { code: INVALID_REQUEST, message: "Not initialized" },
@@ -71,7 +71,7 @@ describe("initialize handshake", () => {
       },
     })
     // The connection is usable afterwards.
-    const list = await connection.sendRequest("session/list")
+    const list = await connection.sendRequest("workbench/list")
     expect(list).toMatchObject({ result: { sessions: [] } })
   })
 
@@ -770,7 +770,7 @@ describe("serialization scopes", () => {
     expect(providersCalled).toBe(true)
   })
 
-  it("runs session/list without waiting on a project write", async () => {
+  it("runs workbench/list without waiting on a project write", async () => {
     const createGate = deferred<void>()
     let createCalled = false
     const { processor } = createTestProcessor({
@@ -791,8 +791,8 @@ describe("serialization scopes", () => {
     })
     await waitForCondition(() => createCalled)
 
-    // session/list is unserialized: it does not queue behind the project write.
-    const list = await connection.sendRequest("session/list")
+    // workbench/list is unserialized: it does not queue behind the project write.
+    const list = await connection.sendRequest("workbench/list")
     expect(list).toMatchObject({ result: { sessions: [] } })
 
     createGate.resolve()
@@ -826,32 +826,33 @@ describe("serialization scopes", () => {
     expect(started).toBe(2)
   })
 
-  it("serializes global Session searches", async () => {
-    const firstSearch = deferred<void>()
+  it("serializes global project writes", async () => {
+    const firstWrite = deferred<void>()
     let calls = 0
     const { processor } = createTestProcessor({
-      handlers: createFakeHandlers({
-        searchSessions: async () => {
+      handlers: createFakeHandlers(),
+      projectStore: createFakeProjectStore({
+        createProject: async (input) => {
           calls += 1
-          if (calls === 1) await firstSearch.promise
-          return okResult({ data: [] })
+          if (calls === 1) await firstWrite.promise
+          return { project: fakeProject(input), created: true }
         },
       }),
     })
     const connection = openTestConnection(processor)
     await initializeConnection(connection)
 
-    const first = connection.sendRequest("session/search", {
-      searchTerm: "first",
+    const first = connection.sendRequest("project/create", {
+      roots: ["/workspace/first"],
     })
     await waitForCondition(() => calls === 1)
-    const second = connection.sendRequest("session/search", {
-      searchTerm: "second",
+    const second = connection.sendRequest("project/create", {
+      roots: ["/workspace/second"],
     })
     await flush()
     expect(calls).toBe(1)
 
-    firstSearch.resolve()
+    firstWrite.resolve()
     await Promise.all([first, second])
     expect(calls).toBe(2)
   })
@@ -923,7 +924,7 @@ describe("closeConnection", () => {
 
     // Sends after close are dropped.
     const framesBefore = connection.frames.length
-    connection.sendRaw(JSON.stringify({ id: 99, method: "session/list" }))
+    connection.sendRaw(JSON.stringify({ id: 99, method: "workbench/list" }))
     await flush()
     expect(connection.frames.length).toBe(framesBefore)
   })
@@ -1052,7 +1053,7 @@ describe("inbound overload bound", () => {
         )
       }
       await expect(
-        runningConnection.sendRequest("session/list"),
+        runningConnection.sendRequest("workbench/list"),
       ).resolves.toMatchObject({ error: { code: SERVER_OVERLOADED } })
 
       await expect(
@@ -1074,7 +1075,7 @@ describe("inbound overload bound", () => {
           rpc: {
             methods: {
               "session/read": { requests: 128, responses: 0, discarded: 127 },
-              "session/list": { requests: 1, errors: 1, overloaded: 1 },
+              "workbench/list": { requests: 1, errors: 1, overloaded: 1 },
             },
           },
         },

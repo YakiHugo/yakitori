@@ -100,7 +100,7 @@ export async function runInputSubmissionFlow(
   await expect(messages(followup)).toHaveCount(1)
   const client = createAppRpcClient({ apiBase: new URL(page.url()).origin })
   try {
-    const { sessions } = await client.request("session/list", {})
+    const { sessions } = await client.request("workbench/list", {})
     expect(sessions).toHaveLength(1)
     const sessionId = sessions[0]?.id
     if (!sessionId) throw new Error("Missing submitted session")

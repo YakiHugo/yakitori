@@ -72,14 +72,10 @@ describe("runtime terminal delivery", () => {
           const created = await handlers.createSession()
           if (!created.ok) throw new Error(created.error.message)
           const sessionId = created.value.session.id
-          const subscription = await client.sendRequest("session/subscribe", {
+          const subscription = await client.sendRequest("session/open", {
             sessionId,
           })
           expect(subscription).toMatchObject({ result: { watermarkSeq: 1 } })
-          await client.waitForFrame(
-            (frame) =>
-              "method" in frame && frame.method === "session/liveReady",
-          )
           const turnId = "request_terminal"
           const admitted = await handlers.admitInput({
             sessionId,
@@ -240,10 +236,7 @@ describe("runtime terminal delivery", () => {
       })
       if (!created.ok) throw new Error(created.error.message)
       const sessionId = created.value.session.id
-      await client.sendRequest("session/subscribe", { sessionId })
-      await client.waitForFrame(
-        (frame) => "method" in frame && frame.method === "session/liveReady",
-      )
+      await client.sendRequest("session/open", { sessionId })
       const admitted = await handlers.admitInput({
         sessionId,
         requestId: "child_request",
@@ -300,11 +293,8 @@ describe("runtime terminal delivery", () => {
       if (!created.ok) throw new Error(created.error.message)
       const sessionId = created.value.session.id
       expect(
-        await client.sendRequest("session/subscribe", { sessionId }),
+        await client.sendRequest("session/open", { sessionId }),
       ).toHaveProperty("result")
-      await client.waitForFrame(
-        (frame) => "method" in frame && frame.method === "session/liveReady",
-      )
       const turnId = "request_unreadable_history"
       const admitted = await handlers.admitInput({
         sessionId,
@@ -445,11 +435,8 @@ describe("runtime terminal delivery", () => {
       if (!created.ok) throw new Error(created.error.message)
       const sessionId = created.value.session.id
       expect(
-        await client.sendRequest("session/subscribe", { sessionId }),
+        await client.sendRequest("session/open", { sessionId }),
       ).toHaveProperty("result")
-      await client.waitForFrame(
-        (frame) => "method" in frame && frame.method === "session/liveReady",
-      )
       const admitted = await handlers.admitInput({
         sessionId,
         requestId: "request_retry",
@@ -576,10 +563,7 @@ describe("runtime terminal delivery", () => {
       const created = await handlers.createSession()
       if (!created.ok) throw new Error(created.error.message)
       const sessionId = created.value.session.id
-      await client.sendRequest("session/subscribe", { sessionId })
-      await client.waitForFrame(
-        (frame) => "method" in frame && frame.method === "session/liveReady",
-      )
+      await client.sendRequest("session/open", { sessionId })
       const admitted = await handlers.admitInput({
         sessionId,
         requestId: "request_active",

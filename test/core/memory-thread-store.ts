@@ -13,6 +13,11 @@ import type {
   StoredThread,
   ThreadSummary,
 } from "../../src/core/rollout.ts"
+import {
+  initializeSessionJournal,
+  SqliteSessionJournal,
+} from "../../src/core/sqlite-session-journal.ts"
+import { SqliteThreadHistoryProjection } from "../../src/core/sqlite-thread-history-projection.ts"
 import { SqliteThreadSearchProjection } from "../../src/core/sqlite-thread-search-projection.ts"
 import { SqliteThreadUsageProjection } from "../../src/core/sqlite-thread-usage-projection.ts"
 import {
@@ -22,6 +27,7 @@ import {
 } from "../../src/core/thread-search.ts"
 import { advanceThreadStatus } from "../../src/core/thread-status.ts"
 import type {
+  CompletedTurnsQuery,
   CreateForkInput,
   CreateThreadMetadata,
   PersistContext,
@@ -583,6 +589,35 @@ export class MemoryThreadStore implements ThreadStore {
   async searchThreadOccurrences(input: ThreadStoreOccurrenceSearchInput) {
     using db = new DatabaseSync(":memory:")
     return this.#searchProjection(db).searchThreadOccurrences(input)
+  }
+  async readCompletedTurns(threadId: string, query: CompletedTurnsQuery) {
+    const stored = this.#threads.get(threadId)
+    if (stored === undefined) return undefined
+    using db = new DatabaseSync(":memory:")
+    initializeSessionJournal(db)
+    db.exec(
+      "CREATE TABLE projection_threads(thread_id TEXT PRIMARY KEY, metadata_json TEXT, status_json TEXT, title TEXT, updated_at TEXT, seq INTEGER)",
+    )
+    const { metadata, rollout } = stored
+    const insertSegment = db.prepare(
+      "INSERT OR IGNORE INTO segments VALUES (?, ?, NULL, NULL)",
+    )
+    const events = rollout.filter((entry) => entry.seq > 0)
+    for (const entry of events) {
+      insertSegment.run(entry.rolloutId, JSON.stringify({ id: entry.threadId }))
+    }
+    new SqliteSessionJournal(db).append(events)
+    db.prepare("INSERT INTO projection_threads VALUES(?,?,?,?,?,?)").run(
+      metadata.id,
+      JSON.stringify(metadata),
+      JSON.stringify(advanceThreadStatus({}, rollout)),
+      metadata.title ?? "",
+      metadata.updatedAt,
+      rollout.length - 1,
+    )
+    const history = new SqliteThreadHistoryProjection(db)
+    history.applyEntries(metadata.id, rollout, {})
+    return history.readCompletedTurns(threadId, query)
   }
   #searchProjection(db: DatabaseSync) {
     db.exec(

@@ -28,7 +28,7 @@ import type { SessionSubscriptions } from "./subscriptions.ts"
 export type RpcMethodOutcome = Readonly<{
   result: unknown
   // Runs after the response frame is sent, detached from the connection gate
-  // and the serialization queue: session/subscribe uses it so the snapshot
+  // and the serialization queue: session/open uses it so the snapshot
   // response precedes the replay notification chain on the wire, and a slow
   // multi-page replay must not hold the session queue (it honors the
   // subscription's closed flag instead).

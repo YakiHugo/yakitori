@@ -675,14 +675,14 @@ describe("application composition", () => {
         socket.send(
           JSON.stringify({
             id: 2,
-            method: "session/subscribe",
+            method: "session/open",
             params: { sessionId },
           }),
         )
         await vi.waitFor(() =>
-          expect(
-            frames.some((frame) => frame.method === "session/liveReady"),
-          ).toBe(true),
+          expect(frames.find((frame) => frame.id === 2)).toHaveProperty(
+            "result",
+          ),
         )
         expect(
           frames.filter((frame) => frame.method === "session/event"),
@@ -899,7 +899,7 @@ describe("application composition", () => {
         })
         const listRoots = await rpcRequest<ApiListSessionsResponse>(
           baseUrl,
-          "session/list",
+          "workbench/list",
           {},
         )
         expect(listRoots.sessions.map((session) => session.id)).toEqual([
@@ -1039,13 +1039,7 @@ describe("application composition", () => {
         )
       }
       const subscribe = async (sessionId: string) => {
-        await send("session/subscribe", { sessionId })
-        await vi.waitFor(() =>
-          expect(frames).toContainEqual({
-            method: "session/liveReady",
-            params: expect.objectContaining({ sessionId }),
-          }),
-        )
+        await send("session/open", { sessionId })
       }
       try {
         await new Promise<void>((resolve, reject) => {
@@ -1300,15 +1294,14 @@ describe("application composition", () => {
         socket.send(
           JSON.stringify({
             id: 2,
-            method: "session/subscribe",
+            method: "session/open",
             params: { sessionId: childSessionId },
           }),
         )
         await vi.waitFor(() =>
-          expect(frames).toContainEqual({
-            method: "session/liveReady",
-            params: expect.objectContaining({ sessionId: childSessionId }),
-          }),
+          expect(frames.find((frame) => frame.id === 2)).toHaveProperty(
+            "result",
+          ),
         )
         expect(restarted.threadManager.residentThreadCount).toBe(0)
 
@@ -1598,7 +1591,9 @@ describe("application composition", () => {
             await app.handlers.admitInput({
               sessionId,
               requestId: `attempt_${attempt}`,
-              content: inputFixture([{ type: "text", text: "create or recover" }]),
+              content: inputFixture([
+                { type: "text", text: "create or recover" },
+              ]),
             }),
           )
           await waitForThreadIdle(app, sessionId)
@@ -1634,7 +1629,9 @@ describe("application composition", () => {
       const parent = createFauxProvider([
         {
           assertRequest(request) {
-            const definition = request.tools.find((tool) => tool.name === "spawn_agent")
+            const definition = request.tools.find(
+              (tool) => tool.name === "spawn_agent",
+            )
             expect(definition).toMatchObject({
               name: "spawn_agent",
               inputSchema: {
@@ -2021,15 +2018,21 @@ describe("application composition", () => {
           ).toEqual({ completed: "child findings" })
         })
         expect(parentRequest?.messages.length).toBeGreaterThan(0)
-        expect(childRequest?.messages.slice(0, parentRequest?.messages.length)).toEqual(
-          parentRequest?.messages,
-        )
+        expect(
+          childRequest?.messages.slice(0, parentRequest?.messages.length),
+        ).toEqual(parentRequest?.messages)
         expect(childRequest?.cacheKey).toBe(rootThreadId)
         expect(parentRequest?.cacheKey).toBe(rootThreadId)
-        expect(JSON.stringify(childRequest?.messages)).not.toContain("tool_spawn_child")
+        expect(JSON.stringify(childRequest?.messages)).not.toContain(
+          "tool_spawn_child",
+        )
         const childTools = childRequest?.tools.map(({ name }) => name)
         expect(childTools).toContain("spawn_agent")
-        for (const tool of ["request_user_input_async", "configure_model_sources", "create_thread"]) {
+        for (const tool of [
+          "request_user_input_async",
+          "configure_model_sources",
+          "create_thread",
+        ]) {
           expect(childTools).not.toContain(tool)
         }
         const child = await application.threadStore.readThread(

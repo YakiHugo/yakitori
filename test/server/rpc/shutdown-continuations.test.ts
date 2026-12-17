@@ -52,7 +52,6 @@ describe("existing-work controls during process drain", () => {
       "session/elicitation/answer",
       "session/elicitation/list",
       "session/open",
-      "session/subscribe",
       "session/turn/cancel",
       "session/unsubscribe",
     ])
@@ -71,16 +70,14 @@ describe("existing-work controls during process drain", () => {
       }),
     })
     try {
-      await f.connection.sendRequest("session/subscribe", {
+      await f.connection.sendRequest("session/open", {
         sessionId: "session_1",
-        after: 0,
       })
       f.requestGate.close()
       for (const [method, params] of [
         ["server/ping", {}],
         ["session/unsubscribe", { sessionId: "session_1" }],
         ["session/open", { sessionId: "session_1" }],
-        ["session/subscribe", { sessionId: "session_1", after: 0 }],
         ["session/turn/cancel", { sessionId: "session_1", turnId: "turn_1" }],
       ] as const) {
         expect(await f.connection.sendRequest(method, params)).toHaveProperty(
@@ -145,7 +142,7 @@ describe("existing-work controls during process drain", () => {
           { sessionId: "session_1", toolCallId: "question", answers: ["a"] },
         ],
         ["session/input", {}],
-        ["session/list", {}],
+        ["workbench/list", {}],
       ] as const) {
         expect(await f.connection.sendRequest(method, params)).toMatchObject({
           error: { message: "Server is shutting down." },

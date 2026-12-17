@@ -27,11 +27,9 @@ import type {
   ApiListAgentsResponse,
   ApiListProjectsResponse,
   ApiListProvidersResponse,
-  ApiListSessionsResponse,
   ApiListSkillsResponse,
   ApiPendingPermission,
   ApiReadGoalResponse,
-  ApiReadProjectResponse,
   ApiReadSessionRequest,
   ApiReadSessionResponse,
   ApiReadSubscriptionRequest,
@@ -45,7 +43,6 @@ import type {
   ApiSearchSessionOccurrencesRequest,
   ApiSearchSessionOccurrencesResponse,
   ApiSearchSessionsRequest,
-  ApiSearchSessionsResponse,
   ApiServerDiagnostics,
   ApiSessionSummary,
   ApiSetGoalRequest,
@@ -114,7 +111,7 @@ export type SessionListParams = Readonly<{
   projectId?: string
 }>
 
-export type SessionSubscribeParams = Readonly<{ sessionId: string }>
+export type SessionOpenParams = Readonly<{ sessionId: string }>
 
 export type LiveSessionSnapshot = ApiReadSessionResponse &
   Readonly<{
@@ -155,8 +152,6 @@ export type ProjectListParams = Readonly<{
   cursor?: string
   limit?: number
 }>
-
-export type ProjectReadParams = Readonly<{ projectId: string }>
 
 export type ProjectCreateParams = Readonly<{
   name?: string
@@ -275,9 +270,7 @@ export type RpcMethodParams = Readonly<
       "usage/refreshPricing": Readonly<Record<string, never>>
       "workbench/list": SessionListParams
       "workbench/search": ApiSearchSessionsRequest
-      "session/list": SessionListParams
       "agent/list": ApiReadSessionRequest
-      "session/search": ApiSearchSessionsRequest
       "session/searchOccurrences": ApiSearchSessionOccurrencesRequest
       "session/create": ApiCreateSessionRequest
       "session/read": ApiReadSessionRequest
@@ -314,13 +307,11 @@ export type RpcMethodParams = Readonly<
       "session/input/cancel": ApiCancelInputRequest
       "session/turn/cancel": ApiCancelTurnRequest
       "session/turn/resume": ApiResumeTurnRequest
-      "session/subscribe": SessionSubscribeParams
-      "session/open": SessionSubscribeParams
+      "session/open": SessionOpenParams
       "session/turns/list": SessionTurnsParams
       "session/turn/activity": SessionActivityParams
       "session/unsubscribe": SessionUnsubscribeParams
       "project/list": ProjectListParams
-      "project/read": ProjectReadParams
       "project/open": Readonly<{ path: string; name?: string }>
       "project/create": ProjectCreateParams
       "project/update": ProjectUpdateParams
@@ -367,9 +358,7 @@ export type RpcMethodResponses = Readonly<
       }>
       "workbench/list": WorkbenchListResponse
       "workbench/search": WorkbenchSearchResponse
-      "session/list": ApiListSessionsResponse
       "agent/list": ApiListAgentsResponse
-      "session/search": ApiSearchSessionsResponse
       "session/searchOccurrences": ApiSearchSessionOccurrencesResponse
       "session/create": ApiCreateSessionResponse
       "session/read": ApiReadSessionResponse
@@ -395,13 +384,11 @@ export type RpcMethodResponses = Readonly<
       "session/input/cancel": ApiCancelInputResponse
       "session/turn/cancel": ApiCancelTurnResponse
       "session/turn/resume": ApiResumeTurnResponse
-      "session/subscribe": LiveSessionSnapshot
       "session/open": OpenSessionSnapshot
       "session/turns/list": SessionTurnsResponse
       "session/turn/activity": SessionActivityResponse
       "session/unsubscribe": Readonly<Record<string, never>>
       "project/list": ApiListProjectsResponse
-      "project/read": ApiReadProjectResponse
       "project/open": ApiCreateProjectResponse
       "project/create": ApiCreateProjectResponse
       "project/update": ApiUpdateProjectResponse

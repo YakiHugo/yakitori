@@ -405,7 +405,7 @@ test("desktop restores the local signer and installs a local build after gracefu
       expect(port).toBeDefined()
       client?.close()
       client = createAppRpcClient({ apiBase: `http://127.0.0.1:${port}` })
-      const sessions = await client.request("session/list", {})
+      const sessions = await client.request("workbench/list", {})
       expect(sessions.sessions).toHaveLength(1)
     }).toPass({ timeout: 20_000 })
     await expect(fetch(oldUrl)).rejects.toThrow()
