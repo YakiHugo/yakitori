@@ -1,92 +1,84 @@
-import type { Root, RootContent } from "mdast"
-import type { Plugin, Parser as UnifiedParser } from "unified"
+import remarkParse from "remark-parse"
+import { unified } from "unified"
+import { markdownRemarkPlugins } from "../../shared/markdown-plugins.ts"
 
-type MarkdownParser = UnifiedParser<Root>
+const parser = unified().use(remarkParse).use(markdownRemarkPlugins)
+const tableDivider = /\|[ \t]*:?-|-:?[ \t]*\|/
 
-type CachedPrefix = {
-  source: string
+type Section = Readonly<{
   offset: number
-  lineOffset: number
-  children: RootContent[]
-}
+  text: string
+  fence?: Readonly<{ code: string; language: string | undefined }>
+}>
 
-function containsDefinition(node: Root | RootContent): boolean {
-  if (node.type === "definition" || node.type === "footnoteDefinition")
-    return true
-  return "children" in node && node.children.some(containsDefinition)
-}
+export type MarkdownFrame = Readonly<{
+  text: string
+  sections: readonly Section[]
+}>
 
-function movePositions(
-  node: Root | RootContent,
-  offset: number,
-  lines: number,
-) {
-  if (node.position) {
-    for (const point of [node.position.start, node.position.end]) {
-      if (point.offset !== undefined) point.offset += offset
-      point.line += lines
-    }
+function openFence(text: string): Section["fence"] {
+  const opening = /^(?:`{3,}|~{3,})[ \t]*(?:([\w#+-]+)[ \t]*)?\n/.exec(text)
+  if (!opening || /^(math|mermaid)$/i.test(opening[1] ?? "")) return
+  const body = text.slice(opening[0].length)
+  // Leave closing fences, empty blocks and character normalization to remark.
+  if (
+    !body ||
+    body === "\n" ||
+    body.includes("\0") ||
+    /^ {0,3}(?:`{3,}|~{3,})[ \t]*$/m.test(body)
+  )
+    return
+  return {
+    code: body.endsWith("\n") ? body : `${body}\n`,
+    language: opening[1] || undefined,
   }
-  if ("children" in node)
-    for (const child of node.children) movePositions(child, offset, lines)
 }
 
-// A finished top-level fenced block followed by a blank line is a safe
-// parsing boundary for appended output. Definitions can refer backward or
-// forward across that boundary, so they fall back to a full parse.
-export function createStreamingMarkdownPlugin(): Plugin<[], Root> {
-  let cached: CachedPrefix | undefined
-  return function () {
-    const original = this.parser
-    if (original === undefined) return
-    const parse: MarkdownParser = (source, file) =>
-      original(source, file) as Root
-    let parsedDocument = false
-    this.parser = (source, file) => {
-      if (parsedDocument) return original(source, file)
-      parsedDocument = true
-      if (source.includes("\r") || source.includes("\uFEFF"))
-        return parse(source, file)
-
-      const prefix =
-        cached && source.startsWith(cached.source) ? cached : undefined
-      const root = prefix
-        ? parse(source.slice(prefix.offset), file)
-        : parse(source, file)
-      if (containsDefinition(root)) return parse(source, file)
-      if (prefix) {
-        movePositions(root, prefix.offset, prefix.lineOffset)
-        if (root.position)
-          root.position.start = { line: 1, column: 1, offset: 0 }
-        root.children.unshift(...structuredClone(prefix.children))
-      }
-
-      for (let index = root.children.length - 1; index >= 0; index--) {
-        const node = root.children[index]
-        if (node?.type !== "code") continue
-        const start = node.position?.start.offset
-        const end = node.position?.end.offset
-        if (start === undefined || end === undefined) continue
-        if (prefix && end < prefix.offset) break
-        const block = source.slice(start, end)
-        const fence = /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.exec(block)?.[1]
-        if (fence === undefined) continue
-        const close = block.slice(block.lastIndexOf("\n") + 1)
-        const closingFence = new RegExp(
-          `^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`,
-        )
-        const separator = /^\n[ \t]*\n/.exec(source.slice(end))?.[0]
-        if (!closingFence.test(close) || separator === undefined) continue
-        const offset = end + separator.length
-        cached = {
-          source: source.slice(0, offset),
-          offset,
-          lineOffset: (node.position?.end.line ?? 1) + 1,
-          children: structuredClone(root.children.slice(0, index + 1)),
-        }
-        break
-      }
-      return root
-    }
+function lastBoundary(text: string): number | undefined {
+  if (!/\n[ \t]*\n\S/.test(text)) return
+  // Blank lines inside lists, quotes and code are not document boundaries.
+  const { children } = parser.parse(text)
+  for (let index = children.length - 1; index > 0; index--) {
+    const start = children[index]?.position?.start
+    const previous = children[index - 1]
+    const end = previous?.position?.end.offset
+    if (start?.column !== 1 || start.offset === undefined || end === undefined)
+      continue
+    if (!/\n[ \t]*\n/.test(text.slice(end, start.offset))) continue
+    // A partial marker can still extend the preceding list on the next delta.
+    if (previous?.type === "list" && /^[\d*+-]/.test(text.slice(start.offset)))
+      continue
+    return start.offset
   }
+}
+
+export function streamingFrame(
+  text: string,
+  previous?: MarkdownFrame,
+): MarkdownFrame {
+  // References and multiline LaTeX can change earlier blocks. Keep stateful
+  // images and diagrams in the same React tree through the final full parse.
+  if (/[\r\uFEFF]|\]:|\[\^|\\\[|!\[|(?:```|~~~)[ \t]*mermaid/i.test(text))
+    return { text, sections: [{ offset: 0, text }] }
+
+  // A GFM table can have an open preview. Keep potential tables in the
+  // first section so the final full parse preserves that component's state.
+  let offset = previous?.sections.at(-1)?.offset ?? 0
+  if (offset && tableDivider.test(text.slice(offset))) offset = 0
+  const sections = offset && previous ? previous.sections.slice(0, -1) : []
+  let tail = text.slice(offset)
+  let fence = openFence(tail)
+  const canSplit =
+    !previous ||
+    previous.text.endsWith("\n") ||
+    text.slice(previous.text.length).includes("\n")
+  const boundary = !fence && canSplit ? lastBoundary(tail) : undefined
+  if (boundary !== undefined && !tableDivider.test(tail.slice(boundary))) {
+    sections.push({ offset, text: tail.slice(0, boundary) })
+    offset += boundary
+    tail = text.slice(offset)
+    fence = openFence(tail)
+  }
+  sections.push({ offset, text: tail, ...(fence && { fence }) })
+  return { text, sections }
 }
