@@ -207,23 +207,79 @@ function MarkdownPre({
   return <FencedCode code={code} language={language} />
 }
 
-function parseFileHref(href: string): { path: string; line?: number } {
-  let decoded = href
+type ParsedFileHref = {
+  path: string
+  line?: number
+  endLine?: number
+}
+
+const localFileUrlPrefix = /^file:\/\/(?:localhost)?\//i
+const localFileLineSuffix =
+  /^[^:/?#]*\.[^:/?#]+:\d+(?::\d+)?(?:-\d+(?::\d+)?)?(?:[?#].*)?$/
+
+function parseLineRange(
+  startText: string,
+  endText?: string,
+): { line?: number; endLine?: number } {
+  const start = Number(startText)
+  if (!Number.isSafeInteger(start) || start < 1) return {}
+  if (endText === undefined) return { line: start }
+  const end = Number(endText)
+  if (!Number.isSafeInteger(end) || end < 1) return { line: start }
+  const low = Math.min(start, end)
+  const high = Math.max(start, end)
+  return high > low ? { line: low, endLine: high } : { line: low }
+}
+
+function parseLineAnchor(fragment: string): {
+  line?: number
+  endLine?: number
+} {
+  const match = /^L(\d+)(?:(?:C|:)\d+)?(?:-L?(\d+)(?:(?:C|:)\d+)?)?$/i.exec(
+    fragment,
+  )
+  if (match === null) return {}
+  return parseLineRange(match[1] ?? "", match[2])
+}
+
+function parseFileHref(href: string): ParsedFileHref {
+  const isFileUrl = localFileUrlPrefix.test(href)
+  const withoutScheme = isFileUrl
+    ? href.replace(/^file:\/\/(?:localhost)?/i, "")
+    : href
+  // Split URI fragment and query before percent-decoding so an encoded %23 or
+  // %3F inside a filename remains part of the path.
+  const hashIndex = withoutScheme.indexOf("#")
+  const beforeHash =
+    hashIndex === -1 ? withoutScheme : withoutScheme.slice(0, hashIndex)
+  const fragment = hashIndex === -1 ? "" : withoutScheme.slice(hashIndex + 1)
+  const queryIndex = beforeHash.indexOf("?")
+  const rawPath =
+    queryIndex === -1 ? beforeHash : beforeHash.slice(0, queryIndex)
+  let decoded = rawPath
   try {
-    decoded = decodeURIComponent(href)
+    decoded = decodeURIComponent(rawPath)
   } catch {
-    // Malformed percent escapes: use the raw href as the path.
+    // Malformed percent escapes: use the raw path segment as-is.
   }
-  const match = /^(.*?)(?::(\d+)(?::\d+)?)?$/.exec(decoded)
-  const path = match?.[1] ?? decoded
-  const line = match?.[2] === undefined ? undefined : Number(match[2])
-  return line === undefined ? { path } : { path, line }
+  if (isFileUrl) decoded = decoded.replace(/^\/([a-z]:[\\/])/i, "$1")
+  const colonMatch = /^(.*?):(\d+)(?::\d+)?(?:-(\d+)(?::\d+)?)?$/.exec(decoded)
+  const path = colonMatch?.[1] ?? decoded
+  const fragmentRange = fragment === "" ? {} : parseLineAnchor(fragment)
+  const colonRange =
+    colonMatch === null
+      ? {}
+      : parseLineRange(colonMatch[2] ?? "", colonMatch[3])
+  const range = fragmentRange.line !== undefined ? fragmentRange : colonRange
+  return {
+    path,
+    ...(range.line === undefined ? {} : { line: range.line }),
+    ...(range.endLine === undefined ? {} : { endLine: range.endLine }),
+  }
 }
 
 function isLocalFileHref(href: string): boolean {
-  return (
-    /^file:\/\/\//i.test(href) || /^[^:/?#]*\.[^:/?#]+:\d+(?::\d+)?$/.test(href)
-  )
+  return localFileUrlPrefix.test(href) || localFileLineSuffix.test(href)
 }
 
 function markdownUrlTransform(url: string, key: string): string {
@@ -351,16 +407,22 @@ function MarkdownLink({
       </a>
     )
   }
-  const file = parseFileHref(href.replace(/^file:\/\//i, ""))
+  const file = parseFileHref(href)
   if (file.path === "") return <span>{children}</span>
   // Codex-style file chip: language glyph plus a line suffix. The suffix is
   // skipped when the authored label already ends with the line, and hidden
   // from the accessible name either way.
   const labelText = typeof children === "string" ? children.trim() : undefined
+  const labelHasLine =
+    labelText !== undefined &&
+    /(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?|#L\d+(?:(?:C|:)\d+)?(?:-L?\d+(?:(?:C|:)\d+)?)?)$/i.test(
+      labelText,
+    )
   const lineSuffix =
-    file.line !== undefined &&
-    !(labelText !== undefined && /:\d+(?::\d+)?$/.test(labelText))
-      ? file.line
+    file.line !== undefined && !labelHasLine
+      ? file.endLine !== undefined
+        ? `${file.line}-${file.endLine}`
+        : `${file.line}`
       : undefined
   // File documents resolve links from their directory; conversation links
   // continue to resolve from the workspace. Normalize before opening a tab so
@@ -373,6 +435,13 @@ function MarkdownLink({
     }
     file.path = `/${segments.filter(Boolean).join("/")}`
   }
+  const lineRange =
+    file.line === undefined
+      ? undefined
+      : {
+          startLine: file.line,
+          ...(file.endLine === undefined ? {} : { endLine: file.endLine }),
+        }
   return (
     <a
       className="markdown-resource-link"
@@ -389,11 +458,14 @@ function MarkdownLink({
               .openFile(
                 file.path.slice(separator + 1),
                 file.path.slice(0, separator) || "/",
+                lineRange,
               )
             return
           }
           if (workspaceRoot) {
-            useWorkspaceStore.getState().openFile(file.path, workspaceRoot)
+            useWorkspaceStore
+              .getState()
+              .openFile(file.path, workspaceRoot, lineRange)
             return
           }
         }

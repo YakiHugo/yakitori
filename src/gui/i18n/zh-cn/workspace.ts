@@ -211,6 +211,7 @@ export const zhCNWorkspace = {
   Live: "实时",
   "Live computer preview": "电脑实时预览",
   "Live preview": "实时预览",
+  "Load earlier lines": "加载前面更多行",
   "Load more lines": "加载更多行",
   "loaded · Partial file": "已加载 · 文件片段",
   "Loading branch…": "正在加载分支…",

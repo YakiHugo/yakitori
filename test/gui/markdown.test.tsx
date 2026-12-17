@@ -265,7 +265,17 @@ describe("links", () => {
   it.each([
     ["README.md:12", "README.md", "/repo", 12],
     ["README.md:12:3", "README.md", "/repo", 12],
+    ["README.md:12-24", "README.md", "/repo", 12],
+    ["README.md:12:3-24:8", "README.md", "/repo", 12],
     ["file:///repo/README.md:12", "/repo/README.md", "/repo", 12],
+    [
+      "file:///repo/src/workspace-change-summary.tsx#L80-L189",
+      "/repo/src/workspace-change-summary.tsx",
+      "/repo",
+      80,
+    ],
+    ["file://localhost/repo/README.md#L12C4-L18C9", "/repo/README.md", "/repo", 12],
+    ["file:///repo/C%23.md#L10", "/repo/C#.md", "/repo", 10],
   ])("keeps authored file target %s actionable through Markdown URL handling", async (href, path, workspaceRoot, line) => {
     const openFile = vi.fn(async () => {})
     Object.defineProperty(window, "yakitoriDesktop", {
@@ -285,6 +295,62 @@ describe("links", () => {
       workspaceRoot,
       line,
     })
+  })
+
+  it("strips line-range and heading fragments before opening workspace previews", async () => {
+    const user = userEvent.setup()
+    render(
+      <MarkdownView
+        text={[
+          "[Summary](file:///repo/src/gui/components/workspace-change-summary.tsx#L80-L189)",
+          "[Guide](docs/guide.md#installation)",
+          "[ColonRange](src/app.ts:12-24)",
+        ].join(" ")}
+        workspaceRoot="/repo"
+      />,
+    )
+
+    const summaryLink = screen.getByRole("link", { name: "Summary" })
+    expect(summaryLink.textContent).toContain(":80-189")
+    await user.click(summaryLink)
+    await user.click(screen.getByRole("link", { name: "Guide" }))
+    await user.click(screen.getByRole("link", { name: "ColonRange" }))
+
+    expect(useWorkspaceStore.getState().tabs).toEqual([
+      expect.objectContaining({
+        kind: "file",
+        path: "workspace-change-summary.tsx",
+        cwd: "/repo/src/gui/components",
+        lineTarget: expect.objectContaining({ startLine: 80, endLine: 189 }),
+      }),
+      expect.objectContaining({
+        kind: "file",
+        path: "docs/guide.md",
+        cwd: "/repo",
+      }),
+      expect.objectContaining({
+        kind: "file",
+        path: "src/app.ts",
+        cwd: "/repo",
+        lineTarget: expect.objectContaining({ startLine: 12, endLine: 24 }),
+      }),
+    ])
+    expect(useWorkspaceStore.getState().tabs[1]).not.toHaveProperty(
+      "lineTarget",
+    )
+  })
+
+  it("does not repeat hash line ranges when the link label already carries them", () => {
+    render(
+      <MarkdownView
+        text="See [workspace-change-summary.tsx#L80-L189](file:///repo/workspace-change-summary.tsx#L80-L189)."
+        workspaceRoot="/repo"
+      />,
+    )
+    const link = screen.getByRole("link", {
+      name: "workspace-change-summary.tsx#L80-L189",
+    })
+    expect(link.textContent).toBe("workspace-change-summary.tsx#L80-L189")
   })
 
   it("resolves document links from the file directory before opening a preview", async () => {

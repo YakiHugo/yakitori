@@ -516,3 +516,33 @@ it("edits and removes an excerpt only in the named side draft", async () => {
     useWorkspaceStore.getState().tabs.find((tab) => tab.id === second),
   ).toMatchObject({ excerpts: [excerpt] })
 })
+
+it("updates and clears file line targets when reopening an existing file tab", async () => {
+  const { useWorkspaceStore } = await import(
+    "../../src/gui/store/workspace-store.ts"
+  )
+  const store = useWorkspaceStore.getState()
+  store.setSession("session-lines")
+  store.openFile("summary.tsx", "/repo", { startLine: 80, endLine: 189 })
+  const firstTab = useWorkspaceStore.getState().tabs[0]
+  expect(firstTab).toMatchObject({
+    kind: "file",
+    path: "summary.tsx",
+    cwd: "/repo",
+    lineTarget: { startLine: 80, endLine: 189 },
+  })
+  const firstRequestId =
+    firstTab?.kind === "file" ? firstTab.lineTarget?.requestId : undefined
+  expect(firstRequestId).toBeTruthy()
+
+  store.openFile("summary.tsx", "/repo", { startLine: 80, endLine: 189 })
+  const repeatedTab = useWorkspaceStore.getState().tabs[0]
+  expect(useWorkspaceStore.getState().tabs).toHaveLength(1)
+  expect(
+    repeatedTab?.kind === "file" ? repeatedTab.lineTarget?.requestId : undefined,
+  ).not.toBe(firstRequestId)
+
+  store.openFile("summary.tsx", "/repo")
+  const clearedTab = useWorkspaceStore.getState().tabs[0]
+  expect(clearedTab).not.toHaveProperty("lineTarget")
+})

@@ -3030,3 +3030,97 @@ test("keeps transcript scrollbar and navigation rail independent of the floating
     path: testInfo.outputPath("scrollbar-narrow-dark.png"),
   })
 })
+
+test("opens hash line-range links in the file preview scrolled and highlighted", async ({
+  page,
+  renderingApp,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const filePath = join(
+    renderingApp.workspace,
+    "src/gui/components/workspace-change-summary.tsx",
+  )
+  await mkdir(join(renderingApp.workspace, "src/gui/components"), {
+    recursive: true,
+  })
+  const lines = Array.from({ length: 220 }, (_, index) => {
+    const line = index + 1
+    if (line === 80)
+      return "export function WorkspaceChangeSummary({ count }: { count: number }) {"
+    if (line === 140)
+      return "  const summaryLabel = count === 1 ? '1 change' : String(count) + ' changes'"
+    if (line === 189) return "  return <section>{summaryLabel}</section>"
+    return `  const line_${line} = ${line} // workspace summary detail`
+  })
+  await writeFile(filePath, lines.join("\n"))
+  const fileUri = pathToFileURL(filePath).href
+
+  await renderingApp.send("Show the summary component lines")
+  await renderingApp.append(
+    "Show the summary component lines",
+    `Inspect [workspace-change-summary.tsx](${fileUri}#L80-L189) and then jump to [label logic](${fileUri}#L140-L155).`,
+  )
+  await renderingApp.finish("Show the summary component lines")
+
+  await page.locator("html").evaluate((node) => node.classList.add("dark"))
+  const link = page.getByRole("link", { name: "workspace-change-summary.tsx" })
+  await expect(link).toContainText(":80-189")
+  await link.click()
+
+  const preview = page.locator(".workspace-file-preview")
+  await expect(preview).toBeVisible()
+  await expect(preview.getByRole("alert")).toHaveCount(0)
+  await expect(preview.locator(".file-preview-identity strong")).toHaveText(
+    "workspace-change-summary.tsx",
+  )
+  await expect(
+    preview.locator('tr.source-code-line[data-highlighted="true"]'),
+  ).toHaveCount(110)
+  await expect(
+    preview.locator('tr.source-code-line[data-line="79"]'),
+  ).not.toHaveAttribute("data-highlighted", "true")
+  await expect(
+    preview.locator('tr.source-code-line[data-line="80"]'),
+  ).toHaveAttribute("data-highlighted", "true")
+  await expect(
+    preview.locator('tr.source-code-line[data-line="189"]'),
+  ).toHaveAttribute("data-highlighted", "true")
+  await expect(
+    preview.locator('tr.source-code-line[data-line="190"]'),
+  ).not.toHaveAttribute("data-highlighted", "true")
+
+  const viewport = preview.locator(".file-preview-viewport")
+  await expect
+    .poll(async () => viewport.evaluate((node) => node.scrollTop))
+    .toBeGreaterThan(500)
+  const firstVisible = await preview.evaluate((node) => {
+    const scroller = node.querySelector(".file-preview-viewport")
+    const row = node.querySelector('tr.source-code-line[data-line="80"]')
+    if (!scroller || !row) return false
+    const box = scroller.getBoundingClientRect()
+    const rowBox = row.getBoundingClientRect()
+    return rowBox.top >= box.top && rowBox.bottom <= box.bottom
+  })
+  expect(firstVisible).toBe(true)
+
+  await page.screenshot({
+    path: testInfo.outputPath("file-preview-line-range-dark.png"),
+  })
+
+  await page.getByRole("link", { name: "label logic" }).click()
+  await expect(
+    preview.locator('tr.source-code-line[data-highlighted="true"]'),
+  ).toHaveCount(16)
+  await expect(
+    preview.locator('tr.source-code-line[data-line="140"]'),
+  ).toHaveAttribute("data-highlighted", "true")
+  const secondVisible = await preview.evaluate((node) => {
+    const scroller = node.querySelector(".file-preview-viewport")
+    const row = node.querySelector('tr.source-code-line[data-line="140"]')
+    if (!scroller || !row) return false
+    const box = scroller.getBoundingClientRect()
+    const rowBox = row.getBoundingClientRect()
+    return rowBox.top >= box.top && rowBox.bottom <= box.bottom
+  })
+  expect(secondVisible).toBe(true)
+})

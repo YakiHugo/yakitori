@@ -19,6 +19,17 @@ export type SideChatOrigin = {
   question?: string
 }
 
+export type FileLineRange = Readonly<{
+  startLine: number
+  endLine?: number
+}>
+
+export type FileLineTarget = Readonly<{
+  startLine: number
+  endLine?: number
+  requestId: string
+}>
+
 export type WorkspaceTab = (
   | { id: string; kind: "launcher" | "files" | "computer" }
   | {
@@ -28,7 +39,14 @@ export type WorkspaceTab = (
     }
   | { id: string; kind: "browser"; initialUrl?: string; title?: string }
   | { id: string; kind: "goal"; mode: "details" | "edit"; revision: number }
-  | { id: string; kind: "file"; path: string; cwd: string; dirty?: boolean }
+  | {
+      id: string
+      kind: "file"
+      path: string
+      cwd: string
+      dirty?: boolean
+      lineTarget?: FileLineTarget
+    }
   | {
       id: string
       kind: "skill"
@@ -87,7 +105,7 @@ type WorkspaceStore = {
   bindSideChat(id: string, sessionId: string): void
   consumeChatFocus(id: string, revision: number): void
   closeTab(id: string): void
-  openFile(path: string, cwd: string): void
+  openFile(path: string, cwd: string, lineRange?: FileLineRange): void
   openChanges(path?: string, staged?: boolean): void
   openGoal(mode: "details" | "edit"): void
   openSkill(path: string, name: string, projectId?: string): void
@@ -426,7 +444,21 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       }),
     })
   },
-  openFile(path, cwd) {
+  openFile(path, cwd, lineRange) {
+    const lineTarget: FileLineTarget | undefined =
+      lineRange === undefined ||
+      !Number.isSafeInteger(lineRange.startLine) ||
+      lineRange.startLine < 1
+        ? undefined
+        : {
+            startLine: lineRange.startLine,
+            ...(lineRange.endLine !== undefined &&
+            Number.isSafeInteger(lineRange.endLine) &&
+            lineRange.endLine > lineRange.startLine
+              ? { endLine: lineRange.endLine }
+              : {}),
+            requestId: crypto.randomUUID(),
+          }
     const existing = get().tabs.find(
       (tab) =>
         tab.kind === "file" &&
@@ -434,7 +466,22 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         tab.cwd === cwd &&
         tab.path === path,
     )
-    if (existing) return get().activate(existing.id)
+    if (existing && existing.kind === "file") {
+      if (lineTarget !== undefined || existing.lineTarget !== undefined) {
+        const { lineTarget: _previous, ...rest } = existing
+        set({
+          tabs: get().tabs.map((tab) =>
+            tab.id === existing.id
+              ? {
+                  ...rest,
+                  ...(lineTarget === undefined ? {} : { lineTarget }),
+                }
+              : tab,
+          ),
+        })
+      }
+      return get().activate(existing.id)
+    }
     const id = `workspace_${crypto.randomUUID()}`
     set({
       tabs: [
@@ -444,6 +491,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           kind: "file",
           path,
           cwd,
+          ...(lineTarget === undefined ? {} : { lineTarget }),
           ...(get().sessionId === undefined
             ? {}
             : { workspaceSessionId: get().sessionId }),
