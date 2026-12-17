@@ -1,5 +1,12 @@
+import type { Translate } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
-import { CornerUpLeft, MessageSquareQuote, Pencil, Trash2 } from "lucide-react"
+import {
+  ArrowUpRight,
+  ChevronUp,
+  MessageSquareQuote,
+  Pencil,
+  Trash2,
+} from "lucide-react"
 import {
   useCallback,
   useEffect,
@@ -22,6 +29,36 @@ import {
   visibleExcerptRectangles,
 } from "./excerpt-source.tsx"
 
+function formatExcerptBlock(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .trim()
+    .replace(/\n{3,}/g, "\n\n")
+}
+
+function formatExcerptPreview(text: string): string {
+  return text.trim().replace(/\s+/g, " ")
+}
+
+function displaySourceLabel(label: string, t: Translate): string {
+  switch (label) {
+    case "Assistant message":
+      return t("Assistant message")
+    case "Child agent answer":
+      return t("Child agent answer")
+    case "User message":
+      return t("User message")
+    case "Agent message":
+      return t("Agent message")
+    case "Agent task":
+      return t("Agent task")
+    case "Question":
+      return t("Question")
+    default:
+      return label
+  }
+}
+
 export function ContextExcerpts({
   excerpts,
   ownerId,
@@ -37,6 +74,9 @@ export function ContextExcerpts({
 }>) {
   const { t } = useTranslation()
   const [summary, setSummary] = useState<{ pinned: boolean }>()
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
   const [editing, setEditing] = useState<{
     id: string
     originalComment: string | undefined
@@ -112,6 +152,9 @@ export function ContextExcerpts({
     if (editing && !active) setEditing(undefined)
     if (!excerpts.length) setSummary(undefined)
   }, [editing, active, excerpts.length])
+  useEffect(() => {
+    if (!open) setExpandedIds((prev) => (prev.size ? new Set() : prev))
+  }, [open])
   const previewExcerptId = active?.id ?? (open ? hoveredId : undefined)
   useEffect(() => {
     setExcerptPreview(
@@ -233,6 +276,14 @@ export function ContextExcerpts({
       150,
     )
   }
+  const toggleExpanded = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
   const label =
     excerpts.length === 1
       ? t("1 annotation")
@@ -314,9 +365,24 @@ export function ContextExcerpts({
                     const source = findContextSource(excerpt.source)
                     const located =
                       source && resolveExcerptRange(source, excerpt)
+                    const sourceLabel = displaySourceLabel(
+                      excerpt.source.label,
+                      t,
+                    )
+                    const sourceTitle =
+                      excerpt.source.kind === "file"
+                        ? excerpt.source.path
+                        : excerpt.source.kind === "browser"
+                          ? excerpt.source.url
+                          : sourceLabel
+                    const hasComment = Boolean(excerpt.comment)
+                    const expanded = expandedIds.has(excerpt.id)
+                    const quoteBlock = formatExcerptBlock(excerpt.text)
+                    const quotePreview = formatExcerptPreview(excerpt.text)
                     return (
                       <li
                         key={excerpt.id}
+                        className="context-excerpt-card"
                         onMouseEnter={() => setHoveredId(excerpt.id)}
                         onMouseLeave={() =>
                           setHoveredId((current) =>
@@ -328,79 +394,120 @@ export function ContextExcerpts({
                           <span className="context-excerpt-number">
                             {index + 1}
                           </span>
-                          <button
-                            type="button"
-                            className="context-excerpt-source"
-                            aria-label={t(
-                              "Go to source for excerpt {0}",
-                              index + 1,
-                            )}
-                            title={
-                              excerpt.source.kind === "file"
-                                ? excerpt.source.path
-                                : excerpt.source.kind === "browser"
-                                  ? excerpt.source.url
-                                  : excerpt.source.label
-                            }
-                            onClick={() => {
-                              scrollToContextSource(
-                                excerpt.source,
-                                {
-                                  block: "center",
-                                  behavior: "smooth",
-                                },
-                                ownerId === undefined
-                                  ? undefined
-                                  : {
-                                      excerpt,
-                                      ownerId,
-                                      number: index + 1,
-                                      conversation: t("Annotations"),
-                                    },
-                              )
-                              setSummary(undefined)
-                            }}
-                          >
-                            <span>{excerpt.source.label}</span>
-                            <CornerUpLeft size={12} />
-                          </button>
-                          {onChange ? (
+                          {hasComment ? (
                             <button
                               type="button"
-                              className="context-excerpt-icon"
-                              aria-label={t(
-                                "Edit excerpt {0}: {1}",
-                                index + 1,
-                                excerpt.source.label,
-                              )}
-                              title={t("Edit comment")}
-                              onClick={() => edit(excerpt)}
+                              className="context-excerpt-whisper"
+                              aria-expanded={expanded}
+                              title={
+                                expanded
+                                  ? t("Collapse excerpt")
+                                  : `${sourceTitle} · ${t("Expand excerpt")}`
+                              }
+                              onClick={() => toggleExpanded(excerpt.id)}
                             >
-                              <Pencil size={13} />
+                              {expanded ? (
+                                <>
+                                  <span className="context-excerpt-whisper-source">
+                                    {sourceLabel}
+                                  </span>
+                                  <ChevronUp
+                                    size={12}
+                                    className="context-excerpt-whisper-chevron"
+                                  />
+                                </>
+                              ) : (
+                                <>
+                                  <span
+                                    className="context-excerpt-whisper-bar"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="context-excerpt-whisper-text">
+                                    {quotePreview}
+                                  </span>
+                                </>
+                              )}
                             </button>
-                          ) : null}
-                          {onRemove ? (
+                          ) : (
+                            <span
+                              className="context-excerpt-source-label"
+                              title={sourceTitle}
+                            >
+                              {sourceLabel}
+                            </span>
+                          )}
+                          <div className="context-excerpt-actions">
                             <button
                               type="button"
-                              className="context-excerpt-icon"
-                              aria-label={t("Remove excerpt {0}", index + 1)}
-                              title={t("Remove annotation")}
+                              className="context-excerpt-icon context-excerpt-source"
+                              aria-label={t(
+                                "Go to source for excerpt {0}",
+                                index + 1,
+                              )}
+                              title={sourceTitle}
                               onClick={() => {
-                                onRemove(excerpt.id)
-                                if (excerpts.length === 1) {
-                                  setSummary(undefined)
-                                  focusComposer()
-                                } else
-                                  popover.current?.focus({
-                                    preventScroll: true,
-                                  })
+                                scrollToContextSource(
+                                  excerpt.source,
+                                  {
+                                    block: "center",
+                                    behavior: "smooth",
+                                  },
+                                  ownerId === undefined
+                                    ? undefined
+                                    : {
+                                        excerpt,
+                                        ownerId,
+                                        number: index + 1,
+                                        conversation: t("Annotations"),
+                                      },
+                                )
+                                setSummary(undefined)
                               }}
                             >
-                              <Trash2 size={13} />
+                              <ArrowUpRight size={13} />
                             </button>
-                          ) : null}
+                            {onChange ? (
+                              <button
+                                type="button"
+                                className="context-excerpt-icon"
+                                aria-label={t(
+                                  "Edit excerpt {0}: {1}",
+                                  index + 1,
+                                  sourceLabel,
+                                )}
+                                title={t("Edit comment")}
+                                onClick={() => edit(excerpt)}
+                              >
+                                <Pencil size={12} />
+                              </button>
+                            ) : null}
+                            {onRemove ? (
+                              <button
+                                type="button"
+                                className="context-excerpt-icon"
+                                aria-label={t("Remove excerpt {0}", index + 1)}
+                                title={t("Remove annotation")}
+                                onClick={() => {
+                                  onRemove(excerpt.id)
+                                  if (excerpts.length === 1) {
+                                    setSummary(undefined)
+                                    focusComposer()
+                                  } else
+                                    popover.current?.focus({
+                                      preventScroll: true,
+                                    })
+                                }}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            ) : null}
+                          </div>
                         </div>
-                        <blockquote>{excerpt.text}</blockquote>
+                        {!hasComment || expanded ? (
+                          <blockquote className="context-excerpt-quote">
+                            {quoteBlock}
+                          </blockquote>
+                        ) : null}
                         {excerpt.comment ? (
                           <p className="context-excerpt-comment">
                             {excerpt.comment}

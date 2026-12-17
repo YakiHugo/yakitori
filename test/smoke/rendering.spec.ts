@@ -1796,7 +1796,7 @@ test("async questions recover partial answers as editable references and reveal 
   await annotations.click()
   const summary = page.getByRole("dialog", { name: "Annotations", exact: true })
   await expect(summary.getByRole("listitem")).toHaveCount(2)
-  await expect(summary.locator("blockquote")).toHaveText([
+  await expect(summary.locator(".context-excerpt-whisper-text")).toHaveText([
     "Which release?",
     "What should the notes say?",
   ])

@@ -48,6 +48,7 @@ export const zhCNWorkspace = {
   "Allow Screen Recording to preview apps.": "允许屏幕录制后即可预览应用。",
   Annotations: "批注",
   "Ask in side chat": "在侧聊中询问",
+  "Assistant message": "助手消息",
   "Attached images": "附加图片",
   "Available after a model response": "模型回复后可查看",
   "Average time to first token across measured model calls":
@@ -72,6 +73,7 @@ export const zhCNWorkspace = {
   "Check the address or reload the page to try again.":
     "请检查网址或重新加载页面。",
   "Checking connection…": "正在检查连接…",
+  "Child agent answer": "子代理回复",
   "Child agent execution": "子代理执行记录",
   "Choose a target": "选择目标",
   "Choose another change scope to continue reviewing.":
@@ -79,6 +81,7 @@ export const zhCNWorkspace = {
   "Clear file filter": "清除文件筛选",
   "Clear goal": "清除目标",
   Close: "关闭",
+  "Collapse excerpt": "收起摘录",
   "Close preview": "关闭预览",
   Completed: "已完成",
   "completed turns ·": "轮已完成 ·",
@@ -145,6 +148,7 @@ export const zhCNWorkspace = {
   Environment: "环境",
   "Excerpt comment": "摘录评论",
   "Excerpt comment (optional)": "摘录评论（可选）",
+  "Expand excerpt": "展开摘录",
   "Expiry unknown": "过期时间未知",
   Failed: "失败",
   "file content": "文件内容",
