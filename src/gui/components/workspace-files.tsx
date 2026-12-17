@@ -25,7 +25,7 @@ import { fileActionLabel, openFileTarget } from "../lib/open-resource.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { languageForPath } from "../lib/syntax-highlighter.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
-import { useWorkspaceStore } from "../store/workspace-store.ts"
+import { type FileLineTarget, useWorkspaceStore } from "../store/workspace-store.ts"
 import { DiffView } from "./cells/diff-view.tsx"
 import { DataPreview } from "./data-preview.tsx"
 import { FileEditor } from "./file-editor.tsx"
@@ -72,11 +72,59 @@ export function WorkspaceFiles(
   )
 }
 
+const DEFAULT_PREVIEW_LINES = 500
+const MAX_PREVIEW_LINES = 1_000
+const LINE_TARGET_CONTEXT = 50
+
+function readWindowForLineTarget(
+  target: FileLineTarget | undefined,
+): { offset?: number; limit?: number } {
+  if (target === undefined) return {}
+  const endLine = target.endLine ?? target.startLine
+  if (
+    target.startLine <= DEFAULT_PREVIEW_LINES &&
+    endLine <= DEFAULT_PREVIEW_LINES
+  )
+    return {}
+  const offset =
+    target.startLine > DEFAULT_PREVIEW_LINES
+      ? Math.max(1, target.startLine - LINE_TARGET_CONTEXT)
+      : 1
+  const needed = endLine - offset + 1 + LINE_TARGET_CONTEXT
+  const limit = Math.min(
+    MAX_PREVIEW_LINES,
+    Math.max(DEFAULT_PREVIEW_LINES, needed),
+  )
+  return {
+    ...(offset > 1 ? { offset } : {}),
+    ...(limit !== DEFAULT_PREVIEW_LINES ? { limit } : {}),
+  }
+}
+
+function previewCoversTarget(
+  preview: WorkspaceReadResponse,
+  target: FileLineTarget,
+): boolean {
+  if (preview.binary) return true
+  const lineCount =
+    preview.content === "" ? 0 : preview.content.split("\n").length
+  const loadedStart = preview.offset
+  const loadedEnd = preview.offset + lineCount - 1
+  if (target.startLine < loadedStart) return false
+  if (target.startLine > loadedEnd) return preview.nextOffset === undefined
+  const targetEnd = Math.min(
+    target.endLine ?? target.startLine,
+    target.startLine + MAX_PREVIEW_LINES - 1,
+  )
+  return targetEnd <= loadedEnd || preview.nextOffset === undefined
+}
+
 export function WorkspaceFilePreview(
   props: Readonly<{
     cwd: string
     apiBase: string
     path: string
+    lineTarget?: FileLineTarget
     skill?: boolean
     skillSessionId?: string
     skillProjectId?: string
@@ -118,6 +166,7 @@ function FilePreview({
   cwd,
   apiBase,
   path,
+  lineTarget,
   onEdit,
   skill,
   skillSessionId,
@@ -126,6 +175,7 @@ function FilePreview({
   cwd: string
   apiBase: string
   path: string
+  lineTarget?: FileLineTarget
   skill?: boolean
   skillSessionId?: string
   skillProjectId?: string
@@ -140,10 +190,14 @@ function FilePreview({
   const [error, setError] = useState<string>()
   const [wrap, setWrap] = useState(skill === true)
   const [mode, setMode] = useState<"source" | "preview">(
-    skill ? "source" : "preview",
+    skill || lineTarget !== undefined ? "source" : "preview",
   )
   const [lightbox, setLightbox] = useState(false)
   const request = useRef(0)
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const initialLineTarget = useRef(lineTarget)
+  const handledTargetId = useRef(lineTarget?.requestId)
+  const scrolledRequestId = useRef<string>(undefined)
   const sessionId = useSessionStore((state) => state.selection.sessionId)
   const extension = path.split(/[\\/]/).at(-1)?.split(".").at(-1)?.toLowerCase()
   const isSvg = extension === "svg"
@@ -153,6 +207,7 @@ function FilePreview({
 
   useEffect(() => {
     const id = ++request.current
+    const initialTarget = initialLineTarget.current
     if (skill && !skillSessionId && !skillProjectId) {
       setError(
         translate("Select a project or conversation to view this skill."),
@@ -160,7 +215,7 @@ function FilePreview({
       setLoading(false)
       return
     }
-    if (!skill && isImage) {
+    if (!skill && isImage && !(isSvg && initialTarget !== undefined)) {
       void resolveAssetAccess(
         apiBase,
         { kind: "workspace-image", cwd, path },
@@ -187,46 +242,68 @@ function FilePreview({
         request.current += 1
       }
     }
-    void getAppRpcClient(apiBase)
-      .request(
-        skill
-          ? "session/skill/read"
-          : isOffice
-            ? "workspace/readOffice"
-            : isPdf
-              ? "workspace/readMedia"
-              : "workspace/read",
-        skill
-          ? {
-              path,
-              ...(skillSessionId
-                ? { sessionId: skillSessionId }
-                : skillProjectId
-                  ? { projectId: skillProjectId }
-                  : {}),
-            }
-          : { cwd, path },
-      )
-      .then(
-        (result) => {
-          if (request.current === id) {
-            if (isOffice) setOffice(result as WorkspaceReadOfficeResponse)
-            else if (isPdf) setMedia(result as WorkspaceReadMediaResponse)
-            else setPreview(result as WorkspaceReadResponse)
-            setLoading(false)
-          }
-        },
-        (cause: unknown) => {
-          if (request.current === id) {
-            setError(
-              cause instanceof Error
-                ? cause.message
-                : translate("Could not read file."),
+    const readWindow =
+      !skill && !isOffice && !isPdf
+        ? readWindowForLineTarget(initialTarget)
+        : {}
+    const load = async () => {
+      try {
+        const result = await getAppRpcClient(apiBase).request(
+          skill
+            ? "session/skill/read"
+            : isOffice
+              ? "workspace/readOffice"
+              : isPdf
+                ? "workspace/readMedia"
+                : "workspace/read",
+          skill
+            ? {
+                path,
+                ...(skillSessionId
+                  ? { sessionId: skillSessionId }
+                  : skillProjectId
+                    ? { projectId: skillProjectId }
+                    : {}),
+              }
+            : { cwd, path, ...readWindow },
+        )
+        if (request.current !== id) return
+        if (isOffice) {
+          setOffice(result as WorkspaceReadOfficeResponse)
+        } else if (isPdf) {
+          setMedia(result as WorkspaceReadMediaResponse)
+        } else {
+          let textResult = result as WorkspaceReadResponse
+          // If a target line points past EOF, fall back to the start of the
+          // file instead of displaying an empty preview.
+          if (
+            !skill &&
+            readWindow.offset !== undefined &&
+            readWindow.offset > 1 &&
+            !textResult.binary &&
+            textResult.content === ""
+          ) {
+            textResult = await getAppRpcClient(apiBase).request(
+              "workspace/read",
+              { cwd, path },
             )
-            setLoading(false)
+            if (request.current !== id) return
           }
-        },
-      )
+          setPreview(textResult)
+        }
+        setLoading(false)
+      } catch (cause) {
+        if (request.current === id) {
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : translate("Could not read file."),
+          )
+          setLoading(false)
+        }
+      }
+    }
+    void load()
     return () => {
       request.current += 1
     }
@@ -235,12 +312,107 @@ function FilePreview({
     cwd,
     path,
     isImage,
+    isSvg,
     isPdf,
     isOffice,
     skill,
     skillSessionId,
     skillProjectId,
   ])
+
+  useEffect(() => {
+    if (lineTarget === undefined) return
+    if (handledTargetId.current === lineTarget.requestId) return
+    handledTargetId.current = lineTarget.requestId
+    if (!skill && (isPdf || isOffice || (isImage && !isSvg))) return
+    setMode("source")
+    if (skill) return
+    if (preview !== undefined && previewCoversTarget(preview, lineTarget))
+      return
+    const id = ++request.current
+    setLoading(true)
+    setError(undefined)
+    const readWindow = readWindowForLineTarget(lineTarget)
+    void (async () => {
+      try {
+        let result = await getAppRpcClient(apiBase).request("workspace/read", {
+          cwd,
+          path,
+          ...readWindow,
+        })
+        if (request.current !== id) return
+        if (
+          readWindow.offset !== undefined &&
+          readWindow.offset > 1 &&
+          !result.binary &&
+          result.content === ""
+        ) {
+          result = await getAppRpcClient(apiBase).request("workspace/read", {
+            cwd,
+            path,
+          })
+          if (request.current !== id) return
+        }
+        setPreview(result)
+      } catch (cause) {
+        if (request.current === id)
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : translate("Could not read file."),
+          )
+      } finally {
+        if (request.current === id) setLoading(false)
+      }
+    })()
+  }, [
+    apiBase,
+    cwd,
+    path,
+    lineTarget,
+    preview,
+    skill,
+    isImage,
+    isSvg,
+    isPdf,
+    isOffice,
+  ])
+
+  const loadEarlier = async () => {
+    if (!preview || preview.offset <= 1 || loading || skill) return
+    const id = ++request.current
+    setLoading(true)
+    setError(undefined)
+    const nextOffset = Math.max(1, preview.offset - DEFAULT_PREVIEW_LINES)
+    const limit = preview.offset - nextOffset
+    try {
+      const result = await getAppRpcClient(apiBase).request("workspace/read", {
+        cwd,
+        path,
+        offset: nextOffset,
+        limit,
+      })
+      if (request.current !== id) return
+      setPreview({
+        ...preview,
+        offset: result.offset,
+        content:
+          result.content === ""
+            ? preview.content
+            : `${result.content}\n${preview.content}`,
+        truncated: preview.truncated || result.offset > 1,
+      })
+    } catch (cause) {
+      if (request.current === id)
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : t("Could not load more lines."),
+        )
+    } finally {
+      if (request.current === id) setLoading(false)
+    }
+  }
 
   const loadMore = async () => {
     if (preview?.nextOffset === undefined || loading) return
@@ -303,10 +475,40 @@ function FilePreview({
     }
   }
 
+  const showPreview = async () => {
+    setMode("preview")
+    if (!isSvg || imageAsset || loading) return
+    const id = ++request.current
+    setLoading(true)
+    setError(undefined)
+    try {
+      const asset = await resolveAssetAccess(
+        apiBase,
+        { kind: "workspace-image", cwd, path },
+        { forceRefresh: true },
+      )
+      if (request.current === id) setImageAsset(asset)
+    } catch (cause) {
+      if (request.current === id)
+        setError(
+          cause instanceof Error ? cause.message : t("Could not read file."),
+        )
+    } finally {
+      if (request.current === id) setLoading(false)
+    }
+  }
+
   const open = async () => {
     const id = request.current
     try {
-      await openFileTarget({ kind: "file", path }, cwd)
+      await openFileTarget(
+        {
+          kind: "file",
+          path,
+          ...(lineTarget === undefined ? {} : { line: lineTarget.startLine }),
+        },
+        cwd,
+      )
     } catch (cause) {
       if (request.current === id)
         setError(
@@ -336,6 +538,35 @@ function FilePreview({
     path: absolutePath,
     ...(sessionId ? { sessionId } : {}),
   })
+
+  useEffect(() => {
+    if (
+      lineTarget === undefined ||
+      rendered ||
+      preview === undefined ||
+      preview.binary ||
+      scrolledRequestId.current === lineTarget.requestId
+    )
+      return
+    const viewport = viewportRef.current
+    if (viewport === null) return
+    const row = viewport.querySelector<HTMLElement>(
+      `tr.source-code-line[data-line="${lineTarget.startLine}"]`,
+    )
+    if (row === null) return
+    scrolledRequestId.current = lineTarget.requestId
+    if (viewport.clientHeight > 0) {
+      const containerRect = viewport.getBoundingClientRect()
+      const rowRect = row.getBoundingClientRect()
+      const topMargin = Math.min(96, viewport.clientHeight * 0.2)
+      viewport.scrollTop = Math.max(
+        0,
+        viewport.scrollTop + (rowRect.top - containerRect.top) - topMargin,
+      )
+    } else {
+      row.scrollIntoView?.({ block: "center" })
+    }
+  }, [lineTarget, preview, rendered])
 
   return (
     <div className="workspace-file-preview flex min-h-0 flex-1 flex-col">
@@ -392,7 +623,7 @@ function FilePreview({
               <button
                 type="button"
                 aria-pressed={rendered}
-                onClick={() => setMode("preview")}
+                onClick={() => void showPreview()}
               >
                 {t("Preview")}
               </button>
@@ -428,7 +659,10 @@ function FilePreview({
           </div>
         </div>
       ) : null}
-      <div className="file-preview-viewport min-h-0 flex-1 overflow-auto">
+      <div
+        ref={viewportRef}
+        className="file-preview-viewport min-h-0 flex-1 overflow-auto"
+      >
         {error ? (
           <p role="alert" className="px-4 py-3 text-destructive">
             {error}
@@ -507,12 +741,27 @@ function FilePreview({
                   path={path}
                 />
               ) : (
-                <SourceCode
-                  code={preview.content}
-                  path={path}
-                  offset={preview.offset}
-                  wrap={wrap}
-                />
+                <>
+                  {preview.offset > 1 && !skill ? (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      className="file-preview-load-more"
+                      onClick={() => void loadEarlier()}
+                    >
+                      {t("Load earlier lines")}
+                    </button>
+                  ) : null}
+                  <SourceCode
+                    code={preview.content}
+                    path={path}
+                    offset={preview.offset}
+                    wrap={wrap}
+                    {...(lineTarget === undefined
+                      ? {}
+                      : { highlightRange: lineTarget })}
+                  />
+                </>
               )}
             </div>
           )
@@ -543,7 +792,9 @@ function FilePreview({
           <span>
             {lines.length.toLocaleString()}{" "}
             {lines.length === 1 ? "line" : "lines"}
-            {preview.truncated ? ` ${t("loaded · Partial file")}` : ""}
+            {preview.truncated || preview.offset > 1
+              ? ` ${t("loaded · Partial file")}`
+              : ""}
           </span>
           <span>{t("Read only")}</span>
         </div>

@@ -1186,6 +1186,9 @@ export function WorkspaceFrame({
                     cwd={tab.cwd}
                     path={tab.path}
                     apiBase={apiBase}
+                    {...(tab.lineTarget === undefined
+                      ? {}
+                      : { lineTarget: tab.lineTarget })}
                     onDirtyChange={(dirty) =>
                       useWorkspaceStore.getState().setFileDirty(tab.id, dirty)
                     }

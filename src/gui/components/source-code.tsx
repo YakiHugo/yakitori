@@ -11,17 +11,21 @@ export const SourceCode = memo(function SourceCode({
   path,
   offset = 1,
   wrap = false,
+  highlightRange,
   className,
 }: Readonly<{
   code: string
   path: string
   offset?: number
   wrap?: boolean
+  highlightRange?: Readonly<{ startLine: number; endLine?: number }>
   className?: string
 }>) {
   const language = languageForPath(path)
   const tokens = useSyntaxTokens(code, language)
   const lines = useMemo(() => code.split("\n"), [code])
+  const highlightStart = highlightRange?.startLine
+  const highlightEnd = highlightRange?.endLine ?? highlightStart
   return (
     <div
       className={`source-code${className ? ` ${className}` : ""}`}
@@ -34,6 +38,12 @@ export const SourceCode = memo(function SourceCode({
       >
         <tbody>
           {lines.map((line, index) => {
+            const lineNumber = offset + index
+            const isHighlighted =
+              highlightStart !== undefined &&
+              highlightEnd !== undefined &&
+              lineNumber >= highlightStart &&
+              lineNumber <= highlightEnd
             const highlighted = tokens?.[index]
             const content = line.endsWith("\r") ? line.slice(0, -1) : line
             // Preserve exact source, including CRLF and blank lines, even if a
@@ -41,9 +51,14 @@ export const SourceCode = memo(function SourceCode({
             const faithful =
               highlighted?.map((token) => token.content).join("") === content
             return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: source lines are ordered positions
-              <tr key={index} className="source-code-line">
-                <td className="source-code-number">{offset + index}</td>
+              <tr
+                // biome-ignore lint/suspicious/noArrayIndexKey: source lines are ordered positions
+                key={index}
+                className="source-code-line"
+                data-line={lineNumber}
+                data-highlighted={isHighlighted ? "true" : undefined}
+              >
+                <td className="source-code-number">{lineNumber}</td>
                 <td className="source-code-content">
                   <code>
                     {faithful ? (

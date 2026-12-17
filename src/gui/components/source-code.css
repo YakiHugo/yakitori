@@ -19,6 +19,14 @@
   background: color-mix(in oklch, var(--foreground) 3%, transparent);
 }
 
+.source-code-line[data-highlighted="true"] {
+  background: color-mix(in oklch, var(--ring) 14%, transparent);
+}
+
+.source-code-line[data-highlighted="true"]:hover {
+  background: color-mix(in oklch, var(--ring) 18%, transparent);
+}
+
 .source-code-number {
   width: 1%;
   min-width: 3.25rem;
@@ -31,6 +39,12 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   user-select: none;
+}
+
+.source-code-line[data-highlighted="true"] .source-code-number {
+  color: var(--foreground);
+  background: color-mix(in oklch, var(--ring) 22%, transparent);
+  box-shadow: inset 2px 0 0 var(--ring);
 }
 
 .source-code-content {

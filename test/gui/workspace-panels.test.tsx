@@ -688,3 +688,141 @@ it("keeps partial file status visible while appending Markdown pages", async () 
     "3## Usage",
   ])
 })
+
+it("highlights and scrolls to the target line range, switching rendered files to source view", async () => {
+  const scrollIntoView = vi.fn()
+  const originalScrollIntoView = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = scrollIntoView
+  request.mockResolvedValue({
+    path: "docs/guide.md",
+    content: "# One\nTwo\nThree\nFour\nFive",
+    offset: 1,
+    truncated: false,
+    binary: false,
+  })
+  try {
+    const { container, rerender } = render(
+      <WorkspaceFilePreview
+        path="docs/guide.md"
+        cwd="/repo"
+        apiBase="http://localhost"
+        lineTarget={{ startLine: 2, endLine: 4, requestId: "jump-1" }}
+      />,
+    )
+    await screen.findByRole("table", { name: "Source code for docs/guide.md" })
+    const highlighted = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        'tr.source-code-line[data-highlighted="true"]',
+      ),
+    ).map((row) => row.dataset.line)
+    expect(highlighted).toEqual(["2", "3", "4"])
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <WorkspaceFilePreview
+        path="docs/guide.md"
+        cwd="/repo"
+        apiBase="http://localhost"
+        lineTarget={{ startLine: 5, requestId: "jump-2" }}
+      />,
+    )
+    const nextHighlighted = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        'tr.source-code-line[data-highlighted="true"]',
+      ),
+    ).map((row) => row.dataset.line)
+    expect(nextHighlighted).toEqual(["5"])
+    expect(scrollIntoView).toHaveBeenCalledTimes(2)
+  } finally {
+    Element.prototype.scrollIntoView = originalScrollIntoView
+  }
+})
+
+it("loads a window around deep line targets and falls back to line 1 past EOF", async () => {
+  request.mockImplementation(async (_method, params) => {
+    if (params.path === "long.ts" && params.offset === 550) {
+      return {
+        path: "long.ts",
+        content: Array.from(
+          { length: 60 },
+          (_, index) => `const line${550 + index} = ${550 + index}`,
+        ).join("\n"),
+        offset: 550,
+        nextOffset: 610,
+        truncated: true,
+        binary: false,
+      }
+    }
+    if (params.path === "long.ts" && params.offset === 50) {
+      return {
+        path: "long.ts",
+        content: "const earlier = 50",
+        offset: 50,
+        truncated: true,
+        binary: false,
+      }
+    }
+    if (params.path === "short.ts" && params.offset === 850) {
+      return {
+        path: "short.ts",
+        content: "",
+        offset: 850,
+        truncated: false,
+        binary: false,
+      }
+    }
+    return {
+      path: "short.ts",
+      content: "const first = 1\nconst second = 2",
+      offset: 1,
+      truncated: false,
+      binary: false,
+    }
+  })
+
+  const user = userEvent.setup()
+  const { container, unmount } = render(
+    <WorkspaceFilePreview
+      path="long.ts"
+      cwd="/repo"
+      apiBase="http://localhost"
+      lineTarget={{ startLine: 600, endLine: 602, requestId: "deep-1" }}
+    />,
+  )
+  await screen.findByRole("table", { name: "Source code for long.ts" })
+  expect(request).toHaveBeenCalledWith("workspace/read", {
+    cwd: "/repo",
+    path: "long.ts",
+    offset: 550,
+  })
+  expect(
+    Array.from(
+      container.querySelectorAll<HTMLElement>(
+        'tr.source-code-line[data-highlighted="true"]',
+      ),
+    ).map((row) => row.dataset.line),
+  ).toEqual(["600", "601", "602"])
+
+  await user.click(screen.getByRole("button", { name: "Load earlier lines" }))
+  expect(request).toHaveBeenCalledWith("workspace/read", {
+    cwd: "/repo",
+    path: "long.ts",
+    offset: 50,
+    limit: 500,
+  })
+  unmount()
+
+  render(
+    <WorkspaceFilePreview
+      path="short.ts"
+      cwd="/repo"
+      apiBase="http://localhost"
+      lineTarget={{ startLine: 900, requestId: "eof-1" }}
+    />,
+  )
+  await screen.findByRole("table", { name: "Source code for short.ts" })
+  expect(screen.getAllByRole("row").map((row) => row.textContent)).toEqual([
+    "1const first = 1",
+    "2const second = 2",
+  ])
+})
