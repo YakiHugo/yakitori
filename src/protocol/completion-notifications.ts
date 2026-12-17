@@ -32,3 +32,12 @@ export type CompletionNotificationBridge = Readonly<{
     input: CompletionNotificationRequest,
   ): Promise<NotificationDeliveryResult>
 }>
+
+export type DockAttentionUpdate = Readonly<{
+  badgeCount: number
+  waitingSessionIds: readonly string[]
+}>
+
+export type DockAttentionBridge = Readonly<{
+  setAttention(input: DockAttentionUpdate): void
+}>

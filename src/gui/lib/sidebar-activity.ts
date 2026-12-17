@@ -210,6 +210,26 @@ export function hasActiveSessions(
   return false
 }
 
+export function summarizeDockAttention(
+  sessionsByProject: Readonly<Record<string, ProjectSessionList>>,
+  deletingIds: ReadonlySet<string>,
+  readSeqs: Readonly<Record<string, number>>,
+): Readonly<{ attentionCount: number; waitingSessionIds: readonly string[] }> {
+  let attentionCount = 0
+  const waitingSessionIds: string[] = []
+  for (const { session } of cachedActivityRows(
+    sessionsByProject,
+    deletingIds,
+  )) {
+    const flags = sessionActivityFlags(session, readSeqs)
+    const unread = unreadSessionEntries(session, readSeqs).length > 0
+    if (flags.waiting) waitingSessionIds.push(session.id)
+    if (flags.waiting || flags.failed || unread) attentionCount += 1
+  }
+  waitingSessionIds.sort()
+  return { attentionCount, waitingSessionIds }
+}
+
 export function matchesActivityFilter(
   session: WorkbenchSession,
   options: Pick<ActivityOptions, "projectId" | "engineId">,

@@ -124,6 +124,8 @@ function extractPreferences(state: Preferences): Preferences {
     sendShortcut: state.sendShortcut,
     notificationMode: state.notificationMode,
     notificationSound: state.notificationSound,
+    dockBadge: state.dockBadge,
+    dockBounce: state.dockBounce,
   }
 }
 

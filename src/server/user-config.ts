@@ -766,6 +766,8 @@ function preferencesFromConfig(
     "send_shortcut",
     "notification_mode",
     "notification_sound",
+    "dock_badge",
+    "dock_bounce",
   ])
   for (const key of Object.keys(value)) {
     if (!allowedKeys.has(key)) {
@@ -822,6 +824,19 @@ function preferencesFromConfig(
       { keyPath: "preferences.notification_sound" },
     )
   }
+  if (value.dock_badge !== undefined && typeof value.dock_badge !== "boolean") {
+    throw new ConfigurationError("preferences.dock_badge must be a boolean.", {
+      keyPath: "preferences.dock_badge",
+    })
+  }
+  if (
+    value.dock_bounce !== undefined &&
+    typeof value.dock_bounce !== "boolean"
+  ) {
+    throw new ConfigurationError("preferences.dock_bounce must be a boolean.", {
+      keyPath: "preferences.dock_bounce",
+    })
+  }
   return {
     language: value.language ?? defaultPreferences.language,
     dictationLanguage:
@@ -832,6 +847,8 @@ function preferencesFromConfig(
       value.notification_mode ?? defaultPreferences.notificationMode,
     notificationSound:
       value.notification_sound ?? defaultPreferences.notificationSound,
+    dockBadge: value.dock_badge ?? defaultPreferences.dockBadge,
+    dockBounce: value.dock_bounce ?? defaultPreferences.dockBounce,
   }
 }
 

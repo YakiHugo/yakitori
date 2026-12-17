@@ -14,8 +14,11 @@ import {
 } from "../../src/gui/store/preferences-store.ts"
 import {
   useSessionStore,
+  useSidebarStore,
   useUiOverlayStore,
 } from "../../src/gui/store/renderer-stores.ts"
+import { useSessionReadStore } from "../../src/gui/store/session-read-store.ts"
+import { allSessionsListKey } from "../../src/gui/store/sidebar-store.ts"
 
 let savedPreferences: Preferences = defaultPreferences
 let failNextWrite: Error | undefined
@@ -62,6 +65,8 @@ describe("saved preferences", () => {
       sendShortcut: "mod-enter",
       notificationMode: "always",
       notificationSound: false,
+      dockBadge: false,
+      dockBounce: false,
     })
 
     const saved = {
@@ -71,6 +76,8 @@ describe("saved preferences", () => {
       sendShortcut: "mod-enter",
       notificationMode: "always",
       notificationSound: false,
+      dockBadge: false,
+      dockBounce: false,
     }
     expect(usePreferencesStore.getState()).toMatchObject(saved)
     usePreferencesStore.setState(defaultPreferences)
@@ -94,6 +101,8 @@ describe("saved preferences", () => {
       sendShortcut: "enter",
       notificationMode: "unfocused",
       notificationSound: true,
+      dockBadge: true,
+      dockBounce: true,
     })
   })
 
@@ -106,6 +115,8 @@ describe("saved preferences", () => {
         sendShortcut: "space",
         notificationMode: "off",
         notificationSound: "false",
+        dockBadge: "yes",
+        dockBounce: 0,
         unrelated: true,
       }),
     ).toEqual({
@@ -115,6 +126,8 @@ describe("saved preferences", () => {
       sendShortcut: "enter",
       notificationMode: "off",
       notificationSound: true,
+      dockBadge: true,
+      dockBounce: true,
     })
 
     expect(
@@ -123,6 +136,8 @@ describe("saved preferences", () => {
         send_shortcut: "mod-enter",
         notification_mode: "sometimes",
         notification_sound: false,
+        dock_badge: false,
+        dock_bounce: false,
       }),
     ).toEqual({
       language: "system",
@@ -131,6 +146,8 @@ describe("saved preferences", () => {
       sendShortcut: "mod-enter",
       notificationMode: "unfocused",
       notificationSound: false,
+      dockBadge: false,
+      dockBounce: false,
     })
   })
 
@@ -267,7 +284,10 @@ describe("settings page", () => {
   })
 
   it("saves changes from general and notification controls", async () => {
-    vi.stubGlobal("yakitoriDesktop", { voice: {} })
+    vi.stubGlobal("yakitoriDesktop", {
+      voice: {},
+      dock: { setAttention: vi.fn() },
+    })
     const user = userEvent.setup()
     useUiOverlayStore.setState({ settingsSection: "general" })
     render(<SettingsPage />)
@@ -298,6 +318,10 @@ describe("settings page", () => {
     )
     await user.click(screen.getByRole("option", { name: "Always" }))
     await user.click(screen.getByRole("switch", { name: "Notification sound" }))
+    await user.click(screen.getByRole("switch", { name: "Dock icon badge" }))
+    await user.click(
+      screen.getByRole("switch", { name: "Bounce Dock icon when waiting" }),
+    )
 
     await waitFor(() => {
       expect(savedPreferences).toEqual({
@@ -307,6 +331,8 @@ describe("settings page", () => {
         sendShortcut: "mod-enter",
         notificationMode: "always",
         notificationSound: false,
+        dockBadge: false,
+        dockBounce: false,
       })
     })
 
@@ -318,8 +344,102 @@ describe("settings page", () => {
       expect(
         screen.getByRole("switch", { name: "Notification sound" }),
       ).toHaveProperty("disabled", true)
+      expect(
+        screen.getByRole("switch", { name: "Dock icon badge" }),
+      ).toHaveProperty("disabled", false)
+      expect(
+        screen.getByRole("switch", { name: "Bounce Dock icon when waiting" }),
+      ).toHaveProperty("disabled", false)
       expect(savedPreferences.notificationMode).toBe("off")
     })
+  })
+
+  it("syncs Dock badge counts and waiting session IDs from sidebar attention state", async () => {
+    const setAttention = vi.fn()
+    vi.stubGlobal("yakitoriDesktop", { dock: { setAttention } })
+    useSessionReadStore.setState({ readSeqs: {} })
+    useSidebarStore.setState({
+      deletingSessionIds: new Set(),
+      sessionsByProject: {
+        [allSessionsListKey]: {
+          sessions: [
+            {
+              id: "sess_waiting",
+              rolloutId: "r1",
+              conversationId: "c1",
+              seq: 4,
+              createdAt: "2026-12-17T08:00:00Z",
+              updatedAt: "2026-12-17T08:01:00Z",
+              status: "waiting",
+            },
+            {
+              id: "sess_unread",
+              rolloutId: "r2",
+              conversationId: "c2",
+              seq: 6,
+              latestCompletionSeq: 6,
+              createdAt: "2026-12-17T08:00:00Z",
+              updatedAt: "2026-12-17T08:02:00Z",
+              status: "idle",
+            },
+            {
+              id: "sess_failed",
+              rolloutId: "r3",
+              conversationId: "c3",
+              seq: 5,
+              createdAt: "2026-12-17T08:00:00Z",
+              updatedAt: "2026-12-17T08:03:00Z",
+              status: "failed",
+            },
+            {
+              id: "sess_idle",
+              rolloutId: "r4",
+              conversationId: "c4",
+              seq: 2,
+              createdAt: "2026-12-17T08:00:00Z",
+              updatedAt: "2026-12-17T08:04:00Z",
+              status: "idle",
+            },
+          ],
+          loading: false,
+        },
+      },
+    })
+
+    const { unmount } = render(<PreferencesEffects />)
+    await waitFor(() => {
+      expect(setAttention).toHaveBeenLastCalledWith({
+        badgeCount: 3,
+        waitingSessionIds: ["sess_waiting"],
+      })
+    })
+
+    act(() => {
+      useSessionReadStore.getState().markRead("sess_unread", "r2", 6)
+    })
+    await waitFor(() => {
+      expect(setAttention).toHaveBeenLastCalledWith({
+        badgeCount: 2,
+        waitingSessionIds: ["sess_waiting"],
+      })
+    })
+
+    act(() => {
+      usePreferencesStore.setState({ dockBadge: false, dockBounce: false })
+    })
+    await waitFor(() => {
+      expect(setAttention).toHaveBeenLastCalledWith({
+        badgeCount: 0,
+        waitingSessionIds: [],
+      })
+    })
+
+    unmount()
+    useSidebarStore.setState({
+      sessionsByProject: {},
+      deletingSessionIds: new Set(),
+    })
+    useSessionReadStore.setState({ readSeqs: {} })
   })
 
   it("shows a failed save without changing the selected preference and allows retry", async () => {

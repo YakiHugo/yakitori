@@ -293,6 +293,11 @@
   margin-top: 14px;
 }
 
+.settings-hint + .settings-group,
+.settings-group + .settings-group {
+  margin-top: 16px;
+}
+
 @container settings (width < 500px) {
   .settings-row {
     flex-wrap: wrap;

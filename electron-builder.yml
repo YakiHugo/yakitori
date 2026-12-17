@@ -65,6 +65,8 @@ mac:
   # Keep signing under Yakitori's own pipeline so electron-builder never picks
   # another keychain certificate or enables Hardened Runtime implicitly.
   identity: null
+  extendInfo:
+    NSUserNotificationAlertStyle: banner
   target:
     - dir
 directories:
