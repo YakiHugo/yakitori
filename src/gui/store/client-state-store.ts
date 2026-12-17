@@ -5,40 +5,6 @@ import type {
 } from "../../protocol/client-state.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 
-export type ClientStatePersistence = Readonly<{
-  read(apiBase: string): Promise<Readonly<Record<string, string>>>
-  write(
-    apiBase: string,
-    input: ClientStateWriteParams,
-  ): Promise<Readonly<Record<string, string>>>
-}>
-
-function resolveInitialApiBase(): string {
-  const location = globalThis.location
-  if (!location) return "http://127.0.0.1"
-  const queryApi = new URLSearchParams(location.search).get("api")
-  return queryApi || location.origin
-}
-
-const rpcPersistence: ClientStatePersistence = {
-  async read(apiBase) {
-    const response = await getAppRpcClient(apiBase).request(
-      "clientState/read",
-      {},
-    )
-    return response.entries
-  },
-  async write(apiBase, input) {
-    const response = await getAppRpcClient(apiBase).request(
-      "clientState/write",
-      input,
-    )
-    return response.entries
-  },
-}
-
-let persistence: ClientStatePersistence = rpcPersistence
-let customPersistence = false
 let activeApiBase: string | undefined
 let entries: Record<string, string> = Object.create(null)
 let hydrated = false
@@ -64,15 +30,12 @@ function hasPendingWrites(): boolean {
 
 function scheduleFlush(): void {
   if (flushScheduled || hydratingCount > 0) return
-  if (!hydrated && !customPersistence) return
-  if (activeApiBase === undefined && !customPersistence) return
+  if (!hydrated || activeApiBase === undefined) return
   flushScheduled = true
   queueMicrotask(() => {
     flushScheduled = false
-    if (hydratingCount > 0) return
-    if (!hydrated && !customPersistence) return
-    const targetApiBase = activeApiBase ?? resolveInitialApiBase()
-    if (activeApiBase === undefined && !customPersistence) return
+    if (hydratingCount > 0 || !hydrated || activeApiBase === undefined) return
+    const targetApiBase = activeApiBase
     const nextEntries = pendingEntries
     const nextMonotonic = pendingMonotonic
     pendingEntries = Object.create(null)
@@ -86,16 +49,15 @@ function scheduleFlush(): void {
     }
     writeChain = writeChain
       .then(async () => {
-        await persistence.write(targetApiBase, payload)
+        await getAppRpcClient(targetApiBase).request(
+          "clientState/write",
+          payload,
+        )
       })
       .catch(() => {
         // Offline or unit-test environments without a server keep local state.
       })
   })
-}
-
-export function isClientStateHydrated(): boolean {
-  return hydrated
 }
 
 export function getClientState(key: string): string | undefined {
@@ -153,13 +115,17 @@ export function updateClientStateMax(
 }
 
 export async function hydrateClientState(
-  apiBase = activeApiBase ?? resolveInitialApiBase(),
+  apiBase: string,
 ): Promise<Readonly<Record<string, string>>> {
   activeApiBase = apiBase
   const generation = ++hydrateGeneration
   hydratingCount += 1
   try {
-    const loaded = await persistence.read(apiBase)
+    const response = await getAppRpcClient(apiBase).request(
+      "clientState/read",
+      {},
+    )
+    const loaded = response.entries
     if (generation !== hydrateGeneration) return entries
     const next: Record<string, string> = Object.create(null)
     for (const [key, value] of Object.entries(loaded)) {
@@ -190,7 +156,7 @@ export async function hydrateClientState(
 
 export function applyClientStateNotification(
   notification: ClientStateChangedNotification | undefined,
-  apiBase = activeApiBase ?? resolveInitialApiBase(),
+  apiBase: string,
 ): void {
   if (notification === undefined) {
     void hydrateClientState(apiBase).catch(() => {})
@@ -198,7 +164,10 @@ export function applyClientStateNotification(
   }
   const changed = new Set<string>()
   for (const [key, value] of Object.entries(notification.changed)) {
-    if (Object.hasOwn(pendingEntries, key) || Object.hasOwn(pendingMonotonic, key)) {
+    if (
+      Object.hasOwn(pendingEntries, key) ||
+      Object.hasOwn(pendingMonotonic, key)
+    ) {
       continue
     }
     if (value === null) {
@@ -268,13 +237,6 @@ export function writeActiveSessionRecord(
   setClientState(ACTIVE_SESSION_STATE_KEY, JSON.stringify(record))
 }
 
-export function setClientStatePersistenceForTests(
-  next?: ClientStatePersistence,
-): void {
-  persistence = next ?? rpcPersistence
-  customPersistence = next !== undefined
-}
-
 export function resetClientStateForTests(
   initial: Readonly<Record<string, string>> = {},
 ): void {
@@ -291,9 +253,4 @@ export function resetClientStateForTests(
   writeChain = Promise.resolve()
   hydrateGeneration += 1
   emitChange()
-}
-
-export async function flushClientStateWritesForTests(): Promise<void> {
-  await Promise.resolve()
-  await writeChain
 }

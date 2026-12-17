@@ -16,15 +16,6 @@ import { isStepfunVisionModel } from "./stepfun-models.ts"
 // tools at 32 MB as a LOCAL allocation safety policy, not a provider limit.
 const REQUEST_SAFETY_BYTES = 32_000_000
 
-export function isStepfunEndpoint(baseURL: string): boolean {
-  return [
-    "https://api.stepfun.com/v1",
-    "https://api.stepfun.ai/v1",
-    "https://api.stepfun.com/step_plan/v1",
-    "https://api.stepfun.ai/step_plan/v1",
-  ].includes(URL.parse(baseURL)?.href.replace(/\/$/, "") ?? "")
-}
-
 export function createStepfunImagePolicy(request: ModelRequest, model: string) {
   const count = request.messages.reduce(
     (total, message) =>

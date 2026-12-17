@@ -2145,12 +2145,6 @@ function latestTurnContext(stored: StoredThread) {
   return undefined
 }
 
-export function restoredSessionConfiguration(
-  stored: StoredThread,
-): SessionConfigurationSnapshot | undefined {
-  return restoredTurnConfiguration(stored.metadata, latestTurnContext(stored))
-}
-
 function restoredTurnConfiguration(
   metadata: ThreadMetadata,
   latest: ReturnType<typeof latestTurnContext>,

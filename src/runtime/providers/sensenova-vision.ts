@@ -7,13 +7,6 @@ import { validateModelImage } from "../models/prepare-model-image.ts"
 
 export const sensenovaVisionModel = "sensenova-6.8-flash-lite"
 
-export function isSenseNovaEndpoint(baseURL: string): boolean {
-  return [
-    "https://token.sensenova.cn/v1",
-    "https://token.sensenova.ai/v1",
-  ].includes(URL.parse(baseURL)?.href.replace(/\/$/, "") ?? "")
-}
-
 // Official 6.8 API.md establishes image chat, not a complete tools contract.
 // This is a conservative harness restriction, not a claim the model lacks tools.
 // https://github.com/OpenSenseNova/SenseNova6.8/blob/main/API.md

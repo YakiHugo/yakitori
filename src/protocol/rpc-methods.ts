@@ -212,11 +212,6 @@ export type GoalChangedNotification = Readonly<{
   goal: ThreadGoal | null
 }>
 
-export type SessionLiveReadyNotification = Readonly<{
-  sessionId: string
-  seq: number
-}>
-
 export type SessionSubscriptionErrorNotification = Readonly<{
   sessionId: string
   message: string

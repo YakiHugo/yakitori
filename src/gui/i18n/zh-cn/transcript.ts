@@ -1,7 +1,6 @@
 export const zhCNTranscript = {
   "Background activity": "后台活动",
   "Current turn": "当前回合",
-  "· Engine-managed model": "· 模型由引擎管理",
   "Agent activity": "代理活动",
   "agent message": "代理消息",
   "Agent message": "代理消息",
@@ -27,7 +26,6 @@ export const zhCNTranscript = {
   "Discard saved draft": "丢弃已保存的草稿",
   "This session already has messages. Start a new session to send this draft.":
     "此会话已有消息。请新建会话后再发送这份草稿。",
-  "The engine is working…": "引擎正在工作…",
   "Cited text": "引用文本",
   "Context compacted": "上下文已压缩",
   "Context compaction failed": "上下文压缩失败",
@@ -39,15 +37,11 @@ export const zhCNTranscript = {
   "Edit & resubmit": "编辑并重新发送",
   "Edit message": "编辑消息",
   Engine: "引擎",
-  "Engine context usage": "引擎上下文用量",
   "engine conversation": "引擎对话",
   "Engine conversation": "引擎对话",
-  "Existing engine sessions can reconnect.": "可以重新连接已有的引擎会话。",
   "Expand table": "展开表格",
   "Expanded table": "表格预览",
   table: "表格",
-  "External engine sessions": "外部引擎会话",
-  "External engines": "外部引擎",
   "File diff": "文件差异",
   "From session {0}": "来自会话 {0}",
   Hosted: "托管工具",
@@ -70,8 +64,6 @@ export const zhCNTranscript = {
   "No diff content.": "没有差异内容。",
   "No links returned.": "未返回链接。",
   "No output returned.": "未返回输出。",
-  "Observed transcript. The engine owns its context.":
-    "此处显示引擎的对话记录，上下文由引擎管理。",
   "Old line": "原行号",
   "Open in browser": "在浏览器中打开",
   "Open PDF:": "打开 PDF：",
@@ -144,8 +136,6 @@ export const zhCNTranscript = {
     "引擎已接收这条消息，最终执行结果未知。",
   "The engine's outcome is unknown. This input will not be sent again automatically.":
     "引擎的执行结果未知，应用不会自动重发这条消息。",
-  "This engine does not advertise reconnecting existing sessions.":
-    "此引擎未声明支持重新连接已有会话。",
   "Thought for {0}": "思考了 {0}",
   "Tool attachments": "工具附件",
   "Tool file locations": "工具涉及的文件位置",
@@ -161,5 +151,4 @@ export const zhCNTranscript = {
   Wrap: "换行",
   "Wrap diff lines": "差异内容自动换行",
   "Your answer": "你的回答",
-  "Your input": "需要你的输入",
 } as const

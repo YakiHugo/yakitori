@@ -16,13 +16,6 @@ export const nvidiaVisionModel = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 // text and tools locally to avoid unbounded allocations, NOT as a vendor quota.
 const REQUEST_SAFETY_BYTES = 32_000_000
 
-export function isNvidiaEndpoint(baseURL: string): boolean {
-  return (
-    URL.parse(baseURL)?.href.replace(/\/$/, "") ===
-    "https://integrate.api.nvidia.com/v1"
-  )
-}
-
 export function validateNvidiaRequest(
   request: ModelRequest,
   model: string,

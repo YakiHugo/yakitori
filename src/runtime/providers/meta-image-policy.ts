@@ -96,9 +96,3 @@ export function createMetaImagePolicy(request: ModelRequest, model: string) {
     validateBody: validateMetaImageRequest,
   }
 }
-
-export function isMetaEndpoint(baseURL: string): boolean {
-  return (
-    URL.parse(baseURL)?.href.replace(/\/$/, "") === "https://api.meta.ai/v1"
-  )
-}

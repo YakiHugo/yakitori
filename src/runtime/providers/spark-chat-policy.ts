@@ -6,10 +6,6 @@ import { ModelRequestControlsError } from "../models/model-request-controls.ts"
 export const sparkChatEndpoint = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
 export const sparkTextModel = "spark-x2.5"
 
-export function isSparkChatEndpoint(baseURL: string): boolean {
-  return URL.parse(baseURL)?.href.replace(/\/$/, "") === sparkChatEndpoint
-}
-
 // MaaS Chat contract checked 2026-11-03. AStudio's Lite display label has no
 // confirmed public model ID; neither it nor hosted third-party models is mapped.
 // https://maas.xfyun.cn/doc/guide/3、API%20接口/3.1%20星火模型%20API/3.1.1%20Chat.html

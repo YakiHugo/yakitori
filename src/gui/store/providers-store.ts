@@ -88,7 +88,6 @@ type ProvidersData = {
 }
 export type ProvidersStore = ProvidersData & {
   invalidateUsage(): void
-  invalidateTargetUsage(target?: UsageTarget): void
 
   loadProviders(): Promise<void>
   loadSubscriptions(): Promise<void>
@@ -145,19 +144,7 @@ export function createProvidersStore(readApiBase: () => string) {
       })
     }
 
-    const invalidateTarget = (target?: UsageTarget) => {
-      if (target === undefined) {
-        for (const key of new Set([
-          ...targetReadRevisions.keys(),
-          ...Object.keys(get().usageByTarget),
-        ])) {
-          targetReadRevisions.set(key, (targetReadRevisions.get(key) ?? 0) + 1)
-        }
-        inFlightTargetReads.clear()
-        lastAttemptAt.clear()
-        set({ usageByTarget: {} })
-        return
-      }
+    const invalidateTarget = (target: UsageTarget) => {
       const key = usageTargetKey(target)
       targetReadRevisions.set(key, (targetReadRevisions.get(key) ?? 0) + 1)
       inFlightTargetReads.delete(key)
@@ -355,7 +342,6 @@ export function createProvidersStore(readApiBase: () => string) {
         usageReadRevision++
         set((state) => ({ usage: { ...state.usage, loading: false } }))
       },
-      invalidateTargetUsage: invalidateTarget,
 
       loadProviders: async () => {
         const apiBase = readApiBase()
@@ -495,10 +481,7 @@ export function createProvidersStore(readApiBase: () => string) {
 
         await Promise.all([
           ...providers.map((provider) =>
-            readTargetUsage(
-              { kind: "account", id: provider },
-              { staleMs: 0 },
-            ),
+            readTargetUsage({ kind: "account", id: provider }, { staleMs: 0 }),
           ),
           ...(engineIds ?? []).map((engineId) =>
             readTargetUsage({ kind: "engine", id: engineId }, { staleMs: 0 }),

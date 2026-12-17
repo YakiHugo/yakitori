@@ -3,7 +3,6 @@ import {
   type EventEnvelope,
   type KernelEvent,
 } from "../../../src/kernel/index.ts"
-import type { AppSessionEventEnvelope } from "../../../src/protocol/events.ts"
 import type { LiveSessionEvent } from "../../../src/runtime/live-events.ts"
 import type { ApplicationResult } from "../../../src/server/application-result.ts"
 import {
@@ -288,34 +287,6 @@ export function createFakeHandlers(
     readDisplayActivity: async () => okResult({ events: [] }),
   }
   return { ...base, ...overrides }
-}
-
-// Reimplements the durable paging contract (after..through with nextAfter)
-// over a fixed event list.
-export function pagedEventsHandler(
-  events: readonly AppSessionEventEnvelope[],
-): ServerHandlers["readSessionEvents"] {
-  return async (input) => {
-    const request = input as {
-      after?: number
-      through?: number
-      limit?: number
-    }
-    const after = request.after ?? 0
-    const through = request.through ?? Number.MAX_SAFE_INTEGER
-    const limit = request.limit ?? 500
-    const matching = events.filter(
-      (event) => event.seq > after && event.seq <= through,
-    )
-    const page = matching.slice(0, limit)
-    const last = page.at(-1)
-    return okResult({
-      events: page,
-      ...(matching.length > page.length && last !== undefined
-        ? { nextAfter: last.seq }
-        : {}),
-    })
-  }
 }
 
 export function okResult<T>(body: T): ApplicationResult<T> {

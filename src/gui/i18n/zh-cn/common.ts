@@ -1,7 +1,6 @@
 export const zhCNCommon = {
   "today at {0}": "今天 {0}",
   "{0} / {1} tokens": "{0} / {1} 个 token",
-  "{0} active days · Last {1} days": "过去 {1} 天 · {0} 天有活动",
   "{0} plan": "{0} 套餐",
   "{0} tokens": "{0} 个 token",
   "{0} tokens used, {1} total": "已用 {0} 个 token，共 {1}",

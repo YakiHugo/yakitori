@@ -8,13 +8,6 @@ import { validateModelImage } from "../models/prepare-model-image.ts"
 
 export const longcatVisionModel = "LongCat-2.5"
 
-export function isLongCatEndpoint(baseURL: string): boolean {
-  return (
-    URL.parse(baseURL)?.href.replace(/\/$/, "") ===
-    "https://api.longcat.chat/openai/v1"
-  )
-}
-
 // Chat documents system messages and inline images, but not tool calls.
 // Responses documents tools but requires public image URLs. Do not transfer
 // capabilities across protocols or upload private images to bridge the gap.

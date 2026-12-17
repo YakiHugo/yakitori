@@ -137,15 +137,6 @@ export const providerMethods: readonly RpcMethodDefinition[] = [
     },
   },
   {
-    method: "provider/configuration/refresh",
-    scope: () => ({ kind: "global", name: "config" }),
-    async invoke(_params, context) {
-      const service = requireService(context.providerConfiguration)
-      await service.reload()
-      return { result: await service.read() }
-    },
-  },
-  {
     method: "provider/subscription/login",
     scope: () => ({ kind: "global", name: "config" }),
     async invoke(params, context) {
