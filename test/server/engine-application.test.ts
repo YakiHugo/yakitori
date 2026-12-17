@@ -279,6 +279,53 @@ it("retains Antigravity's discovered model settings when a new session reports c
   ).toMatchObject(expected)
 })
 
+it("preserves Antigravity's cached catalog and allows retrying the same create receipt when models are not ready yet", async () => {
+  const markerDir = await mkdtemp(join(tmpdir(), "yakitori-agy-unready-"))
+  const marker = join(markerDir, "mode-only")
+  try {
+    const rpc = await start(
+      true,
+      false,
+      undefined,
+      "catalog",
+      "catalog-session.mjs",
+      { ACP_CATALOG_MODE_ONLY_FILE: marker },
+      true,
+    )
+    const { catalog } = await rpc.call("engine/refreshCatalog", {
+      engineId: "fixture",
+      force: true,
+    })
+    expect(catalog?.controls.some((control) => control.id === "model")).toBe(
+      true,
+    )
+    await writeFile(marker, "1")
+    await expect(
+      rpc.call("engine/refreshCatalog", { engineId: "fixture", force: true }),
+    ).rejects.toThrow("initializing its model list")
+    const create = { engineId: "fixture", requestId: "unready-receipt" }
+    await expect(rpc.call("engineSession/create", create)).rejects.toThrow(
+      "initializing its model list",
+    )
+    expect(await rpc.call("engineSession/list", {})).toEqual({ sessions: [] })
+    expect(
+      (await rpc.call("engine/list", {})).engines
+        .find(({ id }) => id === "fixture")
+        ?.catalog?.controls.some((control) => control.id === "model"),
+    ).toBe(true)
+
+    await rm(marker)
+    const created = await rpc.call("engineSession/create", create)
+    expect(
+      projectEngineSession(created).chrome.controls.some(
+        (control) => control.id === "model",
+      ),
+    ).toBe(true)
+  } finally {
+    await rm(markerDir, { recursive: true, force: true })
+  }
+})
+
 it("only admits a first input to its own empty creation and allows replay without steering", async () => {
   const rpc = await start(true, false, undefined, "steering")
   const { session } = await rpc.call("engineSession/create", {

@@ -18,7 +18,7 @@ import type {
   EnginePermissionResponse,
   EngineSendResult,
 } from "../engine.ts"
-import { EngineSessionStateError } from "../engine.ts"
+import { EngineNotReadyError, EngineSessionStateError } from "../engine.ts"
 import {
   acpElicitationParams,
   antigravityChoiceForm,
@@ -72,7 +72,6 @@ type Session = {
   observeCatalog?: (catalog: EngineCatalogObservation) => void
   commands?: readonly AcpSlashCommand[]
   startupUpdates: { sessionId: string; update: Record<string, unknown> }[]
-  startupConfigOptions?: unknown[]
   observingBackground: boolean
   backgroundTurnId?: string
   messageTurns: Map<string, string>
@@ -87,7 +86,7 @@ type Session = {
   collaboration?: AcpSessionMcp["collaboration"]
   active?: ActiveTurn
   connected: boolean
-  loadUpdates?: Record<string, unknown>[]
+  bindUpdates?: Record<string, unknown>[]
   controls: readonly AcpConfigControl[]
   controlsObserved?: true
   unrestoredModel?: string
@@ -288,6 +287,13 @@ export class AcpEngine implements EngineAdapter {
       await delay(80)
       const initial = controls
       const model = initial.find(isAcpModelControl)
+      if (
+        initialization.agentInfo?.name === "Antigravity ACP Server" &&
+        !model
+      )
+        throw new EngineNotReadyError(
+          "Antigravity is still initializing its model list. Try again in a moment.",
+        )
       const modelOptions: Record<string, readonly AcpConfigControl[]> =
         Object.create(null)
       if (model) {
@@ -332,7 +338,7 @@ export class AcpEngine implements EngineAdapter {
         if (connection) {
           try {
             if (sessionId)
-              await this.disposeCatalogSession(
+              await this.disposeRemoteSession(
                 connection,
                 sessionId,
                 initialization?.supportsSessionClose,
@@ -348,7 +354,7 @@ export class AcpEngine implements EngineAdapter {
     }
   }
 
-  private async disposeCatalogSession(
+  private async disposeRemoteSession(
     connection: AcpStdioConnection,
     sessionId: string,
     close: boolean | undefined,
@@ -605,6 +611,10 @@ export class AcpEngine implements EngineAdapter {
         mcp?.servers.some(({ name }) => name === parentHistoryTool) ?? false
       resources.lifetime.signal.throwIfAborted()
       const params = { cwd: input.cwd, mcpServers: mcp?.servers ?? [] }
+      // Buffer session updates until bind readiness is established so a failed
+      // load or resume cannot mutate controls or leak partial events to listeners.
+      session.bindUpdates = []
+      let isLoad = false
       let result: Record<string, unknown>
       if (engineSessionId) {
         if (!capabilities.load && !capabilities.resume)
@@ -616,9 +626,7 @@ export class AcpEngine implements EngineAdapter {
           capabilities.load && (observeHistory || !capabilities.resume)
             ? "session/load"
             : "session/resume"
-        // A reconnect still has listeners. Publish only a verified load, so
-        // a failed attempt cannot contribute a partial transcript to the journal.
-        if (method === "session/load") session.loadUpdates = []
+        isLoad = method === "session/load"
         result = object(
           await connection.request(method, {
             ...params,
@@ -664,52 +672,94 @@ export class AcpEngine implements EngineAdapter {
       }
       if (this.closed || session.connection !== connection)
         throw new Error("ACP connection closed before binding")
-      const replayedUpdateCount = session.loadUpdates?.length ?? 0
       for (const pending of session.startupUpdates) {
         if (pending.sessionId === session.binding.engineSessionId)
-          this.sessionUpdate(session, pending.update)
+          session.bindUpdates.push(pending.update)
       }
-      if (
+      const replayedUpdateCount = isLoad ? session.bindUpdates.length : 0
+      const latestConfigOptions = (
+        updates: readonly Record<string, unknown>[],
+      ) => {
+        for (let index = updates.length - 1; index >= 0; index -= 1) {
+          const options = updates[index]?.configOptions
+          if (Array.isArray(options)) return options
+        }
+        return undefined
+      }
+      const buildInitialUpdate = (): Record<string, unknown> => {
+        // Preserve initial modes/configuration without leaking the transport binding.
+        const initialState = { ...result }
+        delete initialState.sessionId
+        // Some agents publish the new connection's controls via session/update
+        // before returning from new/load/resume (or during the startup grace window).
+        const startupConfigOptions = latestConfigOptions(
+          isLoad
+            ? (session.bindUpdates?.slice(0, replayedUpdateCount) ?? [])
+            : (session.bindUpdates ?? []),
+        )
+        if (startupConfigOptions)
+          initialState.configOptions = startupConfigOptions
+        return {
+          ...initialState,
+          sessionUpdate: "session_initialized",
+          replayedUpdateCount,
+          ...(capabilities.prompt === undefined
+            ? {}
+            : { promptCapabilities: capabilities.prompt }),
+        }
+      }
+      const advertisedControls = (initialUpdate: Record<string, unknown>) => {
+        let controls = applyAcpConfig([], initialUpdate)
+        for (const pending of session.bindUpdates?.slice(replayedUpdateCount) ??
+          [])
+          controls = applyAcpConfig(controls, pending)
+        return controls
+      }
+      const missingStartupConfig =
         (input.expectConfig ||
           input.selectedModel ||
           input.selectedPermissionMode) &&
         result.configOptions === undefined &&
         result.models === undefined &&
         result.modes === undefined &&
-        session.startupConfigOptions === undefined &&
-        !session.loadUpdates?.some((update) =>
+        !session.bindUpdates.some((update) =>
           Array.isArray(update.configOptions),
         )
-      ) {
+      const missingAntigravityModel = () =>
+        session.antigravity &&
+        !advertisedControls(buildInitialUpdate()).some(isAcpModelControl)
+      if (missingStartupConfig || missingAntigravityModel()) {
         await delay(80)
         if (this.closed || session.connection !== connection)
           throw new Error("ACP connection closed before binding")
       }
+      const update = buildInitialUpdate()
+      if (
+        session.antigravity &&
+        !advertisedControls(update).some(isAcpModelControl)
+      ) {
+        if (!engineSessionId)
+          await this.disposeRemoteSession(
+            connection,
+            session.binding.engineSessionId,
+            supportsSessionClose,
+            supportsSessionDelete,
+          )
+        throw new EngineNotReadyError(
+          "Antigravity is still initializing its model list. Try again in a moment.",
+        )
+      }
       // Updates received after the load response are live, even if we waited
       // for startup controls. Release them after the history boundary.
-      const loadUpdates = session.loadUpdates
-      delete session.loadUpdates
-      if (loadUpdates)
-        for (const update of loadUpdates.slice(0, replayedUpdateCount))
-          this.sessionUpdate(session, update, true)
-      // Preserve initial modes/configuration without leaking the transport binding.
-      const initialState = { ...result }
-      delete initialState.sessionId
-      if (session.startupConfigOptions)
-        initialState.configOptions = session.startupConfigOptions
-      const update = {
-        ...initialState,
-        sessionUpdate: "session_initialized",
-        replayedUpdateCount,
-        ...(capabilities.prompt === undefined
-          ? {}
-          : { promptCapabilities: capabilities.prompt }),
-      }
+      const bindUpdates = session.bindUpdates
+      delete session.bindUpdates
+      for (const pending of bindUpdates.slice(0, replayedUpdateCount))
+        this.sessionUpdate(session, pending, true)
       session.controls = applyAcpConfig(session.controls, update)
       if (
-        Array.isArray(initialState.configOptions) ||
-        isJsonObject(initialState.models) ||
-        isJsonObject(initialState.modes)
+        Array.isArray(update.configOptions) ||
+        isJsonObject(update.models) ||
+        isJsonObject(update.modes)
       )
         session.controlsObserved = true
       session.connected = true
@@ -718,9 +768,8 @@ export class AcpEngine implements EngineAdapter {
         type: "session.update",
         update,
       })
-      if (loadUpdates)
-        for (const update of loadUpdates.slice(replayedUpdateCount))
-          this.sessionUpdate(session, update)
+      for (const pending of bindUpdates.slice(replayedUpdateCount))
+        this.sessionUpdate(session, pending)
       delete session.bypassToolApproval
       delete session.unrestoredPermissionMode
       if (session.antigravity && input.selectedPermissionMode) {
@@ -765,8 +814,7 @@ export class AcpEngine implements EngineAdapter {
       if (!old) this.sessions.delete(input.appSessionId)
       throw error
     } finally {
-      delete session.loadUpdates
-      delete session.startupConfigOptions
+      delete session.bindUpdates
       session.startupUpdates.length = 0
     }
   }
@@ -1255,7 +1303,7 @@ export class AcpEngine implements EngineAdapter {
     if (!connection) return
     try {
       if (destroy)
-        await this.disposeCatalogSession(
+        await this.disposeRemoteSession(
           connection,
           binding.engineSessionId,
           session.supportsClose,
@@ -1330,7 +1378,7 @@ export class AcpEngine implements EngineAdapter {
       return
     }
     if (session.binding.engineSessionId !== params.sessionId) return
-    if (session.loadUpdates) session.loadUpdates.push(update)
+    if (session.bindUpdates) session.bindUpdates.push(update)
     else this.sessionUpdate(session, update)
   }
 
@@ -1339,9 +1387,6 @@ export class AcpEngine implements EngineAdapter {
     update: Record<string, unknown>,
     replayed = false,
   ): void {
-    // Some agents publish the new connection's controls before returning from load/resume.
-    if (!session.connected && Array.isArray(update.configOptions))
-      session.startupConfigOptions = update.configOptions
     let turnId: string | undefined
     const kind = update.sessionUpdate
     if (!replayed && (kind === "tool_call" || kind === "tool_call_update")) {
@@ -1393,7 +1438,11 @@ export class AcpEngine implements EngineAdapter {
 
   private observeCatalog(session: Session) {
     if (!session.capabilities) return
-    const controls = session.controlsObserved ? session.controls : undefined
+    const observed = session.controlsObserved ? session.controls : undefined
+    const controls =
+      session.antigravity && observed && !observed.some(isAcpModelControl)
+        ? undefined
+        : observed
     const model = controls?.find(isAcpModelControl)
     session.observeCatalog?.({
       capabilities: session.capabilities,

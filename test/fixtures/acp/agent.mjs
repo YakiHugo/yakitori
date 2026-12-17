@@ -74,7 +74,16 @@ const accessOptions = [
   { id: "full-access", name: "Full access" },
   { id: "plan", name: "Plan" },
 ]
+const antigravityModelOption = {
+  type: "select",
+  id: "model",
+  name: "Model",
+  category: "model",
+  currentValue: "fixture-model",
+  options: [{ value: "fixture-model", name: "Fixture Model" }],
+}
 const configOptions = () => [
+  ...(permissionFixture ? [antigravityModelOption] : []),
   ...(mode === "config-bypass"
     ? [
         {
@@ -264,7 +273,9 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       sessionId,
       ...(permissionFixture || ["config", "config-bypass"].includes(mode)
         ? { configOptions: configOptions() }
-        : {}),
+        : mode.startsWith("agy-")
+          ? { configOptions: [antigravityModelOption] }
+          : {}),
       ...(mode === "legacy-bypass"
         ? {
             modes: { currentModeId: accessMode, availableModes: accessOptions },
@@ -374,7 +385,14 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       })
       text(m.params.sessionId, "Replayed reply")
     } else process.exit(14)
-    reply(m.id, permissionFixture ? { configOptions: configOptions() } : {})
+    reply(
+      m.id,
+      permissionFixture
+        ? { configOptions: configOptions() }
+        : mode.startsWith("agy-")
+          ? { configOptions: [antigravityModelOption] }
+          : {},
+    )
   } else if (m.method === "session/prompt") {
     prompt = m
     const prefix = m.params.prompt[0].text

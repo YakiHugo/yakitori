@@ -7,7 +7,10 @@ import {
   computeFingerprint,
   EngineCatalogStore,
 } from "../../src/server/engine-catalog-store.ts"
-import type { EngineCatalogProbeResult } from "../../src/server/engines/engine.ts"
+import {
+  type EngineCatalogProbeResult,
+  EngineNotReadyError,
+} from "../../src/server/engines/engine.ts"
 import { AcpRpcError } from "../../src/server/engines/acp/stdio.ts"
 import { initializeExternalSessionTables } from "../../src/server/external-session-schema.ts"
 
@@ -142,6 +145,34 @@ it("clears cached model settings when the engine reports an explicit empty confi
     modelOptions: {},
   })
   expect(store.get("engine")).toMatchObject({ controls: [], modelOptions: {} })
+})
+
+it("retains cached models when controls are omitted and allows retry after EngineNotReadyError", async () => {
+  using database = new DatabaseSync(":memory:")
+  initializeExternalSessionTables(database)
+  const store = new EngineCatalogStore(database, () => {})
+  const probe = vi
+    .fn<() => Promise<EngineCatalogProbeResult>>()
+    .mockRejectedValueOnce(new EngineNotReadyError("initializing"))
+    .mockResolvedValueOnce(observation("1.5.0", "a"))
+  await expect(
+    store.refresh("engine", () => "same", probe, false, true),
+  ).rejects.toThrow("initializing")
+  await store.refresh("engine", () => "same", probe, false, true)
+  expect(probe).toHaveBeenCalledTimes(2)
+  expect(store.get("engine")).toMatchObject({
+    status: "ready",
+    controls: [{ id: "model", value: "a" }],
+  })
+  store.observe("engine", "same", {
+    capabilities: observation("1.5.0", "a").capabilities,
+    modelOptions: {},
+  })
+  expect(store.get("engine")).toMatchObject({
+    status: "ready",
+    controls: [{ id: "model", value: "a" }],
+    modelOptions: { a: [] },
+  })
 })
 
 it("fingerprints the PATH executable and credentials under the engine's HOME", async () => {

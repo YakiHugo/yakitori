@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -11,6 +11,7 @@ import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
 import { AcpStdioConnection } from "../../src/server/engines/acp/stdio.ts"
 import type {
   EngineAdapter,
+  EngineCatalogObservation,
   EngineEvent,
 } from "../../src/server/engines/engine.ts"
 import {
@@ -1313,6 +1314,141 @@ describe("external ACP v1 process boundary", () => {
       }
     },
   )
+  it("rejects unready Antigravity bind, probe, and reconnect without models and preserves observed catalog", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yakitori-acp-unready-"))
+    const trace = join(root, "trace.jsonl")
+    const modeOnlyFile = join(root, "mode-only")
+    await writeFile(modeOnlyFile, "1")
+    const observed: EngineCatalogObservation[] = []
+    const adapter = createAcpEngine({
+      id: "antigravity",
+      command: process.execPath,
+      args: [
+        fileURLToPath(
+          new URL("../fixtures/acp/catalog-session.mjs", import.meta.url),
+        ),
+      ],
+      env: {
+        ACP_CATALOG_TRACE: trace,
+        ACP_CATALOG_MODE_ONLY_FILE: modeOnlyFile,
+      },
+      observeCatalog: () => (catalog) => {
+        observed.push(catalog)
+      },
+    })
+    engines.push(adapter)
+    try {
+      await expect(adapter.probeCatalog({ sweepModels: true })).rejects.toThrow(
+        "initializing its model list",
+      )
+      await expect(
+        adapter.bind({ appSessionId: "app-unready", cwd: root }),
+      ).rejects.toThrow("initializing its model list")
+      expect(observed).toEqual([])
+      const frames = (await readFile(trace, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)[0])
+      expect(frames).toEqual([
+        "initialize",
+        "session/new",
+        "session/close",
+        "session/delete",
+        "initialize",
+        "session/new",
+        "session/close",
+        "session/delete",
+      ])
+
+      // Once ready, binding succeeds. A same-adapter reconnect whose resume
+      // sends a mode-only update fails without overwriting [model] controls or
+      // leaking events into the subscribed journal.
+      await rm(modeOnlyFile)
+      const binding = await adapter.bind({
+        appSessionId: "app-ready",
+        cwd: root,
+      })
+      const events: EngineEvent[] = []
+      adapter.subscribe(binding, (event) => events.push(event))
+      expect(observed.at(-1)?.controls?.some((c) => c.id === "model")).toBe(
+        true,
+      )
+      await adapter.send(binding, {
+        requestId: "disconnect-first",
+        text: "disconnect",
+      })
+      await expect.poll(() => !adapter.isConnected(binding)).toBe(true)
+      const beforeReconnectEvents = events.length
+      const controlsBeforeReconnect = adapter.configControls(binding)
+      expect(controlsBeforeReconnect.some((c) => c.id === "model")).toBe(true)
+      await writeFile(modeOnlyFile, "1")
+      await expect(
+        adapter.bind({
+          appSessionId: "app-ready",
+          engineSessionId: binding.engineSessionId,
+          cwd: root,
+        }),
+      ).rejects.toThrow("initializing its model list")
+      expect(adapter.isConnected(binding)).toBe(false)
+      expect(events).toHaveLength(beforeReconnectEvents)
+      expect(adapter.configControls(binding)).toEqual(controlsBeforeReconnect)
+      await rm(modeOnlyFile)
+      const resumed = await adapter.bind({
+        appSessionId: "app-ready",
+        engineSessionId: binding.engineSessionId,
+        cwd: root,
+      })
+      expect(adapter.isConnected(resumed)).toBe(true)
+      expect(adapter.configControls(resumed).some((c) => c.id === "model")).toBe(
+        true,
+      )
+
+      // A mid-session partial update without a model control does not publish
+      // degraded controls to the global catalog.
+      const beforeDrop = observed.length
+      await adapter.send(resumed, {
+        requestId: "drop",
+        text: "drop-model",
+      })
+      await expect
+        .poll(() =>
+          events.some(
+            (event) =>
+              event.type === "turn.status" && event.status === "completed",
+          ),
+        )
+        .toBe(true)
+      expect(observed.length).toBeGreaterThan(beforeDrop)
+      expect(observed.at(-1)?.controls).toBeUndefined()
+
+      // session/load advertising models exclusively through a pre-response
+      // config_option_update notification preserves the model control.
+      const loaded = await adapter.attachSession({
+        appSessionId: "app-loaded",
+        engineSessionId: "loaded-remote",
+        cwd: root,
+      })
+      expect(adapter.configControls(loaded).some((c) => c.id === "model")).toBe(
+        true,
+      )
+      const loadedEvents: EngineEvent[] = []
+      adapter.subscribe(loaded, (event) => loadedEvents.push(event))
+      expect(loadedEvents).toContainEqual(
+        expect.objectContaining({
+          type: "session.update",
+          update: expect.objectContaining({
+            sessionUpdate: "session_initialized",
+            configOptions: expect.arrayContaining([
+              expect.objectContaining({ id: "model" }),
+            ]),
+          }),
+        }),
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it("fences in-flight binding and never reopens after explicit shutdown", async () => {
     const adapter = engine()
     const binding = adapter.bind({ appSessionId: "app", cwd: "/tmp" })
