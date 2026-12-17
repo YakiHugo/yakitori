@@ -98,42 +98,6 @@ const REASONING_1 = `这组静态样例包含段落、标题、列表、行内�
 
 Typography preview: compare emphasis, spacing, and wrapping at different viewport widths. 工具行和输出内容也是预设样例。`
 
-// Same text as the supplied Codex screenshot, for comparing rendered type and
-// wrapping. It quotes the earlier answer, rather than reporting current checks.
-const REFERENCE_PROMPT =
-  "你能够用 rea 看出来codex gui 用的是什么字体，就是对话历史展示的设计系统并应用到我们项目里面吗"
-const REFERENCE_ANSWER = `已应用到 Yakitori。根据本机 **Codex 26.1029.61003** 的包内默认设置：
-
-- 字体：系统无衬线栈，macOS 通常对应 San Francisco，中文由系统回退。
-- 正文：**14px / 22.75px**；代码使用系统等宽字体。
-- 已同步标题比例、段落与列表间距、600 字重，以及低对比用户气泡。
-- OpenAI Sans 虽然附带在包内，但这版编码对话默认没有启用。
-
-[字体回退说明](https://developer.mozilla.org/en-US/docs/Web/CSS/font-family)
-
-此页面仅供静态排版对照；工具、耗时和状态均为预设样例，不代表当前验证结果。`
-
-function referenceEntries(): ExecutionEntry[] {
-  return [
-    {
-      kind: "user_input",
-      inputId: "input_1",
-      text: REFERENCE_PROMPT,
-      content: textInputDraft(REFERENCE_PROMPT),
-      at: at("11:00:00"),
-    },
-    {
-      kind: "assistant",
-      itemId: "item_final_1",
-      purpose: "final_answer",
-      turnId: "turn_1",
-      text: REFERENCE_ANSWER,
-      status: "completed",
-      at: at("11:10:08"),
-    },
-  ]
-}
-
 function activityEntries(): ExecutionEntry[] {
   const callId = "mock_activity"
   return entries().flatMap<ExecutionEntry>((entry) => {
@@ -569,36 +533,24 @@ function buildExecution(all: ExecutionEntry[]): ExecutionViewState {
 
 export function seedMockTranscript(): void {
   const sample = new URLSearchParams(window.location.search).get("sample")
-  const reference = sample === "codex"
   const activity = sample === "activity"
-  const execution = reference
+  const execution = activity
     ? {
-        ...buildExecution(referenceEntries()),
+        ...buildExecution(activityEntries()),
+        telemetry: {
+          ...createExecutionViewState().telemetry,
+          turns: 1,
+          steps: 5,
+        },
         turnTimings: {
           turn_1: {
             inputId: "input_1",
-            startedAt: at("11:00:00"),
-            completedAt: at("11:10:08"),
+            startedAt: at("11:00:02"),
+            completedAt: at("11:00:48"),
           },
         },
       }
-    : activity
-      ? {
-          ...buildExecution(activityEntries()),
-          telemetry: {
-            ...createExecutionViewState().telemetry,
-            turns: 1,
-            steps: 5,
-          },
-          turnTimings: {
-            turn_1: {
-              inputId: "input_1",
-              startedAt: at("11:00:02"),
-              completedAt: at("11:00:48"),
-            },
-          },
-        }
-      : buildExecution(entries())
+    : buildExecution(entries())
   const session: ApiSessionDetail = {
     id: SESSION_ID,
     rolloutId: `rollout_${SESSION_ID}`,
@@ -606,21 +558,17 @@ export function seedMockTranscript(): void {
     seq: 42,
     createdAt: at("11:00:00"),
     updatedAt: at(activity ? "11:00:48" : "11:06:40"),
-    title: reference
-      ? "Mock · Codex 截图对照"
-      : activity
-        ? "Mock · 过程信息组织"
-        : "Mock · 排版预览",
+    title: activity ? "Mock · 过程信息组织" : "Mock · 排版预览",
     workingDirectory: "/Users/hugo/Documents/yakitori",
     pendingInputs: [],
     pendingPermissions: [],
     counts: {
-      inputs: reference || activity ? 1 : 3,
+      inputs: activity ? 1 : 3,
       pendingInputs: 0,
-      turns: reference || activity ? 1 : 3,
-      items: reference ? 1 : activity ? 8 : 11,
-      permissions: reference || activity ? 0 : 1,
-      tools: reference ? 0 : activity ? 4 : 6,
+      turns: activity ? 1 : 3,
+      items: activity ? 8 : 11,
+      permissions: activity ? 0 : 1,
+      tools: activity ? 4 : 6,
     },
   }
   useSessionStore.setState({

@@ -19,10 +19,7 @@ if (window.yakitoriDesktop?.platform === "darwin")
   document.documentElement.dataset.desktop = "macos"
 
 const preview = new URLSearchParams(window.location.search).get("mock")
-if (import.meta.env.DEV && preview === "sidebar") {
-  const { seedMockSidebar } = await import("./mock-sidebar.ts")
-  seedMockSidebar()
-} else if (preview === "transcript") {
+if (import.meta.env.DEV && preview === "transcript") {
   const { seedMockTranscript } = await import("./mock-transcript.ts")
   seedMockTranscript()
 } else {
