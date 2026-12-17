@@ -80,7 +80,7 @@ test("shows ACP images and resources live and after reopening", async ({
     await page.getByRole("button", { name: "Session context" }).click()
     const context = page.getByRole("dialog", { name: "Session context" })
     await expect(
-      context.getByRole("heading", { name: "Environment" }),
+      context.getByRole("button", { name: "Open project files" }),
     ).toBeVisible()
     await context.press("Escape")
     await page.keyboard.press("Control+f")

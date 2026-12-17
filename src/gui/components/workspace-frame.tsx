@@ -1,11 +1,8 @@
 import {
   Files,
-  FolderOpen,
-  GitCompareArrows,
   Maximize2,
   Minimize2,
   PanelRight,
-  SlidersHorizontal,
 } from "lucide-react"
 import {
   type CSSProperties,
@@ -25,7 +22,6 @@ import { connectBrowserViewRequests } from "../browser-view-requests.ts"
 import { useSessionRead } from "../hooks/use-session-read.ts"
 import { useSideChatHistory } from "../hooks/use-side-chat-history.ts"
 import { useUsageResetRefresh } from "../hooks/use-usage-reset-refresh.ts"
-import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
@@ -71,11 +67,11 @@ import {
 import { DiscardFileDialog } from "./file-editor.tsx"
 import { SelectionActions } from "./selection-actions.tsx"
 import { GoalPanel } from "./session-goal.tsx"
+import { SessionSummary } from "./session-summary.tsx"
 import { SideChatPanel } from "./side-chat-panel.tsx"
 import { SidebarFrame } from "./sidebar-frame.tsx"
 import { SubagentsWorkspace } from "./subagents-workspace.tsx"
 import { WindowChrome } from "./window-chrome.tsx"
-import { WorkspaceChangeSummary } from "./workspace-change-summary.tsx"
 import { WorkspaceChanges } from "./workspace-changes.tsx"
 import { WorkspaceFilePreview, WorkspaceFiles } from "./workspace-files.tsx"
 import { WorkspaceLauncher } from "./workspace-launcher.tsx"
@@ -116,12 +112,10 @@ function readSavedWorkspaceSplit(): number | undefined {
 export function WorkspaceFrame({
   children,
   heading,
-  sessionActions,
   usageTarget,
 }: Readonly<{
   children: ReactNode
   heading?: ReactNode
-  sessionActions?: ReactNode
   usageTarget?: UsageTarget | undefined
 }>) {
   const { t } = useTranslation()
@@ -407,7 +401,6 @@ export function WorkspaceFrame({
       ? draftProjectId
       : externalProjectId
     : nativeProject
-  const projectName = projects.find((project) => project.id === projectId)?.name
   const sessionId = external
     ? (externalSessionId ??
       `engine-draft:${externalEngine}:${draftProjectId ?? ""}`)
@@ -494,9 +487,6 @@ export function WorkspaceFrame({
   const [closingFile, setClosingFile] =
     useState<Extract<WorkspaceTab, { kind: "file" }>>()
   const [resizing, setResizing] = useState(false)
-  const [overviewOpen, setOverviewOpen] = useState(false)
-  const overviewTrigger = useRef<HTMLButtonElement>(null)
-  const overview = useRef<HTMLElement>(null)
   const nativeCwd =
     nativeSessionId === undefined
       ? projects.find((project) => project.id === currentProject)?.roots[0]
@@ -525,13 +515,6 @@ export function WorkspaceFrame({
   const openSideEvent = useEffectEvent(openSide)
   const mainVisible = !(open && expanded)
   useSessionRead(mainVisible)
-  const canOpenOverview = Boolean(cwd) && !settingsOpen && mainVisible
-  const showOverview = overviewOpen && canOpenOverview
-  const overviewGit = useWorkspaceGitStatus({
-    cwd,
-    apiBase,
-    active: showOverview,
-  })
   const addToMain = (excerpt: ContextExcerpt) => {
     useWorkspaceStore.getState().setExpanded(false)
     if (workspaceOverlay) setOpen(false)
@@ -585,27 +568,6 @@ export function WorkspaceFrame({
     }
     focusSelectedTab()
   }
-  const projectOverviewTrigger = canOpenOverview ? (
-    <button
-      ref={overviewTrigger}
-      type="button"
-      className="sidebar-icon workspace-overview-trigger"
-      aria-label={
-        overviewOpen ? t("Hide project overview") : t("Show project overview")
-      }
-      aria-expanded={overviewOpen}
-      aria-controls={overviewOpen ? "workspace-project-overview" : undefined}
-      title={
-        overviewOpen ? t("Hide project overview") : t("Show project overview")
-      }
-      onClick={() => {
-        if (!overviewOpen && open && workspaceOverlay) setOpen(false)
-        setOverviewOpen(!overviewOpen)
-      }}
-    >
-      <SlidersHorizontal size={16} />
-    </button>
-  ) : null
 
   useEffect(() => {
     const reveal = (event: Event) => {
@@ -725,43 +687,8 @@ export function WorkspaceFrame({
       setClientState("workspaceSplit", String(widthRatio))
   }, [widthRatio, resizing])
   useEffect(() => {
-    if (!canOpenOverview) setOverviewOpen(false)
-  }, [canOpenOverview])
-  useEffect(() => {
     if (!sidebarOverlay || settingsOpen) setSidebarDrawerOpen(false)
   }, [sidebarOverlay, settingsOpen])
-  // A transient popover must not reappear in a different conversation.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: changing sessions closes the popover without being read by the effect.
-  useEffect(() => {
-    setOverviewOpen(false)
-  }, [workspaceSessionId])
-
-  useEffect(() => {
-    if (!showOverview) return
-    overview.current?.focus()
-    const inside = (target: EventTarget | null) =>
-      target instanceof Node &&
-      (overview.current?.contains(target) ||
-        overviewTrigger.current?.contains(target))
-    const dismissOutside = (event: Event) => {
-      if (!inside(event.target)) setOverviewOpen(false)
-    }
-    const dismissEscape = (event: KeyboardEvent) => {
-      if (!isUnmodifiedEscape(event)) return
-      event.preventDefault()
-      event.stopPropagation()
-      setOverviewOpen(false)
-      overviewTrigger.current?.focus()
-    }
-    document.addEventListener("pointerdown", dismissOutside)
-    document.addEventListener("focusin", dismissOutside)
-    document.addEventListener("keydown", dismissEscape)
-    return () => {
-      document.removeEventListener("pointerdown", dismissOutside)
-      document.removeEventListener("focusin", dismissOutside)
-      document.removeEventListener("keydown", dismissEscape)
-    }
-  }, [showOverview])
 
   useEffect(() => {
     const bridge = window.yakitoriDesktop?.browser
@@ -865,14 +792,15 @@ export function WorkspaceFrame({
         heading={
           <>
             {heading}
-            {mainVisible &&
-              !settingsOpen &&
-              (sessionActions || projectOverviewTrigger) && (
-                <div className="window-session-actions">
-                  {sessionActions}
-                  {projectOverviewTrigger}
-                </div>
-              )}
+            {mainVisible && !settingsOpen && (
+              <div className="window-session-actions">
+                <SessionSummary
+                  onOpenChange={(nextOpen) => {
+                    if (nextOpen && open && workspaceOverlay) setOpen(false)
+                  }}
+                />
+              </div>
+            )}
           </>
         }
         workspaceToolbar={
@@ -965,79 +893,7 @@ export function WorkspaceFrame({
           usageTarget={usageTarget}
           updateSlot={setUpdateSlot}
         />
-        <div className="workspace-main">
-          {children}
-          {showOverview && cwd && (
-            <aside
-              ref={overview}
-              id="workspace-project-overview"
-              className="workspace-overview"
-              role="dialog"
-              aria-label={t("Project overview")}
-              tabIndex={-1}
-            >
-              <div className="workspace-project-card">
-                <div className="workspace-project-heading">
-                  <span className="workspace-project-name" title={cwd}>
-                    {projectName ||
-                      cwd.split(/[\\/]/).filter(Boolean).at(-1) ||
-                      cwd}
-                  </span>
-                  <button
-                    type="button"
-                    className="sidebar-icon"
-                    aria-label={t("Open project files")}
-                    title={t("Open project files")}
-                    onClick={() => {
-                      setOverviewOpen(false)
-                      addTab("files", sessionId)
-                    }}
-                  >
-                    <FolderOpen size={16} />
-                  </button>
-                </div>
-                <div className="workspace-project-body">
-                  <button
-                    type="button"
-                    className="workspace-project-changes"
-                    onClick={() => {
-                      setOverviewOpen(false)
-                      addTab("changes", sessionId)
-                    }}
-                  >
-                    <GitCompareArrows size={18} />
-                    <span>{t("Changes")}</span>
-                  </button>
-                  {overviewGit.status?.branch ? (
-                    <p className="workspace-project-branch">
-                      {overviewGit.status.branch}
-                    </p>
-                  ) : null}
-                  {overviewGit.error ? (
-                    <div className="workspace-project-status" role="alert">
-                      <p>{overviewGit.error}</p>
-                      <button type="button" onClick={overviewGit.refresh}>
-                        {t("Retry")}
-                      </button>
-                    </div>
-                  ) : overviewGit.loading && !overviewGit.status ? (
-                    <p className="workspace-project-status" role="status">
-                      {t("Loading changes…")}
-                    </p>
-                  ) : overviewGit.status ? (
-                    <WorkspaceChangeSummary
-                      status={overviewGit.status}
-                      onReview={(path, staged) => {
-                        setOverviewOpen(false)
-                        useWorkspaceStore.getState().openChanges(path, staged)
-                      }}
-                    />
-                  ) : null}
-                </div>
-              </div>
-            </aside>
-          )}
-        </div>
+        <div className="workspace-main">{children}</div>
         <aside
           id="workspace-panel"
           aria-label={t("Workspace")}

@@ -543,14 +543,9 @@ test("conversation scrolls at the page edge while the project overview stays on 
   const viewport = page.locator(".conversation-transcript-viewport")
   const content = page.locator(".conversation-content")
   const composer = page.locator(".conversation-composer")
-  const overview = page.getByRole("dialog", { name: "Project overview" })
-  const showOverview = page.getByRole("button", {
-    name: "Show project overview",
-    exact: true,
-  })
   const showContext = page.getByRole("button", { name: "Session context" })
   const context = page.getByRole("dialog", { name: "Session context" })
-  await expect(overview).toHaveCount(0)
+  await expect(context).toHaveCount(0)
   for (const width of [1480, 1180, 1100]) {
     await page.setViewportSize({ width, height: 960 })
     await expect
@@ -565,19 +560,19 @@ test("conversation scrolls at the page edge while the project overview stays on 
     expect(contentBox.width).toBeLessThanOrEqual(768)
     expect(Math.abs(contentBox.x - composerBox.x)).toBeLessThan(1)
     expect(Math.abs(contentBox.width - composerBox.width)).toBeLessThan(1)
-    await expect(overview).toHaveCount(0)
+    await expect(context).toHaveCount(0)
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(width)
   }
   await page.setViewportSize({ width: 1480, height: 960 })
-  const transcriptBeforeOverview = await viewport.boundingBox()
-  await showOverview.click()
-  await expect(overview).toBeVisible()
-  await overview.screenshot({
-    path: testInfo.outputPath("project-overview.png"),
+  const transcriptBeforeContext = await viewport.boundingBox()
+  await showContext.click()
+  await expect(context).toBeVisible()
+  await context.screenshot({
+    path: testInfo.outputPath("session-context.png"),
   })
-  expect(await viewport.boundingBox()).toEqual(transcriptBeforeOverview)
+  expect(await viewport.boundingBox()).toEqual(transcriptBeforeContext)
   await viewport.evaluate((node) => {
     node.scrollTop = 0
   })
@@ -586,8 +581,8 @@ test("conversation scrolls at the page edge while the project overview stays on 
   await expect
     .poll(() => viewport.evaluate((node) => node.scrollTop))
     .toBeGreaterThan(0)
-  await page.getByRole("button", { name: "Changes", exact: true }).click()
-  await expect(overview).toHaveCount(0)
+  await context.getByRole("button", { name: "Open project files" }).click()
+  await expect(context).toHaveCount(0)
   const workspace = page.getByRole("complementary", {
     name: "Workspace",
     exact: true,
@@ -603,25 +598,19 @@ test("conversation scrolls at the page edge while the project overview stays on 
     .toBeLessThan(1)
   const split = await workspace.boundingBox()
   if (!split) throw new Error("Workspace is missing.")
-  for (const [trigger, dialog] of [
-    [showOverview, overview],
-    [showContext, context],
-  ] as const) {
-    const button = await trigger.boundingBox()
-    if (!button) throw new Error("Session action is missing.")
-    expect(button.x + button.width).toBeLessThan(split.x)
-    await trigger.click()
-    await expect(dialog).toBeVisible()
-    await expect(workspace).toBeVisible()
-    const panel = await dialog.boundingBox()
-    if (!panel) throw new Error("Session action panel is missing.")
-    expect(panel.x + panel.width).toBeLessThanOrEqual(split.x)
-    await page.keyboard.press("Escape")
-    await expect(dialog).toBeHidden()
-  }
+  const button = await showContext.boundingBox()
+  if (!button) throw new Error("Session action is missing.")
+  expect(button.x + button.width).toBeLessThan(split.x)
+  await showContext.click()
+  await expect(context).toBeVisible()
+  await expect(workspace).toBeVisible()
+  const panel = await context.boundingBox()
+  if (!panel) throw new Error("Session action panel is missing.")
+  expect(panel.x + panel.width).toBeLessThanOrEqual(split.x)
+  await page.keyboard.press("Escape")
+  await expect(context).toBeHidden()
   await page.getByRole("button", { name: "Expand workspace" }).click()
   await expect(viewport).toBeHidden()
-  await expect(showOverview).toBeHidden()
   await expect(showContext).toBeHidden()
   await page.getByRole("button", { name: "Settings", exact: true }).click()
   const appearance = page.getByRole("combobox", { name: "Appearance" })
@@ -636,12 +625,11 @@ test("conversation scrolls at the page edge while the project overview stays on 
   await expect(appearance).toBeFocused()
   await page.getByRole("button", { name: "Back to app" }).click()
   await expect(
-    page.getByRole("tab", { name: "Changes", selected: true }),
+    page.getByRole("tab", { name: "Files", selected: true }),
   ).toBeVisible()
   await expect(viewport).toBeHidden()
   await page.getByRole("button", { name: "Restore workspace size" }).click()
   await expect(viewport).toBeVisible()
-  await expect(showOverview).toBeVisible()
   await expect(showContext).toBeVisible()
   await expect
     .poll(async () => (await workspace.boundingBox())?.width)
@@ -675,7 +663,7 @@ test("conversation scrolls at the page edge while the project overview stays on 
   }
   await goalInput.press("Escape")
   await expect(
-    page.getByRole("tab", { name: "Changes", selected: true }),
+    page.getByRole("tab", { name: "Files", selected: true }),
   ).toBeVisible()
   await page.setViewportSize({ width: 1480, height: 960 })
   await page.getByRole("button", { name: "Hide workspace" }).click()
@@ -687,7 +675,7 @@ test("conversation scrolls at the page edge while the project overview stays on 
   const goalBox = await workspace.boundingBox()
   const transcriptBox = await viewport.boundingBox()
   if (!goalBox || !transcriptBox) throw new Error("Session panels are missing.")
-  await expect(overview).toHaveCount(0)
+  await expect(context).toHaveCount(0)
   expect(
     Math.abs(transcriptBox.x + transcriptBox.width - goalBox.x),
   ).toBeLessThan(1)

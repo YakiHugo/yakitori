@@ -78,10 +78,14 @@ describe("session cache expiry", () => {
     })
   })
 
-  it("exposes newer OpenAI's minimum lifetime without asserting a hard expiry", () => {
+  it.each([
+    ["openai", "gpt-6-sol", "openai"],
+    ["account_codex", "gpt-6.2-sol", "codex"],
+    ["openrouter", "openai/gpt-6-sol", "openrouter"],
+  ])("exposes %s (%s) minimum 30-minute lifetime without asserting a hard expiry", (provider, model, serviceId) => {
     expect(
       sessionCacheExpiry([
-        context(1, "turn_one", "openai", "gpt-6-sol"),
+        context(1, "turn_one", provider, model, serviceId),
         completion(
           2,
           "turn_one",
@@ -91,7 +95,7 @@ describe("session cache expiry", () => {
         ),
       ]),
     ).toEqual({
-      provider: "openai",
+      provider,
       lastTurnCompletedAt: "2026-09-20T10:00:30.000Z",
       lastRequestStartedAt: "2026-09-20T10:00:00.000Z",
       ttlDescription: "At least 30 minutes after last use",
@@ -101,19 +105,85 @@ describe("session cache expiry", () => {
   })
 
   it.each([
-    ["openai", "gpt-5.5", "Retention varies by model and organization"],
-    ["codex", "gpt-6-sol", "Cache lifetime unknown"],
-    ["grok", "grok-4.7", "Cache may be evicted at any time"],
-    ["kimi-code", "kimi-k2", "Cache lifetime managed by provider"],
-  ])("reports %s %s as unknown without inventing a timestamp", (provider, model, ttlDescription) => {
+    [
+      "openai",
+      "gpt-5.5",
+      "openai",
+      "Estimated 5–10 minutes of inactivity",
+    ],
+    [
+      "gemini",
+      "gemini-3-pro",
+      "gemini",
+      "Estimated ~5 minutes (implicit cache)",
+    ],
+    ["qwen", "qwen3-coder", "qwen", "5 minutes after last use"],
+    [
+      "kimi-code",
+      "kimi-k3",
+      "kimi-code",
+      "Estimated ~5 minutes after last use",
+    ],
+    [
+      "grok",
+      "grok-4.7",
+      "xai",
+      "Estimated ~5 minutes (may be evicted earlier)",
+    ],
+    [
+      "openrouter",
+      "anthropic/claude-sonnet-4.6",
+      "openrouter",
+      "5 minutes after last use",
+    ],
+  ])("estimates a 5-minute window for %s %s when request start is known", (provider, model, serviceId, ttlDescription) => {
     expect(
       sessionCacheExpiry([
-        context(1, "turn_one", provider, model),
-        completion(2, "turn_one", "2026-09-20T10:00:30.000Z"),
+        context(1, "turn_one", provider, model, serviceId),
+        completion(
+          2,
+          "turn_one",
+          "2026-09-20T10:00:30.000Z",
+          "completed",
+          "2026-09-20T10:00:00.000Z",
+        ),
       ]),
     ).toEqual({
       provider,
       lastTurnCompletedAt: "2026-09-20T10:00:30.000Z",
+      lastRequestStartedAt: "2026-09-20T10:00:00.000Z",
+      ttlDescription,
+      expiresAt: "2026-09-20T10:05:00.000Z",
+      status: "estimated",
+    })
+  })
+
+  it.each([
+    ["deepseek", "deepseek-chat", "deepseek", "Typically retained for hours"],
+    [
+      "openrouter",
+      "deepseek/deepseek-chat",
+      "openrouter",
+      "Typically retained for hours",
+    ],
+    ["ollama", "qwen3:32b", "ollama", "Cache lifetime unknown"],
+    ["glm", "glm-5", "glm", "Cache lifetime unknown"],
+  ])("reports %s %s without inventing an expiry timestamp", (provider, model, serviceId, ttlDescription) => {
+    expect(
+      sessionCacheExpiry([
+        context(1, "turn_one", provider, model, serviceId),
+        completion(
+          2,
+          "turn_one",
+          "2026-09-20T10:00:30.000Z",
+          "completed",
+          "2026-09-20T10:00:00.000Z",
+        ),
+      ]),
+    ).toEqual({
+      provider,
+      lastTurnCompletedAt: "2026-09-20T10:00:30.000Z",
+      lastRequestStartedAt: "2026-09-20T10:00:00.000Z",
       ttlDescription,
       status: "unknown",
     })
@@ -135,17 +205,25 @@ describe("session cache expiry", () => {
     [
       "anthropic",
       "claude-sonnet-4-6",
+      "anthropic",
       "5-minute cache; last provider request time unavailable",
     ],
     [
       "openai",
       "gpt-6-sol",
+      "openai",
       "At least 30-minute retention; last provider request time unavailable",
     ],
-  ])("leaves %s completion-only rollout expiry unknown", (provider, model, ttlDescription) => {
+    [
+      "codex",
+      "gpt-6.2-sol",
+      "codex",
+      "At least 30-minute retention; last provider request time unavailable",
+    ],
+  ])("leaves %s completion-only rollout expiry unknown", (provider, model, serviceId, ttlDescription) => {
     expect(
       sessionCacheExpiry([
-        context(1, "turn_one", provider, model),
+        context(1, "turn_one", provider, model, serviceId),
         completion(2, "turn_one", "2026-09-20T10:07:30.000Z"),
       ]),
     ).toEqual({

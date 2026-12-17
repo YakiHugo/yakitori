@@ -46,6 +46,7 @@ const browserSelections = vi.hoisted(
 
 const rpc = vi.hoisted(() => ({
   request: vi.fn(),
+  subscribeToSessionActivity: () => () => {},
   subscribeToSidebarChanges: () => () => {},
   subscribeToEngineSessionChanges: () => () => {},
   subscribeToElicitationChanges: () => () => {},
@@ -235,53 +236,38 @@ it("opens project actions in a dismissible overview instead of a persistent card
       </main>
     </WorkspaceFrame>,
   )
-  expect(screen.queryByRole("dialog", { name: "Project overview" })).toBeNull()
-  await user.click(
-    screen.getByRole("button", { name: "Show project overview" }),
-  )
-  const card = screen.getByRole("dialog", { name: "Project overview" })
+  expect(screen.queryByRole("dialog", { name: "Session context" })).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Session context" }))
+  const card = screen.getByRole("dialog", { name: "Session context" })
   expect(within(card).getByText("project-two")).toBeDefined()
   await user.click(within(card).getByRole("button", { name: "Changes" }))
   expect(screen.getByText("Changes at /project/two")).toBeDefined()
   expect(
     screen.getByRole("tab", { name: "Changes" }).getAttribute("aria-selected"),
   ).toBe("true")
-  expect(screen.queryByRole("dialog", { name: "Project overview" })).toBeNull()
+  expect(screen.queryByRole("dialog", { name: "Session context" })).toBeNull()
   await user.click(screen.getByRole("button", { name: "Hide workspace" }))
-  await user.click(
-    screen.getByRole("button", { name: "Show project overview" }),
-  )
+  await user.click(screen.getByRole("button", { name: "Session context" }))
   fireEvent.pointerDown(document.body)
-  expect(screen.queryByRole("dialog", { name: "Project overview" })).toBeNull()
-  await user.click(
-    screen.getByRole("button", { name: "Show project overview" }),
-  )
+  expect(screen.queryByRole("dialog", { name: "Session context" })).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Session context" }))
   fireEvent.keyDown(document, { key: "Escape" })
-  expect(screen.queryByRole("dialog", { name: "Project overview" })).toBeNull()
+  expect(screen.queryByRole("dialog", { name: "Session context" })).toBeNull()
   expect(
     document.activeElement ===
-      screen.getByRole("button", { name: "Show project overview" }),
+      screen.getByRole("button", { name: "Session context" }),
   ).toBe(true)
+  rpc.request.mockResolvedValueOnce({ repository: false, entries: [] })
+  await user.click(screen.getByRole("button", { name: "Session context" }))
   await user.click(
-    screen.getByRole("button", { name: "Show project overview" }),
+    await screen.findByRole("button", { name: "Open project files" }),
   )
-  await user.tab({ shift: true })
-  expect(screen.queryByRole("dialog", { name: "Project overview" })).toBeNull()
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Conversation action" }),
-  )
-  await user.click(
-    screen.getByRole("button", { name: "Show project overview" }),
-  )
-  await user.click(screen.getByRole("button", { name: "Open project files" }))
   expect(
     screen.getByRole("tab", { name: "Files" }).getAttribute("aria-selected"),
   ).toBe("true")
   expect(screen.getByText("Files at /project/two")).toBeDefined()
-  await user.click(
-    screen.getByRole("button", { name: "Show project overview" }),
-  )
-  expect(screen.getByRole("dialog", { name: "Project overview" })).toBeDefined()
+  await user.click(screen.getByRole("button", { name: "Session context" }))
+  expect(screen.getByRole("dialog", { name: "Session context" })).toBeDefined()
   expect(selectWorkspacePresentation(useWorkspaceStore.getState()).open).toBe(
     true,
   )

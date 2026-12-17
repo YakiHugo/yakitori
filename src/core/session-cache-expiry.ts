@@ -52,51 +52,147 @@ export function sessionCacheExpiry(
     Number.isFinite(startedMs)
       ? { expiresAt: new Date(startedMs + minutes * 60_000).toISOString() }
       : {}
-
-  if (service === "anthropic") {
-    // Yakitori sends ephemeral cache breakpoints without an explicit TTL.
+  const policy = resolveProviderCachePolicy(service, model)
+  if (policy.minutes !== undefined) {
     return {
       provider,
       lastTurnCompletedAt,
       ...(lastRequestStartedAt === undefined ? {} : { lastRequestStartedAt }),
       ttlDescription:
         lastRequestStartedAt === undefined
-          ? "5-minute cache; last provider request time unavailable"
-          : "5 minutes after last use",
-      status: lastRequestStartedAt === undefined ? "unknown" : "estimated",
-      ...withWindow(5),
+          ? policy.missingStartDescription
+          : policy.ttlDescription,
+      status: lastRequestStartedAt === undefined ? "unknown" : policy.status,
+      ...withWindow(policy.minutes),
     }
   }
-  if (
-    service === "openai" &&
-    /^gpt-(?:[6-9](?:[.-]|$)|5\.(?:[6-9]|\d{2,})(?:[.-]|$))/.test(model)
-  ) {
-    // GPT-5.6+ has a minimum retention policy; an entry can outlive it.
-    return {
-      provider,
-      lastTurnCompletedAt,
-      ...(lastRequestStartedAt === undefined ? {} : { lastRequestStartedAt }),
-      ttlDescription:
-        lastRequestStartedAt === undefined
-          ? "At least 30-minute retention; last provider request time unavailable"
-          : "At least 30 minutes after last use",
-      status: lastRequestStartedAt === undefined ? "unknown" : "minimum",
-      ...withWindow(30),
-    }
-  }
-  const ttlDescription =
-    service === "openai"
-      ? "Retention varies by model and organization"
-      : service === "xai"
-        ? "Cache may be evicted at any time"
-        : service === "kimi-code"
-          ? "Cache lifetime managed by provider"
-          : "Cache lifetime unknown"
   return {
     provider,
     lastTurnCompletedAt,
     ...(lastRequestStartedAt === undefined ? {} : { lastRequestStartedAt }),
-    ttlDescription,
+    ttlDescription: policy.ttlDescription,
     status: "unknown",
+  }
+}
+
+type ProviderCachePolicy =
+  | Readonly<{
+      status: "estimated" | "minimum"
+      minutes: number
+      ttlDescription: string
+      missingStartDescription: string
+    }>
+  | Readonly<{
+      status: "unknown"
+      minutes?: undefined
+      ttlDescription: string
+    }>
+
+const openaiMinimumRetentionModel =
+  /^gpt-(?:[6-9](?:[.-]|$)|5\.(?:[6-9]|\d{2,})(?:[.-]|$))/
+
+function resolveProviderCachePolicy(
+  service: string | undefined,
+  model: string,
+): ProviderCachePolicy {
+  if (service === "openrouter") {
+    const slash = model.indexOf("/")
+    if (slash > 0) {
+      const vendor = model.slice(0, slash)
+      const routedModel = model.slice(slash + 1)
+      const mappedService = (
+        {
+          anthropic: "anthropic",
+          openai: "openai",
+          google: "gemini",
+          "x-ai": "xai",
+          moonshotai: "moonshot",
+          qwen: "qwen",
+          deepseek: "deepseek",
+        } as Record<string, string | undefined>
+      )[vendor]
+      if (mappedService !== undefined) {
+        return resolveProviderCachePolicy(mappedService, routedModel)
+      }
+    }
+    return { status: "unknown", ttlDescription: "Cache lifetime unknown" }
+  }
+  if (service === "anthropic") {
+    // Yakitori sends ephemeral cache breakpoints without an explicit TTL.
+    return {
+      status: "estimated",
+      minutes: 5,
+      ttlDescription: "5 minutes after last use",
+      missingStartDescription:
+        "5-minute cache; last provider request time unavailable",
+    }
+  }
+  if (
+    service === "codex" ||
+    (service === "openai" && openaiMinimumRetentionModel.test(model))
+  ) {
+    // GPT-5.6+ and Codex use a minimum retention policy; entries can outlive it.
+    return {
+      status: "minimum",
+      minutes: 30,
+      ttlDescription: "At least 30 minutes after last use",
+      missingStartDescription:
+        "At least 30-minute retention; last provider request time unavailable",
+    }
+  }
+  if (service === "openai") {
+    return {
+      status: "estimated",
+      minutes: 5,
+      ttlDescription: "Estimated 5–10 minutes of inactivity",
+      missingStartDescription:
+        "Estimated 5–10 minute cache; last provider request time unavailable",
+    }
+  }
+  if (service === "gemini") {
+    return {
+      status: "estimated",
+      minutes: 5,
+      ttlDescription: "Estimated ~5 minutes (implicit cache)",
+      missingStartDescription:
+        "Estimated ~5-minute cache; last provider request time unavailable",
+    }
+  }
+  if (service === "qwen") {
+    return {
+      status: "estimated",
+      minutes: 5,
+      ttlDescription: "5 minutes after last use",
+      missingStartDescription:
+        "5-minute cache; last provider request time unavailable",
+    }
+  }
+  if (service === "moonshot" || service === "kimi-code") {
+    return {
+      status: "estimated",
+      minutes: 5,
+      ttlDescription: "Estimated ~5 minutes after last use",
+      missingStartDescription:
+        "Estimated ~5-minute cache; last provider request time unavailable",
+    }
+  }
+  if (service === "xai") {
+    return {
+      status: "estimated",
+      minutes: 5,
+      ttlDescription: "Estimated ~5 minutes (may be evicted earlier)",
+      missingStartDescription:
+        "Estimated ~5-minute cache; last provider request time unavailable",
+    }
+  }
+  if (service === "deepseek") {
+    return {
+      status: "unknown",
+      ttlDescription: "Typically retained for hours",
+    }
+  }
+  return {
+    status: "unknown",
+    ttlDescription: "Cache lifetime unknown",
   }
 }
