@@ -1579,3 +1579,144 @@ it("Escape dismisses conversation find before a narrow workspace", () => {
     true,
   )
 })
+
+it("omits consumed external history highlights and tones active main and side excerpts separately", () => {
+  const rect = new DOMRect(100, 100, 120, 20)
+  const rectSpy = vi
+    .spyOn(Range.prototype, "getClientRects")
+    .mockReturnValue(
+      Object.assign([rect], {
+        item: (index: number) => (index === 0 ? rect : null),
+      }),
+    )
+  try {
+    const source = {
+      kind: "message" as const,
+      label: "Assistant message",
+      sessionId: "engine-session",
+      messageId: "answer-1",
+    }
+    const consumedExcerpt = {
+      id: "excerpt_consumed",
+      text: "Consumed quote",
+      source,
+      anchor: { startOffset: 0, endOffset: 14 },
+    }
+    const mainDraftExcerpt = {
+      id: "excerpt_main",
+      text: "Main draft",
+      source,
+      anchor: { startOffset: 16, endOffset: 26 },
+    }
+    const sideDraftExcerpt = {
+      id: "excerpt_side",
+      text: "Side draft",
+      source,
+      anchor: { startOffset: 28, endOffset: 38 },
+    }
+    rpc.request.mockImplementation(async (method: string) =>
+      method === "engineSession/read"
+        ? {
+            session: {
+              id: "engine-session",
+              engineId: "codex-acp",
+              title: "Engine session",
+              cwd: "/project/one",
+              createdAt: "2026-12-17T00:00:00Z",
+              updatedAt: "2026-12-17T00:00:00Z",
+            },
+            events: [],
+            requests: [],
+          }
+        : method === "engineSession/list"
+          ? { sessions: [] }
+          : method === "session/listSideChats"
+            ? { sideChats: [] }
+            : { skills: [] },
+    )
+    useEngineStore.setState({
+      engineId: "codex-acp",
+      sessionId: "engine-session",
+      threadId: "engine-thread",
+      engines: [
+        {
+          id: "codex-acp",
+          kind: "acp",
+          label: "Codex",
+          available: true,
+          capabilities: {
+            resume: true,
+            load: true,
+            list: true,
+            fork: true,
+            steer: false,
+            queue: false,
+            subagents: false,
+            prompt: { embeddedContext: true },
+          },
+        },
+      ],
+      draft: {
+        ...inputParts(""),
+        references: [mainDraftExcerpt],
+      },
+      view: {
+        chrome: {
+          controls: [],
+          commands: [],
+          prompt: { embeddedContext: true },
+        },
+        executionView: {
+          entries: [
+            {
+              kind: "user_input",
+              inputId: "input-1",
+              at: "2026-12-17T00:00:00Z",
+              text: "Already sent",
+              content: inputParts("Already sent"),
+              contextAttachments: [consumedExcerpt],
+            },
+          ],
+          turnTimings: {},
+          pendingQuestionIds: [],
+          admittedRequestIds: {},
+          lastSeq: 1,
+        },
+        uncertain: [],
+        awaitingAcknowledgement: false,
+      } as never,
+    })
+    useWorkspaceStore.getState().setSession("engine-session")
+    useWorkspaceStore
+      .getState()
+      .askInSideChat(sideDraftExcerpt, "engine-session", undefined, {
+        engineId: "codex-acp",
+      })
+    render(
+      <WorkspaceFrame>
+        <p {...contextSourceAttributes(source)}>
+          Consumed quote. Main draft. Side draft.
+        </p>
+      </WorkspaceFrame>,
+    )
+    expect(
+      screen.queryByRole("button", { name: "Open excerpt 1 in Annotations" }),
+    ).toBeNull()
+    const mainMarker = screen.getByRole("button", {
+      name: "Open excerpt 1 in engine conversation",
+    })
+    const sideMarker = screen.getByRole("button", {
+      name: "Open excerpt 1 in Side chat",
+    })
+    expect(mainMarker.getAttribute("data-excerpt-tone")).toBe("main")
+    expect(sideMarker.getAttribute("data-excerpt-tone")).toBe("side")
+    expect(
+      screen
+        .getByRole("button", { name: "1 annotation" })
+        .closest(".context-excerpts")
+        ?.getAttribute("data-excerpt-tone"),
+    ).toBe("side")
+  } finally {
+    rectSpy.mockRestore()
+  }
+})

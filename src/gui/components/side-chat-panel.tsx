@@ -177,6 +177,7 @@ export function SideChatPanel({
     draft: tab.draft,
     excerpts: tab.excerpts,
     excerptOwnerId: `side:${tabId}`,
+    excerptTone: "side" as const,
     focusRevision: focus,
     isCurrentDraft: (expected: ChatTab["draft"]) => {
       const current = currentChat()

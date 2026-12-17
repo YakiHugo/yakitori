@@ -32,6 +32,9 @@
 ::highlight(yakitori-excerpts) {
   background: #128dff40;
 }
+::highlight(yakitori-excerpts-side) {
+  background: #a855f745;
+}
 .excerpt-source-layer {
   position: fixed;
   inset: 0;
@@ -42,6 +45,9 @@
   position: fixed;
   background: #128dff40;
   border-radius: 2px;
+}
+.excerpt-highlight[data-excerpt-tone="side"] {
+  background: #a855f745;
 }
 .excerpt-markers {
   position: fixed;
@@ -67,9 +73,27 @@
   box-shadow: 0 1px 4px #0002;
   pointer-events: auto;
 }
+.excerpt-marker[data-excerpt-tone="side"] {
+  background: #9333ea;
+}
+.dark .excerpt-marker[data-excerpt-tone="side"] {
+  background: #a855f7;
+}
 
 .excerpt-marker:hover {
   scale: 1.08;
+}
+.context-excerpts,
+.context-excerpt-popover {
+  --excerpt-accent: #128dff;
+}
+.context-excerpts[data-excerpt-tone="side"],
+.context-excerpt-popover[data-excerpt-tone="side"] {
+  --excerpt-accent: #9333ea;
+}
+.dark .context-excerpts[data-excerpt-tone="side"],
+.dark .context-excerpt-popover[data-excerpt-tone="side"] {
+  --excerpt-accent: #a855f7;
 }
 .context-excerpts {
   padding: 10px 16px 0;
@@ -91,6 +115,16 @@
 }
 .context-excerpt-pill[aria-expanded="true"] {
   background: var(--accent);
+}
+.context-excerpts:not(.context-excerpts-readonly) .context-excerpt-pill {
+  border-color: color-mix(in srgb, var(--excerpt-accent) 38%, transparent);
+  background: color-mix(in srgb, var(--excerpt-accent) 9%, transparent);
+  color: color-mix(in srgb, var(--excerpt-accent) 76%, var(--foreground));
+}
+.context-excerpts:not(.context-excerpts-readonly) .context-excerpt-pill:hover,
+.context-excerpts:not(.context-excerpts-readonly)
+  .context-excerpt-pill[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--excerpt-accent) 16%, transparent);
 }
 .context-excerpt-popover {
   position: fixed;
@@ -134,8 +168,8 @@
   width: 19px;
   height: 19px;
   border-radius: 6px 6px 6px 2px;
-  background: color-mix(in srgb, #128dff 12%, transparent);
-  color: #128dff;
+  background: color-mix(in srgb, var(--excerpt-accent) 12%, transparent);
+  color: var(--excerpt-accent);
   font-size: 11px;
   font-weight: 600;
 }
@@ -169,7 +203,7 @@
 .context-excerpt-popover blockquote {
   margin: 10px 0 0;
   padding-left: 10px;
-  border-left: 2px solid color-mix(in srgb, #128dff 30%, transparent);
+  border-left: 2px solid color-mix(in srgb, var(--excerpt-accent) 30%, transparent);
   max-height: 160px;
   overflow: auto;
   white-space: pre-wrap;

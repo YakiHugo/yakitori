@@ -158,6 +158,7 @@ export function EngineConversationPane({
     | "excerpts"
     | "sideChatTarget"
     | "excerptOwnerId"
+    | "excerptTone"
     | "focusRevision"
     | "isCurrentDraft"
     | "setPromptDraft"
