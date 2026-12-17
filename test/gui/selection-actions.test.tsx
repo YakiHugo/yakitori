@@ -25,6 +25,7 @@ import {
   type ContextExcerpt,
   contextSourceAttributes,
 } from "../../src/gui/conversation-context.ts"
+import { usePreferencesStore } from "../../src/gui/store/preferences-store.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 
@@ -616,5 +617,67 @@ it("separates main and side chat excerpts across tones and highlights passages o
       configurable: true,
       value: previousCss,
     })
+  }
+})
+
+it("trims blank edges in summary quotes, toggles commented quotes, and localizes built-in source labels", async () => {
+  const user = userEvent.setup()
+  const rawQuote = "\n\nFirst line\n\n\n\nSecond line\n"
+  const anchored: ContextExcerpt = {
+    id: "excerpt_multiline",
+    text: rawQuote,
+    source,
+    anchor: { startOffset: 0, endOffset: rawQuote.length },
+  }
+  const commented: ContextExcerpt = {
+    id: "excerpt_commented",
+    text: "\n\nQuoted passage\nwith break\n",
+    source,
+    comment: "Keep checkpoint explicit",
+  }
+  const previousLanguage = usePreferencesStore.getState().language
+  usePreferencesStore.setState({ language: "zh-CN" })
+  try {
+    render(
+      <>
+        <div {...contextSourceAttributes(source)}>{rawQuote}</div>
+        <ContextExcerpts excerpts={[anchored, commented]} />
+      </>,
+    )
+    await user.click(screen.getByRole("button", { name: "2 条批注" }))
+    const dialog = screen.getByRole("dialog", { name: "批注" })
+    const items = within(dialog).getAllByRole("listitem")
+    expect(items).toHaveLength(2)
+
+    const quoteOnly = items[0]
+    expect(quoteOnly?.textContent).toContain("助手消息")
+    expect(quoteOnly?.querySelector("blockquote")?.textContent).toBe(
+      "First line\n\nSecond line",
+    )
+    expect(quoteOnly?.textContent).not.toContain("cannot be located")
+
+    const withComment = items[1]
+    if (!withComment) throw new Error("Missing commented excerpt item")
+    expect(withComment.querySelector("blockquote")).toBeNull()
+    const whisper = within(withComment).getByRole("button", {
+      expanded: false,
+    })
+    expect(whisper.textContent).toBe("Quoted passage with break")
+    await user.click(whisper)
+    expect(whisper.getAttribute("aria-expanded")).toBe("true")
+    expect(whisper.textContent).toContain("助手消息")
+    expect(withComment.querySelector("blockquote")?.textContent).toBe(
+      "Quoted passage\nwith break",
+    )
+
+    // Closing and reopening resets expanded state cleanly.
+    await user.keyboard("{Escape}")
+    await user.click(screen.getByRole("button", { name: "2 条批注" }))
+    const reopened = within(
+      screen.getByRole("dialog", { name: "批注" }),
+    ).getAllByRole("listitem")[1]
+    expect(reopened?.querySelector("blockquote")).toBeNull()
+  } finally {
+    usePreferencesStore.setState({ language: previousLanguage })
   }
 })
