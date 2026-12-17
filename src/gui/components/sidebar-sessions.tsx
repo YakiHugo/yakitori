@@ -3,6 +3,7 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
+  Copy,
   FolderInput,
   Pencil,
   Pin,
@@ -11,11 +12,13 @@ import {
 import { useState } from "react"
 import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { writeClipboardText } from "../lib/clipboard.ts"
 import {
   deleteEngineSession,
   selectEngineSession,
   useEngineStore,
 } from "../store/engine-store.ts"
+import { useNoticeStore } from "../store/notice-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import type { SidebarListFilter } from "../store/sidebar-store.ts"
 import { sessionListKey } from "../store/sidebar-store.ts"
@@ -24,6 +27,10 @@ import { SessionStatus } from "./session-status.tsx"
 import { SidebarNameDialog } from "./sidebar-name-dialog.tsx"
 import { SidebarDialog, SidebarMenu } from "./sidebar-surfaces.tsx"
 import { Button } from "./ui/button.tsx"
+
+function formatSessionIdentity(sessionId: string, engineId: string): string {
+  return `session_id: ${sessionId}\nengine: ${engineId}`
+}
 
 export function SidebarSessionRow({
   session,
@@ -78,6 +85,7 @@ export function SidebarSessionRow({
     >
       <SidebarMenu
         label={t("Session actions for {0}", title)}
+        showTrigger={false}
         items={[
           ...(canMoveUp && onMoveUp
             ? [
@@ -132,6 +140,31 @@ export function SidebarSessionRow({
             })),
           },
           {
+            label: t("Copy session ID and engine"),
+            icon: <Copy size={15} />,
+            action: () => {
+              void writeClipboardText(
+                formatSessionIdentity(session.id, engine.id),
+              ).then(
+                () => {
+                  useNoticeStore.getState().push({
+                    message: t("Copied session ID and engine"),
+                    tone: "neutral",
+                    key: "copy-session-identity",
+                    autoDismissMs: 2500,
+                  })
+                },
+                () => {
+                  useNoticeStore.getState().push({
+                    message: t("Could not copy session ID and engine."),
+                    tone: "error",
+                    key: "copy-session-identity",
+                  })
+                },
+              )
+            },
+          },
+          {
             separatorBefore: true,
             label: session.archived
               ? t("Restore conversation")
@@ -176,7 +209,11 @@ export function SidebarSessionRow({
             session={session}
             idleIcon={
               session.sectionId === "pinned" ? (
-                <Pin size={12} className="text-muted-foreground/75" aria-hidden />
+                <Pin
+                  size={12}
+                  className="text-muted-foreground/75"
+                  aria-hidden
+                />
               ) : undefined
             }
           />

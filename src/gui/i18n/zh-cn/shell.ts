@@ -99,6 +99,9 @@ export const zhCNShell = {
   "Conversation will appear here": "会话将在这里显示",
   "Conversations return to their project or All sessions.":
     "会话将归回原项目或「所有会话」。",
+  "Copied session ID and engine": "已复制会话 ID 和引擎",
+  "Copy session ID and engine": "复制会话 ID 和引擎",
+  "Could not copy session ID and engine.": "无法复制会话 ID 和引擎。",
   "Could not create the project. Try again.": "无法创建项目，请重试。",
   "Could not load input requests.": "无法加载待回答的问题。",
   "Could not load this part of the conversation.": "无法加载这部分会话。",

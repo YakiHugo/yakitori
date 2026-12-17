@@ -90,11 +90,10 @@ it.each([
   )
 
   const all = within(screen.getByRole("region", { name: "All conversations" }))
-  await user.click(
-    all.getByRole("button", {
-      name: "Session actions for Engine conversation",
-    }),
-  )
+  await user.pointer({
+    target: all.getByRole("button", { name: "Engine conversation" }),
+    keys: "[MouseRight]",
+  })
   await user.click(
     screen.getByRole("menuitem", { name: "Delete conversation" }),
   )
@@ -163,11 +162,10 @@ it.each([
   )
 
   const all = within(screen.getByRole("region", { name: "All conversations" }))
-  await user.click(
-    all.getByRole("button", {
-      name: "Session actions for Native conversation",
-    }),
-  )
+  await user.pointer({
+    target: all.getByRole("button", { name: "Native conversation" }),
+    keys: "[MouseRight]",
+  })
   await user.click(
     screen.getByRole("menuitem", { name: "Delete conversation" }),
   )

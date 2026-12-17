@@ -41,9 +41,7 @@ it("keeps a reopened rename dialog when a cancelled dialog's save finishes", asy
   })
   render(<SessionItems />)
   const openRename = () => {
-    fireEvent.click(
-      screen.getByRole("button", { name: "Session actions for Original" }),
-    )
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Original" }))
     fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }))
   }
   openRename()
