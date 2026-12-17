@@ -71,6 +71,21 @@ async function createMain(app: YakitoriApplication) {
   return created.value.session.id
 }
 
+async function completedTurnEvents(
+  app: YakitoriApplication,
+  sessionId: string,
+) {
+  const history = await app.handlers.listCompletedTurns({
+    sessionId,
+    view: "summary",
+    limit: 100,
+  })
+  if (!history.ok) throw new Error(history.error.message)
+  if (history.value.view !== "summary")
+    throw new Error("Expected turn summaries")
+  return history.value.turns.toReversed().flatMap((turn) => turn.events)
+}
+
 async function admit(
   app: YakitoriApplication,
   sessionId: string,
@@ -167,12 +182,9 @@ describe("structured context and attached side chats", () => {
       () => context.app.threadManager.getThread(id)?.status === "idle",
     )
     await context.restart()
-    const events = await context.app.handlers.readSessionEvents({
-      sessionId: id,
-    })
-    if (!events.ok) throw new Error(events.error.message)
+    const events = await completedTurnEvents(context.app, id)
     expect(
-      events.value.events.find((event) => event.type === "input.admitted"),
+      events.find((event) => event.type === "input.admitted"),
     ).toMatchObject({ data: { content } })
     const reverted = await context.app.handlers.revertSession({
       sessionId: id,
@@ -394,11 +406,8 @@ describe("structured context and attached side chats", () => {
       )
       .toBe("ENOENT")
     await context.restart()
-    const events = await context.app.handlers.readSessionEvents({
-      sessionId: id,
-    })
-    if (!events.ok) throw new Error(events.error.message)
-    const admissions = events.value.events.filter(
+    const events = await completedTurnEvents(context.app, id)
+    const admissions = events.filter(
       (entry) =>
         entry.type === "input.admitted" &&
         entry.data.requestId === "ordered_followup",
@@ -591,11 +600,8 @@ describe("structured context and attached side chats", () => {
       text: "before PDF[Document 1]between media[Image 2]after image",
     })
     await context.restart()
-    const events = await context.app.handlers.readSessionEvents({
-      sessionId: id,
-    })
-    if (!events.ok) throw new Error(events.error.message)
-    const admission = events.value.events.find(
+    const events = await completedTurnEvents(context.app, id)
+    const admission = events.find(
       (event) =>
         isKernelEvent(event) &&
         event.type === "input.admitted" &&
@@ -728,11 +734,8 @@ describe("structured context and attached side chats", () => {
     await until(
       () => context.app.threadManager.getThread(id)?.status === "idle",
     )
-    const events = await context.app.handlers.readSessionEvents({
-      sessionId: id,
-    })
-    if (!events.ok) throw new Error(events.error.message)
-    const source = events.value.events.find(
+    const events = await completedTurnEvents(context.app, id)
+    const source = events.find(
       (entry) =>
         isKernelEvent(entry) &&
         entry.type === "input.admitted" &&
@@ -1023,12 +1026,9 @@ describe("structured context and attached side chats", () => {
       [17, 34, 51],
       [68, 85, 102],
     ])
-    const events = await context.app.handlers.readSessionEvents({
-      sessionId: id,
-    })
-    if (!events.ok) throw new Error(events.error.message)
+    const events = await completedTurnEvents(context.app, id)
     expect(
-      events.value.events.find(
+      events.find(
         (entry) =>
           entry.type === "input.admitted" &&
           entry.data.inputId === admittedInputId,
@@ -1136,12 +1136,9 @@ describe("structured context and attached side chats", () => {
       },
     })
     await context.restart()
-    const events = await context.app.handlers.readSessionEvents({
-      sessionId: id,
-    })
-    if (!events.ok) throw new Error(events.error.message)
-    expect(JSON.stringify(events.value)).toContain('"references"')
-    expect(JSON.stringify(events.value)).toContain('"text":"Explain this"')
+    const events = await completedTurnEvents(context.app, id)
+    expect(JSON.stringify(events)).toContain('"references"')
+    expect(JSON.stringify(events)).toContain('"text":"Explain this"')
     expect(
       await context.app.handlers.admitInput({
         sessionId: id,
@@ -1299,11 +1296,8 @@ describe("structured context and attached side chats", () => {
         },
       ],
     })
-    const events = await context.app.handlers.readSessionEvents({
-      sessionId: side,
-    })
-    if (!events.ok) throw new Error(events.error.message)
-    expect(events.value.events).toContainEqual(
+    const events = await completedTurnEvents(context.app, side)
+    expect(events).toContainEqual(
       expect.objectContaining({
         type: "input.admitted",
         data: expect.objectContaining({
@@ -1655,11 +1649,8 @@ describe("structured context and attached side chats", () => {
         { type: "text", text: "Inspect the file[Image 1] and image" },
       ],
     })
-    const history = await context.app.handlers.readSessionEvents({
-      sessionId: side,
-    })
-    if (!history.ok) throw new Error(history.error.message)
-    const firstMessage = history.value.events.find(
+    const history = await completedTurnEvents(context.app, side)
+    const firstMessage = history.find(
       (event) => event.type === "input.admitted",
     )
     if (firstMessage?.type !== "input.admitted")

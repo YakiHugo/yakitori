@@ -77,12 +77,18 @@ describe("attachment admission reconciliation", () => {
       // A lost response is reconciled from history using its original ID.
       const replayed = await app.handlers.admitInput(request)
       expect(replayed).toMatchObject({ ok: false, error: { code: "conflict" } })
-      const history = await app.handlers.readSessionEvents({
+      const history = await app.handlers.listCompletedTurns({
         sessionId: request.sessionId,
+        view: "summary",
+        limit: 100,
       })
       if (!history.ok) throw new Error(history.error.message)
+      if (history.value.view !== "summary")
+        throw new Error("Expected turn summaries")
       expect(
-        history.value.events.filter((event) => event.type === "input.admitted"),
+        history.value.turns
+          .flatMap((turn) => turn.events)
+          .filter((event) => event.type === "input.admitted"),
       ).toEqual([
         expect.objectContaining({
           data: expect.objectContaining({

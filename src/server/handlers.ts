@@ -53,7 +53,6 @@ import {
   requireDeleteSessionRequest,
   requireListSessionsRequest,
   requireOptionalSequence,
-  requireReadSessionEventsRequest,
   requireReadSessionRequest,
   requireRecord,
   requireRequestId,
@@ -951,32 +950,6 @@ export function createThreadServerHandlers(
         return ok(request)
       } catch (error) {
         return fail(error, reporter, "resolve-permission")
-      }
-    },
-
-    async readSessionEvents(input) {
-      try {
-        const request = requireReadSessionEventsRequest(input)
-        const page = await options.store.readThreadEvents(request.sessionId, {
-          after: (request.after ?? 0) - 1,
-          ...(request.through === undefined
-            ? {}
-            : { through: request.through - 1 }),
-          limit: request.limit ?? 500,
-        })
-        if (page === undefined) {
-          throw notFound(`Session ${request.sessionId} was not found.`, {
-            sessionId: request.sessionId,
-          })
-        }
-        return ok({
-          events: page.records.map((record) =>
-            mapRolloutEvent(record, request.sessionId),
-          ),
-          ...(page.hasMore ? { nextAfter: page.nextAfter + 1 } : {}),
-        })
-      } catch (error) {
-        return fail(error, reporter, "read-session-events")
       }
     },
 

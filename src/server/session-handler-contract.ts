@@ -36,7 +36,6 @@ import type {
   ApiListAgentsResponse,
   ApiListSessionsResponse,
   ApiListSkillsResponse,
-  ApiReadSessionEventsResponse,
   ApiReadSessionResponse,
   ApiReadUsageResponse,
   ApiResolvePermissionResponse,
@@ -204,9 +203,6 @@ export type ServerHandlers = {
   resolvePermission(
     input: unknown,
   ): Promise<ApplicationResult<ApiResolvePermissionResponse>>
-  readSessionEvents(
-    input: unknown,
-  ): Promise<ApplicationResult<ApiReadSessionEventsResponse>>
   readInputStatus(
     input: unknown,
   ): Promise<ApplicationResult<SessionInputStatusResponse>>

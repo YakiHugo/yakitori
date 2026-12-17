@@ -622,32 +622,6 @@ export function readDisplayActivity(
   }
 }
 
-export function readDisplayEvents(
-  database: DatabaseSync,
-  threadId: string,
-  after: number,
-  through: number,
-  limit: number,
-): { records: StoredRolloutItem[]; nextAfter: number; hasMore: boolean } {
-  const rows = database
-    .prepare(`
-      SELECT record_json, byte_size FROM thread_items
-      WHERE thread_id = ? AND seq > ? AND seq <= ? AND kind <> 'turn_context'
-      ORDER BY seq LIMIT ?
-    `)
-    .iterate(threadId, after, through, Math.min(limit, displayPageRecords) + 1)
-  const records = boundedRows(rows, Math.min(limit, displayPageRecords))
-  const last = records.at(-1)?.seq ?? after
-  const hasMore =
-    database
-      .prepare(`
-        SELECT 1 FROM thread_items
-        WHERE thread_id = ? AND seq > ? AND seq <= ? AND kind <> 'turn_context' LIMIT 1
-      `)
-      .get(threadId, last, through) !== undefined
-  return { records, nextAfter: hasMore ? last : through, hasMore }
-}
-
 export function readInputAdmissions(
   database: DatabaseSync,
   threadId: string,

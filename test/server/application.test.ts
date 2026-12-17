@@ -750,13 +750,17 @@ describe("application composition", () => {
           sessionId: emptyId,
         })
         expectOk(readEmpty)
-        const emptyEvents = await application.handlers.readSessionEvents({
+        const emptyTurns = await application.handlers.listCompletedTurns({
           sessionId: emptyId,
+          view: "summary",
+          limit: 10,
         })
-        expectOk(emptyEvents)
-        expect(emptyEvents.value.events.map((event) => event.type)).toEqual([
-          "session.created",
-        ])
+        expectOk(emptyTurns)
+        expect(emptyTurns.value).toMatchObject({
+          rolloutId: emptyId,
+          seq: 1,
+          turns: [],
+        })
         expect((await application.threadStore.listThreads()).threads).toEqual(
           [],
         )
@@ -782,19 +786,17 @@ describe("application composition", () => {
           ).toEqual([committedId])
         })
         await vi.waitFor(async () => {
-          const replay = await application.handlers.readSessionEvents({
-            sessionId: committedId,
-          })
-          expectOk(replay)
+          const saved = await application.threadStore.readThread(committedId)
           expect(
-            replay.value.events
-              .map((event) => event.type)
+            saved?.rollout
+              .map((entry) => entry.item.type)
               .filter((type) =>
-                ["session.created", "input.admitted", "turn.started"].includes(
+                ["session_meta", "turn_started", "response_item"].includes(
                   type,
                 ),
-              ),
-          ).toEqual(["session.created", "turn.started", "input.admitted"])
+              )
+              .slice(0, 3),
+          ).toEqual(["session_meta", "turn_started", "response_item"])
         })
       } finally {
         await application.close()
@@ -2359,13 +2361,17 @@ describe("application composition", () => {
           throw new Error("Expected idle input to start a Turn.")
         await waitForThreadIdle(application, sessionId)
 
-        const events = await application.handlers.readSessionEvents({
+        const history = await application.handlers.listCompletedTurns({
           sessionId,
+          view: "summary",
+          limit: 100,
         })
-        expectOk(events)
-        const admittedEvent = events.value.events.find(
-          (event) => event.type === "input.admitted",
-        )
+        expectOk(history)
+        if (history.value.view !== "summary")
+          throw new Error("Expected turn summaries")
+        const admittedEvent = history.value.turns
+          .flatMap((turn) => turn.events)
+          .find((event) => event.type === "input.admitted")
         expect(admittedEvent).toMatchObject({
           data: {
             content: {
@@ -4886,17 +4892,20 @@ describe("application composition", () => {
         })
         expectOk(read)
         expect(read.value.session.counts.inputs).toBe(1)
-        const events = await application.handlers.readSessionEvents({
+        const history = await application.handlers.listCompletedTurns({
           sessionId: created.value.session.id,
+          view: "summary",
+          limit: 100,
         })
-        expectOk(events)
+        expectOk(history)
+        if (history.value.view !== "summary")
+          throw new Error("Expected turn summaries")
+        const turnEvents = history.value.turns.flatMap((turn) => turn.events)
         expect(
-          events.value.events.filter(
-            (event) => event.type === "input.admitted",
-          ),
+          turnEvents.filter((event) => event.type === "input.admitted"),
         ).toHaveLength(1)
         expect(
-          events.value.events.find((event) => event.type === "input.admitted"),
+          turnEvents.find((event) => event.type === "input.admitted"),
         ).toMatchObject({
           data: {
             modelSelection: input.modelSelection,
@@ -5561,8 +5570,10 @@ describe("provider login registration", () => {
             })
             expectOk(admitted)
             await waitForThreadIdle(application, created.value.session.id)
-            const read = await application.handlers.readSessionEvents({
+            const read = await application.handlers.listCompletedTurns({
               sessionId: created.value.session.id,
+              view: "summary",
+              limit: 100,
             })
             expectOk(read)
             expect(JSON.stringify(read.value)).toContain(

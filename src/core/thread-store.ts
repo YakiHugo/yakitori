@@ -128,15 +128,6 @@ export type TranscriptItemRead = Readonly<{
   anchor: Readonly<{ rolloutId: string; seq: number }>
 }>
 
-export type ThreadEventRead = Readonly<{
-  metadata: ThreadMetadata
-  records: readonly StoredRolloutItem[]
-  // All cursors are canonical rollout sequences (public event seq is seq + 1).
-  endSeq: number
-  nextAfter: number
-  hasMore: boolean
-}>
-
 export type ThreadInputAdmissionsRead = Readonly<{
   metadata: ThreadMetadata
   records: readonly StoredRolloutItem[]
@@ -228,12 +219,6 @@ export type ThreadStore = {
     turnId: string,
     page: number | Readonly<{ aroundItemId: string }>,
   ): Promise<ThreadDisplayActivity | undefined>
-  // Ascending display-eligible records; after is exclusive, through inclusive.
-  // nextAfter advances to through/endSeq across excluded metadata when exhausted.
-  readThreadEvents(
-    threadId: string,
-    input: Readonly<{ after: number; through?: number; limit: number }>,
-  ): Promise<ThreadEventRead | undefined>
   // Absence is established through endSeq after selected projection catchup.
   readInputAdmissions(
     threadId: string,

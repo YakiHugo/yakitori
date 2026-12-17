@@ -237,7 +237,6 @@ describe("bounded session loading", () => {
         return snapshot
       },
     )
-    const replay = vi.spyOn(handlers, "readSessionEvents")
     const frame = await connection.sendRequest("session/open", {
       sessionId,
     })
@@ -254,7 +253,6 @@ describe("bounded session loading", () => {
     ).toMatchObject([
       { seq: 18, event: { data: { turnId: "request_after_snapshot" } } },
     ])
-    expect(replay).not.toHaveBeenCalled()
   })
 
   it("opens at one cut and keeps a steering request in its owning Turn", async () => {
@@ -500,58 +498,8 @@ describe("bounded session loading", () => {
     ).toMatchObject({ result: { skills: [] } })
   })
 
-  it("pages display events without full-history reads and advances across hidden records", async () => {
-    const { handlers } = await setup()
-    const first = await handlers.readSessionEvents({
-      sessionId,
-      after: 0,
-      limit: 2,
-    })
-    expect(first).toMatchObject({
-      ok: true,
-      value: {
-        events: [
-          { seq: 1, type: "session.created" },
-          { seq: 2, type: "input.admitted" },
-        ],
-        nextAfter: 2,
-      },
-    })
-    const next = await handlers.readSessionEvents({
-      sessionId,
-      after: 5,
-      through: 11,
-      limit: 20,
-    })
-    expect(next).toMatchObject({
-      ok: true,
-      value: {
-        events: [
-          { seq: 7, type: "input.admitted" },
-          { seq: 8, type: "turn.started" },
-          { seq: 9, type: "item.completed" },
-          { seq: 10, type: "turn.completed" },
-        ],
-      },
-    })
-    if (!next.ok) throw new Error(next.error.message)
-    expect(next.value).not.toHaveProperty("nextAfter")
-    const empty = await handlers.readSessionEvents({
-      sessionId,
-      after: 15,
-      through: 16,
-      limit: 2,
-    })
-    expect(empty).toMatchObject({ ok: true, value: { events: [] } })
-    if (!empty.ok) throw new Error(empty.error.message)
-    expect(empty.value).not.toHaveProperty("nextAfter")
-  })
-
   it("recovers only requested input admissions without expanding the display window", async () => {
-    const { connection, store } = await setup()
-    vi.spyOn(store, "readThreadEvents").mockImplementation(async () => {
-      throw new Error("Input recovery must use the targeted admission read.")
-    })
+    const { connection } = await setup()
     const response = await connection.sendRequest("session/input/status", {
       sessionId,
       requestIds: ["request_old", "request_missing", "request_old"],

@@ -440,34 +440,6 @@ export function requireRequestId(value: unknown): string {
   )
 }
 
-export function requireReadSessionEventsRequest(input: unknown) {
-  const record = requireRecord(
-    input,
-    "Session events request must be an object.",
-  )
-  return {
-    sessionId: requireSessionId(record.sessionId, "sessionId"),
-    after: requireOptionalSequence(record.after, "after"),
-    through: requireOptionalSequence(record.through, "through"),
-    limit: requireOptionalEventLimit(record.limit),
-  }
-}
-
-function requireOptionalEventLimit(value: unknown): number | undefined {
-  if (value === undefined) return undefined
-  const parsed = typeof value === "string" ? Number(value) : value
-  if (
-    Number.isInteger(parsed) &&
-    (parsed as number) > 0 &&
-    (parsed as number) <= 1_000
-  ) {
-    return parsed as number
-  }
-  throw invalidInput("limit must be an integer from 1 to 1000.", {
-    field: "limit",
-  })
-}
-
 export function requireRecord(
   value: unknown,
   message: string,

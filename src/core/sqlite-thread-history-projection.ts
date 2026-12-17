@@ -16,7 +16,6 @@ import {
   createDisplayTables,
   readCompletedTurns,
   readDisplayActivity,
-  readDisplayEvents,
   readDisplayPage,
   readInputAdmissions,
 } from "./sqlite-thread-display-projection.ts"
@@ -263,19 +262,6 @@ export class SqliteThreadHistoryProjection {
     return row === undefined
       ? undefined
       : { records: [JSON.parse(row.record_json) as StoredRolloutItem] }
-  }
-
-  readThreadEvents(
-    threadId: string,
-    input: { after: number; through: number; limit: number },
-  ) {
-    return readDisplayEvents(
-      this.database,
-      threadId,
-      input.after,
-      input.through,
-      input.limit,
-    )
   }
 
   readInputAdmissions(

@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest"
+import { displayRecord } from "../../../src/core/display-window.ts"
 import { ThreadManager } from "../../../src/core/thread-manager.ts"
 import type { StoredEventEnvelope } from "../../../src/kernel/events.ts"
 import type { LiveSessionEvent } from "../../../src/runtime/live-events.ts"
 import { SessionConfiguration } from "../../../src/runtime/session-configuration.ts"
 import { createSessionEventHub } from "../../../src/server/event-hub.ts"
 import { createThreadServerHandlers } from "../../../src/server/handlers.ts"
+import { mapRolloutEvent } from "../../../src/server/session-event-projection.ts"
 import { MessageProcessor } from "../../../src/server/rpc/message-processor.ts"
 import { MemoryThreadStore } from "../../core/memory-thread-store.ts"
 import { inputFixture } from "../../fixtures/user-input.ts"
@@ -165,8 +167,17 @@ describe("runtime terminal delivery", () => {
           ).toEqual(["first", " last"])
           expect(transients.at(-1)?.type).toBe("turn.finished")
 
-          const history = await handlers.readSessionEvents({ sessionId })
-          if (!history.ok) throw new Error(history.error.message)
+          const stored = await store.readThread(sessionId)
+          if (stored === undefined) throw new Error("Missing stored session")
+          const historyEvents = stored.rollout
+            .flatMap((record) =>
+              record.item.type === "session_meta"
+                ? [record]
+                : record.item.type === "turn_context"
+                  ? []
+                  : (displayRecord(record) ?? []),
+            )
+            .map((record) => mapRolloutEvent(record, sessionId))
           const durable = client
             .notifications("session/event")
             .map(
@@ -175,12 +186,10 @@ describe("runtime terminal delivery", () => {
           expect(durable).toEqual(
             failure === "append"
               ? durableBeforeTerminal
-              : history.value.events.filter(({ seq }) => seq > 1),
+              : historyEvents.filter(({ seq }) => seq > 1),
           )
           expect(
-            history.value.events.some(
-              (event) => event.type === "turn.completed",
-            ),
+            historyEvents.some((event) => event.type === "turn.completed"),
           ).toBe(failure !== "append and flush")
           expect(durable.some((event) => event.type === "turn.completed")).toBe(
             failure === "flush",

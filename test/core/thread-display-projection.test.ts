@@ -4,10 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
-import {
-  displayPageBytes,
-  displayPageRecords,
-} from "../../src/core/display-window.ts"
+import { displayPageBytes } from "../../src/core/display-window.ts"
 import type { RolloutItem, StoredRolloutItem } from "../../src/core/rollout.ts"
 import { PersistContext } from "../../src/core/thread-store.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
@@ -142,9 +139,9 @@ describe("persisted display projection", () => {
     ])
     expect(lookup?.records.map(({ seq }) => seq)).toEqual([3])
     expect(lookup?.endSeq).toBe(3)
-    const events = await store.readThreadEvents(id, { after: -1, limit: 10 })
-    expect(events?.records.map(({ seq }) => seq)).toEqual([0, 1, 3])
-    expect(events).toMatchObject({ nextAfter: 3, endSeq: 3, hasMore: false })
+    expect(
+      await store.readCompletedTurns(id, { view: "summary", limit: 10 }),
+    ).toEqual({ rolloutId: id, seq: 1, turns: [] })
     await store.shutdownThread(id)
   })
 
@@ -232,7 +229,7 @@ describe("persisted display projection", () => {
     expect(previous?.records.map(({ seq }) => seq)).toEqual([1, 2])
   })
 
-  it("omits provider records durably while advancing bounded event cursors through them", async () => {
+  it("omits provider records durably from display projections", async () => {
     const { root, store, id } = await createStore()
     await store.appendItems(id, [
       ...turn("one"),
@@ -263,16 +260,15 @@ describe("persisted display projection", () => {
       },
     ])
     await store.shutdownThread(id)
-    const first = await store.readThreadEvents(id, { after: -1, limit: 2 })
-    expect(first?.records.map(({ seq }) => seq)).toEqual([0, 1])
-    expect(first).toMatchObject({ nextAfter: 1, hasMore: true, endSeq: 7 })
-    const second = await store.readThreadEvents(id, {
-      after: 1,
-      through: 7,
-      limit: 20,
+    const turns = await store.readCompletedTurns(id, {
+      view: "summary",
+      limit: 10,
     })
-    expect(second?.records.map(({ seq }) => seq)).toEqual([3, 4, 5])
-    expect(second).toMatchObject({ nextAfter: 7, hasMore: false, endSeq: 7 })
+    expect(turns).toMatchObject({
+      rolloutId: id,
+      seq: 8,
+      turns: [{ turnId: "turn_one" }],
+    })
     const database = new DatabaseSync(join(root, "sessions.sqlite"))
     try {
       expect(
@@ -282,6 +278,13 @@ describe("persisted display projection", () => {
           )
           .get(),
       ).toBeUndefined()
+      expect(
+        database
+          .prepare(
+            "SELECT kind FROM thread_items WHERE thread_id = ? AND kind IN ('model_attempt', 'model_context')",
+          )
+          .all(id),
+      ).toEqual([])
     } finally {
       database.close()
     }
@@ -307,21 +310,28 @@ describe("persisted display projection", () => {
     await store.shutdownThread("thread_child")
     const reopened = await openTestSqliteThreadStore(root)
     await reopened.initialize()
-    const page = await reopened.readThreadEvents("thread_child", {
-      after: -1,
-      limit: displayPageRecords,
-    })
-    expect(page?.records.map(({ seq }) => seq)).toEqual([
-      0, 1, 3, 4, 5, 6, 8, 9, 10,
+    const thread = await reopened.readThread("thread_child")
+    expect(thread?.rollout.map(({ seq }) => seq)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
     ])
-    expect(page?.records[1]?.rolloutId).toBe(id)
-    expect(page?.records[6]?.rolloutId).toBe(reverted.thread.metadata.rolloutId)
+    expect(thread?.rollout[1]?.rolloutId).toBe(id)
+    expect(thread?.rollout[6]?.rolloutId).toBe(
+      reverted.thread.metadata.rolloutId,
+    )
     expect(
-      page?.records.some(
+      thread?.rollout.some(
         ({ item }) =>
           item.type === "response_item" && item.item.turnId === "turn_outside",
       ),
     ).toBe(false)
+    const turns = await reopened.readCompletedTurns("thread_child", {
+      view: "summary",
+      limit: 10,
+    })
+    expect(turns?.turns.map((entry) => entry.turnId)).toEqual([
+      "turn_replacement",
+      "turn_one",
+    ])
     const lookup = await reopened.readInputAdmissions("thread_child", [
       "turn_two",
       "turn_replacement",

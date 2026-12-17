@@ -571,12 +571,31 @@ describe("Turn recovery", () => {
       store: runtime.store,
     })
     const replay = async () => {
-      const result = await handlers.readSessionEvents({ sessionId: thread.id })
-      if (!result.ok) throw new Error(result.error.message)
+      const live = await handlers.readLiveSession({ sessionId: thread.id })
+      if (!live.ok) throw new Error(live.error.message)
+      const history = await handlers.listCompletedTurns({
+        sessionId: thread.id,
+        view: "summary",
+        rolloutId: live.value.session.rolloutId,
+        through: live.value.watermarkSeq,
+        activeTurnId: live.value.activeTurn?.turnId,
+        limit: 100,
+      })
+      if (!history.ok) throw new Error(history.error.message)
+      if (history.value.view !== "summary")
+        throw new Error("Expected turn summaries")
+      const events = [
+        ...history.value.turns.toReversed().flatMap((turn) => turn.events),
+        ...(live.value.activeTurn?.events ?? []),
+      ]
       let state = createExecutionViewState()
-      for (const event of result.value.events)
+      for (const event of events)
         state = reduceExecutionView(state, { type: "durable", event })
-      return projectExecutionView(state)
+      const projected = projectExecutionView(state)
+      return {
+        ...projected,
+        contextTokens: projected.contextTokens ?? history.value.contextTokens,
+      }
     }
     try {
       await thread.startIfIdle({
