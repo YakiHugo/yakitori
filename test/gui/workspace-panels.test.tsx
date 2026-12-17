@@ -220,40 +220,65 @@ it("appends file pages with their source line numbers", async () => {
   expect(screen.queryByRole("button", { name: "Load more lines" })).toBeNull()
 })
 
-it("previews a workspace image through the asset URL endpoint and opens the zoom view", async () => {
+it("previews a workspace image with a floating bottom dock instead of a top heading", async () => {
+  const writeClipboardText = vi.fn(async () => {})
+  const openFile = vi.fn(async () => {})
+  Object.defineProperty(window, "yakitoriDesktop", {
+    configurable: true,
+    value: { writeClipboardText, openFile },
+  })
   request.mockResolvedValue({
     url: "/api/assets/tok_diagram/diagram.png",
     expiresAt: Date.now() + 3_600_000,
     mimeType: "image/png",
     revision: "1:2:3:4:5",
-    width: 16,
-    height: 16,
+    width: 842,
+    height: 512,
   })
-  const user = userEvent.setup()
-  render(
-    <WorkspaceFilePreview
-      cwd="/repo"
-      path="assets/diagram.png"
-      apiBase="http://localhost"
-    />,
-  )
-  const image = await screen.findByRole("img", { name: "diagram.png" })
-  expect(image.getAttribute("src")).toBe(
-    "http://localhost/api/assets/tok_diagram/diagram.png",
-  )
-  expect(request).toHaveBeenCalledWith("assets/createUrl", {
-    resource: {
-      kind: "workspace-image",
-      cwd: "/repo",
+  try {
+    const user = userEvent.setup()
+    const { container } = render(
+      <WorkspaceFilePreview
+        cwd="/repo"
+        path="assets/diagram.png"
+        apiBase="http://localhost"
+      />,
+    )
+    const image = await screen.findByRole("img", { name: "diagram.png" })
+    expect(image.getAttribute("src")).toBe(
+      "http://localhost/api/assets/tok_diagram/diagram.png",
+    )
+    expect(request).toHaveBeenCalledWith("assets/createUrl", {
+      resource: {
+        kind: "workspace-image",
+        cwd: "/repo",
+        path: "assets/diagram.png",
+      },
+    })
+    expect(container.querySelector(".file-preview-heading")).toBeNull()
+    const dock = container.querySelector(".file-preview-image-pill")
+    expect(dock?.textContent).toContain("842 × 512")
+
+    await user.click(screen.getByRole("button", { name: "Copy path" }))
+    expect(writeClipboardText).toHaveBeenCalledWith("/repo/assets/diagram.png")
+    await user.click(screen.getByRole("button", { name: "Open in editor" }))
+    expect(openFile).toHaveBeenCalledWith({
       path: "assets/diagram.png",
-    },
-  })
-  await user.click(
-    screen.getByRole("button", { name: "Zoom assets/diagram.png" }),
-  )
-  expect(
-    screen.getByRole("dialog", { name: "Preview diagram.png" }),
-  ).toBeDefined()
+      workspaceRoot: "/repo",
+    })
+
+    await user.click(
+      screen.getByRole("button", { name: "Zoom assets/diagram.png" }),
+    )
+    expect(
+      screen.getByRole("dialog", { name: "Preview diagram.png" }),
+    ).toBeDefined()
+  } finally {
+    Object.defineProperty(window, "yakitoriDesktop", {
+      configurable: true,
+      value: undefined,
+    })
+  }
 })
 
 it("renders an SVG as an image and retains a source view for editing", async () => {
@@ -275,7 +300,7 @@ it("renders an SVG as an image and retains a source view for editing", async () 
         },
   )
   const user = userEvent.setup()
-  render(
+  const { container } = render(
     <WorkspaceFilePreview
       cwd="/repo"
       path="assets/logo.svg"
@@ -286,6 +311,8 @@ it("renders an SVG as an image and retains a source view for editing", async () 
   expect(image.getAttribute("src")).toBe(
     "http://localhost/api/assets/tok_logo/logo.svg",
   )
+  expect(container.querySelector(".file-preview-heading")).toBeNull()
+  expect(container.querySelector(".file-preview-image-pill")).not.toBeNull()
   expect(request).toHaveBeenCalledWith("assets/createUrl", {
     resource: {
       kind: "workspace-image",
@@ -300,6 +327,8 @@ it("renders an SVG as an image and retains a source view for editing", async () 
       name: "Source code for assets/logo.svg",
     }),
   ).toBeDefined()
+  expect(container.querySelector(".file-preview-heading")).not.toBeNull()
+  expect(container.querySelector(".file-preview-image-pill")).toBeNull()
   expect(request).toHaveBeenCalledWith("workspace/read", {
     cwd: "/repo",
     path: "assets/logo.svg",
@@ -307,6 +336,7 @@ it("renders an SVG as an image and retains a source view for editing", async () 
   expect(screen.getByRole("button", { name: "Edit file" })).toBeDefined()
   await user.click(screen.getByRole("button", { name: "Preview" }))
   expect(screen.getByRole("img", { name: "logo.svg" })).toBeDefined()
+  expect(container.querySelector(".file-preview-heading")).toBeNull()
   await user.click(screen.getByRole("button", { name: "Zoom assets/logo.svg" }))
   expect(screen.getByRole("dialog", { name: "Preview logo.svg" })).toBeDefined()
 })
