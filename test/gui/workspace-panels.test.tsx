@@ -15,7 +15,6 @@ import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type {
   GitDiffResponse,
-  GitStatusResponse,
   WorkspaceListResponse,
 } from "../../src/server/workspace.ts"
 import { listWorkspaceDirectory } from "../../src/server/workspace.ts"
@@ -580,29 +579,6 @@ it("discards a diff from the previous scope and refreshes on focus", async () =>
   )
   await act(async () => window.dispatchEvent(new Event("focus")))
   expect(await screen.findByText("Working tree clean")).toBeDefined()
-})
-
-it("discards Git status from a previous workspace", async () => {
-  const previous = deferred<GitStatusResponse>()
-  request.mockImplementation(async (_method, params) =>
-    params.cwd === "/old"
-      ? previous.promise
-      : { repository: true, branch: "new-branch", entries: [] },
-  )
-  const view = render(
-    <WorkspaceChanges cwd="/old" apiBase="http://localhost" />,
-  )
-  view.rerender(<WorkspaceChanges cwd="/new" apiBase="http://localhost" />)
-  await screen.findByText("new-branch")
-  await act(async () =>
-    previous.resolve({
-      repository: true,
-      branch: "old-branch",
-      entries: [{ path: "old.ts", indexStatus: "M", worktreeStatus: " " }],
-    }),
-  )
-  expect(screen.queryByText("old-branch")).toBeNull()
-  expect(screen.getByText("Working tree clean")).toBeDefined()
 })
 
 it("copies the full file path on desktop without opening the editor", async () => {

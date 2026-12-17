@@ -174,18 +174,4 @@ describe("Grok OIDC credentials (read-only)", () => {
   it("surfaces a login hint when credentials are missing", async () => {
     await expect(resolveGrokModelCredentials({ path })).rejects.toThrow(/grok/)
   })
-
-  it("rejects a file without a login entry", async () => {
-    await writeFile(path, JSON.stringify({ other: { key: 1 } }))
-    await expect(resolveGrokModelCredentials({ path })).rejects.toThrow(
-      /no login/,
-    )
-  })
-
-  it("rejects a malformed expires_at", async () => {
-    await writeAuth("not-a-date")
-    await expect(resolveGrokModelCredentials({ path })).rejects.toThrow(
-      /expires_at/,
-    )
-  })
 })

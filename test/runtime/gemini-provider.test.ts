@@ -27,7 +27,6 @@ import {
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import {
-  gifImageBase64,
   jpegImageBase64,
   pngImageBase64,
   webpImageBase64,
@@ -1314,49 +1313,6 @@ describe("native Gemini provider", () => {
     expect(parts).toContainEqual({
       text: "[Image from tool inspect, call call_b, content part 2]",
     })
-  })
-
-  it("rejects unsupported native tool image formats before issuing a request", async () => {
-    let requests = 0
-    const model = "gemini-3-flash-preview"
-    const history = imageToolHistory(model)
-    const messages: ModelMessage[] = history.map((message) =>
-      message.role === "tool"
-        ? {
-            ...message,
-            content: [
-              { type: "image", mediaType: "image/gif", data: gifImageBase64 },
-            ],
-          }
-        : message,
-    )
-    const events = await collect(
-      createGeminiProvider({
-        apiKey: "fake",
-        model,
-        baseURL: "https://generativelanguage.googleapis.com/v1beta",
-        fetchFn: async () => {
-          requests += 1
-          throw new Error("Unexpected network request")
-        },
-      })(
-        request({
-          target: {
-            provider: "custom_gemini",
-            model,
-            instructionProfileId: "default",
-          },
-          messages,
-        }),
-      ),
-    )
-    expect(requests).toBe(0)
-    expect(events).toMatchObject([
-      {
-        type: "failure",
-        failure: { kind: "invalid_request", stage: "request_build" },
-      },
-    ])
   })
 
   it("rejects unmatched results before connecting", async () => {

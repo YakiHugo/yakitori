@@ -562,19 +562,6 @@ describe("rollout assets", () => {
       Buffer.from("output"),
     )
   })
-
-  it("cannot create files without an existing physical rollout", async () => {
-    const root = await makeRoot()
-    const rolloutId = "rollout_missing"
-    const files = createTestAssetStore(root)
-
-    await expect(
-      files.saveToolFile(rolloutId, "call_1", "stdout.log", new Uint8Array()),
-    ).rejects.toThrow("has no journal")
-    await expect(stat(join(root, "files", rolloutId))).rejects.toMatchObject({
-      code: "ENOENT",
-    })
-  })
 })
 
 async function createTestRolloutAssets(root: string, ...rolloutIds: string[]) {

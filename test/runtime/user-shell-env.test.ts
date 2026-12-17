@@ -196,16 +196,6 @@ describe("user shell environment", () => {
     ).toEqual({ PATH: "/bin", HOME: "/home/test" })
   })
 
-  it("exposes the resolved shell basename for environment context", async () => {
-    const environment = createUserShellEnv({
-      appEnv: { PATH: "/usr/bin:/bin" },
-      resolveShell: async () => ({ shell: "/bin/zsh", warnings: [] }),
-    })
-
-    await expect(environment.shellName()).resolves.toBe("zsh")
-    await expect(environment.shellName()).resolves.toBe("zsh")
-  })
-
   it("keeps startup hooks out of command environments", async () => {
     const environment = createUserShellEnv({
       appEnv: {

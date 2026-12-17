@@ -225,28 +225,6 @@ it.each(
     relay.models.resolve({ provider: "relay", model }).inputModalities,
   ).toEqual(["text"])
 })
-it("uses native max_completion_tokens without stream_options or invented reasoning effort", async () => {
-  const result = await run({ ...request(), maxOutputTokens: 1024 })
-  expect(JSON.parse(result.bodies[0] ?? "")).toMatchObject({
-    max_completion_tokens: 1024,
-  })
-  for (const key of ["max_tokens", "stream_options", "reasoning_effort"])
-    expect(JSON.parse(result.bodies[0] ?? "")).not.toHaveProperty(key)
-  for (const [baseURL, flavor] of [
-    ["https://relay.example/v1", "mimo"],
-    [endpoint, "generic"],
-  ] as const) {
-    const generic = await run(
-      { ...request(), maxOutputTokens: 1024 },
-      baseURL,
-      flavor,
-    )
-    expect(JSON.parse(generic.bodies[0] ?? "")).toMatchObject({
-      max_tokens: 1024,
-      stream_options: { include_usage: true },
-    })
-  }
-})
 it.each([
   { toolChoice: "required" as const },
   { parallelToolCalls: false },

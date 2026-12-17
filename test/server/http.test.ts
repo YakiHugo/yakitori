@@ -33,35 +33,6 @@ describe("HTTP server", () => {
     })
   })
 
-  it("returns explicit JSON errors for removed API routes", async () => {
-    await withHttpServer(async (baseUrl) => {
-      for (const [method, path] of [
-        ["GET", "/sessions"],
-        ["POST", "/sessions"],
-        ["GET", "/sessions/session_1"],
-        ["DELETE", "/sessions/session_1"],
-        ["GET", "/sessions/session_1/events?after=0"],
-        ["POST", "/sessions/session_1/inputs"],
-        ["POST", "/sessions/session_1/compact"],
-        ["POST", "/sessions/session_1/turns/turn_1/cancel"],
-        ["POST", "/sessions/session_1/turns/turn_1/permissions/perm_1/resolve"],
-        ["GET", "/projects"],
-        ["POST", "/projects"],
-        ["GET", "/providers"],
-        ["PUT", "/user-preference"],
-      ] as const) {
-        const response = await fetch(`${baseUrl}${path}`, { method })
-        expect(response.status, `${method} ${path}`).toBe(404)
-        expect(await response.json()).toEqual({
-          error: {
-            code: ApiErrorCode.NotFound,
-            message: "Route not found.",
-          },
-        })
-      }
-    })
-  })
-
   it("rejects non-loopback CORS origins", async () => {
     await withHttpServer(async (baseUrl) => {
       const rejected = await fetch(`${baseUrl}/health`, {

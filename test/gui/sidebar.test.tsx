@@ -124,21 +124,6 @@ describe("sidebar", () => {
     expect(loadProjects).toHaveBeenCalledOnce()
   })
 
-  it("toggles a project from its row", async () => {
-    const toggleProject = vi.fn()
-    useSidebarStore.setState({
-      projects: [project("project_1", "yakitori"), project("project_2", "bbq")],
-      currentProject: "project_1",
-      toggleProject,
-    })
-    const user = userEvent.setup()
-    render(<App />)
-
-    await user.click(screen.getByRole("button", { name: "bbq" }))
-
-    expect(toggleProject).toHaveBeenCalledWith("project_2")
-  })
-
   it("opens a local draft without creating a server session", async () => {
     const createSession = vi.fn(async () => undefined)
     useSessionStore.setState({

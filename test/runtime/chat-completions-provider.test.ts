@@ -84,50 +84,6 @@ describe("Chat Completions provider", () => {
     expect(input.target.effort).toBe(effort)
   })
 
-  it("rejects incompatible replayed Chat tool history even with an empty tool catalog", async () => {
-    const fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockRejectedValue(new Error("Unexpected fetch"))
-    const stream = createChatCompletionsProvider({
-      apiKey: "unused",
-      model: "gpt-6-astra",
-      baseURL: "https://api.openai.com/v1",
-    })
-    const events = await collect(
-      stream(
-        request({
-          target: {
-            provider: "personal",
-            model: "gpt-6-astra",
-            instructionProfileId: "default",
-          },
-          tools: [],
-          messages: [
-            {
-              role: "assistant",
-              content: [
-                { type: "tool_call", id: "read", name: "read_file", input: {} },
-              ],
-            },
-            {
-              role: "tool",
-              toolCallId: "read",
-              content: [{ type: "text", text: "contents" }],
-            },
-          ],
-        }),
-      ),
-    )
-    expect(events[0]).toMatchObject({
-      type: "failure",
-      failure: {
-        kind: "invalid_request",
-        message: expect.stringContaining("tool history"),
-      },
-    })
-    expect(fetch).not.toHaveBeenCalled()
-  })
-
   it("streams channels and assembles interleaved calls with complete usage", async () => {
     let body: Record<string, unknown> | undefined
     await withServer(

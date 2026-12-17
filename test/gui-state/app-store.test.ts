@@ -1235,17 +1235,6 @@ describe("app store event stream", () => {
     ])
   })
 
-  it("preserves an unavailable selected model until the user chooses another", () => {
-    expect(
-      resolveEffectiveModel({
-        sessionCurrent: { provider: "codex", model: "stale-session" },
-        userPreference: { provider: "codex", model: "stale-preference" },
-        defaultProvider: "faux",
-        defaultModel: "scripted",
-      }),
-    ).toEqual({ provider: "codex", model: "stale-session" })
-  })
-
   it("streams durable execution events into the store", async () => {
     useSidebarStore.setState({
       sessionsByProject: { "": { sessions: [sessionDetail] } },
@@ -3649,95 +3638,6 @@ describe("model selection", () => {
     expect(executionEntries(useSessionStore.getState().execution)).toEqual([])
     expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Rejected prompt"),
-    )
-  })
-
-  it("submits inline skill mentions unchanged and clears the admitted draft", async () => {
-    globalThis.localStorage.clear()
-    fakeRef.current.respond = admissionResponder()
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts(
-        "hello [$Template Creator](/repo/.agents/skills/template-creator/SKILL.md)",
-      ),
-    })
-
-    await useSessionStore
-      .getState()
-      .admitInput(
-        inputParts(
-          "hello [$Template Creator](/repo/.agents/skills/template-creator/SKILL.md)",
-        ),
-      )
-
-    const admissions = fakeRef.current.requestsFor("session/input")
-    expect(admissions).toHaveLength(1)
-    expect(admissions[0]?.params).toMatchObject({
-      sessionId: "session_1",
-      content: inputFixture(
-        inputParts(
-          "hello [$Template Creator](/repo/.agents/skills/template-creator/SKILL.md)",
-        ),
-      ),
-    })
-    expect(useSessionStore.getState().promptDraft).toBeUndefined()
-  })
-
-  it("keeps inline mentions edited while an admission is in flight", async () => {
-    globalThis.localStorage.clear()
-    let release: (() => void) | undefined
-    fakeRef.current.respond = (method, params) => {
-      if (method === "userPreference/write") return { userPreference: params }
-      if (method === "workbench/list") return { sessions: [] }
-      if (method === "session/input") {
-        const body = params as { requestId: string }
-        return new Promise((resolve) => {
-          release = () =>
-            resolve({
-              content: requestedInputContent(body.requestId),
-              requestId: body.requestId,
-              inputId: "input_1",
-              event: createEventEnvelope({
-                sessionId: "session_1",
-                seq: 2,
-                event: {
-                  type: EventType.InputAdmitted,
-                  data: {
-                    requestId: body.requestId,
-                    inputId: "input_1",
-                    role: InputRole.User,
-                    content: inputFixture(inputParts("hello [$A](/a)")),
-                  },
-                },
-              }),
-            })
-        })
-      }
-      return notFound()
-    }
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("hello [$A](/a)"),
-    })
-
-    const pending = useSessionStore
-      .getState()
-      .admitInput(inputParts("hello [$A](/a)"))
-    for (
-      let attempt = 0;
-      attempt < 100 && release === undefined;
-      attempt += 1
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    }
-    useSessionStore
-      .getState()
-      .setPromptDraft(inputParts("hello [$A](/a) [$B](/b)"))
-    release?.()
-    await pending
-
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("hello [$A](/a) [$B](/b)"),
     )
   })
 

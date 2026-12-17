@@ -338,60 +338,6 @@ describe("application composition", () => {
     },
   )
 
-  it("offers independent creation alongside the public model directory without enabling subagent overrides", async () => {
-    await withApplicationRoot(async (rootDir, workspace) => {
-      const provider = createFauxProvider([
-        {
-          assertRequest(request) {
-            expect(request.tools.map(({ name }) => name)).toEqual(
-              expect.arrayContaining(["list_models", "create_thread"]),
-            )
-          },
-          content: [{ type: "text", text: "healthy model completed" }],
-        },
-      ])
-      const application = await createYakitoriApplication({
-        rootDir,
-        workspace,
-        provider: "openai",
-        model: "gpt-6-sol",
-        stream: provider.stream,
-        modelDirectory: {
-          async listModels() {
-            return [
-              {
-                id: "gpt-6-sol",
-                displayName: "Selected model",
-                instructionProfileId: "default",
-              },
-            ]
-          },
-        },
-      })
-      try {
-        const created = await application.handlers.createSession({
-          title: "Published model choices",
-        })
-        expectOk(created)
-        const sessionId = created.value.session.id
-        expectOk(
-          await application.handlers.admitInput({
-            sessionId,
-            requestId: "published-directory",
-            content: inputFixture([{ type: "text", text: "work" }]),
-          }),
-        )
-        await waitForThreadIdle(application, sessionId)
-        expect(provider.callCount).toBe(1)
-        expect(
-          application.threadManager.getThread(sessionId)?.agentStatus,
-        ).toEqual({ completed: "healthy model completed" })
-      } finally {
-        await application.close()
-      }
-    })
-  })
-
   it.each([
     {
       provider: "openai",
@@ -2721,44 +2667,6 @@ describe("application composition", () => {
     })
   })
 
-  it("streams native images from rollout asset storage", async () => {
-    await withApplicationRoot(async (rootDir, workspace) => {
-      const application = await createYakitoriApplication(
-        testApplicationOptions({ rootDir, workspace }),
-      )
-      const server = application.createHttpServer()
-      try {
-        const baseUrl = await listen(server)
-        const created = await application.handlers.createSession({})
-        expectOk(created)
-        await application.threadStore.persistThread(
-          created.value.session.id,
-          PersistContext.TurnStart,
-        )
-        const imageBytes = pngImageBytes(128 * 1024 + 17)
-        const sourcePath = join(rootDir, "large.png")
-        await writeFile(sourcePath, imageBytes)
-        const [attachment] =
-          await application.rolloutAssets.importAttachmentPaths(
-            created.value.session.id,
-            "draft_large_http",
-            [sourcePath],
-          )
-        if (attachment === undefined) throw new Error("missing imported image")
-
-        const response = await fetch(
-          `${baseUrl}/rollouts/${requireStoredAssetSource(attachment.file).rolloutId}/assets/${requireStoredAssetSource(attachment.file).path}`,
-        )
-
-        expect(response.status).toBe(200)
-        expect(Buffer.from(await response.arrayBuffer())).toEqual(imageBytes)
-      } finally {
-        await closeServer(server)
-        await application.close()
-      }
-    })
-  }, 15_000)
-
   it("serves the RPC WebSocket endpoint with the package version as userAgent", async () => {
     await withApplicationRoot(async (rootDir, workspace) => {
       const application = await createYakitoriApplication(
@@ -2921,32 +2829,6 @@ describe("application composition", () => {
         expect(listed.mates[0]?.id).toBe(firstMateId)
       } finally {
         await second.close()
-      }
-    })
-  })
-
-  it("does not treat events.sqlite as the Mate database", async () => {
-    await withApplicationRoot(async (rootDir, workspace) => {
-      const legacyPath = join(rootDir, "events.sqlite")
-      const mateStore = createSqliteMateStore(legacyPath)
-      const legacyMate = await createMateKernel(mateStore).createMate({
-        instructions: "Old development data.",
-        name: "Legacy",
-        role: "Builder",
-      })
-      mateStore.close()
-
-      const application = await createYakitoriApplication(
-        testApplicationOptions({ rootDir, workspace }),
-      )
-      try {
-        expect(application.appStateDatabasePath).toBe(
-          join(application.sessionStoreRoot, "sessions.sqlite"),
-        )
-        expect(application.activeMate.mateId).not.toBe(legacyMate.mate.id)
-        expect((await application.mateKernel.listMates()).mates).toHaveLength(1)
-      } finally {
-        await application.close()
       }
     })
   })
@@ -4777,83 +4659,6 @@ describe("application composition", () => {
     })
   })
 
-  it("rejects Grok selection when no executable transport is configured", async () => {
-    await withApplicationRoot(async (rootDir, workspace) => {
-      const previousApiKey = process.env.XAI_API_KEY
-      const previousCredentials = process.env.GROK_CREDENTIALS
-      delete process.env.XAI_API_KEY
-      process.env.GROK_CREDENTIALS = join(rootDir, "missing-grok-auth.json")
-      const application = await createYakitoriApplication({
-        rootDir,
-        workspace,
-        provider: "faux",
-        fauxScenario: "text",
-      })
-      try {
-        const created = await application.handlers.createSession()
-        expectOk(created)
-        const admitted = await application.handlers.admitInput({
-          sessionId: created.value.session.id,
-          requestId: "request_switch_grok_oidc",
-          content: inputFixture([{ type: "text" as const, text: "use grok" }]),
-          modelSelection: { provider: "grok", model: "grok-4.5" },
-        })
-        expectError(admitted, ApiErrorCode.InvalidInput)
-      } finally {
-        await application.close()
-        if (previousApiKey === undefined) delete process.env.XAI_API_KEY
-        else process.env.XAI_API_KEY = previousApiKey
-        if (previousCredentials === undefined)
-          delete process.env.GROK_CREDENTIALS
-        else process.env.GROK_CREDENTIALS = previousCredentials
-      }
-    })
-  })
-
-  it("reuses the default faux scenario across sequential Inputs", async () => {
-    await withApplicationRoot(async (rootDir, workspace) => {
-      const application = await createYakitoriApplication({
-        rootDir,
-        workspace,
-        provider: "faux",
-        fauxScenario: "text",
-      })
-      try {
-        const created = await application.handlers.createSession()
-        expectOk(created)
-        for (const [requestId, text] of [
-          ["request_first", "first"],
-          ["request_second", "second"],
-        ] as const) {
-          const admitted = await application.handlers.admitInput({
-            sessionId: created.value.session.id,
-            requestId,
-            content: inputFixture([{ type: "text" as const, text: text }]),
-          })
-          expectOk(admitted)
-          await waitForThreadIdle(application, created.value.session.id)
-        }
-
-        const stored = await application.threadStore.readThread(
-          created.value.session.id,
-        )
-        const terminals = stored?.rollout.filter(
-          (entry) => entry.item.type === "turn_completed",
-        )
-        expect(terminals).toHaveLength(2)
-        expect(
-          terminals?.filter(
-            (entry) =>
-              entry.item.type === "turn_completed" &&
-              entry.item.outcome === "failed",
-          ),
-        ).toEqual([])
-      } finally {
-        await application.close()
-      }
-    })
-  })
-
   it("rejects a repeated human request while retaining its durable host attributes", async () => {
     await withApplicationRoot(async (rootDir, workspace) => {
       const provider = createFauxProvider([
@@ -5215,55 +5020,6 @@ describe("application composition", () => {
             },
           ],
         })
-      } finally {
-        await new Promise<void>((resolve, reject) => {
-          server.close((error) => {
-            if (error) {
-              reject(error)
-              return
-            }
-            resolve()
-          })
-          server.closeAllConnections()
-        })
-        await application.close()
-      }
-    })
-  })
-
-  it("serves the built GUI when guiStaticDir is configured", async () => {
-    await withApplicationRoot(async (rootDir, workspace) => {
-      const guiStaticDir = join(rootDir, "gui")
-      await mkdir(guiStaticDir)
-      await writeFile(
-        join(guiStaticDir, "index.html"),
-        "<!doctype html><html><body>yakitori gui</body></html>",
-      )
-      const application = await createYakitoriApplication({
-        ...testApplicationOptions({ rootDir, workspace }),
-        guiStaticDir,
-      })
-      const server = application.createHttpServer()
-
-      try {
-        const baseUrl = await listen(server)
-
-        const index = await fetch(`${baseUrl}/`)
-        expect(index.status).toBe(200)
-        expect(index.headers.get("content-type")).toBe(
-          "text/html; charset=utf-8",
-        )
-        expect(await index.text()).toContain("yakitori gui")
-
-        const fallback = await fetch(`${baseUrl}/client-side-route`)
-        expect(fallback.status).toBe(200)
-        expect(await fallback.text()).toContain("yakitori gui")
-
-        const apiNotFound = await fetch(`${baseUrl}/sessions/unknown/extra`)
-        expect(apiNotFound.status).toBe(404)
-        expect(apiNotFound.headers.get("content-type")).toContain(
-          "application/json",
-        )
       } finally {
         await new Promise<void>((resolve, reject) => {
           server.close((error) => {

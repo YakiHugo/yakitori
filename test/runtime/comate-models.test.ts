@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
 import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
 import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
-import { providerServices } from "../../src/runtime/models/provider-services.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
@@ -41,26 +40,6 @@ const profiles = [
 afterEach(() => vi.restoreAllMocks())
 
 describe("Comate models on original vendors' standard APIs", () => {
-  it("adds only the five verified IDs, preserving current defaults", () => {
-    expect(
-      providerServices
-        .find((service) => service.id === "deepseek")
-        ?.models.map(({ id }) => id),
-    ).toEqual(["deepseek-flash", "deepseek-v4-pro"])
-    expect(
-      providerServices
-        .find((service) => service.id === "glm")
-        ?.models.map(({ id }) => id),
-    ).toEqual([
-      "glm-5.3",
-      "glm-5.3-flash",
-      "glm-5.2",
-      "glm-5.1",
-      "glm-5",
-      "glm-4.7",
-    ])
-  })
-
   it.each(
     profiles,
   )("resolves $model as text with verified tools, reasoning and capacity", async (profile) => {

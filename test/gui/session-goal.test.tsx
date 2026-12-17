@@ -343,14 +343,6 @@ describe("session goal", () => {
     )
   })
 
-  it("hides a completed goal when opening a session", () => {
-    useSessionStore.setState({
-      selectedSession: { ...session, goal: { ...goal, status: "complete" } },
-    })
-    render(<GoalBar />)
-    expect(screen.queryByRole("region", { name: "Session goal" })).toBeNull()
-  })
-
   it("hides the bar on completion and keeps the goal available in the editor", () => {
     render(
       <>

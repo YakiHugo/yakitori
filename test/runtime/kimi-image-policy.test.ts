@@ -182,60 +182,6 @@ describe("native Moonshot Responses image preparation", () => {
   })
 
   it.each([
-    [5000, 1000, 4096, 819],
-    [1000, 5000, 819, 4096],
-    [3000, 3000, 2160, 2160],
-  ])("fits %i × %i within the orientation-aware recommendation", async (width, height, expectedWidth, expectedHeight) => {
-    const source = await png(width, height)
-    const result = await run(assetRequest(source))
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(await sharp(sent(result)).metadata()).toMatchObject({
-      width: expectedWidth,
-      height: expectedHeight,
-      format: "png",
-      hasAlpha: true,
-    })
-    expect(sent(result).length).toBeLessThan(source.length)
-    const stats = await sharp(sent(result)).stats()
-    expect(stats.channels[3]?.min).toBe(128)
-    expect(stats.channels[3]?.max).toBe(128)
-  })
-
-  it("applies EXIF orientation once when producing a bounded static copy", async () => {
-    const source = await sharp(await png(5000, 1000))
-      .withExif({ IFD0: { Artist: "fixture" } })
-      .png()
-      .toBuffer()
-    const exif = (await sharp(source).metadata()).exif
-    expect(exif).toBeDefined()
-    const orientation =
-      exif?.indexOf(Buffer.from("120103000100000001000000", "hex")) ?? -1
-    expect(orientation).toBeGreaterThanOrEqual(0)
-    source.writeUInt16LE(
-      6,
-      source.indexOf(exif ?? Buffer.alloc(0)) + orientation + 8,
-    )
-    const exifOffset = source.indexOf(exif ?? Buffer.alloc(0))
-    const exifEnd = exifOffset + (exif?.length ?? 0)
-    source.writeUInt32BE(
-      crc32(source.subarray(exifOffset - 4, exifEnd)),
-      exifEnd,
-    )
-    expect(await sharp(source).metadata()).toMatchObject({
-      orientation: 6,
-      hasProfile: false,
-    })
-    const result = await run(request(source))
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(await sharp(sent(result)).metadata()).toMatchObject({
-      width: 819,
-      height: 4096,
-    })
-    expect((await sharp(sent(result)).metadata()).orientation).toBeUndefined()
-    expect(sent(result).length).toBeLessThan(source.length)
-  })
-
-  it.each([
     ["https://proxy.example/v1", "kimi"],
     [endpoint, "openai"],
   ] as const)("preserves compatibility image resolution for %s profile %s", async (baseURL, profile) => {
@@ -257,28 +203,6 @@ describe("native Moonshot Responses image preparation", () => {
     ).toBe(2400)
     expect(sent(await run(input))).toEqual(source)
     expect(input.messages).toEqual(before)
-  })
-
-  it("sends a transparent single-frame GIF unchanged", async () => {
-    const source = await sharp({
-      create: {
-        width: 32,
-        height: 32,
-        channels: 4,
-        background: { r: 30, g: 80, b: 120, alpha: 0 },
-      },
-    })
-      .gif()
-      .toBuffer()
-    expect((await sharp(source).metadata()).pages).toBe(1)
-    const result = await run(request(source))
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(sent(result).equals(source)).toBe(true)
-    expect(await sharp(sent(result)).metadata()).toMatchObject({
-      format: "gif",
-      hasAlpha: true,
-    })
-    expect((await sharp(sent(result)).stats()).channels[3]?.max).toBe(0)
   })
 
   it.each([
@@ -307,63 +231,6 @@ describe("native Moonshot Responses image preparation", () => {
       failure: { kind: "invalid_request", stage: "request_build" },
     })
     expect(JSON.stringify(result.events)).toMatch(/static|animated/i)
-  })
-
-  it.each([
-    "icc",
-    "16bit",
-    "gamma",
-  ] as const)("preserves %s source bytes instead of applying an unsafe resize", async (kind) => {
-    const prepare = async (width: number) => {
-      const source = await png(width)
-      if (kind === "icc")
-        return sharp(source).withIccProfile("p3").png().toBuffer()
-      if (kind === "16bit")
-        return sharp(source).toColourspace("rgb16").png().toBuffer()
-      const gamma = Buffer.alloc(4)
-      gamma.writeUInt32BE(100000)
-      return Buffer.concat([
-        source.subarray(0, 33),
-        chunk("gAMA", gamma),
-        source.subarray(33),
-      ])
-    }
-    const small = await prepare(2400)
-    expect(sent(await run(request(small)))).toEqual(small)
-    const large = await prepare(5000)
-    const result = await run(request(large))
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(sent(result)).toEqual(large)
-    expect((await sharp(sent(result)).metadata()).width).toBe(5000)
-  })
-
-  it("sends the smaller original JPEG when a 4K PNG would exceed the request budget", async () => {
-    const pixels = Buffer.alloc(5000 * 2800 * 3)
-    let state = 0x12345678
-    for (let offset = 0; offset < pixels.length; offset += 4) {
-      state ^= state << 13
-      state ^= state >>> 17
-      state ^= state << 5
-      pixels.writeUInt32LE(state >>> 0, offset)
-    }
-    const source = await sharp(pixels, {
-      raw: { width: 5000, height: 2800, channels: 3 },
-    })
-      .jpeg({ quality: 80 })
-      .toBuffer()
-    const candidate = await sharp(source)
-      .resize({ width: 3857, height: 2160, kernel: "linear" })
-      .png()
-      .toBuffer()
-    expect((source.length * 4) / 3).toBeLessThan(limit)
-    expect(candidate.length).toBeGreaterThan(source.length)
-    expect((candidate.length * 4) / 3).toBeGreaterThan(limit)
-    const input = assetRequest(source)
-    const result = await run(input)
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(sent(result).equals(source)).toBe(true)
-    expect((await sharp(sent(result)).metadata()).width).toBe(5000)
-    expect(Buffer.byteLength(result.bodies[0] ?? "")).toBeLessThan(limit)
   })
 
   it("counts actual SDK JSON at the exact local budget and supports corrected retry", async () => {

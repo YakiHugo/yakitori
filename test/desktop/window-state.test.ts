@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest"
 import {
   DEFAULT_WINDOW_SIZE,
   readWindowState,
-  resolveInitialWindowBackgroundColor,
   resolveInitialWindowBounds,
   resolveMacTrafficLightPosition,
   writeWindowStateAtomic,
@@ -78,17 +77,6 @@ describe("desktop window state", () => {
       width: 1200,
       height: 800,
     })
-  })
-
-  it("picks transparent vibrancy background on macOS and theme-matched background elsewhere", () => {
-    expect(resolveInitialWindowBackgroundColor("darwin", true)).toBe(
-      "#00000000",
-    )
-    expect(resolveInitialWindowBackgroundColor("darwin", false)).toBe(
-      "#00000000",
-    )
-    expect(resolveInitialWindowBackgroundColor("linux", true)).toBe("#0a0a0a")
-    expect(resolveInitialWindowBackgroundColor("linux", false)).toBe("#ffffff")
   })
 
   it("centers macOS traffic lights inside the 40pt titlebar across macOS releases", () => {

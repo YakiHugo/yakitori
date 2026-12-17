@@ -10,9 +10,7 @@ import type {
 } from "../../src/runtime/models/model.ts"
 import { ModelStopReason as StopReason } from "../../src/runtime/models/model.ts"
 
-export type FauxRequestAssertion = (
-  request: ModelRequest,
-) => void | Promise<void>
+type FauxRequestAssertion = (request: ModelRequest) => void | Promise<void>
 
 export type FauxScriptedResponse = {
   readonly snapshots?: readonly string[]
@@ -23,13 +21,11 @@ export type FauxScriptedResponse = {
   readonly usage?: ModelResponse["usage"]
   readonly providerRequestId?: string
   readonly throwBefore?: unknown
-  readonly throwDuring?: unknown
-  readonly endWithoutResponse?: boolean
   readonly waitForAbort?: boolean
   readonly assertRequest?: FauxRequestAssertion
 }
 
-export type FauxProvider = {
+type FauxProvider = {
   readonly stream: StreamFn
   readonly requests: readonly ModelRequest[]
   readonly callCount: number
@@ -105,10 +101,6 @@ async function* streamScriptedResponse(
     yield { type: "delta", text: text.slice(previousText.length) }
     previousText = text
   }
-
-  if (step.throwDuring !== undefined) throw step.throwDuring
-
-  if (step.endWithoutResponse) return
 
   if (request.signal?.aborted) {
     yield { type: "cancelled" }

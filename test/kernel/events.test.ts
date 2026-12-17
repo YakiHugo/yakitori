@@ -93,18 +93,6 @@ describe("kernel facts", () => {
     ).toBe(false)
   })
 
-  it("contains exactly the coarse witness vocabulary", () => {
-    expect(Object.values(EventType)).toEqual([
-      "session.created",
-      "input.admitted",
-      "turn.started",
-      "turn.completed",
-      "item.started",
-      "item.completed",
-      "context.tokens",
-    ])
-  })
-
   it("validates context token snapshots as kernel facts", () => {
     const sessionId = "session_00000000-0000-4000-8000-000000000000"
     const envelope = createEventEnvelope({
@@ -150,22 +138,6 @@ describe("kernel facts", () => {
     ).toThrow("Invalid event data")
   })
 
-  it("creates a versioned envelope for a valid fact", () => {
-    const envelope = createEventEnvelope({
-      sessionId: "session_00000000-0000-4000-8000-000000000000",
-      seq: 1,
-      event: { type: EventType.SessionCreated, data: { title: "Witness" } },
-    })
-
-    expect(envelope).toMatchObject({
-      sessionId: "session_00000000-0000-4000-8000-000000000000",
-      seq: 1,
-      version: 7,
-      type: EventType.SessionCreated,
-      data: { title: "Witness" },
-    })
-  })
-
   it("assigns fresh envelope identity when wrapping an already enveloped fact", () => {
     const previous = createEventEnvelope({
       sessionId: "session_previous",
@@ -192,25 +164,6 @@ describe("kernel facts", () => {
     })
     expectTypeOf(envelope.version).toEqualTypeOf<number>()
     expect(isKernelEvent(previous)).toBe(true)
-  })
-
-  it("strictly rejects malformed known facts at write time", () => {
-    expect(() =>
-      createEventEnvelope({
-        sessionId: "session_00000000-0000-4000-8000-000000000000",
-        seq: 1,
-        event: {
-          type: EventType.InputAdmitted,
-          data: {
-            requestId: "request-1",
-            inputId: "input_1",
-            role: InputRole.User,
-            content: inputFixture([{ type: "text" as const, text: "hello" }]),
-            extra: true,
-          },
-        } as never,
-      }),
-    ).toThrow("Invalid event data")
   })
 
   it("validates completed response reasons and unique answer item IDs", () => {

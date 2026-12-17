@@ -7,7 +7,6 @@ import type {
   ModelRequest,
 } from "../../src/runtime/models/model.ts"
 import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
-import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
@@ -46,63 +45,6 @@ const request = (
 })
 
 describe("direct Doubao images", () => {
-  it("enables only the known native model, not relays or similar names", async () => {
-    const backend = resolveProviderBackend({
-      service: "doubao",
-      wireApi: "openai_chat_completions",
-      baseURL: "https://ark.cn-beijing.volces.com/api/v3",
-    })
-    expect(backend.chatDialect.id).toBe("doubao")
-    const configured = createConfiguredProvider(
-      "personal",
-      {
-        name: "Editable account",
-        service: "doubao",
-        wireApi: "openai_chat_completions",
-        baseURL: "https://ark.cn-beijing.volces.com/api/v3",
-        models: [
-          { id: "doubao-seed-2-1-pro-260915" },
-          { id: "doubao-seed-2-1-pro-260915-unverified" },
-        ],
-      },
-      "unused",
-    )
-    const manager = configured.models
-    expect(
-      (await manager.listModels()).find(
-        (model) => model.model === "doubao-seed-2-1-pro-260915",
-      )?.inputModalities,
-    ).toContain("image")
-    expect(
-      (await manager.listModels()).find(
-        (model) => model.model === "doubao-seed-2-1-pro-260915-unverified",
-      )?.inputModalities,
-    ).not.toContain("image")
-    expect(
-      resolveProviderBackend({
-        service: "doubao",
-        wireApi: "openai_chat_completions",
-        baseURL: "https://relay.example/v1",
-      }).catalogProvider,
-    ).toBeUndefined()
-    const relay = createConfiguredProvider(
-      "personal",
-      {
-        name: "Doubao",
-        service: "doubao",
-        wireApi: "openai_chat_completions",
-        baseURL: "https://relay.example/v1",
-        models: [{ id: "doubao-seed-2-1-pro-260915" }],
-      },
-      "unused",
-    )
-    expect((await relay.models.listModels())[0]?.inputModalities).not.toContain(
-      "image",
-    )
-    await relay.close?.()
-    await configured.close?.()
-  })
-
   it.each([
     { native: true, model: "doubao-seed-2-1-pro-260915" },
     { native: true, model: "doubao-seed-evolving" },

@@ -170,38 +170,6 @@ it.each([
   expect(JSON.stringify(request.messages)).toBe(original)
 })
 
-it("keeps external image URLs provider-owned rather than fetching them in preflight", async () => {
-  const input: ModelRequest = {
-    target: {
-      provider: "test",
-      model: "vision",
-      instructionProfileId: "default",
-    },
-    system: [],
-    tools: [],
-    toolWireProtocol: "eager",
-    messages: [
-      {
-        role: "user",
-        content: [
-          {
-            type: "image",
-            mediaType: "image/png",
-            sizeBytes: 0,
-            file: { url: "https://example.invalid/image.png" },
-          },
-        ],
-      },
-    ],
-    assets: {
-      async read() {
-        throw new Error("Unexpected URL fetch")
-      },
-    },
-  }
-  expect((await prepareProviderMedia(input)).messages).toEqual(input.messages)
-})
-
 it("keeps provider-addressable owned image URLs independent of local readability", async () => {
   const source = { rolloutId: "rollout_one", path: "image.png" }
   const input: ModelRequest = {

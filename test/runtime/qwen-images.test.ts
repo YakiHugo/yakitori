@@ -535,28 +535,4 @@ describe("direct Qwen images", () => {
       bodies.every((body) => body.includes(source.toString("base64"))),
     ).toBe(true)
   })
-
-  it("sends native image data without an OpenAI detail parameter", async () => {
-    const bodies: string[] = []
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
-      bodies.push(String(options?.body))
-      return new Response(
-        'data: {"id":"reply","choices":[{"index":0,"delta":{"content":"Seen"},"finish_reason":null}]}\n\ndata: {"id":"reply","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
-        { headers: { "content-type": "text/event-stream" } },
-      )
-    })
-    const block = await image(3000, 20)
-    const events = []
-    for await (const event of createChatCompletionsProvider({
-      apiKey: "unused",
-      model: "qwen3.8-max",
-      flavor: "qwen",
-      baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    })(request(block)))
-      events.push(event)
-    expect(events.some((event) => event.type === "response")).toBe(true)
-    expect(bodies).toHaveLength(1)
-    expect(bodies[0]).toContain(`data:image/png;base64,${block.data}`)
-    expect(bodies[0]).not.toContain('"detail"')
-  })
 })

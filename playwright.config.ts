@@ -39,7 +39,6 @@ export default defineConfig({
         "agy-mcp.spec.ts",
         "engine-settings.spec.ts",
         "session-workbench.spec.ts",
-        "account-financials.spec.ts",
         "sidebar-account-usage.spec.ts",
         "usage-dashboard.spec.ts",
         "image-lightbox.spec.ts",

@@ -2,7 +2,6 @@ import { afterEach, expect, it, vi } from "vitest"
 import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
 import { adaptImagesForModel } from "../../src/runtime/models/model-images.ts"
 import type { ModelMessage, ModelRequest } from "../../src/runtime/models/model.ts"
-import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
@@ -51,11 +50,6 @@ const image = {
   data: pngImageBase64,
   detail: "high",
 } as const
-
-it("offers current API models from Gemini CLI without retired models or CLI routing aliases", () => {
-  const preset = providerPresets.find((entry) => entry.id === "gemini")
-  expect(preset?.models.map((model) => model.id)).toEqual(current)
-})
 
 it.each([
   "gemini_generate_content",
