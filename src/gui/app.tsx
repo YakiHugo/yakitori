@@ -16,10 +16,6 @@ import {
 } from "./components/notice-primitives.tsx"
 import { PreferencesEffects } from "./components/preferences-effects.tsx"
 import { GoalBar } from "./components/session-goal.tsx"
-import {
-  EngineSessionSummary,
-  SessionSummary,
-} from "./components/session-summary.tsx"
 import { SettingsPage } from "./components/settings-page.tsx"
 import { SidebarNameDialog } from "./components/sidebar-name-dialog.tsx"
 import { Transcript } from "./components/transcript.tsx"
@@ -224,13 +220,6 @@ export function App() {
               {hydrating ? t("Loading conversation…") : t("New session")}
             </span>
           )
-        }
-        sessionActions={
-          showSessionHeader ? (
-            <SessionSummary />
-          ) : !settingsOpen && externalSession !== undefined ? (
-            <EngineSessionSummary />
-          ) : undefined
         }
       >
         <main

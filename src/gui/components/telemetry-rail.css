@@ -8,7 +8,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
-  gap: 10px 14px;
+  gap: 8px 20px;
   margin: -4px -6px;
   padding: 7px 6px;
   border-radius: 7px;
@@ -29,14 +29,29 @@
   outline-offset: -2px;
 }
 
+.telemetry-metric {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.telemetry-metric > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .telemetry-rail strong {
-  margin-left: 5px;
+  flex: none;
   color: var(--foreground);
   font-weight: 500;
 }
 
 .telemetry-caption {
-  grid-column: 1 / -1;
+  grid-column: 1;
+  grid-row: 1;
   color: var(--foreground);
   font-weight: 500;
 }

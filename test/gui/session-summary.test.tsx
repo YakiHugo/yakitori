@@ -9,7 +9,9 @@ import {
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { revealContextSourceEvent } from "../../src/gui/components/excerpt-source.tsx"
 import { SessionSummary } from "../../src/gui/components/session-summary.tsx"
+import { useEngineStore } from "../../src/gui/store/engine-store.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
@@ -21,15 +23,13 @@ import type { GitStatusResponse } from "../../src/server/workspace.ts"
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { inputParts } from "./input-fixtures.ts"
 
-const { request, listAgents, openUrlTarget } = vi.hoisted(() => ({
+const { request, listAgents } = vi.hoisted(() => ({
   listAgents: vi.fn(),
-  openUrlTarget: vi.fn(),
   request:
     vi.fn<
       (method: string, params: Record<string, unknown>) => Promise<unknown>
     >(),
 }))
-vi.mock("../../src/gui/lib/open-resource.ts", () => ({ openUrlTarget }))
 vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
   getAppRpcClient: () => ({
     request: (method: string, params: Record<string, unknown>) =>
@@ -66,12 +66,21 @@ function session(id = "session-1", cwd = "/repo"): ApiSessionDetail {
 beforeEach(() => {
   request.mockReset()
   listAgents.mockReset().mockResolvedValue({ agents: [] })
-  openUrlTarget.mockReset().mockResolvedValue(undefined)
   request.mockImplementation(async (method) =>
-    method === "git/pullRequests"
-      ? { available: true, pullRequests: [] }
-      : { repository: true, branch: "main", entries: [] },
+    method === "git/status"
+      ? { repository: true, branch: "main", entries: [] }
+      : {},
   )
+  useEngineStore.setState({
+    engineId: undefined,
+    sessionId: undefined,
+    draftCwd: undefined,
+    draftProjectId: undefined,
+    engines: [],
+    sessions: [],
+    snapshot: undefined,
+    view: undefined,
+  })
   setTestRendererState({
     ...createInitialSessionState(),
     selection: { sessionId: "session-1" },
@@ -92,11 +101,10 @@ afterEach(() => {
   useSessionStore.setState(createInitialSessionState())
 })
 
-it("loads real status on demand and opens the changes workspace", async () => {
+it("shows compact live Git totals, opens changes or files, and omits empty sections", async () => {
   request.mockImplementation(async (method) =>
-    method === "git/pullRequests"
-      ? { available: true, pullRequests: [] }
-      : {
+    method === "git/status"
+      ? {
           repository: true,
           branch: "feat/context",
           entries: [
@@ -108,45 +116,34 @@ it("loads real status on demand and opens the changes workspace", async () => {
               unstagedStats: { additions: 3, deletions: 4, binary: false },
             },
             { path: "new.ts", indexStatus: "?", worktreeStatus: "?" },
-            {
-              path: "src/renamed.ts",
-              originalPath: "src/original.ts",
-              indexStatus: "R",
-              worktreeStatus: " ",
-            },
           ],
-        },
+        }
+      : {},
   )
   const user = userEvent.setup()
   render(<SessionSummary />)
   expect(request).not.toHaveBeenCalled()
   await user.click(screen.getByRole("button", { name: "Session context" }))
   const dialog = await screen.findByRole("dialog", { name: "Session context" })
-  expect(within(dialog).getByText("Local")).toBeDefined()
-  expect(within(dialog).getByText("/repo")).toBeDefined()
-  expect(await within(dialog).findByText("feat/context")).toBeDefined()
-  expect(
-    within(dialog).getByText("2 staged · 1 unstaged · 1 untracked"),
-  ).toBeDefined()
-  const modified = within(dialog).getByRole("button", {
-    name: /both.ts src Modified/,
-  })
-  expect(within(modified).getByText("+10")).toBeDefined()
-  expect(within(modified).getByText("−6")).toBeDefined()
-  const totals = within(dialog).getByText("3 changed files").parentElement
-  expect(totals?.textContent).toContain("+10")
-  expect(totals?.textContent).toContain("−6")
-  expect(
-    within(dialog).getByText("Renamed · src/original.ts → src/renamed.ts"),
-  ).toBeDefined()
-  const untracked = within(dialog).getByRole("button", {
-    name: "new.ts Untracked",
-  })
-  expect(within(untracked).queryByText("+0")).toBeNull()
-  await user.click(
-    within(dialog).getByRole("button", { name: "Review all 3 files" }),
-  )
+  expect(within(dialog).getByText("repo")).toBeDefined()
+  expect(within(dialog).queryByText("/repo")).toBeNull()
+  expect(within(dialog).queryByRole("button", { name: "Open project files" })).toBeNull()
+  expect(within(dialog).queryByText("Local")).toBeNull()
+  expect(within(dialog).queryByText("Pull requests")).toBeNull()
+  expect(within(dialog).queryByText("Subagents")).toBeNull()
+  expect(within(dialog).queryByText(/Sources/)).toBeNull()
+  expect(await within(dialog).findByText(/feat\/context/)).toBeDefined()
+  expect(within(dialog).getByText("+10")).toBeDefined()
+  expect(within(dialog).getByText("−6")).toBeDefined()
+
+  const changesRow = within(dialog).getByRole("button", { name: "Changes" })
+  expect(changesRow.getAttribute("title")).toBe("/repo")
+  await user.click(changesRow)
   expect(request).toHaveBeenCalledWith("git/status", { cwd: "/repo" })
+  expect(request).not.toHaveBeenCalledWith(
+    "git/pullRequests",
+    expect.anything(),
+  )
   expect(selectWorkspacePresentation(useWorkspaceStore.getState()).open).toBe(
     true,
   )
@@ -154,47 +151,169 @@ it("loads real status on demand and opens the changes workspace", async () => {
   expect(screen.queryByRole("dialog")).toBeNull()
 })
 
-it("caps the preview and opens a file in its staged or unstaged scope", async () => {
+it("shows file count when changes are untracked only and hides Git chrome outside repositories", async () => {
+  useSessionStore.setState({
+    selectedSession: {
+      ...session(),
+      gitInfo: {
+        sha: "0123456789abcdef",
+        branch: "main",
+        originUrl: "https://github.com/example/project.git",
+      },
+    },
+  })
   request.mockImplementation(async (method) =>
-    method === "git/pullRequests"
-      ? { available: true, pullRequests: [] }
-      : {
+    method === "git/status"
+      ? {
           repository: true,
-          branch: "main",
-          entries: [
-            { path: "src/ready.ts", indexStatus: "A", worktreeStatus: " " },
-            { path: "src/working.ts", indexStatus: "M", worktreeStatus: "M" },
-            ...["three", "four", "five", "six"].map((name) => ({
-              path: `src/${name}.ts`,
-              indexStatus: "?",
-              worktreeStatus: "?",
-            })),
-          ],
-        },
+          branch: "feat/live-branch",
+          entries: [{ path: "new.ts", indexStatus: "?", worktreeStatus: "?" }],
+        }
+      : {},
   )
   const user = userEvent.setup()
   render(<SessionSummary />)
   await user.click(screen.getByRole("button", { name: "Session context" }))
-  await screen.findByRole("button", { name: "Review all 6 files" })
-  expect(screen.getByText("five.ts")).toBeDefined()
-  expect(screen.queryByText("six.ts")).toBeNull()
-  await user.click(screen.getByRole("button", { name: /ready.ts src Added/ }))
-  expect(useWorkspaceStore.getState().tabs[0]).toMatchObject({
-    kind: "changes",
-    target: { path: "src/ready.ts", staged: true },
-  })
-  expect(screen.queryByRole("dialog")).toBeNull()
-  await user.click(screen.getByRole("button", { name: "Session context" }))
-  await user.click(
-    await screen.findByRole("button", { name: /working.ts src Modified/ }),
+  expect(await screen.findByText(/feat\/live-branch/)).toBeDefined()
+  expect(screen.getByText("1 file")).toBeDefined()
+  expect(screen.queryByText(/main/)).toBeNull()
+
+  request.mockImplementation(async (method) =>
+    method === "git/status" ? { repository: false, entries: [] } : {},
   )
-  expect(useWorkspaceStore.getState().tabs[0]).toMatchObject({
-    kind: "changes",
-    target: { path: "src/working.ts", staged: false },
+  fireEvent.focus(window)
+  await act(async () => {
+    await Promise.resolve()
   })
+  expect(screen.queryByText(/feat\/live-branch/)).toBeNull()
+  expect(screen.queryByRole("button", { name: "Changes" })).toBeNull()
+  expect(screen.getByRole("heading", { name: "Workspace" })).toBeDefined()
+  const filesRow = screen.getByRole("button", { name: "Open project files" })
+  expect(filesRow.getAttribute("title")).toBe("/repo")
+  await user.click(filesRow)
+  expect(
+    useWorkspaceStore.getState().tabs.some((tab) => tab.kind === "files"),
+  ).toBe(true)
+  expect(screen.queryByRole("dialog")).toBeNull()
 })
 
-it("keeps loaded files during refresh and ignores superseded reads and inactive events", async () => {
+it("works in draft new-session mode when a project directory is selected", async () => {
+  setTestRendererState({
+    ...createInitialSessionState(),
+    selection: {},
+    selectedSession: undefined,
+    currentProject: "proj-1",
+    projects: [
+      {
+        id: "proj-1",
+        name: "Yakitori",
+        roots: ["/workspace/yakitori"],
+        metadata: {},
+        position: 0,
+        pinned: false,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    apiBase: "http://localhost",
+  })
+  const user = userEvent.setup()
+  render(<SessionSummary />)
+  await user.click(screen.getByRole("button", { name: "Session context" }))
+  const dialog = await screen.findByRole("dialog", { name: "Session context" })
+  expect(within(dialog).getByText("Yakitori")).toBeDefined()
+  expect(
+    within(dialog).getByRole("button", { name: "Changes" }).getAttribute("title"),
+  ).toBe("/workspace/yakitori")
+  expect(await within(dialog).findByText(/main/)).toBeDefined()
+  expect(within(dialog).queryByLabelText("Session telemetry")).toBeNull()
+})
+
+it("shows context usage and engine cache estimates for external engines while hiding opaque caches", async () => {
+  const completedAt = new Date(Date.now() - 60_000).toISOString()
+  useEngineStore.setState({
+    engineId: "codex",
+    sessionId: "ext-1",
+    engines: [
+      {
+        id: "codex",
+        label: "Codex",
+        available: true,
+        capabilities: {},
+      } as never,
+      {
+        id: "antigravity",
+        label: "Antigravity",
+        available: true,
+        capabilities: {},
+      } as never,
+    ],
+    sessions: [
+      {
+        id: "ext-1",
+        engineId: "codex",
+        cwd: "/repo",
+        updatedAt: Date.now(),
+      } as never,
+    ],
+    view: {
+      executionView: {
+        entries: [],
+        turnTimings: {
+          "turn-1": {
+            completedAt,
+            outcome: { status: "completed" },
+          },
+        },
+      } as never,
+      chrome: {
+        controls: [],
+        commands: [],
+        usage: { used: 42_000, size: 200_000 },
+        prompt: undefined,
+      },
+      activeTurnId: undefined,
+      permissions: [],
+      uncertain: [],
+      awaitingAcknowledgement: false,
+    },
+  })
+  const user = userEvent.setup()
+  render(<SessionSummary />)
+  await user.click(screen.getByRole("button", { name: "Session context" }))
+  const dialog = await screen.findByRole("dialog", { name: "Session context" })
+  expect(within(dialog).getByText("Context window")).toBeDefined()
+  expect(within(dialog).getByText("42k / 200k · 21%")).toBeDefined()
+  expect(
+    within(dialog).getByText("Within estimated retention window"),
+  ).toBeDefined()
+  expect(within(dialog).getByText(/Codex · At least 30 minutes/)).toBeDefined()
+
+  act(() => {
+    useEngineStore.setState({
+      engineId: "antigravity",
+      sessionId: "ext-2",
+      sessions: [
+        {
+          id: "ext-2",
+          engineId: "antigravity",
+          cwd: "/repo",
+          updatedAt: Date.now(),
+        } as never,
+      ],
+    })
+  })
+  await user.click(screen.getByRole("button", { name: "Session context" }))
+  const agDialog = await screen.findByRole("dialog", {
+    name: "Session context",
+  })
+  expect(within(agDialog).getByText("Context window")).toBeDefined()
+  expect(
+    within(agDialog).queryByText("Within estimated retention window"),
+  ).toBeNull()
+})
+
+it("keeps loaded status during refresh and ignores superseded reads and inactive events", async () => {
   const pending: ((status: GitStatusResponse) => void)[] = []
   let reads = 0
   request.mockImplementation(async (method) => {
@@ -206,111 +325,44 @@ it("keeps loaded files during refresh and ignores superseded reads and inactive 
         })
       return {
         repository: true,
-        branch: "main",
+        branch: "first-branch",
         entries: [{ path: "first.ts", indexStatus: " ", worktreeStatus: "M" }],
       }
     }
-    if (method === "session/turns/list")
-      return { rolloutId: session().rolloutId }
-    return { available: true, pullRequests: [] }
+    return { rolloutId: session().rolloutId }
   })
   const user = userEvent.setup()
   render(<SessionSummary />)
   fireEvent(window, new Event("yakitori:workspace-git-changed"))
   expect(reads).toBe(0)
   await user.click(screen.getByRole("button", { name: "Session context" }))
-  await screen.findByText("first.ts")
+  await screen.findByText(/first-branch/)
   fireEvent(window, new Event("yakitori:workspace-file-saved"))
-  expect(screen.getByText("first.ts")).toBeDefined()
-  expect(screen.queryByText("Loading changes…")).toBeNull()
+  expect(screen.getByText(/first-branch/)).toBeDefined()
   fireEvent(window, new Event("yakitori:workspace-git-changed"))
   expect(reads).toBe(3)
   await act(async () =>
     pending[1]?.({
       repository: true,
-      branch: "main",
+      branch: "latest-branch",
       entries: [{ path: "latest.ts", indexStatus: " ", worktreeStatus: "M" }],
     }),
   )
-  await screen.findByText("latest.ts")
+  await screen.findByText(/latest-branch/)
   await act(async () =>
     pending[0]?.({ repository: true, branch: "stale", entries: [] }),
   )
-  expect(screen.getByText("latest.ts")).toBeDefined()
-  expect(screen.queryByText("stale")).toBeNull()
+  expect(screen.getByText(/latest-branch/)).toBeDefined()
+  expect(screen.queryByText(/stale/)).toBeNull()
   await user.keyboard("{Escape}")
   fireEvent(window, new Event("yakitori:workspace-file-saved"))
   fireEvent.focus(window)
   expect(reads).toBe(3)
 })
 
-it("keeps the session branch stable and shows current and historical PRs", async () => {
-  useSessionStore.setState({
-    selectedSession: {
-      ...session(),
-      gitInfo: {
-        sha: "0123456789abcdef",
-        branch: "feat/session-context",
-        originUrl: "https://github.com/example/project.git",
-      },
-    },
-  })
-  request.mockImplementation(async (method, params) => {
-    if (method === "git/pullRequests") {
-      expect(params).toEqual({
-        cwd: "/repo",
-        branch: "feat/session-context",
-      })
-      return {
-        available: true,
-        pullRequests: [
-          {
-            number: 12,
-            title: "Current work",
-            state: "OPEN",
-            isDraft: true,
-            url: "https://github.com/example/project/pull/12",
-            headRefName: "feat/session-context",
-            updatedAt: "2026-09-22T00:00:00Z",
-          },
-          {
-            number: 7,
-            title: "Earlier approach",
-            state: "MERGED",
-            isDraft: false,
-            url: "https://github.com/example/project/pull/7",
-            headRefName: "feat/session-context",
-            updatedAt: "2026-09-20T00:00:00Z",
-          },
-        ],
-      }
-    }
-    return { repository: true, branch: "unrelated-checkout", entries: [] }
-  })
-
-  const user = userEvent.setup()
-  render(<SessionSummary />)
-  await user.click(screen.getByRole("button", { name: "Session context" }))
-
-  expect(await screen.findByText("feat/session-context")).toBeDefined()
-  expect(
-    screen.getByText("Workspace is currently on unrelated-checkout"),
-  ).toBeDefined()
-  expect(screen.getByText("#12 Current work")).toBeDefined()
-  expect(screen.getByText("Draft")).toBeDefined()
-  expect(screen.getByText("#7 Earlier approach")).toBeDefined()
-  expect(screen.getByText("Merged")).toBeDefined()
-  await user.click(screen.getByRole("link", { name: /#12 Current work/ }))
-  expect(openUrlTarget).toHaveBeenCalledWith({
-    kind: "url",
-    url: "https://github.com/example/project/pull/12",
-  })
-})
-
-it("shows submitted sources once and expands their original content", async () => {
+it("shows submitted sources once, expands their content, and jumps to the excerpt source", async () => {
   const excerpt = {
     id: "excerpt-1",
-
     text: "export const answer = 42",
     source: {
       kind: "file" as const,
@@ -342,28 +394,37 @@ it("shows submitted sources once and expands their original content", async () =
         inputId,
         text: "Use these sources",
         at: "2026-09-20T00:00:00Z",
-
         contextAttachments: [excerpt],
         content: inputParts("Use these sources", [attachment]),
       })),
     },
   }))
-  const user = userEvent.setup()
-  render(<SessionSummary />)
-  await user.click(screen.getByRole("button", { name: "Session context" }))
-  expect(screen.getByRole("heading", { name: "Sources 2" })).toBeDefined()
-  expect(screen.queryByText("Unsent source")).toBeNull()
-  const source = screen.getByText("answer.ts")
-  await user.click(source)
-  expect(source.closest("details")?.open).toBe(true)
-  expect(screen.getByText("export const answer = 42")).toBeDefined()
-  expect(screen.getByText("src/answer.ts")).toBeDefined()
-  await user.click(screen.getByText("reference.png"))
-  expect(
-    screen.getByRole("img", { name: "reference.png" }).getAttribute("src"),
-  ).toBe(
-    "http://localhost/rollouts/rollout-1/assets/attachments/staging/images/reference.png",
-  )
+  const revealed = vi.fn()
+  window.addEventListener(revealContextSourceEvent, revealed)
+  try {
+    const user = userEvent.setup()
+    render(<SessionSummary />)
+    await user.click(screen.getByRole("button", { name: "Session context" }))
+    expect(screen.getByRole("heading", { name: "Sources" })).toBeDefined()
+    expect(screen.getByText("2")).toBeDefined()
+    expect(screen.queryByText("Unsent source")).toBeNull()
+    const source = screen.getByText("answer.ts")
+    await user.click(source)
+    expect(source.closest("details")?.open).toBe(true)
+    expect(screen.getByText("export const answer = 42")).toBeDefined()
+    expect(screen.getByText("src/answer.ts")).toBeDefined()
+    await user.click(screen.getByText("reference.png"))
+    expect(
+      screen.getByRole("img", { name: "reference.png" }).getAttribute("src"),
+    ).toBe(
+      "http://localhost/rollouts/rollout-1/assets/attachments/staging/images/reference.png",
+    )
+    await user.click(screen.getByRole("button", { name: "Jump to source" }))
+    expect(revealed).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole("dialog")).toBeNull()
+  } finally {
+    window.removeEventListener(revealContextSourceEvent, revealed)
+  }
 })
 
 it("shows the previous provider's cache policy and keeps minimum retention distinct from estimated expiry", async () => {
@@ -385,9 +446,10 @@ it("shows the previous provider's cache policy and keeps minimum retention disti
   render(<SessionSummary />)
   await user.click(screen.getByRole("button", { name: "Session context" }))
   expect(screen.getByText("Possibly cached")).toBeDefined()
-  expect(screen.getByText(/Last turn: anthropic/)).toBeDefined()
-  expect(screen.getByText(/Last model request started:/)).toBeDefined()
-  expect(screen.getByText(/Estimated expiry/)).toBeDefined()
+  expect(
+    screen.getByText(/anthropic · 5-minute ephemeral cache/),
+  ).toBeDefined()
+  expect(screen.getByText(/~\d+m ·/)).toBeDefined()
   act(() =>
     useSessionStore.setState({
       selectedSession: {
@@ -403,11 +465,13 @@ it("shows the previous provider's cache policy and keeps minimum retention disti
     }),
   )
   expect(screen.getByText("Retention uncertain")).toBeDefined()
-  expect(screen.getByText(/Estimated earliest expiry/)).toBeDefined()
+  expect(
+    screen.getByText(/openai · Minimum 30-minute retention/),
+  ).toBeDefined()
   expect(screen.queryByText("Likely expired")).toBeNull()
 })
 
-it("refreshes the cache summary after a live turn completes", async () => {
+it("reveals and refreshes the cache summary after a live turn completes", async () => {
   let completed = false
   request.mockImplementation(async (method) => {
     if (method === "session/turns/list")
@@ -426,16 +490,13 @@ it("refreshes the cache summary after a live turn completes", async () => {
             }
           : {}),
       }
-    if (method === "git/pullRequests")
-      return { available: true, pullRequests: [] }
     return { repository: true, branch: "main", entries: [] }
   })
   const user = userEvent.setup()
   render(<SessionSummary />)
   await user.click(screen.getByRole("button", { name: "Session context" }))
-  expect(
-    screen.getByText("No completed provider turn in this session yet."),
-  ).toBeDefined()
+  expect(screen.queryByText("Possibly cached")).toBeNull()
+  expect(screen.queryByText("Likely expired")).toBeNull()
   completed = true
   act(() =>
     useSessionStore.setState((state) => ({
@@ -446,7 +507,9 @@ it("refreshes the cache summary after a live turn completes", async () => {
     })),
   )
   expect(await screen.findByText("Likely expired")).toBeDefined()
-  expect(screen.getByText(/Last turn: anthropic/)).toBeDefined()
+  expect(
+    screen.getByText(/anthropic · 5 minutes after last use/),
+  ).toBeDefined()
 })
 
 it("dismisses on Escape and outside clicks, restoring keyboard focus on Escape", async () => {
@@ -470,17 +533,19 @@ it("dismisses on Escape and outside clicks, restoring keyboard focus on Escape",
 
 it("discards previous session requests and closes the popover on selection", async () => {
   let resolvePrevious!: (status: GitStatusResponse) => void
-  request.mockImplementation(async (_method, params) =>
-    params.cwd === "/repo"
+  request.mockImplementation(async (method, params) => {
+    if (method === "session/turns/list")
+      return { rolloutId: `rollout_${String(params.sessionId)}` }
+    return params.cwd === "/repo"
       ? new Promise<GitStatusResponse>((resolve) => {
           resolvePrevious = resolve
         })
-      : { repository: true, branch: "current", entries: [] },
-  )
+      : { repository: true, branch: "current", entries: [] }
+  })
   const user = userEvent.setup()
   render(<SessionSummary />)
   await user.click(screen.getByRole("button", { name: "Session context" }))
-  await screen.findByText("Loading changes…")
+  await screen.findByRole("status", { name: "Loading changes…" })
   act(() =>
     useSessionStore.setState({
       selection: { sessionId: "session-2" },
@@ -489,12 +554,14 @@ it("discards previous session requests and closes the popover on selection", asy
   )
   expect(screen.queryByRole("dialog")).toBeNull()
   await user.click(screen.getByRole("button", { name: "Session context" }))
-  await screen.findByText("current")
+  await screen.findByText(/current/)
   await act(async () =>
     resolvePrevious({ repository: true, branch: "stale", entries: [] }),
   )
-  expect(screen.queryByText("stale")).toBeNull()
-  expect(screen.getByText("/next")).toBeDefined()
+  expect(screen.queryByText(/stale/)).toBeNull()
+  expect(
+    screen.getByRole("button", { name: "Changes" }).getAttribute("title"),
+  ).toBe("/next")
 })
 
 it("hides the old session's context until the newly selected session loads", () => {
@@ -518,7 +585,7 @@ it("refreshes at turn completion and retries failures without claiming a clean t
   const user = userEvent.setup()
   render(<SessionSummary />)
   await user.click(screen.getByRole("button", { name: "Session context" }))
-  await screen.findByText("Working tree clean")
+  await screen.findByText(/main/)
   request.mockRejectedValueOnce(new Error("Workspace unavailable"))
   act(() =>
     useSessionStore.setState((state) => ({
@@ -528,14 +595,13 @@ it("refreshes at turn completion and retries failures without claiming a clean t
   expect((await screen.findByRole("alert")).textContent).toBe(
     "Workspace unavailable",
   )
-  expect(screen.queryByText("Working tree clean")).toBeNull()
   request.mockResolvedValue({ repository: false, entries: [] })
   await user.click(screen.getByRole("button", { name: "Retry" }))
-  await screen.findByText("Not a Git repository")
-  expect(screen.getByText("No Git changes available.")).toBeDefined()
-  expect(
-    screen.queryByRole("button", { name: /changed files|Working tree clean/ }),
-  ).toBeNull()
+  await act(async () => {
+    await Promise.resolve()
+  })
+  expect(screen.queryByRole("button", { name: "Changes" })).toBeNull()
+  expect(screen.getByRole("heading", { name: "Workspace" })).toBeDefined()
 })
 
 it("opens the session's subagents without changing the main conversation", async () => {
@@ -558,7 +624,7 @@ it("opens the session's subagents without changing the main conversation", async
   const user = userEvent.setup()
   render(<SessionSummary />)
   await user.click(screen.getByRole("button", { name: "Session context" }))
-  expect(await screen.findByText("1 working · 1 completed")).toBeDefined()
+  expect(await screen.findByText(/1 working · 1 completed/)).toBeDefined()
   await user.click(screen.getByRole("button", { name: /2 subagents/ }))
   expect(
     selectWorkspacePresentation(useWorkspaceStore.getState()),
@@ -570,50 +636,4 @@ it("opens the session's subagents without changing the main conversation", async
     tabs: [{ kind: "agents", sourceSessionId: "session-1" }],
   })
   expect(useSessionStore.getState().selectedSession?.id).toBe("session-1")
-})
-
-it("clears an invalidated pull-request load when refreshed Git status has no branch", async () => {
-  let finishPrevious!: (value: unknown) => void
-  let statusReads = 0
-  request.mockImplementation(async (method) => {
-    if (method === "session/turns/list")
-      return { rolloutId: session().rolloutId }
-    if (method === "git/pullRequests")
-      return new Promise((resolve) => {
-        finishPrevious = resolve
-      })
-    if (method === "git/status") {
-      statusReads += 1
-      return statusReads === 1
-        ? { repository: true, branch: "old", entries: [] }
-        : { repository: false, entries: [] }
-    }
-    throw new Error(`Unexpected method ${method}`)
-  })
-  render(<SessionSummary />)
-  await userEvent
-    .setup()
-    .click(screen.getByRole("button", { name: "Session context" }))
-  await screen.findByText("Loading pull requests…")
-  fireEvent.focus(window)
-  await screen.findByText("Not a Git repository")
-  expect(screen.queryByText("Loading pull requests…")).toBeNull()
-  await act(async () =>
-    finishPrevious({
-      available: true,
-      pullRequests: [
-        {
-          number: 999,
-          title: "Old request",
-          state: "OPEN",
-          isDraft: false,
-          url: "https://example.com/pull/999",
-          headRefName: "old",
-          updatedAt: "2026-10-08T00:00:00Z",
-        },
-      ],
-    }),
-  )
-  expect(screen.queryByText(/Old request/)).toBeNull()
-  expect(screen.queryByText("Loading pull requests…")).toBeNull()
 })
