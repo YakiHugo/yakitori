@@ -12,6 +12,7 @@ import { registerAppUpdates } from "./app-update-bridge.ts"
 import { registerAttachmentImporter } from "./attachment-importer.ts"
 import { registerClipboardWriter } from "./clipboard-writer.ts"
 import { registerCompletionNotifications } from "./completion-notifications.ts"
+import { registerDockAttention } from "./dock-attention.ts"
 import {
   formatStartupError,
   hasExplicitUserDataDir,
@@ -398,6 +399,7 @@ async function openMainWindow(
   registerCompletionNotifications(window)
   const allowedOrigin = new URL(targetUrl).origin
   if (process.platform === "darwin") {
+    registerDockAttention(window)
     const speechDirectory = app.isPackaged
       ? path.join(process.resourcesPath, "speech")
       : path.join(appRoot, "dist", "native")

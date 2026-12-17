@@ -7,6 +7,10 @@ contextBridge.exposeInMainWorld("yakitoriDesktop", {
     ipcRenderer.send("yakitori:appearance", { appearance, resolvedDark }),
   ...(process.platform === "darwin"
     ? {
+        dock: {
+          setAttention: (input) =>
+            ipcRenderer.send("yakitori:dock-attention", input),
+        },
         voice: {
           start: (input) => ipcRenderer.invoke("yakitori:voice-start", input),
           stop: (sessionId) =>

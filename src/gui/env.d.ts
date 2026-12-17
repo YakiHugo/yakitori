@@ -7,6 +7,7 @@ type YakitoriDesktopBridge = {
     appearance: "system" | "light" | "dark",
     resolvedDark: boolean,
   ): void
+  dock?: import("../protocol/completion-notifications.ts").DockAttentionBridge
   voice?: import("../protocol/voice-dictation.ts").VoiceDictationBridge
   updates: import("../protocol/desktop-update.ts").DesktopUpdateBridge
   focusWindow(): Promise<void>

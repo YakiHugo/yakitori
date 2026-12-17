@@ -86,6 +86,9 @@ vi.mock("../../src/desktop/voice-dictation.ts", () => ({
 vi.mock("../../src/desktop/completion-notifications.ts", () => ({
   registerCompletionNotifications: vi.fn(),
 }))
+vi.mock("../../src/desktop/dock-attention.ts", () => ({
+  registerDockAttention: vi.fn(),
+}))
 vi.mock("../../src/desktop/project-picker.ts", () => ({
   registerProjectPicker: vi.fn(),
 }))

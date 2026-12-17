@@ -23,6 +23,8 @@ export type Preferences = Readonly<{
   sendShortcut: SendShortcut
   notificationMode: NotificationMode
   notificationSound: boolean
+  dockBadge: boolean
+  dockBounce: boolean
 }>
 
 export type TomlPreferences = Readonly<{
@@ -32,6 +34,8 @@ export type TomlPreferences = Readonly<{
   send_shortcut: SendShortcut
   notification_mode: NotificationMode
   notification_sound: boolean
+  dock_badge: boolean
+  dock_bounce: boolean
 }>
 
 export const defaultPreferences: Preferences = {
@@ -42,6 +46,8 @@ export const defaultPreferences: Preferences = {
   // Follow Codex's notification condition: only interrupt when unfocused.
   notificationMode: "unfocused",
   notificationSound: true,
+  dockBadge: true,
+  dockBounce: true,
 }
 
 export function isPreferenceLanguage(
@@ -76,7 +82,10 @@ export function normalizePreferences(value: unknown): Preferences {
   const dictation = record.dictationLanguage ?? record.dictation_language
   const sendShortcut = record.sendShortcut ?? record.send_shortcut
   const notificationMode = record.notificationMode ?? record.notification_mode
-  const notificationSound = record.notificationSound ?? record.notification_sound
+  const notificationSound =
+    record.notificationSound ?? record.notification_sound
+  const dockBadge = record.dockBadge ?? record.dock_badge
+  const dockBounce = record.dockBounce ?? record.dock_bounce
   return {
     language: isPreferenceLanguage(record.language)
       ? record.language
@@ -97,6 +106,12 @@ export function normalizePreferences(value: unknown): Preferences {
       typeof notificationSound === "boolean"
         ? notificationSound
         : defaultPreferences.notificationSound,
+    dockBadge:
+      typeof dockBadge === "boolean" ? dockBadge : defaultPreferences.dockBadge,
+    dockBounce:
+      typeof dockBounce === "boolean"
+        ? dockBounce
+        : defaultPreferences.dockBounce,
   }
 }
 
@@ -108,5 +123,7 @@ export function preferencesToToml(preferences: Preferences): TomlPreferences {
     send_shortcut: preferences.sendShortcut,
     notification_mode: preferences.notificationMode,
     notification_sound: preferences.notificationSound,
+    dock_badge: preferences.dockBadge,
+    dock_bounce: preferences.dockBounce,
   }
 }

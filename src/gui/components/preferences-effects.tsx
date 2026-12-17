@@ -1,15 +1,17 @@
+import { useEffect, useLayoutEffect, useRef } from "react"
 import { openCompletion } from "../completion-navigation.ts"
-import { useEffect, useLayoutEffect } from "react"
 import { startCompletionNotifications } from "../completion-notifications.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
+import { summarizeDockAttention } from "../lib/sidebar-activity.ts"
 import { startClientStateSync } from "../store/client-state-store.ts"
 import {
   type Preferences,
   startPreferencesSync,
   usePreferencesStore,
 } from "../store/preferences-store.ts"
-import { useSessionStore } from "../store/renderer-stores.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import { useSessionReadStore } from "../store/session-read-store.ts"
 
 export function applyAppearance(
   appearance: Preferences["appearance"],
@@ -23,7 +25,15 @@ export function applyAppearance(
 export function PreferencesEffects() {
   const { locale, t } = useTranslation()
   const appearance = usePreferencesStore((state) => state.appearance)
+  const dockBadge = usePreferencesStore((state) => state.dockBadge)
+  const dockBounce = usePreferencesStore((state) => state.dockBounce)
   const apiBase = useSessionStore((state) => state.apiBase)
+  const sessionsByProject = useSidebarStore((state) => state.sessionsByProject)
+  const deletingSessionIds = useSidebarStore(
+    (state) => state.deletingSessionIds,
+  )
+  const readSeqs = useSessionReadStore((state) => state.readSeqs)
+  const lastDockKeyRef = useRef<string | undefined>(undefined)
   useEffect(() => {
     const client = getAppRpcClient(apiBase)
     const stopPreferences = startPreferencesSync(apiBase)
@@ -44,6 +54,33 @@ export function PreferencesEffects() {
       stopCompletions()
     }
   }, [apiBase])
+  useEffect(() => {
+    const dock = window.yakitoriDesktop?.dock
+    if (!dock) return
+    const summary = summarizeDockAttention(
+      sessionsByProject,
+      deletingSessionIds,
+      readSeqs,
+    )
+    const update = {
+      badgeCount: dockBadge ? summary.attentionCount : 0,
+      waitingSessionIds: dockBounce ? summary.waitingSessionIds : [],
+    }
+    const key = JSON.stringify(update)
+    if (key === lastDockKeyRef.current) return
+    lastDockKeyRef.current = key
+    dock.setAttention(update)
+  }, [deletingSessionIds, dockBadge, dockBounce, readSeqs, sessionsByProject])
+  useEffect(() => {
+    return () => {
+      if (lastDockKeyRef.current === undefined) return
+      lastDockKeyRef.current = undefined
+      window.yakitoriDesktop?.dock?.setAttention({
+        badgeCount: 0,
+        waitingSessionIds: [],
+      })
+    }
+  }, [])
   useLayoutEffect(() => {
     document.documentElement.lang = locale
     window.yakitoriDesktop?.setLocale?.(locale)

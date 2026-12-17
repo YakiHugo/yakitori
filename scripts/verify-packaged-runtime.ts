@@ -81,16 +81,10 @@ if (
   throw new Error("Packaged dictation helper did not report an idle state.")
 
 // Check the icon selected by the actual bundle, not just builder configuration.
+const infoPlist = join(applicationDirectory, "Contents", "Info.plist")
 const iconName = execFileSync(
   "/usr/bin/plutil",
-  [
-    "-extract",
-    "CFBundleIconFile",
-    "raw",
-    "-o",
-    "-",
-    join(applicationDirectory, "Contents", "Info.plist"),
-  ],
+  ["-extract", "CFBundleIconFile", "raw", "-o", "-", infoPlist],
   { encoding: "utf8" },
 ).trim()
 const packagedIcon = await readFile(
@@ -99,6 +93,16 @@ const packagedIcon = await readFile(
 if (!packagedIcon.equals(await readFile("assets/app-icon/icon.icns"))) {
   throw new Error(
     "The packaged app does not contain the approved Yakitori icon.",
+  )
+}
+const notificationAlertStyle = execFileSync(
+  "/usr/bin/plutil",
+  ["-extract", "NSUserNotificationAlertStyle", "raw", "-o", "-", infoPlist],
+  { encoding: "utf8" },
+).trim()
+if (notificationAlertStyle !== "banner") {
+  throw new Error(
+    `Expected packaged NSUserNotificationAlertStyle to be banner, got ${notificationAlertStyle}.`,
   )
 }
 

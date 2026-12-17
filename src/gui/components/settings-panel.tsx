@@ -160,6 +160,42 @@ export function NotificationSettingsSection() {
           "“When away” sends notifications only while the app window is not in focus.",
         )}
       </p>
+      {window.yakitoriDesktop?.dock && (
+        <div className="settings-group">
+          <SettingRow
+            title={t("Dock icon badge")}
+            description={t(
+              "Show the number of sessions that need attention on the Dock icon.",
+            )}
+          >
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={preferences.dockBadge}
+              aria-label={t("Dock icon badge")}
+              className="settings-switch"
+              checked={preferences.dockBadge}
+              onChange={(event) => update({ dockBadge: event.target.checked })}
+            />
+          </SettingRow>
+          <SettingRow
+            title={t("Bounce Dock icon when waiting")}
+            description={t(
+              "Bounce the Dock icon if a session waits for approval or input for 30 minutes while the app is not in focus.",
+            )}
+          >
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={preferences.dockBounce}
+              aria-label={t("Bounce Dock icon when waiting")}
+              className="settings-switch"
+              checked={preferences.dockBounce}
+              onChange={(event) => update({ dockBounce: event.target.checked })}
+            />
+          </SettingRow>
+        </div>
+      )}
       <NotificationCheck />
       {saveFailed && (
         <p role="alert" className="text-sm text-destructive">

@@ -134,6 +134,8 @@ describe("SQLite client state store", () => {
             send_shortcut: "mod-enter",
             notification_mode: "off",
             notification_sound: false,
+            dock_badge: false,
+            dock_bounce: false,
           },
         })
         await clientA.request("clientState/write", {
@@ -183,6 +185,8 @@ describe("SQLite client state store", () => {
           sendShortcut: "mod-enter",
           notificationMode: "off",
           notificationSound: false,
+          dockBadge: false,
+          dockBounce: false,
         })
         const state = await reopened.request("clientState/read", {})
         expect(state.entries).toEqual({

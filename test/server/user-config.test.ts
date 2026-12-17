@@ -1164,7 +1164,10 @@ it("persists user preferences in config.toml and rejects project-level overrides
     const workspace = join(dirname(configPath), "project")
     const projectConfig = join(workspace, ".yakitori", "config.toml")
     await mkdir(dirname(projectConfig), { recursive: true })
-    const store = createUserConfigStore({ configPath, workspaceRoot: workspace })
+    const store = createUserConfigStore({
+      configPath,
+      workspaceRoot: workspace,
+    })
 
     const written = await store.writeValue({
       keyPath: ["preferences"],
@@ -1175,6 +1178,8 @@ it("persists user preferences in config.toml and rejects project-level overrides
         send_shortcut: "mod-enter",
         notification_mode: "always",
         notification_sound: false,
+        dock_badge: false,
+        dock_bounce: false,
       },
     })
     expect(written.configuration.preferences).toEqual({
@@ -1184,6 +1189,8 @@ it("persists user preferences in config.toml and rejects project-level overrides
       sendShortcut: "mod-enter",
       notificationMode: "always",
       notificationSound: false,
+      dockBadge: false,
+      dockBounce: false,
     })
 
     const reopened = createUserConfigStore({
@@ -1200,15 +1207,17 @@ it("persists user preferences in config.toml and rejects project-level overrides
         keyPath: ["preferences", "appearance"],
         value: "light",
       }),
-    ).rejects.toThrow("Preferences must be configured in the user configuration.")
+    ).rejects.toThrow(
+      "Preferences must be configured in the user configuration.",
+    )
 
     await store.writeValue({
       keyPath: ["projects", workspace, "trust_level"],
       value: "trusted",
     })
     await writeFile(projectConfig, '[preferences]\nappearance = "light"\n')
-    await expect(
-      store.readConfiguration({ cwd: workspace }),
-    ).rejects.toThrow("Preferences must be configured in the user configuration.")
+    await expect(store.readConfiguration({ cwd: workspace })).rejects.toThrow(
+      "Preferences must be configured in the user configuration.",
+    )
   })
 })

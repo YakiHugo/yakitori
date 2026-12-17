@@ -408,8 +408,14 @@ export const zhCNSettings = {
   "No models are available for this account.": "此账号没有可用模型。",
   "No recorded usage in this period.": "此时段暂无用量记录。",
   "No usage limits were reported.": "暂无可用的用量限额。",
+  "Bounce Dock icon when waiting": "等待处理超时时跳动 Dock 图标",
+  "Bounce the Dock icon if a session waits for approval or input for 30 minutes while the app is not in focus.":
+    "当应用未聚焦且有会话等待审批或输入超过 30 分钟时，持续跳动 Dock 图标。",
+  "Dock icon badge": "Dock 图标角标",
   "Notification settings": "通知设置",
   "Notification sound": "通知声音",
+  "Show the number of sessions that need attention on the Dock icon.":
+    "在 Dock 图标上显示待处理、未读完成或失败的会话数量。",
   Notifications: "通知",
   "Notifications are blocked. Allow them in your browser’s site settings.":
     "通知已被阻止。请在浏览器的网站设置中允许通知。",
