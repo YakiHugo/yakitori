@@ -33,6 +33,10 @@ import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { createSessionEventHub } from "../../src/server/event-hub.ts"
 import { createThreadServerHandlers } from "../../src/server/handlers.ts"
 import { InputQueue } from "../../src/server/input-queue.ts"
+import { mapRolloutEvent } from "../../src/server/session-event-projection.ts"
+import type { ThreadServerHandlers } from "../../src/server/session-handler-contract.ts"
+import type { ThreadStore } from "../../src/core/thread-store.ts"
+import { displayRecord } from "../../src/core/display-window.ts"
 import { MemoryThreadStore } from "../core/memory-thread-store.ts"
 import { messageContent } from "../fixtures/model-history.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
@@ -57,6 +61,35 @@ afterEach(async () => {
   await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()))
   await rm(testUserHome.path, { recursive: true, force: true })
 })
+
+async function completedTurnEvents(
+  handlers: ThreadServerHandlers,
+  sessionId: string,
+) {
+  const history = await handlers.listCompletedTurns({
+    sessionId,
+    view: "summary",
+    limit: 100,
+  })
+  if (!history.ok) throw new Error(history.error.message)
+  if (history.value.view !== "summary")
+    throw new Error("Expected turn summaries")
+  return history.value.turns.toReversed().flatMap((turn) => turn.events)
+}
+
+async function journalDisplayEvents(store: ThreadStore, sessionId: string) {
+  const stored = await store.readThread(sessionId)
+  if (stored === undefined) throw new Error("Missing stored session")
+  return stored.rollout
+    .flatMap((record) =>
+      record.item.type === "session_meta"
+        ? [record]
+        : record.item.type === "turn_context"
+          ? []
+          : (displayRecord(record) ?? []),
+    )
+    .map((record) => mapRolloutEvent(record, sessionId))
+}
 
 describe("thread server handlers", () => {
   it.each([
@@ -215,15 +248,14 @@ describe("thread server handlers", () => {
       secondConnection.close()
     }
     expect(reverted.value).not.toHaveProperty("events")
-    const replay = await handlers.readSessionEvents({ sessionId })
-    if (!replay.ok) throw new Error(replay.error.message)
-    expect(replay.value.events).toContainEqual(
+    const replay = await completedTurnEvents(handlers, sessionId)
+    expect(replay).toContainEqual(
       expect.objectContaining({
         type: "input.admitted",
         data: expect.objectContaining({ inputId: firstInputId }),
       }),
     )
-    expect(replay.value.events).toContainEqual(
+    expect(replay).toContainEqual(
       expect.objectContaining({
         type: "item.completed",
         data: expect.objectContaining({
@@ -637,9 +669,8 @@ describe("thread server handlers", () => {
           item.item.status === "completed",
       ),
     ).toBe(true)
-    const events = await handlers.readSessionEvents({ sessionId })
-    if (!events.ok) throw new Error(events.error.message)
-    expect(events.value.events).toEqual(
+    const events = await completedTurnEvents(handlers, sessionId)
+    expect(events).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           type: "item.completed",
@@ -939,10 +970,9 @@ describe("thread server handlers", () => {
     // the rollout records it durably.
     expect(requests).toHaveLength(2)
     expect(requests[1]).toContain("also handle this")
-    const events = await handlers.readSessionEvents({ sessionId })
-    if (!events.ok) throw new Error(events.error.message)
+    const events = await completedTurnEvents(handlers, sessionId)
     expect(
-      events.value.events.find(
+      events.find(
         (event) =>
           isKernelEvent(event) &&
           event.type === "input.admitted" &&
@@ -1054,9 +1084,8 @@ describe("thread server handlers", () => {
     })
     if (!queued.ok) throw new Error(queued.error.message)
     expect(queued.ok).toBe(true)
-    const queuedEvents = await handlers.readSessionEvents({ sessionId })
-    if (!queuedEvents.ok) throw new Error(queuedEvents.error.message)
-    expect(queuedEvents.value.events.map((event) => event.type)).not.toContain(
+    const queuedEvents = await journalDisplayEvents(store, sessionId)
+    expect(queuedEvents.map((event) => event.type)).not.toContain(
       "input.queued",
     )
     const queuedList = await handlers.listQueuedInputs({ sessionId })
@@ -1172,9 +1201,8 @@ describe("thread server handlers", () => {
     expect(requests[0]).toContain("start the work")
     expect(requests[1]).toContain("run second")
     expect(requests[1]).not.toContain("run after")
-    const replay = await handlers.readSessionEvents({ sessionId })
-    if (!replay.ok) throw new Error(replay.error.message)
-    const admittedNext = replay.value.events.filter(
+    const replay = await completedTurnEvents(handlers, sessionId)
+    const admittedNext = replay.filter(
       (event) =>
         event.type === "input.admitted" &&
         isKernelEvent(event) &&
@@ -1485,10 +1513,9 @@ describe("thread server handlers", () => {
       ]),
     })
     if (!queued.ok) throw new Error(queued.error.message)
-    const beforeDispatch = await handlers.readSessionEvents({ sessionId })
-    if (!beforeDispatch.ok) throw new Error(beforeDispatch.error.message)
+    const beforeDispatch = await journalDisplayEvents(store, sessionId)
     expect(
-      beforeDispatch.value.events
+      beforeDispatch
         .filter(
           (event) =>
             isKernelEvent(event) &&
@@ -1509,10 +1536,9 @@ describe("thread server handlers", () => {
       )
       .toBe(true)
     expect(modelCalls).toBe(1)
-    const afterDispatch = await handlers.readSessionEvents({ sessionId })
-    if (!afterDispatch.ok) throw new Error(afterDispatch.error.message)
+    const afterDispatch = await journalDisplayEvents(store, sessionId)
     expect(
-      afterDispatch.value.events.filter(
+      afterDispatch.filter(
         (event) =>
           isKernelEvent(event) &&
           event.type === "input.admitted" &&
@@ -1938,11 +1964,20 @@ describe("thread server handlers", () => {
       delivered.indexOf("turn.completed"),
     )
 
-    const events = await handlers.readSessionEvents({ sessionId })
-    if (!events.ok) throw new Error(events.error.message)
-    const snapshots = events.value.events.filter(
-      (event) => event.type === "context.tokens",
-    )
+    const history = await handlers.listCompletedTurns({
+      sessionId,
+      view: "summary",
+      limit: 10,
+    })
+    if (!history.ok) throw new Error(history.error.message)
+    expect(history.value.contextTokens).toEqual({
+      activeContextTokens: 12,
+      capacityTokens: 1_050_000,
+      provider: "openai",
+      model: "gpt-6-sol",
+    })
+    const events = await journalDisplayEvents(store, sessionId)
+    const snapshots = events.filter((event) => event.type === "context.tokens")
     expect(snapshots).toEqual([
       expect.objectContaining({
         data: {
@@ -2029,10 +2064,9 @@ describe("thread server handlers", () => {
       answerItemIds: expect.any(Array),
     })
     expect(outcomes).toEqual([expected])
-    const replay = await handlers.readSessionEvents({ sessionId })
-    if (!replay.ok) throw new Error(replay.error.message)
+    const replay = await completedTurnEvents(handlers, sessionId)
     expect(
-      replay.value.events.find(
+      replay.find(
         (event) => isKernelEvent(event) && event.type === "turn.completed",
       ),
     ).toMatchObject({
@@ -2155,15 +2189,14 @@ describe("thread server handlers", () => {
     )
 
     store.readThread = originalRead
-    const replay = await handlers.readSessionEvents({ sessionId })
-    if (!replay.ok) throw new Error(replay.error.message)
+    const replay = await journalDisplayEvents(store, sessionId)
     expect(durable).toEqual(
-      replay.value.events
+      replay
         .filter(({ seq }) => seq > 1)
         .map(({ seq, type }) => ({ seq, type })),
     )
     expect(
-      replay.value.events.find(
+      replay.find(
         (event) => isKernelEvent(event) && event.type === "turn.completed",
       ),
     ).toMatchObject({
@@ -2173,7 +2206,7 @@ describe("thread server handlers", () => {
       },
     })
     expect(
-      replay.value.events.find(
+      replay.find(
         (event) =>
           isKernelEvent(event) &&
           event.type === "item.completed" &&

@@ -29,11 +29,17 @@ describe("stored input recovery", () => {
     expect(queued?.input.content).toEqual(f.expected)
     const detail = await f.handlers.readSession({ sessionId: f.id })
     expect(detail).toMatchObject({ ok: true })
-    const events = await f.handlers.readSessionEvents({ sessionId: f.id })
-    if (!events.ok) throw new Error(events.error.message)
-    const admission = events.value.events.find(
-      (event) => event.type === "input.admitted",
-    )
+    const history = await f.handlers.listCompletedTurns({
+      sessionId: f.id,
+      view: "summary",
+      limit: 10,
+    })
+    if (!history.ok) throw new Error(history.error.message)
+    if (history.value.view !== "summary")
+      throw new Error("Expected turn summaries")
+    const admission = history.value.turns
+      .flatMap((turn) => turn.events)
+      .find((event) => event.type === "input.admitted")
     expect(admission).toMatchObject({ data: { content: f.expected } })
     const retry = await f.handlers.admitInput({
       sessionId: f.id,

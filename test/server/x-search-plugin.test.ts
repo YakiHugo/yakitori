@@ -198,8 +198,20 @@ it("adds X search to a running non-Grok session, uses a renewed login and accoun
   expect(messages).toContain("The release shipped.")
   expect(messages).toContain("https://x.com/i/status/123")
   expect(messages).not.toContain("renewed-token")
-  const replay = await f.app.handlers.readSessionEvents({
+  const turns = await f.app.handlers.listCompletedTurns({
     sessionId: f.sessionId,
+    view: "summary",
+    limit: 10,
+  })
+  if (!turns.ok) throw new Error(turns.error.message)
+  const turnId = turns.value.turns.find(
+    (turn) => turn.activityCount > 0,
+  )?.turnId
+  if (turnId === undefined) throw new Error("Missing search turn")
+  const replay = await f.app.handlers.readDisplayActivity({
+    sessionId: f.sessionId,
+    rolloutId: turns.value.rolloutId,
+    turnId,
   })
   if (!replay.ok) throw new Error(replay.error.message)
   expect(replay.value.events).toContainEqual(

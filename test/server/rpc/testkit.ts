@@ -275,7 +275,6 @@ export function createFakeHandlers(
         permissionRequestId: "perm_1",
         behavior: "allow" as const,
       }),
-    readSessionEvents: async () => okResult({ events: [] }),
     listCompletedTurns: async (input) => {
       const request = input as {
         view?: "summary" | "outline"

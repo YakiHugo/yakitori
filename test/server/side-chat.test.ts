@@ -136,12 +136,19 @@ it("reopens a side chat after restart and preserves inherited attachments after 
     value(await app.handlers.deleteSession({ sessionId: parent }))
     expect(value(await app.handlers.forkSide(draft)).sessionId).toBe(sessionId)
     const history = value(
-      await app.handlers.readSessionEvents({ sessionId }),
-    ).events
-    const inherited = history.find(
-      (event) =>
-        event.type === "input.admitted" && event.data.requestId === "parent",
+      await app.handlers.listCompletedTurns({
+        sessionId,
+        view: "summary",
+        limit: 100,
+      }),
     )
+    if (history.view !== "summary") throw new Error("Expected turn summaries")
+    const inherited = history.turns
+      .flatMap((turn) => turn.events)
+      .find(
+        (event) =>
+          event.type === "input.admitted" && event.data.requestId === "parent",
+      )
     if (
       inherited?.type !== "input.admitted" ||
       !inherited.data.content.attachments[0]

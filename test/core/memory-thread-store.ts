@@ -2,8 +2,6 @@ import { DatabaseSync } from "node:sqlite"
 import { SessionSidebarStore } from "../../src/server/session-sidebar-store.ts"
 import { modelContextAt } from "../../src/core/thread-history.ts"
 import {
-  displayPageBytes,
-  displayPageRecords,
   displayRecord,
   selectDisplayWindow,
 } from "../../src/core/display-window.ts"
@@ -35,7 +33,6 @@ import type {
   PrepareForkInput,
   RevertThreadInput,
   RevertThreadResult,
-  ThreadEventRead,
   ThreadInputAdmissionsRead,
   ThreadStore,
   ThreadStoreListInput,
@@ -480,47 +477,6 @@ export class MemoryThreadStore implements ThreadStore {
 
   async readDisplayActivity() {
     return undefined
-  }
-
-  async readThreadEvents(
-    threadId: string,
-    input: Readonly<{ after: number; through?: number; limit: number }>,
-  ): Promise<ThreadEventRead | undefined> {
-    const thread = this.#threads.get(threadId)
-    if (thread === undefined) return undefined
-    const endSeq = thread.rollout.at(-1)?.seq ?? 0
-    const through = Math.min(input.through ?? endSeq, endSeq)
-    const matching = thread.rollout.flatMap((record) =>
-      record.seq > input.after &&
-      record.seq <= through &&
-      record.item.type !== "turn_context"
-        ? record.item.type === "session_meta"
-          ? [record]
-          : (displayRecord(record) ?? [])
-        : [],
-    )
-    const records: StoredRolloutItem[] = []
-    let bytes = 0
-    for (const record of matching) {
-      const size = Buffer.byteLength(JSON.stringify(record))
-      if (
-        records.length > 0 &&
-        (records.length >= Math.min(input.limit, displayPageRecords) ||
-          bytes + size > displayPageBytes)
-      )
-        break
-      records.push(record)
-      bytes += size
-    }
-    const hasMore = records.length < matching.length
-    const last = records.at(-1)
-    return structuredClone({
-      metadata: thread.metadata,
-      records,
-      endSeq,
-      hasMore,
-      nextAfter: hasMore && last !== undefined ? last.seq : through,
-    })
   }
 
   async readInputAdmissions(

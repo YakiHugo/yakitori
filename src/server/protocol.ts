@@ -27,7 +27,6 @@ export {
   type ApiProviderSummary,
   type ApiRateLimits,
   type ApiReadGoalResponse,
-  type ApiReadSessionEventsResponse,
   type ApiReadSessionRequest,
   type ApiReadSessionResponse,
   type ApiReadSubscriptionRequest,

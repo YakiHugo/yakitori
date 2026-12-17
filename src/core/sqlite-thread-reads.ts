@@ -3,11 +3,8 @@ import type { StoredThread } from "./rollout.ts"
 import type { HistoryLocation } from "../protocol/application.ts"
 import { advanceThreadModelRouting } from "./thread-model-routing.ts"
 import type { SqliteSessionProjections } from "./sqlite-session-projections.ts"
-import {
-  sessionHeader,
-  type SqliteSessionJournal,
-} from "./sqlite-session-journal.ts"
-import { eventsFromRecords, windowFromRecords } from "./thread-history.ts"
+import type { SqliteSessionJournal } from "./sqlite-session-journal.ts"
+import { windowFromRecords } from "./thread-history.ts"
 import { startAfterThreadCursor, threadCursor } from "./thread-search.ts"
 import { advanceThreadStatus } from "./thread-status.ts"
 import type {
@@ -200,42 +197,6 @@ export abstract class SqliteThreadReads {
         : { rolloutId, seq: 1, turns: [] }
     }
     return this.indexes.history.readCompletedTurns(id, query)
-  }
-  async readThreadEvents(
-    id: string,
-    input: { after: number; through?: number; limit: number },
-  ) {
-    if (
-      !Number.isSafeInteger(input.after) ||
-      input.after < -1 ||
-      !Number.isSafeInteger(input.limit) ||
-      input.limit < 1 ||
-      (input.through !== undefined &&
-        (!Number.isSafeInteger(input.through) || input.through < input.after))
-    )
-      throw new Error("Invalid Thread event range.")
-    this.assertOpen()
-    const staged = this.staged.get(id)
-    if (staged) return eventsFromRecords(staged, input)
-    const metadata = this.journal.head(id)
-    if (!metadata) return undefined
-    const endSeq = this.indexes.history.readSummary(id)?.seq ?? 0
-    const through = Math.max(
-      input.after,
-      Math.min(input.through ?? endSeq, endSeq),
-    )
-    const page = this.indexes.history.readThreadEvents(id, {
-      ...input,
-      through,
-    })
-    return input.after < 0 && through >= 0
-      ? eventsFromRecords(
-          { metadata, rollout: [sessionHeader(metadata), ...page.records] },
-          input,
-          endSeq,
-          page.hasMore,
-        )
-      : { ...page, metadata, endSeq }
   }
   async readInputAdmissions(id: string, requestIds: readonly string[]) {
     const metadata = this.journal.head(id)

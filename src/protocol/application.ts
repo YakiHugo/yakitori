@@ -1,6 +1,5 @@
 import type { AgentSummary } from "./agents.ts"
 import type {
-  AppSessionEventEnvelope,
   EventEnvelope,
   EventMetadata,
   InputRole,
@@ -445,11 +444,6 @@ export type ApiResolvePermissionResponse = {
   readonly turnId: string
   readonly permissionRequestId: string
   readonly behavior: "allow" | "deny"
-}
-
-export type ApiReadSessionEventsResponse = {
-  readonly events: readonly AppSessionEventEnvelope[]
-  readonly nextAfter?: number
 }
 
 export type SideChatAnchor = Readonly<{

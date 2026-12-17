@@ -790,7 +790,6 @@ describe("session history reset", () => {
       sendRequest,
       handlers: createFakeHandlers({
         readSession: async () => okResult({ session: await snapshot() }),
-        readSessionEvents: async () => okResult({ events: [] }),
       }),
     })
     const initial = await subscriptions.open({
