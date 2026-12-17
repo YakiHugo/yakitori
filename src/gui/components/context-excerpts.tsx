@@ -13,21 +13,25 @@ import { ExcerptCommentEditor } from "./excerpt-comment-editor.tsx"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import {
   type ExcerptEditRequest,
+  type ExcerptTone,
   editExcerptEvent,
   findContextSource,
   resolveExcerptRange,
   scrollToContextSource,
+  setExcerptPreview,
   visibleExcerptRectangles,
 } from "./excerpt-source.tsx"
 
 export function ContextExcerpts({
   excerpts,
   ownerId,
+  tone = "main",
   onRemove,
   onChange,
 }: Readonly<{
   excerpts: readonly ContextExcerpt[]
   ownerId?: string | undefined
+  tone?: ExcerptTone | undefined
   onRemove?(id: string): void
   onChange?(excerpt: ContextExcerpt): void
 }>) {
@@ -38,7 +42,9 @@ export function ContextExcerpts({
     originalComment: string | undefined
     creating?: boolean
   }>()
+  const [hoveredId, setHoveredId] = useState<string>()
   const [position, setPosition] = useState({ top: 0, left: 0 })
+  const previewToken = useRef(Symbol("excerpt-preview"))
   const container = useRef<HTMLDivElement>(null)
   const editable = onChange !== undefined
   const trigger = useRef<HTMLButtonElement>(null)
@@ -106,6 +112,19 @@ export function ContextExcerpts({
     if (editing && !active) setEditing(undefined)
     if (!excerpts.length) setSummary(undefined)
   }, [editing, active, excerpts.length])
+  const previewExcerptId = active?.id ?? (open ? hoveredId : undefined)
+  useEffect(() => {
+    setExcerptPreview(
+      previewToken.current,
+      ownerId && previewExcerptId
+        ? { ownerId, excerptId: previewExcerptId }
+        : undefined,
+    )
+  }, [ownerId, previewExcerptId])
+  useEffect(
+    () => () => setExcerptPreview(previewToken.current, undefined),
+    [],
+  )
   useLayoutEffect(() => {
     if (!open) return
     const place = () => {
@@ -221,6 +240,7 @@ export function ContextExcerpts({
   return (
     <div
       data-excerpt-ui=""
+      data-excerpt-tone={tone}
       ref={container}
       className={`context-excerpts${onRemove ? "" : " context-excerpts-readonly"}`}
     >
@@ -249,6 +269,7 @@ export function ContextExcerpts({
         ? createPortal(
             <div
               data-excerpt-ui=""
+              data-excerpt-tone={tone}
               ref={popover}
               className={`context-excerpt-popover ${active ? "context-excerpt-editor" : "context-excerpt-summary"}`}
               role="dialog"
@@ -294,7 +315,15 @@ export function ContextExcerpts({
                     const located =
                       source && resolveExcerptRange(source, excerpt)
                     return (
-                      <li key={excerpt.id}>
+                      <li
+                        key={excerpt.id}
+                        onMouseEnter={() => setHoveredId(excerpt.id)}
+                        onMouseLeave={() =>
+                          setHoveredId((current) =>
+                            current === excerpt.id ? undefined : current,
+                          )
+                        }
+                      >
                         <div className="context-excerpt-heading">
                           <span className="context-excerpt-number">
                             {index + 1}

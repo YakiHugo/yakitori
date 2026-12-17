@@ -118,23 +118,25 @@ test("shows ACP images and resources live and after reopening", async ({
         .getByText("Engine received the quote.", { exact: true }),
     ).toBeVisible()
     await expect(draftMarker).toHaveCount(0)
+    await expect(
+      page.getByRole("button", { name: "Open excerpt 1 in Annotations" }),
+    ).toHaveCount(0)
     await page
       .getByRole("button", { name: "1 annotation", exact: true })
       .click()
     await page
       .getByRole("button", { name: "Go to source for excerpt 1" })
       .click()
-    await page
-      .getByRole("button", { name: "Open excerpt 1 in Annotations" })
-      .click()
     await expect(
-      page.getByRole("dialog", { name: "Annotations" }),
-    ).toBeVisible()
-    await page.keyboard.press("Escape")
+      page.getByRole("button", { name: "Open excerpt 1 in Annotations" }),
+    ).toHaveCount(0)
     const port = new URL(server.url).port
     await server.stop()
     server = await start(port)
     await page.reload()
+    await expect(
+      page.getByRole("button", { name: "Open excerpt 1 in Annotations" }),
+    ).toHaveCount(0)
     await checkImage(history, false)
     await checkSources()
     const reopened = history.filter({

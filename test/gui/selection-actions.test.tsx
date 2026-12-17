@@ -297,21 +297,36 @@ it("edits and clears comments without a mounted source, and Escape discards an u
   expect(screen.queryByText("Saved feedback")).toBeNull()
 })
 
-it("opens the same editor from the source marker and removes its derived highlight with the excerpt", async () => {
+it("highlights the passage only while editing or hovering the source marker and removes the marker with the excerpt", async () => {
   render(<Draft />)
   const user = userEvent.setup()
-  await user.click(
-    screen.getByRole("button", { name: "Open excerpt 1 in main conversation" }),
-  )
+  const marker = screen.getByRole("button", {
+    name: "Open excerpt 1 in main conversation",
+  })
+  expect(document.querySelector(".excerpt-highlight")).toBeNull()
+  await user.hover(marker)
+  expect(document.querySelector(".excerpt-highlight")).not.toBeNull()
+  await user.unhover(marker)
+  expect(document.querySelector(".excerpt-highlight")).toBeNull()
+  await user.click(marker)
   expect(document.activeElement).toBe(screen.getByRole("textbox"))
+  expect(document.querySelector(".excerpt-highlight")).not.toBeNull()
   await user.type(screen.getByRole("textbox"), "Feedback")
   await user.keyboard("{Enter}")
-  expect(document.querySelector(".excerpt-highlight")).not.toBeNull()
+  expect(document.querySelector(".excerpt-highlight")).toBeNull()
+  expect(
+    screen.getByRole("button", { name: "Open excerpt 1 in main conversation" }),
+  ).toBeDefined()
   await user.click(screen.getByRole("button", { name: "1 annotation" }))
   await user.click(screen.getByRole("button", { name: "Remove excerpt 1" }))
   await waitFor(() =>
-    expect(document.querySelector(".excerpt-highlight")).toBeNull(),
+    expect(
+      screen.queryByRole("button", {
+        name: "Open excerpt 1 in main conversation",
+      }),
+    ).toBeNull(),
   )
+  expect(document.querySelector(".excerpt-highlight")).toBeNull()
 })
 
 it("scopes source edit requests to one draft even when two drafts reference the same excerpt ID", async () => {
@@ -433,4 +448,173 @@ it("captures UTF-16 offsets in user message text containing Unicode", async () =
   expect(resolveExcerptRange(element, captured)?.toString()).toBe(
     "Selected 😀 passage",
   )
+})
+
+it("separates main and side chat excerpts across tones and highlights passages only on hover or preview", async () => {
+  const user = userEvent.setup()
+  const sideExcerpt: ContextExcerpt = {
+    id: "excerpt_side",
+    text: "useful explanation",
+    source,
+    anchor: { startOffset: 2, endOffset: 20 },
+  }
+  const { rerender, unmount } = render(
+    <>
+      <p {...contextSourceAttributes(source)}>A useful explanation.</p>
+      <ContextExcerpts
+        ownerId="main"
+        tone="main"
+        excerpts={[excerpt]}
+        onRemove={() => {}}
+      />
+      <ContextExcerpts
+        ownerId="side"
+        tone="side"
+        excerpts={[sideExcerpt]}
+        onRemove={() => {}}
+      />
+      <ExcerptSourceLayer
+        items={[
+          {
+            excerpt,
+            ownerId: "main",
+            number: 1,
+            conversation: "main conversation",
+            tone: "main",
+          },
+          {
+            excerpt: sideExcerpt,
+            ownerId: "side",
+            number: 1,
+            conversation: "Side chat",
+            tone: "side",
+          },
+        ]}
+      />
+    </>,
+  )
+  const mainMarker = screen.getByRole("button", {
+    name: "Open excerpt 1 in main conversation",
+  })
+  const sideMarker = screen.getByRole("button", {
+    name: "Open excerpt 1 in Side chat",
+  })
+  expect(mainMarker.getAttribute("data-excerpt-tone")).toBe("main")
+  expect(sideMarker.getAttribute("data-excerpt-tone")).toBe("side")
+  expect(document.querySelector(".excerpt-highlight")).toBeNull()
+
+  await user.hover(mainMarker)
+  expect(
+    document
+      .querySelector('.excerpt-highlight[data-excerpt-tone="main"]')
+      ?.getAttribute("data-excerpt-tone"),
+  ).toBe("main")
+  expect(
+    document.querySelector('.excerpt-highlight[data-excerpt-tone="side"]'),
+  ).toBeNull()
+
+  await user.hover(sideMarker)
+  expect(
+    document
+      .querySelector('.excerpt-highlight[data-excerpt-tone="side"]')
+      ?.getAttribute("data-excerpt-tone"),
+  ).toBe("side")
+  expect(
+    document.querySelector('.excerpt-highlight[data-excerpt-tone="main"]'),
+  ).toBeNull()
+  await user.unhover(sideMarker)
+  expect(document.querySelector(".excerpt-highlight")).toBeNull()
+
+  const [mainPill, sidePill] = screen.getAllByRole("button", {
+    name: "1 annotation",
+  })
+  expect(
+    mainPill?.closest(".context-excerpts")?.getAttribute("data-excerpt-tone"),
+  ).toBe("main")
+  expect(
+    sidePill?.closest(".context-excerpts")?.getAttribute("data-excerpt-tone"),
+  ).toBe("side")
+  if (!sidePill) throw new Error("Missing side annotation pill")
+  await user.click(sidePill)
+  const dialog = screen.getByRole("dialog", { name: "Annotations" })
+  expect(dialog.getAttribute("data-excerpt-tone")).toBe("side")
+  await user.hover(within(dialog).getByRole("listitem"))
+  expect(
+    document.querySelector('.excerpt-highlight[data-excerpt-tone="side"]'),
+  ).not.toBeNull()
+  await user.keyboard("{Escape}")
+  expect(document.querySelector(".excerpt-highlight")).toBeNull()
+
+  const registered = new Map<string, Set<Range>>()
+  class FakeHighlight extends Set<Range> {
+    constructor(...ranges: Range[]) {
+      super(ranges)
+    }
+  }
+  const previousHighlight = globalThis.Highlight
+  const previousCss = globalThis.CSS
+  Object.defineProperty(globalThis, "Highlight", {
+    configurable: true,
+    value: FakeHighlight,
+  })
+  Object.defineProperty(globalThis, "CSS", {
+    configurable: true,
+    value: { highlights: registered },
+  })
+  try {
+    rerender(
+      <>
+        <p {...contextSourceAttributes(source)}>A useful explanation.</p>
+        <ExcerptSourceLayer
+          items={[
+            {
+              excerpt,
+              ownerId: "main",
+              number: 1,
+              conversation: "main conversation",
+              tone: "main",
+            },
+            {
+              excerpt: sideExcerpt,
+              ownerId: "side",
+              number: 1,
+              conversation: "Side chat",
+              tone: "side",
+            },
+          ]}
+        />
+      </>,
+    )
+    expect(registered.size).toBe(0)
+    await user.hover(
+      screen.getByRole("button", {
+        name: "Open excerpt 1 in main conversation",
+      }),
+    )
+    expect(registered.get("yakitori-excerpts")?.size).toBe(1)
+    expect(registered.has("yakitori-excerpts-side")).toBe(false)
+    await user.hover(
+      screen.getByRole("button", { name: "Open excerpt 1 in Side chat" }),
+    )
+    expect(registered.has("yakitori-excerpts")).toBe(false)
+    expect(registered.get("yakitori-excerpts-side")?.size).toBe(1)
+    rerender(
+      <>
+        <p {...contextSourceAttributes(source)}>A useful explanation.</p>
+        <ExcerptSourceLayer items={[]} />
+      </>,
+    )
+    expect(registered.has("yakitori-excerpts")).toBe(false)
+    expect(registered.has("yakitori-excerpts-side")).toBe(false)
+    unmount()
+  } finally {
+    Object.defineProperty(globalThis, "Highlight", {
+      configurable: true,
+      value: previousHighlight,
+    })
+    Object.defineProperty(globalThis, "CSS", {
+      configurable: true,
+      value: previousCss,
+    })
+  }
 })

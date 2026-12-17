@@ -65,7 +65,6 @@ import {
   type ExcerptHighlight,
   ExcerptSourceLayer,
   findContextSource,
-  messageExcerptOwner,
   requestExcerptEdit,
   revealContextSourceEvent,
 } from "./excerpt-source.tsx"
@@ -363,9 +362,6 @@ export function WorkspaceFrame({
   const externalDraftExcerpts = useEngineStore(
     (state) => state.draft.references,
   )
-  const externalEntries = useEngineStore(
-    (state) => state.view?.executionView.entries,
-  )
   const [returnExcerpt, setReturnExcerpt] = useState<ExcerptHighlight>()
   const externalCwd = useEngineStore(
     (state) =>
@@ -643,21 +639,23 @@ export function WorkspaceFrame({
               ? { ...origin, id: source.sessionId }
               : undefined)
           if (!origin || !target || target.id === origin.id) return
-          if (backlink)
-            setReturnExcerpt({
-              ...backlink,
-              onActivate: () => {
-                void selectEngineSession(origin).then(() => {
-                  requestAnimationFrame(() =>
-                    requestExcerptEdit({
-                      ownerId: backlink.ownerId,
-                      excerptId: backlink.excerpt.id,
-                    }),
-                  )
-                })
-              },
-            })
           void selectEngineSession(target).then(() => {
+            if (useEngineStore.getState().sessionId !== target.id) return
+            if (backlink)
+              setReturnExcerpt({
+                ...backlink,
+                onActivate: () => {
+                  setReturnExcerpt(undefined)
+                  void selectEngineSession(origin).then(() => {
+                    requestAnimationFrame(() =>
+                      requestExcerptEdit({
+                        ownerId: backlink.ownerId,
+                        excerptId: backlink.excerpt.id,
+                      }),
+                    )
+                  })
+                },
+              })
             requestAnimationFrame(() =>
               findContextSource(source)?.scrollIntoView(options),
             )
@@ -668,6 +666,16 @@ export function WorkspaceFrame({
     window.addEventListener(revealContextSourceEvent, reveal)
     return () => window.removeEventListener(revealContextSourceEvent, reveal)
   }, [external, cwd])
+
+  useEffect(() => {
+    if (
+      returnExcerpt &&
+      (!external ||
+        returnExcerpt.excerpt.source.kind !== "message" ||
+        externalSessionId !== returnExcerpt.excerpt.source.sessionId)
+    )
+      setReturnExcerpt(undefined)
+  }, [external, externalSessionId, returnExcerpt])
 
   useLayoutEffect(() => {
     const workspace = useWorkspaceStore.getState()
@@ -1317,24 +1325,8 @@ export function WorkspaceFrame({
               conversation: external
                 ? t("engine conversation")
                 : t("main conversation"),
+              tone: "main" as const,
             })),
-            ...(external && externalSessionId
-              ? (externalEntries?.flatMap((entry) =>
-                  entry.kind === "user_input"
-                    ? (entry.contextAttachments ?? []).map(
-                        (excerpt, index) => ({
-                          excerpt,
-                          number: index + 1,
-                          ownerId: messageExcerptOwner(
-                            externalSessionId,
-                            entry.inputId,
-                          ),
-                          conversation: t("Annotations"),
-                        }),
-                      )
-                    : [],
-                ) ?? [])
-              : []),
             ...(external &&
             returnExcerpt?.excerpt.source.kind === "message" &&
             returnExcerpt.excerpt.source.sessionId === externalSessionId
@@ -1347,6 +1339,7 @@ export function WorkspaceFrame({
                     number: index + 1,
                     ownerId: `side:${tab.id}`,
                     conversation: workspaceTabPresentation(tab, t).label,
+                    tone: "side" as const,
                   }))
                 : [],
             ),

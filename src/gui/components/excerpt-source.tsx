@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import type {
   ContextExcerpt,
@@ -7,8 +7,56 @@ import type {
 import { useTranslation } from "../i18n/use-translation.ts"
 
 export const editExcerptEvent = "yakitori:edit-excerpt"
-const highlightName = "yakitori-excerpts"
+const mainHighlightName = "yakitori-excerpts"
+const sideHighlightName = "yakitori-excerpts-side"
+export type ExcerptTone = "main" | "side"
 export const revealContextSourceEvent = "yakitori:reveal-context-source"
+
+type ExcerptPreviewTarget = Readonly<{
+  ownerId: string
+  excerptId: string
+}>
+
+const previewTargets = new Map<symbol, ExcerptPreviewTarget>()
+const previewListeners = new Set<() => void>()
+let previewSnapshot: readonly ExcerptPreviewTarget[] = []
+
+export function setExcerptPreview(
+  token: symbol,
+  target: ExcerptPreviewTarget | undefined,
+) {
+  const previous = previewTargets.get(token)
+  if (
+    previous?.ownerId === target?.ownerId &&
+    previous?.excerptId === target?.excerptId
+  )
+    return
+  if (target) previewTargets.set(token, target)
+  else previewTargets.delete(token)
+  previewSnapshot = Array.from(previewTargets.values())
+  for (const listener of previewListeners) listener()
+}
+
+function subscribeExcerptPreviews(listener: () => void) {
+  previewListeners.add(listener)
+  return () => {
+    previewListeners.delete(listener)
+  }
+}
+
+function getExcerptPreviews() {
+  return previewSnapshot
+}
+
+function matchesExcerptPreview(
+  previews: readonly ExcerptPreviewTarget[],
+  ownerId: string,
+  excerptId: string,
+) {
+  return previews.some(
+    (target) => target.ownerId === ownerId && target.excerptId === excerptId,
+  )
+}
 export type ContextSourceNavigation = Readonly<{
   source: ContextSource
   options: ScrollIntoViewOptions
@@ -146,6 +194,7 @@ export type ExcerptHighlight = Readonly<{
   ownerId: string
   number: number
   conversation: string
+  tone?: ExcerptTone | undefined
   onActivate?: () => void
 }>
 
@@ -158,8 +207,14 @@ export function ExcerptSourceLayer({
 }: Readonly<{ items: readonly ExcerptHighlight[] }>) {
   const { t } = useTranslation()
   const [located, setLocated] = useState<
-    (ExcerptHighlight & { rectangles: Rect[] })[]
+    (ExcerptHighlight & { key: string; range: Range; rectangles: Rect[] })[]
   >([])
+  const [hoveredKey, setHoveredKey] = useState<string>()
+  const previews = useSyncExternalStore(
+    subscribeExcerptPreviews,
+    getExcerptPreviews,
+    getExcerptPreviews,
+  )
   const supportsHighlight =
     typeof Highlight !== "undefined" &&
     typeof CSS !== "undefined" &&
@@ -167,12 +222,12 @@ export function ExcerptSourceLayer({
   useEffect(() => {
     if (!items.length) {
       setLocated([])
+      setHoveredKey(undefined)
       return
     }
     let frame = 0
     const observedSources = new Set<HTMLElement>()
     const measure = () => {
-      const ranges: Range[] = []
       const sources = new Set<HTMLElement>()
       const next = items.flatMap((item) => {
         const { excerpt } = item
@@ -180,16 +235,15 @@ export function ExcerptSourceLayer({
         if (source) sources.add(source)
         const range = source && resolveExcerptRange(source, excerpt)
         if (!source || !range) return []
-        ranges.push(range)
         return [
           {
             ...item,
+            key: `${item.ownerId}:${excerpt.id}`,
+            range,
             rectangles: visibleExcerptRectangles(range, source),
           },
         ]
       })
-      if (supportsHighlight)
-        CSS.highlights.set(highlightName, new Highlight(...ranges))
       for (const source of observedSources) {
         if (!sources.has(source)) {
           resizeObserver.unobserve(source)
@@ -239,14 +293,48 @@ export function ExcerptSourceLayer({
       resizeObserver.disconnect()
       window.removeEventListener("resize", schedule)
       document.removeEventListener("scroll", schedule, true)
-      if (supportsHighlight) CSS.highlights.delete(highlightName)
     }
-  }, [items, supportsHighlight])
+  }, [items])
+  useEffect(() => {
+    if (hoveredKey && !located.some((item) => item.key === hoveredKey))
+      setHoveredKey(undefined)
+  }, [hoveredKey, located])
+  useEffect(() => {
+    if (!supportsHighlight) return
+    const mainRanges: Range[] = []
+    const sideRanges: Range[] = []
+    for (const item of located) {
+      if (
+        item.key !== hoveredKey &&
+        !matchesExcerptPreview(previews, item.ownerId, item.excerpt.id)
+      )
+        continue
+      ;(item.tone === "side" ? sideRanges : mainRanges).push(item.range)
+    }
+    if (mainRanges.length)
+      CSS.highlights.set(mainHighlightName, new Highlight(...mainRanges))
+    else CSS.highlights.delete(mainHighlightName)
+    if (sideRanges.length)
+      CSS.highlights.set(sideHighlightName, new Highlight(...sideRanges))
+    else CSS.highlights.delete(sideHighlightName)
+    return () => {
+      if (typeof CSS !== "undefined" && CSS.highlights) {
+        CSS.highlights.delete(mainHighlightName)
+        CSS.highlights.delete(sideHighlightName)
+      }
+    }
+  }, [located, hoveredKey, previews, supportsHighlight])
+
+  const activeLocated = located.filter(
+    (item) =>
+      item.key === hoveredKey ||
+      matchesExcerptPreview(previews, item.ownerId, item.excerpt.id),
+  )
 
   // References to the same passage share a row so every numbered marker remains reachable.
   const markerGroups = new Map<
     string,
-    { top: number; left: number; items: ExcerptHighlight[] }
+    { top: number; left: number; items: (ExcerptHighlight & { key: string })[] }
   >()
   for (const item of located) {
     if (!item.rectangles.length) continue
@@ -264,11 +352,12 @@ export function ExcerptSourceLayer({
   return createPortal(
     <div data-excerpt-ui="" className="excerpt-source-layer">
       {!supportsHighlight
-        ? located.flatMap(({ excerpt, ownerId, rectangles }) =>
+        ? activeLocated.flatMap(({ excerpt, ownerId, tone, rectangles }) =>
             rectangles.map((rect) => (
               <span
                 key={`${ownerId}:${excerpt.id}:${rect.top}:${rect.left}:${rect.width}:${rect.height}`}
                 className="excerpt-highlight"
+                data-excerpt-tone={tone ?? "main"}
                 style={rect}
               />
             )),
@@ -292,15 +381,36 @@ export function ExcerptSourceLayer({
           }}
         >
           {items.map(
-            ({ excerpt, ownerId, number, conversation, onActivate }) => (
+            ({
+              key: itemKey,
+              excerpt,
+              ownerId,
+              number,
+              conversation,
+              tone,
+              onActivate,
+            }) => (
               <button
-                key={`${ownerId}:${excerpt.id}`}
+                key={itemKey}
                 type="button"
                 className="excerpt-marker"
+                data-excerpt-tone={tone ?? "main"}
                 aria-label={t("Open excerpt {0} in {1}", number, conversation)}
                 title={[conversation, excerpt.comment]
                   .filter(Boolean)
                   .join(" · ")}
+                onMouseEnter={() => setHoveredKey(itemKey)}
+                onMouseLeave={() =>
+                  setHoveredKey((current) =>
+                    current === itemKey ? undefined : current,
+                  )
+                }
+                onFocus={() => setHoveredKey(itemKey)}
+                onBlur={() =>
+                  setHoveredKey((current) =>
+                    current === itemKey ? undefined : current,
+                  )
+                }
                 onClick={
                   onActivate ??
                   (() => requestExcerptEdit({ ownerId, excerptId: excerpt.id }))

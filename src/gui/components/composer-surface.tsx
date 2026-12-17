@@ -53,6 +53,7 @@ import {
 } from "./composer-suggestions.tsx"
 import { ContextExcerpts } from "./context-excerpts.tsx"
 import { DictationBar, DictationButton } from "./dictation-bar.tsx"
+import type { ExcerptTone } from "./excerpt-source.tsx"
 import { ComposerNoticeTray, type NoticeItem } from "./notice-primitives.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
 import { openPdfAttachment, PdfAttachmentCard } from "./pdf-attachment.tsx"
@@ -84,6 +85,7 @@ export function ComposerSurface({
   editorKey,
   draft: parts,
   excerptOwnerId,
+  excerptTone,
   excerpts,
   sessionSkills,
   sessionSkillsError,
@@ -129,6 +131,7 @@ export function ComposerSurface({
   editorKey?: string | number | undefined
   draft: InputDraft
   excerptOwnerId?: string
+  excerptTone?: ExcerptTone | undefined
   excerpts: readonly ContextExcerpt[]
   sessionSkills: readonly ApiSkillSummary[]
   sessionSkillsError?: string | undefined
@@ -890,6 +893,7 @@ export function ComposerSurface({
               <ContextExcerpts
                 key={excerptOwnerId}
                 ownerId={excerptOwnerId}
+                tone={excerptTone}
                 excerpts={excerpts}
                 onRemove={removePromptExcerpt}
                 onChange={updatePromptExcerpt}
