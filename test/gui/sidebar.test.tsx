@@ -327,9 +327,10 @@ describe("sidebar", () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(
-      screen.getByRole("button", { name: "Session actions for fix the thing" }),
-    )
+    await user.pointer({
+      target: screen.getByRole("button", { name: "fix the thing" }),
+      keys: "[MouseRight]",
+    })
     await user.click(
       screen.getByRole("menuitem", { name: "Delete conversation" }),
     )
@@ -449,9 +450,10 @@ describe("sidebar", () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(
-      screen.getByRole("button", { name: "Session actions for fix the thing" }),
-    )
+    await user.pointer({
+      target: screen.getByRole("button", { name: "fix the thing" }),
+      keys: "[MouseRight]",
+    })
     await user.click(
       screen.getByRole("menuitem", { name: "Archive conversation" }),
     )
@@ -597,9 +599,10 @@ it("moves a conversation through a keyboard-accessible section submenu", async (
   })
   const user = userEvent.setup()
   render(<App />)
-  await user.click(
-    screen.getByRole("button", { name: "Session actions for My conversation" }),
-  )
+  await user.pointer({
+    target: screen.getByRole("button", { name: "My conversation" }),
+    keys: "[MouseRight]",
+  })
   screen.getByRole("menuitem", { name: "Move to section" }).focus()
   await user.keyboard("{ArrowRight}")
   expect(document.activeElement).toBe(

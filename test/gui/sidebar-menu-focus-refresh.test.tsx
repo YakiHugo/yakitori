@@ -50,9 +50,10 @@ afterEach(cleanup)
 it("preserves keyboard dismissal when a focused section disappears during refresh", async () => {
   const user = userEvent.setup()
   render(<SessionItems projectId="project_1" />)
-  await user.click(
-    screen.getByRole("button", { name: "Session actions for My conversation" }),
-  )
+  await user.pointer({
+    target: screen.getByRole("button", { name: "My conversation" }),
+    keys: "[MouseRight]",
+  })
   screen.getByRole("menuitem", { name: "Move to section" }).focus()
   await user.keyboard("{ArrowRight}{End}")
   expect(document.activeElement).toBe(
@@ -72,6 +73,6 @@ it("preserves keyboard dismissal when a focused section disappears during refres
     ).toBeNull(),
   )
   expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Session actions for My conversation" }),
+    screen.getByRole("button", { name: "My conversation" }),
   )
 })

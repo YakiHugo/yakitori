@@ -137,16 +137,19 @@ export function SidebarMenu({
   triggerContent,
   triggerClassName,
   triggerTitle,
+  showTrigger = true,
 }: Readonly<{
   label: string
   triggerContent?: ReactNode
   triggerClassName?: string
   triggerTitle?: string
+  showTrigger?: boolean
   items: readonly MenuItem[]
   children: ReactNode
 }>) {
   const owner = useId()
   const trigger = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
   const [anchor, setAnchor] = useState<{ x: number; y: number }>()
   const [closing, setClosing] = useState(false)
   const [submenu, setSubmenu] = useState<{
@@ -162,14 +165,16 @@ export function SidebarMenu({
       const next =
         document.querySelector<HTMLButtonElement>(
           `[data-menu-owner="${owner}"] button`,
-        ) ?? trigger.current
+        ) ??
+        trigger.current ??
+        returnFocus.current
       next?.focus()
     }
   }, [owner, submenu, submenuItem])
   const close = (restoreFocus = true) => {
     setSubmenu(undefined)
     setClosing(true)
-    if (restoreFocus) trigger.current?.focus()
+    if (restoreFocus) (trigger.current ?? returnFocus.current)?.focus()
   }
   useEffect(() => {
     if (!closing) return
@@ -220,34 +225,52 @@ export function SidebarMenu({
       className="contents"
       onContextMenu={(event) => {
         event.preventDefault()
+        const focusTarget =
+          event.target instanceof Element
+            ? event.target.closest<HTMLElement>("button, [tabindex]")
+            : null
+        returnFocus.current =
+          focusTarget ??
+          (document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null)
         setSubmenu(undefined)
         setClosing(false)
-        setAnchor({ x: event.clientX, y: event.clientY })
+        if (event.clientX === 0 && event.clientY === 0 && focusTarget) {
+          const rect = focusTarget.getBoundingClientRect()
+          setAnchor({ x: rect.left, y: rect.bottom + 4 })
+        } else {
+          setAnchor({ x: event.clientX, y: event.clientY })
+        }
       }}
     >
       {children}
-      <button
-        ref={trigger}
-        type="button"
-        className={
-          triggerClassName ??
-          (triggerContent ? "sidebar-brand" : "sidebar-icon sidebar-row-action")
-        }
-        aria-label={label}
-        title={triggerTitle}
-        aria-haspopup="menu"
-        aria-expanded={anchor !== undefined && !closing}
-        onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect()
-          if (anchor && !closing) close()
-          else {
-            setClosing(false)
-            setAnchor({ x: rect.left, y: rect.bottom + 4 })
+      {showTrigger && (
+        <button
+          ref={trigger}
+          type="button"
+          className={
+            triggerClassName ??
+            (triggerContent
+              ? "sidebar-brand"
+              : "sidebar-icon sidebar-row-action")
           }
-        }}
-      >
-        {triggerContent ?? <MoreHorizontal size={16} />}
-      </button>
+          aria-label={label}
+          title={triggerTitle}
+          aria-haspopup="menu"
+          aria-expanded={anchor !== undefined && !closing}
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect()
+            if (anchor && !closing) close()
+            else {
+              setClosing(false)
+              setAnchor({ x: rect.left, y: rect.bottom + 4 })
+            }
+          }}
+        >
+          {triggerContent ?? <MoreHorizontal size={16} />}
+        </button>
+      )}
       {anchor &&
         createPortal(
           <>

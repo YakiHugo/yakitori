@@ -62,9 +62,10 @@ it("preserves section identity when duplicate display labels reorder during live
   })
   const user = userEvent.setup()
   render(<SessionItems projectId="project_1" />)
-  await user.click(
-    screen.getByRole("button", { name: "Session actions for My conversation" }),
-  )
+  await user.pointer({
+    target: screen.getByRole("button", { name: "My conversation" }),
+    keys: "[MouseRight]",
+  })
   screen.getByRole("menuitem", { name: "Move to section" }).focus()
   await user.keyboard("{ArrowRight}")
   expect(screen.getAllByRole("menuitemradio", { name: "Work" })).toHaveLength(2)
