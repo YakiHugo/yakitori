@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import {
   nativeHelperBundles,
+  resolveLocalSigningIdentity,
   signDesktopApplication,
 } from "../src/desktop/app-signing.ts"
 import {
@@ -25,6 +26,7 @@ if (process.platform !== "darwin" || process.arch !== "arm64")
   )
 
 await withBuildCacheLock(desktopCacheDirectory, async () => {
+  const signing = await resolveLocalSigningIdentity()
   await buildDesktop()
   // Electron downloads its binary lazily; initialize it before resolving electronDist.
   await runBuild("pnpm", ["exec", "electron", "--version"])
@@ -117,7 +119,7 @@ await withBuildCacheLock(desktopCacheDirectory, async () => {
       ].map((path) => ({ path })),
       ...packageInputs(externalSources),
     ],
-    context: { nativeContext, buildIdentity },
+    context: { nativeContext, buildIdentity, signing },
     outputs: [
       application,
       join(application, "Contents/MacOS/Yakitori"),
@@ -162,7 +164,7 @@ await withBuildCacheLock(desktopCacheDirectory, async () => {
         `--config.electronVersion=${electron.version}`,
         `--config.mac.icon=${resolve("assets/app-icon/icon.icns")}`,
       ])
-      await signDesktopApplication(application)
+      await signDesktopApplication(application, signing.argument)
       await runBuild(process.execPath, ["scripts/verify-packaged-runtime.ts"])
     },
   })

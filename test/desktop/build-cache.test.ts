@@ -24,6 +24,10 @@ import {
   packageInputs,
   stagePackages,
 } from "../../scripts/lib/package-tree.ts"
+import {
+  defaultLocalSigningIdentity,
+  resolveConfiguredSigningIdentity,
+} from "../../src/desktop/app-signing.ts"
 import { electronAddonRebuildOptions } from "../../scripts/rebuild-electron-addons.ts"
 
 const exec = promisify(execFile)
@@ -361,5 +365,35 @@ test("Electron Rebuild discovers staged addons once and excludes identical ances
       "fs-ext",
       "node-pty",
     ])
+  })
+})
+
+test("resolved signing certificate fingerprint invalidates cached builds even when the identity name is unchanged", async () => {
+  await fixture(async (root) => {
+    const cache = join(root, "cache")
+    const input = join(root, "app.txt")
+    const output = join(root, "packaged.txt")
+    await writeFile(input, "same-bytes")
+    const stage = (fingerprintHex: string) =>
+      cachedBuild(cache, {
+        name: "package",
+        inputs: [{ path: input }],
+        context: {
+          signing: resolveConfiguredSigningIdentity(
+            [{ fingerprint: fingerprintHex, name: defaultLocalSigningIdentity }],
+            {},
+          ),
+        },
+        outputs: [output],
+        build: async () => {
+          await writeFile(output, fingerprintHex)
+        },
+      })
+    const first = "1111111111111111111111111111111111111111"
+    const second = "2222222222222222222222222222222222222222"
+    expect(await stage(first)).toBe("built")
+    expect(await stage(first)).toBe("hit")
+    expect(await stage(second)).toBe("built")
+    expect(await readFile(output, "utf8")).toBe(second)
   })
 })
