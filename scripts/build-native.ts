@@ -1,5 +1,6 @@
 import { copyFile, mkdir } from "node:fs/promises"
 import { join, resolve } from "node:path"
+import { resolveLocalSigningIdentity } from "../src/desktop/app-signing.ts"
 import { capture, runBuild } from "./lib/build-process.ts"
 
 const kind = process.argv[2]
@@ -32,11 +33,12 @@ await copyFile(
   join(contents, "MacOS", executable),
 )
 await copyFile(`native/${kind}/Info.plist`, join(contents, "Info.plist"))
+const signing = await resolveLocalSigningIdentity()
 await runBuild("/usr/bin/codesign", [
   "--force",
   "--sign",
-  process.env.YAKITORI_CODESIGN_IDENTITY ??
-    (process.env.CI === "true" ? "-" : "Yakitori Local Development"),
+  signing.argument,
+  "--timestamp=none",
   "--identifier",
   `com.yakitori.${kind}`,
   bundle,

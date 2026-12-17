@@ -1,5 +1,6 @@
 import { readdir, readFile, realpath } from "node:fs/promises"
 import { join, resolve } from "node:path"
+import { resolveLocalSigningIdentity } from "../src/desktop/app-signing.ts"
 import {
   cachedBuild,
   fingerprint,
@@ -90,6 +91,7 @@ export async function buildDesktop(): Promise<void> {
     },
   })
   if (process.platform === "darwin") {
+    const signing = await resolveLocalSigningIdentity()
     const swift = (await capture("swift", ["--version"])).stdout.trim()
     const sdk = (await capture("xcrun", ["--show-sdk-path"])).stdout.trim()
     const clang = (await capture("clang", ["--version"])).stdout.trim()
@@ -108,10 +110,12 @@ export async function buildDesktop(): Promise<void> {
           })),
           { path: "scripts/build-native.ts" },
           { path: "scripts/lib/build-process.ts" },
+          { path: "src/desktop/app-signing.ts" },
           { path: "package.json" },
         ],
         context: {
           toolchain,
+          signing,
           swift,
           sdk,
           clang,

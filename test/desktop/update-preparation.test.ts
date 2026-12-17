@@ -13,7 +13,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { afterEach, expect, it } from "vitest"
+import {
+  inspectBundleSignature,
+  isCdhashRequirement,
+  nativeHelperBundles,
+  signDesktopApplication,
+} from "../../src/desktop/app-signing.ts"
 import { prepareDesktopUpdate } from "../../src/desktop/update-preparation.ts"
+import { ensureIsolatedTestSigningIdentity } from "./signing-fixture.ts"
 import type { DesktopBuildInfo } from "../../src/protocol/desktop-update.ts"
 
 const exec = promisify(execFile)
@@ -266,36 +273,30 @@ darwin(
 
 darwin(
   "prepares and seals copied system binaries using an existing exact local identity",
-  async (context) => {
-    const identities = await exec("/usr/bin/security", [
-      "find-identity",
-      "-p",
-      "codesigning",
-    ])
-    const fingerprint = identities.stdout.match(/\b([A-F0-9]{40})\b/i)?.[1]
-    if (!fingerprint) {
-      context.skip()
-      return
-    }
+  async () => {
+    const fingerprint = await ensureIsolatedTestSigningIdentity()
     const app = await fixture()
-    await exec("/usr/bin/codesign", [
-      "--force",
-      "--sign",
-      fingerprint,
-      "--identifier",
-      "com.yakitori.computer",
-      app.helper,
-    ])
-    const oldRequirementOutput = await exec("/usr/bin/codesign", [
-      "-d",
-      "-r-",
-      app.helper,
-    ])
-    const oldRequirement =
-      `${oldRequirementOutput.stdout}\n${oldRequirementOutput.stderr}`.match(
-        /^designated => (.+)$/m,
-      )?.[1]
-    expect(oldRequirement).toBeTypeOf("string")
+    // Simulate migrating an existing ad-hoc main app whose helper already uses
+    // the local signing certificate.
+    await bundle(app.installedAppPath, "com.yakitori.app", "Yakitori")
+    await bundle(
+      join(app.installedAppPath, nativeHelperBundles.speech),
+      "com.yakitori.speech",
+      "yakitori-speech",
+    )
+    for (const [kind, path] of Object.entries(nativeHelperBundles))
+      await exec("/usr/bin/codesign", [
+        "--force",
+        "--sign",
+        fingerprint,
+        "--timestamp=none",
+        "--identifier",
+        `com.yakitori.${kind}`,
+        join(app.installedAppPath, path),
+      ])
+    await signDesktopApplication(app.installedAppPath, "-")
+    const oldHelper = await inspectBundleSignature(app.helper)
+    expect(oldHelper.designatedRequirement).toBeTypeOf("string")
     const source = join(app.root, "source/Yakitori.app")
     await bundle(source, "com.yakitori.app", "Yakitori")
     await mkdir(join(source, "Contents/Resources"), { recursive: true })
@@ -331,8 +332,8 @@ darwin(
       "--verify",
       "--strict",
       "-R",
-      `=${oldRequirement ?? ""}`,
-      join(appPath, "Contents/Resources/computer/Yakitori Computer.app"),
+      `=${oldHelper.designatedRequirement ?? ""}`,
+      join(appPath, nativeHelperBundles.computer),
     ])
     await exec("/usr/bin/codesign", [
       "--verify",
@@ -341,12 +342,78 @@ darwin(
       `=identifier "com.yakitori.speech" and certificate leaf = H"${fingerprint}"`,
       join(appPath, speechBundle),
     ])
+    await exec("/usr/bin/codesign", [
+      "--verify",
+      "--strict",
+      "-R",
+      `=identifier "com.yakitori.app" and certificate leaf = H"${fingerprint}"`,
+      appPath,
+    ])
+    const mainSignature = await inspectBundleSignature(appPath)
+    expect(mainSignature.certificateFingerprint).toBe(fingerprint)
+    expect(isCdhashRequirement(mainSignature.designatedRequirement)).toBe(false)
+    const details = await exec("/usr/bin/codesign", ["-dv", appPath])
+    expect(`${details.stdout}\n${details.stderr}`).not.toContain(
+      "flags=0x10000(runtime)",
+    )
     expect(
       await readFile(
         join(appPath, "Contents/Resources/build-info.json"),
         "utf8",
       ),
     ).toBe(JSON.stringify(build))
+
+    // A subsequent update with changed resources (different cdhash) must
+    // satisfy the previous certificate-signed app's designated requirement.
+    await writeFile(
+      join(source, "Contents/Resources/change.txt"),
+      "changed-resource-for-next-release",
+    )
+    const secondArchive = join(app.root, "update-2.tar")
+    await exec(
+      "/usr/bin/tar",
+      ["-cf", secondArchive, "-C", join(app.root, "source"), "Yakitori.app"],
+      { env: { ...process.env, COPYFILE_DISABLE: "1" } },
+    )
+    const secondStage = join(app.root, "stage-2")
+    await mkdir(secondStage)
+    const { appPath: secondAppPath } = await prepareDesktopUpdate({
+      archivePath: secondArchive,
+      stageDirectory: secondStage,
+      installedAppPath: appPath,
+      expectedBuild: build,
+    })
+    await exec("/usr/bin/codesign", [
+      "--verify",
+      "--strict",
+      "-R",
+      `=${mainSignature.designatedRequirement ?? ""}`,
+      secondAppPath,
+    ])
   },
   30_000,
+)
+
+darwin(
+  "rejects an installed app whose certificate identity conflicts with its helper",
+  async () => {
+    const fingerprint = await ensureIsolatedTestSigningIdentity()
+    const app = await fixture()
+    await exec("/usr/bin/codesign", [
+      "--force",
+      "--sign",
+      fingerprint,
+      "--timestamp=none",
+      "--identifier",
+      "com.yakitori.computer",
+      app.helper,
+    ])
+    // /usr/bin/true carries an Apple platform certificate, which conflicts with
+    // the local signing identity on Yakitori Computer.app.
+    await bundle(app.installedAppPath, "com.yakitori.app", "Yakitori")
+    await archive(app.archivePath, [{ name: "Yakitori.app" }])
+    await expect(prepareDesktopUpdate(app)).rejects.toThrow(
+      "does not match helper identity",
+    )
+  },
 )

@@ -4,7 +4,12 @@ import { cp, mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { type ElectronApplication, expect, test } from "@playwright/test"
-import { signDesktopApplication } from "../../src/desktop/app-signing.ts"
+import {
+  inspectBundleSignature,
+  isCdhashRequirement,
+  requireAvailableSigningIdentity,
+  signDesktopApplication,
+} from "../../src/desktop/app-signing.ts"
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import type { DesktopBuildInfo } from "../../src/protocol/desktop-update.ts"
 import { McpClient } from "../../src/runtime/extensions/mcp-client.ts"
@@ -261,16 +266,18 @@ test("desktop restores the local signer and installs a local build after gracefu
   test.setTimeout(120_000)
   test.skip(process.platform !== "darwin")
   const sourceHelper = resolve("release/mac-arm64/Yakitori.app", helperPath)
-  const requirement = await execute("/usr/bin/codesign", [
-    "-d",
-    "-r-",
-    sourceHelper,
-  ])
-  const localRequirement = `${requirement.stdout}\n${requirement.stderr}`.match(
-    /designated => (.*certificate leaf = H"[a-fA-F0-9]+".*)/,
-  )
+  const sourceSignature = await inspectBundleSignature(sourceHelper)
+  const localFingerprint = sourceSignature.certificateFingerprint
+  const localRequirement = sourceSignature.designatedRequirement
+  const localIdentityAvailable =
+    localFingerprint !== undefined &&
+    localRequirement !== undefined &&
+    (await requireAvailableSigningIdentity(localFingerprint).then(
+      () => true,
+      () => false,
+    ))
   test.skip(
-    localRequirement === null,
+    !localIdentityAvailable,
     "This runner has no local certificate identity; native preparation tests cover its failure path.",
   )
   const fixture = await updateFixture("succeed")
@@ -412,9 +419,20 @@ test("desktop restores the local signer and installs a local build after gracefu
     await execute("/usr/bin/codesign", [
       "--verify",
       "--strict",
-      `-R=${localRequirement?.[1]}`,
+      `-R=${localRequirement}`,
       join(fixture.target, helperPath),
     ])
+    await execute("/usr/bin/codesign", [
+      "--verify",
+      "--strict",
+      `-R=identifier "com.yakitori.app" and certificate leaf = H"${localFingerprint}"`,
+      fixture.target,
+    ])
+    const updatedAppSignature = await inspectBundleSignature(fixture.target)
+    expect(updatedAppSignature.certificateFingerprint).toBe(localFingerprint)
+    expect(isCdhashRequirement(updatedAppSignature.designatedRequirement)).toBe(
+      false,
+    )
     await execute("/usr/bin/codesign", [
       "--verify",
       "--deep",

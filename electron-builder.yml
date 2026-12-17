@@ -62,6 +62,9 @@ extraResources:
 mac:
   icon: assets/app-icon/icon.icns
   category: public.app-category.developer-tools
+  # Keep signing under Yakitori's own pipeline so electron-builder never picks
+  # another keychain certificate or enables Hardened Runtime implicitly.
+  identity: null
   target:
     - dir
 directories:

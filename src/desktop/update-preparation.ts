@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process"
-import { createHash } from "node:crypto"
 import { constants } from "node:fs"
 import {
   access,
@@ -20,7 +19,13 @@ import {
 } from "node:path"
 import { promisify } from "node:util"
 import type { DesktopBuildInfo } from "../protocol/desktop-update.ts"
-import { nativeHelperBundles, signDesktopApplication } from "./app-signing.ts"
+import {
+  inspectBundleSignature,
+  isCdhashRequirement,
+  nativeHelperBundles,
+  requireAvailableSigningIdentity,
+  signDesktopApplication,
+} from "./app-signing.ts"
 import { removeUpdateDirectory } from "./update-filesystem.ts"
 
 const exec = promisify(execFile)
@@ -261,53 +266,70 @@ export async function prepareDesktopUpdate({
   await mkdir(work, { mode: 0o700 })
   try {
     const helper = join(installed, nativeHelperBundles.computer)
-    const requirementOutput = await run("/usr/bin/codesign", [
-      "-d",
-      "-r-",
-      helper,
-    ])
-    const requirement =
-      `${requirementOutput.stdout}\n${requirementOutput.stderr}`.match(
-        /^designated => (.+)$/m,
-      )?.[1]
-    const certificatePrefix = join(work, "installed-certificate-")
-    await run("/usr/bin/codesign", [
-      "-d",
-      `--extract-certificates=${certificatePrefix}`,
-      helper,
-    ])
-    let certificate: Buffer
-    try {
-      certificate = await readFile(`${certificatePrefix}0`)
-    } catch (error) {
-      throw new Error("Installed helper has no local signing certificate.", {
-        cause: error,
-      })
-    }
+    const installedComputer = await inspectBundleSignature(helper, work)
+    const fingerprint = installedComputer.certificateFingerprint
+    if (!fingerprint)
+      throw new Error("Installed helper has no local signing certificate.")
+    const requirement = installedComputer.designatedRequirement
     if (!requirement)
       throw new Error("Installed helper has no designated requirement.")
-    const fingerprint = createHash("sha1")
-      .update(certificate)
-      .digest("hex")
-      .toUpperCase()
-    // Local self-signed identities are intentionally not globally trusted.
-    // security's valid-only (-v) view hides them even though codesign can pin
-    // their exact leaf certificate and preserve the existing privacy identity.
-    const identities = (
-      await run("/usr/bin/security", ["find-identity", "-p", "codesigning"])
-    ).stdout
-    const identity = identities.match(
-      new RegExp(`^\\s*\\d+\\) ${fingerprint} "[^"]*"(.*)$`, "im"),
-    )
-    if (!identity)
-      throw new Error(
-        `Installed helper signing identity ${fingerprint} is unavailable; its existing certificate and private key are required.`,
+    const installedSpeechPath = join(installed, nativeHelperBundles.speech)
+    let installedSpeechRequirement: string | undefined
+    if (
+      await access(
+        join(installedSpeechPath, "Contents/MacOS/yakitori-speech"),
+      ).then(
+        () => true,
+        (error: unknown) => {
+          if (error instanceof Error && "code" in error && error.code === "ENOENT")
+            return false
+          throw error
+        },
       )
-    const identityFailure = identity[1]?.trim()
-    if (identityFailure && identityFailure !== "(CSSMERR_TP_NOT_TRUSTED)")
-      throw new Error(
-        `Installed helper signing identity ${fingerprint} is unusable: ${identityFailure}`,
+    ) {
+      const installedSpeech = await inspectBundleSignature(
+        installedSpeechPath,
+        work,
       )
+      if (
+        installedSpeech.certificateFingerprint &&
+        installedSpeech.certificateFingerprint !== fingerprint
+      )
+        throw new Error(
+          `Installed speech helper signing identity ${installedSpeech.certificateFingerprint} does not match computer helper identity ${fingerprint}.`,
+        )
+      if (
+        installedSpeech.certificateFingerprint &&
+        !isCdhashRequirement(installedSpeech.designatedRequirement)
+      )
+        installedSpeechRequirement = installedSpeech.designatedRequirement
+    }
+    let installedMainRequirement: string | undefined
+    if (
+      await access(join(installed, "Contents/MacOS/Yakitori")).then(
+        () => true,
+        (error: unknown) => {
+          if (error instanceof Error && "code" in error && error.code === "ENOENT")
+            return false
+          throw error
+        },
+      )
+    ) {
+      const installedMain = await inspectBundleSignature(installed, work)
+      if (
+        installedMain.certificateFingerprint &&
+        installedMain.certificateFingerprint !== fingerprint
+      )
+        throw new Error(
+          `Installed app signing identity ${installedMain.certificateFingerprint} does not match helper identity ${fingerprint}.`,
+        )
+      if (
+        installedMain.certificateFingerprint &&
+        !isCdhashRequirement(installedMain.designatedRequirement)
+      )
+        installedMainRequirement = installedMain.designatedRequirement
+    }
+    await requireAvailableSigningIdentity(fingerprint)
     await run("/usr/bin/codesign", ["--verify", "--strict", helper])
     await run("/usr/bin/tar", [
       "-xf",
@@ -350,8 +372,8 @@ export async function prepareDesktopUpdate({
       throw new Error(
         "Prepared app build metadata does not match the expected release.",
       )
-    // Both TCC identities use the local development certificate with distinct
-    // bundle identifiers, including the first install of the speech helper.
+    // Sign both native helpers and the outer app with the same local certificate
+    // fingerprint so every TCC identity (folder access, computer, speech) stays stable.
     for (const [kind, path] of Object.entries(nativeHelperBundles))
       await run("/usr/bin/codesign", [
         "--force",
@@ -362,7 +384,7 @@ export async function prepareDesktopUpdate({
         `com.yakitori.${kind}`,
         join(appPath, path),
       ])
-    await signDesktopApplication(appPath)
+    await signDesktopApplication(appPath, fingerprint)
     await run("/usr/bin/codesign", [
       "--verify",
       "--strict",
@@ -370,13 +392,22 @@ export async function prepareDesktopUpdate({
       `=${requirement}`,
       join(appPath, nativeHelperBundles.computer),
     ])
-    await run("/usr/bin/codesign", [
-      "--verify",
-      "--strict",
-      "-R",
-      `=identifier "com.yakitori.speech" and certificate leaf = H"${fingerprint}"`,
-      join(appPath, nativeHelperBundles.speech),
-    ])
+    if (installedSpeechRequirement)
+      await run("/usr/bin/codesign", [
+        "--verify",
+        "--strict",
+        "-R",
+        `=${installedSpeechRequirement}`,
+        join(appPath, nativeHelperBundles.speech),
+      ])
+    if (installedMainRequirement)
+      await run("/usr/bin/codesign", [
+        "--verify",
+        "--strict",
+        "-R",
+        `=${installedMainRequirement}`,
+        appPath,
+      ])
     return { appPath }
   } catch (error) {
     await removeUpdateDirectory(work)
