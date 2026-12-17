@@ -193,6 +193,9 @@ function FilePreview({
     skill || lineTarget !== undefined ? "source" : "preview",
   )
   const [lightbox, setLightbox] = useState(false)
+  const [measuredSize, setMeasuredSize] = useState<
+    Readonly<{ width: number; height: number }>
+  >()
   const request = useRef(0)
   const viewportRef = useRef<HTMLDivElement>(null)
   const initialLineTarget = useRef(lineTarget)
@@ -532,6 +535,12 @@ function FilePreview({
   const rendered = hasRenderedView && mode === "preview"
   const image = imageAsset !== undefined
   const mediaUrl = imageAsset?.url
+  const imageStage = !skill && isImage && (!isSvg || rendered)
+  const imageDimensions =
+    measuredSize ??
+    (imageAsset?.width && imageAsset?.height
+      ? { width: imageAsset.width, height: imageAsset.height }
+      : undefined)
   const source = contextSourceAttributes({
     kind: "file",
     label: path,
@@ -569,49 +578,54 @@ function FilePreview({
   }, [lineTarget, preview, rendered])
 
   return (
-    <div className="workspace-file-preview flex min-h-0 flex-1 flex-col">
-      <div className="file-preview-heading">
-        <div className="file-preview-emblem" aria-hidden="true">
-          {image ? (
-            <Image size={18} />
-          ) : office?.kind === "xlsx" ? (
-            <FileSpreadsheet size={18} />
-          ) : office?.kind === "pptx" ? (
-            <Presentation size={18} />
-          ) : markdown ? (
-            <FileText size={18} />
-          ) : (
-            <FileCode2 size={18} />
-          )}
+    <div
+      className="workspace-file-preview flex min-h-0 flex-1 flex-col"
+      data-image-stage={imageStage || undefined}
+    >
+      {imageStage ? null : (
+        <div className="file-preview-heading">
+          <div className="file-preview-emblem" aria-hidden="true">
+            {image ? (
+              <Image size={18} />
+            ) : office?.kind === "xlsx" ? (
+              <FileSpreadsheet size={18} />
+            ) : office?.kind === "pptx" ? (
+              <Presentation size={18} />
+            ) : markdown ? (
+              <FileText size={18} />
+            ) : (
+              <FileCode2 size={18} />
+            )}
+          </div>
+          <div className="file-preview-identity">
+            <strong title={path}>{path.split("/").at(-1)}</strong>
+            <span title={absolutePath}>{absolutePath}</span>
+          </div>
+          <CopyIconButton text={absolutePath} label="path" />
+          {preview && !preview.binary && !skill ? (
+            <button
+              type="button"
+              className={iconButton}
+              title={t("Edit file")}
+              aria-label={t("Edit file")}
+              onClick={onEdit}
+            >
+              <Pencil size={14} />
+            </button>
+          ) : null}
+          {window.yakitoriDesktop !== undefined ? (
+            <button
+              type="button"
+              className={iconButton}
+              title={fileActionLabel()}
+              aria-label={fileActionLabel()}
+              onClick={() => void open()}
+            >
+              <SquareArrowOutUpRight size={13} />
+            </button>
+          ) : null}
         </div>
-        <div className="file-preview-identity">
-          <strong title={path}>{path.split("/").at(-1)}</strong>
-          <span title={absolutePath}>{absolutePath}</span>
-        </div>
-        <CopyIconButton text={absolutePath} label="path" />
-        {preview && !preview.binary && !skill ? (
-          <button
-            type="button"
-            className={iconButton}
-            title={t("Edit file")}
-            aria-label={t("Edit file")}
-            onClick={onEdit}
-          >
-            <Pencil size={14} />
-          </button>
-        ) : null}
-        {window.yakitoriDesktop !== undefined ? (
-          <button
-            type="button"
-            className={iconButton}
-            title={fileActionLabel()}
-            aria-label={fileActionLabel()}
-            onClick={() => void open()}
-          >
-            <SquareArrowOutUpRight size={13} />
-          </button>
-        ) : null}
-      </div>
+      )}
       {(preview && !preview.binary && lines.length > 0) ||
       (isSvg && imageAsset) ? (
         <div className="file-preview-toolbar">
@@ -695,7 +709,19 @@ function FilePreview({
               aria-label={t("Zoom {0}", path)}
               onClick={() => setLightbox(true)}
             >
-              <img src={mediaUrl} alt={path.split("/").at(-1) ?? path} />
+              <img
+                src={mediaUrl}
+                alt={path.split("/").at(-1) ?? path}
+                onLoad={(event) => {
+                  const { naturalWidth, naturalHeight } = event.currentTarget
+                  if (naturalWidth > 0 && naturalHeight > 0) {
+                    setMeasuredSize({
+                      width: naturalWidth,
+                      height: naturalHeight,
+                    })
+                  }
+                }}
+              />
             </button>
           </div>
         ) : media?.mimeType === "application/pdf" ? (
@@ -797,6 +823,37 @@ function FilePreview({
               : ""}
           </span>
           <span>{t("Read only")}</span>
+        </div>
+      ) : null}
+      {imageStage ? (
+        <div className="file-preview-image-dock">
+          <div className="file-preview-image-pill">
+            {imageDimensions ? (
+              <>
+                <span
+                  className="file-preview-image-meta"
+                  title={absolutePath}
+                >
+                  {imageDimensions.width} × {imageDimensions.height}
+                </span>
+                <span
+                  className="file-preview-image-divider"
+                  aria-hidden="true"
+                />
+              </>
+            ) : null}
+            <CopyIconButton text={absolutePath} label="path" />
+            {window.yakitoriDesktop !== undefined ? (
+              <button
+                type="button"
+                title={fileActionLabel()}
+                aria-label={fileActionLabel()}
+                onClick={() => void open()}
+              >
+                <SquareArrowOutUpRight size={14} />
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
       {lightbox && mediaUrl ? (
