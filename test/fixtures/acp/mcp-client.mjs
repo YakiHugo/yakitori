@@ -20,6 +20,16 @@ async function connectMcp(entry) {
   return mcp
 }
 
+const configOptions = [
+  {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: "fixture-model",
+    options: [{ value: "fixture-model", name: "Fixture Model" }],
+  },
+]
 let witness
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, params, id } = JSON.parse(line)
@@ -56,7 +66,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     if (method === "session/new" && process.argv[2] === "prompt") {
       witness = params.mcpServers[0]
-      result = { sessionId: "new-remote-id" }
+      result = { sessionId: "new-remote-id", configOptions }
     } else if (
       ["session/new", "session/load", "session/resume"].includes(method)
     ) {
@@ -90,7 +100,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         JSON.stringify({ method, reports, descriptors: params.mcpServers }) +
           "\n",
       )
-      if (method === "session/new") result = { sessionId: "new-remote-id" }
+      result =
+        method === "session/new"
+          ? { sessionId: "new-remote-id", configOptions }
+          : { configOptions }
     }
     if (id !== undefined)
       process.stdout.write(

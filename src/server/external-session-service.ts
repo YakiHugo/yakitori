@@ -32,6 +32,7 @@ import {
 } from "./external-session-creation.ts"
 import {
   EngineConfigUnavailableError,
+  EngineNotReadyError,
   EngineSessionStateError,
 } from "./engines/engine.ts"
 import {
@@ -515,35 +516,42 @@ export class ExternalSessionService {
       cwd: input.cwd,
       ...(input.projectId ? { projectId: input.projectId } : {}),
     }
-    const binding =
-      engineSessionId === undefined
-        ? await this.#engine.bind({
-            ...target,
-            ...(input.config?.length || input.selection
-              ? { expectConfig: true }
-              : {}),
-            ...(side
-              ? {
-                  forkSource: side.forkSource,
-                  openParentHistory: (nativeFork) =>
-                    this.#parentHistory(
-                      id,
-                      nativeFork
-                        ? { ...side.inheritedContext, nativeFork: true }
-                        : side.inheritedContext,
-                    ),
-                }
-              : {}),
-            ...(recordIntent
-              ? {
-                  recordIntent: () => {
-                    this.#checkAccepting(side?.parentSessionId)
-                    recordIntent()
-                  },
-                }
-              : {}),
-          })
-        : await this.#engine.attachSession?.({ ...target, engineSessionId })
+    let binding: EngineBinding | undefined
+    try {
+      binding =
+        engineSessionId === undefined
+          ? await this.#engine.bind({
+              ...target,
+              ...(input.config?.length || input.selection
+                ? { expectConfig: true }
+                : {}),
+              ...(side
+                ? {
+                    forkSource: side.forkSource,
+                    openParentHistory: (nativeFork) =>
+                      this.#parentHistory(
+                        id,
+                        nativeFork
+                          ? { ...side.inheritedContext, nativeFork: true }
+                          : side.inheritedContext,
+                      ),
+                  }
+                : {}),
+              ...(recordIntent
+                ? {
+                    recordIntent: () => {
+                      this.#checkAccepting(side?.parentSessionId)
+                      recordIntent()
+                    },
+                  }
+                : {}),
+            })
+          : await this.#engine.attachSession?.({ ...target, engineSessionId })
+    } catch (error) {
+      if (error instanceof EngineNotReadyError)
+        this.#creations.clearRejectedIntent(id)
+      throw error
+    }
     if (!binding)
       throw new EngineSessionStateError(
         "This engine cannot open historical sessions.",

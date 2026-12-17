@@ -18,9 +18,10 @@ import type {
 import { catalogRefreshIntervalMs } from "../protocol/engine.ts"
 import { supportsAntigravityLogin } from "./engines/acp/antigravity-login.ts"
 import { AcpRpcError } from "./engines/acp/stdio.ts"
-import type {
-  EngineCatalogObservation,
-  EngineCatalogProbeResult,
+import {
+  type EngineCatalogObservation,
+  type EngineCatalogProbeResult,
+  EngineNotReadyError,
 } from "./engines/engine.ts"
 
 export function computeFingerprint(
@@ -257,7 +258,8 @@ export class EngineCatalogStore {
         },
         (error: unknown) => {
           if (!current()) return
-          if (expensive) this.#failedColdProbes.set(id, generation)
+          if (expensive && !(error instanceof EngineNotReadyError))
+            this.#failedColdProbes.set(id, generation)
           if (this.get(id) === baseline)
             this.#markStale(
               id,

@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs"
+import { appendFileSync, existsSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { setTimeout as delay } from "node:timers/promises"
 
@@ -8,6 +8,20 @@ let selectedEffort
 const send = (frame) =>
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`)
 const option = (value) => ({ value, name: value })
+const modeOnlyControl = () => [
+  {
+    id: "mode",
+    type: "select",
+    category: "mode",
+    name: "Mode",
+    currentValue: "default",
+    options: [option("default"), option("auto")],
+  },
+]
+const isModeOnly = () =>
+  process.argv.includes("mode-only") ||
+  (Boolean(process.env.ACP_CATALOG_MODE_ONLY_FILE) &&
+    existsSync(process.env.ACP_CATALOG_MODE_ONLY_FILE))
 const controls = () => {
   const thoughtLevel = model === "fast" ? "low" : "high"
   return [
@@ -39,14 +53,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       `${JSON.stringify([method, params])}\n`,
     )
   const reply = (result) => send({ id, result })
-  const update = (update) =>
-    send({ method: "session/update", params: { sessionId, update } })
+  const update = (update, target = sessionId) =>
+    send({ method: "session/update", params: { sessionId: target, update } })
   switch (method) {
     case "initialize":
       reply({
         protocolVersion: 1,
         agentInfo: { name: "Antigravity ACP Server", version: "1.5.0" },
         agentCapabilities: {
+          loadSession: true,
           sessionCapabilities: { resume: {}, close: {}, delete: {}, list: {} },
         },
       })
@@ -66,6 +81,20 @@ for await (const line of createInterface({ input: process.stdin })) {
       )
       break
     case "session/new":
+      if (isModeOnly()) {
+        reply({
+          sessionId,
+          modes: {
+            currentModeId: "default",
+            availableModes: [
+              { id: "default", name: "Default" },
+              { id: "auto", name: "Auto" },
+            ],
+          },
+          configOptions: modeOnlyControl(),
+        })
+        break
+      }
       reply({ sessionId })
       update({
         sessionUpdate: "config_option_update",
@@ -76,7 +105,39 @@ for await (const line of createInterface({ input: process.stdin })) {
         availableCommands: [{ name: "status", description: "Status" }],
       })
       break
+    case "session/load":
+      if (isModeOnly()) {
+        update(
+          {
+            sessionUpdate: "config_option_update",
+            configOptions: modeOnlyControl(),
+          },
+          params.sessionId,
+        )
+        reply({})
+        break
+      }
+      update(
+        {
+          sessionUpdate: "config_option_update",
+          configOptions: controls(),
+        },
+        params.sessionId,
+      )
+      reply({})
+      break
     case "session/resume":
+      if (isModeOnly()) {
+        update(
+          {
+            sessionUpdate: "config_option_update",
+            configOptions: modeOnlyControl(),
+          },
+          params.sessionId,
+        )
+        reply({})
+        break
+      }
       await delay(80)
       reply({ configOptions: controls() })
       break
@@ -93,6 +154,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply({})
       break
     case "session/prompt":
+      if (params.prompt?.[0]?.text === "disconnect") process.exit(0)
+      if (params.prompt?.[0]?.text === "drop-model") {
+        update({
+          sessionUpdate: "config_option_update",
+          configOptions: modeOnlyControl(),
+        })
+        reply({ stopReason: "end_turn" })
+        break
+      }
       if (process.argv.includes("collaboration"))
         update({
           sessionUpdate: "agent_message_chunk",

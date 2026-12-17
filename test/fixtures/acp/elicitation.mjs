@@ -1,6 +1,16 @@
 import { createInterface } from "node:readline"
 
 const sessionId = "fixture-session"
+const configOptions = [
+  {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: "fixture-model",
+    options: [{ value: "fixture-model", name: "Fixture Model" }],
+  },
+]
 let pendingPrompt
 let pendingBind
 let elicitation
@@ -51,10 +61,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       if (!elicitation?.form || !elicitation.url) process.exit(12)
       pendingBind = m.id
       ask("before-bind", form)
-    } else reply(m.id, { sessionId })
+    } else reply(m.id, { sessionId, configOptions })
   } else if (m.id === "before-bind") {
     if (m.result?.action !== "cancel") process.exit(13)
-    reply(pendingBind, { sessionId })
+    reply(pendingBind, { sessionId, configOptions })
   } else if (m.method === "session/prompt") {
     // A catalog probe binds a session without interactive capabilities.
     if (!elicitation?.form || !elicitation.url) process.exit(12)

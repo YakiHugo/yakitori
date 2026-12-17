@@ -138,10 +138,10 @@ test("localizes engine modes and commits an effort drag on release", async ({
     await page.getByRole("option", { name: "Bypass", exact: true }).click()
     await expect(mode).toHaveText("Bypass")
     const picker = page.getByRole("button", {
-      name: "Engine settings",
+      name: "Select model and effort",
       exact: true,
     })
-    await expect(picker).toHaveText("Fast")
+    await expect(picker).toHaveText("Fixture ModelFast")
     await picker.click()
     const slider = page.getByRole("slider", { name: "Reasoning effort" })
     await expect(slider).toHaveAttribute("aria-valuetext", "Fast")
@@ -152,9 +152,9 @@ test("localizes engine modes and commits an effort drag on release", async ({
     await page.mouse.down()
     await page.mouse.move(bounds.x + bounds.width - 14, y, { steps: 5 })
     await expect(slider).toHaveAttribute("aria-valuetext", "Deep")
-    await expect(picker).toHaveText("Fast")
+    await expect(picker).toHaveText("Fixture ModelFast")
     await page.mouse.up()
-    await expect(picker).toHaveText("Deep")
+    await expect(picker).toHaveText("Fixture ModelDeep")
     await expect(picker).toBeEnabled()
     await page.keyboard.press("Escape")
     await expect(slider).toBeHidden()
