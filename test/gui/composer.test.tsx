@@ -693,7 +693,7 @@ describe("composer", () => {
     )
   })
 
-  it("opens a compact action list and invokes the existing image picker only after selection", async () => {
+  it("opens the unified context list and invokes the existing image picker only after selection", async () => {
     const user = userEvent.setup()
     const bridge = window.yakitoriDesktop
     if (bridge === undefined) throw new Error("Expected the desktop bridge")
@@ -715,15 +715,11 @@ describe("composer", () => {
 
     expect(bridge.pickAttachments).not.toHaveBeenCalled()
     const menu = screen.getByRole("listbox", { name: "Add context" })
-    expect(
-      Array.from(menu.querySelectorAll('[role="option"]')).map(
-        (option) =>
-          option.getAttribute("aria-label") ?? option.textContent?.trim(),
-      ),
-    ).toEqual(["Files and folders", "Add images or PDFs"])
-    expect(menu.textContent).toContain("Images")
-    expect(menu.textContent).not.toContain("Review")
-    expect(menu.textContent).not.toContain("Goal")
+    expect(menu.textContent).toContain("Files and folders")
+    expect(menu.textContent).toContain("Images or PDFs")
+    expect(menu.textContent).toContain("Goal")
+    expect(menu.textContent).toContain("New side chat")
+    expect(menu.textContent).toContain("Review")
     expect(screen.queryByRole("combobox")).toBeNull()
 
     await user.keyboard("{Escape}")
@@ -768,9 +764,7 @@ describe("composer", () => {
       screen.getByRole("listbox", { name: "Slash commands" }),
     ).toBeDefined()
     await pastePrompt(editor, "@", true)
-    expect(
-      screen.getByRole("listbox", { name: "Files and folders" }),
-    ).toBeDefined()
+    expect(screen.getByRole("listbox", { name: "Context" })).toBeDefined()
   })
 
   it("inserts @ at the editor selection on keyboard action and searches folders in the shared picker", async () => {
@@ -804,9 +798,7 @@ describe("composer", () => {
       inputParts("Check @ please"),
     )
     expect(screen.queryByRole("listbox", { name: "Add context" })).toBeNull()
-    expect(
-      screen.getByRole("listbox", { name: "Files and folders" }),
-    ).toBeDefined()
+    expect(screen.getByRole("listbox", { name: "Context" })).toBeDefined()
     expect(document.activeElement).toBe(editor)
     expect(screen.queryByRole("combobox")).toBeNull()
     await pastePrompt(editor, "gui")
@@ -850,7 +842,7 @@ describe("composer", () => {
     await pastePrompt(editor, "composer")
     await waitFor(() =>
       expect(
-        screen.getByRole("listbox", { name: "Files and folders" }).textContent,
+        screen.getByRole("listbox", { name: "Context" }).textContent,
       ).toContain("composer.tsx"),
     )
     await user.keyboard("{Enter}")
@@ -884,9 +876,7 @@ describe("composer", () => {
     expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Check @ please"),
     )
-    expect(
-      screen.getByRole("listbox", { name: "Files and folders" }),
-    ).toBeDefined()
+    expect(screen.getByRole("listbox", { name: "Context" })).toBeDefined()
   })
 
   it("closes the image preview on native dialog cancellation", async () => {
@@ -2125,7 +2115,7 @@ describe("file mention popup", () => {
     await pastePrompt(screen.getByRole("textbox"), "review @app")
 
     const menu = await screen.findByRole("listbox", {
-      name: "Files and folders",
+      name: "Context",
     })
     await waitFor(() => expect(menu.textContent).toContain("app.tsx"))
 
@@ -2140,6 +2130,108 @@ describe("file mention popup", () => {
         .querySelector("[data-file-path]")
         ?.getAttribute("data-file-path"),
     ).toBe("src/gui/app-store.ts")
+  })
+
+  it("unifies actions, side chats, skills, conversations, browser tabs, and cross-category search under @", async () => {
+    const user = userEvent.setup()
+    fakeRef.current.respond = (method) => {
+      if (method === "session/listSideChats")
+        return {
+          sideChats: [
+            {
+              id: "side_cache",
+              rolloutId: "r_side_cache",
+              title: "Investigate cache expiry",
+              running: true,
+              updatedAt: "2026-12-18T01:30:00.000Z",
+            },
+          ],
+        }
+      if (method === "workbench/list")
+        return {
+          sessions: [
+            {
+              id: "sess_other",
+              title: "ACP transport cleanup",
+              workingDirectory: "/repo",
+              createdAt: "2026-12-17T10:00:00.000Z",
+              updatedAt: "2026-12-18T00:10:00.000Z",
+            },
+          ],
+        }
+      if (method === "workspace/findFiles")
+        return {
+          paths: ["src/core/session-cache-expiry.ts"],
+          truncated: false,
+        }
+      throw new ApiRequestError("not found", "not_found")
+    }
+    useWorkspaceStore.setState({
+      sessionId: "session_1",
+      presentationBySession: {
+        "": { open: false, expanded: false, activeId: undefined },
+        session_1: { open: true, expanded: false, activeId: "tab_browser_1" },
+      },
+      tabs: [
+        {
+          id: "tab_browser_1",
+          kind: "browser",
+          workspaceSessionId: "session_1",
+          title: "ACP Spec",
+          initialUrl: "https://agentclientprotocol.com/spec",
+        },
+      ],
+    })
+    useSessionStore.setState({
+      selection: { sessionId: "session_1" },
+      selectedSession: { ...createdSession, workingDirectory: "/repo" },
+      sessionSkills: [
+        {
+          name: "review",
+          description: "Inspect changes",
+          path: "/repo/.agents/skills/review/SKILL.md",
+          scope: "repo",
+        },
+      ],
+    })
+
+    render(<Composer />)
+    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
+    await user.click(editor)
+    await pastePrompt(editor, "@")
+
+    const menu = await screen.findByRole("listbox", { name: "Context" })
+    await waitFor(() => {
+      expect(menu.textContent).toContain("Side chats")
+      expect(menu.textContent).toContain("Investigate cache expiry")
+      expect(menu.textContent).toContain("Conversations")
+      expect(menu.textContent).toContain("ACP transport cleanup")
+      expect(menu.textContent).toContain("Tabs")
+      expect(menu.textContent).toContain("ACP Spec")
+      expect(menu.textContent).toContain("Review")
+      expect(menu.textContent).toContain(
+        "Type to search files or conversations",
+      )
+    })
+
+    await user.click(
+      within(menu).getByRole("option", { name: /Investigate cache expiry/ }),
+    )
+    expect(useSessionStore.getState().promptDraft).toEqual(
+      inputParts("[@Investigate cache expiry](yakitori://side-chat/side_cache) "),
+    )
+    expect(
+      editor
+        .querySelector('[data-mention-kind="side_chat"]')
+        ?.getAttribute("data-session-id"),
+    ).toBe("side_cache")
+
+    // Filtering after @ matches across categories (conversations + files).
+    await pastePrompt(editor, "@cache")
+    await waitFor(() => {
+      const filtered = screen.getByRole("listbox", { name: "Context" })
+      expect(filtered.textContent).toContain("session-cache-expiry.ts")
+    })
   })
 })
 

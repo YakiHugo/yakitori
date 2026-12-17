@@ -365,6 +365,27 @@ export function Composer({ route }: Readonly<{ route?: ComposerRoute }> = {}) {
       }
       fileSearchRoot={fileSearchCwd}
       commands={nativeComposerCommands(t)}
+      onOpenGoal={() => {
+        void (async () => {
+          const goalSessionId =
+            sessionId ?? (await useSessionStore.getState().createSession())
+          if (
+            goalSessionId === undefined ||
+            useSessionStore.getState().selection.sessionId !== goalSessionId
+          )
+            return
+          openGoal("edit")
+        })()
+      }}
+      onOpenSideChat={() => {
+        const selected = useSessionStore.getState().selectedSession
+        const projectId =
+          selected?.projectId ?? useSidebarStore.getState().currentProject
+        useWorkspaceStore.getState().addTab("chat", sessionId, {
+          ...(fileSearchCwd ? { cwd: fileSearchCwd } : {}),
+          ...(projectId ? { projectId } : {}),
+        })
+      }}
     />
   )
 }

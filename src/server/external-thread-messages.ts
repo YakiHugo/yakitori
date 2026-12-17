@@ -126,6 +126,8 @@ export function readExternalThread(
       "invalid_input",
       "Search cannot be combined with turn_id or item_id.",
     )
+  let ownItemCount = 0
+  let firstOwnItemId: string | undefined
   const page = paginateTranscript(request, {
     scope: JSON.stringify([
       "acp",
@@ -155,7 +157,7 @@ export function readExternalThread(
           turns.has(requestId),
         ),
       })
-      return executionView.entries.flatMap((entry) => {
+      const projected = executionView.entries.flatMap((entry) => {
         if (
           entry.kind !== "assistant" &&
           entry.kind !== "user_input" &&
@@ -192,7 +194,32 @@ export function readExternalThread(
           },
         ]
       })
+      ownItemCount = projected.length
+      firstOwnItemId = projected[0]?.itemId
+      return projected
     },
+    ...(snapshot.session.placement === "side"
+      ? {
+          sideChat() {
+            return {
+              ...(snapshot.session.parentSessionId === undefined
+                ? {}
+                : { parentThreadId: snapshot.session.parentSessionId }),
+              inheritedItemCount: 0,
+              ownItemCount,
+              ...(snapshot.session.inheritedContext?.throughSeq === undefined
+                ? {}
+                : {
+                    inheritedParentThroughSeq:
+                      snapshot.session.inheritedContext.throughSeq,
+                  }),
+              ...(firstOwnItemId === undefined
+                ? {}
+                : { firstSideChatItemId: firstOwnItemId }),
+            }
+          },
+        }
+      : {}),
   })
   return {
     ...page,

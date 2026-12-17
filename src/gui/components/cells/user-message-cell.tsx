@@ -1,4 +1,12 @@
-import { ImageOff, LoaderCircle, PencilLine, Target } from "lucide-react"
+import {
+  Globe,
+  ImageOff,
+  LoaderCircle,
+  MessageCircle,
+  MessageSquare,
+  PencilLine,
+  Target,
+} from "lucide-react"
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
 import type { ImageAttachment } from "../../../protocol/asset-types.ts"
 import type { ReplayedInputPart } from "../../../protocol/execution-view.ts"
@@ -14,8 +22,9 @@ import {
   trimInputDraft,
 } from "../../input-draft.ts"
 import { isUnmodifiedEscape } from "../../lib/escape-key.ts"
+import { selectEngineSession, useEngineStore } from "../../store/engine-store.ts"
 import { usePreferencesStore } from "../../store/preferences-store.ts"
-import { useSessionStore } from "../../store/renderer-stores.ts"
+import { useSessionStore, useSidebarStore } from "../../store/renderer-stores.ts"
 import { useNoticeStore } from "../../store/notice-store.ts"
 import { useThreadScopeState } from "../../store/thread-scope-store.ts"
 import { useWorkspaceStore } from "../../store/workspace-store.ts"
@@ -32,8 +41,82 @@ import { Badge } from "../ui/badge.tsx"
 import { Button } from "../ui/button.tsx"
 import { ImageOutputCell } from "./image-output-cell.tsx"
 
+function openReferencedSession(
+  kind: "session" | "side_chat",
+  sessionId: string,
+  title: string,
+  scope: ReturnType<typeof useConversationScope>,
+): void {
+  if (kind === "side_chat") {
+    const workspace = useWorkspaceStore.getState()
+    const existing = workspace.tabs.find(
+      (tab) =>
+        tab.kind === "chat" &&
+        tab.sessionId === sessionId &&
+        tab.workspaceSessionId === workspace.sessionId,
+    )
+    if (existing) {
+      workspace.activate(existing.id)
+      return
+    }
+    const parentId = workspace.sessionId ?? scope.sessionId
+    if (parentId) {
+      const now = new Date().toISOString()
+      workspace.reopenSideChat(
+        parentId,
+        {
+          id: sessionId,
+          rolloutId: "",
+          title,
+          running: false,
+          updatedAt: now,
+        },
+        {
+          ...(scope.engineId ? { engineId: scope.engineId } : {}),
+          ...(scope.workspaceRoot ? { cwd: scope.workspaceRoot } : {}),
+        },
+      )
+      return
+    }
+  }
+  const engineSession = useEngineStore
+    .getState()
+    .sessions.find((session) => session.id === sessionId)
+  if (engineSession) {
+    void selectEngineSession(engineSession)
+    return
+  }
+  for (const list of Object.values(
+    useSidebarStore.getState().sessionsByProject,
+  )) {
+    const match = list.sessions.find((session) => session.id === sessionId)
+    if (match) {
+      if ("engineId" in match) void selectEngineSession(match)
+      else void useSessionStore.getState().selectSession(match.id, match)
+      return
+    }
+  }
+  void useSessionStore.getState().selectSession(sessionId)
+}
+
+function openReferencedBrowserTab(tabId: string, url: string | null): void {
+  const workspace = useWorkspaceStore.getState()
+  const existing = workspace.tabs.find(
+    (tab) =>
+      tab.kind === "browser" &&
+      tab.id === tabId &&
+      tab.workspaceSessionId === workspace.sessionId,
+  )
+  if (existing) {
+    workspace.activate(existing.id)
+    return
+  }
+  if (url) workspace.openBrowser(url)
+}
+
 function MessageText({ text }: Readonly<{ text: string }>) {
   const { t } = useTranslation()
+  const scope = useConversationScope()
   const paragraphs: ReactNode[] = []
   parsePrompt(text).forEach((paragraph, paragraphOffset) => {
     const content: ReactNode[] = []
@@ -56,6 +139,66 @@ function MessageText({ text }: Readonly<{ text: string }>) {
             }
           >
             ${node.attrs.name}
+          </button>
+        ) : node.type.name === "session" ? (
+          <button
+            type="button"
+            // biome-ignore lint/suspicious/noArrayIndexKey: ProseMirror supplies document offsets, not array indices; admitted messages are immutable.
+            key={offset}
+            title={`${node.attrs.title} (${node.attrs.sessionId})`}
+            aria-label={
+              node.attrs.kind === "side_chat"
+                ? t("Open side chat {0}", node.attrs.title)
+                : t("Open conversation {0}", node.attrs.title)
+            }
+            data-mention-kind={node.attrs.kind}
+            data-session-id={node.attrs.sessionId}
+            className={`mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline font-medium leading-[1.35] focus-visible:outline-2 focus-visible:outline-offset-2 ${
+              node.attrs.kind === "side_chat"
+                ? "bg-violet-400/22 text-current ring-1 ring-inset ring-violet-400/40 hover:bg-violet-400/30"
+                : "bg-current/10 hover:bg-current/15"
+            }`}
+            onClick={() =>
+              openReferencedSession(
+                node.attrs.kind as "session" | "side_chat",
+                node.attrs.sessionId as string,
+                node.attrs.title as string,
+                scope,
+              )
+            }
+          >
+            {node.attrs.kind === "side_chat" ? (
+              <MessageSquare
+                className="size-3 shrink-0 opacity-85"
+                aria-hidden="true"
+              />
+            ) : (
+              <MessageCircle
+                className="size-3 shrink-0 opacity-85"
+                aria-hidden="true"
+              />
+            )}
+            <span>{node.attrs.title}</span>
+          </button>
+        ) : node.type.name === "browser_tab" ? (
+          <button
+            type="button"
+            // biome-ignore lint/suspicious/noArrayIndexKey: ProseMirror supplies document offsets, not array indices; admitted messages are immutable.
+            key={offset}
+            title={node.attrs.url ?? node.attrs.title}
+            aria-label={t("Open browser tab {0}", node.attrs.title)}
+            data-mention-kind="browser_tab"
+            data-tab-id={node.attrs.tabId}
+            className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md bg-emerald-400/20 px-1.5 py-0.5 align-baseline font-medium leading-[1.35] text-current ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-400/28 focus-visible:outline-2 focus-visible:outline-offset-2"
+            onClick={() =>
+              openReferencedBrowserTab(
+                node.attrs.tabId as string,
+                (node.attrs.url as string | null) ?? null,
+              )
+            }
+          >
+            <Globe className="size-3 shrink-0 opacity-85" aria-hidden="true" />
+            <span>{node.attrs.title}</span>
           </button>
         ) : (
           <span

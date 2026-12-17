@@ -253,6 +253,7 @@ export function SideChatPanel({
           {...surface}
           apiBase={apiBase}
           sessionId={sessionId}
+          parentSessionId={tab.sourceSessionId ?? tab.workspaceSessionId}
           engineId={pane.engineId}
           rememberMode={
             !!tab.origin?.projectId && !tab.sourceSessionId && !sessionId
@@ -314,6 +315,7 @@ export function SideChatPanel({
             changeModel={pane.changeModel}
             attachmentTarget={currentChat}
             sessionId={sessionId}
+            parentSessionId={tab.sourceSessionId ?? tab.workspaceSessionId}
             editorKey={threadId}
             sessionSkills={pane.sessionSkills}
             apiBase={apiBase}
