@@ -1,5 +1,7 @@
 import {
+  BookOpen,
   Files,
+  FileText,
   GitCompareArrows,
   Globe,
   MessageCirclePlus,
@@ -32,11 +34,11 @@ export function workspaceTabPresentation(tab: WorkspaceTab, t: Translate) {
   if (tab.kind === "launcher") return { label: t("New tab"), icon: Plus }
   if (tab.kind === "goal") return { label: t("Goal"), icon: Target }
   if (tab.kind === "skill")
-    return { label: tab.name, icon: Files, title: tab.path }
+    return { label: tab.name, icon: BookOpen, title: tab.path }
   if (tab.kind === "file")
     return {
       label: tab.path.split("/").at(-1) ?? tab.path,
-      icon: Files,
+      icon: FileText,
       title: tab.path,
     }
   const { label, icon } = workspaceViews[tab.kind]

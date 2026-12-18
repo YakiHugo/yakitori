@@ -875,7 +875,7 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
   await expect
     .poll(() =>
       selected
-        .locator("span")
+        .locator(".workspace-tab-label")
         .evaluate(
           (node) =>
             node.scrollWidth > node.clientWidth &&

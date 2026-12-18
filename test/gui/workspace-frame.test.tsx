@@ -306,6 +306,31 @@ it("keeps a dirty file tab until its edits are explicitly discarded", async () =
   )
 })
 
+it("closes clean other tabs and prompts before discarding dirty file tabs", async () => {
+  const user = userEvent.setup()
+  useWorkspaceStore.getState().addTab("files")
+  useWorkspaceStore.getState().openFile("notes.txt", "/project/one")
+  render(
+    <WorkspaceFrame>
+      <main>Conversation</main>
+    </WorkspaceFrame>,
+  )
+  await user.click(screen.getByRole("button", { name: "Change file" }))
+  const changesTab = screen.getByRole("tab", { name: "Changes" })
+  fireEvent.contextMenu(changesTab, { clientX: 80, clientY: 20 })
+  await user.click(screen.getByRole("menuitem", { name: "Close other tabs" }))
+
+  expect(screen.queryByRole("tab", { name: "Files" })).toBeNull()
+  expect(
+    screen.getByRole("tab", { name: "Changes", selected: true }),
+  ).toBeDefined()
+  expect(
+    screen.getByRole("dialog", { name: "Discard changes to notes.txt?" }),
+  ).toBeDefined()
+  await user.click(screen.getByRole("button", { name: "Keep editing" }))
+  expect(screen.getByRole("tab", { name: /notes\.txt/ })).toBeDefined()
+})
+
 it("restores the collapsed workspace, width, and selected tab after remounting", async () => {
   const user = userEvent.setup()
   const view = render(
