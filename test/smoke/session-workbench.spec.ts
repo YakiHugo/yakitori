@@ -643,9 +643,12 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
     await expect(
       parentRow.getByRole("status", { name: "Unread result" }),
     ).toHaveCount(0)
-    await page.getByRole("button", { name: "Side chat actions" }).click()
     await page
-      .getByRole("button", { name: "Move to main conversations" })
+      .getByRole("tablist", { name: "Workspace views" })
+      .getByRole("tab", { selected: true })
+      .click({ button: "right" })
+    await page
+      .getByRole("menuitem", { name: "Move to main conversations" })
       .click()
 
     await expect(childRow).toHaveCount(1)

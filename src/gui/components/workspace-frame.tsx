@@ -484,8 +484,12 @@ export function WorkspaceFrame({
     if (minimumWidth === maximumWidth) return
     setWidthRatio(Math.min(maximumWidth, Math.max(minimumWidth, value)) / available)
   }
-  const [closingFile, setClosingFile] =
-    useState<Extract<WorkspaceTab, { kind: "file" }>>()
+  const [closingFiles, setClosingFiles] = useState<
+    readonly Extract<WorkspaceTab, { kind: "file" }>[]
+  >([])
+  const closingFile = closingFiles.find((entry) =>
+    visibleTabs.some((tab) => tab.id === entry.id),
+  )
   const [resizing, setResizing] = useState(false)
   const nativeCwd =
     nativeSessionId === undefined
@@ -551,7 +555,7 @@ export function WorkspaceFrame({
       return
     }
     if (tab.kind === "file" && tab.dirty) {
-      setClosingFile(tab)
+      setClosingFiles([tab])
       return
     }
     flushSync(() => closeTab(tab.id))
@@ -565,6 +569,25 @@ export function WorkspaceFrame({
         trigger.focus({ preventScroll: true })
         return
       }
+    }
+    focusSelectedTab()
+  }
+  const requestCloseOthers = (keep: WorkspaceTab) => {
+    const others = visibleTabs.filter((tab) => tab.id !== keep.id)
+    if (others.length === 0) return
+    const dirty: Extract<WorkspaceTab, { kind: "file" }>[] = []
+    const clean: WorkspaceTab[] = []
+    for (const tab of others) {
+      if (tab.kind === "file" && tab.dirty) dirty.push(tab)
+      else clean.push(tab)
+    }
+    flushSync(() => {
+      for (const tab of clean) closeTab(tab.id)
+      if (keep.id !== emptyLauncher.id) activate(keep.id)
+    })
+    if (dirty.length > 0) {
+      setClosingFiles(dirty)
+      return
     }
     focusSelectedTab()
   }
@@ -826,6 +849,7 @@ export function WorkspaceFrame({
                       if (id !== emptyLauncher.id) activate(id)
                     }}
                     onClose={requestClose}
+                    onCloseOthers={requestCloseOthers}
                     onNewTab={() => {
                       if (launcher !== emptyLauncher)
                         flushSync(() => addTab("launcher"))
@@ -1155,11 +1179,17 @@ export function WorkspaceFrame({
         {closingFile ? (
           <DiscardFileDialog
             name={workspaceTabPresentation(closingFile, t).label}
-            onCancel={() => setClosingFile(undefined)}
+            onCancel={() =>
+              setClosingFiles((current) =>
+                current.filter((entry) => entry.id !== closingFile.id),
+              )
+            }
             onDiscard={() => {
               flushSync(() => {
                 closeTab(closingFile.id)
-                setClosingFile(undefined)
+                setClosingFiles((current) =>
+                  current.filter((entry) => entry.id !== closingFile.id),
+                )
               })
               focusSelectedTab()
             }}

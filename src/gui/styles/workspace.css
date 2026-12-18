@@ -113,19 +113,39 @@
 .workspace-tab > [role="tab"] {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: 1;
-  padding: 5px 9px;
+  padding: 5px 8px 5px 9px;
   font-size: 12px;
   color: var(--muted-foreground);
   border-radius: 9px;
   min-width: 0;
   white-space: nowrap;
 }
+.workspace-tab-leading {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.workspace-tab-dirty-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dirty-badge);
+  box-shadow: 0 0 0 1.5px var(--background);
+}
 .workspace-tab > [role="tab"] svg {
   flex-shrink: 0;
 }
-.workspace-tab > [role="tab"] span {
+.workspace-tab-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -214,7 +234,6 @@
   margin-block: 5px;
 }
 .side-chat-history-title,
-.side-chat-tab-menu button,
 .side-chat-history-toggle {
   padding: 4px 8px;
   border-radius: 6px;
@@ -249,20 +268,8 @@
   pointer-events: none;
 }
 .side-chat-history-title:hover,
-.side-chat-history-toggle:hover,
-.side-chat-tab-menu button:hover {
+.side-chat-history-toggle:hover {
   background: var(--muted);
-}
-.side-chat-tab-menu {
-  position: fixed;
-  top: 42px;
-  z-index: 60;
-  display: grid;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--background);
-  box-shadow: 0 3px 12px #0002;
 }
 .file-discard-dialog {
   margin: auto;

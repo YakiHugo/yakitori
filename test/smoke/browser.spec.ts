@@ -2313,9 +2313,12 @@ test("side chat history survives closing, reopening and promotion", async ({
     await expect(
       side.getByText("Hello from faux.", { exact: true }),
     ).toHaveCount(1)
-    await page.getByRole("button", { name: "Side chat actions" }).click()
     await page
-      .getByRole("button", { name: "Move to main conversations" })
+      .getByRole("tablist", { name: "Workspace views" })
+      .getByRole("tab", { selected: true })
+      .click({ button: "right" })
+    await page
+      .getByRole("menuitem", { name: "Move to main conversations" })
       .click()
     await expect(
       page.getByRole("complementary", { name: "Workspace", exact: true }),
