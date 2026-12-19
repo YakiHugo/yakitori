@@ -1367,6 +1367,11 @@ describe("Turn processor", () => {
     "invalid-summary",
     "cancelled",
   ])("prepares during tools and safely handles %s checkpoints", async (mode) => {
+    // This fits a single tool preview and the input window, even though
+    // it consumes more than half of the automatic compaction trigger.
+    const freshResult = "exact fresh result".repeat(
+      mode === "invalid-summary" ? 600 : 1,
+    )
     const applied =
       mode === "unchanged" ||
       mode === "slower-summary" ||
@@ -1479,7 +1484,7 @@ describe("Turn processor", () => {
         // A foreground fallback must preserve the same fresh exchange as
         // successful speculation, even if the summary omitted its result.
         expect(messages).toContain("call_2")
-        expect(messages).toContain("exact fresh result")
+        expect(messages.includes(freshResult)).toBe(true)
       }
       if (applied) {
         expect(Date.now() - 1000).toBe(mode === "slower-summary" ? 500 : 400)
@@ -1520,7 +1525,7 @@ describe("Turn processor", () => {
             if (tools === 2) {
               await releaseTool.promise
               secondToolFinished = true
-              return { ok: true, output: null, content: "exact fresh result" }
+              return { ok: true, output: null, content: freshResult }
             }
             firstToolFinished.resolve()
             return {
@@ -1620,7 +1625,8 @@ describe("Turn processor", () => {
       )
       return
     }
-    await expect.poll(() => thread.agentStatus).toEqual({ completed: "Done" })
+    await expect.poll(() => thread.status).toBe("idle")
+    expect(thread.agentStatus).toEqual({ completed: "Done" })
     expect(tools).toBe(2)
     expect(warmups).toBe(0)
     expect(compactions).toBe(applied ? 1 : 2)

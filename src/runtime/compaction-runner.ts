@@ -313,11 +313,13 @@ function localCheckpointPrefix(input: CompactionRunInput) {
     tail.map(({ item }) => item),
     input.step.imageTokenEstimator,
   )
-  const limit = Math.min(
-    input.step.configuration.autoCompact.limitTokens ?? Infinity,
-    input.step.configuration.modelCapacity?.inputContextLimitTokens ?? Infinity,
-  )
-  // Leave at least as much space for the checkpoint and continuation.
+  // The soft trigger decides when to summarize, not how much room the model
+  // has. Reserve at least half the input window for the checkpoint and
+  // continuation, using the trigger as a fallback only for unknown windows.
+  const limit =
+    input.step.configuration.modelCapacity?.inputContextLimitTokens ??
+    input.step.configuration.autoCompact.limitTokens ??
+    Infinity
   return tokens < limit / 2 ? prefix : history
 }
 
