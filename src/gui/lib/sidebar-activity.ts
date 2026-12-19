@@ -38,6 +38,7 @@ export type ActivityGroup = Readonly<{
 
 export type ActivitySections = Readonly<{
   active: readonly WorkbenchSession[]
+  activePositions: ReadonlyMap<string, number>
   attention: readonly WorkbenchSession[]
   pinned: readonly WorkbenchSession[]
   groups: readonly ActivityGroup[]
@@ -182,16 +183,11 @@ export function collectActivitySessions(
     sessionsByProject,
     deletingIds,
   )) {
-    const state = sessionAttention(session, readSeqs)
-    if (
-      !hasGlobalPage ||
-      inGlobalList ||
-      session.sectionId === "pinned" ||
-      state.active !== undefined ||
-      state.attention !== undefined
-    ) {
-      sessions.push(session)
+    if (hasGlobalPage && !inGlobalList && session.sectionId !== "pinned") {
+      const state = sessionAttention(session, readSeqs)
+      if (state.active === undefined && state.attention === undefined) continue
     }
+    sessions.push(session)
   }
   return sessions
 }
@@ -286,9 +282,30 @@ export function activityTimeBucket(
   }
 }
 
+function updateActivePositions(
+  sessions: WorkbenchSession[],
+  previous: ReadonlyMap<string, number> | undefined,
+): ReadonlyMap<string, number> {
+  if (
+    previous?.size === sessions.length &&
+    sessions.every(({ id }) => previous.has(id))
+  ) {
+    return previous
+  }
+  // Progress changes updatedAt on both foreground and parked streams. Only
+  // newly active chats use recency, ahead of chats already in the view.
+  sessions.sort(
+    (left, right) =>
+      (previous?.get(left.id) ?? -1) - (previous?.get(right.id) ?? -1) ||
+      compareByUpdatedDesc(left, right),
+  )
+  return new Map(sessions.map(({ id }, index) => [id, index]))
+}
+
 export function buildActivitySections(
   input: Readonly<{
     sessions: readonly WorkbenchSession[]
+    activePositions?: ReadonlyMap<string, number>
     readSeqs: Readonly<Record<string, number>>
     options: ActivityOptions
     now?: Date
@@ -299,14 +316,17 @@ export function buildActivitySections(
   const { sessions, readSeqs, options, locale, t } = input
   const now = input.now ?? new Date()
 
+  const activeSessions: WorkbenchSession[] = []
   const activeRows: { session: WorkbenchSession; rank: number }[] = []
   const attentionRows: { session: WorkbenchSession; rank: number }[] = []
   const pinned: WorkbenchSession[] = []
   const timelineSessions: WorkbenchSession[] = []
   const unreadAllEntries: SessionReadMark[] = []
   for (const session of sessions) {
-    if (!matchesActivityFilter(session, options)) continue
     const { active, attention, readMarks } = sessionAttention(session, readSeqs)
+    // Temporary priority changes and filters must not reset a chat's place.
+    if (active !== undefined) activeSessions.push(session)
+    if (!matchesActivityFilter(session, options)) continue
     unreadAllEntries.push(...readMarks)
     if (options.showActive && active !== undefined) {
       activeRows.push({ session, rank: activeOrder.indexOf(active) })
@@ -318,13 +338,21 @@ export function buildActivitySections(
       timelineSessions.push(session)
     }
   }
-  const sortRanked = (
-    left: { session: WorkbenchSession; rank: number },
-    right: { session: WorkbenchSession; rank: number },
-  ) =>
-    left.rank - right.rank || compareByUpdatedDesc(left.session, right.session)
-  activeRows.sort(sortRanked)
-  attentionRows.sort(sortRanked)
+  const activePositions = updateActivePositions(
+    activeSessions,
+    input.activePositions,
+  )
+  activeRows.sort(
+    (left, right) =>
+      left.rank - right.rank ||
+      (activePositions.get(left.session.id) ?? 0) -
+        (activePositions.get(right.session.id) ?? 0),
+  )
+  attentionRows.sort(
+    (left, right) =>
+      left.rank - right.rank ||
+      compareByUpdatedDesc(left.session, right.session),
+  )
 
   const groups: {
     key: string
@@ -343,6 +371,7 @@ export function buildActivitySections(
 
   return {
     active: activeRows.map(({ session }) => session),
+    activePositions,
     attention: attentionRows.map(({ session }) => session),
     pinned: pinned.sort(comparePinned),
     groups,

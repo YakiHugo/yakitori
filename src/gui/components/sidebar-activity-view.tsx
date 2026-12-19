@@ -115,13 +115,20 @@ export function SidebarActivityView() {
     () => collectActivitySessions(sessionsByProject, deletingIds, readSeqs),
     [sessionsByProject, deletingIds, readSeqs],
   )
+  const [activePositions, setActivePositions] = useState<
+    ReadonlyMap<string, number>
+  >(() => new Map())
   const sections = buildActivitySections({
     sessions,
+    activePositions,
     readSeqs,
     options,
     locale,
     t,
   })
+  if (sections.activePositions !== activePositions) {
+    setActivePositions(sections.activePositions)
+  }
 
   const canMarkAll =
     list !== undefined &&
