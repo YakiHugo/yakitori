@@ -70,6 +70,7 @@ describe("saved preferences", () => {
     })
 
     const saved = {
+      ...defaultPreferences,
       language: "zh-CN",
       dictationLanguage: "en-US",
       appearance: "dark",
@@ -95,6 +96,10 @@ describe("saved preferences", () => {
     [],
   ])("uses defaults when backend payload has no valid preferences: %s", (raw) => {
     expect(normalizePreferences(raw)).toEqual({
+      ...defaultPreferences,
+      keepAwake: true,
+      confirmQuit: "active",
+      quitShortcut: "single",
       language: "system",
       dictationLanguage: "system",
       appearance: "light",
@@ -120,6 +125,7 @@ describe("saved preferences", () => {
         unrelated: true,
       }),
     ).toEqual({
+      ...defaultPreferences,
       language: "system",
       dictationLanguage: "system",
       appearance: "system",
@@ -140,6 +146,7 @@ describe("saved preferences", () => {
         dock_bounce: false,
       }),
     ).toEqual({
+      ...defaultPreferences,
       language: "system",
       dictationLanguage: "system",
       appearance: "light",
@@ -305,6 +312,7 @@ describe("settings page", () => {
 
     await waitFor(() => {
       expect(savedPreferences).toEqual({
+        ...defaultPreferences,
         language: "system",
         dictationLanguage: "zh-CN",
         appearance: "system",

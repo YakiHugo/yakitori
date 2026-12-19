@@ -1180,9 +1180,15 @@ it("persists user preferences in config.toml and rejects project-level overrides
         notification_sound: false,
         dock_badge: false,
         dock_bounce: false,
+        keep_awake: false,
+        confirm_quit: "always",
+        quit_shortcut: "hold",
       },
     })
     expect(written.configuration.preferences).toEqual({
+      keepAwake: false,
+      confirmQuit: "always",
+      quitShortcut: "hold",
       language: "zh-CN",
       dictationLanguage: "en-US",
       appearance: "dark",
@@ -1200,6 +1206,15 @@ it("persists user preferences in config.toml and rejects project-level overrides
     expect((await reopened.readConfiguration()).preferences).toEqual(
       written.configuration.preferences,
     )
+    for (const [name, value] of Object.entries({
+      keep_awake: "yes",
+      confirm_quit: true,
+      quit_shortcut: "twice",
+    })) {
+      await expect(
+        store.writeValue({ keyPath: ["preferences", name], value }),
+      ).rejects.toThrow(`preferences.${name}`)
+    }
 
     await expect(
       store.writeValue({

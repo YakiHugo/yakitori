@@ -19,7 +19,11 @@ import {
   isDictationLocale,
   isNotificationMode,
   isPreferenceLanguage,
+  isQuitConfirmation,
+  isQuitShortcut,
   isSendShortcut,
+  normalizePreferences,
+  preferencesToToml,
   type Preferences,
 } from "../protocol/preferences.ts"
 
@@ -770,22 +774,20 @@ function preferencesFromConfig(
       keyPath: "preferences",
     })
   }
-  const allowedKeys = new Set([
-    "language",
-    "dictation_language",
-    "appearance",
-    "send_shortcut",
-    "notification_mode",
-    "notification_sound",
-    "dock_badge",
-    "dock_bounce",
-  ])
+  const defaults = preferencesToToml(defaultPreferences)
   for (const key of Object.keys(value)) {
-    if (!allowedKeys.has(key)) {
+    if (!Object.hasOwn(defaults, key)) {
       throw new ConfigurationError(`Unknown preferences field: ${key}.`, {
         keyPath: `preferences.${key}`,
       })
     }
+    if (
+      typeof defaults[key as keyof typeof defaults] === "boolean" &&
+      typeof value[key] !== "boolean"
+    )
+      throw new ConfigurationError(`preferences.${key} must be a boolean.`, {
+        keyPath: `preferences.${key}`,
+      })
   }
   if (value.language !== undefined && !isPreferenceLanguage(value.language)) {
     throw new ConfigurationError(
@@ -827,40 +829,24 @@ function preferencesFromConfig(
     )
   }
   if (
-    value.notification_sound !== undefined &&
-    typeof value.notification_sound !== "boolean"
+    value.confirm_quit !== undefined &&
+    !isQuitConfirmation(value.confirm_quit)
   ) {
     throw new ConfigurationError(
-      "preferences.notification_sound must be a boolean.",
-      { keyPath: "preferences.notification_sound" },
+      'preferences.confirm_quit must be "active", "always", or "never".',
+      { keyPath: "preferences.confirm_quit" },
     )
   }
-  if (value.dock_badge !== undefined && typeof value.dock_badge !== "boolean") {
-    throw new ConfigurationError("preferences.dock_badge must be a boolean.", {
-      keyPath: "preferences.dock_badge",
-    })
-  }
   if (
-    value.dock_bounce !== undefined &&
-    typeof value.dock_bounce !== "boolean"
+    value.quit_shortcut !== undefined &&
+    !isQuitShortcut(value.quit_shortcut)
   ) {
-    throw new ConfigurationError("preferences.dock_bounce must be a boolean.", {
-      keyPath: "preferences.dock_bounce",
-    })
+    throw new ConfigurationError(
+      'preferences.quit_shortcut must be "single", "hold", or "double".',
+      { keyPath: "preferences.quit_shortcut" },
+    )
   }
-  return {
-    language: value.language ?? defaultPreferences.language,
-    dictationLanguage:
-      value.dictation_language ?? defaultPreferences.dictationLanguage,
-    appearance: value.appearance ?? defaultPreferences.appearance,
-    sendShortcut: value.send_shortcut ?? defaultPreferences.sendShortcut,
-    notificationMode:
-      value.notification_mode ?? defaultPreferences.notificationMode,
-    notificationSound:
-      value.notification_sound ?? defaultPreferences.notificationSound,
-    dockBadge: value.dock_badge ?? defaultPreferences.dockBadge,
-    dockBounce: value.dock_bounce ?? defaultPreferences.dockBounce,
-  }
+  return normalizePreferences(value)
 }
 
 function threadDefaultsFromConfig(

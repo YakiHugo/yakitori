@@ -16,6 +16,17 @@ export const preferenceNotificationModes = [
 ] as const
 export type NotificationMode = (typeof preferenceNotificationModes)[number]
 
+export type QuitConfirmation = "active" | "always" | "never"
+export type QuitShortcut = "single" | "hold" | "double"
+
+export function isQuitConfirmation(value: unknown): value is QuitConfirmation {
+  return value === "active" || value === "always" || value === "never"
+}
+
+export function isQuitShortcut(value: unknown): value is QuitShortcut {
+  return value === "single" || value === "hold" || value === "double"
+}
+
 export type Preferences = Readonly<{
   language: PreferenceLanguage
   dictationLanguage: VoiceDictationLocale
@@ -25,6 +36,9 @@ export type Preferences = Readonly<{
   notificationSound: boolean
   dockBadge: boolean
   dockBounce: boolean
+  keepAwake: boolean
+  confirmQuit: QuitConfirmation
+  quitShortcut: QuitShortcut
 }>
 
 export type TomlPreferences = Readonly<{
@@ -36,6 +50,9 @@ export type TomlPreferences = Readonly<{
   notification_sound: boolean
   dock_badge: boolean
   dock_bounce: boolean
+  keep_awake: boolean
+  confirm_quit: QuitConfirmation
+  quit_shortcut: QuitShortcut
 }>
 
 export const defaultPreferences: Preferences = {
@@ -48,6 +65,9 @@ export const defaultPreferences: Preferences = {
   notificationSound: true,
   dockBadge: true,
   dockBounce: true,
+  keepAwake: true,
+  confirmQuit: "active",
+  quitShortcut: "single",
 }
 
 export function isPreferenceLanguage(
@@ -86,6 +106,9 @@ export function normalizePreferences(value: unknown): Preferences {
     record.notificationSound ?? record.notification_sound
   const dockBadge = record.dockBadge ?? record.dock_badge
   const dockBounce = record.dockBounce ?? record.dock_bounce
+  const keepAwake = record.keepAwake ?? record.keep_awake
+  const confirmQuit = record.confirmQuit ?? record.confirm_quit
+  const quitShortcut = record.quitShortcut ?? record.quit_shortcut
   return {
     language: isPreferenceLanguage(record.language)
       ? record.language
@@ -112,6 +135,14 @@ export function normalizePreferences(value: unknown): Preferences {
       typeof dockBounce === "boolean"
         ? dockBounce
         : defaultPreferences.dockBounce,
+    keepAwake:
+      typeof keepAwake === "boolean" ? keepAwake : defaultPreferences.keepAwake,
+    confirmQuit: isQuitConfirmation(confirmQuit)
+      ? confirmQuit
+      : defaultPreferences.confirmQuit,
+    quitShortcut: isQuitShortcut(quitShortcut)
+      ? quitShortcut
+      : defaultPreferences.quitShortcut,
   }
 }
 
@@ -125,5 +156,8 @@ export function preferencesToToml(preferences: Preferences): TomlPreferences {
     notification_sound: preferences.notificationSound,
     dock_badge: preferences.dockBadge,
     dock_bounce: preferences.dockBounce,
+    keep_awake: preferences.keepAwake,
+    confirm_quit: preferences.confirmQuit,
+    quit_shortcut: preferences.quitShortcut,
   }
 }
