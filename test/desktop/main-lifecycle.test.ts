@@ -2,14 +2,19 @@ import { EventEmitter } from "node:events"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 class FakeWebContents extends EventEmitter {
-  ipc = new EventEmitter()
+  ipc = Object.assign(new EventEmitter(), { handle: vi.fn() })
   mainFrame = {}
   setWindowOpenHandler = vi.fn()
   session = { setPermissionRequestHandler: vi.fn() }
 }
 
 let contents: FakeWebContents
+let windowEvents: EventEmitter
 const shell = vi.hoisted(() => ({
+  request: vi.fn(),
+  prompt: vi.fn(),
+  show: vi.fn(),
+  hide: vi.fn(),
   load: vi.fn(),
   showMessageBox: vi.fn(),
   exit: vi.fn(),
@@ -33,6 +38,10 @@ vi.mock("electron", async () => {
       quit: vi.fn(),
     }),
     BrowserWindow: class extends EventEmitter {
+      constructor() {
+        super()
+        windowEvents = this
+      }
       webContents = contents
       isDestroyed = () => false
       isMinimized = () => false
@@ -43,11 +52,16 @@ vi.mock("electron", async () => {
       maximize = vi.fn()
       setBackgroundColor = vi.fn()
       restore = vi.fn()
-      show = vi.fn()
+      show = shell.show
+      hide = shell.hide
       focus = vi.fn()
       loadURL = shell.load
     },
-    dialog: { showMessageBoxSync: shell.showMessageBox, showErrorBox: vi.fn() },
+    dialog: {
+      showMessageBox: shell.prompt,
+      showMessageBoxSync: shell.showMessageBox,
+      showErrorBox: vi.fn(),
+    },
     nativeTheme: { themeSource: "system", shouldUseDarkColors: false },
     screen: {
       getAllDisplays: () => [
@@ -66,6 +80,7 @@ vi.mock("../../src/desktop/server-process.ts", async () => {
     spawnServerProcess: async () => ({
       child: new EventEmitter(),
       url: "http://127.0.0.1:4142",
+      request: shell.request,
       stop: shell.stop,
       forceStop: shell.forceStop,
     }),
@@ -150,6 +165,47 @@ it("uses the main frame language for unsaved edits and unloads only on discard",
   )
   expect(event.preventDefault).toHaveBeenCalledOnce()
 })
+
+it.runIf(process.platform === "darwin")(
+  "hides and restores the same Mac window, retaining tasks if the file prompt vetoes quit",
+  async () => {
+    vi.stubEnv("YAKITORI_WORKSPACE", "/tmp")
+    vi.spyOn(console, "log").mockImplementation(() => {})
+    shell.load.mockResolvedValue(undefined)
+    shell.cancelUpdate.mockResolvedValue(undefined)
+    shell.request.mockResolvedValue({
+      ok: true,
+      activity: {
+        confirmQuit: "active",
+        tasks: [
+          { sessionId: "one", turnId: "work", waiting: false, external: false },
+        ],
+      },
+    })
+    shell.prompt.mockResolvedValue({ response: 1 })
+    shell.showMessageBox.mockReturnValue(0)
+    const { app } = await import("electron")
+    await import("../../src/desktop/main.ts")
+    await vi.waitFor(() => expect(shell.load).toHaveBeenCalled())
+    const close = { preventDefault: vi.fn() }
+    windowEvents.emit("close", close)
+    expect(close.preventDefault).toHaveBeenCalled()
+    expect(shell.hide).toHaveBeenCalledOnce()
+    expect(app.quit).not.toHaveBeenCalled()
+    app.emit("activate")
+    expect(shell.show).toHaveBeenCalledOnce()
+    expect(shell.load).toHaveBeenCalledOnce()
+    app.emit("before-quit", close)
+    app.emit("before-quit", close)
+    await vi.waitFor(() => expect(app.quit).toHaveBeenCalledOnce())
+    expect(shell.prompt).toHaveBeenCalledOnce()
+    contents.emit("will-prevent-unload", close)
+    expect(shell.cancelUpdate).toHaveBeenCalledOnce()
+    windowEvents.emit("close", close)
+    expect(shell.hide).toHaveBeenCalledTimes(2)
+    expect(shell.stop).not.toHaveBeenCalled()
+  },
+)
 
 it("cancels an unarmed update before a forced shutdown exits", async () => {
   vi.stubEnv("YAKITORI_WORKSPACE", "/tmp")

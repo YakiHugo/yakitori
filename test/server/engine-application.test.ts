@@ -395,6 +395,9 @@ it.each([
     requestId = view.permissions[0]?.requestId
     expect(requestId).toBeDefined()
     expect(view.activeTurnId).toBe(original.turnId)
+    expect(rpc.application?.desktopActivity().tasks).toMatchObject([
+      { sessionId, external: true, waiting: true },
+    ])
     expect(
       view.executionView.entries.flatMap((entry) =>
         entry.kind === "user_input" ? [entry.text] : [],
@@ -1244,6 +1247,7 @@ it("shows unsolicited text as background activity and accepts a new foreground p
   await vi.waitFor(() =>
     expect(rpc.summaries.at(-1)?.activity).toEqual(background),
   )
+  expect(rpc.application?.desktopActivity().tasks).toEqual([])
   await expect(rpc.callRaw("workbench/list", {})).resolves.toMatchObject({
     sessions: [{ id: sessionId, active: false, activity: background }],
   })
@@ -2910,9 +2914,24 @@ it("forks attached ACP conversations from the selected completed prefix, promote
     text: "cancel",
     requestId: "parent-pending",
   })
+  expect(reopened.desktopActivity().tasks).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        sessionId: parentSessionId,
+        external: true,
+        waiting: false,
+      }),
+      expect.objectContaining({
+        sessionId: other.session.id,
+        external: true,
+        waiting: false,
+      }),
+    ]),
+  )
   expect(
     await rpc.call("engineSession/delete", { sessionId: parentSessionId }),
   ).toEqual({ deleted: true })
+  expect(reopened.desktopActivity().tasks).toEqual([])
   expect(
     (await rpc.call("engineSession/list", {})).sessions.map((row) => row.id),
   ).toEqual([sessionId])

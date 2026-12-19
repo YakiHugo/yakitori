@@ -2,6 +2,19 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron")
 
 contextBridge.exposeInMainWorld("yakitoriDesktop", {
   platform: process.platform,
+  runControls: {
+    powerState: () => ipcRenderer.invoke("yakitori:power-state"),
+    onPowerState(listener) {
+      const handler = (_event, state) => listener(state)
+      ipcRenderer.on("yakitori:power-state", handler)
+      return () => ipcRenderer.removeListener("yakitori:power-state", handler)
+    },
+    onQuitHint(listener) {
+      const handler = (_event, hint) => listener(hint)
+      ipcRenderer.on("yakitori:quit-hint", handler)
+      return () => ipcRenderer.removeListener("yakitori:quit-hint", handler)
+    },
+  },
   setLocale: (locale) => ipcRenderer.send("yakitori:locale", locale),
   setAppearance: (appearance, resolvedDark) =>
     ipcRenderer.send("yakitori:appearance", { appearance, resolvedDark }),

@@ -236,6 +236,7 @@ export class QueuedItemService {
     if (this.#closing) return
     const sessionId = typeof target === "string" ? target : target.id
     void this.withLock(sessionId, async () => {
+      if (this.#closing) return
       const item = this.list(sessionId)[0]
       if (item === undefined) return
       const thread =

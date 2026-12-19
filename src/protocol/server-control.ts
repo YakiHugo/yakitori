@@ -4,6 +4,7 @@ import {
   type UserAttachment,
 } from "./asset-types.ts"
 import { isStorageKey } from "./storage-key.ts"
+import { type DesktopActivity, isDesktopActivity } from "./desktop-activity.ts"
 
 type AttachmentImportTarget = Readonly<{
   sessionId?: string
@@ -12,6 +13,7 @@ type AttachmentImportTarget = Readonly<{
 }>
 
 export type ServerControlCommand =
+  | Readonly<{ type: "read_desktop_activity" }>
   | (AttachmentImportTarget &
       Readonly<{
         type: "import_attachment_paths"
@@ -36,6 +38,7 @@ export type ServerControlResponse =
   | Readonly<{
       requestId: string
       ok: true
+      activity?: DesktopActivity
       attachments?: readonly UserAttachment[]
     }>
   | Readonly<{
@@ -58,6 +61,7 @@ export function isServerControlResponse(
     if (!value.ok) {
       return "error" in value && typeof value.error === "string"
     }
+    if ("activity" in value && !isDesktopActivity(value.activity)) return false
     return (
       !("attachments" in value) ||
       (Array.isArray(value.attachments) &&
@@ -80,6 +84,7 @@ export function isServerControlRequest(
   ) {
     return false
   }
+  if (value.type === "read_desktop_activity") return true
   if (
     value.type === "import_attachment_paths" ||
     value.type === "import_attachment_bytes"

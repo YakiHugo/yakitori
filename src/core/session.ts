@@ -337,6 +337,10 @@ export class Session {
     }
   }
 
+  get activeTurnId(): string | undefined {
+    return this.#activeTurn?.input.submissionId
+  }
+
   snapshot(): SessionSnapshot {
     return {
       metadata: structuredClone(this.#metadata),

@@ -1,4 +1,5 @@
 import type { DesktopBrowser } from "../protocol/desktop-browser.ts"
+import type { DesktopActivity } from "../protocol/desktop-activity.ts"
 import type {
   ShellEnvironmentPolicy,
   StreamFn,
@@ -12,6 +13,7 @@ import type { ModelProviderPlugin } from "./provider-plugins.ts"
 
 export type YakitoriApplicationOptions = Readonly<{
   desktopBrowser?: DesktopBrowser
+  onDesktopActivity?: (activity: DesktopActivity) => void
   acpEngines?: readonly AcpEngineConfiguration[]
   chatgpt?: Readonly<{
     fetchFn?: typeof fetch

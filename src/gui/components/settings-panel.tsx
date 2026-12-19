@@ -1,5 +1,9 @@
 import { useTranslation } from "../i18n/use-translation.ts"
 import { type ReactNode, useEffect, useState } from "react"
+import type {
+  DesktopRunControls,
+  PowerState,
+} from "../../protocol/desktop-activity.ts"
 import {
   getNotificationPermission,
   type NotificationPermissionState,
@@ -107,11 +111,143 @@ export function GeneralSettingsSection() {
           />
         </SettingRow>
       </div>
+      {window.yakitoriDesktop?.runControls && (
+        <DesktopSettings
+          controls={window.yakitoriDesktop.runControls}
+          mac={window.yakitoriDesktop.platform === "darwin"}
+          preferences={preferences}
+          update={update}
+        />
+      )}
       {saveFailed && (
         <p role="alert" className="text-sm text-destructive">
           {t("Your preferences could not be saved. Check available storage.")}
         </p>
       )}
+    </>
+  )
+}
+
+function SwitchRow({
+  title,
+  description,
+  checked,
+  onChange,
+}: Readonly<{
+  title: string
+  description: string
+  checked: boolean
+  onChange(value: boolean): void
+}>) {
+  return (
+    <SettingRow title={title} description={description}>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={title}
+        aria-checked={checked}
+        checked={checked}
+        className="settings-switch"
+        onChange={(event) => onChange(event.target.checked)}
+      />
+    </SettingRow>
+  )
+}
+
+function DesktopSettings({
+  controls,
+  mac,
+  preferences,
+  update,
+}: Readonly<{
+  controls: DesktopRunControls
+  mac: boolean
+  preferences: Preferences
+  update(patch: Partial<Preferences>): void
+}>) {
+  const { t } = useTranslation()
+  const [power, setPower] = useState<PowerState>()
+  useEffect(() => {
+    let initial = true
+    const off = controls.onPowerState((value) => {
+      initial = false
+      setPower(value)
+    })
+    void controls.powerState().then(
+      (value) => {
+        if (initial) setPower(value)
+      },
+      () => {
+        if (initial) setPower("unavailable")
+      },
+    )
+    return () => {
+      initial = false
+      off()
+    }
+  }, [controls])
+  return (
+    <>
+      <div className="settings-section-heading">
+        <h3>{t("Desktop controls")}</h3>
+        <span role="status" data-power={power}>
+          {power === "awake"
+            ? t("Preventing sleep")
+            : power === "idle"
+              ? t("Idle sleep allowed")
+              : power && t("Sleep prevention unavailable")}
+        </span>
+      </div>
+      <div className="settings-group">
+        <SwitchRow
+          title={t("Keep awake while tasks run")}
+          description={t(
+            "The display can turn off. Allow sleep when tasks finish or all are waiting for you.",
+          )}
+          checked={preferences.keepAwake}
+          onChange={(keepAwake) => update({ keepAwake })}
+        />
+        <SettingRow
+          title={t("Confirm before quitting")}
+          description={
+            mac
+              ? t(
+                  "Closing the window keeps tasks running. Click the Dock icon to return.",
+                )
+              : t("Tasks waiting for you also count as unfinished.")
+          }
+        >
+          <Select
+            aria-label={t("Confirm before quitting")}
+            value={preferences.confirmQuit}
+            onValueChange={(confirmQuit) => update({ confirmQuit })}
+            options={[
+              { value: "active", label: t("With unfinished tasks") },
+              { value: "always", label: t("Always") },
+              { value: "never", label: t("Never") },
+            ]}
+          />
+        </SettingRow>
+        {mac && (
+          <SettingRow
+            title={t("Quit shortcut")}
+            description={t(
+              "Choose how to trigger ⌘Q. The confirmation rule above still applies.",
+            )}
+          >
+            <Select
+              aria-label={t("Quit shortcut")}
+              value={preferences.quitShortcut}
+              onValueChange={(quitShortcut) => update({ quitShortcut })}
+              options={[
+                { value: "single", label: t("Press once") },
+                { value: "hold", label: t("Press and hold") },
+                { value: "double", label: t("Press twice") },
+              ]}
+            />
+          </SettingRow>
+        )}
+      </div>
     </>
   )
 }

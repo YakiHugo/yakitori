@@ -1,6 +1,10 @@
 import { type ChildProcess, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import type { DesktopBrowser } from "../protocol/desktop-browser.ts"
+import {
+  type DesktopActivity,
+  isDesktopActivity,
+} from "../protocol/desktop-activity.ts"
 import { bindDesktopBrowserRequests } from "./browser-control-handler.ts"
 import {
   isServerControlResponse,
@@ -12,11 +16,12 @@ export type ServerProcess = {
   readonly child: ChildProcess
   readonly url: string
   request(command: ServerControlCommand): Promise<ServerControlResponse>
-  stop(): Promise<void>
+  stop(confirmed?: DesktopActivity | "drain"): Promise<void>
   forceStop(): Promise<void>
 }
 
 export type SpawnServerProcessInput = {
+  readonly onActivity?: (activity: DesktopActivity) => void
   readonly desktopBrowser?: DesktopBrowser
   readonly command: string
   readonly args: readonly string[]
@@ -66,6 +71,10 @@ export function spawnServerProcess(
     ),
   )
   child.on("message", (message) => {
+    if (isDesktopActivity(message)) {
+      input.onActivity?.(message)
+      return
+    }
     if (!isServerControlResponse(message)) return
     const request = pending.get(message.requestId)
     if (request === undefined) return
@@ -144,9 +153,15 @@ export function spawnServerProcess(
           child,
           url: line.slice(LISTENING_PREFIX.length).trim(),
           request: (command) => requestChild(child, pending, command),
-          stop() {
+          stop(confirmed) {
             if (exited !== undefined) return Promise.resolve()
-            stopPromise ??= signalAndWaitForExit(child, exit, "SIGTERM")
+            if (stopPromise) return stopPromise
+            if (confirmed && input.desktopBrowser && child.connected) {
+              child.send({ type: "desktop_stop", confirmed }, (error) => {
+                if (error && !exited) child.kill("SIGTERM")
+              })
+              stopPromise = exit
+            } else stopPromise = signalAndWaitForExit(child, exit, "SIGTERM")
             return stopPromise
           },
           forceStop() {
@@ -173,14 +188,23 @@ function requestChild(
   command: ServerControlCommand,
 ): Promise<ServerControlResponse> {
   const requestId = randomUUID()
-  return new Promise((resolve, reject) => {
+  let timer: NodeJS.Timeout | undefined
+  return new Promise<ServerControlResponse>((resolve, reject) => {
+    // Don't leave Quit blocked longer than we allow a cold start. Attachment
+    // imports have their own lifetime and must not be timed out here.
+    if (command.type === "read_desktop_activity") {
+      timer = setTimeout(() => {
+        pending.delete(requestId)
+        reject(new Error("Timed out reading desktop activity."))
+      }, DEFAULT_LISTEN_TIMEOUT_MS)
+    }
     pending.set(requestId, { resolve, reject })
     child.send({ ...command, requestId }, (error) => {
       if (error === null) return
       pending.delete(requestId)
       reject(error)
     })
-  })
+  }).finally(() => clearTimeout(timer))
 }
 
 async function signalAndWaitForExit(

@@ -70,6 +70,7 @@ describe("saved preferences", () => {
     })
 
     const saved = {
+      ...defaultPreferences,
       language: "zh-CN",
       dictationLanguage: "en-US",
       appearance: "dark",
@@ -95,6 +96,10 @@ describe("saved preferences", () => {
     [],
   ])("uses defaults when backend payload has no valid preferences: %s", (raw) => {
     expect(normalizePreferences(raw)).toEqual({
+      ...defaultPreferences,
+      keepAwake: true,
+      confirmQuit: "active",
+      quitShortcut: "single",
       language: "system",
       dictationLanguage: "system",
       appearance: "light",
@@ -120,6 +125,7 @@ describe("saved preferences", () => {
         unrelated: true,
       }),
     ).toEqual({
+      ...defaultPreferences,
       language: "system",
       dictationLanguage: "system",
       appearance: "system",
@@ -140,6 +146,7 @@ describe("saved preferences", () => {
         dock_bounce: false,
       }),
     ).toEqual({
+      ...defaultPreferences,
       language: "system",
       dictationLanguage: "system",
       appearance: "light",
@@ -263,6 +270,45 @@ describe("appearance", () => {
 })
 
 describe("settings page", () => {
+  it("shows live power status on desktop and persists the desktop controls", async () => {
+    let publish: ((state: string) => void) | undefined
+    const initial = Promise.withResolvers<string>()
+    vi.stubGlobal("yakitoriDesktop", {
+      platform: "darwin",
+      runControls: {
+        powerState: () => initial.promise,
+        onPowerState: (listener: (state: string) => void) => {
+          publish = listener
+          return () => {
+            publish = undefined
+          }
+        },
+      },
+    })
+    const user = userEvent.setup()
+    useUiOverlayStore.setState({ settingsSection: "general" })
+    render(<SettingsPage />)
+    await act(async () => {
+      publish?.("awake")
+      initial.resolve("idle")
+    })
+    expect(screen.getByText("Preventing sleep")).toBeDefined()
+    await user.click(
+      screen.getByRole("switch", { name: "Keep awake while tasks run" }),
+    )
+    await user.click(
+      screen.getByRole("combobox", { name: "Confirm before quitting" }),
+    )
+    await user.click(screen.getByRole("option", { name: "Always" }))
+    await user.click(screen.getByRole("combobox", { name: "Quit shortcut" }))
+    await user.click(screen.getByRole("option", { name: "Press twice" }))
+    expect(savedPreferences).toMatchObject({
+      keepAwake: false,
+      confirmQuit: "always",
+      quitShortcut: "double",
+    })
+  })
+
   it("saves changes from general and notification controls", async () => {
     vi.stubGlobal("yakitoriDesktop", {
       voice: {},
@@ -305,6 +351,7 @@ describe("settings page", () => {
 
     await waitFor(() => {
       expect(savedPreferences).toEqual({
+        ...defaultPreferences,
         language: "system",
         dictationLanguage: "zh-CN",
         appearance: "system",

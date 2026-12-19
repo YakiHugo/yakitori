@@ -1,4 +1,26 @@
 export const zhCNSettings = {
+  "Press ⌘Q again to quit": "再按一次 ⌘Q 退出",
+  "Release ⌘Q to quit": "松开 ⌘Q 退出",
+  "Hold ⌘Q to quit": "长按 ⌘Q 退出",
+  "Desktop controls": "桌面运行",
+  "Preventing sleep": "正在防止自动休眠",
+  "Idle sleep allowed": "允许自动休眠",
+  "Sleep prevention unavailable": "防休眠不可用",
+  "Keep awake while tasks run": "任务运行时防止自动休眠",
+  "The display can turn off. Allow sleep when tasks finish or all are waiting for you.":
+    "屏幕仍可熄灭。任务已结束或全部在等你操作时，允许自动休眠。",
+  "Confirm before quitting": "退出前确认",
+  "Closing the window keeps tasks running. Click the Dock icon to return.":
+    "关闭窗口后任务继续运行。点击 Dock 图标即可返回。",
+  "Tasks waiting for you also count as unfinished.":
+    "等待你操作的任务也算作未完成。",
+  "With unfinished tasks": "有未完成任务时",
+  "Quit shortcut": "⌘Q 退出方式",
+  "Choose how to trigger ⌘Q. The confirmation rule above still applies.":
+    "选择 ⌘Q 的触发方式。触发退出后仍按上面的规则确认。",
+  "Press once": "按一次",
+  "Press and hold": "长按",
+  "Press twice": "连按两次",
   "RPC traffic": "通信统计",
   "RPC traffic dashboard": "通信统计面板",
   "Loading RPC traffic…": "正在读取通信统计…",

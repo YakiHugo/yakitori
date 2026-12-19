@@ -8,6 +8,12 @@ import {
   type DesktopBrowser,
 } from "../protocol/desktop-browser.ts"
 import { loadLocalEnvFile } from "../kernel/env-file.ts"
+import type { DesktopActivity } from "../protocol/desktop-activity.ts"
+import {
+  checkQuit,
+  createPowerControl,
+  registerQuitGesture,
+} from "./run-controls.ts"
 import { registerAppUpdates } from "./app-update-bridge.ts"
 import { registerAttachmentImporter } from "./attachment-importer.ts"
 import { registerClipboardWriter } from "./clipboard-writer.ts"
@@ -57,6 +63,32 @@ let allowQuit = false
 let forcing = false
 let shutdown: Promise<void> | undefined
 let appUpdates: Awaited<ReturnType<typeof registerAppUpdates>> | undefined
+let locale = "en"
+let checkingQuit = false
+let quitIntent: DesktopActivity | "drain" | undefined
+let activity: DesktopActivity | undefined
+const power = createPowerControl((state) => {
+  if (mainWindow && !mainWindow.isDestroyed())
+    mainWindow.webContents.send("yakitori:power-state", state)
+})
+function onActivity(next: DesktopActivity) {
+  activity = next
+  power.update(next)
+}
+
+function showMainWindow() {
+  if (stopping || !mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function cancelQuit() {
+  quitIntent = undefined
+  void appUpdates?.cancelQuit().catch((error: unknown) => {
+    console.error("yakitori: could not cancel update restart", error)
+  })
+}
 
 // Keep dev Electron userData isolated from packaged installs unless the caller
 // passed an explicit --user-data-dir (e.g. smoke tests or update relaunches).
@@ -68,20 +100,65 @@ const singleInstance = app.requestSingleInstanceLock()
 if (!singleInstance) {
   app.quit()
 } else {
-  app.on("second-instance", () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.show()
-    mainWindow.focus()
-  })
-
+  app.on("second-instance", showMainWindow)
+  app.on("activate", showMainWindow)
   // .then(start, failStartup) would miss rejections from start() itself.
   void app.whenReady().then(start).catch(failStartup)
 }
 
 app.on("window-all-closed", () => {
-  // Single-window local tool: closing the window always exits the app.
+  // Normal Mac closes hide the window. A destroyed renderer cannot be restored.
   app.quit()
+})
+
+app.on("before-quit", (event) => {
+  if (allowQuit || forcing) return
+  if (stopping) {
+    // Never let a repeated key press turn a graceful shutdown into SIGKILL.
+    if (!shutdown || checkingQuit) return event.preventDefault()
+    checkingQuit = true
+    const chinese = locale === "zh-CN"
+    const choice = dialog.showMessageBoxSync({
+      type: "warning",
+      message: chinese
+        ? "Yakitori 正在退出。要强制退出吗？"
+        : "Yakitori is shutting down. Force quit?",
+      buttons: chinese
+        ? ["继续等待", "强制退出"]
+        : ["Keep waiting", "Force quit"],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    checkingQuit = false
+    if (choice !== 1) event.preventDefault()
+    return
+  }
+  if (quitIntent || !mainWindow || !serverProcess) return
+  event.preventDefault()
+  if (checkingQuit) return
+  checkingQuit = true
+  void checkQuit(serverProcess, locale === "zh-CN", showMainWindow)
+    .catch((error: unknown) => {
+      console.error("yakitori: could not check tasks", error)
+      const chinese = locale === "zh-CN"
+      return dialog.showMessageBoxSync({
+        type: "warning",
+        message: chinese
+          ? "无法检查正在运行的任务，仍要退出？"
+          : "Could not check running tasks. Quit anyway?",
+        buttons: chinese ? ["取消", "退出"] : ["Cancel", "Quit"],
+        defaultId: 0,
+        cancelId: 0,
+      }) === 1
+        ? ("drain" as const)
+        : ("cancel" as const)
+    })
+    .then((decision) => {
+      checkingQuit = false
+      if (decision === "cancel") return cancelQuit()
+      quitIntent = decision
+      app.quit()
+    })
 })
 
 app.on("will-quit", (event) => {
@@ -113,9 +190,11 @@ app.on("will-quit", (event) => {
       })
     return
   }
-  shutdown = (serverProcess?.stop() ?? Promise.resolve())
+  shutdown = (serverProcess?.stop(quitIntent) ?? Promise.resolve())
     .then(async () => {
+      if (forcing) return
       await appUpdates?.dispose()
+      if (forcing) return
       await appUpdates?.prepareQuit()
       allowQuit = true
       app.quit()
@@ -164,6 +243,7 @@ async function start(): Promise<void> {
   console.log(`yakitori: home=${yakitoriHome}`)
   const child = app.isPackaged
     ? await spawnServerProcess({
+        onActivity,
         desktopBrowser,
         command: process.execPath,
         args: [packagedServerEntry()],
@@ -180,12 +260,13 @@ async function start(): Promise<void> {
             "MacOS",
             "yakitori-computer",
           ),
-          YAKITORI_WORKSPACE: workspace,
           YAKITORI_HOME: yakitoriHome,
+          YAKITORI_WORKSPACE: workspace,
           YAKITORI_GUI_DIR: path.join(process.resourcesPath, "gui"),
         },
       })
     : await spawnServerProcess({
+        onActivity,
         desktopBrowser,
         command: "node",
         // Electron must directly own the process that implements shutdown and
@@ -197,12 +278,14 @@ async function start(): Promise<void> {
           ...process.env,
           PORT: process.env.PORT ?? "4142",
           YAKITORI_DESKTOP_BROWSER: "1",
-          YAKITORI_WORKSPACE: workspace,
           YAKITORI_HOME: yakitoriHome,
+          YAKITORI_WORKSPACE: workspace,
         },
       })
   serverProcess = child
+  child.child.once("disconnect", () => power.update())
   child.child.on("exit", (code, signal) => {
+    power.update()
     if (stopping) return
     console.error(
       `yakitori: sidecar server exited unexpectedly (code ${code}, signal ${signal})`,
@@ -339,6 +422,11 @@ async function openMainWindow(
     },
   })
   mainWindow = window
+  window.webContents.ipc.handle("yakitori:power-state", (event) => {
+    if (event.senderFrame === window.webContents.mainFrame) return power.state
+  })
+  if (process.platform === "darwin")
+    registerQuitGesture(window, () => activity?.quitShortcut ?? "single")
   let pendingStateSave: ReturnType<typeof setTimeout> | undefined
   let dirtyState = false
   const persistWindowStateNow = () => {
@@ -383,9 +471,25 @@ async function openMainWindow(
   window.on("move", captureBounds)
   window.on("maximize", captureBounds)
   window.on("unmaximize", captureBounds)
-  window.on("close", () => {
+  let hidingFullscreen = false
+  window.on("close", (event) => {
     captureBounds()
     persistWindowStateNow()
+    if (quitIntent || stopping || allowQuit) return
+    event.preventDefault()
+    if (process.platform !== "darwin") {
+      app.quit()
+      return
+    }
+    if (window.isFullScreen()) {
+      if (hidingFullscreen) return
+      hidingFullscreen = true
+      window.once("leave-full-screen", () => {
+        hidingFullscreen = false
+        if (!quitIntent && !window.isDestroyed()) window.hide()
+      })
+      window.setFullScreen(false)
+    } else window.hide()
   })
   window.on("closed", () => {
     persistWindowStateNow()
@@ -428,7 +532,6 @@ async function openMainWindow(
     else window.show()
   })
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
-  let locale = "en"
   window.webContents.ipc.on("yakitori:locale", (event, value: unknown) => {
     if (event.senderFrame !== window.webContents.mainFrame) return
     if (value === "zh-CN" || value === "en") locale = value
@@ -465,6 +568,7 @@ async function openMainWindow(
     }
   })
   window.webContents.on("will-prevent-unload", (event) => {
+    showMainWindow()
     const chinese = locale === "zh-CN"
     const choice = dialog.showMessageBoxSync(window, {
       type: "warning",
@@ -483,11 +587,7 @@ async function openMainWindow(
     })
     // Electron's preventDefault here permits the unload the renderer blocked.
     if (choice === 1) event.preventDefault()
-    else {
-      void appUpdates?.cancelQuit().catch((error: unknown) => {
-        console.error("yakitori: could not cancel update restart", error)
-      })
-    }
+    else cancelQuit()
   })
   // The GUI needs no renderer permissions; deny every request.
   window.webContents.session.setPermissionRequestHandler(

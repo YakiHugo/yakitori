@@ -179,6 +179,9 @@ describe("SQLite client state store", () => {
         expect(second.url).not.toBe(first.url)
         const config = await reopened.request("config/read", {})
         expect(config.configuration.preferences).toEqual({
+          keepAwake: true,
+          confirmQuit: "active",
+          quitShortcut: "single",
           language: "zh-CN",
           dictationLanguage: "en-US",
           appearance: "dark",
