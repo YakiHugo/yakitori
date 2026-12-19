@@ -820,3 +820,68 @@ it("updates cached engine preferences when client state hydrates or changes acro
     { configId: "mode", value: "default", explicit: false },
   ])
 })
+
+it("allows a follow-up send as soon as the stream confirms receipt before the prior send reply returns", async () => {
+  const firstReply = Promise.withResolvers<{ status: "queued"; queueId: string }>()
+  const secondReply = Promise.withResolvers<{ status: "queued"; queueId: string }>()
+  const firstSent = Promise.withResolvers<string>()
+  const secondSent = Promise.withResolvers<string>()
+  const respond = rpc.respond
+  let sendCount = 0
+  rpc.respond = (method, params) => {
+    if (method === "engineSession/send") {
+      const requestId = (params as EngineRpcParams["engineSession/send"]).requestId
+      sendCount += 1
+      if (sendCount === 1) {
+        firstSent.resolve(requestId)
+        return firstReply.promise
+      }
+      secondSent.resolve(requestId)
+      return secondReply.promise
+    }
+    return respond(method, params)
+  }
+
+  await selectEngineSession(session)
+  useEngineStore.setState({ draft: createUserInput("first queued") })
+  const first = sendEngineInput("first queued")
+  const firstRequestId = await firstSent.promise
+  expect(useEngineStore.getState().sending).toBe(true)
+
+  // Stream confirms the first queued receipt before its HTTP response arrives.
+  rpc.emitEngineEvent({
+    sessionId: session.id,
+    seq: 1,
+    receipts: [
+      {
+        requestId: firstRequestId,
+        input: { requestId: firstRequestId, text: "first queued" },
+        status: "queued",
+        queueId: "queue_1",
+      },
+    ],
+  })
+  expect(useEngineStore.getState().sending).toBe(false)
+  expect(useEngineStore.getState().pendingRequestId).toBeUndefined()
+  expect(useEngineStore.getState().draft.text).toBe("")
+
+  // Immediate follow-up submit must not be dropped while the first HTTP reply is still in flight.
+  useEngineStore.setState({ draft: createUserInput("second queued") })
+  const second = sendEngineInput("second queued")
+  const secondRequestId = await secondSent.promise
+  expect(useEngineStore.getState().sending).toBe(true)
+  expect(useEngineStore.getState().pendingRequestId).toBe(secondRequestId)
+
+  // Late completion of the first send must not clobber the second send's in-flight state.
+  firstReply.resolve({ status: "queued", queueId: "queue_1" })
+  await first
+  expect(useEngineStore.getState().sending).toBe(true)
+  expect(useEngineStore.getState().pendingRequestId).toBe(secondRequestId)
+  expect(useEngineStore.getState().draft.text).toBe("second queued")
+
+  secondReply.resolve({ status: "queued", queueId: "queue_2" })
+  await second
+  expect(useEngineStore.getState().sending).toBe(false)
+  expect(useEngineStore.getState().pendingRequestId).toBeUndefined()
+  expect(useEngineStore.getState().draft.text).toBe("")
+})

@@ -69,9 +69,11 @@ type PendingEngineInput = Readonly<{
   content?: InputContent
   mode?: "auto" | "queue"
 }>
+let sendSequence = 0
+let activeSendSequence: number | undefined
 const sendingRequests = new Map<
   string,
-  { confirmed: boolean; first: boolean }
+  { confirmed: boolean; first: boolean; sequence: number }
 >()
 
 function pendingInput(sessionId: string): PendingEngineInput | undefined {
@@ -599,6 +601,7 @@ export function clearEngineSelection() {
       )
   }
   revision += 1
+  activeSendSequence = undefined
   stream?.close()
   stream = undefined
   if (readActiveSessionRecord()?.kind === "engine") {
@@ -847,11 +850,19 @@ async function refreshEngineSelection(
           const accepted = resolved && receipt.status !== "rejected"
           const sending = receipt && sendingRequests.get(receipt.requestId)
           if (accepted && sending) sending.confirmed = true
+          // Once the stream confirms receipt and clears the draft, allow an
+          // immediate follow-up submit even before the send HTTP response settles.
+          const releaseSending =
+            accepted &&
+            sending !== undefined &&
+            activeSendSequence === sending.sequence
+          if (releaseSending) activeSendSequence = undefined
           return {
             snapshot,
             view,
             loading: false,
             error: undefined,
+            ...(releaseSending ? { sending: false } : {}),
             startingSubmission:
               view.executionView.entries.length > 0 ||
               view.activeTurnId !== undefined
@@ -1086,6 +1097,8 @@ export async function sendEngineInput(
       return
     }
   }
+  const sendId = ++sendSequence
+  activeSendSequence = sendId
   useEngineStore.setState({
     sending: true,
     error: undefined,
@@ -1111,7 +1124,7 @@ export async function sendEngineInput(
     })
   }
   let sessionId = state.sessionId
-  const sending = { confirmed: false, first: startedFromDraft }
+  const sending = { confirmed: false, first: startedFromDraft, sequence: sendId }
   let newSubmission: { sessionId: string; requestId: string } | undefined
   try {
     if (firstInput) {
@@ -1278,7 +1291,8 @@ export async function sendEngineInput(
         delete drafts[key]
       return {
         drafts,
-        ...(current.sessionId === activeSessionId &&
+        ...(!sending.confirmed &&
+        current.sessionId === activeSessionId &&
         (current.pendingRequestId === undefined ||
           current.pendingRequestId === requestId)
           ? {
@@ -1416,7 +1430,10 @@ export async function sendEngineInput(
       if (currentFirstInputScope(useEngineStore.getState()) === scope)
         useEngineStore.setState({ recoveries: recoverableFirstInputs(scope) })
     }
-    if (revision === captured) useEngineStore.setState({ sending: false })
+    if (activeSendSequence === sendId) {
+      activeSendSequence = undefined
+      if (revision === captured) useEngineStore.setState({ sending: false })
+    }
   }
 }
 
