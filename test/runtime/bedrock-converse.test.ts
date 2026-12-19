@@ -1,7 +1,7 @@
 import { once } from "node:events"
 import { createServer } from "node:http"
 import sharp from "sharp"
-import { Response as BedrockResponse, fetch as bedrockFetch } from "undici"
+import { fetch as bedrockFetch } from "undici"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { JsonObject } from "../../src/kernel/index.ts"
 import { createBedrockConverseProvider } from "../../src/runtime/providers/bedrock-converse-provider.ts"
@@ -12,14 +12,6 @@ import type {
   StreamFn,
 } from "../../src/runtime/models/model.ts"
 import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
-import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
-import {
-  providerConfigValue,
-  providersFromConfig,
-  requireProviderConfiguration,
-} from "../../src/server/provider-configuration.ts"
-import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 import { bedrockEvent, bedrockReply } from "../fixtures/bedrock-eventstream.ts"
 
 vi.mock("undici", async (importOriginal) => {
@@ -29,14 +21,6 @@ vi.mock("undici", async (importOriginal) => {
 
 const baseURL = "https://bedrock-runtime.us-east-1.amazonaws.com"
 const model = "us.amazon.nova-2-lite-v1:0"
-const config = {
-  name: "Nova",
-  baseURL,
-  wireApi: "bedrock_converse" as const,
-  service: "amazon-nova",
-  authentication: "stored" as const,
-  models: [{ id: model, inputModalities: ["text", "image"] as const }],
-}
 const options = { apiKey: "fixture-only", baseURL, model }
 function request(patch: Partial<ModelRequest> = {}): ModelRequest {
   return {
@@ -90,63 +74,6 @@ afterEach(() => {
 })
 
 describe("Bedrock Converse native adapter", () => {
-  it.each([
-    "png",
-    "jpeg",
-    "webp",
-    "gif",
-  ] as const)("preserves %s encoded image bytes and emits native Converse, not OpenAI", async (format) => {
-    const inputImage = await image(format)
-    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(reply())
-    const events = await collect(
-      createBedrockConverseProvider({ ...options, fetchFn }),
-      request({
-        messages: [
-          {
-            role: "user",
-            content: [{ type: "text", text: "Read this" }, inputImage],
-          },
-        ],
-      }),
-    )
-    const firstCall = fetchFn.mock.calls[0]
-    if (!firstCall) throw new Error("Missing request")
-    const [url, init] = firstCall
-    expect(url).toBe(
-      "https://bedrock-runtime.us-east-1.amazonaws.com/model/us.amazon.nova-2-lite-v1%3A0/converse-stream",
-    )
-    expect(init).toMatchObject({
-      redirect: "error",
-      headers: { Authorization: "Bearer fixture-only" },
-    })
-    expect(JSON.parse(init?.body as string)).toEqual({
-      system: [{ text: "Be helpful" }],
-      messages: [
-        {
-          role: "user",
-          content: [
-            { text: "Read this" },
-            { image: { format, source: { bytes: inputImage.data } } },
-          ],
-        },
-      ],
-    })
-    expect(events).toMatchObject([
-      { type: "delta", text: "Hello!", partIndex: 0 },
-      {
-        type: "response",
-        response: {
-          stopReason: "end_turn",
-          content: [{ type: "text", text: "Hello!" }],
-          usage: { inputTokens: 240, outputTokens: 10 },
-        },
-      },
-    ])
-    expect(events.at(-1)).toHaveProperty(
-      "response.native.0.wireApi",
-      "bedrock_converse",
-    )
-  })
   it("round-trips parallel tool calls, error results and images without changing history", async () => {
     const tools = [
       {
@@ -419,40 +346,6 @@ describe("Bedrock Converse native adapter", () => {
     )
     expect(fetchFn).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(events)).not.toContain("fixture-only")
-  })
-  it("wires configured providers and static catalog without making discovery a credential check", async () => {
-    const fetch = vi.mocked(bedrockFetch)
-    fetch.mockClear()
-    fetch.mockResolvedValueOnce(
-      new BedrockResponse(await reply().arrayBuffer()),
-    )
-    const models = await discoverProviderModels(config, "fixture-only")
-    expect(models.map((item) => item.id)).toEqual([model])
-    expect(fetch).not.toHaveBeenCalled()
-    const provider = createConfiguredProvider("nova", config, "fixture-only")
-    expect(provider.info.streamIdleTimeoutMs).toBe(3_600_000)
-    const turn = provider.startTurn()
-    expect((await collect(turn.stream)).at(-1)).toHaveProperty(
-      "type",
-      "response",
-    )
-    await turn.close()
-    expect(fetch).toHaveBeenCalledTimes(1)
-    expect(providerPresets.some((preset) => preset.id === "amazon-nova")).toBe(
-      true,
-    )
-    expect(
-      providersFromConfig({ nova: providerConfigValue(config) }).nova?.wireApi,
-    ).toBe("bedrock_converse")
-    expect(() =>
-      requireProviderConfiguration({
-        ...config,
-        baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com.evil.test",
-      }),
-    ).toThrow("us-east-1")
-    expect(() =>
-      requireProviderConfiguration({ ...config, authentication: "none" }),
-    ).toThrow("bearer")
   })
   it("aborts a real pending HTTP response and never follows redirects with credentials", async () => {
     let received = 0

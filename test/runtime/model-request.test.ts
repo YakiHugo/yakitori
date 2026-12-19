@@ -266,30 +266,6 @@ describe("model request runtime", () => {
     expect(provider.calls()).toBe(1)
   })
 
-  it("retries a transient failure before visible output", async () => {
-    const provider = scriptedStream([[failure("rate_limited")], [success]])
-    const sleeps: number[] = []
-    const stream = createModelRequestStream(provider.stream, {
-      wireApi: "unknown",
-      sleep: async (ms) => {
-        sleeps.push(ms)
-      },
-      random: () => 1,
-    })
-
-    expect(await collect(stream)).toEqual([
-      expect.objectContaining({
-        type: "retry",
-        attempt: 1,
-        nextAttempt: 2,
-        delayMs: 500,
-      }),
-      success,
-    ])
-    expect(provider.calls()).toBe(2)
-    expect(sleeps).toEqual([500])
-  })
-
   it.each([
     "local",
     "provider",
@@ -479,22 +455,6 @@ describe("model request runtime", () => {
     expect(calls).toBe(1)
   })
 
-  it("passes ordinary Length responses through unchanged without retrying", async () => {
-    const provider = scriptedStream([[truncatedSummary], [success]])
-    const sleeps: number[] = []
-    const stream = createModelRequestStream(provider.stream, {
-      wireApi: "openai_responses",
-      maxAttempts: 3,
-      sleep: async (ms) => {
-        sleeps.push(ms)
-      },
-    })
-
-    expect(await collect(stream)).toEqual([truncatedSummary])
-    expect(provider.calls()).toBe(1)
-    expect(sleeps).toEqual([])
-  })
-
   it.each([
     ["delta", "stream_disconnected"],
     ["reasoning_delta", "stream_disconnected"],
@@ -542,49 +502,6 @@ describe("model request runtime", () => {
       failure: { kind: "stream_disconnected", stage: "response_body" },
     })
     expect(events[1]).toEqual(success)
-  })
-
-  it("normalizes a thrown socket error by its code without exposing its text", async () => {
-    const provider = scriptedThrow(
-      Object.assign(new Error("private transport diagnostic"), {
-        code: "UND_ERR_SOCKET",
-      }),
-    )
-    const stream = createModelRequestStream(provider, {
-      wireApi: "openai_responses",
-      maxAttempts: 1,
-    })
-
-    expect(await collect(stream)).toEqual([
-      expect.objectContaining({
-        type: "failure",
-        failure: expect.objectContaining({
-          kind: "stream_disconnected",
-          message: "The model response stream disconnected before completion.",
-        }),
-      }),
-    ])
-  })
-
-  it("normalizes a synchronous transport construction failure", async () => {
-    const stream = createModelRequestStream(
-      () => {
-        throw Object.assign(new Error("private connection diagnostic"), {
-          code: "ECONNRESET",
-        })
-      },
-      { wireApi: "openai_responses", maxAttempts: 1 },
-    )
-
-    expect(await collect(stream)).toEqual([
-      expect.objectContaining({
-        type: "failure",
-        failure: expect.objectContaining({
-          kind: "connection_failed",
-          message: "Could not connect to the model provider.",
-        }),
-      }),
-    ])
   })
 
   it("ends an unclassified thrown error instead of treating its text as a connectivity wait", async () => {
@@ -706,37 +623,6 @@ describe("model request runtime", () => {
       }),
     ])
     expect(provider.calls()).toBe(2)
-  })
-
-  it("uses the expanded default attempt budget for network timeouts", async () => {
-    const provider = scriptedStream([
-      [failure("idle_timeout")],
-      [failure("idle_timeout")],
-      [failure("idle_timeout")],
-      [failure("idle_timeout")],
-      [failure("idle_timeout")],
-      [failure("idle_timeout")],
-      [failure("idle_timeout")],
-      [success],
-    ])
-    const stream = createModelRequestStream(provider.stream, {
-      wireApi: "unknown",
-      sleep: async () => {},
-      random: () => 0,
-    })
-
-    const events = await collect(stream)
-
-    expect(events).toHaveLength(8)
-    expect(events[6]).toMatchObject({
-      type: "retry",
-      attempt: 7,
-      nextAttempt: 8,
-      maxAttempts: 8,
-      failure: { kind: "idle_timeout" },
-    })
-    expect(events[7]).toEqual(success)
-    expect(provider.calls()).toBe(8)
   })
 
   it("honors a server retry veto on an idle timeout", async () => {

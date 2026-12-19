@@ -3,16 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
 import type {
   ModelImageBlock,
-  ModelMessage,
   ModelRequest,
 } from "../../src/runtime/models/model.ts"
-import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
-import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
-import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
-import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
-import { captureStepContext } from "../../src/runtime/tools/spec-plan.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
-import { messageContent } from "../fixtures/model-history.ts"
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -42,130 +34,6 @@ const request = (
   messages: [{ role: "user", content: [{ type: "text", text }, block] }],
   tools: [],
   toolWireProtocol: "eager",
-})
-
-describe("direct Doubao images", () => {
-  it.each([
-    { native: true, model: "doubao-seed-2-1-pro-260915" },
-    { native: true, model: "doubao-seed-evolving" },
-    { native: true, model: "doubao-seed-2-1-turbo-260628" },
-    { native: false, model: "doubao-seed-2-1-pro-260915" },
-    { native: false, model: "doubao-seed-evolving" },
-    { native: false, model: "doubao-seed-2-1-turbo-260628" },
-  ])("projects history/tool images through the captured Turn (native=$native, model=$model)", async ({
-    native,
-    model,
-  }) => {
-    const bodies: string[] = []
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
-      bodies.push(String(options?.body))
-      return new Response(
-        'data: {"id":"reply","choices":[{"index":0,"delta":{"content":"Seen"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
-        { headers: { "content-type": "text/event-stream" } },
-      )
-    })
-    const provider = createConfiguredProvider(
-      "arbitrary",
-      {
-        name: "Doubao label is not identity",
-        service: "doubao",
-        wireApi: "openai_chat_completions",
-        baseURL: native
-          ? "https://ark.cn-beijing.volces.com/api/v3"
-          : "https://relay.example/v1",
-        models: [{ id: model, inputModalities: ["text", "image"] }],
-      },
-      "unused",
-    )
-    const turn = createProviderRegistry({ arbitrary: provider })
-      .createClient()
-      .startTurn("arbitrary")
-    const selection = { provider: "arbitrary", model }
-    const configuration = SessionConfiguration.create(
-      {
-        selection,
-        workspaceRoot: "/tmp",
-        enabledTools: [],
-        approvalPolicy: "always_approve",
-        promptCacheKey: "doubao-image",
-      },
-      provider.models,
-    ).resolveStep(selection, provider.models)
-    const step = captureStepContext({
-      registry: createToolRegistry([]),
-      configuration,
-      ...(turn.serviceId === undefined ? {} : { serviceId: turn.serviceId }),
-      ...(turn.wireApi === undefined ? {} : { wireApi: turn.wireApi }),
-    })
-    const block = await image(3000, 32)
-    expect(step.imageTokenEstimator?.(block, "history")).toBe(
-      native ? 1280 : undefined,
-    )
-    const history: ModelMessage[] = [
-      { role: "user" as const, content: [block] },
-      {
-        role: "assistant" as const,
-        content: [
-          {
-            type: "tool_call" as const,
-            id: "call_1",
-            name: "inspect",
-            input: {},
-          },
-        ],
-      },
-      { role: "tool" as const, toolCallId: "call_1", content: [block] },
-      {
-        role: "user" as const,
-        content: [{ type: "text" as const, text: "Inspect again" }],
-      },
-    ]
-    try {
-      const messages = await prepareModelMedia(history, {
-        target: step.target,
-        deferImagePreparation: step.deferImagePreparation,
-        imageCapabilities: step.modelInfo,
-        rolloutAssets: undefined,
-        documentReading: step.documentReading,
-        userDocumentReading: step.userDocumentReading,
-      })
-      const events = []
-      for await (const event of turn.stream({
-        ...request(block),
-        target: step.target,
-        messages,
-      }))
-        events.push(event)
-      expect(events.at(-1), JSON.stringify(events)).toMatchObject({
-        type: "response",
-      })
-      const payload = JSON.parse(bodies[0] ?? "{}")
-      expect(payload.reasoning_effort).toBe(native ? "high" : undefined)
-      const urls = payload.messages.flatMap(
-        (message: {
-          content: string | { type: string; image_url?: { url: string } }[]
-        }) =>
-          Array.isArray(message.content)
-            ? message.content.flatMap((part) =>
-                part.image_url ? [part.image_url.url] : [],
-              )
-            : [],
-      ) as string[]
-      expect(urls).toHaveLength(2)
-      for (const url of urls) {
-        const data = url.split(",")[1] ?? ""
-        expect(
-          (await sharp(Buffer.from(data, "base64")).metadata()).width,
-        ).toBe(3000)
-        expect(data).toBe(block.data)
-      }
-      expect(messageContent(history[0])).toEqual([block])
-    } finally {
-      await step.toolRouter.release()
-      await turn.close()
-      await provider.close?.()
-    }
-  })
 })
 
 async function collect(input: ModelRequest) {

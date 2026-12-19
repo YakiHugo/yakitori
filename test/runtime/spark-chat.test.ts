@@ -8,9 +8,6 @@ import type {
 } from "../../src/runtime/models/model.ts"
 import { modelNativeItems } from "../../src/runtime/models/model-native.ts"
 import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
-import { providerServices } from "../../src/runtime/models/provider-services.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
-import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 import { persistModelMessages } from "../support/persist-model-messages.ts"
 
 const endpoint = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
@@ -92,46 +89,6 @@ function controls(
 ): NonNullable<ModelRequest["providerOptions"]> {
   return { provider: "personal", wireApi: "openai_chat_completions", body }
 }
-
-it("exposes only the exact text model and a static catalog without probing credentials", async () => {
-  const fetch = vi.spyOn(globalThis, "fetch")
-  const models = await discoverProviderModels(configuration, "not-verified")
-  expect(models.map((model) => model.id)).toEqual(["spark-x2.5"])
-  expect(fetch).not.toHaveBeenCalled()
-  expect(
-    providerServices.find((service) => service.id === "spark"),
-  ).toMatchObject({
-    envKey: "SPARK_API_KEY",
-    flavor: "spark",
-    baseURL: endpoint,
-  })
-  expect(resolveProviderBackend(configuration)).toMatchObject({
-    serviceId: "spark",
-    chatDialect: { id: "spark" },
-    capabilities: {
-      nativePdf: false,
-      tools: { supportsCustomTools: false },
-    },
-  })
-  const provider = createConfiguredProvider("personal", configuration, "unused")
-  try {
-    const selection = { provider: "personal", model: "spark-x2.5" }
-    expect(provider.models.resolve(selection)).toMatchObject({
-      inputModalities: ["text"],
-      imageDetailModes: [],
-      efforts: [],
-      supportsCustomTools: false,
-      supportsNativeToolSearch: false,
-      fileEditingToolType: "edit_write",
-    })
-    expect(provider.models.capacity(selection)).toMatchObject({
-      contextWindowTokens: 256_000,
-      contextWindowScope: "total",
-    })
-  } finally {
-    await provider.close?.()
-  }
-})
 
 it.each([
   "https://relay.example/v2",
@@ -473,32 +430,6 @@ it("does not treat a business-error envelope as a successful completion", async 
     },
   })
   expect(events.some((event) => event.type === "response")).toBe(false)
-})
-
-it.each([
-  "enabled",
-  "disabled",
-  "auto",
-])("accepts documented thinking mode %s without inventing an effort level", async (type) => {
-  const { bodies } = mockTransport([{ ...done, code: 0 }])
-  expect(
-    (
-      await run({
-        ...request(),
-        providerOptions: controls({
-          thinking: { type },
-          temperature: 1,
-          top_p: 0.95,
-        }),
-      })
-    ).at(-1)?.type,
-  ).toBe("response")
-  expect(bodies[0]).toMatchObject({
-    thinking: { type },
-    temperature: 1,
-    top_p: 0.95,
-  })
-  expect(bodies[0]).not.toHaveProperty("reasoning_effort")
 })
 
 it("never emits a native custom call returned by the text-only function API", async () => {

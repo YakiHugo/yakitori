@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
-import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
-import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
-import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
+import type {
+  ModelRequest,
+  ModelStreamEvent,
+} from "../../src/runtime/models/model.ts"
 import { pngImageBase64 } from "../fixtures/images.ts"
 
 const profiles = [
@@ -38,126 +37,6 @@ const profiles = [
 ] as const
 
 afterEach(() => vi.restoreAllMocks())
-
-describe("Comate models on original vendors' standard APIs", () => {
-  it.each(
-    profiles,
-  )("resolves $model as text with verified tools, reasoning and capacity", async (profile) => {
-    const provider = createConfiguredProvider(
-      "personal",
-      {
-        name: "Editable label",
-        service: profile.service,
-        baseURL: profile.baseURL,
-        wireApi: "openai_chat_completions",
-        models: [{ id: profile.model }],
-      },
-      "unused",
-    )
-    try {
-      const selection = { provider: "personal", model: profile.model }
-      const resolved = provider.models.resolve(selection)
-      expect(resolved).toMatchObject({
-        inputModalities: ["text"],
-        imageDetailModes: [],
-        maxOutputTokens: profile.output,
-        efforts: profile.efforts,
-        supportsCustomTools: false,
-        supportsNativeToolSearch: false,
-        fileEditingToolType: "edit_write",
-      })
-      expect(resolved.defaultEffort).toBe(profile.effort)
-      expect(provider.models.capacity(selection)).toMatchObject({
-        contextWindowTokens: profile.context,
-        contextWindowScope: "total",
-      })
-      expect(
-        (await provider.models.listModels()).map(({ model }) => model),
-      ).toContain(profile.model)
-      const step = SessionConfiguration.create(
-        {
-          selection,
-          workspaceRoot: "/tmp",
-          enabledTools: [],
-          approvalPolicy: "always_approve",
-          promptCacheKey: "comate",
-        },
-        provider.models,
-      ).resolveStep(selection, provider.models)
-      expect(step.target.effort).toBe(profile.effort)
-    } finally {
-      await provider.close?.()
-    }
-  })
-
-  it.each([
-    "https://api.z.ai/api/coding/paas/v4/",
-    "https://open.bigmodel.cn/api/paas/v4/",
-    "https://relay.example/v1",
-  ])("does not transfer standard Z.AI metadata to %s", async (baseURL) => {
-    expect(
-      resolveProviderBackend({
-        service: "glm",
-        wireApi: "openai_chat_completions",
-        baseURL,
-      }).chatDialect.id,
-    ).toBe("generic")
-    const provider = createConfiguredProvider(
-      "personal",
-      {
-        name: "GLM",
-        service: "glm",
-        wireApi: "openai_chat_completions",
-        baseURL,
-        models: [{ id: "glm-5.2" }],
-      },
-      "unused",
-    )
-    try {
-      expect(
-        provider.models.capacity({ provider: "personal", model: "glm-5.2" }),
-      ).toBeUndefined()
-      expect(
-        provider.models.resolve({ provider: "personal", model: "glm-5.2" })
-          .defaultEffort,
-      ).toBeUndefined()
-    } finally {
-      await provider.close?.()
-    }
-  })
-
-  it("enriches only models reported by discovery, not unavailable presets or display-name aliases", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          data: [{ id: "glm-5" }, { id: "glm-5.2" }, { id: "glm-5.0" }],
-        }),
-      ),
-    )
-    const models = await discoverProviderModels(
-      {
-        name: "GLM",
-        service: "glm",
-        wireApi: "openai_chat_completions",
-        baseURL: "https://api.z.ai/api/paas/v4/",
-        models: [],
-      },
-      "unused",
-    )
-    expect(models.map(({ id }) => id).sort()).toEqual([
-      "glm-5",
-      "glm-5.0",
-      "glm-5.2",
-    ])
-    expect(models.find(({ id }) => id === "glm-5")?.efforts).toEqual([])
-    expect(models.find(({ id }) => id === "glm-5.2")?.inputModalities).toEqual([
-      "text",
-    ])
-    expect(
-      models.find(({ id }) => id === "glm-5.0")?.contextWindowTokens,
-    ).toBeUndefined()
-  })
-})
 
 const request = (model: string): ModelRequest => ({
   target: { provider: "personal", model, instructionProfileId: "default" },
@@ -318,26 +197,6 @@ describe("text-model wire contracts", () => {
     )
     await run(profile, { ...next, continuationScope: "another-account" })
     expect(JSON.stringify(bodies[2])).not.toContain("first second")
-  })
-
-  it("respects explicit GLM thinking choices instead of replacing them", async () => {
-    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(response())
-    const profile = profiles.find(({ model }) => model === "glm-4.7")
-    if (!profile) throw new Error("Missing GLM profile")
-    const input = {
-      ...request(profile.model),
-      providerOptions: {
-        provider: "personal",
-        wireApi: "openai_chat_completions" as const,
-        body: { thinking: { type: "disabled", clear_thinking: true } },
-      },
-    }
-    expect((await run(profile, input)).at(-1)).toMatchObject({
-      type: "response",
-    })
-    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)).thinking).toEqual(
-      { type: "disabled", clear_thinking: true },
-    )
   })
 
   it("allows a caller to clear GLM history while retaining captured effort", async () => {

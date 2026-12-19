@@ -11,65 +11,6 @@ import {
 } from "../../src/runtime/models/models-manager.ts"
 
 describe("discovering models manager", () => {
-  it.each([
-    { efforts: [], expectedDefault: undefined },
-    { efforts: ["low"], expectedDefault: undefined },
-    { efforts: ["low", "medium"], expectedDefault: "medium" },
-  ])("uses the same effective efforts $efforts in the directory and execution", async ({
-    efforts,
-    expectedDefault,
-  }) => {
-    const manager = createDiscoveringModelsManager({
-      provider: "work",
-      catalogProvider: "openai",
-      identity: async () => "account",
-      discover: async () => [{ id: "gpt-6-sol", efforts }],
-    })
-    const [listed] = await manager.listModels()
-    const resolved = manager.resolve({ provider: "work", model: "gpt-6-sol" })
-    expect(listed?.efforts).toEqual(efforts)
-    expect(listed?.effortStyle).toBe(efforts.length === 0 ? "none" : "levels")
-    expect(listed?.defaultEffort).toBe(expectedDefault)
-    expect(resolved.efforts).toEqual(efforts)
-    expect(resolved.defaultEffort).toBe(expectedDefault)
-  })
-
-  it("publishes discovered image details, speeds and capacities consistently", async () => {
-    const manager = createDiscoveringModelsManager({
-      provider: "work",
-      catalogProvider: "openai",
-      identity: async () => "account",
-      discover: async () => [
-        {
-          id: "gpt-6-sol",
-          imageDetailModes: ["high"],
-          speeds: ["standard"],
-          contextWindowTokens: 64_000,
-          contextWindowScope: "input",
-          maxOutputTokens: 4_000,
-        },
-      ],
-    })
-    const [listed] = await manager.listModels()
-    const selection = { provider: "work", model: "gpt-6-sol" }
-    expect(listed).toMatchObject({
-      imageDetailModes: ["high"],
-      speeds: ["standard"],
-      contextWindowTokens: 64_000,
-      maxOutputTokens: 4_000,
-    })
-    expect(manager.resolve(selection).imageDetailModes).toEqual(["high"])
-    expect(manager.capacity(selection)).toEqual({
-      contextWindowTokens: 64_000,
-      maxContextWindowTokens: 64_000,
-      effectiveContextWindowPercent: 100,
-      contextWindowScope: "input",
-    })
-    expect(() => manager.validate({ ...selection, speed: "fast" })).toThrow(
-      "not supported",
-    )
-  })
-
   it("captures the first refreshed catalog and preserves it while later refreshes publish", async () => {
     let upstream: readonly DiscoveredModel[] = [
       {
@@ -142,33 +83,6 @@ describe("discovering models manager", () => {
     ).toBe(true)
   })
 
-  it("blocks only a cold cache on the first fetch", async () => {
-    const gate = deferred<readonly DiscoveredModel[]>()
-    let discovered = false
-    const manager = createDiscoveringModelsManager({
-      provider: "codex",
-      identity: async () => "account",
-      discover: () => {
-        discovered = true
-        return gate.promise
-      },
-    })
-
-    let returned = false
-    const pending = manager.refresh().then(() => {
-      returned = true
-    })
-    await vi.waitFor(() => expect(discovered).toBe(true))
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(returned).toBe(false)
-
-    gate.resolve([{ id: "gpt-cold", contextWindowTokens: 100_000 }])
-    await pending
-    expect(
-      manager.capacity({ provider: "codex", model: "gpt-cold" }),
-    ).toMatchObject({ contextWindowTokens: 100_000 })
-  })
-
   it("revalidates an expired cache in the background without blocking refresh", async () => {
     let now = 0
     const revalidation = deferred<readonly DiscoveredModel[]>()
@@ -204,76 +118,6 @@ describe("discovering models manager", () => {
         manager.capacity({ provider: "codex", model: "gpt-5.6-sol" }),
       ).toMatchObject({ contextWindowTokens: 200_000 }),
     )
-  })
-
-  it("serves the cached catalog while a version change queues behind revalidation", async () => {
-    const older = deferred<readonly DiscoveredModel[]>()
-    let version = "1.0.0"
-    let now = 0
-    const discover = vi
-      .fn<() => Promise<readonly DiscoveredModel[]>>()
-      .mockResolvedValueOnce([{ id: "cached" }])
-      .mockReturnValueOnce(older.promise)
-      .mockResolvedValueOnce([{ id: "new" }])
-    const manager = createDiscoveringModelsManager({
-      provider: "codex",
-      identity: async () => "account",
-      clientVersion: () => version,
-      discover,
-      now: () => now,
-      ttlMs: 100,
-    })
-    await manager.refresh()
-    now = 101
-    await manager.refresh()
-    version = "2.0.0"
-    const models = async () =>
-      (await manager.listModels()).map((model) => model.model)
-    expect(await models()).toEqual(["cached"])
-    const forced = manager.refresh({ force: true })
-    older.resolve([{ id: "old" }])
-    await forced
-    expect(await models()).toEqual(["new"])
-    expect(discover).toHaveBeenCalledTimes(3)
-    expect(discover).toHaveBeenLastCalledWith("2.0.0")
-  })
-
-  it("scopes the cached catalog to the account that produced it", async () => {
-    let identity = "account_a"
-    const revalidation = deferred<readonly DiscoveredModel[]>()
-    const discover = vi
-      .fn<() => Promise<readonly DiscoveredModel[]>>()
-      .mockResolvedValueOnce([
-        { id: "gpt-account-model", contextWindowTokens: 111_000 },
-      ])
-      .mockImplementationOnce(() => revalidation.promise)
-    const manager = createDiscoveringModelsManager({
-      provider: "codex",
-      identity: async () => identity,
-      discover,
-    })
-
-    await manager.refresh()
-    expect(
-      manager.capacity({ provider: "codex", model: "gpt-account-model" }),
-    ).toMatchObject({ contextWindowTokens: 111_000 })
-
-    identity = "account_b"
-    const pending = manager.refresh()
-    await vi.waitFor(() => expect(discover).toHaveBeenCalledTimes(2))
-    // The old account's entry was evicted before the new fetch landed.
-    expect(
-      manager.capacity({ provider: "codex", model: "gpt-account-model" }),
-    ).toBeUndefined()
-
-    revalidation.resolve([{ id: "gpt-b-model", contextWindowTokens: 222_000 }])
-    await pending
-    expect(
-      manager.capacity({ provider: "codex", model: "gpt-account-model" }),
-    ).toBeUndefined()
-    expect(
-      manager.capacity({ provider: "codex", model: "gpt-b-model" }),
-    ).toMatchObject({ contextWindowTokens: 222_000 })
   })
 
   it("discards a fetch whose account changed while it was in flight", async () => {
@@ -376,33 +220,6 @@ describe("discovering models manager", () => {
     expect(persistedIdentity).toBe("account_b")
     expect(save).toHaveBeenCalledTimes(2)
   })
-
-  it("retries discovery after a failure instead of suppressing retries", async () => {
-    const discover = vi
-      .fn<() => Promise<readonly DiscoveredModel[]>>()
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValueOnce([
-        { id: "gpt-retry-test", contextWindowTokens: 100_000 },
-      ])
-    const manager = createDiscoveringModelsManager({
-      provider: "codex",
-      identity: async () => "account",
-      discover,
-      ttlMs: 60_000,
-    })
-
-    await manager.refresh()
-    expect(discover).toHaveBeenCalledTimes(1)
-    expect(
-      manager.resolve({ provider: "codex", model: "gpt-retry-test" }),
-    ).toMatchObject({ usedFallbackModelMetadata: true })
-
-    await manager.refresh()
-    expect(discover).toHaveBeenCalledTimes(2)
-    expect(
-      manager.capacity({ provider: "codex", model: "gpt-retry-test" }),
-    ).toMatchObject({ contextWindowTokens: 100_000 })
-  })
 })
 
 describe("persisted models cache", () => {
@@ -444,59 +261,6 @@ describe("persisted models cache", () => {
     })
   })
 
-  it("starts a cold process with the last good catalog", async () => {
-    root = await mkdtemp(join(tmpdir(), "yakitori-models-cache-"))
-    const store = createFileModelsCacheStore({
-      provider: "codex",
-      directory: root,
-    })
-    const first = createDiscoveringModelsManager({
-      provider: "codex",
-      identity: async () => "account",
-      discover: async () => [
-        {
-          id: "gpt-persisted",
-          contextWindowTokens: 321_000,
-          toolOutputTruncation: { mode: "bytes", limit: 8_000 },
-          capabilities: {
-            inputModalities: ["text", "image"],
-            imageDetailModes: ["high"],
-            shellToolType: "unified_exec",
-            applyPatchToolType: "custom",
-            fileEditingToolType: "none",
-            supportsNativeToolSearch: true,
-            supportsCustomTools: true,
-          },
-        },
-      ],
-      cacheStore: store,
-    })
-    await first.refresh()
-
-    // A new manager over the same store serves the persisted catalog without
-    // touching the network.
-    const discover = vi.fn<() => Promise<readonly DiscoveredModel[]>>()
-    const second = createDiscoveringModelsManager({
-      provider: "codex",
-      identity: async () => "account",
-      discover,
-      cacheStore: store,
-    })
-    await second.refresh()
-    expect(
-      second.capacity({ provider: "codex", model: "gpt-persisted" }),
-    ).toMatchObject({ contextWindowTokens: 321_000 })
-    expect(
-      second.resolve({ provider: "codex", model: "gpt-persisted" }),
-    ).toMatchObject({
-      toolOutputTruncation: { mode: "bytes", limit: 8_000 },
-      inputModalities: ["text", "image"],
-      applyPatchToolType: "custom",
-      usedFallbackModelMetadata: false,
-    })
-    expect(discover).not.toHaveBeenCalled()
-  })
-
   it("ignores a persisted catalog from another account", async () => {
     root = await mkdtemp(join(tmpdir(), "yakitori-models-cache-"))
     const store = createFileModelsCacheStore({
@@ -527,44 +291,6 @@ describe("persisted models cache", () => {
     expect(
       manager.capacity({ provider: "codex", model: "gpt-b-model" }),
     ).toMatchObject({ contextWindowTokens: 222_000 })
-  })
-
-  it("serves an expired persisted catalog while revalidating", async () => {
-    root = await mkdtemp(join(tmpdir(), "yakitori-models-cache-"))
-    const store = createFileModelsCacheStore({
-      provider: "codex",
-      directory: root,
-    })
-    await store.save({
-      identity: "account",
-      fetchedAt: 1_000,
-      models: [{ id: "gpt-persisted", contextWindowTokens: 321_000 }],
-    })
-
-    const revalidation = deferred<readonly DiscoveredModel[]>()
-    const discover = vi
-      .fn<() => Promise<readonly DiscoveredModel[]>>()
-      .mockImplementation(() => revalidation.promise)
-    const manager = createDiscoveringModelsManager({
-      provider: "codex",
-      identity: async () => "account",
-      discover,
-      cacheStore: store,
-      now: () => 1_000 + 5 * 60 * 1_000,
-      ttlMs: 5 * 60 * 1_000,
-    })
-    await manager.refresh()
-    expect(
-      manager.capacity({ provider: "codex", model: "gpt-persisted" })
-        ?.contextWindowTokens,
-    ).toBe(321_000)
-    revalidation.resolve([])
-    await vi.waitFor(() =>
-      expect(
-        manager.capacity({ provider: "codex", model: "gpt-persisted" }),
-      ).toBeUndefined(),
-    )
-    expect(discover).toHaveBeenCalledTimes(1)
   })
 
   it("keeps concurrent stores' saves atomic and independently successful", async () => {

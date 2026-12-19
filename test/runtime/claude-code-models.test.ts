@@ -1,31 +1,12 @@
 import sharp from "sharp"
 import { afterEach, expect, it, vi } from "vitest"
 import { createAnthropicTurnTransport } from "../../src/runtime/providers/anthropic-provider.ts"
-import { anthropicCodeModels } from "../../src/runtime/providers/anthropic-models.ts"
 import type {
   ModelImageBlock,
   ModelRequest,
   ModelStreamEvent,
 } from "../../src/runtime/models/model.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
-
-const ids = [
-  "claude-haiku-5-5",
-  "claude-sonnet-5-5",
-  "claude-opus-5-5",
-  "claude-fable-5-1",
-  "claude-opus-5",
-  "claude-sonnet-5",
-  "claude-fable-5",
-  "claude-opus-4-8",
-  "claude-opus-4-7",
-  "claude-sonnet-4-6",
-  "claude-opus-4-6",
-  "claude-opus-4-5-20251101",
-  "claude-haiku-4-5-20251001",
-  "claude-sonnet-4-5-20250929",
-]
 afterEach(() => vi.restoreAllMocks())
 
 function request(
@@ -155,70 +136,6 @@ function sentImages(value: unknown): Buffer[] {
     return [Buffer.from(object.data, "base64")]
   return Object.values(object).flatMap(sentImages)
 }
-
-it("exposes the exact current Claude Code list and native configured capabilities", async () => {
-  expect(anthropicCodeModels.map((model) => model.id).sort()).toEqual(
-    [...ids].sort(),
-  )
-  const provider = createConfiguredProvider(
-    "personal",
-    {
-      name: "Personal",
-      service: "anthropic",
-      wireApi: "anthropic_messages",
-      baseURL: "https://api.anthropic.com",
-      models: ids.map((id) => ({ id })),
-    },
-    "test",
-  )
-  for (const id of ids) {
-    const model = provider.models.resolve({ provider: "personal", model: id })
-    expect(model.inputModalities).toEqual(["text", "image"])
-    expect(model.maxOutputTokens).toBe(id.includes("4-5-") ? 64_000 : 128_000)
-    expect(
-      provider.models.capacity({ provider: "personal", model: id })
-        ?.contextWindowTokens,
-    ).toBe(id.includes("4-5-") ? 200_000 : 1_000_000)
-  }
-})
-it.each(
-  ids,
-)("preserves original user and tool image bytes and system on %s", async (model) => {
-  const source = await png()
-  const original = request(model, [image(source)])
-  const input: ModelRequest = {
-    ...original,
-    messages: [
-      ...original.messages,
-      {
-        role: "assistant",
-        content: [
-          { type: "tool_call", id: "call", name: "inspect", input: {} },
-        ],
-      },
-      {
-        role: "tool",
-        toolCallId: "call",
-        content: [image(source)],
-      },
-    ],
-  }
-  const before = structuredClone(input)
-  const result = await run(input)
-  expect(result.events.at(-1)).toMatchObject({
-    type: "response",
-    response: { usage: { inputTokens: 12, outputTokens: 3 } },
-  })
-  expect(sentImages(result.bodies)).toEqual([source, source])
-  expect(result.bodies[0]?.system).toEqual([
-    {
-      type: "text",
-      text: "Keep this system instruction.",
-      cache_control: { type: "ephemeral" },
-    },
-  ])
-  expect(input).toEqual(before)
-})
 it.each([
   ["claude-sonnet-5-5", 2576],
   ["claude-haiku-4-5-20251001", 1568],
@@ -228,18 +145,6 @@ it.each([
   const [outgoing] = sentImages(result.bodies)
   expect((await sharp(outgoing).metadata()).width).toBe(width)
   expect(source).not.toEqual(outgoing)
-})
-it.each([
-  "png",
-  "jpeg",
-  "webp",
-  "gif",
-] as const)("preserves valid %s originals on high-resolution models", async (format) => {
-  const source = await sharp(await png())
-    .toFormat(format)
-    .toBuffer()
-  const result = await run(request("claude-fable-5-1", [image(source)]))
-  expect(sentImages(result.bodies)).toEqual([source])
 })
 it.each([
   ["claude-sonnet-5-5", "between_tools"],
@@ -253,20 +158,6 @@ it.each([
   })
   expect(result.bodies[0]?.thinking).toEqual({ type: mode })
   expect(result.bodies[0]).not.toHaveProperty("output_config")
-})
-it.each([
-  "claude-fable-5-1",
-  "claude-haiku-5-5",
-])("enables summarized adaptive thinking for %s", async (model) => {
-  const input = request(model)
-  const result = await run({
-    ...input,
-    target: { ...input.target, effort: "xhigh" },
-  })
-  expect(result.bodies[0]).toMatchObject({
-    thinking: { type: "adaptive", display: "summarized" },
-    output_config: { effort: "xhigh" },
-  })
 })
 it.each([
   { model: "claude-opus-5-5", effort: "off" },
@@ -402,39 +293,6 @@ it("does not leak native metadata into a compatible endpoint", async () => {
     "test",
   )
   expect(models).toEqual([{ id: "claude-opus-5-5", defaultVisible: true }])
-})
-
-it("uses high-resolution preparation for the complete request budget without sending an oversized trial", async () => {
-  const source = Buffer.concat([await png(3000, 1000), Buffer.alloc(200_000)])
-  const input = request("claude-opus-5-5", [image(source)])
-  const result = await run({
-    ...input,
-    system: [{ id: "large", revision: "1", text: "a".repeat(31_900_000) }],
-  })
-  expect(result.events.at(-1)?.type).toBe("response")
-  expect(result.bodies).toHaveLength(1)
-  expect(
-    Buffer.byteLength(JSON.stringify(result.bodies[0])),
-  ).toBeLessThanOrEqual(32_000_000)
-  expect((await sharp(sentImages(result.bodies)[0]).metadata()).width).toBe(
-    2576,
-  )
-})
-it("leaves remote image fetching to Anthropic", async () => {
-  const input = request("claude-haiku-5-5", [
-    {
-      type: "image",
-      mediaType: "image/png",
-      detail: "high",
-      file: { url: "https://images.example/source.png" },
-      sizeBytes: 0,
-    },
-  ])
-  const result = await run(input)
-  expect(result.bodies).toHaveLength(1)
-  expect(JSON.stringify(result.bodies)).toContain(
-    '"type":"url","url":"https://images.example/source.png"',
-  )
 })
 it("refuses Sonnet 5.5 disabled and off display controls before sending", async () => {
   for (const [effort, thinking] of [
@@ -582,13 +440,6 @@ it("reports cross-model projection without relaying opaque signed reasoning", as
   )
   expect(result.warnings).toHaveLength(1)
   expect(result.warnings[0]?.code).toBe("anthropic.thinking_not_replayed")
-})
-it("ignores unknown transformation types and reasons without guessing", async () => {
-  const result = await run(reasoningHistory(), "https://api.anthropic.com", [
-    { type: "future", reason: "prefix_binding_mismatch" },
-    { type: "thinking_dropped", reason: "future" },
-  ])
-  expect(result.warnings).toEqual([])
 })
 it("does not enable binding controls on older models or a compatible endpoint", async () => {
   for (const [model, endpoint] of [

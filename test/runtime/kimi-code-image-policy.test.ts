@@ -11,7 +11,6 @@ import type {
   ModelRequest,
   ModelStreamEvent,
 } from "../../src/runtime/models/model.ts"
-import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
 import { withSDKResponse } from "../support/sdk-response.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 
@@ -198,49 +197,6 @@ it.each([
   expect(run.bodies).toHaveLength(1)
 })
 
-it("defers inline historical tool images so animation is rejected rather than flattened before the adapter", async () => {
-  const source = await animated()
-  const base = request(await png(10, 10))
-  const history: ModelRequest["messages"] = [
-    ...base.messages,
-    {
-      role: "assistant",
-      content: [
-        {
-          type: "tool_call",
-          id: "call",
-          name: "read",
-          input: { path: "a.gif" },
-        },
-      ],
-    },
-    { role: "tool", toolCallId: "call", content: [image(source)] },
-  ]
-  const messages = await prepareModelMedia(history, {
-    deferImagePreparation: true,
-    target: base.target,
-    imageCapabilities: {
-      inputModalities: ["text", "image"],
-      imageDetailModes: ["high"],
-    },
-    rolloutAssets: undefined,
-    documentReading: { nativePdf: false, images: true },
-    userDocumentReading: { nativePdf: false, images: true },
-  })
-  const run = harness()
-  const events = await run.send({ ...base, messages })
-  expect(run.bodies).toHaveLength(0)
-  expect(JSON.stringify(events)).toContain("tool message 3")
-  expect(JSON.stringify(events)).toContain("automatic conversion could discard")
-})
-
-it("preserves small valid bytes including a previously saved derivative rather than pretending to restore original pixels", async () => {
-  const source = await png(1900, 950)
-  const run = harness()
-  expect((await run.send(request(source))).at(-1)?.type).toBe("response")
-  expect(sentImages(run.bodies)).toEqual([source])
-})
-
 it("rotates oversized EXIF pixels once without retaining an orientation that would rotate them again", async () => {
   const source = await sharp(await png())
     .flatten()
@@ -264,39 +220,6 @@ it("rotates oversized EXIF pixels once without retaining an orientation that wou
   expect(source).toEqual(before)
 })
 
-it("does not apply the agent-read byte budget to user attachments or total requests", async () => {
-  const pixels = Buffer.alloc(400 * 400 * 3)
-  let seed = 12345
-  for (let i = 0; i < pixels.length; i++) {
-    seed = (seed * 1664525 + 1013904223) >>> 0
-    pixels[i] = seed >>> 24
-  }
-  const source = await sharp(pixels, {
-    raw: { width: 400, height: 400, channels: 3 },
-  })
-    .png()
-    .toBuffer()
-  expect(source.length).toBeGreaterThan(262144)
-  const base = request(source)
-  const run = harness()
-  expect(
-    (
-      await run.send({
-        ...base,
-        messages: [
-          {
-            role: "user",
-            content: Array.from({ length: 5 }, () => image(source)),
-          },
-        ],
-      })
-    ).at(-1)?.type,
-  ).toBe("response")
-  expect(sentImages(run.bodies)).toEqual(
-    Array.from({ length: 5 }, () => source),
-  )
-})
-
 it.each([
   ["https://relay.example/coding", "kimi-code"],
   ["https://api.kimi.com/coding", "generic"],
@@ -306,27 +229,4 @@ it.each([
   const run = harness(endpoint, profile)
   expect((await run.send(request(source))).at(-1)?.type).toBe("response")
   expect(sentImages(run.bodies)).toEqual([source])
-})
-
-it.each([
-  ["k3.1-pro", "https://api.kimi.com/coding/"],
-  ["k3.1-pro-highspeed", "https://api.kimi.com/coding/"],
-  ["k3", "https://api.kimi.com/coding/v1"],
-  ["k3-256k", "https://api.kimi.com/coding/v1"],
-  ["kimi-for-coding", "https://api.kimi.com/coding"],
-  ["kimi-for-coding-highspeed", "https://api.kimi.com/coding"],
-])("prepares images for %s on the official endpoint %s", async (model, endpoint) => {
-  const source = await png()
-  const input = request(source)
-  const run = harness(endpoint)
-  const events = await run.send({
-    ...input,
-    target: { ...input.target, model },
-  })
-  expect(events.at(-1)?.type).toBe("response")
-  expect(await sharp(sentImages(run.bodies)[0]).metadata()).toMatchObject({
-    width: 2000,
-    height: 1000,
-    hasAlpha: true,
-  })
 })

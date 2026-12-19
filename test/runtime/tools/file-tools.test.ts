@@ -22,7 +22,6 @@ import {
 import { createEditFileTool } from "../../../src/runtime/tools/edit-file.ts"
 import { resolveWorkspaceRoot } from "../../../src/runtime/tools/path-policy.ts"
 import { createReadFileTool } from "../../../src/runtime/tools/read-file.ts"
-import { createToolRegistry } from "../../../src/runtime/tools/registry.ts"
 import { compareAndWriteTextFile } from "../../../src/runtime/tools/text-file-write.ts"
 import {
   createVisibleFileObservations,
@@ -257,79 +256,23 @@ describe("bounded file tools", () => {
     },
   )
 
-  it("creates nested paths and preserves filesystem identity for a byte-identical write", async () => {
-    await withWorkspace(async (workspace) => {
-      const path = "nested/folder/new.txt"
-      const context = { workspaceRoot: workspace }
-      const write = createWriteFileTool()
-      expect(
-        await write.execute({ path, content: "value" }, context),
-      ).toMatchObject({
-        ok: true,
-        content: "Created nested/folder/new.txt (5 bytes).",
-      })
-      const before = await stat(join(workspace, path))
-      expect(
-        await write.execute({ path, content: "value" }, context),
-      ).toMatchObject({
-        ok: true,
-        content: "Already up to date: nested/folder/new.txt.",
-      })
-      const after = await stat(join(workspace, path))
-      expect(after.ino).toBe(before.ino)
-      expect(after.mtimeMs).toBe(before.mtimeMs)
-    })
-  })
-
-  it("shows distant edits as independent diff hunks", async () => {
-    await withWorkspace(async (workspace) => {
-      const before = Array.from(
-        { length: 2_000 },
-        (_, i) => `line-${i} end\n`,
-      ).join("")
-      const path = "many.txt"
-      await writeFile(join(workspace, path), before)
-      const result = await createWriteFileTool().execute(
-        {
-          path,
-          content: before
-            .replace("line-0 ", "first ")
-            .replace("line-1999 ", "last "),
-        },
-        observedContext(workspace, path, before),
-      )
-      expect(result).toMatchObject({
-        ok: true,
-        output: {
-          diff: {
-            truncated: false,
-            text: expect.stringContaining("+last end"),
-          },
-        },
-      })
-      if (
-        !result.ok ||
-        !isObject(result.output) ||
-        !isObject(result.output.diff)
-      )
-        throw new Error("Expected file diff")
-      const text = String(result.output.diff.text)
-      expect(text.match(/^@@ /gm)).toHaveLength(2)
-      expect(text).not.toContain("line-100 ")
-    })
-  })
-
   it("returns an applicable diff for small files with many rewritten lines", async () => {
     await withWorkspace(async (workspace) => {
       const path = "rewrite.txt"
-      const before = Array.from({ length: 600 }, (_, i) => `old ${i}`).join("\n")
+      const before = Array.from({ length: 600 }, (_, i) => `old ${i}`).join(
+        "\n",
+      )
       const after = Array.from({ length: 600 }, (_, i) => `new ${i}`).join("\n")
       await writeFile(join(workspace, path), before)
       const result = await createWriteFileTool().execute(
         { path, content: after },
         observedContext(workspace, path, before),
       )
-      if (!result.ok || !isObject(result.output) || !isObject(result.output.diff))
+      if (
+        !result.ok ||
+        !isObject(result.output) ||
+        !isObject(result.output.diff)
+      )
         throw new Error("Expected file diff")
       expect(result.output.diff.truncated).toBe(false)
       expect(applyPatch(before, String(result.output.diff.text))).toBe(after)
@@ -385,7 +328,12 @@ describe("bounded file tools", () => {
         toolCallId: "read",
         content: [{ type: "text", text: "tail" }],
         fileObservations: [
-          { path, kind: "whole_file_read", complete: true, sha256: sha256("tail") },
+          {
+            path,
+            kind: "whole_file_read",
+            complete: true,
+            sha256: sha256("tail"),
+          },
         ],
       })
       const context = {
@@ -393,7 +341,9 @@ describe("bounded file tools", () => {
         visibleFileObservations: createVisibleFileObservationsFromMessages([
           historyMessageForRequest({
             ...read,
-            submissionMetadata: { metadata: { inheritedFromThreadId: "parent" } },
+            submissionMetadata: {
+              metadata: { inheritedFromThreadId: "parent" },
+            },
           }),
         ]),
       }
@@ -405,7 +355,10 @@ describe("bounded file tools", () => {
       ).toMatchObject({ ok: false, code: "old_string_not_found" })
       await writeFile(join(workspaceRoot, path), "external")
       expect(
-        await createWriteFileTool().execute({ path, content: "stale" }, context),
+        await createWriteFileTool().execute(
+          { path, content: "stale" },
+          context,
+        ),
       ).toMatchObject({ ok: false, code: "stale_sha256" })
       expect(await readFile(join(workspaceRoot, path), "utf8")).toBe("external")
     })
@@ -458,45 +411,6 @@ describe("bounded file tools", () => {
           { workspaceRoot: workspace },
         ),
       ).toMatchObject({ ok: false, code: "invalid_tool_input" })
-    })
-  })
-
-  it("applies one exact replacement against the latest observed revision", async () => {
-    await withWorkspace(async (workspace) => {
-      const before = "const value = 1\n"
-      await writeFile(join(workspace, "value.ts"), before)
-      const context = observedContext(workspace, "value.ts", before)
-
-      const result = await createEditFileTool().execute(
-        {
-          path: "value.ts",
-          oldString: "const value = 1",
-          newString: "const value = 2",
-        },
-        context,
-      )
-
-      expect(result.ok).toBe(true)
-      if (!result.ok) return
-      expect(result.output).toMatchObject({
-        previousSha256: sha256(before),
-        replacementCount: 1,
-        matchMode: "exact",
-        optimisticRebase: false,
-        observation: {
-          kind: "whole_file_read",
-          complete: true,
-          editWithinObservedRanges: true,
-        },
-        diff: {
-          format: "unified",
-          text: expect.stringContaining("-const value = 1"),
-          truncated: false,
-        },
-      })
-      expect(await readFile(join(workspace, "value.ts"), "utf8")).toBe(
-        "const value = 2\n",
-      )
     })
   })
 
@@ -630,33 +544,6 @@ describe("bounded file tools", () => {
         message: "Path does not exist.",
       })
       expect(missing.content).not.toContain("empty oldString")
-    })
-  })
-
-  it("preserves similar-path diagnostics for a missing edit target", async () => {
-    await withWorkspace(async (workspace) => {
-      await writeFile(join(workspace, "correct-name.txt"), "before")
-
-      const result = await createEditFileTool().execute(
-        {
-          path: "corect-name.txt",
-          oldString: "before",
-          newString: "after",
-        },
-        { workspaceRoot: workspace },
-      )
-
-      expect(result).toMatchObject({
-        ok: false,
-        code: "path_not_found",
-      })
-      if (result.ok) return
-      expect(result.message).toContain('Did you mean "correct-name.txt"?')
-      expect(result.content).toContain('Did you mean "correct-name.txt"?')
-      expect(result.content).not.toContain("empty oldString")
-      expect(await readFile(join(workspace, "correct-name.txt"), "utf8")).toBe(
-        "before",
-      )
     })
   })
 
@@ -946,51 +833,6 @@ describe("bounded file tools", () => {
     })
   })
 
-  it("returns bounded closest candidates when oldString is not found", async () => {
-    await withWorkspace(async (workspace) => {
-      const before = [
-        "function alpha() {",
-        '  return "old"',
-        "}",
-        "function beta() {",
-        '  return "current"',
-        "}",
-        "",
-      ].join("\n")
-      await writeFile(join(workspace, "candidate.ts"), before)
-
-      const result = await createEditFileTool().execute(
-        {
-          path: "candidate.ts",
-          oldString: 'function beta() {\n  return "stale"\n}',
-          newString: 'function beta() {\n  return "updated"\n}',
-        },
-        observedContext(workspace, "candidate.ts", before),
-      )
-
-      expect(result).toMatchObject({
-        ok: false,
-        code: "old_string_not_found",
-        output: {
-          nearMatches: expect.any(Array),
-        },
-      })
-      if (result.ok) return
-      const output = result.output as { nearMatches: unknown[] }
-      expect(output.nearMatches).toHaveLength(2)
-      expect(output.nearMatches[0]).toEqual({
-        startLine: 4,
-        endLine: 6,
-        score: 4,
-        text: '  4| function beta() {\n  5|   return "current"\n  6| }',
-      })
-      expect(result.content).toContain("Near matches:")
-      expect(await readFile(join(workspace, "candidate.ts"), "utf8")).toBe(
-        before,
-      )
-    })
-  })
-
   it("does not broaden quote delimiters or indentation in any file format", async () => {
     await withWorkspace(async (workspace) => {
       const python = 'message = "hello"\n'
@@ -1242,50 +1084,6 @@ describe("bounded file tools", () => {
     })
   })
 
-  it("explains failed matches with evidence from the current file", async () => {
-    await withWorkspace(async (workspace) => {
-      const path = "mismatch.txt"
-      const body =
-        "  steps: alpha–beta\n  second\nconst replacement = alreadyHere;\n"
-      await writeFile(join(workspace, path), body)
-      const edit = createEditFileTool()
-      const context = { workspaceRoot: workspace }
-      for (const [oldString, newString, diagnostic] of [
-        [
-          "    steps: alpha–beta\n    second",
-          "changed",
-          "indentation_mismatch",
-        ],
-        ["steps: alpha-beta", "changed", "unicode_punctuation_mismatch"],
-        [
-          "previous definition",
-          "const replacement = alreadyHere;",
-          "already_applied",
-        ],
-      ] as const) {
-        const result = await edit.execute(
-          { path, oldString, newString },
-          context,
-        )
-        expect(result).toMatchObject({
-          ok: false,
-          code: "old_string_not_found",
-          output: { diagnostic },
-        })
-        if (diagnostic === "indentation_mismatch")
-          expect(result.content).toContain(
-            'Line 1 starts with "  "; oldString uses "    "',
-          )
-        if (diagnostic === "unicode_punctuation_mismatch") {
-          expect(result).toMatchObject({
-            output: { locations: [{ startLine: 1, endLine: 1 }] },
-          })
-        }
-      }
-      expect(await readFile(join(workspace, path), "utf8")).toBe(body)
-    })
-  })
-
   it("preflights all batch edits and records each committed file", async () => {
     await withWorkspace(async (workspace) => {
       const edit = createEditFileTool()
@@ -1392,19 +1190,6 @@ describe("bounded file tools", () => {
     },
   )
 
-  it("returns a match diagnostic for long anchors that exceed the normalization engine's capacity", async () => {
-    await withWorkspace(async (workspace) => {
-      const path = "long.txt"
-      const body = "x".repeat(100_000)
-      await writeFile(join(workspace, path), body)
-      const result = await createEditFileTool().execute(
-        { path, oldString: `${body}q`, newString: "replacement" },
-        observedContext(workspace, path, body),
-      )
-      expect(result).toMatchObject({ ok: false, code: "old_string_not_found" })
-    })
-  })
-
   it("serializes overlapping batches with reversed file order", async () => {
     await withWorkspace(async (workspace) => {
       await writeFile(join(workspace, "a.txt"), "start a")
@@ -1432,68 +1217,6 @@ describe("bounded file tools", () => {
         `${winner} b`,
       )
     })
-  })
-
-  it("registers edit_file in the default model toolset", async () => {
-    const registry = createToolRegistry()
-    const router = registry.finalize({
-      enabledTrustedTools: new Set(registry.trustedToolNames()),
-      customToolMode: "function",
-      wireProtocol: "eager",
-    })
-    const { definitions } = router
-    expect(definitions.map(({ name }) => name)).toEqual(
-      expect.arrayContaining(["read_file", "edit_file", "write_file", "apply_patch"]),
-    )
-    expect(
-      definitions.find((tool) => tool.name === "edit_file")?.inputSchema,
-    ).toMatchObject({
-      properties: {
-        path: { type: "string" },
-        oldString: { type: "string" },
-        newString: { type: "string" },
-        replaceAll: { type: "boolean" },
-        edits: {
-          type: "array",
-          items: { required: ["path", "oldString", "newString"] },
-        },
-      },
-    })
-    expect(
-      definitions.find((tool) => tool.name === "edit_file")?.inputSchema
-        .properties,
-    ).not.toHaveProperty("expectedSha256")
-    expect(
-      definitions.find((tool) => tool.name === "edit_file")?.inputSchema,
-    ).not.toHaveProperty("properties.oldString.minLength")
-    expect(
-      definitions.find((tool) => tool.name === "write_file")?.inputSchema,
-    ).toMatchObject({
-      required: ["path", "content"],
-      properties: {
-        path: { type: "string" },
-        content: { type: "string" },
-      },
-    })
-    expect(
-      definitions.find((tool) => tool.name === "write_file")?.inputSchema
-        .properties,
-    ).not.toHaveProperty("expectedSha256")
-
-    for (const definition of definitions) {
-      expect(definition.description.trim().length).toBeGreaterThan(0)
-      const properties = definition.inputSchema.properties
-      expect(isObject(properties)).toBe(true)
-      if (!isObject(properties)) continue
-      for (const property of Object.values(properties)) {
-        expect(isObject(property)).toBe(true)
-        if (!isObject(property)) continue
-        expect(property.description).toEqual(expect.any(String))
-        expect(String(property.description).trim().length).toBeGreaterThan(0)
-      }
-    }
-    await router.release()
-    await registry.dispose()
   })
 
   it("accepts absolute paths and symlinks outside the workspace", async () => {

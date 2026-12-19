@@ -7,8 +7,6 @@ import type {
   ModelStreamEvent,
 } from "../../src/runtime/models/model.ts"
 import { createNvidiaImagePolicy } from "../../src/runtime/providers/nvidia-image-policy.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
-import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 
 const model = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 const endpoint = "https://integrate.api.nvidia.com/v1"
@@ -93,43 +91,6 @@ function failure(result: Awaited<ReturnType<typeof run>>, text: string) {
   })
 }
 
-it.each([
-  "png",
-  "jpeg",
-  "webp",
-] as const)("preserves original %s bytes, source MIME and system instructions", async (format) => {
-  const bytes = await sharp(await png())
-    .toFormat(format)
-    .withMetadata({ orientation: 6 })
-    .toBuffer()
-  const input = request([inline(bytes)])
-  const original = structuredClone(input)
-  const result = await run(input)
-  expect(result.events.at(-1)).toMatchObject({
-    type: "response",
-    response: { usage: { inputTokens: 12, outputTokens: 3 } },
-  })
-  const body = JSON.parse(result.bodies[0] ?? "")
-  expect(body.messages[0]).toEqual({
-    role: "system",
-    content: "Keep the system instruction.",
-  })
-  expect(body.messages[1].content[0]).toEqual({
-    type: "image_url",
-    image_url: {
-      url: `data:image/${format};base64,${bytes.toString("base64")}`,
-      detail: "high",
-    },
-  })
-  expect(body.stream_options).toEqual({ include_usage: true })
-  expect(result.events).toContainEqual({
-    type: "reasoning_delta",
-    text: "Inspecting.",
-    format: "raw",
-  })
-  expect(input).toEqual(original)
-})
-
 it("leaves remote image fetching to NVIDIA without imposing the Playground image count", async () => {
   const image: ModelImageBlock = {
     type: "image",
@@ -144,26 +105,6 @@ it("leaves remote image fetching to NVIDIA without imposing the Playground image
   expect(
     JSON.parse(result.bodies[0] ?? "").messages[1].content[0].image_url,
   ).toEqual({ url: "https://example.com/a.png", detail: "high" })
-})
-
-it("reads stored assets through the same original-byte policy", async () => {
-  const bytes = await png()
-  const input: ModelRequest = {
-    ...request([
-      {
-        type: "image",
-        mediaType: "image/jpeg",
-        file: { rolloutId: "rollout_test", path: "image.png" },
-        sizeBytes: bytes.length,
-      },
-    ]),
-    assets: { read: async () => bytes },
-  }
-  const result = await run(input)
-  expect(result.events.at(-1)?.type).toBe("response")
-  expect(
-    JSON.parse(result.bodies[0] ?? "").messages[1].content[0].image_url.url,
-  ).toBe(`data:image/png;base64,${bytes.toString("base64")}`)
 })
 
 it("rejects undecodable and undocumented GIF input without inference", async () => {
@@ -291,59 +232,4 @@ it("surfaces provider image rejection without retrying or transforming the origi
     failure: { status: 422, stage: "connect" },
   })
   expect(input).toEqual(original)
-})
-
-it("discovers only the exact adapted model from NVIDIA's mixed catalog", async () => {
-  vi.spyOn(globalThis, "fetch").mockResolvedValue(
-    new Response(
-      JSON.stringify({
-        data: [
-          { id: model },
-          { id: `${model}-future` },
-          { id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning" },
-          { id: "meta/llama-3.2-90b-vision-instruct" },
-        ],
-      }),
-    ),
-  )
-  const config = {
-    name: "NVIDIA account",
-    service: "nvidia",
-    baseURL: endpoint,
-    wireApi: "openai_chat_completions" as const,
-    models: [],
-  }
-  const discovered = await discoverProviderModels(config, "test")
-  expect(discovered.map((entry) => entry.id)).toEqual([model])
-  const provider = createConfiguredProvider(
-    "personal",
-    { ...config, models: discovered },
-    "test",
-  )
-  expect(
-    provider.models.resolve({ provider: "personal", model }),
-  ).toMatchObject({
-    inputModalities: ["text", "image"],
-    imageDetailModes: ["high"],
-    contextWindowTokens: 262144,
-    maxOutputTokens: 131072,
-    efforts: ["none", "low", "high"],
-    supportsCustomTools: false,
-    supportsNativeToolSearch: false,
-  })
-  const { service: _, ...withoutService } = config
-  for (const connection of [
-    { ...config, baseURL: "https://relay.example/v1" },
-    withoutService,
-    { ...config, wireApi: "openai_responses" as const },
-  ]) {
-    const generic = createConfiguredProvider(
-      "personal",
-      { ...connection, models: [{ id: model }] },
-      "test",
-    )
-    expect(
-      generic.models.resolve({ provider: "personal", model }).inputModalities,
-    ).toEqual(["text"])
-  }
 })

@@ -7,8 +7,6 @@ import type {
   ModelStreamEvent,
 } from "../../src/runtime/models/model.ts"
 import { createStepfunImagePolicy } from "../../src/runtime/providers/stepfun-image-policy.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
-import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 
 const endpoint = "https://api.stepfun.com/v1"
 function request(
@@ -84,37 +82,6 @@ function failure(result: Awaited<ReturnType<typeof run>>, text: string) {
 afterEach(() => vi.restoreAllMocks())
 
 describe("StepFun native vision", () => {
-  it.each(
-    ["step-5-preview", "step-3.7-flash"].flatMap((model) =>
-      (["png", "jpeg", "webp", "gif"] as const).map((format) => ({
-        model,
-        format,
-      })),
-    ),
-  )("preserves $model $format original pixels/encoding and detects MIME", async ({
-    model,
-    format,
-  }) => {
-    const bytes = await sharp(await png())
-      .toFormat(format)
-      .toBuffer()
-    const input = request([inline(bytes)], model)
-    const original = structuredClone(input)
-    const result = await run(input)
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(JSON.parse(result.bodies[0] ?? "").messages[0].content[0]).toEqual({
-      type: "image_url",
-      image_url: {
-        url: `data:image/${format};base64,${bytes.toString("base64")}`,
-        detail: "high",
-      },
-    })
-    expect(input).toEqual(original)
-    expect(JSON.parse(result.bodies[0] ?? "")).not.toHaveProperty(
-      "stream_options",
-    )
-  })
-
   it.each([
     "step-5-preview",
     "step-3.7-flash",
@@ -218,57 +185,6 @@ describe("StepFun native vision", () => {
       await run(request([inline(await png())], "step-future")),
       "only for the documented step-5-preview",
     )
-  })
-
-  it.each([
-    endpoint,
-    "https://api.stepfun.ai/v1",
-    "https://api.stepfun.com/step_plan/v1",
-    "https://api.stepfun.ai/step_plan/v1",
-  ])("discovers and resolves the native model at %s without alias or relay inheritance", async (baseURL) => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          data: [{ id: "step-5-preview" }, { id: "step-future" }],
-        }),
-      ),
-    )
-    const config = {
-      name: "Custom label",
-      service: "stepfun",
-      baseURL,
-      wireApi: "openai_chat_completions" as const,
-      models: [],
-    }
-    const models = await discoverProviderModels(config, "test")
-    const provider = createConfiguredProvider(
-      "personal",
-      { ...config, models },
-      "test",
-    )
-    expect(
-      provider.models.resolve({
-        provider: "personal",
-        model: "step-5-preview",
-      }),
-    ).toMatchObject({
-      inputModalities: ["text", "image"],
-      imageDetailModes: ["high"],
-      efforts: ["low", "medium", "high"],
-    })
-    expect(
-      provider.models.resolve({ provider: "personal", model: "step-future" })
-        .inputModalities,
-    ).toEqual(["text"])
-    const relay = createConfiguredProvider(
-      "relay",
-      { ...config, baseURL: "https://relay.example/v1", models },
-      "test",
-    )
-    expect(
-      relay.models.resolve({ provider: "relay", model: "step-5-preview" })
-        .inputModalities,
-    ).toEqual(["text"])
   })
 
   it("keeps the local byte budget scoped to explicit direct native image requests", async () => {

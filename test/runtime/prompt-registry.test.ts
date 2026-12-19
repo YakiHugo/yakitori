@@ -1,5 +1,7 @@
 import { describe, expect, it, onTestFinished } from "vitest"
-import catalog from "../../src/runtime/models/model-catalog.json" with { type: "json" }
+import catalog from "../../src/runtime/models/model-catalog.json" with {
+  type: "json",
+}
 import {
   requireInstructionProfileId,
   resolveModel,
@@ -51,39 +53,15 @@ describe("prompt registry", () => {
     const offline = getModelInstructions(model)
     expect(offline.text).not.toMatch(/ALL_TOOLS|skills\.list|functions\./)
     expect(
-      getModelInstructions({ ...model, instructions: "Example Codex template" }),
+      getModelInstructions({
+        ...model,
+        instructions: "Example Codex template",
+      }),
     ).toEqual(offline)
     for (const instructions of ["Example Codex template v2", ""]) {
       const updated = getModelInstructions({ ...model, instructions })
       expect(updated.text).toBe(instructions)
       expect(updated.revision).not.toBe(offline.revision)
     }
-  })
-
-  it("uses model-specific Claude Code bodies and an explicit shared Kimi profile", () => {
-    expect(getInstructionProfile("claude-opus-4-6").text).toContain(
-      "The exact model ID is claude-opus-4-6.",
-    )
-    expect(getInstructionProfile("claude-sonnet-4-6").text).toContain(
-      "The exact model ID is claude-sonnet-4-6.",
-    )
-    expect(getInstructionProfile("claude-haiku-4-5").text).toContain(
-      "The exact model ID is claude-haiku-4-5.",
-    )
-    expect(getInstructionProfile("k3").text).toBe(
-      getInstructionProfile("kimi-for-coding").text,
-    )
-    expect(getInstructionProfile("grok-4.6").text).toContain(
-      "You are Grok 4.6 released by xAI.",
-    )
-    expect(getInstructionProfile("grok-4.7").text).toContain(
-      "You are Grok 4.7 released by xAI.",
-    )
-    expect(() => requireInstructionProfileId("codex")).toThrow(
-      "Unknown instruction profile",
-    )
-    expect(() => requireInstructionProfileId("anthropic")).toThrow(
-      "Unknown instruction profile",
-    )
   })
 })

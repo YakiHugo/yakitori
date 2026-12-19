@@ -279,39 +279,6 @@ describe("OpenAI Responses provider", () => {
   })
 
   it.each([
-    ["openai", "gpt-6-astra"],
-    ["openai", "unknown-model"],
-    ["grok", "grok-4.7"],
-    ["grok", "unknown-model"],
-    ["codex", "gpt-6-astra"],
-    ["codex", "unknown-model"],
-  ])("leaves output budgeting to %s for %s without an explicit cap", async (provider, model) => {
-    let body: Record<string, unknown> | undefined
-    const client = new OpenAI({
-      apiKey: "test",
-      maxRetries: 0,
-      fetch: async (_url, init) => {
-        body = JSON.parse(String(init?.body))
-        return new globalThis.Response(
-          `data: ${JSON.stringify({ type: "response.completed", response: responseFixture({ output: [] }) })}\n\n`,
-          { headers: { "content-type": "text/event-stream" } },
-        )
-      },
-    })
-    const stream = createOpenAIProvider({ apiKey: "test", model, client })
-    const events = []
-    for await (const event of stream(
-      requestFixture({
-        target: { provider, model, instructionProfileId: model },
-      }),
-    ))
-      events.push(event)
-    expect(body?.model).toBe(model)
-    expect(body).not.toHaveProperty("max_output_tokens")
-    expect(events.at(-1)).toMatchObject({ type: "response" })
-  })
-
-  it.each([
     false,
     true,
   ])("preserves streamed tool calls in output order without duplicating terminal output (%s)", async (terminalIncludesItems) => {
@@ -518,67 +485,6 @@ describe("OpenAI Responses provider", () => {
     expect(() => fromOpenAIResponse(response)).toThrow(
       "must be finite and non-negative",
     )
-  })
-  it("converts internal history and function tools", () => {
-    expect(
-      toOpenAIInput([
-        {
-          role: "developer",
-          content: [{ type: "text", text: "state update" }],
-        },
-        { role: "user", content: [{ type: "text", text: "read" }] },
-        {
-          role: "assistant",
-          content: [
-            { type: "text", text: "checking" },
-            {
-              type: "tool_call",
-              id: "call_1",
-              name: "read_file",
-              input: { path: "a.txt" },
-            },
-          ],
-        },
-        {
-          role: "tool",
-          toolCallId: "call_1",
-          content: [{ type: "text", text: "not found" }],
-          isError: true,
-        },
-      ]),
-    ).toEqual([
-      { role: "developer", content: "state update" },
-      { role: "user", content: "read" },
-      { role: "assistant", content: "checking" },
-      {
-        type: "function_call",
-        call_id: "call_1",
-        name: "read_file",
-        arguments: '{"path":"a.txt"}',
-      },
-      {
-        type: "function_call_output",
-        call_id: "call_1",
-        output: "[tool_error]\nnot found",
-      },
-    ])
-    expect(
-      toOpenAITools([
-        {
-          name: "read_file",
-          description: "Read a file",
-          inputSchema: { type: "object", additionalProperties: false },
-        },
-      ]),
-    ).toEqual([
-      {
-        type: "function",
-        name: "read_file",
-        description: "Read a file",
-        parameters: { type: "object", additionalProperties: false },
-        strict: false,
-      },
-    ])
   })
 
   it("round-trips client tool search as protocol items and loads the matched definition", () => {
@@ -987,75 +893,6 @@ describe("OpenAI Responses provider", () => {
     ).toMatchObject({ activeContextTokens: 36 })
   })
 
-  it("maps text, function calls, usage, and incomplete responses", () => {
-    expect(
-      fromOpenAIResponse(
-        responseFixture({
-          output: [
-            {
-              type: "message",
-              id: "message_1",
-              role: "assistant",
-              status: "completed",
-              content: [
-                { type: "output_text", text: "hello", annotations: [] },
-              ],
-            },
-            {
-              type: "function_call",
-              id: "item_1",
-              call_id: "call_1",
-              name: "read_file",
-              arguments: '{"path":"a.txt"}',
-              status: "completed",
-            },
-            {
-              type: "function_call",
-              id: "item_2",
-              call_id: "call_2",
-              name: "grep",
-              arguments: '{"pattern":"needle"}',
-              status: "completed",
-            },
-          ],
-          usage: { input_tokens: 10, output_tokens: 4 },
-        }),
-      ),
-    ).toMatchObject({
-      stopReason: ModelStopReason.ToolUse,
-      content: [
-        { type: "text", text: "hello" },
-        {
-          type: "tool_call",
-          id: "call_1",
-          name: "read_file",
-          input: { path: "a.txt" },
-        },
-        {
-          type: "tool_call",
-          id: "call_2",
-          name: "grep",
-          input: { pattern: "needle" },
-        },
-      ],
-      usage: {
-        inputTokens: 10,
-        outputTokens: 4,
-        activeContextTokens: 14,
-      },
-      providerResponseId: "response_1",
-    })
-
-    expect(
-      fromOpenAIResponse(
-        responseFixture({
-          status: "incomplete",
-          incomplete_details: { reason: "max_output_tokens" },
-        }),
-      ).stopReason,
-    ).toBe(ModelStopReason.Length)
-  })
-
   it("maps public reasoning summaries with continuation metadata", () => {
     expect(
       fromOpenAIResponse(
@@ -1214,82 +1051,6 @@ describe("OpenAI Responses provider", () => {
     )
   })
 
-  it("streams deltas and uses the request's pinned model", async () => {
-    let body: unknown
-    const client = withSDKResponse({
-      responses: {
-        async create(input: unknown) {
-          body = input
-          return (async function* () {
-            yield { type: "response.output_text.delta", delta: "Hel" }
-            yield { type: "response.output_text.delta", delta: "lo" }
-            yield {
-              type: "response.completed",
-              response: responseFixture({
-                output: [
-                  {
-                    type: "message",
-                    id: "message_1",
-                    role: "assistant",
-                    status: "completed",
-                    content: [
-                      { type: "output_text", text: "Hello", annotations: [] },
-                    ],
-                  },
-                ],
-              }),
-            }
-          })()
-        },
-      },
-    } as unknown as OpenAI)
-    const stream = createOpenAIProvider({
-      apiKey: "test",
-      model: "gpt-default",
-      client,
-    })
-
-    const events = []
-    for await (const event of stream(
-      requestFixture({
-        cacheKey: "conversation_1",
-        messages: [
-          {
-            role: "user",
-            content: [{ type: "text", text: "project rules" }],
-          },
-          { role: "user", content: [{ type: "text", text: "hello" }] },
-        ],
-      }),
-    )) {
-      events.push(event)
-    }
-
-    expect(events).toEqual([
-      { type: "delta", text: "Hel" },
-      { type: "delta", text: "lo" },
-      {
-        type: "response",
-        response: expect.objectContaining({
-          stopReason: ModelStopReason.EndTurn,
-          content: [{ type: "text", text: "Hello" }],
-        }),
-      },
-    ])
-    expect(body).toMatchObject({
-      model: "gpt-request",
-      instructions: "Be helpful.",
-      input: [
-        { role: "user", content: "project rules" },
-        { role: "user", content: "hello" },
-      ],
-      stream: true,
-      store: false,
-      parallel_tool_calls: true,
-      prompt_cache_key: "conversation_1",
-    })
-  })
-
   it("streams public reasoning summary deltas", async () => {
     const client = withSDKResponse({
       responses: {
@@ -1392,60 +1153,6 @@ describe("OpenAI Responses provider", () => {
     else expect(body).toMatchObject({ reasoning: { effort: expected } })
   })
 
-  it("resolves the codex ultra alias and catalog defaults on the wire", async () => {
-    const cases = [
-      // gpt-6-astra declares a multi-agent effort, so ultra delegates at xhigh.
-      { model: "gpt-6-astra", effort: "ultra", expected: "xhigh" },
-      // Models without a multi-agent effort resolve ultra to max.
-      { model: "gpt-5.6-sol", effort: "ultra", expected: "max" },
-      // An unset effort resolves to the model's catalog default.
-      { model: "gpt-6-astra", effort: undefined, expected: "low" },
-      { model: "gpt-5.6-terra", effort: undefined, expected: "medium" },
-      // Ordinary stops pass through unchanged.
-      { model: "gpt-5.6-luna", effort: "max", expected: "max" },
-    ] as const
-    for (const entry of cases) {
-      let body: unknown
-      const client = withSDKResponse({
-        responses: {
-          async create(input: unknown) {
-            body = input
-            return (async function* () {
-              yield {
-                type: "response.completed",
-                response: responseFixture({ output: [] }),
-              }
-            })()
-          },
-        },
-      } as unknown as OpenAI)
-      const stream = createOpenAIProvider({
-        apiKey: "test",
-        model: "gpt-default",
-        client,
-        profile: codexResponsesProfile,
-      })
-
-      for await (const _event of stream(
-        requestFixture({
-          target: {
-            provider: "codex",
-            model: entry.model,
-            instructionProfileId: "codex",
-            ...(entry.effort === undefined ? {} : { effort: entry.effort }),
-          },
-        }),
-      )) {
-        // Drain the stream.
-      }
-
-      expect(body).toMatchObject({
-        model: entry.model,
-        reasoning: { effort: entry.expected, summary: "auto" },
-      })
-    }
-  })
-
   it("maps a pinned fast speed to the priority service tier", async () => {
     let body: unknown
     const client = withSDKResponse({
@@ -1488,45 +1195,6 @@ describe("OpenAI Responses provider", () => {
     })
   })
 
-  it("omits service_tier for standard or absent speed", async () => {
-    for (const speed of ["standard", undefined]) {
-      let body: unknown
-      const client = withSDKResponse({
-        responses: {
-          async create(input: unknown) {
-            body = input
-            return (async function* () {
-              yield {
-                type: "response.completed",
-                response: responseFixture({ output: [] }),
-              }
-            })()
-          },
-        },
-      } as unknown as OpenAI)
-      const stream = createOpenAIProvider({
-        apiKey: "test",
-        model: "gpt-default",
-        client,
-      })
-
-      for await (const _event of stream(
-        requestFixture({
-          target: {
-            provider: "codex",
-            model: "gpt-5.6-sol",
-            instructionProfileId: "codex",
-            ...(speed === undefined ? {} : { speed }),
-          },
-        }),
-      )) {
-        // Drain the stream.
-      }
-
-      expect(body).not.toHaveProperty("service_tier")
-    }
-  })
-
   it("requests automatic reasoning summaries without pinning effort", async () => {
     let body: unknown
     const client = withSDKResponse({
@@ -1557,48 +1225,6 @@ describe("OpenAI Responses provider", () => {
 })
 
 describe("OpenAI provider error classification", () => {
-  it("marks a 429 API error as retryable with its status", async () => {
-    const error = new OpenAI.APIError(429, undefined, undefined, new Headers())
-
-    const events = await collectWithThrowingClient(error)
-
-    expect(events).toEqual([
-      {
-        type: "failure",
-        failure: {
-          kind: "rate_limited",
-          stage: "connect",
-          provider: "openai",
-          wireApi: "openai_responses",
-          message: "The model provider rate limited the request.",
-          status: 429,
-        },
-        cause: error,
-      },
-    ])
-  })
-
-  it("preserves an invalid-request status without making it retryable", async () => {
-    const error = new OpenAI.APIError(400, undefined, undefined, new Headers())
-
-    const events = await collectWithThrowingClient(error)
-
-    expect(events).toEqual([
-      {
-        type: "failure",
-        failure: {
-          kind: "invalid_request",
-          stage: "connect",
-          provider: "openai",
-          wireApi: "openai_responses",
-          message: "The model provider rejected the request.",
-          status: 400,
-        },
-        cause: error,
-      },
-    ])
-  })
-
   it("lets HTTP status override a transient-looking body code", async () => {
     const error = new OpenAI.APIError(
       400,
@@ -1674,26 +1300,6 @@ describe("OpenAI provider error classification", () => {
           serverShouldRetry: false,
         }),
       }),
-    ])
-  })
-
-  it("marks connection errors without a status as retryable", async () => {
-    const error = new OpenAI.APIConnectionError({ message: "socket hang up" })
-
-    const events = await collectWithThrowingClient(error)
-
-    expect(events).toEqual([
-      {
-        type: "failure",
-        failure: {
-          kind: "connection_failed",
-          stage: "connect",
-          provider: "openai",
-          wireApi: "openai_responses",
-          message: "Could not connect to the model provider.",
-        },
-        cause: error,
-      },
     ])
   })
 

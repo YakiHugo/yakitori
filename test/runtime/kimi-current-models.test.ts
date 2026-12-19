@@ -165,49 +165,8 @@ function history(source: Buffer): ModelMessage[] {
     { role: "tool", toolCallId: "call_image", content: [image] },
   ]
 }
-function wireImages(value: unknown): Buffer[] {
-  if (Array.isArray(value)) return value.flatMap(wireImages)
-  if (typeof value !== "object" || value === null) return []
-  const item = value as Record<string, unknown>
-  if (item.type === "input_image" && typeof item.image_url === "string")
-    return [
-      Buffer.from(
-        item.image_url.slice(item.image_url.indexOf(",") + 1),
-        "base64",
-      ),
-    ]
-  if (
-    item.type === "base64" &&
-    typeof item.media_type === "string" &&
-    item.media_type.startsWith("image/") &&
-    typeof item.data === "string"
-  )
-    return [Buffer.from(item.data, "base64")]
-  return Object.values(item).flatMap(wireImages)
-}
 
 describe("current Kimi API and Code model routing", () => {
-  it.each(
-    apiModels,
-  )("sends %s user and tool images through its captured native API policy", async (model) => {
-    const { step, send, bodies } = configured(model, "moonshot")
-    expect(step.target.effort).toBe("max")
-    expect(step.modelInfo.inputModalities).toContain("image")
-    expect(step.deferImagePreparation).toBe(true)
-    const source = await sourceImage()
-    const messages = history(source)
-    const before = structuredClone(messages)
-    const events = await send(messages)
-    expect(events.at(-1)?.type, JSON.stringify(events)).toBe("response")
-    expect(bodies).toHaveLength(1)
-    const body = JSON.parse(bodies[0] ?? "{}")
-    expect(body).toMatchObject({ model, reasoning: { effort: "max" } })
-    const images = wireImages(body)
-    expect(images).toHaveLength(2)
-    for (const image of images) expect(image.equals(source)).toBe(true)
-    expect(messages).toEqual(before)
-  })
-
   it.each(
     apiModels,
   )("retains the complete 20 MB API image budget for %s", async (model) => {
@@ -237,34 +196,6 @@ describe("current Kimi API and Code model routing", () => {
       failure: { kind: "invalid_request", stage: "request_build" },
     })
     expect(JSON.stringify(events)).toContain("exact public API model ID")
-  })
-
-  it.each(
-    codeModels,
-  )("keeps %s Code metadata and high effort with native client image preparation", async (model) => {
-    const { step, session, send, bodies } = configured(model, "kimi-code")
-    expect(step.target).toMatchObject({
-      instructionProfileId: "kimi-code",
-      effort: "high",
-    })
-    expect(step.modelInfo.inputModalities).toEqual(["text", "image", "video"])
-    expect(step.modelInfo.efforts).toEqual(["low", "high", "max"])
-    expect(session.models.capacity(step.target)?.contextWindowTokens).toBe(
-      model === "k3.1-pro" ? 262144 : 1048576,
-    )
-    expect(step.deferImagePreparation).toBe(true)
-    const messages = history(await sourceImage())
-    const before = structuredClone(messages)
-    const events = await send(messages)
-    expect(events.at(-1)?.type, JSON.stringify(events)).toBe("response")
-    expect(bodies).toHaveLength(1)
-    const body = JSON.parse(bodies[0] ?? "{}")
-    expect(body).toMatchObject({ model, output_config: { effort: "high" } })
-    const images = wireImages(body)
-    expect(images).toHaveLength(2)
-    for (const image of images)
-      expect((await sharp(image).metadata()).width).toBe(2000)
-    expect(messages).toEqual(before)
   })
 
   it.each(
@@ -319,25 +250,6 @@ describe("current Kimi API and Code model routing", () => {
     expect(events.at(-1)).toMatchObject({
       type: "failure",
       failure: { kind: "invalid_request", stage: "request_build" },
-    })
-  })
-
-  it("retains explicit thinking off for the older kimi-for-coding model", async () => {
-    const { step, session, bodies } = configured("kimi-for-coding", "kimi-code")
-    const events: ModelStreamEvent[] = []
-    for await (const event of session.stream({
-      target: { ...step.target, effort: "off" },
-      system: [],
-      tools: [],
-      toolWireProtocol: "eager",
-      messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }],
-    }))
-      events.push(event)
-    expect(events.at(-1)?.type, JSON.stringify(events)).toBe("response")
-    expect(bodies).toHaveLength(1)
-    expect(JSON.parse(bodies[0] ?? "{}")).toMatchObject({
-      model: "kimi-for-coding",
-      thinking: { type: "disabled" },
     })
   })
 

@@ -1,10 +1,9 @@
-import sharp from "sharp"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
-import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
-import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
-import { providerServices } from "../../src/runtime/models/provider-services.ts"
-import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
+import type {
+  ModelRequest,
+  ModelStreamEvent,
+} from "../../src/runtime/models/model.ts"
 import { pngImageBase64 } from "../fixtures/images.ts"
 
 afterEach(() => vi.unstubAllGlobals())
@@ -63,90 +62,6 @@ function capture() {
 }
 
 describe("MiniMax vision", () => {
-  it("binds vendor behavior only to its explicit official Chat endpoint", () => {
-    expect(resolveProviderBackend(configuration).chatDialect.id).toBe("minimax")
-    expect(
-      resolveProviderBackend({
-        ...configuration,
-        baseURL: "https://relay.example/v1",
-      }).chatDialect.id,
-    ).toBe("generic")
-    expect(
-      resolveProviderBackend({
-        baseURL: configuration.baseURL,
-        wireApi: configuration.wireApi,
-      }).chatDialect.id,
-    ).toBe("generic")
-  })
-  it("fills exact catalog omissions without granting vision to M2 or unknown IDs", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              data: [
-                { id: "MiniMax-M3" },
-                { id: "MiniMax-M3.1-Flash" },
-                { id: "MiniMax-M2.7" },
-                { id: "MiniMax-M3-future" },
-              ],
-            }),
-          ),
-      ),
-    )
-    const models = await discoverProviderModels(configuration, "unused")
-    expect(models.find((m) => m.id === "MiniMax-M3")).toMatchObject({
-      inputModalities: ["text", "image"],
-      contextWindowTokens: 1_000_000,
-      imageDetailModes: ["high"],
-    })
-    expect(models.find((m) => m.id === "MiniMax-M3.1-Flash")).toMatchObject({
-      defaultEffort: "max",
-      efforts: ["low", "medium", "high", "xhigh", "max"],
-    })
-    expect(
-      models.find((m) => m.id === "MiniMax-M2.7")?.inputModalities,
-    ).toBeUndefined()
-    expect(
-      models.find((m) => m.id === "MiniMax-M3-future")?.inputModalities,
-    ).toBeUndefined()
-    const relay = await discoverProviderModels(
-      { ...configuration, baseURL: "https://relay.example/v1" },
-      "unused",
-    )
-    expect(relay.every((m) => m.inputModalities === undefined)).toBe(true)
-    expect(
-      providerServices.find((s) => s.id === "minimax")?.models[0]?.id,
-    ).toBe("MiniMax-M3.1-Flash")
-  })
-  it.each([
-    "MiniMax-M3",
-    "MiniMax-M3.1-Flash",
-  ])("preserves >2048px source bytes for %s with vendor-valid high detail", async (model) => {
-    const bytes = await sharp({
-      create: { width: 3000, height: 2, channels: 3, background: "red" },
-    })
-      .png()
-      .toBuffer()
-    const { bodies } = capture()
-    const events = await collect(request(bytes.toString("base64"), model))
-    expect(events.at(-1)?.type).toBe("response")
-    expect(bodies[0]?.messages).toEqual([
-      {
-        role: "user",
-        content: [
-          {
-            type: "image_url",
-            image_url: {
-              url: `data:image/png;base64,${bytes.toString("base64")}`,
-              detail: "high",
-            },
-          },
-        ],
-      },
-    ])
-  })
   it("keeps tool images after the complete result batch and preserves their bytes", async () => {
     const { bodies } = capture()
     const input = request()

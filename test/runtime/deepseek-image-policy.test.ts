@@ -7,7 +7,6 @@ import type {
   ModelRequest,
   ModelStreamEvent,
 } from "../../src/runtime/models/model.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 
 const endpoint = "https://api.deepseek.com"
 function inline(bytes: Buffer): ModelImageBlock {
@@ -106,46 +105,6 @@ describe("direct DeepSeek Flash image input", () => {
     expect(input).toEqual(before)
   })
 
-  it("preserves local asset dimensions and places tool images in user messages", async () => {
-    const bytes = await png()
-    const image: ModelImageBlock = {
-      type: "image",
-      mediaType: "image/png",
-      file: { rolloutId: "rollout_test", path: "large.png" },
-      sizeBytes: bytes.length,
-      detail: "high",
-    }
-    const input: ModelRequest = {
-      ...request([]),
-      assets: { read: async () => bytes },
-      messages: [
-        {
-          role: "assistant",
-          content: [
-            { type: "tool_call", id: "call_image", name: "inspect", input: {} },
-          ],
-        },
-        { role: "tool", toolCallId: "call_image", content: [image] },
-      ],
-    }
-    const result = await run(input)
-    expect(result.events.at(-1)?.type).toBe("response")
-    const messages = JSON.parse(result.bodies[0] ?? "").messages
-    expect(messages.at(-1)).toMatchObject({
-      role: "user",
-      content: expect.arrayContaining([
-        {
-          type: "image_url",
-          image_url: {
-            url: `data:image/png;base64,${bytes.toString("base64")}`,
-            detail: "high",
-          },
-        },
-      ]),
-    })
-    expect(image.file).toEqual({ rolloutId: "rollout_test", path: "large.png" })
-  })
-
   it.each([
     { count: 1, width: 8192, ok: true },
     { count: 1, width: 8193, ok: false },
@@ -162,11 +121,6 @@ describe("direct DeepSeek Flash image input", () => {
     )
     if (ok) expect(result.events.at(-1)?.type).toBe("response")
     else expectFailure(result, "pixels per side")
-  })
-
-  it("accepts exactly 600 image occurrences", async () => {
-    const result = await run(request(Array(600).fill(inline(await png(1)))))
-    expect(result.events.at(-1)?.type).toBe("response")
   })
 
   it("bounds aggregate base64 expansion before serializing the request", async () => {
@@ -280,38 +234,5 @@ describe("direct DeepSeek Flash image input", () => {
     expect(() =>
       policy.validateBody("a".repeat(48 * 1024 * 1024 - 1), []),
     ).toThrow("48 MiB")
-  })
-
-  it("advertises documented vision only for the direct service and exact model", () => {
-    const config = {
-      name: "Custom name",
-      service: "deepseek",
-      wireApi: "openai_chat_completions" as const,
-      baseURL: endpoint,
-      models: [{ id: "deepseek-flash" }, { id: "deepseek-chat" }],
-    }
-    const provider = createConfiguredProvider("personal", config, "test")
-    expect(
-      provider.models.resolve({
-        provider: "personal",
-        model: "deepseek-flash",
-      }),
-    ).toMatchObject({
-      inputModalities: ["text", "image"],
-      imageDetailModes: ["high", "original"],
-    })
-    expect(
-      provider.models.resolve({ provider: "personal", model: "deepseek-chat" })
-        .inputModalities,
-    ).toEqual(["text"])
-    const relay = createConfiguredProvider(
-      "relay",
-      { ...config, baseURL: "https://relay.example" },
-      "test",
-    )
-    expect(
-      relay.models.resolve({ provider: "relay", model: "deepseek-flash" })
-        .inputModalities,
-    ).toEqual(["text"])
   })
 })

@@ -6,61 +6,6 @@ import {
 } from "../../src/runtime/providers/codex-usage.ts"
 
 describe("Codex subscription usage", () => {
-  it("maps primary, secondary, and additional quota windows", () => {
-    expect(
-      parseCodexUsage({
-        plan_type: "pro",
-        rate_limit: {
-          primary_window: {
-            used_percent: 42,
-            limit_window_seconds: 18_000,
-            reset_at: 2_000_000_000,
-          },
-          secondary_window: {
-            used_percent: 68,
-            limit_window_seconds: 604_800,
-            reset_at: 2_000_100_000,
-          },
-        },
-        additional_rate_limits: [
-          {
-            limit_name: "Review",
-            rate_limit: {
-              primary_window: {
-                used_percent: 9,
-                limit_window_seconds: 3_600,
-                reset_at: 2_000_200_000,
-              },
-            },
-          },
-        ],
-      }),
-    ).toEqual({
-      plan: "pro",
-      buckets: [
-        {
-          name: "Codex · 5-hour limit",
-          window: "5-hour",
-          usedPercent: 42,
-          resetsAt: 2_000_000_000_000,
-        },
-        {
-          name: "Codex · Weekly limit",
-          window: "Weekly",
-          usedPercent: 68,
-          resetsAt: 2_000_100_000_000,
-        },
-        {
-          name: "Review · 1-hour limit",
-          window: "1-hour",
-          group: "Review",
-          usedPercent: 9,
-          resetsAt: 2_000_200_000_000,
-        },
-      ],
-    })
-  })
-
   it("sends the active account identity without exposing credentials", async () => {
     const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(

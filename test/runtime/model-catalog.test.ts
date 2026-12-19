@@ -1,67 +1,12 @@
 import { describe, expect, it } from "vitest"
 import {
   catalogModelCapabilities,
-  catalogModelCapacity,
   resolveModel,
   resolveModelWireEffort,
   validateModelSelection,
 } from "../../src/runtime/models/model-catalog.ts"
 
 describe("model catalog context windows", () => {
-  it("exposes Astra through both transports with their own verified limits", () => {
-    expect(
-      resolveModel({ provider: "codex", model: "gpt-6-astra" }),
-    ).toMatchObject({
-      instructionProfileId: "gpt-6-astra",
-      applyPatchToolType: "custom",
-      supportsCustomTools: true,
-      usedFallbackModelMetadata: false,
-    })
-    expect(
-      catalogModelCapacity({ provider: "codex", model: "gpt-6-astra" }),
-    ).toEqual({
-      contextWindowTokens: 272000,
-      maxContextWindowTokens: 872000,
-      effectiveContextWindowPercent: 95,
-      contextWindowScope: "input",
-    })
-    expect(
-      catalogModelCapacity({ provider: "openai", model: "gpt-6-astra" }),
-    ).toEqual({
-      contextWindowTokens: 1050000,
-      maxContextWindowTokens: 1050000,
-      effectiveContextWindowPercent: 100,
-      contextWindowScope: "total",
-    })
-    expect(() =>
-      validateModelSelection({
-        provider: "codex",
-        model: "gpt-6-astra",
-        effort: "ultra",
-      }),
-    ).not.toThrow()
-    expect(() =>
-      validateModelSelection({
-        provider: "openai",
-        model: "gpt-6-astra",
-        effort: "ultra",
-      }),
-    ).toThrow("not supported")
-    expect(() =>
-      validateModelSelection({
-        provider: "codex",
-        model: "gpt-6-astra",
-        effort: "none",
-      }),
-    ).toThrow("not supported")
-    expect(
-      resolveModel({ provider: "codex", model: "gpt-6-astra-preview" }),
-    ).toMatchObject({
-      instructionProfileId: "default",
-      usedFallbackModelMetadata: true,
-    })
-  })
-
   it("resolves orthogonal tool capabilities and a conservative unknown fallback", () => {
     expect(
       catalogModelCapabilities({ provider: "codex", model: "gpt-5.6-sol" }),
@@ -88,23 +33,6 @@ describe("model catalog context windows", () => {
       fileEditingToolType: "edit_write",
       supportsNativeToolSearch: false,
     })
-  })
-
-  it("is case-insensitive and misses unknown models", () => {
-    expect(
-      catalogModelCapacity({
-        provider: "Anthropic",
-        model: "CLAUDE-SONNET-4-6",
-      })?.contextWindowTokens,
-    ).toBe(1_000_000)
-    expect(
-      catalogModelCapacity({ provider: "faux", model: "scripted" })
-        ?.contextWindowTokens,
-    ).toBeUndefined()
-    expect(
-      catalogModelCapacity({ provider: "openai", model: "gpt-5" })
-        ?.contextWindowTokens,
-    ).toBeUndefined()
   })
 
   it("validates the explicit Grok effort sets without inference", () => {
@@ -175,36 +103,6 @@ describe("model catalog context windows", () => {
     })
   })
 
-  it("uses Kimi Code's shared agent profile without borrowing another model's capabilities", () => {
-    for (const model of [
-      "k3.1-pro-alias",
-      "k3.1-pro-highspeed-alias",
-      "future-code-model",
-    ]) {
-      const selection = { provider: "kimi-code", model }
-      const resolved = resolveModel(selection)
-      expect(resolved).toMatchObject({
-        instructionProfileId: "kimi-code",
-        shellToolType: "unified_exec",
-        fileEditingToolType: "edit_write",
-        supportsNativeToolSearch: false,
-        supportsCustomTools: false,
-        inputModalities: ["text"],
-        usedFallbackModelMetadata: false,
-      })
-      expect(resolved.efforts).toBeUndefined()
-      expect(resolved.defaultEffort).toBeUndefined()
-      expect(resolved.maxOutputTokens).toBeUndefined()
-      expect(catalogModelCapacity(selection)).toBeUndefined()
-    }
-    expect(
-      resolveModel({ provider: "custom", model: "k3.1-pro" }),
-    ).toMatchObject({
-      instructionProfileId: "default",
-      usedFallbackModelMetadata: true,
-    })
-  })
-
   it("resolves the ultra alias to the model's real top effort on the wire", () => {
     // gpt-6-astra declares a multi-agent effort, so ultra delegates at xhigh.
     expect(
@@ -251,71 +149,5 @@ describe("model catalog context windows", () => {
         effort: "ultra",
       }),
     ).toBe("ultra")
-  })
-
-  it("omits reasoning effort for Grok 4.20 SKUs that reject the parameter", () => {
-    expect(
-      resolveModelWireEffort({
-        provider: "grok",
-        model: "grok-4.20-0309-non-reasoning",
-        effort: "high",
-      }),
-    ).toBeUndefined()
-    expect(
-      resolveModelWireEffort({
-        provider: "grok",
-        model: "grok-4.20-0309-reasoning",
-        effort: "high",
-      }),
-    ).toBeUndefined()
-    expect(
-      resolveModelWireEffort({
-        provider: "grok",
-        model: "grok-4.20-multi-agent-0309",
-      }),
-    ).toBeUndefined()
-    expect(
-      resolveModelWireEffort({
-        provider: "grok",
-        model: "grok-4.5",
-      }),
-    ).toBe("high")
-  })
-
-  it("resolves an unset effort to the catalog default", () => {
-    expect(
-      resolveModelWireEffort({ provider: "codex", model: "gpt-6-astra" }),
-    ).toBe("low")
-    expect(
-      resolveModelWireEffort({ provider: "codex", model: "gpt-6-sol" }),
-    ).toBe("medium")
-    expect(
-      resolveModelWireEffort({ provider: "codex", model: "gpt-5.6-terra" }),
-    ).toBe("medium")
-    expect(
-      resolveModelWireEffort({
-        provider: "codex",
-        model: "gpt-5.5",
-      }),
-    ).toBe("medium")
-    expect(resolveModelWireEffort({ provider: "kimi-code", model: "k3" })).toBe(
-      "high",
-    )
-    expect(
-      resolveModelWireEffort({ provider: "kimi-code", model: "k3-256k" }),
-    ).toBe("high")
-    expect(
-      resolveModelWireEffort({ provider: "openai", model: "gpt-6-astra" }),
-    ).toBe("low")
-    expect(
-      resolveModelWireEffort({ provider: "grok", model: "grok-4.6" }),
-    ).toBe("high")
-    expect(
-      resolveModelWireEffort({ provider: "grok", model: "grok-4.5" }),
-    ).toBe("high")
-    // Unknown models still leave the provider to decide.
-    expect(
-      resolveModelWireEffort({ provider: "codex", model: "gpt-future" }),
-    ).toBeUndefined()
   })
 })

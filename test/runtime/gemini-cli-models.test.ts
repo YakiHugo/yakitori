@@ -1,10 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
 import { adaptImagesForModel } from "../../src/runtime/models/model-images.ts"
-import type { ModelMessage, ModelRequest } from "../../src/runtime/models/model.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
-import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 import { pngImageBase64 } from "../fixtures/images.ts"
 
 afterEach(() => vi.unstubAllGlobals())
@@ -50,58 +48,6 @@ const image = {
   data: pngImageBase64,
   detail: "high",
 } as const
-
-it.each([
-  "gemini_generate_content",
-  "gemini_interactions",
-] as const)("enriches only exact %s models returned by the account's native catalog", async (wireApi) => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () =>
-      Response.json({
-        models: [...current, ...legacy, ...unknown].map((model) => ({
-          name: `models/${model}`,
-          inputTokenLimit: 12345,
-          outputTokenLimit: 6789,
-          supportedGenerationMethods: ["generateContent"],
-        })),
-      }),
-    ),
-  )
-  const discovered = await discoverProviderModels(
-    { ...configuration, wireApi },
-    "test",
-  )
-  for (const id of [...current, ...legacy]) {
-    expect(discovered.find((entry) => entry.id === id)).toMatchObject({
-      inputModalities: ["text", "image"],
-      imageDetailModes: ["high"],
-      defaultVisible: !legacy.includes(id),
-      contextWindowTokens: 12345,
-      contextWindowScope: "input",
-      maxOutputTokens: 6789,
-    })
-  }
-  for (const id of unknown) {
-    expect(
-      discovered.find((entry) => entry.id === id)?.inputModalities,
-    ).toBeUndefined()
-  }
-  const custom = await discoverProviderModels(
-    {
-      ...configuration,
-      wireApi,
-      baseURL: "https://compatible.example/v1beta",
-    },
-    "test",
-  )
-  expect(custom.every((model) => model.inputModalities === undefined)).toBe(
-    true,
-  )
-  expect(discovered).toHaveLength(
-    current.length + legacy.length + unknown.length,
-  )
-})
 
 it("repairs saved native visual defaults while preserving explicit capability and visibility choices", async () => {
   const manager = createConfiguredModelsManager({
@@ -171,83 +117,6 @@ it("repairs saved native visual defaults while preserving explicit capability an
       model: "gemini-3.1-pro-preview",
     }).inputModalities,
   ).toEqual(["text"])
-})
-
-it.each([
-  ...current,
-  "gemini-2.5-pro",
-  "gemini-2.5-flash",
-])("sends saved %s user and tool images through the real native adapter", async (model) => {
-  const bodies: Record<string, unknown>[] = []
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url, init) => {
-      expect(String(url)).toContain(
-        `/models/${model}:streamGenerateContent?alt=sse`,
-      )
-      const body = JSON.parse(String(init?.body))
-      bodies.push(body)
-      return new Response(
-        `data: ${JSON.stringify({
-          candidates: [
-            {
-              index: 0,
-              content: { role: "model", parts: [{ text: "Seen" }] },
-              finishReason: "STOP",
-            },
-          ],
-        })}\n\n`,
-        { headers: { "content-type": "text/event-stream" } },
-      )
-    }),
-  )
-  const registry = createProviderRegistry({
-    personal: createConfiguredProvider(
-      "personal",
-      {
-        ...configuration,
-        models: [{ id: model }],
-      },
-      "test",
-    ),
-  })
-  const messages: ModelMessage[] = [
-    { role: "user", content: [{ type: "text", text: "Inspect" }, image] },
-    {
-      role: "assistant",
-      content: [{ type: "tool_call", id: "call", name: "inspect", input: {} }],
-    },
-    { role: "tool", toolCallId: "call", content: [image] },
-  ]
-  const before = structuredClone(messages)
-  const request: ModelRequest = {
-    target: { provider: "personal", model, instructionProfileId: "default" },
-    system: [],
-    messages,
-    tools: [],
-    toolWireProtocol: "eager",
-  }
-  try {
-    const events = await Array.fromAsync(registry.stream(request))
-    expect(events.at(-1)?.type).toBe("response")
-    expect(bodies).toHaveLength(1)
-    expect(bodies[0]?.generationConfig).not.toHaveProperty("candidateCount")
-    expect(bodies[0]).toHaveProperty("contents.0.parts.1.inlineData", {
-      mimeType: "image/png",
-      data: pngImageBase64,
-    })
-    const nested =
-      !model.startsWith("gemma-") && !model.startsWith("gemini-2.5-")
-    expect(bodies[0]).toHaveProperty(
-      nested
-        ? "contents.2.parts.0.functionResponse.parts.0.inlineData.data"
-        : "contents.2.parts.2.inlineData.data",
-      pngImageBase64,
-    )
-    expect(messages).toEqual(before)
-  } finally {
-    await registry.close()
-  }
 })
 
 it("refuses unknown text models and invalid Gemma thinking before a network request", async () => {

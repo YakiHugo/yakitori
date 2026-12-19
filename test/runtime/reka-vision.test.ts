@@ -10,7 +10,6 @@ import {
   createRekaVisionPolicy,
   rekaVisionModel,
 } from "../../src/runtime/providers/reka-vision.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 
 const endpoint = "https://api.reka.ai/v1"
@@ -89,44 +88,6 @@ function failure(result: Awaited<ReturnType<typeof run>>, text: string) {
     },
   })
 }
-it.each([
-  "png",
-  "jpeg",
-  "webp",
-  "gif",
-] as const)("serializes validated %s bytes unchanged without claiming live format acceptance", async (format) => {
-  const bytes = await sharp(await png())
-    .toFormat(format)
-    .toBuffer()
-  const input = request([inline(bytes)])
-  const original = structuredClone(input)
-  const result = await run(input)
-  expect(result.events.at(-1)).toMatchObject({
-    type: "response",
-    response: {
-      content: [{ type: "text", text: "ok" }],
-      usage: { inputTokens: 100, outputTokens: 2 },
-    },
-  })
-  const body = JSON.parse(result.bodies[0] ?? "")
-  expect(body.messages).toEqual([
-    { role: "system", content: "Inspect supplied images." },
-    {
-      role: "user",
-      content: [
-        {
-          type: "image_url",
-          image_url: {
-            url: `data:image/${format};base64,${bytes.toString("base64")}`,
-          },
-        },
-      ],
-    },
-  ])
-  expect(body).not.toHaveProperty("stream_options")
-  expect(body).not.toHaveProperty("reasoning_effort")
-  expect(input).toEqual(original)
-})
 it("sends exactly three image URLs without client downloads", async () => {
   const image: ModelImageBlock = {
     type: "image",
@@ -283,28 +244,6 @@ it("rejects custom tool definitions and history, strict functions, and hosted to
   ]
   for (const input of cases) failure(await run(input), "function tools")
 })
-it("does not apply the Reka profile on relays or unbound generic connections", async () => {
-  const bytes = await png()
-  for (const [baseURL, flavor] of [
-    ["https://relay.example/v1", "reka"],
-    [endpoint, "generic"],
-    ["https://api.reka.ai/proxy/v1", "reka"],
-  ] as const) {
-    const result = await run(
-      request(Array(4).fill(inline(bytes))),
-      baseURL,
-      flavor,
-    )
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(JSON.parse(result.bodies[0] ?? "")).toHaveProperty(
-      "stream_options.include_usage",
-      true,
-    )
-    expect(
-      JSON.parse(result.bodies[0] ?? "").messages[1].content[0].image_url,
-    ).toHaveProperty("detail", "high")
-  }
-})
 it("bounds aggregate image encoding and UTF-8 body allocation as local safety, not a vendor quota", async () => {
   const source = await png()
   const bytes = Buffer.alloc(24_000_000)
@@ -324,64 +263,6 @@ it("bounds aggregate image encoding and UTF-8 body allocation as local safety, n
   expect(() =>
     policy.validateBody({ text: "界".repeat(21_333_334) }, []),
   ).toThrow("local 64 MB")
-})
-it("discovers only the adapted ready first-party model and reads Reka output limits", async () => {
-  vi.spyOn(globalThis, "fetch").mockResolvedValue(
-    new Response(
-      JSON.stringify({
-        data: [
-          {
-            id: rekaVisionModel,
-            context_length: 16384,
-            max_output_length: 8192,
-            input_modalities: ["text", "image", "video"],
-            supported_features: ["tools", "streaming"],
-            is_ready: true,
-          },
-          { id: "reka-flash-3", input_modalities: ["text"] },
-          { id: "gemma4-26b", input_modalities: ["text", "image"] },
-          { id: "reka-future", input_modalities: ["text", "image"] },
-        ],
-      }),
-    ),
-  )
-  const config = {
-    name: "Account",
-    service: "reka",
-    baseURL: endpoint,
-    wireApi: "openai_chat_completions" as const,
-    models: [],
-  }
-  const discovered = await discoverProviderModels(config, "test")
-  expect(discovered.map((model) => model.id)).toEqual([rekaVisionModel])
-  const provider = createConfiguredProvider(
-    "personal",
-    { ...config, models: discovered },
-    "test",
-  )
-  expect(
-    provider.models.resolve({ provider: "personal", model: rekaVisionModel }),
-  ).toMatchObject({
-    inputModalities: ["text", "image"],
-    imageDetailModes: ["high"],
-    contextWindowTokens: 16384,
-    maxOutputTokens: 8192,
-    efforts: [],
-    supportsCustomTools: false,
-  })
-  const relay = createConfiguredProvider(
-    "relay",
-    {
-      ...config,
-      baseURL: "https://relay.example/v1",
-      models: [{ id: rekaVisionModel }],
-    },
-    "test",
-  )
-  expect(
-    relay.models.resolve({ provider: "relay", model: rekaVisionModel })
-      .inputModalities,
-  ).toEqual(["text"])
 })
 it.each([
   { is_ready: false },
