@@ -156,21 +156,76 @@ it.each([
   }
 })
 
+it("discovers a callable schema inside the script without advertising recursive calls or forwarding child output", async () => {
+  const f = await fixture(
+    `const recursive = await tools.search("run_script")
+     const [tool] = await tools.search("docs__lookup", 1)
+     if (!tool.inputSchema.properties.page) throw new Error("Missing schema")
+     const result = await tools.call(tool.name, {page: 7})
+     return {recursive, value: result.output}`,
+    [
+      {
+        toolName: { namespace: "docs", name: "lookup" },
+        exposure: "deferred",
+        description: "Look up a page",
+        inputSchema: {
+          type: "object",
+          properties: { page: { type: "integer" } },
+        },
+        effect: "observe",
+        approvalRequirement: { kind: "none" },
+        async execute(input) {
+          expect(input).toEqual({ page: 7 })
+          return { ok: true, output: "page seven", content: "full child output" }
+        },
+      },
+    ],
+  )
+  try {
+    await f.start()
+    const messages = await f.finish()
+    expect(messages?.map((message) => message.content)).toEqual([
+      [
+        {
+          type: "text",
+          text: JSON.stringify({ recursive: [], value: "page seven" }),
+        },
+      ],
+    ])
+    const stored = await f.store.readThread(f.thread.id)
+    expect(
+      stored?.rollout.flatMap(({ item }) =>
+        item.type === "item_completed" &&
+        "parentToolCallId" in item.item &&
+        item.item.parentToolCallId === "script"
+          ? [item.item.name]
+          : [],
+      ),
+    ).toEqual(["tool_search", "tool_search", "docs__lookup"])
+  } finally {
+    await f.close()
+  }
+})
+
 it("retains normal approval decisions for a script's child tool", async () => {
   let effects = 0
-  const f = await fixture("return await tools.call('approved',{})", [
-    {
-      toolName: { name: "approved" },
-      description: "Approved fixture effect",
-      inputSchema: { type: "object" },
-      effect: "mutate",
-      approvalRequirement: { kind: "approval", action: "command_execution" },
-      async execute() {
-        effects++
-        return { ok: true, output: null, content: "effect" }
+  const f = await fixture(
+    "const [tool] = await tools.search('approved'); return await tools.call(tool.name,{})",
+    [
+      {
+        toolName: { name: "approved" },
+        exposure: "deferred",
+        description: "Approved fixture effect",
+        inputSchema: { type: "object" },
+        effect: "mutate",
+        approvalRequirement: { kind: "approval", action: "command_execution" },
+        async execute() {
+          effects++
+          return { ok: true, output: null, content: "effect" }
+        },
       },
-    },
-  ])
+    ],
+  )
   try {
     await f.start()
     await expect.poll(() => f.gate.list(f.thread.id).length).toBe(1)

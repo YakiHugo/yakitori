@@ -286,8 +286,19 @@ export function createToolRegistry(
         }
       }
       const stepSearch = cachedSearch
-      const search = (query: string, limit = DEFAULT_TOOL_SEARCH_LIMIT) => {
+      const search = (
+        query: string,
+        limit = DEFAULT_TOOL_SEARCH_LIMIT,
+        nested = false,
+      ) => {
         validateToolSearchLimit(limit)
+        // Match the dispatch boundary. Don't let an unavailable composing
+        // tool consume the caller's last slot.
+        if (nested)
+          return stepSearch.index
+            .search(query, stepSearch.definitions.length)
+            .filter(({ name }) => !snapshot.get(name)?.runtime.composesTools)
+            .slice(0, limit)
         return stepSearch.index.search(query, limit)
       }
 
@@ -580,7 +591,11 @@ function releaseRuntimeLease(
 }
 
 function createToolSearchTool(
-  search: (query: string, limit?: number) => ReadonlyArray<ModelToolDefinition>,
+  search: (
+    query: string,
+    limit?: number,
+    nested?: boolean,
+  ) => ReadonlyArray<ModelToolDefinition>,
 ): RuntimeTool {
   return {
     toolName: plainToolName(TOOL_SEARCH_NAME),
@@ -608,7 +623,7 @@ function createToolSearchTool(
     effect: "observe",
     supportsParallelToolCalls: true,
     approvalRequirement: { kind: "none" },
-    async execute(input) {
+    async execute(input, context) {
       if (typeof input !== "object" || input === null || Array.isArray(input)) {
         return invalidToolSearchInput("input must be an object")
       }
@@ -625,7 +640,11 @@ function createToolSearchTool(
       ) {
         return invalidToolSearchInput("limit must be a positive integer")
       }
-      const tools = search(query, rawLimit as number | undefined)
+      const tools = search(
+        query,
+        rawLimit as number | undefined,
+        context.parentToolCallId !== undefined,
+      )
       return {
         ok: true,
         output: { tools },
