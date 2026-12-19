@@ -11,7 +11,7 @@ import {
   spawnServerProcess,
 } from "../../src/desktop/server-process.ts"
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
-import { createSmokeEnvironment } from "./fixtures.ts"
+import { createSmokeEnvironment, enableDeveloperTools } from "./fixtures.ts"
 
 type RenderingApp = {
   workspace: string
@@ -498,6 +498,7 @@ test("conversation scrolls at the page edge while the project overview stays on 
   page,
   renderingApp,
 }, testInfo) => {
+  await enableDeveloperTools(page)
   const prompt = "Check the conversation scroll layout."
   await renderingApp.send(prompt)
   await renderingApp.append(
@@ -794,6 +795,7 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
   page,
   renderingApp,
 }, testInfo) => {
+  await enableDeveloperTools(page)
   const filename = "workspace-header-with-a-deliberately-long-filename.txt"
   await writeFile(join(renderingApp.workspace, filename), "Header layout")
   await page.setViewportSize({ width: 1480, height: 960 })
@@ -833,7 +835,7 @@ test("workspace tabs and actions share the titlebar and stay reachable at the mi
     x: workspaceBox.x + 1,
     width: workspaceBox.width - 1,
   })
-  await workspace.getByRole("button", { name: "Changes", exact: true }).click()
+  await workspace.getByRole("button", { name: "Git changes", exact: true }).click()
   await add.click()
   const search = workspace.getByRole("textbox", {
     name: "Search files or enter a URL",
@@ -3033,6 +3035,7 @@ test("opens hash line-range links in the file preview scrolled and highlighted",
   await expect(preview.locator(".file-preview-identity strong")).toHaveText(
     "workspace-change-summary.tsx",
   )
+  await expect(preview.getByRole("button", { name: "Edit file" })).toHaveCount(0)
   await expect(
     preview.locator('tr.source-code-line[data-highlighted="true"]'),
   ).toHaveCount(110)

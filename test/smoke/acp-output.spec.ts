@@ -79,9 +79,10 @@ test("shows ACP images and resources live and after reopening", async ({
     await checkSources()
     await page.getByRole("button", { name: "Session context" }).click()
     const context = page.getByRole("dialog", { name: "Session context" })
+    await expect(context.getByText("workspace", { exact: true })).toBeVisible()
     await expect(
-      context.getByRole("button", { name: "Open project files" }),
-    ).toBeVisible()
+      context.getByRole("button", { name: /Open project files|Changes/ }),
+    ).toHaveCount(0)
     await context.press("Escape")
     await page.keyboard.press("Control+f")
     const find = page.getByRole("searchbox", { name: "Find in conversation" })

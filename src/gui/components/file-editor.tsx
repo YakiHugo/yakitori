@@ -1,5 +1,5 @@
 import { FileCode2, Save, WrapText } from "lucide-react"
-import { lazy, Suspense, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react"
 import type { WorkspaceReadForEditResponse } from "../../protocol/workspace.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
@@ -13,12 +13,14 @@ const CodeEditor = lazy(() =>
 )
 
 export function FileEditor({
+  enabled,
   cwd,
   path,
   apiBase,
   onClose,
   onDirtyChange,
 }: Readonly<{
+  enabled: boolean
   cwd: string
   path: string
   apiBase: string
@@ -40,6 +42,10 @@ export function FileEditor({
   const notify = useRef(onDirtyChange)
   notify.current = onDirtyChange
   const dirty = loaded !== undefined && value !== loaded.content
+  const close = useEffectEvent(onClose)
+  useEffect(() => {
+    if (!enabled && !dirty && !saving) close()
+  }, [enabled, dirty, saving])
   useEffect(() => {
     active.current = true
     return () => {
@@ -57,8 +63,10 @@ export function FileEditor({
     window.addEventListener("beforeunload", beforeUnload)
     return () => window.removeEventListener("beforeunload", beforeUnload)
   }, [dirty, saving])
+  const canLoad = useEffectEvent(() => enabled)
   // biome-ignore lint/correctness/useExhaustiveDependencies: explicit reload discards the draft only after the user chooses it.
   useEffect(() => {
+    if (!canLoad()) return
     let current = true
     setLoaded(undefined)
     setError(undefined)
@@ -165,11 +173,16 @@ export function FileEditor({
           <CopyIconButton text={value} label="file content" />
         </div>
       </div>
+      {!enabled && (dirty || saving) && (
+        <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
+          {t("Developer tools are off. Save or discard your edits to return to the preview.")}
+        </p>
+      )}
       {error ? (
         <div className="file-editor-error" role="alert">
           <p>{error}</p>
           {conflict ? (
-            <button type="button" onClick={() => setRevision(revision + 1)}>
+            <button type="button" onClick={() => enabled ? setRevision(revision + 1) : onClose()}>
               {t("Reload and discard edits")}
             </button>
           ) : null}

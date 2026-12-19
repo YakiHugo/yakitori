@@ -21,6 +21,9 @@ export const zhCNSettings = {
   "Press once": "按一次",
   "Press and hold": "长按",
   "Press twice": "连按两次",
+  "Developer tools": "开发工具",
+  "Browse and edit project files and review Git changes. You can always preview files from chat.":
+    "浏览和编辑项目文件，查看 Git 变更。关闭后仍可预览对话中的文件。",
   "RPC traffic": "通信统计",
   "RPC traffic dashboard": "通信统计面板",
   "Loading RPC traffic…": "正在读取通信统计…",

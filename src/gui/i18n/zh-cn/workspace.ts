@@ -1,4 +1,6 @@
 export const zhCNWorkspace = {
+  "Developer tools are off. Save or discard your edits to return to the preview.":
+    "开发工具已关闭。保存或放弃修改后，将返回预览。",
   "Open excerpt {0} in {1}": "在「{1}」中打开摘录 {0}",
   "1 annotation": "1 条批注",
   "{0} annotations": "{0} 条批注",

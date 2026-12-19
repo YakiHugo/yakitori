@@ -10,12 +10,49 @@ import {
   Target,
   Users,
 } from "lucide-react"
+import { lazy } from "react"
 import type { Message, Translate } from "../i18n/messages.ts"
+import { usePreferencesStore } from "../store/preferences-store.ts"
 import type { WorkspaceTab, WorkspaceView } from "../store/workspace-store.ts"
 
+export const developerPlugins = {
+  files: {
+    kind: "files",
+    label: "Files",
+    action: "Project files",
+    icon: Files,
+    Panel: lazy(async () => ({
+      default: (await import("./workspace-file-tree.tsx")).WorkspaceFileTree,
+    })),
+    Editor: lazy(async () => ({
+      default: (await import("./file-editor.tsx")).FileEditor,
+    })),
+    DiscardDialog: lazy(async () => ({
+      default: (await import("./file-editor.tsx")).DiscardFileDialog,
+    })),
+  },
+  changes: {
+    kind: "changes",
+    label: "Changes",
+    action: "Git changes",
+    icon: GitCompareArrows,
+    Panel: lazy(async () => ({
+      default: (await import("./workspace-changes.tsx")).WorkspaceChanges,
+    })),
+    Summary: lazy(async () => ({
+      default: (await import("./workspace-git-summary.tsx")).WorkspaceGitSummary,
+    })),
+  },
+} as const
+
+export function useDeveloperPlugins() {
+  return usePreferencesStore((state) => state.developerTools)
+    ? developerPlugins
+    : undefined
+}
+
 export const workspaceViews = {
-  changes: { label: "Changes", icon: GitCompareArrows, needsProject: true },
-  files: { label: "Files", icon: Files, needsProject: true },
+  ...developerPlugins,
   browser: { label: "Browser", icon: Globe },
   computer: { label: "Computer", icon: Monitor, nativeOnly: true },
   chat: { label: "Side chat", icon: MessageCirclePlus },
@@ -25,7 +62,6 @@ export const workspaceViews = {
   {
     label: Message
     icon: typeof Files
-    needsProject?: boolean
     nativeOnly?: boolean
   }
 >

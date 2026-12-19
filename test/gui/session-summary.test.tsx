@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { revealContextSourceEvent } from "../../src/gui/components/excerpt-source.tsx"
 import { SessionSummary } from "../../src/gui/components/session-summary.tsx"
 import { useEngineStore } from "../../src/gui/store/engine-store.ts"
+import { usePreferencesStore } from "../../src/gui/store/preferences-store.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import {
@@ -64,6 +65,7 @@ function session(id = "session-1", cwd = "/repo"): ApiSessionDetail {
 }
 
 beforeEach(() => {
+  usePreferencesStore.setState({ developerTools: true })
   request.mockReset()
   listAgents.mockReset().mockResolvedValue({ agents: [] })
   request.mockImplementation(async (method) =>
@@ -99,6 +101,17 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   useSessionStore.setState(createInitialSessionState())
+})
+
+it("keeps project context without Git reads or project actions when developer tools are off", async () => {
+  usePreferencesStore.setState({ developerTools: false })
+  render(<SessionSummary />)
+  await userEvent.click(screen.getByRole("button", { name: "Session context" }))
+  expect(screen.getByText("repo").closest("[title]")?.getAttribute("title")).toBe("/repo")
+  expect(screen.queryByRole("button", { name: /Changes|Open project files/ })).toBeNull()
+  fireEvent(window, new Event("focus"))
+  fireEvent(window, new Event("yakitori:workspace-file-saved"))
+  expect(request).not.toHaveBeenCalledWith("git/status", expect.anything())
 })
 
 it("shows compact live Git totals, opens changes or files, and omits empty sections", async () => {
@@ -222,10 +235,10 @@ it("works in draft new-session mode when a project directory is selected", async
   await user.click(screen.getByRole("button", { name: "Session context" }))
   const dialog = await screen.findByRole("dialog", { name: "Session context" })
   expect(within(dialog).getByText("Yakitori")).toBeDefined()
+  expect(await within(dialog).findByText(/main/)).toBeDefined()
   expect(
     within(dialog).getByRole("button", { name: "Changes" }).getAttribute("title"),
   ).toBe("/workspace/yakitori")
-  expect(await within(dialog).findByText(/main/)).toBeDefined()
   expect(within(dialog).queryByLabelText("Session telemetry")).toBeNull()
 })
 

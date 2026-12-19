@@ -110,6 +110,14 @@ export function GeneralSettingsSection() {
             ]}
           />
         </SettingRow>
+        <SwitchRow
+          title={t("Developer tools")}
+          description={t(
+            "Browse and edit project files and review Git changes. You can always preview files from chat.",
+          )}
+          checked={preferences.developerTools}
+          onChange={(developerTools) => update({ developerTools })}
+        />
       </div>
       {window.yakitoriDesktop?.runControls && (
         <DesktopSettings

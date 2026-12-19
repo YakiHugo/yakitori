@@ -5,6 +5,7 @@ import {
   fireEvent,
   render as renderWithTestingLibrary,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
@@ -22,6 +23,7 @@ import { WorkspaceFrame } from "../../src/gui/components/workspace-frame.tsx"
 import { contextSourceAttributes } from "../../src/gui/conversation-context.ts"
 import type { SessionStreamHandlers } from "../../src/gui/lib/rpc-client.ts"
 import { useEngineStore } from "../../src/gui/store/engine-store.ts"
+import { usePreferencesStore } from "../../src/gui/store/preferences-store.ts"
 import {
   useSessionStore,
   useSidebarStore,
@@ -66,8 +68,10 @@ vi.mock("../../src/gui/lib/rpc-client.ts", async (importOriginal) => ({
 vi.mock("../../src/gui/components/sidebar-frame.tsx", () => ({
   SidebarFrame: () => <aside aria-label="Sidebar" className="sidebar-frame" />,
 }))
+vi.mock("../../src/gui/components/workspace-file-tree.tsx", () => ({
+  WorkspaceFileTree: ({ cwd }: { cwd: string }) => <p>Files at {cwd}</p>,
+}))
 vi.mock("../../src/gui/components/workspace-files.tsx", () => ({
-  WorkspaceFiles: ({ cwd }: { cwd: string }) => <p>Files at {cwd}</p>,
   WorkspaceFilePreview: ({
     path,
     onDirtyChange,
@@ -133,6 +137,8 @@ function session(id: string, workingDirectory: string): ApiSessionDetail {
 let measuredWidth = 1440
 const resizeCallbacks = new Set<() => void>()
 beforeEach(() => {
+  useEngineStore.setState(useEngineStore.getInitialState(), true)
+  usePreferencesStore.setState({ developerTools: true })
   measuredWidth = 1440
   browserSelections.clear()
   resizeCallbacks.clear()
@@ -240,8 +246,8 @@ it("opens project actions in a dismissible overview instead of a persistent card
   await user.click(screen.getByRole("button", { name: "Session context" }))
   const card = screen.getByRole("dialog", { name: "Session context" })
   expect(within(card).getByText("project-two")).toBeDefined()
-  await user.click(within(card).getByRole("button", { name: "Changes" }))
-  expect(screen.getByText("Changes at /project/two")).toBeDefined()
+  await user.click(await within(card).findByRole("button", { name: "Changes" }))
+  expect(await screen.findByText("Changes at /project/two")).toBeDefined()
   expect(
     screen.getByRole("tab", { name: "Changes" }).getAttribute("aria-selected"),
   ).toBe("true")
@@ -265,7 +271,7 @@ it("opens project actions in a dismissible overview instead of a persistent card
   expect(
     screen.getByRole("tab", { name: "Files" }).getAttribute("aria-selected"),
   ).toBe("true")
-  expect(screen.getByText("Files at /project/two")).toBeDefined()
+  expect(await screen.findByText("Files at /project/two")).toBeDefined()
   await user.click(screen.getByRole("button", { name: "Session context" }))
   expect(screen.getByRole("dialog", { name: "Session context" })).toBeDefined()
   expect(selectWorkspacePresentation(useWorkspaceStore.getState()).open).toBe(
@@ -274,6 +280,24 @@ it("opens project actions in a dismissible overview instead of a persistent card
   expect(
     screen.getByRole("tab", { name: "Files", selected: true }),
   ).toBeDefined()
+})
+
+it("disables project panels across sessions while keeping file previews and releasing the file shortcut", async () => {
+  const workspace = useWorkspaceStore.getState()
+  workspace.setSession("other-session")
+  workspace.addTab("files")
+  workspace.setSession(undefined)
+  workspace.openFile("notes.txt", "/project/one")
+  render(<WorkspaceFrame><main>Conversation</main></WorkspaceFrame>)
+  await userEvent.click(screen.getByRole("button", { name: "Expand workspace" }))
+  expect(screen.getByRole("complementary", { name: "Project files" })).toBeDefined()
+  act(() => usePreferencesStore.setState({ developerTools: false }))
+  expect(screen.queryByRole("complementary", { name: "Project files" })).toBeNull()
+  const shortcut = new KeyboardEvent("keydown", { key: "p", ctrlKey: true, cancelable: true })
+  window.dispatchEvent(shortcut)
+  expect(shortcut.defaultPrevented).toBe(false)
+  expect(useWorkspaceStore.getState().tabs.map((tab) => tab.kind)).toEqual(["file"])
+  expect(screen.getByRole("tab", { name: "notes.txt", selected: true })).toBeDefined()
 })
 
 it("keeps a dirty file tab until its edits are explicitly discarded", async () => {
@@ -287,7 +311,7 @@ it("keeps a dirty file tab until its edits are explicitly discarded", async () =
   await user.click(screen.getByRole("button", { name: "Change file" }))
   await user.click(screen.getByRole("button", { name: "Close notes.txt" }))
   expect(
-    screen.getByRole("dialog", { name: "Discard changes to notes.txt?" }),
+    await screen.findByRole("dialog", { name: "Discard changes to notes.txt?" }),
   ).toBeDefined()
   await user.click(screen.getByRole("button", { name: "Keep editing" }))
   expect(screen.getByRole("tab", { name: /notes.txt/ })).toBeDefined()
@@ -325,7 +349,7 @@ it("closes clean other tabs and prompts before discarding dirty file tabs", asyn
     screen.getByRole("tab", { name: "Changes", selected: true }),
   ).toBeDefined()
   expect(
-    screen.getByRole("dialog", { name: "Discard changes to notes.txt?" }),
+    await screen.findByRole("dialog", { name: "Discard changes to notes.txt?" }),
   ).toBeDefined()
   await user.click(screen.getByRole("button", { name: "Keep editing" }))
   expect(screen.getByRole("tab", { name: /notes\.txt/ })).toBeDefined()
@@ -338,7 +362,7 @@ it("restores the collapsed workspace, width, and selected tab after remounting",
       <main>Conversation</main>
     </WorkspaceFrame>,
   )
-  await addView(user, "Files")
+  await addView(user, "Project files")
   screen.getByRole("separator", { name: "Workspace width" }).focus()
   await user.keyboard("{ArrowLeft}{ArrowLeft}")
   expect(
@@ -360,7 +384,7 @@ it("restores the collapsed workspace, width, and selected tab after remounting",
   expect(
     screen.getByRole("tab", { name: "Files", selected: true }),
   ).toBeDefined()
-  expect(screen.getByText("Files at /project/one")).toBeDefined()
+  expect(await screen.findByText("Files at /project/one")).toBeDefined()
   expect(
     screen
       .getByRole("separator", { name: "Workspace width" })
@@ -422,7 +446,7 @@ it("moves tab selection and focus with arrow, Home, and End keys", async () => {
       <main>Conversation</main>
     </WorkspaceFrame>,
   )
-  await addView(user, "Files")
+  await addView(user, "Project files")
   await addView(user, "Computer")
   screen.getByRole("tab", { name: "Changes" }).focus()
 
@@ -438,8 +462,8 @@ it("moves tab selection and focus with arrow, Home, and End keys", async () => {
     const selected = screen.getByRole("tab", { name, selected: true })
     expect(document.activeElement).toBe(selected)
     expect(selected.tabIndex).toBe(0)
-    expect(screen.getByRole("tabpanel", { name }).textContent).toContain(
-      content,
+    await waitFor(() =>
+      expect(screen.getByRole("tabpanel", { name }).textContent).toContain(content),
     )
     expect(
       screen
@@ -496,13 +520,13 @@ it("restores each session's workspace tabs and roots across selection changes", 
       <main>Conversation</main>
     </WorkspaceFrame>,
   )
-  expect(screen.getByText("Changes at /session/one")).toBeDefined()
+  expect(await screen.findByText("Changes at /session/one")).toBeDefined()
 
   act(() => useSidebarStore.setState({ currentProject: "project-two" }))
   expect(screen.getByText("Changes at /session/one")).toBeDefined()
   expect(screen.queryByText("Changes at /project/two")).toBeNull()
-  await addView(user, "Files")
-  expect(screen.getByText("Files at /session/one")).toBeDefined()
+  await addView(user, "Project files")
+  expect(await screen.findByText("Files at /session/one")).toBeDefined()
 
   act(() =>
     useSessionStore.setState({
@@ -514,7 +538,7 @@ it("restores each session's workspace tabs and roots across selection changes", 
     screen.queryByRole("complementary", { name: "Workspace" }),
   ).toBeNull()
   await user.click(screen.getByRole("button", { name: "Show workspace" }))
-  await addView(user, "Changes")
+  await addView(user, "Git changes")
   expect(screen.getByText("Changes at /session/two")).toBeDefined()
   expect(screen.queryByRole("tab", { name: "Files" })).toBeNull()
   expect(screen.queryByText("Files at /session/one")).toBeNull()
@@ -537,7 +561,7 @@ it("restores each session's workspace tabs and roots across selection changes", 
     useSessionStore.setState({ selection: {}, selectedSession: undefined }),
   )
   await user.click(screen.getByRole("button", { name: "Show workspace" }))
-  await addView(user, "Changes")
+  await addView(user, "Git changes")
   expect(screen.getByText("Changes at /project/two")).toBeDefined()
   expect(screen.queryByRole("tab", { name: "Files" })).toBeNull()
 })
@@ -553,7 +577,7 @@ it("keeps the draft workspace and scope identity through session promotion", asy
       <main>Conversation</main>
     </WorkspaceFrame>,
   )
-  await addView(user, "Files")
+  await addView(user, "Project files")
 
   act(() =>
     useSessionStore.setState({
@@ -568,7 +592,7 @@ it("keeps the draft workspace and scope identity through session promotion", asy
   expect(
     screen.getByRole("tab", { name: "Files", selected: true }),
   ).toBeDefined()
-  expect(screen.getByText("Files at /session/one")).toBeDefined()
+  expect(await screen.findByText("Files at /session/one")).toBeDefined()
 })
 
 it("keeps a hidden skill tab bound to its owning session", () => {
@@ -614,7 +638,7 @@ it("does not show the previous session's root while the next session hydrates", 
       <main>Conversation</main>
     </WorkspaceFrame>,
   )
-  expect(screen.getByText("Changes at /session/one")).toBeDefined()
+  expect(await screen.findByText("Changes at /session/one")).toBeDefined()
   act(() =>
     useSessionStore.setState({
       selection: { sessionId: "session-two" },
@@ -627,7 +651,7 @@ it("does not show the previous session's root while the next session hydrates", 
   ).toBeNull()
   await user.click(screen.getByRole("button", { name: "Show workspace" }))
   expect(
-    (screen.getByRole("button", { name: "Files" }) as HTMLButtonElement)
+    (screen.getByRole("button", { name: "Project files" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true)
 })
@@ -752,7 +776,7 @@ it("closes the workspace when the last tab closes and resets expansion", async (
   act(() => useWorkspaceStore.getState().openFile("draft.txt", "/project/one"))
   await user.click(screen.getByRole("button", { name: "Change file" }))
   await user.click(screen.getByRole("button", { name: "Close draft.txt" }))
-  await user.click(screen.getByRole("button", { name: "Discard changes" }))
+  await user.click(await screen.findByRole("button", { name: "Discard changes" }))
   expect(
     screen.queryByRole("complementary", { name: "Workspace" }),
   ).toBeNull()
@@ -1273,7 +1297,7 @@ it("rebinds native shortcuts to the selected session and releases listeners on u
   }
 })
 
-it("a workspace shortcut leaves the goal draft in one refocusable tab", () => {
+it("a workspace shortcut leaves the goal draft in one refocusable tab", async () => {
   setTestRendererState({
     selection: { sessionId: "session-two" },
     selectedSession: session("session-two", "/project/two"),
@@ -1285,7 +1309,7 @@ it("a workspace shortcut leaves the goal draft in one refocusable tab", () => {
   fireEvent.change(goal, { target: { value: "Keep this goal draft" } })
   fireEvent.keyDown(goal, { key: "p", metaKey: true })
   expect(screen.queryByRole("textbox", { name: "Goal" })).toBeNull()
-  expect(screen.getByText("Files at /project/two")).toBeTruthy()
+  expect(await screen.findByText("Files at /project/two")).toBeTruthy()
   act(() => useWorkspaceStore.getState().openGoal("edit"))
   expect(screen.getAllByRole("tab", { name: "Goal" })).toHaveLength(1)
   const restored = screen.getByRole("textbox", { name: "Goal" })
@@ -1353,7 +1377,7 @@ it("Escape from goal details restores the previous side chat and its draft", asy
   const side = screen.getByRole("textbox", { name: "Message side chat" })
   await user.click(side)
   await user.paste("Keep this message")
-  await addView(user, "Files")
+  await addView(user, "Project files")
   await user.click(screen.getByRole("tab", { name: "Side chat" }))
   const trigger = screen.getByRole("button", { name: /Verify the sidebar/ })
   await user.click(trigger)

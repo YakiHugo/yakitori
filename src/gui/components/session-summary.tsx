@@ -2,15 +2,14 @@ import {
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
-  Files,
   FileText,
-  GitBranch,
+  Folder,
   Image,
   List,
   Server,
   Users,
 } from "lucide-react"
-import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { Suspense, useEffect, useId, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import type { UserAttachment } from "../../protocol/asset-types.ts"
 import { assetSourceKey } from "../../protocol/asset-types.ts"
@@ -20,11 +19,9 @@ import type {
 } from "../../protocol/execution-view.ts"
 import type { ContextExcerpt } from "../../protocol/input-context.ts"
 import type { SessionCacheExpiry } from "../../protocol/session-cache-expiry.ts"
-import type { WorkspaceGitStats } from "../../protocol/workspace.ts"
 import { attachmentUrl } from "../composer-attachments.ts"
 import { executionEntries } from "../execution-view.ts"
 import { useSessionAgents } from "../hooks/use-session-agents.ts"
-import { useWorkspaceGitStatus } from "../hooks/use-workspace-git-status.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
@@ -35,7 +32,7 @@ import { formatContextTokens } from "../usage-format.ts"
 import { scrollToContextSource } from "./excerpt-source.tsx"
 import { PdfAttachmentCard } from "./pdf-attachment.tsx"
 import { TelemetryRail } from "./telemetry-rail.tsx"
-import { ChangeStats } from "./workspace-change-summary.tsx"
+import { useDeveloperPlugins } from "./workspace-views.ts"
 import "./session-summary.css"
 
 const emptyEntries: readonly ExecutionEntry[] = []
@@ -194,10 +191,6 @@ export function SessionSummary({
       ? selectedSession?.projectId
       : currentProject
   const projectName = projects.find((project) => project.id === projectId)?.name
-  const tabSessionId = external
-    ? (externalSessionId ??
-      `engine-draft:${externalEngine}:${draftProjectId ?? ""}`)
-    : loadedNativeSessionId
   const externalCacheExpiry = external
     ? externalEngineCacheExpiry(
         externalEngine,
@@ -228,7 +221,6 @@ export function SessionSummary({
             : emptyEntries
       }
       nativeSessionId={loadedNativeSessionId}
-      tabSessionId={tabSessionId}
       externalUsage={external && externalSessionId ? externalUsage : undefined}
       onOpenChange={onOpenChange}
     />
@@ -243,7 +235,6 @@ function SummaryPopover({
   cacheExpiry,
   entries,
   nativeSessionId: sessionId,
-  tabSessionId,
   externalUsage,
   onOpenChange,
 }: Readonly<{
@@ -254,7 +245,6 @@ function SummaryPopover({
   cacheExpiry?: SessionCacheExpiry | undefined
   entries: readonly ExecutionEntry[]
   nativeSessionId?: string | undefined
-  tabSessionId?: string | undefined
   externalUsage?: Readonly<{ used: number; size: number }> | undefined
   onOpenChange?: ((open: boolean) => void) | undefined
 }>) {
@@ -274,11 +264,7 @@ function SummaryPopover({
     setAnchor(undefined)
     onOpenChange?.(false)
   }
-  const { status, loading, error, refresh } = useWorkspaceGitStatus({
-    cwd,
-    apiBase,
-    active: open,
-  })
+  const plugins = useDeveloperPlugins()
   const rolloutId = useSessionStore((state) => state.selectedSession?.rolloutId)
   const agents = useSessionAgents(apiBase, sessionId, open)
   const completedAgents = agents.agents.filter(
@@ -397,36 +383,19 @@ function SummaryPopover({
 
   const workspaceLabel =
     projectName || cwd?.split(/[\\/]/).filter(Boolean).at(-1) || cwd
-  const isNonGit = status?.repository === false
-  const liveBranch = status
-    ? status.repository
-      ? status.branch
-      : undefined
-    : gitInfo?.branch
-  const changeCount = status?.repository ? status.entries.length : 0
-  const changeTotals = useMemo<WorkspaceGitStats | undefined>(() => {
-    if (!status?.repository) return undefined
-    return status.entries.reduce<WorkspaceGitStats | undefined>(
-      (total, entry) => {
-        if (!entry.stagedStats && !entry.unstagedStats) return total
-        const additions =
-          (entry.stagedStats?.additions ?? 0) +
-          (entry.unstagedStats?.additions ?? 0)
-        const deletions =
-          (entry.stagedStats?.deletions ?? 0) +
-          (entry.unstagedStats?.deletions ?? 0)
-        const binary = Boolean(
-          entry.stagedStats?.binary || entry.unstagedStats?.binary,
-        )
-        return {
-          additions: (total?.additions ?? 0) + additions,
-          deletions: (total?.deletions ?? 0) + deletions,
-          binary: Boolean(total?.binary || binary),
-        }
-      },
-      undefined,
-    )
-  }, [status])
+  const workspaceInfo = (
+    <>
+      <div className="session-summary-group-head">
+        <h3>{t("Workspace")}</h3>
+      </div>
+      {cwd && (
+        <div className="session-summary-static-row" title={cwd}>
+          <Folder size={14} className="session-summary-row-icon" aria-hidden="true" />
+          <span className="session-summary-row-label">{workspaceLabel}</span>
+        </div>
+      )}
+    </>
+  )
 
   const showRuntimeGroup =
     Boolean(sessionId) ||
@@ -516,92 +485,17 @@ function SummaryPopover({
             >
               {(cwd || !local) && (
                 <section className="session-summary-group">
-                  <div className="session-summary-group-head">
-                    <h3>{isNonGit || !cwd ? t("Workspace") : t("Changes")}</h3>
-                  </div>
-                  {cwd && !isNonGit ? (
-                    <button
-                      type="button"
-                      className="session-summary-row"
-                      aria-label={t("Changes")}
-                      title={cwd}
-                      onClick={() => {
-                        setClosed()
-                        useWorkspaceStore
-                          .getState()
-                          .addTab("changes", tabSessionId)
-                      }}
-                    >
-                      <GitBranch
-                        size={14}
-                        className="session-summary-row-icon"
-                        aria-hidden="true"
+                  {cwd && plugins ? (
+                    <Suspense fallback={workspaceInfo}>
+                      <plugins.changes.Summary
+                        cwd={cwd}
+                        apiBase={apiBase}
+                        workspaceLabel={workspaceLabel ?? cwd}
+                        defaultBranch={gitInfo?.branch}
+                        onClose={setClosed}
                       />
-                      <span className="session-summary-row-label">
-                        <span className="session-summary-row-primary">
-                          {workspaceLabel}
-                        </span>
-                        {liveBranch ? (
-                          <span className="session-summary-row-muted">
-                            {" "}
-                            · {liveBranch}
-                          </span>
-                        ) : null}
-                      </span>
-                      {loading && !status ? (
-                        <span
-                          role="status"
-                          className="session-summary-row-trail"
-                          aria-label={t("Loading changes…")}
-                        >
-                          …
-                        </span>
-                      ) : changeTotals ? (
-                        <ChangeStats stats={changeTotals} />
-                      ) : changeCount > 0 ? (
-                        <span className="session-summary-row-trail">
-                          {changeCount} {changeCount === 1 ? "file" : "files"}
-                        </span>
-                      ) : null}
-                    </button>
-                  ) : cwd ? (
-                    <button
-                      type="button"
-                      className="session-summary-row"
-                      aria-label={t("Open project files")}
-                      title={cwd}
-                      onClick={() => {
-                        setClosed()
-                        useWorkspaceStore
-                          .getState()
-                          .addTab("files", tabSessionId)
-                      }}
-                    >
-                      <Files
-                        size={14}
-                        className="session-summary-row-icon"
-                        aria-hidden="true"
-                      />
-                      <span className="session-summary-row-label">
-                        <span className="session-summary-row-primary">
-                          {workspaceLabel}
-                        </span>
-                      </span>
-                      <ChevronRight
-                        size={13}
-                        className="session-summary-row-icon"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  ) : null}
-                  {error ? (
-                    <div className="session-summary-error">
-                      <p role="alert">{error}</p>
-                      <button type="button" onClick={refresh}>
-                        {t("Retry")}
-                      </button>
-                    </div>
-                  ) : null}
+                    </Suspense>
+                  ) : workspaceInfo}
                   {!local ? (
                     <div className="session-summary-static-row">
                       <Server
