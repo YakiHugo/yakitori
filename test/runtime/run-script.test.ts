@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
+import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import { SessionStatus } from "../../src/core/session-io.ts"
 import { TaskCleanupError } from "../../src/core/session-task.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
@@ -24,7 +25,11 @@ async function fixture(
 ) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-script-")),
     gate = createPermissionGate(),
-    store = await openTestSqliteThreadStore(join(root, "store"))
+    storageRoot = join(root, "store"),
+    store = await openTestSqliteThreadStore(storageRoot),
+    rolloutAssets = createRolloutAssets(storageRoot, {
+      withMutationLease: (id, mutate) => store.withRolloutAssetMutation(id, mutate),
+    })
   const provider = createFauxProvider([
     {
       stopReason: ModelStopReason.ToolUse,
@@ -54,6 +59,7 @@ async function fixture(
     createTurnProcessor: () =>
       createTurnLoop({
         stream: provider.stream,
+        rolloutAssets,
         permissionGate: gate,
         approvalPolicy: "auto_file_tools",
         toolRegistry: createToolRegistry([
@@ -221,7 +227,8 @@ it("stops a serial poll before another dispatch and retains the completed child 
         approvalRequirement: { kind: "none" },
         async execute() {
           reads++
-          return { ok: true, output: "finished", content: "finished" }
+          // Every poll gets a distinct result.txt address for the same text.
+          return { ok: true, output: "finished", content: "finished".repeat(3000) }
         },
       },
     ],

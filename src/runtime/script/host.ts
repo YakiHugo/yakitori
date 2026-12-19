@@ -229,7 +229,13 @@ export async function runScript(
                   result.effect,
                   result.result,
                   {
-                    scriptResult: body,
+                    // Generic text previews embed a new child path each time.
+                    // Compare their source while preserving structured output
+                    // and every tool-specific presentation seen by the guest.
+                    scriptResult:
+                      result.recoveryFiles?.length && !result.result.presentation
+                        ? { ...body, content: result.result.content }
+                        : body,
                   },
                 )
               } else repeats.reset()
