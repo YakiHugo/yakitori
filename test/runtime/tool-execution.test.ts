@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest"
 import type { HookRunner } from "../../src/runtime/extensions/hooks.ts"
-import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
+import {
+  createPermissionGate,
+  type RuntimePermissionEvent,
+} from "../../src/runtime/permission-gate.ts"
 import { executeToolCalls } from "../../src/runtime/tool-execution.ts"
 import { createToolExecutionGate } from "../../src/runtime/tool-execution-gate.ts"
 import {
@@ -11,7 +14,96 @@ import {
 } from "../../src/runtime/tools/registry.ts"
 import { createVisibleFileObservations } from "../../src/runtime/tools/visible-file-observations.ts"
 
+function executionScope() {
+  return {
+    historyOutputBudget: { maxBytes: 12000, maxLines: 2000 },
+    documentReading: { nativePdf: false, images: false },
+    threadId: "thread_1",
+    rolloutId: "rollout_1",
+    turnId: "turn_1",
+    workspaceRoot: "/workspace",
+    signal: new AbortController().signal,
+    permissionGate: createPermissionGate(),
+    recordToolStarted: async () => {},
+    recordNestedToolResult: async () => {},
+    publishPermissionEvent: () => {},
+    permissionTimeoutMs: 5_000,
+    approvalPolicy: "auto_file_tools" as const,
+    rolloutAssets: undefined,
+    visibleFileObservations: createVisibleFileObservations(),
+    toolExecutionGate: createToolExecutionGate(),
+    reportOperationalFailure: (cause: unknown) => {
+      throw cause
+    },
+  }
+}
+
 describe("tool execution dispatch and concurrency contracts", () => {
+  it("expires permission without executing the tool or accepting late approval", async () => {
+    const scope = executionScope()
+    const events: RuntimePermissionEvent[] = []
+    let executions = 0
+    const registry = createToolRegistry([
+      {
+        toolName: plainToolName("probe"),
+        description: "Record a side effect",
+        inputSchema: { type: "object" },
+        effect: "mutate",
+        approvalRequirement: { kind: "approval", action: "command_execution" },
+        async execute() {
+          executions++
+          return { ok: true, output: {}, content: "ran" }
+        },
+      },
+    ])
+    const toolPlan = registry.finalize({
+      enabledTrustedTools: new Set(["probe"]),
+      customToolMode: "function",
+      wireProtocol: "eager",
+    })
+    try {
+      const results = await Array.fromAsync(
+        executeToolCalls({
+          ...scope,
+          toolPlan,
+          permissionTimeoutMs: 0,
+          publishPermissionEvent: (event) => events.push(event),
+          calls: [
+            { type: "tool_call", id: "call_1", name: "probe", input: {} },
+          ],
+        }),
+      )
+      const request = events.find(
+        (event) => event.type === "permission.requested",
+      )
+      if (!request) throw new Error("Expected a permission request")
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "permission.resolved",
+          permissionRequestId: request.permissionRequestId,
+          outcome: "timeout",
+          reason: expect.objectContaining({ kind: "timeout" }),
+        }),
+      )
+      expect(scope.permissionGate.list(scope.threadId)).toEqual([])
+      expect(
+        scope.permissionGate.resolve({
+          sessionId: request.sessionId,
+          turnId: request.turnId,
+          permissionRequestId: request.permissionRequestId,
+          behavior: "allow",
+        }),
+      ).toBe(false)
+      expect(executions).toBe(0)
+      expect(results).toMatchObject([
+        { result: { ok: false, code: "permission_timeout" } },
+      ])
+    } finally {
+      await toolPlan.release()
+      await registry.dispose()
+    }
+  })
+
   it("preserves the unwrapped deferred tool name when PreToolUse returns updatedInput for use_tool", async () => {
     const receivedInputs: unknown[] = []
     const deferredTool: RuntimeTool = {
@@ -42,9 +134,10 @@ describe("tool execution dispatch and concurrency contracts", () => {
       customToolMode: "function",
       wireProtocol: "meta_dispatch",
     })
+    let matcher: string | undefined
     const hookRunner: HookRunner = {
       async run(request) {
-        expect(request.matcher).toBe("custom_deferred")
+        matcher = request.matcher
         return {
           continue: true,
           updatedInput: { value: "rewritten" },
@@ -54,30 +147,11 @@ describe("tool execution dispatch and concurrency contracts", () => {
       async dispose() {},
     }
 
-    const controller = new AbortController()
     const results = []
     try {
       for await (const entry of executeToolCalls({
-        historyOutputBudget: { maxBytes: 12000, maxLines: 2000 },
-        documentReading: { nativePdf: false, images: false },
-        threadId: "thread_1",
-        rolloutId: "rollout_1",
-        turnId: "turn_1",
-        workspaceRoot: "/workspace",
-        signal: controller.signal,
+        ...executionScope(),
         toolPlan,
-        permissionGate: createPermissionGate(),
-        recordToolStarted: async () => {},
-        recordNestedToolResult: async () => {},
-        publishPermissionEvent: () => {},
-        permissionTimeoutMs: 5_000,
-        approvalPolicy: "auto_file_tools",
-        rolloutAssets: undefined,
-        visibleFileObservations: createVisibleFileObservations(),
-        toolExecutionGate: createToolExecutionGate(),
-        reportOperationalFailure: (cause) => {
-          throw cause
-        },
         hookRunner,
         calls: [
           {
@@ -98,6 +172,7 @@ describe("tool execution dispatch and concurrency contracts", () => {
       await registry.dispose()
     }
 
+    expect(matcher).toBe("custom_deferred")
     expect(results).toHaveLength(1)
     expect(results[0]?.result).toMatchObject({
       ok: true,
