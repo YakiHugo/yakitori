@@ -1295,6 +1295,16 @@ export class Session {
     return this.snapshot()
   }
 
+  executionMetadata(execution: ExecutionContext): ThreadMetadata {
+    this.#requireExecution(execution)
+    return structuredClone(this.#metadata)
+  }
+
+  executionHistoryTailId(execution: ExecutionContext): string | undefined {
+    this.#requireExecution(execution)
+    return this.#contextManager.lastItemId
+  }
+
   // This checkpoint resolves only after the writer flush; failure propagates.
   async checkpointUsage(
     execution: ExecutionContext,

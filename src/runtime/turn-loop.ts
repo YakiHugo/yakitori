@@ -429,7 +429,7 @@ async function executeTurn(input: {
 }): Promise<TurnCompletion | undefined> {
   const processorStartedAt = Date.now()
   let admittedAt: number | undefined
-  const metadata = input.session.executionSnapshot(input.execution).metadata
+  const metadata = input.session.executionMetadata(input.execution)
   const modelSession = input.modelSession
   try {
     const models = modelSession?.models
@@ -546,7 +546,7 @@ async function executeTurnModelLoop(
   const compactionStrategy = modelSession?.compactionStrategy
   const wireApi = modelSession?.wireApi
   const nativePdf = modelSession?.nativePdf === true
-  const metadata = input.session.executionSnapshot(input.execution).metadata
+  const metadata = input.session.executionMetadata(input.execution)
   const latency: { -readonly [K in keyof TurnLatency]: TurnLatency[K] } = {
     setupMs: Math.max(0, Date.now() - timing.startedAt),
     compactionWaitMs: 0,
@@ -1193,9 +1193,7 @@ async function executeTurnModelLoop(
       )
       let visibleFileObservations =
         createVisibleFileObservationsFromMessages(messages)
-      let requestHistoryAnchorItemId = input.session
-        .executionSnapshot(input.execution)
-        .context.history.at(-1)?.id
+      let requestHistoryAnchorItemId = stablePrefix.at(-1)?.id
       const rawRequest: ModelRequest = {
         waitForConnection:
           input.options.waitForConnection === true &&
@@ -1580,8 +1578,7 @@ async function executeTurnModelLoop(
                   )
                 const bytes = Buffer.from(block.image.data, "base64")
                 const { reference } = await assets.saveToolFile(
-                  input.session.executionSnapshot(input.execution).metadata
-                    .rolloutId,
+                  metadata.rolloutId,
                   itemId,
                   `generated-image-${index + 1}.${block.image.mediaType.split("/")[1]}`,
                   bytes,
@@ -1839,9 +1836,7 @@ async function executeTurnModelLoop(
         )
         const historyAnchorItemId = streamedTools
           ? requestHistoryAnchorItemId
-          : input.session
-              .executionSnapshot(input.execution)
-              .context.history.at(-1)?.id
+          : input.session.executionHistoryTailId(input.execution)
         if (historyAnchorItemId !== undefined) {
           await input.session.recordContextTokens(input.execution, {
             ...sampledContext,
@@ -2350,9 +2345,8 @@ async function executeTurnModelLoop(
             activeContextTokens: capacity,
             capacityTokens: capacity,
             historyAnchorItemId:
-              input.session
-                .executionSnapshot(input.execution)
-                .context.history.at(-1)?.id ?? input.input.submissionId,
+              input.session.executionHistoryTailId(input.execution) ??
+              input.input.submissionId,
             provider: step.target.provider,
             model: step.target.model,
           })
@@ -2382,7 +2376,7 @@ async function recordSteering(
 ): Promise<readonly TurnInput[]> {
   const accepted: TurnInput[] = []
   if (steering.length === 0) return accepted
-  const metadata = input.session.executionSnapshot(input.execution).metadata
+  const metadata = input.session.executionMetadata(input.execution)
   for (const item of steering) {
     const hook =
       item.goalId === undefined && item.provenance === undefined

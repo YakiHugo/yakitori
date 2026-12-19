@@ -374,7 +374,7 @@ export async function compactLiveHistory(
     event: HookEvent.PreCompact,
     matcher: input.strategy ? "remote" : "local",
     payload: {
-      session_id: input.session.executionSnapshot(input.execution).metadata.id,
+      session_id: input.session.executionMetadata(input.execution).id,
       turn_id: input.turnId,
       trigger: input.trigger ?? "auto",
       custom_instructions: null,
@@ -456,7 +456,7 @@ export async function compactLiveHistory(
           : `Earlier messages were omitted from the summary request after a context limit rejection. Verify earlier effects before repeating them.\n\n${summary}`,
         prefix,
         input.rolloutAssets,
-        input.session.executionSnapshot(input.execution).metadata.rolloutId,
+        input.session.executionMetadata(input.execution).rolloutId,
         toolHistoryOutputBudget(compactionStep.configuration).maxBytes,
       )
     }
@@ -658,8 +658,7 @@ export async function compactLiveHistory(
       event: HookEvent.PostCompact,
       matcher: input.strategy ? "remote" : "local",
       payload: {
-        session_id: input.session.executionSnapshot(input.execution).metadata
-          .id,
+        session_id: input.session.executionMetadata(input.execution).id,
         turn_id: input.turnId,
         trigger: input.trigger ?? "auto",
       },
@@ -670,9 +669,7 @@ export async function compactLiveHistory(
       throw new Error(postHook.reason ?? "PostCompact hook blocked the Turn.")
     }
     await input.onHookContext(postHook?.additionalContext ?? [])
-    input.rolloutBudget?.rearm(
-      input.session.executionSnapshot(input.execution).metadata.id,
-    )
+    input.rolloutBudget?.rearm(input.session.id)
     return true
   } catch (error) {
     if (error instanceof TaskCleanupError) throw error

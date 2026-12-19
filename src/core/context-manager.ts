@@ -139,6 +139,10 @@ export class ContextManager {
     })
   }
 
+  get lastItemId(): string | undefined {
+    return this.#history.at(-1)?.id
+  }
+
   snapshot(): ContextSnapshot {
     return {
       ...(this.#previousModel === undefined
