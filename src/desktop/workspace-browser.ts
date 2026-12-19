@@ -56,6 +56,7 @@ type BrowserTab = {
 
 export function registerWorkspaceBrowser(
   window: BrowserWindow,
+  developerToolsEnabled: () => boolean = () => false,
 ): DesktopBrowser {
   const tabs = new Map<string, BrowserTab>()
   let contextMenuLabels: WorkspaceBrowserContextMenuLabels | undefined
@@ -335,7 +336,7 @@ export function registerWorkspaceBrowser(
       const action: WorkspaceBrowserShortcut | undefined =
         key === "t" && !input.alt && !input.shift
           ? "new-browser"
-          : key === "p" && !input.alt && !input.shift
+          : key === "p" && !input.alt && !input.shift && developerToolsEnabled()
             ? "open-files"
             : key === "s" && input.alt && !input.shift
               ? "new-side-chat"

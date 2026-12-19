@@ -525,7 +525,10 @@ async function openMainWindow(
     // quit request, which is reserved for the user's force-quit action.
     if (!stopping) app.quit()
   })
-  browserController = registerWorkspaceBrowser(window)
+  browserController = registerWorkspaceBrowser(
+    window,
+    () => activity?.developerTools === true,
+  )
   window.once("ready-to-show", () => {
     if (windowState.maximized && !window.isMaximized()) window.maximize()
     if (testBackground) window.showInactive()

@@ -21,6 +21,9 @@ export const zhCNSettings = {
   "Press once": "按一次",
   "Press and hold": "长按",
   "Press twice": "连按两次",
+  "Developer tools": "开发工具",
+  "Browse and edit project files and review Git changes. You can always preview files from chat.":
+    "浏览和编辑项目文件，查看 Git 变更。关闭后仍可预览对话中的文件。",
   "Conversation actions": "会话操作",
   "Confirm before deleting conversations": "删除会话前确认",
   "Includes side chats. We always ask before stopping tasks, discarding drafts or deleting attached side chats.":

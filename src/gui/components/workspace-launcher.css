@@ -38,32 +38,34 @@
   color: var(--muted-foreground);
 }
 
-.workspace-launcher-actions {
+.workspace-launcher-actions,
+.workspace-launcher-plugins {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-top: 20px;
 }
 
-@container (min-width: 640px) {
-  .workspace-launcher-actions {
-    grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
-  }
+.workspace-launcher-plugins h3 {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
 }
 
 @container (max-width: 285px) {
-  .workspace-launcher-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .workspace-launcher-actions,
+  .workspace-launcher-plugins {
+    grid-template-columns: 1fr;
   }
 }
 
-.workspace-launcher-actions button {
+.workspace-launcher-actions button,
+.workspace-launcher-plugins button {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 66px;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
   padding: 10px;
   border: 1px solid transparent;
   border-radius: 10px;
@@ -74,12 +76,33 @@
   font-weight: 500;
 }
 
-.workspace-launcher-actions button:hover:not(:disabled) {
+.workspace-launcher-plugins button {
+  min-height: 40px;
+  background: transparent;
+  border-color: var(--border);
+}
+
+.workspace-launcher-plugins kbd {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+@container (max-width: 370px) {
+  .workspace-launcher-plugins kbd {
+    display: none;
+  }
+}
+
+.workspace-launcher-actions button:hover,
+.workspace-launcher-plugins button:hover:not(:disabled) {
   background: var(--accent);
   border-color: var(--border);
 }
 
-.workspace-launcher-actions button:disabled {
+.workspace-launcher-plugins button:disabled {
   opacity: 0.45;
 }
 

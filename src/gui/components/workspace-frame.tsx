@@ -7,6 +7,7 @@ import {
 import {
   type CSSProperties,
   type ReactNode,
+  Suspense,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -64,7 +65,6 @@ import {
   requestExcerptEdit,
   revealContextSourceEvent,
 } from "./excerpt-source.tsx"
-import { DiscardFileDialog } from "./file-editor.tsx"
 import { SelectionActions } from "./selection-actions.tsx"
 import { GoalPanel } from "./session-goal.tsx"
 import { SessionSummary } from "./session-summary.tsx"
@@ -74,11 +74,14 @@ import { SidebarDialog } from "./sidebar-surfaces.tsx"
 import { Button } from "./ui/button.tsx"
 import { SubagentsWorkspace } from "./subagents-workspace.tsx"
 import { WindowChrome } from "./window-chrome.tsx"
-import { WorkspaceChanges } from "./workspace-changes.tsx"
-import { WorkspaceFilePreview, WorkspaceFiles } from "./workspace-files.tsx"
+import { WorkspaceFilePreview } from "./workspace-files.tsx"
 import { WorkspaceLauncher } from "./workspace-launcher.tsx"
 import { WorkspaceTabStrip } from "./workspace-tab-strip.tsx"
-import { workspaceTabPresentation } from "./workspace-views.ts"
+import {
+  developerPlugins,
+  useDeveloperPlugins,
+  workspaceTabPresentation,
+} from "./workspace-views.ts"
 
 const emptyLauncher: WorkspaceTab = {
   id: "workspace-launcher",
@@ -440,6 +443,14 @@ export function WorkspaceFrame({
   const addTab = useWorkspaceStore((state) => state.addTab)
   const activate = useWorkspaceStore((state) => state.activate)
   const closeTab = useWorkspaceStore((state) => state.closeTab)
+  const plugins = useDeveloperPlugins()
+  useLayoutEffect(() => {
+    if (plugins) return
+    // File previews (including pending edits) belong to the core workspace.
+    for (const tab of tabs) {
+      if (tab.kind === "files" || tab.kind === "changes") closeTab(tab.id)
+    }
+  }, [plugins, tabs, closeTab])
   const openFile = useWorkspaceStore((state) => state.openFile)
   const askInSideChat = useWorkspaceStore((state) => state.askInSideChat)
   const selectionRevision = useSessionStore(
@@ -723,6 +734,7 @@ export function WorkspaceFrame({
   useEffect(() => {
     return window.yakitoriDesktop?.browser?.onShortcut((action) => {
       if (useUiOverlayStore.getState().settingsSection !== undefined) return
+      if (action === "open-files" && !plugins) return
       if (action === "toggle-workspace") toggleWorkspace()
       else if (action === "new-side-chat") openSideEvent()
       else
@@ -735,7 +747,7 @@ export function WorkspaceFrame({
           sessionId,
         )
     })
-  }, [addTab, sessionId])
+  }, [addTab, sessionId, plugins])
   const dismissTopLayer = useEffectEvent((event: KeyboardEvent) => {
     if (
       !isUnmodifiedEscape(event) ||
@@ -781,7 +793,7 @@ export function WorkspaceFrame({
           event.preventDefault()
           addTab("browser")
         }
-        if (key === "p" && !event.altKey) {
+        if (key === "p" && !event.altKey && plugins) {
           event.preventDefault()
           addTab("files")
         }
@@ -794,7 +806,7 @@ export function WorkspaceFrame({
     }
     window.addEventListener("keydown", keydown)
     return () => window.removeEventListener("keydown", keydown)
-  }, [addTab])
+  }, [addTab, plugins])
 
   return (
     <div
@@ -1112,22 +1124,22 @@ export function WorkspaceFrame({
                       useWorkspaceStore.getState().setFileDirty(tab.id, dirty)
                     }
                   />
-                ) : cwd ? (
-                  <>
+                ) : !plugins ? null : cwd ? (
+                  <Suspense fallback={null}>
                     {tab.kind === "files" ? (
                       <div className="workspace-root" title={cwd}>
                         {cwd}
                       </div>
                     ) : null}
                     {tab.kind === "files" ? (
-                      <WorkspaceFiles
+                      <plugins.files.Panel
                         key={workspaceSessionId}
                         cwd={cwd}
                         apiBase={apiBase}
                         onOpenFile={(path) => openFile(path, cwd)}
                       />
                     ) : (
-                      <WorkspaceChanges
+                      <plugins.changes.Panel
                         key={workspaceSessionId}
                         cwd={cwd}
                         apiBase={apiBase}
@@ -1135,7 +1147,7 @@ export function WorkspaceFrame({
                         target={tab.kind === "changes" ? tab.target : undefined}
                       />
                     )}
-                  </>
+                  </Suspense>
                 ) : (
                   <div className="workspace-empty">
                     <Files size={28} strokeWidth={1.25} />
@@ -1193,38 +1205,42 @@ export function WorkspaceFrame({
                 />
               </div>
             )}
-            {activeFile && expanded ? (
+            {plugins && activeFile && expanded ? (
               <aside
                 className="workspace-file-explorer"
                 aria-label={t("Project files")}
               >
-                <WorkspaceFiles
-                  cwd={activeFile.cwd}
-                  apiBase={apiBase}
-                  onOpenFile={(path) => openFile(path, activeFile.cwd)}
-                />
+                <Suspense fallback={null}>
+                  <plugins.files.Panel
+                    cwd={activeFile.cwd}
+                    apiBase={apiBase}
+                    onOpenFile={(path) => openFile(path, activeFile.cwd)}
+                  />
+                </Suspense>
               </aside>
             ) : null}
           </div>
         </aside>
         {closingFile ? (
-          <DiscardFileDialog
-            name={workspaceTabPresentation(closingFile, t).label}
-            onCancel={() =>
-              setClosingFiles((current) =>
-                current.filter((entry) => entry.id !== closingFile.id),
-              )
-            }
-            onDiscard={() => {
-              flushSync(() => {
-                closeTab(closingFile.id)
+          <Suspense fallback={null}>
+            <developerPlugins.files.DiscardDialog
+              name={workspaceTabPresentation(closingFile, t).label}
+              onCancel={() =>
                 setClosingFiles((current) =>
                   current.filter((entry) => entry.id !== closingFile.id),
                 )
-              })
-              focusSelectedTab()
-            }}
-          />
+              }
+              onDiscard={() => {
+                flushSync(() => {
+                  closeTab(closingFile.id)
+                  setClosingFiles((current) =>
+                    current.filter((entry) => entry.id !== closingFile.id),
+                  )
+                })
+                focusSelectedTab()
+              }}
+            />
+          </Suspense>
         ) : null}
         <ExcerptSourceLayer
           items={[

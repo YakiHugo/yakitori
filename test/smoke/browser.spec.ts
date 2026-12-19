@@ -23,6 +23,7 @@ import {
 } from "../fixtures/computer-preview.ts"
 import {
   createSmokeEnvironment,
+  enableDeveloperTools,
   replaceInlineEditText,
   runBudgetedGoal,
   runConversationHistoryFlow,
@@ -888,6 +889,7 @@ test("edit and undo replace history in one session across open windows", async (
       env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
     })
     await page.goto(server.url)
+    await enableDeveloperTools(page)
     await runFauxTurn(page)
     client = createAppRpcClient({ apiBase: server.url })
     const original = (await client.request("workbench/list", {})).sessions[0]
@@ -914,7 +916,7 @@ test("edit and undo replace history in one session across open windows", async (
     await page
       .getByRole("button", { name: "Show workspace", exact: true })
       .click()
-    await page.getByRole("button", { name: "Files", exact: true }).click()
+    await page.getByRole("button", { name: "Project files", exact: true }).click()
     await page
       .getByRole("main")
       .getByRole("button", { name: "Edit & resubmit", exact: true })
@@ -2543,6 +2545,7 @@ test("window history restores sessions and drafts without creating duplicate con
       env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
     })
     await page.goto(server.url)
+    await enableDeveloperTools(page)
     const project = page.getByRole("button", { name: "New session project" })
     await expect(project).not.toHaveText("No project")
     await page.getByRole("button", { name: "New session", exact: true }).click()
@@ -2567,7 +2570,7 @@ test("window history restores sessions and drafts without creating duplicate con
     await page
       .getByRole("button", { name: "Show workspace", exact: true })
       .click()
-    await page.getByRole("button", { name: "Files", exact: true }).click()
+    await page.getByRole("button", { name: "Project files", exact: true }).click()
     await page
       .getByRole("button", { name: "Expand workspace", exact: true })
       .click()
@@ -2608,7 +2611,7 @@ test("window history restores sessions and drafts without creating duplicate con
     await page.keyboard.press("ControlOrMeta+Shift+b")
     await expect(workspace).toBeVisible()
     await expect(workspace).toHaveAttribute("data-expanded", "false")
-    await page.getByRole("button", { name: "Files", exact: true }).click()
+    await page.getByRole("button", { name: "Project files", exact: true }).click()
     await page.getByRole("button", { name: "Close Files", exact: true }).click()
     await expect(workspace).toBeHidden()
     await back.click()

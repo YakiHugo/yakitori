@@ -7,7 +7,7 @@ import {
   type ServerProcess,
   spawnServerProcess,
 } from "../../src/desktop/server-process.ts"
-import { createSmokeEnvironment } from "./fixtures.ts"
+import { createSmokeEnvironment, enableDeveloperTools } from "./fixtures.ts"
 
 const executeFile = promisify(execFile)
 
@@ -37,7 +37,7 @@ async function reviewAndStageChanges(page: Page, cwd: string): Promise<void> {
   await page
     .getByRole("button", { name: "Show workspace", exact: true })
     .click()
-  await page.getByRole("button", { name: "Changes", exact: true }).click()
+  await page.getByRole("button", { name: "Git changes", exact: true }).click()
   await expect(
     page.getByRole("tab", { name: "Changes", exact: true }),
   ).toHaveAttribute("aria-selected", "true")
@@ -193,6 +193,12 @@ test("Changes selects real Git diffs from the file tree and refreshes staged fil
     })
     await page.goto(server.url)
     expect(await page.evaluate(() => window.yakitoriDesktop)).toBeUndefined()
+    await page.getByRole("button", { name: "Show workspace", exact: true }).click()
+    await expect(page.getByRole("textbox", { name: "Enter a URL" })).toBeVisible()
+    await expect(page.getByRole("button", { name: /Project files|Git changes/ })).toHaveCount(0)
+    await page.getByRole("button", { name: "Hide workspace", exact: true }).click()
+    await enableDeveloperTools(page)
+    await page.reload()
     await page.setViewportSize({ width: 1100, height: 900 })
     await reviewAndStageChanges(page, cwd)
     await expect(page.getByText("Loading diff…", { exact: true })).toHaveCount(

@@ -60,12 +60,13 @@ export function desktopActivity(
         elicitations.list(sessionId).some((item) => item.turn?.id === turnId),
     })
   }
-  const { keepAwake, confirmQuit, quitShortcut } = preferences
+  const { keepAwake, confirmQuit, quitShortcut, developerTools } = preferences
   return {
     type: "desktop_activity",
     tasks,
     keepAwake,
     confirmQuit,
     quitShortcut,
+    developerTools,
   }
 }

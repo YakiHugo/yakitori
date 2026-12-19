@@ -18,7 +18,7 @@ import {
 import type { WorkspaceView } from "../store/workspace-store.ts"
 import { FileGlyph } from "./file-glyph.tsx"
 import { UnreadDot } from "./session-status.tsx"
-import { workspaceViews } from "./workspace-views.ts"
+import { useDeveloperPlugins, workspaceViews } from "./workspace-views.ts"
 import "./workspace-launcher.css"
 
 function addressCandidate(value: string) {
@@ -61,6 +61,11 @@ export function WorkspaceLauncher({
   onOpenUrl: (url: string) => void
 }>) {
   const { t } = useTranslation()
+  const plugins = useDeveloperPlugins()
+  const canSearch = Boolean(plugins && cwd)
+  const inputLabel = canSearch
+    ? t("Search files or enter a URL")
+    : t("Enter a URL")
   const readSeqs = useSessionReadStore((state) => state.readSeqs)
   const [query, setQuery] = useState("")
   const [search, setSearch] = useState<{
@@ -70,7 +75,7 @@ export function WorkspaceLauncher({
   }>()
   const term = query.trim()
   const { explicit, url, addressError } = addressCandidate(term)
-  const searchTerm = cwd && !explicit ? term : ""
+  const searchTerm = canSearch && !explicit ? term : ""
   const result = search?.term === searchTerm ? search : undefined
   const searching = Boolean(searchTerm && !result)
 
@@ -106,7 +111,7 @@ export function WorkspaceLauncher({
   return (
     <div className="workspace-launcher">
       <form
-        aria-label={t("Find files or open a URL")}
+        aria-label={canSearch ? t("Find files or open a URL") : inputLabel}
         onSubmit={(event) => {
           event.preventDefault()
           if (searching) return
@@ -127,10 +132,8 @@ export function WorkspaceLauncher({
                 setQuery("")
               }
             }}
-            aria-label={t("Search files or enter a URL")}
-            placeholder={
-              cwd ? t("Search files or enter a URL") : t("Enter a URL")
-            }
+            aria-label={inputLabel}
+            placeholder={inputLabel}
             autoComplete="off"
             spellCheck={false}
           />
@@ -141,7 +144,8 @@ export function WorkspaceLauncher({
             {(addressError || result?.error) && (
               <p role="alert">{addressError || result?.error}</p>
             )}
-            {!searching &&
+            {plugins &&
+              !searching &&
               !addressError &&
               !result?.error &&
               !result?.paths?.length &&
@@ -179,26 +183,14 @@ export function WorkspaceLauncher({
           className="workspace-launcher-actions"
           aria-label={t("Open in workspace")}
         >
-          {(
-            [
-              "changes",
-              "files",
-              "browser",
-              "computer",
-              "chat",
-              "agents",
-            ] as const
-          ).map((view) => {
+          {(["chat", "browser", "computer", "agents"] as const).map((view) => {
             const option = workspaceViews[view]
             if (external && "nativeOnly" in option) return null
             const Icon = option.icon
-            const disabled = !cwd && "needsProject" in option
             return (
               <button
                 key={view}
                 type="button"
-                disabled={disabled}
-                title={disabled ? t("Select a project first") : undefined}
                 onClick={() => onOpenView(view)}
               >
                 <Icon size={18} aria-hidden="true" />
@@ -206,6 +198,33 @@ export function WorkspaceLauncher({
               </button>
             )
           })}
+        </section>
+      )}
+      {!term && plugins && (
+        <section
+          className="workspace-launcher-plugins"
+          aria-label={t("Developer tools")}
+        >
+          <h3>{t("Developer tools")}</h3>
+          {Object.values(plugins).map(({ kind, action, icon: Icon }) => (
+            <button
+              key={kind}
+              type="button"
+              aria-label={t(action)}
+              aria-keyshortcuts={kind === "files" ? "Meta+P Control+P" : undefined}
+              disabled={!cwd}
+              title={!cwd ? t("Select a project first") : undefined}
+              onClick={() => onOpenView(kind)}
+            >
+              <Icon size={16} aria-hidden="true" />
+              <span>{t(action)}</span>
+              {kind === "files" && (
+                <kbd>
+                  {navigator.platform.startsWith("Mac") ? "⌘ P" : "Ctrl P"}
+                </kbd>
+              )}
+            </button>
+          ))}
         </section>
       )}
       {!term && sideChats.length > 0 && (

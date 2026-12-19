@@ -25,16 +25,15 @@ import { fileActionLabel, openFileTarget } from "../lib/open-resource.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { languageForPath } from "../lib/syntax-highlighter.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
-import { type FileLineTarget, useWorkspaceStore } from "../store/workspace-store.ts"
+import type { FileLineTarget } from "../store/workspace-store.ts"
 import { DiffView } from "./cells/diff-view.tsx"
 import { DataPreview } from "./data-preview.tsx"
-import { FileEditor } from "./file-editor.tsx"
 import { HtmlPreview } from "./html-preview.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
 import { MarkdownView } from "./markdown.tsx"
 import { CopyIconButton } from "./response-actions.tsx"
 import { SourceCode } from "./source-code.tsx"
-import { WorkspaceFileTree } from "./workspace-file-tree.tsx"
+import { developerPlugins, useDeveloperPlugins } from "./workspace-views.ts"
 import "./workspace-files.css"
 
 const PdfPreview = lazy(() =>
@@ -53,24 +52,6 @@ const officeExtensions = new Set(["docx", "xlsx", "pptx"])
 
 const iconButton =
   "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40"
-
-export function WorkspaceFiles(
-  props: Readonly<{
-    cwd: string
-    apiBase: string
-    onOpenFile?: (path: string) => void
-  }>,
-) {
-  return (
-    <WorkspaceFileTree
-      {...props}
-      onOpenFile={
-        props.onOpenFile ??
-        ((path) => useWorkspaceStore.getState().openFile(path, props.cwd))
-      }
-    />
-  )
-}
 
 const DEFAULT_PREVIEW_LINES = 500
 const MAX_PREVIEW_LINES = 1_000
@@ -132,6 +113,7 @@ export function WorkspaceFilePreview(
   }>,
 ) {
   const [editing, setEditing] = useState(false)
+  const plugins = useDeveloperPlugins()
   const activeTurnId = useSessionStore((state) => state.execution.activeTurnId)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
@@ -145,19 +127,22 @@ export function WorkspaceFilePreview(
   }, [])
   if (editing && !props.skill)
     return (
-      <FileEditor
-        {...props}
-        onClose={() => {
-          setEditing(false)
-          setRevision((value) => value + 1)
-        }}
-      />
+      <Suspense fallback={null}>
+        <developerPlugins.files.Editor
+          {...props}
+          enabled={Boolean(plugins)}
+          onClose={() => {
+            setEditing(false)
+            setRevision((value) => value + 1)
+          }}
+        />
+      </Suspense>
     )
   return (
     <FilePreview
       key={`${props.apiBase}:${props.cwd}:${props.path}:${activeTurnId ?? ""}:${revision}`}
       {...props}
-      onEdit={() => setEditing(true)}
+      onEdit={plugins ? () => setEditing(true) : undefined}
     />
   )
 }
@@ -179,7 +164,7 @@ function FilePreview({
   skill?: boolean
   skillSessionId?: string
   skillProjectId?: string
-  onEdit(): void
+  onEdit: (() => void) | undefined
 }>) {
   const { t } = useTranslation()
   const [preview, setPreview] = useState<WorkspaceReadResponse>()
@@ -532,7 +517,8 @@ function FilePreview({
   const diff = extension === "diff" || extension === "patch"
   const hasRenderedView =
     markdown || html || data !== undefined || diff || isSvg
-  const rendered = hasRenderedView && mode === "preview"
+  const documentOnly = hasRenderedView && !onEdit && !skill && !lineTarget
+  const rendered = documentOnly || (hasRenderedView && mode === "preview")
   const image = imageAsset !== undefined
   const mediaUrl = imageAsset?.url
   const imageStage = !skill && isImage && (!isSvg || rendered)
@@ -598,11 +584,17 @@ function FilePreview({
             )}
           </div>
           <div className="file-preview-identity">
-            <strong title={path}>{path.split("/").at(-1)}</strong>
-            <span title={absolutePath}>{absolutePath}</span>
+            <strong title={absolutePath}>{path.split("/").at(-1)}</strong>
+            {!documentOnly && <span title={absolutePath}>{absolutePath}</span>}
           </div>
-          <CopyIconButton text={absolutePath} label="path" />
-          {preview && !preview.binary && !skill ? (
+          {documentOnly ? (
+            preview && !preview.binary && (
+              <CopyIconButton text={preview.content} label="file content" />
+            )
+          ) : (
+            <CopyIconButton text={absolutePath} label="path" />
+          )}
+          {preview && !preview.binary && !skill && onEdit ? (
             <button
               type="button"
               className={iconButton}
@@ -626,8 +618,9 @@ function FilePreview({
           ) : null}
         </div>
       )}
-      {(preview && !preview.binary && lines.length > 0) ||
-      (isSvg && imageAsset) ? (
+      {!documentOnly &&
+      ((preview && !preview.binary && lines.length > 0) ||
+        (isSvg && imageAsset)) ? (
         <div className="file-preview-toolbar">
           {hasRenderedView ? (
             <fieldset
@@ -813,7 +806,8 @@ function FilePreview({
           </p>
         ) : null}
       </div>
-      {preview && !preview.binary && (!isSvg || !rendered) ? (
+      {preview && !preview.binary && (!isSvg || !rendered) &&
+      (!documentOnly || preview.truncated || preview.offset > 1) ? (
         <div className="file-preview-status">
           <span>
             {lines.length.toLocaleString()}{" "}

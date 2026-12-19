@@ -87,6 +87,16 @@ export async function createSmokeEnvironment(): Promise<
   }
 }
 
+export async function enableDeveloperTools(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await page.getByRole("button", { name: "General", exact: true }).click()
+  const toggle = page.getByRole("switch", { name: "Developer tools" })
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await page.getByRole("button", { name: "Back to app" }).click()
+}
+
 export async function runFauxTurn(page: Page): Promise<void> {
   await page.getByRole("button", { name: "New session", exact: true }).click()
   const composer = page.getByRole("textbox", { name: "Message the Mate" })

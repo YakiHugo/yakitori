@@ -2,15 +2,14 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { act, cleanup, render, screen, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { WorkspaceChanges } from "../../src/gui/components/workspace-changes.tsx"
-import {
-  WorkspaceFilePreview,
-  WorkspaceFiles,
-} from "../../src/gui/components/workspace-files.tsx"
+import { WorkspaceFileTree } from "../../src/gui/components/workspace-file-tree.tsx"
+import { WorkspaceFilePreview } from "../../src/gui/components/workspace-files.tsx"
 import { WorkspaceLauncher } from "../../src/gui/components/workspace-launcher.tsx"
+import { usePreferencesStore } from "../../src/gui/store/preferences-store.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type {
@@ -30,6 +29,7 @@ vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
 }))
 
 beforeEach(() => {
+  usePreferencesStore.setState({ developerTools: true })
   request.mockReset()
   useSessionStore.setState(createInitialSessionState())
 })
@@ -45,6 +45,34 @@ function deferred<T>() {
   })
   return { promise, resolve }
 }
+
+it("opens URLs without searching the project when developer tools are off", () => {
+  usePreferencesStore.setState({ developerTools: false })
+  const openUrl = vi.fn()
+  vi.useFakeTimers()
+  try {
+    render(
+      <WorkspaceLauncher
+        active
+        apiBase="http://localhost"
+        cwd="/repo"
+        external={false}
+        inputRef={undefined}
+        onOpenView={vi.fn()}
+        onOpenFile={vi.fn()}
+        onOpenUrl={openUrl}
+      />,
+    )
+    const input = screen.getByRole("textbox", { name: "Enter a URL" })
+    fireEvent.change(input, { target: { value: "example.test" } })
+    act(() => { vi.runOnlyPendingTimers() })
+    fireEvent.submit(screen.getByRole("form", { name: "Enter a URL" }))
+    expect(openUrl).toHaveBeenCalledWith("https://example.test/")
+    expect(request).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 it("keeps side chat history actions named and keyboard accessible while a running chat cannot be deleted", async () => {
   const user = userEvent.setup()
@@ -126,7 +154,7 @@ it("lists the real workspace root with a relative dot path on entry and re-expan
       return listWorkspaceDirectory({ cwd: params.cwd, path: params.path })
     })
     const user = userEvent.setup()
-    render(<WorkspaceFiles cwd={cwd} apiBase="http://localhost" />)
+    render(<WorkspaceFileTree cwd={cwd} apiBase="http://localhost" onOpenFile={vi.fn()} />)
     await user.click(await screen.findByRole("button", { name: "src" }))
     await screen.findByText("This directory is empty.")
     const root = screen.getByRole("button", {
@@ -158,7 +186,7 @@ it("ignores a previous directory response after collapsing it", async () => {
     }
   })
   const user = userEvent.setup()
-  render(<WorkspaceFiles cwd="/repo" apiBase="http://localhost" />)
+  render(<WorkspaceFileTree cwd="/repo" apiBase="http://localhost" onOpenFile={vi.fn()} />)
   await user.click(await screen.findByRole("button", { name: "src" }))
   await user.click(screen.getByRole("button", { name: "src" }))
   await screen.findByRole("button", { name: "src" })
@@ -615,6 +643,29 @@ it("copies the full file path on desktop without opening the editor", async () =
       value: undefined,
     })
   }
+})
+
+it("keeps finished documents readable and copyable without developer controls", async () => {
+  usePreferencesStore.setState({ developerTools: false })
+  request.mockResolvedValue({
+    path: "report.md",
+    content: "# Report\n\nComplete.",
+    offset: 1,
+    truncated: false,
+    binary: false,
+  })
+  render(<WorkspaceFilePreview path="report.md" cwd="/repo" apiBase="http://localhost" />)
+  expect(await screen.findByRole("heading", { name: "Report" })).toBeDefined()
+  expect(screen.getByRole("button", { name: "Copy file content" })).toBeDefined()
+  expect(screen.queryByRole("button", { name: /Source|Edit file|Copy path/ })).toBeNull()
+  expect(screen.queryByText(/3 lines/)).toBeNull()
+  act(() => usePreferencesStore.setState({ developerTools: true }))
+  expect(screen.getByRole("button", { name: "Copy path" })).toBeDefined()
+  expect(screen.getByRole("button", { name: "Edit file" })).toBeDefined()
+  await userEvent.click(screen.getByRole("button", { name: "Source" }))
+  expect(screen.queryByRole("heading", { name: "Report" })).toBeNull()
+  act(() => usePreferencesStore.setState({ developerTools: false }))
+  expect(screen.getByRole("heading", { name: "Report" })).toBeDefined()
 })
 
 it("switches Markdown between a rendered document and its unchanged source", async () => {

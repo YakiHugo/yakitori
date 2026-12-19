@@ -32,6 +32,7 @@ export type Preferences = Readonly<{
   dictationLanguage: VoiceDictationLocale
   appearance: Appearance
   sendShortcut: SendShortcut
+  developerTools: boolean
   notificationMode: NotificationMode
   notificationSound: boolean
   dockBadge: boolean
@@ -48,6 +49,7 @@ export type TomlPreferences = Readonly<{
   dictation_language: VoiceDictationLocale
   appearance: Appearance
   send_shortcut: SendShortcut
+  developer_tools: boolean
   notification_mode: NotificationMode
   notification_sound: boolean
   dock_badge: boolean
@@ -64,6 +66,7 @@ export const defaultPreferences: Preferences = {
   dictationLanguage: "system",
   appearance: "light",
   sendShortcut: "enter",
+  developerTools: false,
   // Follow Codex's notification condition: only interrupt when unfocused.
   notificationMode: "unfocused",
   notificationSound: true,
@@ -107,6 +110,7 @@ export function normalizePreferences(value: unknown): Preferences {
   const record = value as Record<string, unknown>
   const dictation = record.dictationLanguage ?? record.dictation_language
   const sendShortcut = record.sendShortcut ?? record.send_shortcut
+  const developerTools = record.developerTools ?? record.developer_tools
   const notificationMode = record.notificationMode ?? record.notification_mode
   const notificationSound =
     record.notificationSound ?? record.notification_sound
@@ -130,6 +134,10 @@ export function normalizePreferences(value: unknown): Preferences {
     sendShortcut: isSendShortcut(sendShortcut)
       ? sendShortcut
       : defaultPreferences.sendShortcut,
+    developerTools:
+      typeof developerTools === "boolean"
+        ? developerTools
+        : defaultPreferences.developerTools,
     notificationMode: isNotificationMode(notificationMode)
       ? notificationMode
       : defaultPreferences.notificationMode,
@@ -168,6 +176,7 @@ export function preferencesToToml(preferences: Preferences): TomlPreferences {
     dictation_language: preferences.dictationLanguage,
     appearance: preferences.appearance,
     send_shortcut: preferences.sendShortcut,
+    developer_tools: preferences.developerTools,
     notification_mode: preferences.notificationMode,
     notification_sound: preferences.notificationSound,
     dock_badge: preferences.dockBadge,

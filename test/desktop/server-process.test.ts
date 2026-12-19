@@ -60,6 +60,12 @@ describe("spawnServerProcess", () => {
         value: false,
       })
       await vi.waitFor(() => expect(states.at(-1)?.keepAwake).toBe(false))
+      expect(states.at(-1)?.developerTools).toBe(false)
+      await client.request("config/write", {
+        keyPath: ["preferences", "developer_tools"],
+        value: true,
+      })
+      await vi.waitFor(() => expect(states.at(-1)?.developerTools).toBe(true))
       expect(
         await server.request({ type: "read_desktop_activity" }),
       ).toMatchObject({ ok: true, activity: states.at(-1) })
