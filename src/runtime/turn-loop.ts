@@ -102,7 +102,7 @@ import {
 } from "./tool-execution-gate.ts"
 import { resolveWorkspaceRoot } from "./tools/path-policy.ts"
 import type { ToolRegistry } from "./tools/registry.ts"
-import { finalizeToolOutput } from "./tools/result-output.ts"
+import { createToolOutputProjector } from "./tools/result-output.ts"
 import { captureStepContext, type StepContext } from "./tools/spec-plan.ts"
 import { createVisibleFileObservationsFromMessages } from "./tools/visible-file-observations.ts"
 import { waitForTurnReadiness } from "./turn-readiness.ts"
@@ -1444,6 +1444,12 @@ async function executeTurnModelLoop(
               const desktopFailureCodes = retainDesktopFailureCodes(
                 result.desktopFailureCodes ?? [],
               )
+              const projectContent = createToolOutputProjector(
+                result,
+                projectionContext,
+                "result.txt",
+                item.name,
+              )
               const project = async (budget: typeof historyOutputBudget) => {
                 const {
                   toolContentTruncated,
@@ -1452,13 +1458,7 @@ async function executeTurnModelLoop(
                   recoveryFiles,
                   toolContentBlockCount,
                   content,
-                } = await finalizeToolOutput(
-                  result,
-                  budget,
-                  projectionContext,
-                  "result.txt",
-                  item.name,
-                )
+                } = await projectContent(budget)
                 const grants = toolFileObservations(result)
                 const fileObservations = toolContentTruncated
                   ? clippedFileObservations(grants, retainedReadText === true)

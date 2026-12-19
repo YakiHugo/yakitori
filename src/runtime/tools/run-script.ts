@@ -1,5 +1,5 @@
 import { isJsonValue } from "../../kernel/index.ts"
-import { finalizeToolContent } from "./result-output.ts"
+import { createContentProjector } from "./result-output.ts"
 import { plainToolName } from "./tool-name.ts"
 import type { RuntimeTool, ToolResultPresentation } from "./types.ts"
 
@@ -63,28 +63,27 @@ export function createRunScriptTool(): RuntimeTool {
         text: result.text,
         fileObservations: result.fileObservations,
       }
-      const presentation: ToolResultPresentation | undefined = result.shown.length
-        ? {
-            async toModelContent(budget) {
-              const projected = await finalizeToolContent(
-                [
-                  { type: "text", text: content },
-                  ...result.shown.flatMap((shown) => shown.content),
-                ],
-                budget,
-                context,
-                "script-result.txt",
-              )
-              return {
-                ...projected,
-                recoveryFiles: [
-                  ...(projected.recoveryFiles ?? []),
-                  ...result.shown.flatMap((shown) => shown.recoveryFiles ?? []),
-                ],
-              }
-            },
-          }
-        : undefined
+      let presentation: ToolResultPresentation | undefined
+      if (result.shown.length) {
+        const project = createContentProjector(
+          [
+            { type: "text", text: content },
+            ...result.shown.flatMap((shown) => shown.content),
+          ],
+          context,
+          "script-result.txt",
+        )
+        const files = result.shown.flatMap((shown) => shown.recoveryFiles ?? [])
+        presentation = {
+          async toModelContent(budget) {
+            const projected = await project(budget)
+            return {
+              ...projected,
+              recoveryFiles: [...(projected.recoveryFiles ?? []), ...files],
+            }
+          },
+        }
+      }
       return result.outcome.ok
         ? {
             ok: true,

@@ -9,7 +9,7 @@ import { toChatCompletionsMessages } from "../../src/runtime/providers/chat-comp
 import { toGeminiContents } from "../../src/runtime/providers/gemini-provider.ts"
 import { adaptImagesForModel } from "../../src/runtime/models/model-images.ts"
 import { toOpenAIInput } from "../../src/runtime/providers/openai-provider.ts"
-import { finalizeToolContent } from "../../src/runtime/tools/result-output.ts"
+import { createContentProjector } from "../../src/runtime/tools/result-output.ts"
 import { messageContent } from "../fixtures/model-history.ts"
 
 const image = {
@@ -202,11 +202,8 @@ describe("ordered tool content", () => {
       { type: "text" as const, text: "later\n".repeat(200) },
       image,
     ]
-    const projected = await finalizeToolContent(
-      content,
-      { maxBytes: 100, maxLines: 2 },
-      { workspaceRoot: "/unused" },
-    )
+    const project = createContentProjector(content, { workspaceRoot: "/unused" })
+    const projected = await project({ maxBytes: 100, maxLines: 2 })
     expect(projected.toolContentTruncated).toBe(true)
     expect(projected.content).toEqual([
       { type: "text", text: "😀😀😀😀😀😀😀" },

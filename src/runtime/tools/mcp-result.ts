@@ -6,7 +6,7 @@ import type {
   ModelToolContentBlock,
 } from "../../kernel/index.ts"
 import { imageDecodeError } from "../models/prepare-model-image.ts"
-import { finalizeToolContent } from "./result-output.ts"
+import { createContentProjector } from "./result-output.ts"
 import type {
   ToolExecutionContext,
   ToolExecutionResult,
@@ -151,11 +151,7 @@ export async function mcpResult(
   return {
     ...base,
     receipt: { storage: "spillable", scriptOutput },
-    presentation: {
-      async toModelContent(budget) {
-        return finalizeToolContent(parts, budget, context)
-      },
-    },
+    presentation: { toModelContent: createContentProjector(parts, context) },
   }
 }
 

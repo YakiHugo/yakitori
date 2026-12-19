@@ -27,7 +27,12 @@ import {
 } from "./tool-execution-gate.ts"
 import { resolveToolPermissionRequest } from "./tool-permissions.ts"
 import type { ToolRegistry } from "./tools/registry.ts"
-import { finalizeToolOutput, textPreview } from "./tools/result-output.ts"
+import {
+  createContentProjector,
+  createToolOutputProjector,
+  finalizeToolOutput,
+  textPreview,
+} from "./tools/result-output.ts"
 import type {
   ComposedToolResult,
   ToolExecutionContext,
@@ -662,6 +667,17 @@ async function executePreparedTool(
           ? {}
           : { rolloutAssets: input.rolloutAssets }),
       }
+      const projectHook = createContentProjector(
+        [{ type: "text", text: contextText }],
+        projectionContext,
+        "hook-context.txt",
+      )
+      const projectBody = createToolOutputProjector(
+        result,
+        projectionContext,
+        "result.txt",
+        prepared.invocation.name,
+      )
       return {
         ...result,
         content: `${result.content}\n\n${contextText}`,
@@ -669,33 +685,21 @@ async function executePreparedTool(
           async toModelContent(budget) {
             // Auxiliary hook text may consume at most half the preview, leaving
             // room for the tool's status and recovery metadata.
-            const hook = await finalizeToolOutput(
-              { ok: true, content: contextText, output: contextText },
-              {
-                maxBytes: Math.floor(budget.maxBytes / 2),
-                maxLines: Math.max(1, Math.floor(budget.maxLines / 2)),
-              },
-              projectionContext,
-              "hook-context.txt",
-            )
+            const hook = await projectHook({
+              maxBytes: Math.floor(budget.maxBytes / 2),
+              maxLines: Math.max(1, Math.floor(budget.maxLines / 2)),
+            })
             const hookText = toolContentText(hook.content)
-            const body = await finalizeToolOutput(
-              result,
-              {
-                maxBytes: Math.max(
-                  0,
-                  budget.maxBytes - utf8Bytes(hookText) - (hookText ? 1 : 0),
-                ),
-                maxLines: Math.max(
-                  0,
-                  budget.maxLines -
-                    (hookText ? hookText.split("\n").length : 0),
-                ),
-              },
-              projectionContext,
-              "result.txt",
-              prepared.invocation.name,
-            )
+            const body = await projectBody({
+              maxBytes: Math.max(
+                0,
+                budget.maxBytes - utf8Bytes(hookText) - (hookText ? 1 : 0),
+              ),
+              maxLines: Math.max(
+                0,
+                budget.maxLines - (hookText ? hookText.split("\n").length : 0),
+              ),
+            })
             return {
               ...body,
               recoveryControls: [
