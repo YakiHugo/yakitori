@@ -23,8 +23,18 @@
 }
 .conversation-surface {
   min-width: 0;
+  --conversation-dock-height: 0px;
 }
-/* Keep the transcript scrollbar above the floating dock's backing gradient
+/* Fade the transcript within the footer's top padding so hiding the dock
+   cannot reveal messages. Keep the gutters beside the composer scrollable. */
+.conversation-transcript-viewport {
+  mask-image: linear-gradient(
+    to top,
+    transparent calc(var(--conversation-dock-height) - 0.75rem),
+    black var(--conversation-dock-height)
+  );
+}
+/* Keep the transcript scrollbar above the floating dock
    and below surface overlays such as project overview (30) and find (35). */
 .conversation-surface
   > [data-slot="scroll-area"]
@@ -63,7 +73,7 @@
   gap: var(--conversation-turn-gap);
   padding-top: var(--conversation-turn-gap);
   padding-bottom: calc(
-    var(--conversation-dock-height, 0px) +
+    var(--conversation-dock-height) +
     var(--conversation-turn-gap)
   );
 }
@@ -150,7 +160,7 @@
 .conversation-dock-notices > div:empty {
   display: none;
 }
-/* History scrolls underneath the entire dock, including its rounded corners. */
+/* Goals, queued drafts and notices need an opaque backing across the fade. */
 .conversation-dock:has(
   > .conversation-goal,
   .queued-inputs,
@@ -326,12 +336,6 @@
 }
 .conversation-composer-footer {
   flex: none;
-  background: linear-gradient(
-    to bottom,
-    transparent,
-    color-mix(in oklab, var(--background) 92%, transparent) 16px,
-    var(--background) 34px
-  );
 }
 .conversation-dock > .conversation-composer-footer {
   pointer-events: none;
@@ -561,7 +565,7 @@
 }
 .conversation-jump {
   position: absolute;
-  bottom: calc(var(--conversation-dock-height, 0px) + 12px);
+  bottom: calc(var(--conversation-dock-height) + 12px);
   left: 50%;
   z-index: 10;
   display: grid;
