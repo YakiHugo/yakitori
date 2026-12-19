@@ -2928,6 +2928,12 @@ it("forks attached ACP conversations from the selected completed prefix, promote
       }),
     ]),
   )
+  await expect(
+    rpc.call("engineSession/delete", {
+      sessionId: parentSessionId,
+      scope: { sideChatIds: [other.session.id], runningIds: [] },
+    }),
+  ).rejects.toThrow(/activity or side chats changed/)
   expect(
     await rpc.call("engineSession/delete", { sessionId: parentSessionId }),
   ).toEqual({ deleted: true })

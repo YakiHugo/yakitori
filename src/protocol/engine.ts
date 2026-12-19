@@ -1,3 +1,5 @@
+import type { DeleteScope } from "./session-delete.ts"
+
 // Application engine DTOs contain observed history only. Transport session IDs
 // belong to the adapter/store and are never exposed to the renderer.
 export type EngineCapabilities = Readonly<{
@@ -330,7 +332,7 @@ export type EngineRpcParams = {
   "engineLogin/read": { engineId: string; loginId: string }
   "engineLogin/submit": { engineId: string; loginId: string; code: string }
   "engineLogin/cancel": { engineId: string; loginId: string }
-  "engineSession/delete": { sessionId: string }
+  "engineSession/delete": { sessionId: string; scope?: DeleteScope }
   "engineSession/create": {
     engineId: string
     requestId?: string

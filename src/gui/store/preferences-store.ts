@@ -129,6 +129,8 @@ function extractPreferences(state: Preferences): Preferences {
     keepAwake: state.keepAwake,
     confirmQuit: state.confirmQuit,
     quitShortcut: state.quitShortcut,
+    confirmDelete: state.confirmDelete,
+    confirmArchive: state.confirmArchive,
   }
 }
 

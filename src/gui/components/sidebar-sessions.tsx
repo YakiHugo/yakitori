@@ -12,13 +12,17 @@ import {
 import { useState } from "react"
 import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { hasInputDraft } from "../input-draft.ts"
 import { writeClipboardText } from "../lib/clipboard.ts"
 import {
   deleteEngineSession,
+  hasEngineSessionDraft,
   selectEngineSession,
   useEngineStore,
 } from "../store/engine-store.ts"
 import { useNoticeStore } from "../store/notice-store.ts"
+import { usePreferencesStore } from "../store/preferences-store.ts"
+import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import type { SidebarListFilter } from "../store/sidebar-store.ts"
 import { sessionListKey } from "../store/sidebar-store.ts"
@@ -30,6 +34,63 @@ import { Button } from "./ui/button.tsx"
 
 function formatSessionIdentity(sessionId: string, engineId: string): string {
   return `session_id: ${sessionId}\nengine: ${engineId}`
+}
+
+function isWorking(session: WorkbenchSession) {
+  return (
+    session.active ||
+    session.status === "working" ||
+    session.status === "waiting" ||
+    ("engineId" in session &&
+      session.activity &&
+      session.activity.status !== "idle")
+  )
+}
+
+function needsDeleteConfirmation(session: WorkbenchSession) {
+  if (
+    usePreferencesStore.getState().confirmDelete ||
+    isWorking(session) ||
+    session.sideChats?.length
+  )
+    return true
+  const native = useSessionStore.getState()
+  const external = "engineId" in session
+  const owner = external
+    ? session.id
+    : (native.sessionThreadIds[session.id] ?? session.id)
+  if (
+    useWorkspaceStore
+      .getState()
+      .tabs.some(
+        (tab) =>
+          tab.workspaceSessionId === owner &&
+          ((tab.kind === "file" && tab.dirty) ||
+            (tab.kind === "chat" &&
+              (hasInputDraft(tab.draft) || tab.excerpts.length))),
+      )
+  )
+    return true
+  if (external) return hasEngineSessionDraft(session.engineId, session.id)
+  if (native.selection.sessionId !== session.id)
+    return Boolean(native.sessionDrafts[session.id])
+  return (
+    native.promptExcerpts.length ||
+    (native.promptDraft && hasInputDraft(native.promptDraft))
+  )
+}
+
+function deleteConversation(session: WorkbenchSession) {
+  const children = session.sideChats ?? []
+  const scope = {
+    sideChatIds: children.map((child) => child.id),
+    runningIds: [
+      ...(isWorking(session) ? [session.id] : []),
+      ...children.filter((child) => child.running).map((child) => child.id),
+    ],
+  }
+  if ("engineId" in session) void deleteEngineSession(session, scope)
+  else void useSessionStore.getState().deleteSession(session.id, scope)
 }
 
 export function SidebarSessionRow({
@@ -72,6 +133,15 @@ export function SidebarSessionRow({
   const title = session.title ?? t("Untitled session")
   const engine = sessionEngineIdentity(session, engines)
   const tooltip = secondaryLabel ? `${title} · ${secondaryLabel}` : title
+  const [archiving, setArchiving] = useState(false)
+  function toggleArchive() {
+    setArchiving(false)
+    void changeSidebar({
+      type: "session",
+      sessionId: session.id,
+      archived: !session.archived,
+    })
+  }
 
   return (
     <div
@@ -174,18 +244,23 @@ export function SidebarSessionRow({
             ) : (
               <Archive size={15} />
             ),
-            action: () =>
-              void changeSidebar({
-                type: "session",
-                sessionId: session.id,
-                archived: !session.archived,
-              }),
+            action: () => {
+              if (
+                !session.archived &&
+                usePreferencesStore.getState().confirmArchive
+              )
+                setArchiving(true)
+              else toggleArchive()
+            },
           },
           {
             label: t("Delete conversation"),
             icon: <Trash2 size={15} />,
             destructive: true,
-            action: () => onDelete(session),
+            action: () => {
+              if (needsDeleteConfirmation(session)) onDelete(session)
+              else deleteConversation(session)
+            },
           },
         ]}
       >
@@ -228,6 +303,26 @@ export function SidebarSessionRow({
           />
         </button>
       </SidebarMenu>
+      {archiving && !session.archived && (
+        <SidebarDialog
+          title={t("Archive conversation?")}
+          onClose={() => setArchiving(false)}
+        >
+          <p className="text-sm text-muted-foreground">
+            {t("You can restore “{0}” from the archive.", title)}
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              data-autofocus
+              onClick={() => setArchiving(false)}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button onClick={toggleArchive}>{t("Archive conversation")}</Button>
+          </div>
+        </SidebarDialog>
+      )}
     </div>
   )
 }
@@ -244,11 +339,10 @@ export function SidebarSessionDialogs({
   onCloseDelete(): void
 }>) {
   const { t } = useTranslation()
-  const deleteSession = useSessionStore((state) => state.deleteSession)
-  const changeSidebar = useSidebarStore((state) => state.changeSidebar)
   const deletingSessionIds = useSidebarStore(
     (state) => state.deletingSessionIds,
   )
+  const changeSidebar = useSidebarStore((state) => state.changeSidebar)
 
   return (
     <>
@@ -267,6 +361,17 @@ export function SidebarSessionDialogs({
           title={t("Delete conversation?")}
           onClose={onCloseDelete}
         >
+          <p className="mb-2 truncate text-sm font-medium">
+            {pendingDelete.title ?? t("Untitled session")}
+          </p>
+          {Boolean(pendingDelete.sideChats?.length) && (
+            <p className="mb-2 text-sm">
+              {t(
+                "Attached side chats to delete: {0}",
+                pendingDelete.sideChats?.length ?? 0,
+              )}
+            </p>
+          )}
           <p className="text-sm text-muted-foreground">
             {t(
               "engineId" in pendingDelete
@@ -275,7 +380,7 @@ export function SidebarSessionDialogs({
             )}
           </p>
           <div className="mt-5 flex justify-end gap-2">
-            <Button variant="ghost" onClick={onCloseDelete}>
+            <Button variant="ghost" data-autofocus onClick={onCloseDelete}>
               {t("Cancel")}
             </Button>
             <Button
@@ -284,8 +389,7 @@ export function SidebarSessionDialogs({
               onClick={() => {
                 const target = pendingDelete
                 onCloseDelete()
-                if ("engineId" in target) void deleteEngineSession(target)
-                else void deleteSession(target.id)
+                deleteConversation(target)
               }}
             >
               {t("Confirm")}

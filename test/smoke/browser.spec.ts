@@ -2226,6 +2226,62 @@ test("sending a side chat quote clears its source marker and keeps the sent anno
   }
 })
 
+test("side chat deletion can be cancelled from a tab and confirmed from history", async ({
+  page,
+}) => {
+  const environment = await createSmokeEnvironment()
+  const server = await spawnServerProcess({
+    command: process.execPath,
+    args: [resolve("src/server/start.ts")],
+    cwd: environment.root,
+    env: { ...environment.env, YAKITORI_GUI_DIR: resolve("dist/gui") },
+  })
+  try {
+    await page.goto(server.url)
+    await runFauxTurn(page)
+    const open = page.getByRole("button", {
+      name: "Show workspace",
+      exact: true,
+    })
+    await open.click()
+    await page.getByRole("button", { name: "Side chat", exact: true }).click()
+    const side = page.locator("[data-side-chat-id]")
+    await side
+      .getByRole("textbox", { name: "Message side chat" })
+      .fill("A private question")
+    await side.getByRole("button", { name: "Send side chat message" }).click()
+    await expect(
+      side.getByText("Hello from faux.", { exact: true }),
+    ).toBeVisible()
+    await page
+      .getByRole("tablist", { name: "Workspace views" })
+      .getByRole("tab", { selected: true })
+      .click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Delete side chat?" })
+    await dialog.getByRole("button", { name: "Cancel" }).click()
+    await expect(
+      side.getByText("A private question", { exact: true }),
+    ).toBeVisible()
+    await page
+      .getByRole("button", { name: "Close Side chat", exact: true })
+      .click()
+    await open.click()
+    const history = page.getByRole("region", { name: "Side chat history" })
+    await history.getByRole("button", { name: "Delete" }).click()
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click()
+    await expect(history).toHaveCount(0)
+    await page.reload()
+    await expect(
+      page.getByRole("main").getByText("Hello from faux.", { exact: true }),
+    ).toBeVisible()
+    await expect(history).toHaveCount(0)
+  } finally {
+    await server.stop()
+    await environment.cleanup()
+  }
+})
+
 test("side chat history survives closing, reopening and promotion", async ({
   page,
 }, testInfo) => {

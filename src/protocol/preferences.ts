@@ -39,6 +39,8 @@ export type Preferences = Readonly<{
   keepAwake: boolean
   confirmQuit: QuitConfirmation
   quitShortcut: QuitShortcut
+  confirmDelete: boolean
+  confirmArchive: boolean
 }>
 
 export type TomlPreferences = Readonly<{
@@ -53,6 +55,8 @@ export type TomlPreferences = Readonly<{
   keep_awake: boolean
   confirm_quit: QuitConfirmation
   quit_shortcut: QuitShortcut
+  confirm_delete: boolean
+  confirm_archive: boolean
 }>
 
 export const defaultPreferences: Preferences = {
@@ -68,6 +72,8 @@ export const defaultPreferences: Preferences = {
   keepAwake: true,
   confirmQuit: "active",
   quitShortcut: "single",
+  confirmDelete: true,
+  confirmArchive: false,
 }
 
 export function isPreferenceLanguage(
@@ -109,6 +115,8 @@ export function normalizePreferences(value: unknown): Preferences {
   const keepAwake = record.keepAwake ?? record.keep_awake
   const confirmQuit = record.confirmQuit ?? record.confirm_quit
   const quitShortcut = record.quitShortcut ?? record.quit_shortcut
+  const confirmDelete = record.confirmDelete ?? record.confirm_delete
+  const confirmArchive = record.confirmArchive ?? record.confirm_archive
   return {
     language: isPreferenceLanguage(record.language)
       ? record.language
@@ -143,6 +151,14 @@ export function normalizePreferences(value: unknown): Preferences {
     quitShortcut: isQuitShortcut(quitShortcut)
       ? quitShortcut
       : defaultPreferences.quitShortcut,
+    confirmDelete:
+      typeof confirmDelete === "boolean"
+        ? confirmDelete
+        : defaultPreferences.confirmDelete,
+    confirmArchive:
+      typeof confirmArchive === "boolean"
+        ? confirmArchive
+        : defaultPreferences.confirmArchive,
   }
 }
 
@@ -159,5 +175,7 @@ export function preferencesToToml(preferences: Preferences): TomlPreferences {
     keep_awake: preferences.keepAwake,
     confirm_quit: preferences.confirmQuit,
     quit_shortcut: preferences.quitShortcut,
+    confirm_delete: preferences.confirmDelete,
+    confirm_archive: preferences.confirmArchive,
   }
 }

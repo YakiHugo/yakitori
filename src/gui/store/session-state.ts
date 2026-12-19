@@ -1,3 +1,4 @@
+import type { DeleteScope } from "../../protocol/session-delete.ts"
 import type { WorkbenchExternalSession } from "../../protocol/workbench.ts"
 import type {
   ApiSessionDetail,
@@ -102,7 +103,7 @@ export type SessionStoreActions = {
   startNewSession(projectId?: string): void
   setNewSessionProject(projectId?: string): void
   createSession(title?: string): Promise<string | undefined>
-  deleteSession(sessionId: string): Promise<void>
+  deleteSession(sessionId: string, scope?: DeleteScope): Promise<void>
   revertSession(
     atInputId: string,
     reason: "undo" | "edit",

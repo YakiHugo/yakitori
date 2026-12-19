@@ -21,6 +21,13 @@ export const zhCNSettings = {
   "Press once": "按一次",
   "Press and hold": "长按",
   "Press twice": "连按两次",
+  "Conversation actions": "会话操作",
+  "Confirm before deleting conversations": "删除会话前确认",
+  "Includes side chats. We always ask before stopping tasks, discarding drafts or deleting attached side chats.":
+    "适用于主会话和侧聊。会中断任务、丢弃草稿或连带删除侧聊时始终确认。",
+  "Confirm before archiving a conversation": "归档单个会话前确认",
+  "Archived conversations can be restored. We always ask before archiving in bulk.":
+    "归档的会话可以恢复。批量归档时始终确认。",
   "RPC traffic": "通信统计",
   "RPC traffic dashboard": "通信统计面板",
   "Loading RPC traffic…": "正在读取通信统计…",
