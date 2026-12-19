@@ -392,22 +392,22 @@ export function initializeProjectTables(database: DatabaseSync): void {
         project_id TEXT NOT NULL,
         created_at_ms INTEGER NOT NULL
       ) STRICT;
-
-      CREATE INDEX IF NOT EXISTS projects_position
-      ON projects (pinned DESC, position ASC, id ASC);
     `)
-  // Databases created before the pinned column get it added in place; the
-  // default keeps every existing project unpinned.
-  const hasPinned = (
-    database.prepare("PRAGMA table_info(projects)").all() as {
-      readonly name: string
-    }[]
-  ).some((column) => column.name === "pinned")
+  const hasPinned = database
+    .prepare("PRAGMA table_info(projects)")
+    .all()
+    .some((column) => column.name === "pinned")
   if (!hasPinned) {
-    database.exec(
-      "ALTER TABLE projects ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
-    )
+    // The previous index used the same name and only covered position and id.
+    database.exec(`
+      ALTER TABLE projects ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+      DROP INDEX IF EXISTS projects_position;
+    `)
   }
+  database.exec(`
+    CREATE INDEX IF NOT EXISTS projects_position
+    ON projects (pinned DESC, position ASC, id ASC);
+  `)
 }
 
 function readProjectRowById(
