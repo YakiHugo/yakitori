@@ -39,6 +39,13 @@ export function textPreview(
   return preview === "" ? notice : `${notice}\n${preview}`
 }
 
+// V8 can keep the entire tool output alive behind a tiny substring. Copy
+// only clipped fragments and preserve the original UTF-16 code units.
+function previewSlice(text: string, start: number, end = text.length): string {
+  if (start === 0 && end >= text.length) return text
+  return Buffer.from(text.slice(start, end), "utf16le").toString("utf16le")
+}
+
 // Share the head and tail across text blocks without moving any media. The
 // prefix and suffix indices below are UTF-16 offsets into the joined text.
 function boundedContent(
@@ -61,7 +68,7 @@ function boundedContent(
     if (start < head.length)
       parts.push({
         type: "text",
-        text: block.text.slice(0, head.length - start),
+        text: previewSlice(block.text, 0, head.length - start),
       })
     if (!marked && end >= head.length) {
       if (marker) parts.push({ type: "text", text: marker })
@@ -70,7 +77,7 @@ function boundedContent(
     if (end > text.length - tail.length)
       parts.push({
         type: "text",
-        text: block.text.slice(Math.max(0, text.length - tail.length - start)),
+        text: previewSlice(block.text, Math.max(0, text.length - tail.length - start)),
       })
     return parts
   })
