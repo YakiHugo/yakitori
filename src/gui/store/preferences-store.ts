@@ -122,6 +122,7 @@ function extractPreferences(state: Preferences): Preferences {
     dictationLanguage: state.dictationLanguage,
     appearance: state.appearance,
     sendShortcut: state.sendShortcut,
+    developerTools: state.developerTools,
     notificationMode: state.notificationMode,
     notificationSound: state.notificationSound,
     dockBadge: state.dockBadge,

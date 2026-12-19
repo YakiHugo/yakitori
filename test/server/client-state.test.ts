@@ -182,6 +182,7 @@ describe("SQLite client state store", () => {
           keepAwake: true,
           confirmQuit: "active",
           quitShortcut: "single",
+          developerTools: false,
           language: "zh-CN",
           dictationLanguage: "en-US",
           appearance: "dark",

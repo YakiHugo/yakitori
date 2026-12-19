@@ -58,7 +58,7 @@ describe("saved preferences", () => {
   it("persists partial updates through backend storage and rehydrates them cleanly", async () => {
     await usePreferencesStore
       .getState()
-      .updatePreferences({ appearance: "dark" })
+      .updatePreferences({ appearance: "dark", developerTools: true })
     await usePreferencesStore.getState().updatePreferences({
       language: "zh-CN",
       dictationLanguage: "en-US",
@@ -71,6 +71,7 @@ describe("saved preferences", () => {
 
     const saved = {
       ...defaultPreferences,
+      developerTools: true,
       language: "zh-CN",
       dictationLanguage: "en-US",
       appearance: "dark",
@@ -100,6 +101,7 @@ describe("saved preferences", () => {
       keepAwake: true,
       confirmQuit: "active",
       quitShortcut: "single",
+      developerTools: false,
       language: "system",
       dictationLanguage: "system",
       appearance: "light",
@@ -118,6 +120,7 @@ describe("saved preferences", () => {
         dictationLanguage: "invalid",
         appearance: "system",
         sendShortcut: "space",
+        developerTools: "true",
         notificationMode: "off",
         notificationSound: "false",
         dockBadge: "yes",
@@ -130,6 +133,7 @@ describe("saved preferences", () => {
       dictationLanguage: "system",
       appearance: "system",
       sendShortcut: "enter",
+      developerTools: false,
       notificationMode: "off",
       notificationSound: true,
       dockBadge: true,
@@ -140,6 +144,7 @@ describe("saved preferences", () => {
       normalizePreferences({
         appearance: false,
         send_shortcut: "mod-enter",
+        developer_tools: true,
         notification_mode: "sometimes",
         notification_sound: false,
         dock_badge: false,
@@ -151,6 +156,7 @@ describe("saved preferences", () => {
       dictationLanguage: "system",
       appearance: "light",
       sendShortcut: "mod-enter",
+      developerTools: true,
       notificationMode: "unfocused",
       notificationSound: false,
       dockBadge: false,

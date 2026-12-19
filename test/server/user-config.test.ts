@@ -1176,6 +1176,7 @@ it("persists user preferences in config.toml and rejects project-level overrides
         dictation_language: "en-US",
         appearance: "dark",
         send_shortcut: "mod-enter",
+        developer_tools: true,
         notification_mode: "always",
         notification_sound: false,
         dock_badge: false,
@@ -1193,6 +1194,7 @@ it("persists user preferences in config.toml and rejects project-level overrides
       dictationLanguage: "en-US",
       appearance: "dark",
       sendShortcut: "mod-enter",
+      developerTools: true,
       notificationMode: "always",
       notificationSound: false,
       dockBadge: false,
@@ -1207,6 +1209,7 @@ it("persists user preferences in config.toml and rejects project-level overrides
       written.configuration.preferences,
     )
     for (const [name, value] of Object.entries({
+      developer_tools: "yes",
       keep_awake: "yes",
       confirm_quit: true,
       quit_shortcut: "twice",
