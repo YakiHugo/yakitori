@@ -255,7 +255,15 @@ export function createToolRegistry(
             left < right ? -1 : left > right ? 1 : 0,
           ),
       ])
-      const deferred = [...selected.values()].filter(
+      // Capture mutable catalog entries once per Step. Search and direct wire
+      // definitions can share this frozen data with the dispatch router.
+      const snapshot = new Map(
+        [...selected].map(([name, entry]) => [
+          name,
+          { ...entry, runtime: snapshotRuntime(entry.runtime) },
+        ]),
+      )
+      const deferred = [...snapshot.values()].filter(
         (entry) => entry.exposure === "deferred",
       )
       // Runtime identity does not promise immutable search metadata. Compare
@@ -270,7 +278,7 @@ export function createToolRegistry(
         }),
         ...(entry.runtime.search === undefined
           ? {}
-          : { metadata: deepFreeze(structuredClone(entry.runtime.search)) }),
+          : { metadata: entry.runtime.search }),
       }))
       if (
         cachedSearch === undefined ||
@@ -302,55 +310,30 @@ export function createToolRegistry(
         return stepSearch.index.search(query, limit)
       }
 
+      const addRouterTool = (tool: RuntimeTool) => {
+        snapshot.set(canonicalToolName(tool.toolName), {
+          runtime: snapshotRuntime(tool),
+          source: { kind: "trusted" },
+          exposure: "direct",
+        })
+      }
       if (deferred.length > 0) {
-        const toolSearch = createToolSearchTool(search)
-        selected.set(TOOL_SEARCH_NAME, {
-          runtime: toolSearch,
-          source: { kind: "trusted" },
-          exposure: "direct",
-        })
+        addRouterTool(createToolSearchTool(search))
+        if (options.wireProtocol === "meta_dispatch")
+          addRouterTool(createUseTool(snapshot))
       }
 
-      if (deferred.length > 0 && options.wireProtocol === "meta_dispatch") {
-        selected.set(USE_TOOL_NAME, {
-          runtime: createUseTool(selected),
-          source: { kind: "trusted" },
-          exposure: "direct",
-        })
-      }
-
-      // A Router is the immutable identity/spec/runtime snapshot for one model
-      // Step. Later catalog refreshes only affect a newly finalized Router.
-      const snapshot = new Map(
-        [...selected].map(([name, entry]) => [
-          name,
-          { ...entry, runtime: snapshotRuntime(entry.runtime) },
-        ]),
-      )
-      const definitionSnapshot = new Map(
-        [...snapshot].map(([name, entry]) => [
-          name,
-          definitionForMode(snapshotDefinition(entry), options.customToolMode),
-        ]),
-      )
       const definitions = [...snapshot.values()]
         .filter((entry) => entry.exposure === "direct")
         .map((entry) =>
           modelVisibleDefinition(
-            requireDefinition(
-              definitionSnapshot,
-              canonicalToolName(entry.runtime.toolName),
-            ),
+            definitionForMode(snapshotDefinition(entry), options.customToolMode),
           ),
         )
       const deferredDefinitions = stepSearch.definitions
+      // Only the original catalog runtimes participate in retirement.
       const leasedRuntimes = new Set(
-        [...selected.values()]
-          .filter(
-            (entry) =>
-              canonicalToolName(entry.runtime.toolName) !== TOOL_SEARCH_NAME,
-          )
-          .map((entry) => entry.runtime),
+        [...selected.values()].map((entry) => entry.runtime),
       )
       for (const runtime of leasedRuntimes) {
         runtimeLeases.set(runtime, (runtimeLeases.get(runtime) ?? 0) + 1)
@@ -810,7 +793,7 @@ function orderedSchema(
 }
 
 function snapshotDefinition(entry: RegisteredTool): ModelToolDefinition {
-  const definition = structuredClone(toDefinition(entry.runtime))
+  const definition = toDefinition(entry.runtime)
   return deepFreeze(
     entry.source.kind === "external"
       ? { ...definition, inputSchema: orderedSchema(definition.inputSchema) }
@@ -858,17 +841,6 @@ function snapshotRuntime(tool: RuntimeTool): RuntimeTool {
     ...(waitUntilReady === undefined ? {} : { waitUntilReady }),
     execute,
   })
-}
-
-function requireDefinition(
-  definitions: ReadonlyMap<string, ModelToolDefinition>,
-  name: string,
-): ModelToolDefinition {
-  const definition = definitions.get(name)
-  if (definition === undefined) {
-    throw new Error(`Missing finalized tool definition: ${name}`)
-  }
-  return definition
 }
 
 function deepFreeze<T>(value: T): T {
