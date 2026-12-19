@@ -229,13 +229,15 @@ export async function runScript(
                   result.effect,
                   result.result,
                   {
-                    // Generic text previews embed a new child path each time.
-                    // Compare their source while preserving structured output
-                    // and every tool-specific presentation seen by the guest.
-                    scriptResult:
-                      result.recoveryFiles?.length && !result.result.presentation
-                        ? { ...body, content: result.result.content }
-                        : body,
+                    // Native and MCP text previews include a fresh child path.
+                    // Compare the source and keep structured and media changes.
+                    scriptResult: result.recoveryFiles?.length
+                      ? {
+                          ...body,
+                          content: result.result.content,
+                          media: body.content.filter((part) => part.type !== "text"),
+                        }
+                      : body,
                   },
                 )
               } else repeats.reset()

@@ -11,6 +11,7 @@ import { createUserInput } from "../../src/core/user-input.ts"
 import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
 import { createEditFileTool } from "../../src/runtime/tools/edit-file.ts"
+import { mcpResult } from "../../src/runtime/tools/mcp-result.ts"
 import { createReadFileTool } from "../../src/runtime/tools/read-file.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createRunScriptTool } from "../../src/runtime/tools/run-script.ts"
@@ -213,7 +214,7 @@ it("discovers a callable schema inside the script without advertising recursive 
   }
 })
 
-it("stops a serial poll before another dispatch and retains the completed child receipts", async () => {
+it.each(["native", "MCP"])("stops a serial %s poll before another dispatch and retains the completed child receipts", async (source) => {
   let reads = 0
   const f = await fixture(
     `for (let i = 0; i < 30; i++)
@@ -225,10 +226,13 @@ it("stops a serial poll before another dispatch and retains the completed child 
         inputSchema: { type: "object" },
         effect: "observe",
         approvalRequirement: { kind: "none" },
-        async execute() {
+        async execute(_input, context) {
           reads++
           // Every poll gets a distinct result.txt address for the same text.
-          return { ok: true, output: "finished", content: "finished".repeat(3000) }
+          const content = "finished".repeat(3000)
+          return source === "MCP"
+            ? mcpResult({ content: [{ type: "text", text: content }] }, context)
+            : { ok: true, output: "finished", content }
         },
       },
     ],
