@@ -707,6 +707,7 @@ async function executeTurnModelLoop(
     return true
   }
   let compactedAtModelCall = -1
+  let draftAppliedAtModelCall = -1
   const pendingContextInputs = [input.input]
   const pendingSteering: TurnInput[] = []
   let previousDiagnostics = new Set<string>()
@@ -929,6 +930,7 @@ async function executeTurnModelLoop(
           )
           if (applied) {
             latency.backgroundCompactionsApplied += 1
+            draftAppliedAtModelCall = modelCalls
             preparedThisCycle = false
             continuationNeedsCompaction = false
             const item: StartedExecutionItem = {
@@ -1065,8 +1067,16 @@ async function executeTurnModelLoop(
         compactedAtModelCall = modelCalls
         continue
       }
+      // A fresh tool batch can exceed the soft trigger even after applying
+      // the draft. Sample it once before summarizing again. Hard limits and
+      // explicit provider rejections still need their own recovery path.
+      const inputLimit =
+        configuration.modelCapacity?.inputContextLimitTokens ?? Infinity
       if (
-        (admission.shouldCompact || continuationNeedsCompaction) &&
+        due &&
+        (draftAppliedAtModelCall !== modelCalls ||
+          admission.activeTokens >= inputLimit ||
+          continuationNeedsCompaction) &&
         compactedAtModelCall !== modelCalls
       ) {
         const startedAt = Date.now()

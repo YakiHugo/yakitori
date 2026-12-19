@@ -61,6 +61,7 @@ import {
   type TurnProcessorOptions,
 } from "../../src/runtime/turn-processor.ts"
 import { MemoryThreadStore } from "../core/memory-thread-store.ts"
+import { pngImageBytes } from "../fixtures/images.ts"
 import { messageContent } from "../fixtures/model-history.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 import {
@@ -1705,7 +1706,13 @@ describe("Turn processor", () => {
         expect(payload).toContain("checkpoint draft")
         expect(payload).not.toContain("old result")
         expect(payload).toContain("new result 2")
-        expect(payload).toContain("new result 3")
+        expect(
+          request.messages.flatMap((message) =>
+            message.role === "tool" && message.toolCallId === "call_3"
+              ? message.content.filter((block) => block.type === "image")
+              : [],
+          ),
+        ).toHaveLength(3)
         expect(
           request.messages.filter(
             (message) =>
@@ -1747,6 +1754,23 @@ describe("Turn processor", () => {
           async execute() {
             effects++
             if (effects === 2) await started.promise
+            // Three fresh images alone exceed the 5k trigger, but fit
+            // comfortably inside the 60k window after applying the draft.
+            if (effects === 3)
+              return {
+                ok: true,
+                output: null,
+                content: "screenshots",
+                presentation: {
+                  toModelContent: () => ({
+                    content: Array.from({ length: 3 }, () => ({
+                      type: "image" as const,
+                      mediaType: "image/png" as const,
+                      data: pngImageBytes().toString("base64"),
+                    })),
+                  }),
+                },
+              }
             return {
               ok: true,
               output: null,
@@ -1786,7 +1810,8 @@ describe("Turn processor", () => {
     await thread.startIfIdle({
       content: inputFixture([{ type: "text", text: "Continue work" }]),
     })
-    await expect.poll(() => thread.agentStatus).toEqual({ completed: "Done" })
+    await expect.poll(() => thread.status).toBe("idle")
+    expect(thread.agentStatus).toEqual({ completed: "Done" })
     expect(draftCloses).toBe(1)
     const applied = mode === "due"
     expect(effects).toBe(applied ? 3 : 2)
