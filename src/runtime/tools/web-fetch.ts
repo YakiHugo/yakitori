@@ -306,13 +306,17 @@ async function buildResult(
                 maxLines: budget.maxLines,
               }
               if (fitText(notice, previewBudget) !== notice)
-                return recoverablePreview(
-                  [{ type: "text", text: fullContent }],
-                  previewBudget,
-                  notice,
-                  saved.path,
-                )
+                return {
+                  ...recoverablePreview(
+                    [{ type: "text", text: fullContent }],
+                    previewBudget,
+                    notice,
+                    saved.path,
+                  ),
+                  recoveryFiles: [saved.reference],
+                }
               return {
+                recoveryFiles: [saved.reference],
                 content: [
                   {
                     type: "text",
