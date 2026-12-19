@@ -1,0 +1,131 @@
+import {
+  type RolloutAssets,
+  toolFileReference,
+} from "../core/rollout-assets.ts"
+import type { ResponseItemEnvelope } from "../core/rollout.ts"
+import { ModelFailureError } from "./errors.ts"
+import { MediaBudgetError } from "./models/asset-media.ts"
+import type { ModelMessage, ModelToolContentBlock } from "./models/model.ts"
+
+export function isMediaBudgetFailure(error: unknown): boolean {
+  return (
+    error instanceof ModelFailureError &&
+    error.failure.stage === "request_build" &&
+    error.failure.providerCode === MediaBudgetError.code
+  )
+}
+
+function resourcePath(
+  block: ModelToolContentBlock,
+  assets: RolloutAssets | undefined,
+) {
+  if (block.type === "text" || !block.file || "url" in block.file) return
+  return assets?.resolve(block.file) ?? block.file.path
+}
+
+// Collect only owned files, never arbitrary paths from tool text, signed
+// URLs, or read grants. Budget this appendix as one tool result.
+export function withCheckpointResources(
+  summary: string,
+  history: readonly ResponseItemEnvelope[],
+  assets: RolloutAssets | undefined,
+  rolloutId: string,
+  maxBytes: number,
+): string {
+  if (!assets) return summary
+  const paths = new Set<string>()
+  let remaining = maxBytes
+  function add(path: string) {
+    if (paths.has(path) || summary.includes(path)) return
+    const bytes = Buffer.byteLength(JSON.stringify(path)) + 1
+    if (bytes > remaining) return
+    paths.add(path)
+    remaining -= bytes
+  }
+  for (let i = history.length - 1; i >= 0 && remaining > 0; i--) {
+    const item = history[i]?.item
+    if (item?.role !== "tool" && item?.role !== "user") continue
+    for (const block of item.content) {
+      const path = resourcePath(block, assets)
+      if (path) add(path)
+      if (item.role !== "tool" || block.type !== "text") continue
+      for (const name of ["result.txt", "output.log", "page.txt"]) {
+        if (!block.text.includes(name)) continue
+        const owned = assets.resolve(
+          toolFileReference(rolloutId, item.toolCallId, name),
+        )
+        if (block.text.includes(owned)) add(owned)
+      }
+    }
+  }
+  return paths.size === 0
+    ? summary
+    : `${summary}\n\nSaved resources (paths only, re-read as needed)\n${JSON.stringify([...paths])}`
+}
+
+export function mediaAsReferences(
+  message: ModelMessage,
+  assets: RolloutAssets | undefined,
+): ModelMessage {
+  if (message.role !== "tool" && message.role !== "user") return message
+  if (!message.content.some((block) => block.type !== "text")) return message
+  const content = message.content.map((block) => {
+    if (block.type === "text") return block
+    const path = resourcePath(block, assets)
+    return {
+      type: "text" as const,
+      text: `[${block.type} not sent because the request exceeded its media limit. Read in smaller batches${path ? ` using ${block.type === "image" ? "view_image" : "read_document"} with path ${JSON.stringify(path)}` : " from the original source"}.]`,
+    }
+  })
+  return { ...message, content }
+}
+
+// A media-only checkpoint preserves calls, results and text exactly. First
+// checkpoint the sampled prefix. Only a second rejection can consume a new
+// tool batch when older media existed. Never rewrite fresh user attachments.
+export function mediaBudgetCheckpoint(
+  history: readonly ResponseItemEnvelope[],
+  sampledThrough: string | undefined,
+  turnId: string,
+  assets: RolloutAssets | undefined,
+  olderOnly: boolean,
+) {
+  const lastSampled = history.findIndex(({ id }) => id === sampledThrough)
+  // A PDF projected as a page-selection notice can become admissible on a
+  // different model. A text-only replay of that notice must never checkpoint
+  // the original media. Only a new media batch can create fresh pressure.
+  if (
+    olderOnly &&
+    !history.some(
+      ({ turnId: owner, item }, index) =>
+        owner === turnId &&
+        index > lastSampled &&
+        (item.role === "user" || item.role === "tool") &&
+        item.content.some((block) => block.type !== "text"),
+    )
+  )
+    return undefined
+  for (const older of [true, false]) {
+    if (!older && olderOnly) return undefined
+    let changed = false
+    const replacement = history.map((entry, index) => {
+      const previousTurn = entry.turnId !== turnId
+      if (older !== (previousTurn || index <= lastSampled)) return entry
+      if (entry.item.role === "user" && !previousTurn) return entry
+      const item = mediaAsReferences(entry.item, assets)
+      if (item === entry.item) return entry
+      changed = true
+      return { ...entry, item }
+    })
+    if (changed)
+      return {
+        baseHistoryLength: history.length,
+        expectedPrefix: history,
+        replacement,
+        summary: older
+          ? "Earlier media replaced with references to fit the request media limit."
+          : "The latest tool media exceeded the request limit. Read the saved files in smaller batches.",
+      }
+  }
+  return undefined
+}

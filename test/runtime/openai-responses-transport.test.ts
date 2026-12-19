@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { WebSocketServer, type WebSocket } from "ws"
 import { createOpenAITurnTransport } from "../../src/runtime/providers/openai-provider.ts"
 import { supportsOpenAIRequestWarmup } from "../../src/shared/request-warmup-policy.ts"
+import { adaptImagesForModel } from "../../src/runtime/models/model-images.ts"
+import { pngImageBytes } from "../fixtures/images.ts"
 import type { ModelRequest, ModelStreamEvent } from "../../src/runtime/models/model.ts"
 
 const cleanup: Array<() => void> = []
@@ -130,6 +132,46 @@ async function collect(stream: AsyncIterable<ModelStreamEvent>) {
 }
 
 describe("OpenAI non-generating warmup", () => {
+  it("reuses the warm prefix when a fifth screenshot follows four tool results", async () => {
+    const f = await fixture()
+    const image = pngImageBytes().toString("base64")
+    function screenshots(count: number) {
+      const history = [...request().messages]
+      for (let index = 0; index < count; index++) {
+        const id = `shot_${index}`
+        history.push(
+          {
+            role: "assistant",
+            content: [{ type: "tool_call", name: "capture", id, input: {} }],
+          },
+          {
+            role: "tool",
+            toolCallId: id,
+            content: [
+              { type: "text", text: `screenshot ${index}` },
+              { type: "image", data: image, mediaType: "image/png" },
+            ],
+          },
+        )
+      }
+      return request({
+        messages: adaptImagesForModel(history, request().target, {
+          inputModalities: ["text", "image"],
+          imageDetailModes: ["high"],
+        }).messages,
+      })
+    }
+    await collect(f.transport.warmup(screenshots(4)))
+    await collect(f.transport.stream(screenshots(5)))
+    expect(f.requests[1]).toMatchObject({
+      previous_response_id: "warm",
+      input: [
+        { type: "function_call", call_id: "shot_4" },
+        { type: "function_call_output", call_id: "shot_4" },
+      ],
+    })
+    expect(f.httpCalls).toBe(0)
+  })
   it.each([
     "https://chatgpt.com/backend-api/codex",
     "https://api.x.ai/v1",

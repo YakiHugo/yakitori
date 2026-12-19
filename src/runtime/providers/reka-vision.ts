@@ -1,6 +1,6 @@
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions/completions"
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
-import { AssetMediaError } from "../models/asset-media.ts"
+import { AssetMediaError, MediaBudgetError } from "../models/asset-media.ts"
 import { jsonRequestByteLength } from "../models/json-request-budget.ts"
 import type { ModelImageBlock, ModelRequest } from "../models/model.ts"
 import { validateModelImage } from "../models/prepare-model-image.ts"
@@ -58,7 +58,7 @@ export function createRekaVisionPolicy(request: ModelRequest, model: string) {
     }
   }
   if (imageCount > 3)
-    throw new AssetMediaError(
+    throw new MediaBudgetError(
       "Reka Edge accepts at most three images across the whole prompt, including tool results and history. Send fewer images or start a new conversation; originals have not been changed.",
     )
   let encodedBytes = 0
@@ -102,7 +102,7 @@ export function createRekaVisionPolicy(request: ModelRequest, model: string) {
 }
 
 function requestSizeError() {
-  return new AssetMediaError(
+  return new MediaBudgetError(
     "Reka request exceeds Yakitori's local 64 MB safety budget for images, text and tools (not a published Reka quota). Send fewer images or reduce content; originals have not been changed.",
   )
 }

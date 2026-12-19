@@ -19,6 +19,12 @@ import {
 } from "../kernel/index.ts"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import { readAssetSource } from "./models/asset-media.ts"
+import { canCompactPrefix } from "./background-compaction.ts"
+import {
+  isMediaBudgetFailure,
+  mediaAsReferences,
+  withCheckpointResources,
+} from "./compaction-media.ts"
 import {
   buildCompactionRequest,
   canRetryCompactionWithCurrentModel,
@@ -44,13 +50,21 @@ import {
 import { completeToolCallHistory, envelope } from "./models/model-history.ts"
 import { prepareModelMedia } from "./models/model-media.ts"
 import { matchesCompactionOwner } from "./models/model-native.ts"
-import type { ModelClient, ModelClientSession } from "./models/model-provider.ts"
-import { estimateModelRequestBudget } from "./models/model-request-budget.ts"
+import type {
+  ModelClient,
+  ModelClientSession,
+} from "./models/model-provider.ts"
+import { estimateHistoryTokens } from "./models/model-request-budget.ts"
+import {
+  estimateCheckpointTokens,
+  stepMediaOptions,
+} from "./model-request-preflight.ts"
 import type { RolloutBudget } from "./rollout-budget.ts"
 import {
   type ResolvedStepConfiguration,
   resolveModelRequestPolicy,
   SessionConfiguration,
+  toolHistoryOutputBudget,
 } from "./session-configuration.ts"
 import type { ToolRegistry } from "./tools/registry.ts"
 import { captureStepContext, type StepContext } from "./tools/spec-plan.ts"
@@ -250,6 +264,42 @@ export type CompactionRunInput = Readonly<{
   ) => Promise<ModelResponse>
 }>
 
+// Keep the latest complete exchange verbatim when there is earlier work to
+// summarize. Never split interleaved outputs from one sampling attempt.
+function localCheckpointPrefix(input: CompactionRunInput) {
+  const history = input.history
+  if (
+    input.strategy ||
+    input.fallback ||
+    input.baseHistoryLength !== undefined ||
+    history.at(-1)?.item.role !== "tool"
+  )
+    return history
+  let start = history.findLastIndex(({ item }) => item.role === "assistant")
+  const last = history[start]?.item
+  if (last?.role !== "assistant") return history
+  if (last.response) {
+    const attemptId = last.response.attemptId
+    start = history.findIndex(
+      ({ item }) =>
+        item.role === "assistant" && item.response?.attemptId === attemptId,
+    )
+  }
+  const tail = history.slice(start)
+  const prefix = history.slice(0, start)
+  if (!canCompactPrefix(tail) || !canCompactPrefix(prefix)) return history
+  const tokens = estimateHistoryTokens(
+    tail.map(({ item }) => item),
+    input.step.imageTokenEstimator,
+  )
+  const limit = Math.min(
+    input.step.configuration.autoCompact.limitTokens ?? Infinity,
+    input.step.configuration.modelCapacity?.inputContextLimitTokens ?? Infinity,
+  )
+  // Leave at least as much space for the checkpoint and continuation.
+  return tokens < limit / 2 ? prefix : history
+}
+
 export async function compactLiveHistory(
   input: CompactionRunInput,
 ): Promise<boolean> {
@@ -259,15 +309,9 @@ export async function compactLiveHistory(
   let scope = input.scope
   let usedFallback = false
   let fallbackSourceError: unknown
-  let source = input.history.map((item) => item.item)
+  const prefix = localCheckpointPrefix(input)
+  let source = prefix.map((item) => item.item)
   if (source.length === 0) return false
-  if (input.strategy) {
-    source = trimRemoteCompactionToolTail(
-      source,
-      compactionStep.configuration.baseInstructions.text,
-      compactionStep.configuration.modelCapacity?.effectiveContextWindowTokens,
-    )
-  }
 
   const preHook = await input.hookRunner?.run({
     event: HookEvent.PreCompact,
@@ -349,21 +393,21 @@ export async function compactLiveHistory(
         .trim()
       if (summary.length === 0)
         throw new Error("Compaction produced an empty checkpoint.")
-      return { summary }
+      return {
+        summary: withCheckpointResources(
+          summary,
+          prefix,
+          input.rolloutAssets,
+          input.session.executionSnapshot(input.execution).metadata.rolloutId,
+          toolHistoryOutputBudget(compactionStep.configuration).maxBytes,
+        ),
+      }
     }
     let result: Awaited<ReturnType<typeof compact>> | undefined
     while (result === undefined) {
       const messages = await prepareModelMedia(
         completeToolCallHistory(source, compactionStep.toolRouter.exposes),
-        {
-          target: compactionStep.target,
-          imageCapabilities: compactionStep.modelInfo,
-          deferImagePreparation: compactionStep.deferImagePreparation,
-          rolloutAssets: input.rolloutAssets,
-          documentReading: compactionStep.documentReading,
-          userDocumentReading: compactionStep.userDocumentReading,
-          signal: input.signal,
-        },
+        stepMediaOptions(compactionStep, input.rolloutAssets, input.signal),
       )
       try {
         result = await compact(
@@ -380,7 +424,12 @@ export async function compactLiveHistory(
                 target: compactionStep.target,
                 cacheKey: compactionStep.configuration.promptCacheKey,
                 system: [compactionStep.configuration.baseInstructions],
-                messages,
+                messages: trimRemoteCompactionToolTail(
+                  messages,
+                  compactionStep.configuration.baseInstructions.text,
+                  compactionStep.configuration.modelCapacity
+                    ?.effectiveContextWindowTokens,
+                ),
                 tools: compactionStep.toolRouter.modelDefinitions,
                 toolWireProtocol: compactionStep.toolWireProtocol,
                 signal: input.signal,
@@ -408,6 +457,17 @@ export async function compactLiveHistory(
         )
       } catch (error) {
         if (input.signal.aborted || isAbortError(error)) throw error
+        if (isMediaBudgetFailure(error)) {
+          // Retry the summary with references only. The durable source and
+          // any concurrent tail stay unchanged until a valid checkpoint.
+          const refs = source.map((message) =>
+            mediaAsReferences(message, input.rolloutAssets),
+          )
+          if (refs.some((message, index) => message !== source[index])) {
+            source = refs
+            continue
+          }
+        }
         if (
           !usedFallback &&
           input.fallback !== undefined &&
@@ -463,7 +523,7 @@ export async function compactLiveHistory(
         ? []
         : input.strategy
           ? retainRemoteCompactionMessages(input.history)
-          : retainCompactionUserMessages(input.history)
+          : retainCompactionUserMessages(prefix)
     // Codex keeps its checkpoint last. The public compact API instead supplies
     // an entire canonical window, followed by fresh harness context.
     const summaryItem =
@@ -492,13 +552,13 @@ export async function compactLiveHistory(
     ]
     await input.session.checkpointHistory(input.execution, {
       replacement: retainDesktopFailuresInCheckpoint(
-        input.history,
+        prefix,
         replacement,
         summaryItem,
         input.strategy?.replacement === "native_window",
       ),
       summary: result.summary,
-      baseHistoryLength: input.baseHistoryLength ?? input.history.length,
+      baseHistoryLength: input.baseHistoryLength ?? prefix.length,
       ...(input.injectWorldState === false
         ? {}
         : {
@@ -508,26 +568,19 @@ export async function compactLiveHistory(
             },
           }),
     })
-    const estimatedContextTokens = estimateModelRequestBudget(
-      {
-        target: compactionStep.target,
-        system: [compactionStep.configuration.baseInstructions],
-        messages: input.session
-          .executionSnapshot(input.execution)
-          .context.history.map((item) => item.item),
-        tools: [],
-        toolWireProtocol: "eager",
-      },
-      compactionStep.imageTokenEstimator,
-      "history",
-    ).estimatedInputTokens
+    const checkpointHistory = input.session.executionSnapshot(input.execution)
+      .context.history
+    const estimatedContextTokens = await estimateCheckpointTokens(
+      checkpointHistory,
+      compactionStep,
+      input.rolloutAssets,
+      input.signal,
+    )
     await input.session.recordContextTokens(input.execution, {
       activeContextTokens: estimatedContextTokens,
       inputTokens: estimatedContextTokens,
       estimatedPrefill: true,
-      historyAnchorItemId:
-        input.session.executionSnapshot(input.execution).context.history.at(-1)
-          ?.id ?? input.turnId,
+      historyAnchorItemId: checkpointHistory.at(-1)?.id ?? input.turnId,
       provider: compactionStep.target.provider,
       model: compactionStep.target.model,
       ...(compactionStep.configuration.modelCapacity

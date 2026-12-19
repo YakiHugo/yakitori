@@ -25,6 +25,7 @@ export async function prepareModelMedia(
     rolloutAssets: RolloutAssets | undefined
     documentReading: DocumentReadingCapabilities
     userDocumentReading: DocumentReadingCapabilities
+    onSharedPdfLimit?: () => void
     signal?: AbortSignal
   }>,
 ): Promise<readonly ModelMessage[]> {
@@ -32,7 +33,6 @@ export async function prepareModelMedia(
     messages,
     input.target,
     input.imageCapabilities,
-    input.rolloutAssets?.resolve,
   ).messages
   const { createNativePdfBudget, prepareModelDocuments } = await import(
     "./prepare-model-document.ts"
@@ -51,6 +51,7 @@ export async function prepareModelMedia(
           : 0),
       0,
     ),
+    input.onSharedPdfLimit,
   )
   const delegateImages = input.deferImagePreparation === true
   const resolved: ModelMessage[] = []

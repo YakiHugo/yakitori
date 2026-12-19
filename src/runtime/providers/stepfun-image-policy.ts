@@ -2,7 +2,7 @@ import {
   InvalidImageDataError,
   inspectImageBytes,
 } from "../../kernel/image-metadata.ts"
-import { AssetMediaError } from "../models/asset-media.ts"
+import { AssetMediaError, MediaBudgetError } from "../models/asset-media.ts"
 import { jsonRequestByteLength } from "../models/json-request-budget.ts"
 import type { ModelImageBlock, ModelRequest } from "../models/model.ts"
 import { validateModelImage } from "../models/prepare-model-image.ts"
@@ -31,7 +31,7 @@ export function createStepfunImagePolicy(request: ModelRequest, model: string) {
       "StepFun images were not sent: this adapter supports image input only for the documented step-5-preview and step-3.7-flash models. Select one of these models; originals have not been changed.",
     )
   if (count > 60)
-    throw new AssetMediaError(
+    throw new MediaBudgetError(
       "StepFun images were not sent: Step 5 Preview and Step 3.7 Flash support at most 60 images per request. Send fewer images; originals have not been changed.",
     )
   let encodedBytes = 0
@@ -69,7 +69,7 @@ export function createStepfunImagePolicy(request: ModelRequest, model: string) {
 }
 
 function requestSizeError() {
-  return new AssetMediaError(
+  return new MediaBudgetError(
     "StepFun images were not sent: encoded images, text and tools exceed Yakitori's local 32 MB request safety budget (not a published StepFun quota). Send fewer images or reduce other content; originals have not been changed.",
   )
 }

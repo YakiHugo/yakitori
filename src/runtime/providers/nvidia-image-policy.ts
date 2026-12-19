@@ -1,5 +1,5 @@
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
-import { AssetMediaError } from "../models/asset-media.ts"
+import { AssetMediaError, MediaBudgetError } from "../models/asset-media.ts"
 import { jsonRequestByteLength } from "../models/json-request-budget.ts"
 import type { ModelImageBlock, ModelRequest } from "../models/model.ts"
 import { validateModelImage } from "../models/prepare-model-image.ts"
@@ -92,7 +92,7 @@ export function createNvidiaImagePolicy(request: ModelRequest) {
 }
 
 function requestSizeError() {
-  return new AssetMediaError(
+  return new MediaBudgetError(
     "NVIDIA images were not sent: encoded images, text and tools exceed Yakitori's local 32 MB request safety budget (not a published NVIDIA quota). Send fewer images or reduce content; originals have not been changed.",
   )
 }

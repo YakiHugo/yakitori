@@ -1,6 +1,6 @@
 import { restrictChatOnlyModel } from "../models/chat-only-model-policy.ts"
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
-import { AssetMediaError } from "../models/asset-media.ts"
+import { AssetMediaError, MediaBudgetError } from "../models/asset-media.ts"
 import type { EffectiveModel } from "../models/effective-model.ts"
 import { jsonRequestByteLength } from "../models/json-request-budget.ts"
 import type { ModelImageBlock, ModelRequest } from "../models/model.ts"
@@ -37,7 +37,7 @@ export function createLongCatImagePolicy(request: ModelRequest) {
   )
   if (count === 0) return undefined
   if (count > 50)
-    throw new AssetMediaError(
+    throw new MediaBudgetError(
       "LongCat supports at most 50 images per request, including history. Send fewer images; originals have not been changed.",
     )
   let encodedBytes = 0
@@ -74,7 +74,7 @@ export function createLongCatImagePolicy(request: ModelRequest) {
 }
 
 function requestSizeError() {
-  return new AssetMediaError(
+  return new MediaBudgetError(
     "LongCat images were not sent: encoded images and text exceed Yakitori's local 32 MB request safety budget (not a published LongCat quota). Send fewer images or shorten other content; originals have not been changed.",
   )
 }

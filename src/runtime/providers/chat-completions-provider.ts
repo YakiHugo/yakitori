@@ -7,9 +7,17 @@ import type {
   ChatCompletionMessageToolCall,
 } from "openai/resources/chat/completions/completions"
 import type { ReasoningEffort } from "openai/resources/shared"
-import { isJsonObject, isJsonValue, type JsonObject } from "../../kernel/index.ts"
+import {
+  isJsonObject,
+  isJsonValue,
+  type JsonObject,
+} from "../../kernel/index.ts"
 import type { ReasoningFormat } from "../../protocol/model-output.ts"
-import { AssetMediaError, prepareProviderMedia } from "../models/asset-media.ts"
+import {
+  AssetMediaError,
+  MediaBudgetError,
+  prepareProviderMedia,
+} from "../models/asset-media.ts"
 import { chatCompletionsIncompatibility } from "./chat-completions-compatibility.ts"
 import {
   type ChatCompletionsDialect,
@@ -937,7 +945,8 @@ async function* streamChatCompletions(
           provider: request.target.provider,
           wireApi: "openai_chat_completions",
           message: error.message,
-          ...(error instanceof ModelHistoryScopeError
+          ...(error instanceof ModelHistoryScopeError ||
+          error instanceof MediaBudgetError
             ? { providerCode: error.code }
             : {}),
         },

@@ -1,5 +1,5 @@
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
-import { AssetMediaError } from "../models/asset-media.ts"
+import { AssetMediaError, MediaBudgetError } from "../models/asset-media.ts"
 import { jsonRequestByteLength } from "../models/json-request-budget.ts"
 import type { ModelImageBlock, ModelMessage, ModelRequest } from "../models/model.ts"
 import { validateModelImage } from "../models/prepare-model-image.ts"
@@ -34,7 +34,7 @@ export function deepseekImagePolicy(
   )
   if (images.length === 0) return undefined
   if (images.length > 600)
-    throw new AssetMediaError(
+    throw new MediaBudgetError(
       "Images were not sent: DeepSeek supports at most 600 images per request. Send fewer images; originals have not been changed.",
     )
   const maxDimension = images.length >= 15 ? 4096 : 8192
@@ -84,7 +84,7 @@ export function deepseekImagePolicy(
 }
 
 function requestSizeError() {
-  return new AssetMediaError(
+  return new MediaBudgetError(
     "Images were not sent: DeepSeek's complete request exceeds 48 MiB, including base64, text and tools. Send fewer or smaller images or shorten the conversation; originals have not been changed.",
   )
 }

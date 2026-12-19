@@ -46,6 +46,10 @@ export function isTurnMetrics(value: unknown): value is TurnMetrics {
       "modelDurationMs",
       "toolDurationMs",
       "averageTimeToFirstTokenMs",
+      "firstRequestUsage",
+      "firstRequestAfterLoad",
+      "backgroundCompactionUsage",
+      "discardedCompactionUsage",
       "latency",
     ]) &&
     isNonNegativeInteger(value.modelCalls) &&
@@ -54,6 +58,14 @@ export function isTurnMetrics(value: unknown): value is TurnMetrics {
     isNonNegativeInteger(value.toolDurationMs) &&
     (value.averageTimeToFirstTokenMs === undefined ||
       isNonNegativeInteger(value.averageTimeToFirstTokenMs)) &&
+    (value.firstRequestUsage === undefined ||
+      isTokenUsage(value.firstRequestUsage)) &&
+    (value.firstRequestAfterLoad === undefined ||
+      typeof value.firstRequestAfterLoad === "boolean") &&
+    (value.backgroundCompactionUsage === undefined ||
+      isTokenUsage(value.backgroundCompactionUsage)) &&
+    (value.discardedCompactionUsage === undefined ||
+      isTokenUsage(value.discardedCompactionUsage)) &&
     (value.latency === undefined || isTurnLatency(value.latency))
   )
 }
@@ -73,6 +85,7 @@ function isTurnLatency(value: unknown): value is TurnLatency {
     "firstToolMs",
     "warmupMs",
     "warmupOverlapMs",
+    "compactionWaitMs",
   ]
   return (
     isRecord(value) &&

@@ -6,7 +6,11 @@ import {
   type JsonObject,
   type JsonValue,
 } from "../../kernel/index.ts"
-import { AssetMediaError, prepareProviderMedia } from "../models/asset-media.ts"
+import {
+  AssetMediaError,
+  MediaBudgetError,
+  prepareProviderMedia,
+} from "../models/asset-media.ts"
 import {
   BedrockProtocolError,
   readBedrockConverseStream,
@@ -124,7 +128,7 @@ async function* streamBedrock(
       0,
     )
     if (imageCount > MAX_IMAGES)
-      throw new AssetMediaError(
+      throw new MediaBudgetError(
         "Nova inline requests support at most 5 image occurrences. Send fewer images; originals have not been changed.",
       )
     if (
@@ -227,7 +231,7 @@ async function* streamBedrock(
       )
     }
     if (jsonRequestByteLength(body, MAX_BODY_BYTES) === undefined)
-      throw new AssetMediaError(
+      throw new MediaBudgetError(
         "Nova request exceeds the 25 MB encoded JSON budget. Send fewer images or less history; originals have not been changed.",
       )
     stage = "connect"
@@ -398,6 +402,9 @@ async function* streamBedrock(
         ...(cause instanceof BedrockProtocolError ||
         (stage === "request_build" && cause instanceof AssetMediaError)
           ? { providerMessage: cause.message }
+          : {}),
+        ...(cause instanceof MediaBudgetError
+          ? { providerCode: cause.code }
           : {}),
         serverShouldRetry: false,
       }),

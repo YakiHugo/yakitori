@@ -32,11 +32,16 @@ import { answerTextParts } from "../protocol/model-output.ts"
 import type { AgentModelOverrides } from "./agent-model-selection.ts"
 import { readAssetSource } from "./models/asset-media.ts"
 import {
-  type BackgroundCompaction,
+  CompactionPreparation,
   canCompactPrefix,
   createBackgroundCompaction,
 } from "./background-compaction.ts"
 import { buildCompactionRequest, isContextOverflowError } from "./compaction.ts"
+import {
+  isMediaBudgetFailure,
+  mediaBudgetCheckpoint,
+  withCheckpointResources,
+} from "./compaction-media.ts"
 import {
   type CompactionRunInput,
   compactLiveHistory,
@@ -72,7 +77,6 @@ import {
 } from "./models/model-history.ts"
 import { prepareModelMedia } from "./models/model-media.ts"
 import type { ModelClientSession } from "./models/model-provider.ts"
-import { estimateModelRequestBudget } from "./models/model-request-budget.ts"
 import { prepareModelRequestPlan } from "./models/model-request-plan.ts"
 import { modelRoutingRequirements } from "./models/model-routing-requirements.ts"
 import { consumeModelWarmup } from "./models/model-warmup.ts"
@@ -109,7 +113,11 @@ import {
   completedResponseItems,
   throwIfAborted,
 } from "./model-stream-consumer.ts"
-import { assessModelRequest } from "./model-request-preflight.ts"
+import {
+  assessModelRequest,
+  estimateCheckpointTokens,
+  stepMediaOptions,
+} from "./model-request-preflight.ts"
 import { RepeatedToolCalls } from "./repeated-tool-calls.ts"
 // Follow grok-build's bounded Length salvage, enabled by default in Yakitori.
 // Ordinary tool progress has no step limit. Unlike grok's adapters, Yakitori
@@ -138,6 +146,7 @@ export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
   const model = options.model ?? "scripted"
   const toolExecutionGate = createToolExecutionGate(options.onActiveToolCount)
   const { ensureSessionHooks, lifecycle } = createTurnHooks(options)
+  let firstSampling = true
   return {
     async dispose() {
       const lifecycleResults = await Promise.allSettled([lifecycle()])
@@ -285,6 +294,12 @@ export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
               input,
               context,
               modelSession,
+              beginSampling() {
+                const loaded =
+                  firstSampling && snapshot.context.history.length > 0
+                firstSampling = false
+                return loaded
+              },
               control: {
                 signal: execution.signal,
                 takeSteering: () => session.takeSteering(execution),
@@ -396,6 +411,7 @@ async function executeTurn(input: {
   readonly session: Session
   readonly execution: ExecutionContext
   readonly modelSession: ModelClientSession | undefined
+  readonly beginSampling: () => boolean
   readonly input: TurnInput
   readonly context: TurnContextItem
   readonly control: TurnControl
@@ -474,19 +490,25 @@ async function executeTurn(input: {
       )
       return true
     }
-    return await executeTurnModelLoop(
-      input,
-      turn,
-      stream,
-      modelSession,
-      admitInitialInput,
-      {
-        startedAt: processorStartedAt,
-        get admittedAt() {
-          return admittedAt
+    const background: { current?: CompactionPreparation } = {}
+    try {
+      return await executeTurnModelLoop(
+        input,
+        turn,
+        stream,
+        modelSession,
+        background,
+        admitInitialInput,
+        {
+          startedAt: processorStartedAt,
+          get admittedAt() {
+            return admittedAt
+          },
         },
-      },
-    )
+      )
+    } finally {
+      await background.current?.settle(true)
+    }
   } catch (error) {
     if (input.signal.aborted || isAbortError(error)) {
       try {
@@ -515,6 +537,7 @@ async function executeTurnModelLoop(
   turn: ReturnType<typeof createTurnContext>,
   stream: StreamFn,
   modelSession: ModelClientSession | undefined,
+  background: { current?: CompactionPreparation },
   admitInitialInput: () => Promise<boolean>,
   timing: Readonly<{ startedAt: number; admittedAt: number | undefined }>,
 ): Promise<TurnCompletion | undefined> {
@@ -524,6 +547,7 @@ async function executeTurnModelLoop(
   const metadata = input.session.executionSnapshot(input.execution).metadata
   const latency: { -readonly [K in keyof TurnLatency]: TurnLatency[K] } = {
     setupMs: Math.max(0, Date.now() - timing.startedAt),
+    compactionWaitMs: 0,
     backgroundCompactionMs: 0,
     backgroundCompactionOverlapMs: 0,
     backgroundCompactionsApplied: 0,
@@ -559,9 +583,51 @@ async function executeTurnModelLoop(
   let continuationReminderNeeded = true
   let continuationNeedsCompaction = false
   const answerItemIds: string[] = []
-  const finish = (reason?: TurnCompletion["reason"]): TurnCompletion => {
+  const backgroundUsage: ModelUsage[] = []
+  const discardedUsage: ModelUsage[] = []
+  let firstRequestUsage: TokenUsage | undefined
+  let firstRequestAfterLoad = false
+  let preparedThisCycle = false
+  const settlePreparation = async (discard: boolean) => {
+    const job = background.current
+    if (!job) return
+    delete background.current
+    const stop = input.session.observeSteering(input.execution, () =>
+      job.controller.abort(),
+    )
+    const startedAt = Date.now()
+    try {
+      const candidate = await job.settle(discard)
+      const end = job.finishedAt ?? Date.now()
+      latency.backgroundCompactionMs += Math.max(0, end - job.startedAt)
+      latency.backgroundCompactionOverlapMs += Math.max(
+        0,
+        Math.min(end, job.toolsDrainedAt ?? startedAt) - job.startedAt,
+      )
+      latency.compactionWaitMs =
+        (latency.compactionWaitMs ?? 0) + Math.max(0, end - startedAt)
+      backgroundUsage.push(...job.usage)
+      if (!candidate) {
+        latency.backgroundCompactionsDiscarded++
+        discardedUsage.push(...job.usage)
+      }
+      return candidate
+    } finally {
+      stop()
+    }
+  }
+  const finish = async (
+    reason?: TurnCompletion["reason"],
+  ): Promise<TurnCompletion> => {
+    await settlePreparation(true)
+    const prepared = aggregateTokenUsage(backgroundUsage)
+    const discarded = aggregateTokenUsage(discardedUsage)
     input.session.recordTurnMetrics(input.execution, {
       modelCalls: modelCalls + compactionModelCalls + warmupModelCalls,
+      ...(firstRequestUsage ? { firstRequestUsage } : {}),
+      firstRequestAfterLoad,
+      ...(prepared ? { backgroundCompactionUsage: prepared } : {}),
+      ...(discarded ? { discardedCompactionUsage: discarded } : {}),
       toolCalls,
       modelDurationMs,
       toolDurationMs,
@@ -594,21 +660,47 @@ async function executeTurnModelLoop(
       timeToFirstTokenSamples += 1
     }
   }
-  let preparedCompaction: BackgroundCompaction | undefined
+  let sampledThrough: string | undefined
+  async function checkpointMedia(
+    history: readonly ResponseItemEnvelope[],
+    olderOnly: boolean,
+  ) {
+    const checkpoint = mediaBudgetCheckpoint(
+      history,
+      sampledThrough,
+      input.input.submissionId,
+      input.options.rolloutAssets,
+      olderOnly,
+    )
+    if (!checkpoint) return false
+    await settlePreparation(true)
+    const startedAt = Date.now()
+    throwIfAborted(input.signal)
+    if (!(await input.session.checkpointHistory(input.execution, checkpoint)))
+      return false
+    const item: StartedExecutionItem = {
+      type: "context_compaction",
+      itemId: createCompactionId(),
+    }
+    input.session.emitItemStarted(input.execution, item)
+    await input.session.recordItemCompletions(input.execution, [
+      completeCompactionItem(item, "completed"),
+    ])
+    latency.compactionWaitMs =
+      (latency.compactionWaitMs ?? 0) + Math.max(0, Date.now() - startedAt)
+    preparedThisCycle = false
+    return true
+  }
   let compactedAtModelCall = -1
   const pendingContextInputs = [input.input]
   const pendingSteering: TurnInput[] = []
   let previousDiagnostics = new Set<string>()
   for (;;) {
     let step: StepContext | undefined
+    let samplingPrefix: readonly ResponseItemEnvelope[] | undefined
     const pendingTools: Promise<PromiseSettledResult<void>>[] = []
     let resultBatch = new ToolResultBatch()
     let pendingToolBatches = 0
-    let backgroundWork: Promise<void> | undefined
-    let backgroundFailure: { cause: unknown } | undefined
-    let backgroundStartedAt: number | undefined
-    let backgroundEndedAt: number | undefined
-    const backgroundAbort = new AbortController()
     let warmupStartedAt: number | undefined
     let warmupEndedAt: number | undefined
     let warmupController: AbortController | undefined
@@ -738,8 +830,24 @@ async function executeTurnModelLoop(
         currentInputIndex >= 0
           ? beforeStep.context.history.slice(0, currentInputIndex)
           : beforeStep.context.history
+      let sharedPdfLimit = false
+      const mediaOptions = {
+        ...stepMediaOptions(step, input.options.rolloutAssets, input.signal),
+        onSharedPdfLimit() {
+          sharedPdfLimit = true
+        },
+      }
+      const preflightSource = completeToolCallHistory(
+        compactionHistory.map(historyMessageForRequest),
+        toolPlan.exposes,
+      )
+      const preparedMessages = await prepareModelMedia(
+        preflightSource,
+        mediaOptions,
+      )
       const admission = assessModelRequest({
         history: compactionHistory,
+        messages: preparedMessages,
         activeContextTokens:
           beforeStep.context.contextTokenHistoryAnchorTokens ??
           beforeStep.context.activeContextTokens,
@@ -779,14 +887,21 @@ async function executeTurnModelLoop(
         preparedContext.compactionKey,
         input.options.additionalInstructions,
       ])
-      if (preparedCompaction !== undefined) {
-        const candidate = preparedCompaction
-        preparedCompaction = undefined
-        if (
-          candidate.epoch === compactionEpoch &&
-          !input.signal.aborted &&
-          pendingSteering.length === 0
-        ) {
+      const job = background.current
+      const due = admission.shouldCompact || continuationNeedsCompaction
+      const stale =
+        job &&
+        (job.epoch !== compactionEpoch ||
+          pendingSteering.length > 0 ||
+          job.controller.signal.aborted ||
+          !isDeepStrictEqual(
+            compactionHistory.slice(0, job.prefix.length),
+            job.prefix,
+          ))
+      if (job && (stale || due || job.failure)) {
+        const candidate = await settlePreparation(Boolean(stale))
+        throwIfAborted(input.signal)
+        if (candidate && due) {
           const applied = await input.session.checkpointHistory(
             input.execution,
             {
@@ -798,6 +913,8 @@ async function executeTurnModelLoop(
           )
           if (applied) {
             latency.backgroundCompactionsApplied += 1
+            preparedThisCycle = false
+            continuationNeedsCompaction = false
             const item: StartedExecutionItem = {
               type: "context_compaction",
               itemId: createCompactionId(),
@@ -808,17 +925,12 @@ async function executeTurnModelLoop(
             ])
             const history = input.session.executionSnapshot(input.execution)
               .context.history
-            const tokens = estimateModelRequestBudget(
-              {
-                target: step.target,
-                system: [configuration.baseInstructions],
-                messages: history.map(({ item }) => item),
-                tools: step.toolRouter.modelDefinitions,
-                toolWireProtocol: step.toolWireProtocol,
-              },
-              step.imageTokenEstimator,
-              "history",
-            ).estimatedInputTokens
+            const tokens = await estimateCheckpointTokens(
+              history,
+              step,
+              input.options.rolloutAssets,
+              input.signal,
+            )
             await input.session.recordContextTokens(input.execution, {
               activeContextTokens: tokens,
               inputTokens: tokens,
@@ -832,8 +944,9 @@ async function executeTurnModelLoop(
             budget?.rearm(metadata.id)
             continue
           }
+          latency.backgroundCompactionsDiscarded += 1
+          discardedUsage.push(...job.usage)
         }
-        latency.backgroundCompactionsDiscarded += 1
       }
       const compactionRun: CompactionRunInput = {
         session: input.session,
@@ -897,6 +1010,7 @@ async function executeTurnModelLoop(
         },
       }
       if (input.input.manualCompact) {
+        const startedAt = Date.now()
         await input.session.recordModelContext(input.execution, {
           provider: step.target.provider,
           model: step.target.model,
@@ -914,6 +1028,10 @@ async function executeTurnModelLoop(
           throw new Error("There is no conversation history to compact.")
         input.session.recordTurnMetrics(input.execution, {
           modelCalls: compactionModelCalls,
+          latency: {
+            ...latency,
+            compactionWaitMs: Math.max(0, Date.now() - startedAt),
+          },
           toolCalls: 0,
           modelDurationMs,
           toolDurationMs: 0,
@@ -927,6 +1045,7 @@ async function executeTurnModelLoop(
         })
         return
       }
+      const handoffStartedAt = Date.now()
       if (
         await compactModelHandoff({
           ...compactionRun,
@@ -940,6 +1059,9 @@ async function executeTurnModelLoop(
           registry: input.toolRegistry,
         })
       ) {
+        latency.compactionWaitMs =
+          (latency.compactionWaitMs ?? 0) +
+          Math.max(0, Date.now() - handoffStartedAt)
         compactedAtModelCall = modelCalls
         continue
       }
@@ -947,8 +1069,12 @@ async function executeTurnModelLoop(
         (admission.shouldCompact || continuationNeedsCompaction) &&
         compactedAtModelCall !== modelCalls
       ) {
+        const startedAt = Date.now()
         const compacted = await compactLiveHistory(compactionRun)
+        latency.compactionWaitMs =
+          (latency.compactionWaitMs ?? 0) + Math.max(0, Date.now() - startedAt)
         if (compacted) {
+          preparedThisCycle = false
           compactedAtModelCall = modelCalls
           continuationNeedsCompaction = false
           // The previous reminder may have been replaced by the checkpoint.
@@ -1095,15 +1221,7 @@ async function executeTurnModelLoop(
           // during the previous attempt did not authorize that attempt's tools.
           visibleFileObservations =
             createVisibleFileObservationsFromMessages(history)
-          return prepareModelMedia(history, {
-            target: executionStep.target,
-            imageCapabilities: executionStep.modelInfo,
-            deferImagePreparation: executionStep.deferImagePreparation,
-            rolloutAssets: input.options.rolloutAssets,
-            documentReading: executionStep.documentReading,
-            userDocumentReading: executionStep.userDocumentReading,
-            signal: input.signal,
-          })
+          return prepareModelMedia(history, mediaOptions)
         },
         target: step.target,
         cacheKey: configuration.promptCacheKey,
@@ -1113,15 +1231,9 @@ async function executeTurnModelLoop(
             ? []
             : [input.options.additionalInstructions]),
         ],
-        messages: await prepareModelMedia(messages, {
-          target: step.target,
-          imageCapabilities: step.modelInfo,
-          deferImagePreparation: step.deferImagePreparation,
-          rolloutAssets: input.options.rolloutAssets,
-          documentReading: step.documentReading,
-          userDocumentReading: step.userDocumentReading,
-          signal: input.signal,
-        }),
+        messages: isDeepStrictEqual(messages, preflightSource)
+          ? preparedMessages
+          : await prepareModelMedia(messages, mediaOptions),
         tools: toolPlan.modelDefinitions,
         toolWireProtocol: step.toolWireProtocol,
         ...(configuration.maxOutputTokens === undefined
@@ -1144,6 +1256,10 @@ async function executeTurnModelLoop(
             }),
       })
       const request = plan.request
+      // PDF projection already provides a page-selection notice for a new
+      // batch. Relieve pressure from older media first, if there is any.
+      if (sharedPdfLimit && (await checkpointMedia(stablePrefix, true)))
+        continue
       if (modelCalls === 0) {
         await input.session.recordModelContext(input.execution, {
           provider: step.target.provider,
@@ -1522,6 +1638,8 @@ async function executeTurnModelLoop(
       ])
       throwIfAborted(samplingSignal)
       modelCalls += 1
+      if (modelCalls === 1) firstRequestAfterLoad = input.beginSampling()
+      samplingPrefix = stablePrefix
       const response = await consumeModelStream({
         request: { ...request, signal: samplingSignal },
         discardOutput: (itemIds) => {
@@ -1594,6 +1712,18 @@ async function executeTurnModelLoop(
           const aggregate = aggregateTokenUsage(usages)
           if (aggregate !== undefined)
             await input.session.checkpointUsage(input.execution, aggregate)
+          if (modelCalls === 1 && usage.inputTokens !== undefined) {
+            firstRequestUsage ??= {
+              inputTokens: usage.inputTokens,
+              outputTokens: usage.outputTokens ?? 0,
+              ...(usage.cacheReadInputTokens === undefined
+                ? {}
+                : { cacheReadInputTokens: usage.cacheReadInputTokens }),
+              ...(usage.cacheWriteInputTokens === undefined
+                ? {}
+                : { cacheWriteInputTokens: usage.cacheWriteInputTokens }),
+            }
+          }
           const contextTokens =
             usage.activeContextTokens ??
             (usage.inputTokens === undefined
@@ -1617,6 +1747,8 @@ async function executeTurnModelLoop(
         }
       })
       input.setActiveStream(undefined)
+      sampledThrough = requestHistoryAnchorItemId
+      samplingPrefix = undefined
       throwIfAborted(samplingSignal)
 
       const calls = response.content.filter(
@@ -1724,167 +1856,204 @@ async function executeTurnModelLoop(
           (block): block is ModelToolCallBlock => block.type === "tool_call",
         ),
       )
-      // Reuse the now-idle model channel while tools run. Never prepare on
-      // native/opaque checkpoint providers or move side-effecting hooks into a
-      // speculative path. Start only once compaction is already due: awaiting
-      // unfinished preparation at handoff overlaps an otherwise serial wait,
-      // rather than adding speculative latency to an admitted next request.
-      // Foreground compaction remains the universal fallback.
+      // Predict one more step of similar growth. A prediction never admits a
+      // checkpoint. Only the next real preflight can do that.
       const afterResponse = input.session.executionSnapshot(
         input.execution,
       ).context
+      const pressure = assessModelRequest({
+        history: afterResponse.history,
+        messages: [
+          ...rawRequest.messages,
+          ...afterResponse.history
+            .slice(stablePrefix.length)
+            .map(historyMessageForRequest),
+        ],
+        activeContextTokens:
+          afterResponse.contextTokenHistoryAnchorTokens ??
+          afterResponse.activeContextTokens,
+        autoCompactPrefillTokens: afterResponse.autoCompactPrefillTokens,
+        historyAnchorItemId: afterResponse.contextTokenHistoryAnchorItemId,
+        baselineProvider: afterResponse.contextTokenProvider,
+        baselineModel: afterResponse.contextTokenModel,
+        step,
+      })
+      // Include the previous tool batch. Preflight alone already counted
+      // these images, so subtracting it would predict only model output.
+      const previousTokens =
+        beforeStep.context.contextTokenProvider === step.target.provider &&
+        beforeStep.context.contextTokenModel === step.target.model
+          ? beforeStep.context.contextTokenHistoryAnchorTokens
+          : undefined
+      const growth = Math.max(
+        0,
+        pressure.activeTokens - (previousTokens ?? admission.activeTokens),
+      )
       if (
         calls.length > 0 &&
         pendingToolBatches > 0 &&
+        !preparedThisCycle &&
+        background.current === undefined &&
         compactionStrategy === undefined &&
         input.options.hookRunner === undefined &&
         !lengthStopped &&
-        canCompactPrefix(stablePrefix) &&
-        assessModelRequest({
-          history: afterResponse.history,
-          activeContextTokens:
-            afterResponse.contextTokenHistoryAnchorTokens ??
-            afterResponse.activeContextTokens,
-          autoCompactPrefillTokens: afterResponse.autoCompactPrefillTokens,
-          historyAnchorItemId: afterResponse.contextTokenHistoryAnchorItemId,
-          baselineProvider: afterResponse.contextTokenProvider,
-          baselineModel: afterResponse.contextTokenModel,
-          step,
-        }).shouldCompact
+        (pressure.shouldCompact ||
+          (!budget?.limited && pressure.remainingTokens <= growth)) &&
+        canCompactPrefix(stablePrefix)
       ) {
-        const prefix = structuredClone(stablePrefix)
-        const signal = AbortSignal.any([input.signal, backgroundAbort.signal])
-        backgroundWork = (async () => {
-          const startedAt = Date.now()
-          backgroundStartedAt = startedAt
-          let firstTokenAt: number | undefined
-          let requestStartedAt: number | undefined
-          try {
-            const messages = await prepareModelMedia(
-              prefix.map(({ item }) => item),
-              {
-                target: step.target,
-                imageCapabilities: step.modelInfo,
-                deferImagePreparation: step.deferImagePreparation,
-                rolloutAssets: input.options.rolloutAssets,
-                documentReading: step.documentReading,
-                userDocumentReading: step.userDocumentReading,
-                signal,
-              },
-            )
-            requestStartedAt = Date.now()
-            const result = await consumeModelStream({
-              toolPolicy: step.modelInfo.toolPolicy,
-              request: buildCompactionRequest({
-                assets: {
-                  read: (source, signal) =>
-                    readAssetSource(
-                      source,
-                      input.options.rolloutAssets,
-                      signal,
-                    ),
-                  ...(input.options.assetUrl === undefined
-                    ? {}
-                    : { url: input.options.assetUrl }),
-                },
-                source: [{ messages }],
-                target: step.target,
-                baseInstructions: configuration.baseInstructions,
-                cacheKey: configuration.promptCacheKey,
-                ...(configuration.maxOutputTokens === undefined
-                  ? {}
-                  : { maxOutputTokens: configuration.maxOutputTokens }),
-                signal,
-              }),
-              stream,
-              recordModelAttempt: (attempt) =>
-                input.session.recordModelAttempt(input.execution, attempt),
-              ...(wireApi === undefined ? {} : { wireApi }),
-              emitWarning: (message, diagnostic) =>
-                input.session.emitWarning(input.execution, message, diagnostic),
-              onOperationalFailure: input.options.onOperationalFailure,
-              onFirstToken() {
-                firstTokenAt ??= Date.now()
-              },
-              async onUsage(usage) {
-                usages.push(usage)
-                const aggregate = aggregateTokenUsage(usages)
-                if (aggregate !== undefined)
-                  await input.session.checkpointUsage(
-                    input.execution,
-                    aggregate,
-                  )
-                budget?.recordUsage(usage)
-              },
-              setActiveStream: input.setActiveStream,
-            })
-            if (
-              result.stopReason !== ModelStopReason.EndTurn ||
-              result.incompleteToolCalls ||
-              result.content.some(
-                (block) => block.type !== "text" && block.type !== "reasoning",
+        const prefix = stablePrefix
+        preparedThisCycle = true
+        background.current = new CompactionPreparation(
+          compactionEpoch,
+          prefix,
+          async (preparation) => {
+            const signal = AbortSignal.any([
+              input.signal,
+              preparation.controller.signal,
+            ])
+            let firstTokenAt: number | undefined
+            let requestStartedAt: number | undefined
+            let channel: ModelClientSession | undefined
+            try {
+              // Never share the foreground iterator, socket or retry state.
+              channel = input.options.modelClient?.startTurn(
+                executionStep.target.provider,
+                resolveModelRequestPolicy(
+                  input.context.configuration.modelTransport,
+                  executionStep.target.provider,
+                ),
               )
-            )
-              return
-            const summary = result.content
-              .flatMap((block) => (block.type === "text" ? [block.text] : []))
-              .join("")
-              .trim()
-            if (summary.length === 0 || signal.aborted) return
-            const checkpoint = createCompactionReplacementHistory({
-              summary,
-            })[0]
-            if (checkpoint === undefined) return
-            preparedCompaction = createBackgroundCompaction({
-              prefix,
-              epoch: compactionEpoch,
-              summary,
-              checkpoint: envelope(input.input.submissionId, checkpoint),
-            })
-          } catch (error) {
-            if (error instanceof TaskCleanupError)
-              backgroundFailure = { cause: error }
-            else if (!signal.aborted && !isAbortError(error)) {
               if (
-                error instanceof ModelFailureError ||
-                isContextOverflowError(error)
-              ) {
-                // Operational provider failures leave the source untouched;
-                // ordinary foreground compaction can retry at the checkpoint.
-                reportOperationalFailure(input.options.onOperationalFailure, {
-                  operation: "compact",
-                  cause: error,
-                })
-              } else {
-                // Persistence and invariant failures must not be hidden by the
-                // optimization. Capture immediately to avoid an unhandled
-                // rejection while tools drain, then fail at the safe boundary.
-                backgroundFailure = { cause: error }
-              }
-            }
-          } finally {
-            backgroundEndedAt = Date.now()
-            latency.backgroundCompactionMs += Math.max(
-              0,
-              backgroundEndedAt - startedAt,
-            )
-            if (preparedCompaction === undefined)
-              latency.backgroundCompactionsDiscarded += 1
-            if (requestStartedAt !== undefined)
-              onCompactionModelTiming(
-                Date.now() - requestStartedAt,
-                firstTokenAt === undefined
-                  ? undefined
-                  : firstTokenAt - requestStartedAt,
+                channel &&
+                (channel === modelSession ||
+                  channel.continuationScope !==
+                    modelSession?.continuationScope ||
+                  channel.wireApi !== wireApi ||
+                  channel.serviceId !== modelSession?.serviceId ||
+                  channel.compactionStrategy !== undefined)
               )
-            input.setActiveStream(undefined)
-          }
-        })()
+                return
+              requestStartedAt = Date.now()
+              const result = await consumeModelStream({
+                toolPolicy: executionStep.modelInfo.toolPolicy,
+                request: buildCompactionRequest({
+                  assets: {
+                    read: (source, signal) =>
+                      readAssetSource(
+                        source,
+                        input.options.rolloutAssets,
+                        signal,
+                      ),
+                    ...(input.options.assetUrl === undefined
+                      ? {}
+                      : { url: input.options.assetUrl }),
+                  },
+                  source: [{ messages: rawRequest.messages }],
+                  target: executionStep.target,
+                  baseInstructions: configuration.baseInstructions,
+                  cacheKey: configuration.promptCacheKey,
+                  ...(configuration.maxOutputTokens === undefined
+                    ? {}
+                    : { maxOutputTokens: configuration.maxOutputTokens }),
+                  signal,
+                }),
+                stream: channel?.stream ?? stream,
+                recordModelAttempt: (attempt) =>
+                  input.session.recordModelAttempt(input.execution, attempt),
+                ...(wireApi === undefined ? {} : { wireApi }),
+                emitWarning: (message, diagnostic) =>
+                  input.session.emitWarning(
+                    input.execution,
+                    message,
+                    diagnostic,
+                  ),
+                onOperationalFailure: input.options.onOperationalFailure,
+                onFirstToken() {
+                  firstTokenAt ??= Date.now()
+                },
+                async onUsage(usage) {
+                  preparation.usage.push(usage)
+                  usages.push(usage)
+                  const aggregate = aggregateTokenUsage(usages)
+                  if (aggregate !== undefined)
+                    await input.session.checkpointUsage(
+                      input.execution,
+                      aggregate,
+                    )
+                  budget?.recordUsage(usage)
+                },
+                setActiveStream() {},
+              })
+              if (
+                result.stopReason !== ModelStopReason.EndTurn ||
+                result.incompleteToolCalls ||
+                result.content.some(
+                  (block) =>
+                    block.type !== "text" && block.type !== "reasoning",
+                )
+              )
+                return
+              const text = result.content
+                .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                .join("")
+                .trim()
+              if (text.length === 0 || signal.aborted) return
+              const summary = withCheckpointResources(
+                text,
+                prefix,
+                input.options.rolloutAssets,
+                metadata.rolloutId,
+                toolHistoryOutputBudget(configuration).maxBytes,
+              )
+              const checkpoint = createCompactionReplacementHistory({
+                summary,
+              })[0]
+              if (checkpoint === undefined) return
+              return createBackgroundCompaction({
+                prefix,
+                epoch: compactionEpoch,
+                summary,
+                checkpoint: envelope(input.input.submissionId, checkpoint),
+              })
+            } catch (error) {
+              if (error instanceof TaskCleanupError) throw error
+              if (!signal.aborted && !isAbortError(error)) {
+                if (
+                  error instanceof ModelFailureError ||
+                  error instanceof ModelNotConfiguredError ||
+                  isContextOverflowError(error)
+                ) {
+                  // Operational provider failures leave the source untouched;
+                  // ordinary foreground compaction can retry at the checkpoint.
+                  reportOperationalFailure(input.options.onOperationalFailure, {
+                    operation: "compact",
+                    cause: error,
+                  })
+                } else {
+                  // Persistence and invariant failures must not be hidden by the
+                  // optimization. Capture immediately to avoid an unhandled
+                  // rejection while tools drain, then fail at the safe boundary.
+                  throw error
+                }
+              }
+            } finally {
+              if (requestStartedAt !== undefined)
+                onCompactionModelTiming(
+                  Date.now() - requestStartedAt,
+                  firstTokenAt === undefined
+                    ? undefined
+                    : firstTokenAt - requestStartedAt,
+                )
+              if (channel && channel !== modelSession)
+                await settleTaskResources(() => channel?.close())
+            }
+          },
+        )
       }
       if (
         calls.length > 0 &&
         pendingToolBatches > 0 &&
-        backgroundWork === undefined &&
+        background.current === undefined &&
         !warmupStarted &&
         modelSession?.warmup !== undefined
       ) {
@@ -1926,13 +2095,8 @@ async function executeTurnModelLoop(
         if (outcome.status === "rejected") throw outcome.reason
       }
       const toolsDrainedAt = Date.now()
-      await backgroundWork
-      if (backgroundFailure !== undefined) throw backgroundFailure.cause
-      if (backgroundStartedAt !== undefined && backgroundEndedAt !== undefined)
-        latency.backgroundCompactionOverlapMs += Math.max(
-          0,
-          Math.min(toolsDrainedAt, backgroundEndedAt) - backgroundStartedAt,
-        )
+      if (background.current && pressure.shouldCompact)
+        background.current.toolsDrainedAt ??= toolsDrainedAt
       // A speculative preparation must never delay the next request. Abort
       // pending I/O immediately; completed warmups retain their cached prefix.
       warmupController?.abort()
@@ -2055,6 +2219,15 @@ async function executeTurnModelLoop(
       return finish(reason)
     } catch (error) {
       if (
+        samplingPrefix &&
+        !input.signal.aborted &&
+        !samplingAbort.signal.aborted &&
+        pendingTools.length === 0 &&
+        isMediaBudgetFailure(error)
+      ) {
+        if (await checkpointMedia(samplingPrefix, false)) continue
+      }
+      if (
         samplingAbort.signal.aborted &&
         !input.signal.aborted &&
         isAbortError(error)
@@ -2092,15 +2265,11 @@ async function executeTurnModelLoop(
       throw error
     } finally {
       stopObservingSteering?.()
-      backgroundAbort.abort()
       warmupController?.abort()
-      await backgroundWork
       await warmupWork
       const stoppedTools = await Promise.all(pendingTools)
       await settleTaskResources(async () => {
         await step?.toolRouter.release()
-        if (backgroundFailure?.cause instanceof TaskCleanupError)
-          throw backgroundFailure.cause
         const failedStop = stoppedTools.find(
           (result) =>
             result.status === "rejected" &&
@@ -2170,8 +2339,14 @@ function aggregateTokenUsage(
     (total, usage) => ({
       inputTokens: total.inputTokens + (usage.inputTokens ?? 0),
       outputTokens: total.outputTokens + (usage.outputTokens ?? 0),
-      cacheReadInputTokens:
-        (total.cacheReadInputTokens ?? 0) + (usage.cacheReadInputTokens ?? 0),
+      ...(total.cacheReadInputTokens === undefined &&
+      usage.cacheReadInputTokens === undefined
+        ? {}
+        : {
+            cacheReadInputTokens:
+              (total.cacheReadInputTokens ?? 0) +
+              (usage.cacheReadInputTokens ?? 0),
+          }),
       cacheWriteInputTokens:
         (total.cacheWriteInputTokens ?? 0) + (usage.cacheWriteInputTokens ?? 0),
       ...(usage.activeContextTokens === undefined

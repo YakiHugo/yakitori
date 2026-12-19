@@ -1,4 +1,3 @@
-import type { RolloutAssetReference } from "../../protocol/asset-types.ts"
 import type {
   ModelMessage,
   ModelTarget,
@@ -11,8 +10,6 @@ import {
   catalogModelCapabilities,
   type ModelCapabilities,
 } from "./model-catalog.ts"
-
-const TOOL_IMAGE_CONTEXT_SAFETY_LIMIT = 4
 
 export type ModelImageAdaptation = Readonly<{
   messages: readonly ModelMessage[]
@@ -27,50 +24,23 @@ export function adaptImagesForModel(
     ModelCapabilities,
     "imageDetailModes" | "inputModalities"
   > = catalogModelCapabilities(target),
-  resolveRolloutImagePath?: (reference: RolloutAssetReference) => string,
 ): ModelImageAdaptation {
   const supportsImages = capabilities.inputModalities.includes("image")
   const supportsOriginal = capabilities.imageDetailModes.includes("original")
   const shouldDowngradeOriginal = supportsImages && !supportsOriginal
   let omittedImageCount = 0
   let downgradedOriginalCount = 0
-  let earlierToolImages =
-    messages.reduce(
-      (count, message) =>
-        message.role === "tool"
-          ? count +
-            message.content.filter((block) => block.type === "image").length
-          : count,
-      0,
-    ) - TOOL_IMAGE_CONTEXT_SAFETY_LIMIT
-
+  // Adapt each image independently. New results must not move a cutoff
+  // through the already sampled prefix or hide part of their own batch.
   const adaptContent = <
     T extends ModelUserContentBlock | ModelToolContentBlock,
   >(
     blocks: readonly T[],
-    isToolResult: boolean,
   ): readonly (T | ModelImageBlock | ModelTextBlock)[] => {
     let changed = false
     let downgradedOriginal = false
     const content = blocks.map((block) => {
       if (block.type !== "image") return block
-      if (isToolResult && earlierToolImages > 0) {
-        earlierToolImages -= 1
-        omittedImageCount += 1
-        changed = true
-        const reference = block.file
-        const path =
-          reference !== undefined && "path" in reference
-            ? (resolveRolloutImagePath?.(reference) ?? reference.path)
-            : undefined
-        return {
-          type: "text" as const,
-          text:
-            path === undefined
-              ? "[Earlier tool screenshot omitted from request context to bound payload size. No local file path is available; do not claim to see omitted images.]"
-              : `[Earlier tool screenshot omitted from request context to bound payload size (saved at ${path}). Call view_image if you need to re-inspect it; do not claim to see omitted images.]`,
-        }
-      }
       if (!supportsImages) {
         omittedImageCount += 1
         changed = true
@@ -98,7 +68,7 @@ export function adaptImagesForModel(
   }
   const adapted = messages.map((message): ModelMessage => {
     if (message.role === "user" || message.role === "tool") {
-      const content = adaptContent(message.content, message.role === "tool")
+      const content = adaptContent(message.content)
       return content === message.content ? message : { ...message, content }
     }
     return message
