@@ -251,7 +251,9 @@ export function createToolRegistry(
         ...eligible.filter(([, entry]) => entry.source.kind === "trusted"),
         ...eligible
           .filter(([, entry]) => entry.source.kind === "external")
-          .sort(([left], [right]) => left.localeCompare(right)),
+          .sort(([left], [right]) =>
+            left < right ? -1 : left > right ? 1 : 0,
+          ),
       ])
       const deferred = [...selected.values()].filter(
         (entry) => entry.exposure === "deferred",
@@ -261,7 +263,7 @@ export function createToolRegistry(
       const deferredDocuments = deferred.map((entry) => ({
         definition: deepFreeze({
           ...definitionForMode(
-            snapshotDefinition(entry.runtime),
+            snapshotDefinition(entry),
             options.customToolMode,
           ),
           deferLoading: true,
@@ -317,10 +319,7 @@ export function createToolRegistry(
       const definitionSnapshot = new Map(
         [...snapshot].map(([name, entry]) => [
           name,
-          definitionForMode(
-            snapshotDefinition(entry.runtime),
-            options.customToolMode,
-          ),
+          definitionForMode(snapshotDefinition(entry), options.customToolMode),
         ]),
       )
       const definitions = [...snapshot.values()]
@@ -773,8 +772,31 @@ function validateCustomTool(tool: RuntimeTool): void {
   }
 }
 
-function snapshotDefinition(tool: RuntimeTool): ModelToolDefinition {
-  return deepFreeze(structuredClone(toDefinition(tool)))
+// A refreshed external catalog can enumerate equivalent JSON objects in a
+// different order. Arrays (including enums and tuple schemas) keep their order.
+function orderedSchema(
+  schema: RuntimeTool["inputSchema"],
+): RuntimeTool["inputSchema"] {
+  function ordered(value: JsonValue): JsonValue {
+    if (value === null || typeof value !== "object") return value
+    return Array.isArray(value)
+      ? value.map(ordered)
+      : orderedSchema(value as RuntimeTool["inputSchema"])
+  }
+  return Object.fromEntries(
+    Object.entries(schema)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, value]) => [key, ordered(value)]),
+  )
+}
+
+function snapshotDefinition(entry: RegisteredTool): ModelToolDefinition {
+  const definition = structuredClone(toDefinition(entry.runtime))
+  return deepFreeze(
+    entry.source.kind === "external"
+      ? { ...definition, inputSchema: orderedSchema(definition.inputSchema) }
+      : definition,
+  )
 }
 
 function snapshotRuntime(tool: RuntimeTool): RuntimeTool {

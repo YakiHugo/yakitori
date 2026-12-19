@@ -25,6 +25,7 @@ export type DocumentReadingCapabilities = Readonly<{
 export function createNativePdfBudget(
   limits: DocumentReadingCapabilities["nativePdfLimits"],
   imageOccurrences = 0,
+  onSharedLimit?: () => void,
 ) {
   let bytes = 0
   let pages = 0
@@ -40,25 +41,34 @@ export function createNativePdfBudget(
     if (
       limits.maxRequestBytes !== undefined &&
       bytes + sizeBytes > limits.maxRequestBytes
-    )
+    ) {
+      if (sizeBytes <= limits.maxRequestBytes) onSharedLimit?.()
       return "the combined PDF request size limit was exceeded"
+    }
     if (
       limits.maxRequestPages !== undefined &&
       pages + totalPages > limits.maxRequestPages
-    )
+    ) {
+      if (totalPages <= limits.maxRequestPages) onSharedLimit?.()
       return "the combined PDF request page limit was exceeded"
+    }
     if (
       limits.maxRequestMediaUnits !== undefined &&
       imageOccurrences + pages + totalPages > limits.maxRequestMediaUnits
-    )
+    ) {
+      if (totalPages <= limits.maxRequestMediaUnits) onSharedLimit?.()
       return limits.mediaLimitIsConservative
         ? `Yakitori's conservative ${limits.maxRequestMediaUnits}-unit image/PDF-page admission limit for an unverified model was exceeded`
         : `the combined ${limits.maxRequestMediaUnits}-unit image/PDF-page request limit was exceeded`
+    }
     if (
       limits.maxInlineBytes !== undefined &&
       inlineBytes + 4 * Math.ceil(sizeBytes / 3) > limits.maxInlineBytes
-    )
+    ) {
+      if (4 * Math.ceil(sizeBytes / 3) <= limits.maxInlineBytes)
+        onSharedLimit?.()
       return "the inline PDF payload limit was exceeded"
+    }
   }
   return {
     check,

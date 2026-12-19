@@ -45,7 +45,7 @@ afterEach(async () => {
 })
 
 describe("durable Turn execution contracts", () => {
-  it("keeps screenshots in the rollout after aging them out of model requests", async () => {
+  it("appends screenshots without rewriting any previous model input or losing the originals", async () => {
     const screenshotCalls = [
       "first",
       "second",
@@ -62,6 +62,12 @@ describe("durable Turn execution contracts", () => {
         ] satisfies ModelContentBlock[],
       })),
       { content: [{ type: "text", text: "done" }] },
+      {
+        assertRequest(request) {
+          expect(request.compaction).toBe("local")
+        },
+        content: [{ type: "text", text: "User asked for screenshots." }],
+      },
     ])
     const image = pngImageBytes()
     const runtime = await createRuntime(provider.stream, [
@@ -128,8 +134,15 @@ describe("durable Turn execution contracts", () => {
           message.content.some((block) => block.type === "image"),
         )
         .map((message) => message.toolCallId),
-    ).toEqual(["third", "fourth", "fifth", "sixth"])
-    for (const toolCallId of ["first", "second"]) {
+    ).toEqual(screenshotCalls)
+    for (const [index, request] of provider.requests.entries()) {
+      const previous = provider.requests[index - 1]
+      if (previous)
+        expect(request.messages.slice(0, previous.messages.length)).toEqual(
+          previous.messages,
+        )
+    }
+    for (const toolCallId of screenshotCalls) {
       const path = join(
         runtime.root,
         "files",
@@ -138,13 +151,6 @@ describe("durable Turn execution contracts", () => {
         toolCallId,
         "capture.png",
       )
-      expect(
-        requestResults.find((message) => message.toolCallId === toolCallId)
-          ?.content,
-      ).toContainEqual({
-        type: "text",
-        text: `[Earlier tool screenshot omitted from request context to bound payload size (saved at ${path}). Call view_image if you need to re-inspect it; do not claim to see omitted images.]`,
-      })
       expect(await readFile(path)).toEqual(image)
     }
     expect(
@@ -156,6 +162,122 @@ describe("durable Turn execution contracts", () => {
           : [],
       ),
     ).toEqual(screenshotCalls)
+    await thread.compact("checkpoint")
+    await throughTerminal(thread)
+    const summaryRequest = provider.requests.at(-1)
+    expect(
+      summaryRequest?.messages.filter((message) => message.role === "tool"),
+    ).toEqual(requestResults)
+    const checkpoint = thread
+      .snapshot()
+      .context.history.find(({ item }) => item.role === "compaction")?.item
+    assert(checkpoint?.role === "compaction" && checkpoint.mode === "summary")
+    for (const id of screenshotCalls)
+      expect(checkpoint.text).toContain(
+        join(runtime.root, "files", thread.id, "tools", id, "capture.png"),
+      )
+  })
+
+  it("checkpoints old media first and gives the model paths for an unsendable new batch without rerunning tools", async () => {
+    const calls: string[] = []
+    const provider = createFauxProvider([
+      ...["old", "new", "large"].map((id) => ({
+        stopReason: ModelStopReason.ToolUse,
+        content: [
+          { type: "tool_call", name: "capture", id, input: {} },
+        ] satisfies ModelContentBlock[],
+      })),
+      { content: [{ type: "text", text: "done" }] },
+    ])
+    const limited: StreamFn = async function* (request) {
+      const images = request.messages.flatMap((item) =>
+        item.role === "tool"
+          ? item.content.filter((block) => block.type === "image")
+          : [],
+      )
+      if (images.length > 3) {
+        yield {
+          type: "failure",
+          failure: {
+            stage: "request_build",
+            kind: "invalid_request",
+            providerCode: "media_budget_exceeded",
+            message: "aggregate media limit",
+            wireApi: "openai_chat_completions",
+            provider: "faux",
+          },
+        }
+        return
+      }
+      yield* provider.stream(request)
+    }
+    const runtime = await createRuntime(limited, [
+      {
+        ...tool("capture"),
+        async execute(_input, context) {
+          const { toolCallId, rolloutId, rolloutAssets } = context
+          assert(toolCallId && rolloutId && rolloutAssets)
+          calls.push(toolCallId)
+          const bytes = pngImageBytes()
+          const saved = await rolloutAssets.saveToolFile(
+            rolloutId,
+            toolCallId,
+            "page.png",
+            bytes,
+          )
+          return {
+            ok: true,
+            output: {},
+            content: "",
+            presentation: mediaPresentation({
+              content: Array.from(
+                { length: toolCallId === "large" ? 4 : 2 },
+                () => ({
+                  type: "image" as const,
+                  file: saved.reference,
+                  sizeBytes: bytes.length,
+                  mediaType: "image/png" as const,
+                }),
+              ),
+            }),
+          }
+        },
+      },
+    ])
+    const thread = await runtime.createThread()
+    await thread.startIfIdle(input("Read images", "media_turn"))
+    const journal = await assertDurableTerminal(
+      runtime.root,
+      thread.id,
+      "media_turn",
+      "completed",
+      await throughTerminal(thread),
+    )
+    expect(calls).toEqual(["old", "new", "large"])
+    const after = provider.requests[2]?.messages.filter(
+      (item) => item.role === "tool",
+    )
+    expect(after?.[0]?.content[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("old/page.png"),
+    })
+    expect(after?.[1]?.content.map((part) => part.type)).toEqual([
+      "image",
+      "image",
+    ])
+    const last = JSON.stringify(provider.requests.at(-1)?.messages)
+    expect(last).toContain("large/page.png")
+    expect(last).toContain("smaller batches")
+    expect(
+      journal.filter(({ item }) => item.type === "compacted"),
+    ).toHaveLength(3)
+    expect(
+      journal.flatMap(({ item }) =>
+        item.type === "response_item" && item.item.item.role === "tool"
+          ? item.item.item.content.filter((part) => part.type === "image")
+          : [],
+      ),
+    ).toHaveLength(8)
   })
 
   it("interrupts uncooperative readiness without executing the tool or publishing a second terminal", async () => {
@@ -569,19 +691,26 @@ describe("durable Turn execution contracts", () => {
           })
         },
         content: [{ type: "text", text: "already applied" }],
+        usage: { inputTokens: 100, outputTokens: 3, cacheReadInputTokens: 75 },
       },
     ])
     const reopened = await createRuntime(next.stream)
     const resumed = await reopened.manager.resumeThread(thread.id)
     assert(resumed !== undefined)
     await resumed.startIfIdle(input("what happened?", "after_reload"))
-    await assertDurableTerminal(
+    const recovered = await assertDurableTerminal(
       runtime.root,
       thread.id,
       "after_reload",
       "completed",
       await throughTerminal(resumed),
     )
+    expect(recovered.at(-1)?.item).toMatchObject({
+      metrics: {
+        firstRequestAfterLoad: true,
+        firstRequestUsage: { inputTokens: 100, cacheReadInputTokens: 75 },
+      },
+    })
     expect(await readFile(effectPath, "utf8")).toBe("applied\n")
     expect(next.callCount).toBe(1)
   })

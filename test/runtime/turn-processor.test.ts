@@ -1705,6 +1705,12 @@ describe("Turn processor", () => {
       expect(messages).toContain("Do not change the public API")
       expect(messages).toContain("Earlier work completed.")
       expect(messages).not.toContain("large old output")
+      if (mode === "invalid-summary") {
+        // A foreground fallback must preserve the same fresh exchange as
+        // successful speculation, even if the summary omitted its result.
+        expect(messages).toContain("call_2")
+        expect(messages).toContain("exact fresh result")
+      }
       if (applied) {
         expect(Date.now() - 1000).toBe(mode === "slower-summary" ? 500 : 400)
         expect(request.messages.filter((item) => item.role === "tool")).toEqual(
@@ -1869,6 +1875,131 @@ describe("Turn processor", () => {
                   mode === "slower-summary" ? 400 : 300,
               }
             : {}),
+        },
+      },
+    })
+  })
+
+  it.each([
+    "due",
+    "unused",
+  ])("keeps sampling on the original prefix while a draft is pending and accounts for a %s draft", async (mode) => {
+    const started = deferred<void>()
+    const release = deferred<void>()
+    const ready = deferred<void>()
+    cleanups.push(async () => {
+      release.resolve()
+      started.resolve()
+      ready.resolve()
+    })
+    let steps = 0
+    let effects = 0
+    const stream: StreamFn = async function* (request) {
+      if (request.compaction === "local") {
+        started.resolve()
+        await release.promise
+        yield {
+          type: "response",
+          response: {
+            stopReason: ModelStopReason.EndTurn,
+            content: [{ type: "text", text: "checkpoint draft" }],
+            usage: {
+              inputTokens: 100,
+              outputTokens: 20,
+              cacheReadInputTokens: 80,
+            },
+          },
+        }
+        ready.resolve()
+        return
+      }
+      steps++
+      const payload = JSON.stringify(request.messages)
+      if (steps === 3) {
+        expect(payload).toContain("old result")
+        expect(payload).toContain("new result 2")
+        expect(payload).not.toContain("checkpoint draft")
+        release.resolve()
+        await ready.promise
+      }
+      if (steps === 4) {
+        expect(payload).toContain("checkpoint draft")
+        expect(payload).not.toContain("old result")
+        expect(payload).toContain("new result 2")
+        expect(payload).toContain("new result 3")
+      }
+      if (steps === (mode === "due" ? 4 : 3)) {
+        yield responseEvent("Done")
+        return
+      }
+      yield {
+        type: "response",
+        response: {
+          stopReason: ModelStopReason.ToolUse,
+          content: [
+            { type: "tool_call", name: "work", id: `call_${steps}`, input: {} },
+          ],
+          usage: {
+            inputTokens: 200,
+            outputTokens: 10,
+            cacheReadInputTokens: 100,
+            activeContextTokens: steps === 1 ? 1000 : steps === 2 ? 4400 : 6000,
+          },
+        },
+      }
+    }
+    const runtime = await createRuntime(
+      stream,
+      createToolRegistry([
+        {
+          toolName: plainToolName("work"),
+          description: "Work",
+          inputSchema: { type: "object" },
+          effect: "mutate",
+          approvalRequirement: { kind: "none" },
+          async execute() {
+            effects++
+            if (effects === 2) await started.promise
+            return {
+              ok: true,
+              output: null,
+              content:
+                effects === 1
+                  ? "old result ".repeat(400)
+                  : `new result ${effects}`,
+            }
+          },
+        },
+      ]),
+      { modelContextWindowTokens: 60_000, modelAutoCompactTokenLimit: 5000 },
+    )
+    const thread = await runtime.createThread()
+    await thread.startIfIdle({
+      content: inputFixture([{ type: "text", text: "Continue work" }]),
+    })
+    await expect.poll(() => thread.agentStatus).toEqual({ completed: "Done" })
+    const applied = mode === "due"
+    expect(effects).toBe(applied ? 3 : 2)
+    const stored = await runtime.store.readThread(thread.id)
+    expect(
+      stored?.rollout.filter(({ item }) => item.type === "compacted"),
+    ).toHaveLength(applied ? 1 : 0)
+    const draft = {
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheReadInputTokens: 80,
+    }
+    expect(
+      stored?.rollout.find(({ item }) => item.type === "turn_completed")?.item,
+    ).toMatchObject({
+      usage: { inputTokens: applied ? 700 : 500 },
+      metrics: {
+        firstRequestUsage: { inputTokens: 200, cacheReadInputTokens: 100 },
+        backgroundCompactionUsage: draft,
+        ...(applied ? {} : { discardedCompactionUsage: draft }),
+        latency: {
+          backgroundCompactionsApplied: applied ? 1 : 0,
+          backgroundCompactionsDiscarded: applied ? 0 : 1,
         },
       },
     })

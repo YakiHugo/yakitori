@@ -1,6 +1,7 @@
 import type { ResponseItemEnvelope } from "../core/rollout.ts"
 import { retainDesktopFailuresInCheckpoint } from "../core/context-manager.ts"
 import { estimateHistoryTokens } from "./models/model-request-budget.ts"
+import type { ModelUsage } from "./models/model.ts"
 
 export type BackgroundCompaction = Readonly<{
   epoch: string
@@ -8,6 +9,51 @@ export type BackgroundCompaction = Readonly<{
   replacement: readonly ResponseItemEnvelope[]
   summary: string
 }>
+
+// At most one preparation belongs to a Turn. Observe failures immediately,
+// even while the next sampling step or a tool is still running.
+export class CompactionPreparation {
+  readonly controller = new AbortController()
+  readonly usage: ModelUsage[] = []
+  readonly startedAt = Date.now()
+  finishedAt?: number
+  toolsDrainedAt?: number
+  failure?: { cause: unknown }
+  result?: BackgroundCompaction
+  readonly work: Promise<void>
+  readonly epoch: string
+  readonly prefix: readonly ResponseItemEnvelope[]
+
+  constructor(
+    epoch: string,
+    prefix: readonly ResponseItemEnvelope[],
+    prepare: (
+      job: CompactionPreparation,
+    ) => Promise<BackgroundCompaction | undefined>,
+  ) {
+    this.epoch = epoch
+    this.prefix = prefix
+    this.work = prepare(this)
+      .then(
+        (result) => {
+          if (result) this.result = result
+        },
+        (cause: unknown) => {
+          this.failure = { cause }
+        },
+      )
+      .finally(() => {
+        this.finishedAt = Date.now()
+      })
+  }
+
+  async settle(cancel: boolean) {
+    if (cancel) this.controller.abort()
+    await this.work
+    if (this.failure) throw this.failure.cause
+    if (!this.controller.signal.aborted) return this.result
+  }
+}
 
 // Only a closed prefix may be summarized. The current response and all of its
 // tool results stay in the append-only tail, byte-for-byte, until checkpoint.

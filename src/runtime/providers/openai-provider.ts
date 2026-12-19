@@ -10,7 +10,11 @@ import type {
 } from "openai/resources/responses/responses"
 import type { ReasoningEffort } from "openai/resources/shared"
 import { isJsonObject, isJsonValue } from "../../kernel/index.ts"
-import { AssetMediaError, prepareProviderMedia } from "../models/asset-media.ts"
+import {
+  AssetMediaError,
+  MediaBudgetError,
+  prepareProviderMedia,
+} from "../models/asset-media.ts"
 import { nativeDeferredToolProtocol } from "../deferred-tool-loading.ts"
 import { JsonRequestBudgetError } from "../models/json-request-budget.ts"
 import {
@@ -903,7 +907,8 @@ async function* streamOpenAIWire(
           provider: request.target.provider,
           wireApi: "openai_responses",
           message: error.message,
-          ...(error instanceof ModelHistoryScopeError
+          ...(error instanceof ModelHistoryScopeError ||
+          error instanceof MediaBudgetError
             ? { providerCode: error.code }
             : {}),
         },

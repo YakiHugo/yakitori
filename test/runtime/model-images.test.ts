@@ -19,7 +19,7 @@ const imageMessage = {
 }
 
 describe("model image adaptation", () => {
-  it("counts image occurrences within tool results without counting user attachments", () => {
+  it("delivers every page of a new multi-image result alongside user attachments", () => {
     const screenshots = [
       "first",
       "second",
@@ -53,21 +53,9 @@ describe("model image adaptation", () => {
         imageDetailModes: ["high", "original"],
       },
     )
-    const omission = {
-      type: "text",
-      text: "[Earlier tool screenshot omitted from request context to bound payload size. No local file path is available; do not claim to see omitted images.]",
-    }
-
-    expect(result.omittedImageCount).toBe(2)
+    expect(result.omittedImageCount).toBe(0)
     expect(result.downgradedOriginalCount).toBe(0)
-    expect(result.messages).toEqual([
-      attachments[0],
-      {
-        ...tool,
-        content: [omission, separator, omission, ...screenshots.slice(2)],
-      },
-      attachments[1],
-    ])
+    expect(result.messages).toEqual([attachments[0], tool, attachments[1]])
   })
 
   it("replaces unsupported images with a model-visible notice", () => {

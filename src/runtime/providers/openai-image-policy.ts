@@ -6,7 +6,7 @@ import {
   inspectImageBytes,
   InvalidImageDataError,
 } from "../../kernel/image-metadata.ts"
-import { AssetMediaError } from "../models/asset-media.ts"
+import { AssetMediaError, MediaBudgetError } from "../models/asset-media.ts"
 import { jsonRequestByteLength } from "../models/json-request-budget.ts"
 import type { ModelImageBlock } from "../models/model.ts"
 import { validateModelImage } from "../models/prepare-model-image.ts"
@@ -18,7 +18,7 @@ import { validateModelImage } from "../models/prepare-model-image.ts"
 // hundreds of MB of encoded history in the process. It is NOT an API quota.
 export const OPENAI_IMAGE_REQUEST_SAFETY_BYTES = 80 * 1024 * 1024
 
-export class OpenAIImageRequestSizeError extends AssetMediaError {
+export class OpenAIImageRequestSizeError extends MediaBudgetError {
   constructor() {
     super(
       "Request was not sent: exceeds Yakitori's 80 MiB local OpenAI image request budget. Send fewer images or reduce other request content; originals have not been changed.",
@@ -68,7 +68,7 @@ export function validateOpenAIImageRequest(
         block.type === "input_image" &&
         ++images > 1500
       )
-        throw new AssetMediaError(
+        throw new MediaBudgetError(
           "OpenAI allows at most 1500 images in one request, including history and tool results. Send fewer images; originals have not been changed.",
         )
     }

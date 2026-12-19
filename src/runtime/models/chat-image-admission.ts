@@ -3,7 +3,7 @@ import {
   InvalidImageDataError,
   inspectImageBytes,
 } from "../../kernel/image-metadata.ts"
-import { AssetMediaError } from "./asset-media.ts"
+import { AssetMediaError, MediaBudgetError } from "./asset-media.ts"
 import { jsonRequestByteLength } from "./json-request-budget.ts"
 import type { ModelImageBlock, ModelMessage, ModelRequest } from "./model.ts"
 import { validateModelImage } from "./prepare-model-image.ts"
@@ -64,7 +64,7 @@ export function createDeclarativeChatImagePolicy(
   if (count > 0 && spec.visionModel && !spec.visionModel.matches(model))
     throw new AssetMediaError(spec.visionModel.message)
   if (spec.maxImages && count > spec.maxImages.value)
-    throw new AssetMediaError(spec.maxImages.message)
+    throw new MediaBudgetError(spec.maxImages.message)
   let encodedBytes = 0
   return {
     ...(spec.inlineImageUrls ? { inlineImageUrls: true } : {}),
@@ -111,7 +111,7 @@ export function createDeclarativeChatImagePolicy(
         encodedBytes +=
           budget.sizeMeasure === "data_uri" ? dataUriBytes : base64Bytes
         if (encodedBytes > budget.bytes)
-          throw new AssetMediaError(budget.encodedMessage)
+          throw new MediaBudgetError(budget.encodedMessage)
       }
       const inspected = metadata ?? inspectImageBytes(bytes)
       if (spec.dimensions && !spec.dimensions.accepts(inspected))
@@ -131,7 +131,7 @@ export function createDeclarativeChatImagePolicy(
         (!budget.onlyWithImages || count > 0) &&
         jsonRequestByteLength(body, budget.bytes) === undefined
       )
-        throw new AssetMediaError(budget.bodyMessage)
+        throw new MediaBudgetError(budget.bodyMessage)
     },
   }
 }

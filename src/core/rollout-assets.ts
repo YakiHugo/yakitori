@@ -410,12 +410,8 @@ export function createRolloutAssets(
     async saveToolFile(rolloutId, toolCallId, name, bytes) {
       requireRolloutId(rolloutId)
       requirePathSegment(toolCallId, "tool call id")
-      requirePathSegment(name, "tool file name")
       return options.withMutationLease(rolloutId, async () => {
-        const reference = {
-          rolloutId,
-          path: posix.join("tools", fileNameForId(toolCallId), name),
-        }
+        const reference = toolFileReference(rolloutId, toolCallId, name)
         const path = resolveReference(reference)
         await writeOnce(join(root, rolloutId), path, Buffer.from(bytes))
         return { reference, path }
@@ -854,6 +850,18 @@ function requirePathSegment(value: string, name: string): void {
     /[\\/]/.test(value)
   ) {
     throw new Error(`Invalid ${name}.`)
+  }
+}
+
+export function toolFileReference(
+  rolloutId: string,
+  toolCallId: string,
+  name: string,
+) {
+  requirePathSegment(name, "tool file name")
+  return {
+    rolloutId,
+    path: posix.join("tools", fileNameForId(toolCallId), name),
   }
 }
 

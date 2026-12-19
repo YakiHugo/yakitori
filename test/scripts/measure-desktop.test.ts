@@ -84,7 +84,7 @@ function projection(
   }
 }
 
-function measure(items: RolloutItem[]): unknown {
+function measure(items: RolloutItem[], ...options: string[]): unknown {
   const input = [header, ...items]
     .map((item, seq) => {
       const time =
@@ -100,12 +100,91 @@ function measure(items: RolloutItem[]): unknown {
     .join("\n")
   const stdout = execFileSync(
     process.execPath,
-    ["scripts/measure-desktop.ts", "-"],
+    ["scripts/measure-desktop.ts", ...options, "-"],
     { input, encoding: "utf8" },
   )
   expect(stdout).not.toContain("private")
   return JSON.parse(stdout)
 }
+
+it("reports cache reads and discarded work as subsets of cumulative turn usage even without tools", () => {
+  const usage = {
+    inputTokens: 1000,
+    outputTokens: 200,
+    cacheReadInputTokens: 700,
+  }
+  const draft = {
+    inputTokens: 200,
+    outputTokens: 20,
+    cacheReadInputTokens: 100,
+  }
+  const data = measure(
+    [
+      { type: "turn_started", turnId, inputItemId: "start" },
+      {
+        type: "model_attempt",
+        turnId,
+        attempt: {
+          origin: {
+            callId: "call",
+            attemptId: "try",
+            attempt: 1,
+            provider: "openai",
+            model: "gpt-6.3-astra",
+          },
+          wireApi: "openai_responses",
+          outcome: "completed",
+        },
+      },
+      { type: "turn_usage", turnId, usage: draft },
+      {
+        type: "turn_completed",
+        turnId,
+        outcome: "completed",
+        usage,
+        metrics: {
+          modelCalls: 2,
+          toolCalls: 0,
+          modelDurationMs: 500,
+          toolDurationMs: 0,
+          firstRequestAfterLoad: true,
+          firstRequestUsage: {
+            inputTokens: 800,
+            outputTokens: 180,
+            cacheReadInputTokens: 600,
+          },
+          backgroundCompactionUsage: draft,
+          discardedCompactionUsage: draft,
+          latency: {
+            setupMs: 0,
+            backgroundCompactionMs: 200,
+            backgroundCompactionOverlapMs: 175,
+            backgroundCompactionsApplied: 0,
+            backgroundCompactionsDiscarded: 1,
+            compactionWaitMs: 25,
+          },
+        },
+      },
+    ],
+    "--context",
+  )
+  expect(data).toMatchObject({
+    turns: [
+      {
+        firstRequestAfterLoad: true,
+        firstRequest: { cacheReadFraction: 0.75 },
+        total: {
+          inputTokens: 1000,
+          cacheReadFraction: 0.7,
+          estimatedCostUsd: expect.any(Number),
+        },
+        background: { inputTokens: 200 },
+        discarded: { inputTokens: 200 },
+        compactionWaitMs: 25,
+      },
+    ],
+  })
+})
 
 it("counts the latest projections, with one parent result for nested desktop calls", () => {
   const act = tool("browser_act", "click", click)

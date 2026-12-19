@@ -1,4 +1,8 @@
-import { AssetMediaError, type prepareProviderMedia } from "../models/asset-media.ts"
+import {
+  AssetMediaError,
+  MediaBudgetError,
+  type prepareProviderMedia,
+} from "../models/asset-media.ts"
 import {
   CODEX_IMAGE_REQUEST_SAFETY_BYTES,
   CodexImageRequestSizeError,
@@ -210,7 +214,7 @@ export function grokResponsesMedia({
 
 // Local resource guard, not Moonshot's documented 100M request allowance.
 const KIMI_IMAGE_REQUEST_SAFETY_BYTES = 20_000_000
-class KimiImageRequestSizeError extends AssetMediaError {
+class KimiImageRequestSizeError extends MediaBudgetError {
   constructor() {
     super(
       "Image request was not sent: exceeds Yakitori's conservative 20 MB local request budget. Send fewer images, crop or export a smaller copy, or reduce other request content; originals have not been changed.",

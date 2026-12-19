@@ -30,6 +30,10 @@ export class RolloutBudget {
     this.config = config
   }
 
+  get limited(): boolean {
+    return this.config !== undefined
+  }
+
   assertAvailable(): void {
     if (this.config !== undefined && this.#used >= this.config.limitTokens) {
       throw new RolloutBudgetExceededError()

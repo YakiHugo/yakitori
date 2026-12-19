@@ -170,7 +170,11 @@ it("counts tool and prior-user images before reading any asset", async () => {
     ],
   }
   const original = structuredClone(input)
-  failure(await run(input), "at most three")
+  const rejected = await run(input)
+  failure(rejected, "at most three")
+  expect(rejected.events.at(-1)).toMatchObject({
+    failure: { providerCode: "media_budget_exceeded" },
+  })
   expect(input).toEqual(original)
 })
 it("rejects corrupt images and unsupported model IDs before inference", async () => {

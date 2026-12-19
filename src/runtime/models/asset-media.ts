@@ -14,6 +14,13 @@ import { prepareModelImage } from "./prepare-model-image.ts"
 // unbounded body merely because a backend needs inline media.
 export class AssetMediaError extends Error {}
 
+// Only aggregate pre-dispatch limits can be relieved by a checkpoint.
+// Invalid assets, access failures and unsupported modalities stay terminal.
+export class MediaBudgetError extends AssetMediaError {
+  static readonly code = "media_budget_exceeded"
+  readonly code = MediaBudgetError.code
+}
+
 const ASSET_READ_SAFETY_BYTES = 50_000_000
 
 export async function readAssetSource(
@@ -99,7 +106,7 @@ export async function prepareProviderMedia(
       )
       genericImageBytes += prepared.data?.length ?? 0
       if (genericImageBytes > genericImageSafetyBytes)
-        throw new AssetMediaError(
+        throw new MediaBudgetError(
           "Images were not sent: exceeds Yakitori's 80 MiB local compatibility image-data budget. Send fewer images or export smaller copies; originals have not been changed.",
         )
       return prepared
@@ -112,7 +119,7 @@ export async function prepareProviderMedia(
         if (block.type === "image" && block.data !== undefined)
           inlineBytes += block.data.length
         if (inlineBytes > genericImageSafetyBytes)
-          throw new AssetMediaError(
+          throw new MediaBudgetError(
             "Images were not sent: exceeds Yakitori's 80 MiB local compatibility image-data budget. Send fewer images or export smaller copies; originals have not been changed.",
           )
       }

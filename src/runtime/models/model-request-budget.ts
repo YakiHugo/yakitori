@@ -93,6 +93,7 @@ function estimateTextTokens(text: string): number {
 export function estimateHistoryTokens(
   messages: readonly ModelMessage[],
   imageTokenEstimator: ImageTokenEstimator = estimateImageTokens,
+  imageStage: "history" | "prepared" = "history",
 ): number {
   return messages.reduce(
     (total, message) =>
@@ -102,7 +103,8 @@ export function estimateHistoryTokens(
         ? [...message.content]
             .filter((block): block is ModelImageBlock => block.type === "image")
             .reduce(
-              (tokens, image) => tokens + imageTokenEstimator(image, "history"),
+              (tokens, image) =>
+                tokens + imageTokenEstimator(image, imageStage),
               0,
             )
         : 0),

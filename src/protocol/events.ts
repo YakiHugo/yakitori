@@ -86,6 +86,7 @@ export type TurnLatency = Readonly<{
   firstToolMs?: number
   warmupMs?: number
   warmupOverlapMs?: number
+  compactionWaitMs?: number
   backgroundCompactionMs: number
   backgroundCompactionOverlapMs: number
   backgroundCompactionsApplied: number
@@ -99,6 +100,11 @@ export type TurnMetrics = {
   readonly toolDurationMs: number
   readonly averageTimeToFirstTokenMs?: number
   readonly latency?: TurnLatency
+  // Subsets of turn usage. The discarded subset is included in background.
+  readonly firstRequestUsage?: TokenUsage
+  readonly firstRequestAfterLoad?: boolean
+  readonly backgroundCompactionUsage?: TokenUsage
+  readonly discardedCompactionUsage?: TokenUsage
 }
 
 export type SessionCreatedEvent = {

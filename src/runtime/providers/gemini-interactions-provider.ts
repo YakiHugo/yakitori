@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto"
 import { isJsonObject, type JsonValue } from "../../kernel/index.ts"
-import { AssetMediaError, prepareProviderMedia } from "../models/asset-media.ts"
+import {
+  AssetMediaError,
+  MediaBudgetError,
+  prepareProviderMedia,
+} from "../models/asset-media.ts"
 import { toGeminiInteractionInput } from "./gemini-interactions-input.ts"
 import {
   createGeminiInteractionOutput,
@@ -257,7 +261,8 @@ async function* streamInteractions(
           stage: "request_build",
           kind: "invalid_request",
           message: error.message,
-          ...(error instanceof ModelHistoryScopeError
+          ...(error instanceof ModelHistoryScopeError ||
+          error instanceof MediaBudgetError
             ? { providerCode: error.code }
             : {}),
         },

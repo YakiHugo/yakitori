@@ -3,7 +3,7 @@ import {
   InvalidImageDataError,
   inspectImageBytes,
 } from "../../kernel/image-metadata.ts"
-import { AssetMediaError } from "../models/asset-media.ts"
+import { AssetMediaError, MediaBudgetError } from "../models/asset-media.ts"
 import { jsonRequestByteLength } from "../models/json-request-budget.ts"
 // Direct Meta Model API, checked 2026-11-02:
 // https://dev.meta.ai/docs/models
@@ -18,7 +18,7 @@ export { isMetaVisionModel } from "./meta-models.ts"
 // Local serialization/allocation guard, not a Meta quota. Fits a documented
 // maximum 50 MB image after base64 with framing, while bounding image history.
 const META_REQUEST_SAFETY_BYTES = 80 * 1024 * 1024
-class MetaImageRequestSizeError extends AssetMediaError {
+class MetaImageRequestSizeError extends MediaBudgetError {
   constructor() {
     super(
       "Meta request was not sent: exceeds Yakitori's 80 MiB local request budget. Send fewer images or reduce other request content; originals have not been changed.",
@@ -56,7 +56,7 @@ export function validateMetaImageRequest(body: {
       : [],
   )
   if (images.length > 50)
-    throw new AssetMediaError(
+    throw new MediaBudgetError(
       "Meta accepts at most 50 images per request. Send fewer images; originals have not been changed.",
     )
   if (jsonRequestByteLength(body, META_REQUEST_SAFETY_BYTES) === undefined)
@@ -77,7 +77,7 @@ export function createMetaImagePolicy(request: ModelRequest, model: string) {
       "Meta image input is enabled only for muse-spark-1.3, muse-spark-1.2 and muse-wonder-1.0 Standard models, not aliases or subscription-only variants.",
     )
   if (count > 50)
-    throw new AssetMediaError(
+    throw new MediaBudgetError(
       "Meta accepts at most 50 images per request. Send fewer images; originals have not been changed.",
     )
   let imageBytes = 0

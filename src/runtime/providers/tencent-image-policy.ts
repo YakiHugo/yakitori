@@ -1,5 +1,5 @@
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
-import { AssetMediaError } from "../models/asset-media.ts"
+import { AssetMediaError, MediaBudgetError } from "../models/asset-media.ts"
 import { jsonRequestByteLength } from "../models/json-request-budget.ts"
 import type { ModelImageBlock } from "../models/model.ts"
 import { validateModelImage } from "../models/prepare-model-image.ts"
@@ -30,7 +30,7 @@ export function createTencentImagePolicy(signal?: AbortSignal) {
         )
       encodedBytes += 4 * Math.ceil(bytes.length / 3)
       if (encodedBytes > requestLimit)
-        throw new AssetMediaError(
+        throw new MediaBudgetError(
           "TokenHub encoded images exceed the 100 MB request limit. Send fewer images; originals have not been changed.",
         )
       await validateModelImage(bytes, signal)
@@ -42,7 +42,7 @@ export function createTencentImagePolicy(signal?: AbortSignal) {
     },
     validateBody(body: unknown) {
       if (jsonRequestByteLength(body, requestLimit) === undefined)
-        throw new AssetMediaError(
+        throw new MediaBudgetError(
           "TokenHub request exceeds 100 MB including text and encoded images. Send less content; originals have not been changed.",
         )
     },

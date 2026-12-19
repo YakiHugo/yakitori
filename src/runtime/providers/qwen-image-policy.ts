@@ -3,7 +3,7 @@ import {
   inspectImageBytes,
   InvalidImageDataError,
 } from "../../kernel/image-metadata.ts"
-import { AssetMediaError } from "../models/asset-media.ts"
+import { AssetMediaError, MediaBudgetError } from "../models/asset-media.ts"
 import {
   qwenEndpointPolicy,
   type QwenEndpointPolicy,
@@ -85,7 +85,7 @@ export function validateQwenImageRequest(
         ? 2048
         : 256
   if (images.length > limit)
-    throw new AssetMediaError(
+    throw new MediaBudgetError(
       `Qwen images were not sent: exceeds the ${limit}-image request bound. Send fewer images; originals have not been changed.`,
     )
   if (
@@ -98,7 +98,7 @@ export function validateQwenImageRequest(
     )
   // Count final JSON, including text, tools, escaping and base64.
   if (jsonRequestByteLength(body, endpoint.requestBytes) === undefined)
-    throw new AssetMediaError(
+    throw new MediaBudgetError(
       `Qwen images were not sent: the complete request exceeds ${endpoint.requestLimit}. Send fewer images or reduce other request content; originals have not been changed.`,
     )
 }
@@ -128,7 +128,7 @@ export function createQwenImagePolicy(
       // Bound inline accumulation before allocating each base64 copy.
       imageBytes += 4 * Math.ceil(bytes.length / 3)
       if (imageBytes > endpoint.requestBytes)
-        throw new AssetMediaError(
+        throw new MediaBudgetError(
           `Qwen images were not sent: image data alone exceeds the ${endpoint.requestLimit} request limit. Send fewer images; originals have not been changed.`,
         )
       return prepareQwenImage(bytes, image, request.signal)

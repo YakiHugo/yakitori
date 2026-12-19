@@ -6,7 +6,11 @@ import {
   type JsonValue,
 } from "../../kernel/index.ts"
 import type { HostedToolBlock } from "../../protocol/hosted-tool.ts"
-import { AssetMediaError, prepareProviderMedia } from "../models/asset-media.ts"
+import {
+  AssetMediaError,
+  MediaBudgetError,
+  prepareProviderMedia,
+} from "../models/asset-media.ts"
 import { createGeminiGrounding } from "./gemini-citations.ts"
 import { supportsGeminiToolImages } from "./gemini-models.ts"
 import {
@@ -73,7 +77,7 @@ type GeminiContent = { role: "user" | "model"; parts: JsonObject[] }
 // Local resource policy, not a claim resolving Google's conflicting 20 MB image
 // guide and 100 MB general file-input guidance. Other protocols are unchanged.
 const GEMINI_IMAGE_REQUEST_SAFETY_BYTES = 20_000_000
-class GeminiImageRequestSizeError extends AssetMediaError {
+class GeminiImageRequestSizeError extends MediaBudgetError {
   constructor() {
     super(
       "Image request was not sent: exceeds Yakitori's conservative 20 MB local request budget. Send fewer images, crop or export a smaller copy, or reduce other request content; originals have not been changed.",
@@ -141,7 +145,7 @@ async function* streamGemini(
           message.content.some((block) => block.type === "document"),
       )
     if (preserveImages && imageCount > 3600)
-      throw new AssetMediaError(
+      throw new MediaBudgetError(
         "Images were not sent: GenerateContent supports at most 3600 image occurrences per request. Send fewer images; originals have not been changed.",
       )
     const system = flattenModelSystem(request.system)
@@ -777,7 +781,8 @@ async function* streamGemini(
           stage: "request_build",
           kind: "invalid_request",
           message: error.message,
-          ...(error instanceof ModelHistoryScopeError
+          ...(error instanceof ModelHistoryScopeError ||
+          error instanceof MediaBudgetError
             ? { providerCode: error.code }
             : {}),
         },

@@ -2,7 +2,7 @@ import {
   inspectImageBytes,
   InvalidImageDataError,
 } from "../../kernel/image-metadata.ts"
-import { AssetMediaError } from "../models/asset-media.ts"
+import { MediaBudgetError } from "../models/asset-media.ts"
 import type { ModelImageBlock } from "../models/model.ts"
 import { validateModelImage } from "../models/prepare-model-image.ts"
 
@@ -35,7 +35,7 @@ export async function prepareGrokImage(
 // Local allocation/serialization guard, not an xAI quota. Fits one maximum
 // 20 MiB image after base64 plus request framing; bounds accumulated history.
 export const GROK_IMAGE_REQUEST_SAFETY_BYTES = 32 * 1024 * 1024
-export class GrokImageRequestSizeError extends AssetMediaError {
+export class GrokImageRequestSizeError extends MediaBudgetError {
   constructor() {
     super(
       "Request was not sent: exceeds Yakitori's 32 MiB local xAI request budget. Send fewer images or reduce other request content; originals have not been changed.",

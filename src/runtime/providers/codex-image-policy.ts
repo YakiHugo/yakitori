@@ -1,5 +1,5 @@
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
-import { AssetMediaError } from "../models/asset-media.ts"
+import { MediaBudgetError } from "../models/asset-media.ts"
 import { jsonRequestByteLength } from "../models/json-request-budget.ts"
 import type { ModelImageBlock } from "../models/model.ts"
 import { validateModelImage } from "../models/prepare-model-image.ts"
@@ -81,7 +81,7 @@ export async function prepareCodexImage(
 // Local serialization safety, NOT a Codex endpoint quota. Allows one existing
 // 50 MB attachment after base64/framing without accumulating unbounded history.
 export const CODEX_IMAGE_REQUEST_SAFETY_BYTES = 80 * 1024 * 1024
-export class CodexImageRequestSizeError extends AssetMediaError {
+export class CodexImageRequestSizeError extends MediaBudgetError {
   constructor() {
     super(
       "Request was not sent: exceeds Yakitori's 80 MiB local Codex image request budget. Send fewer images or reduce other request content; originals have not been changed.",

@@ -3,10 +3,15 @@ import { createReadStream } from "node:fs"
 import { createInterface } from "node:readline"
 import { isStoredRolloutItem } from "../src/core/rollout-schema.ts"
 import type { ResponseItemEnvelope } from "../src/core/rollout.ts"
-import type { ToolExecutionItem, TurnMetrics } from "../src/protocol/events.ts"
+import type {
+  TokenUsage,
+  ToolExecutionItem,
+  TurnMetrics,
+} from "../src/protocol/events.ts"
 import { isJsonObject, type JsonValue } from "../src/protocol/json.ts"
+import { PricingStore } from "../src/server/usage/pricing-store.ts"
 
-const usage = "node scripts/measure-desktop.ts <session.jsonl|->"
+const usage = "node scripts/measure-desktop.ts [--context] <session.jsonl|->"
 
 // Target equality here means the same tab or addressed app/window. It cannot
 // establish that a reread was unnecessary or that the requested effect occurred.
@@ -86,6 +91,11 @@ type Turn = {
   end?: number
   outcome?: string
   metrics?: TurnMetrics
+  usage?: TokenUsage
+  target?: { provider: string; model: string }
+  mixedTargets?: boolean
+  checkpoints: number
+  forkStart?: boolean
   attempts: number
   snapshots: Map<string, string>
   calls: Map<string, Call>
@@ -109,7 +119,83 @@ function recordProjection(turn: Turn, { id, item }: ResponseItemEnvelope) {
   )
 }
 
+const prices = PricingStore.bundled()
+
+function contextUsage(usage: TokenUsage | undefined, turn: Turn) {
+  if (!usage) return null
+  const {
+    inputTokens,
+    outputTokens,
+    cacheReadInputTokens,
+    cacheWriteInputTokens,
+  } = usage
+  const estimate =
+    !turn.target || turn.mixedTargets
+      ? undefined
+      : prices.estimate(
+          {
+            ...turn.target,
+            key: "",
+            at: turn.start ?? 0,
+            messages: 0,
+            turns: 1,
+            inputTokens,
+            outputTokens,
+            cacheReadInputTokens: cacheReadInputTokens ?? 0,
+            cacheWriteInputTokens: cacheWriteInputTokens ?? 0,
+          },
+          "yakitori",
+        )
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadInputTokens: cacheReadInputTokens ?? null,
+    cacheWriteInputTokens: cacheWriteInputTokens ?? null,
+    cacheReadFraction:
+      inputTokens > 0 && cacheReadInputTokens !== undefined
+        ? cacheReadInputTokens / inputTokens
+        : null,
+    estimatedCostUsd: estimate?.cost ?? null,
+    estimatedCacheSavingsUsd: estimate?.savings ?? null,
+  }
+}
+
 function report(turnId: string, turn: Turn) {
+  const elapsed = (turn.end ?? NaN) - (turn.start ?? NaN)
+  const timing = {
+    turnId,
+    turnOutcome: turn.outcome ?? null,
+    taskSuccess: null,
+    turnElapsedMs: elapsed >= 0 ? elapsed : null,
+    turnModelCalls: turn.metrics?.modelCalls ?? null,
+    turnModelAttempts: turn.attempts || null,
+    turnModelDurationMs: turn.metrics?.modelDurationMs ?? null,
+    turnToolDurationMs: turn.metrics?.toolDurationMs ?? null,
+  }
+  if (context) {
+    if (turn.start === undefined && turn.end === undefined && !turn.usage)
+      return []
+    const { metrics } = turn
+    const latency = metrics?.latency
+    return [
+      {
+        ...timing,
+        model: turn.mixedTargets ? null : (turn.target?.model ?? null),
+        checkpoints: turn.checkpoints,
+        firstRequestAfterLoad: metrics?.firstRequestAfterLoad ?? null,
+        firstRequestOnFork: turn.forkStart ?? false,
+        total: contextUsage(turn.usage, turn),
+        firstRequest: contextUsage(metrics?.firstRequestUsage, turn),
+        background: contextUsage(metrics?.backgroundCompactionUsage, turn),
+        discarded: contextUsage(metrics?.discardedCompactionUsage, turn),
+        compactionWaitMs: latency?.compactionWaitMs ?? null,
+        backgroundMs: latency?.backgroundCompactionMs ?? null,
+        backgroundOverlapMs: latency?.backgroundCompactionOverlapMs ?? null,
+        applied: latency?.backgroundCompactionsApplied ?? null,
+        discardedCount: latency?.backgroundCompactionsDiscarded ?? null,
+      },
+    ]
+  }
   const calls = [...turn.calls.values()]
   const desktop = calls.filter((call) => call.browser || call.computer)
   if (!desktop.length) return []
@@ -155,17 +241,9 @@ function report(turnId: string, turn: Turn) {
     if (!current.target || !previous.target) unknownTargetReads++
     else if (current.target === previous.target) immediateSameTargetReads++
   }
-  const elapsed = (turn.end ?? NaN) - (turn.start ?? NaN)
   return [
     {
-      turnId,
-      turnOutcome: turn.outcome ?? null,
-      taskSuccess: null,
-      turnElapsedMs: elapsed >= 0 ? elapsed : null,
-      turnModelCalls: turn.metrics?.modelCalls ?? null,
-      turnModelAttempts: turn.attempts || null,
-      turnModelDurationMs: turn.metrics?.modelDurationMs ?? null,
-      turnToolDurationMs: turn.metrics?.toolDurationMs ?? null,
+      ...timing,
       desktopModelCalls: desktop.every((call) => call.modelCallId)
         ? new Set(desktop.map((call) => call.modelCallId)).size
         : null,
@@ -184,6 +262,7 @@ function report(turnId: string, turn: Turn) {
 
 async function measure(path: string) {
   const turns = new Map<string, Turn>()
+  let forkBoundary: number | undefined
   const lines = createInterface({
     input: path === "-" ? process.stdin : createReadStream(path),
   })
@@ -204,6 +283,11 @@ async function measure(path: string) {
       throw new Error(`Expected session:export JSONL at line ${seq + 1}.`)
     seq++
     const { item, createdAt } = record
+    if (item.type === "session_meta") {
+      if (item.metadata.forkedFromTurnId !== undefined)
+        forkBoundary = item.metadata.historyBase?.endSeqExclusive ?? 0
+      continue
+    }
     const id =
       item.type === "response_item"
         ? item.item.turnId
@@ -213,6 +297,7 @@ async function measure(path: string) {
     if (!id) continue
     const turn: Turn = turns.get(id) ?? {
       attempts: 0,
+      checkpoints: 0,
       calls: new Map(),
       bytes: new Map(),
       snapshots: new Map(),
@@ -223,8 +308,25 @@ async function measure(path: string) {
       turn.end = Date.parse(createdAt)
       turn.outcome = item.outcome
       if (item.metrics) turn.metrics = item.metrics
+      if (item.usage) turn.usage = item.usage
     }
-    if (item.type === "model_attempt") turn.attempts++
+    if (item.type === "turn_usage") turn.usage = item.usage
+    if (item.type === "compacted") turn.checkpoints++
+    if (item.type === "model_attempt") {
+      turn.attempts++
+      if (forkBoundary !== undefined && record.seq >= forkBoundary) {
+        turn.forkStart = true
+        forkBoundary = undefined
+      }
+      const { provider, model } = item.attempt.origin
+      if (
+        turn.target &&
+        (turn.target.model !== model || turn.target.provider !== provider)
+      )
+        turn.mixedTargets = true
+      turn.target = { provider, model }
+    }
+    if (context) continue
     if (item.type === "response_item") recordProjection(turn, item.item)
     if (item.type === "tool_result_projections")
       for (const response of item.items) recordProjection(turn, response)
@@ -235,15 +337,32 @@ async function measure(path: string) {
       turn.calls.set(item.item.itemId, describe(item.item, turn.snapshots))
   }
   if (!seq) throw new Error("Empty session export.")
-  return [...turns].flatMap(([id, turn]) => report(id, turn))
+  return [...turns].flatMap<ReturnType<typeof report>[number]>(([id, turn]) =>
+    report(id, turn),
+  )
 }
 
-const file = process.argv[2]
-if (!file || process.argv.length !== 3) throw new Error(usage)
+const context = process.argv[2] === "--context"
+const file = process.argv[context ? 3 : 2]
+if (!file || process.argv.length !== (context ? 4 : 3)) throw new Error(usage)
 if (file === "--help")
   console.log(`${usage}
 Reads session:export JSONL. Reports turns with computer or browser calls.
 Repeated reads are adjacent successful action/read calls on one tab or app/window.
 Result bytes count final tool projections including any outer script result once.
+--context reports cache reads as a fraction of all input tokens, compaction
+waits and estimates using bundled USD rates. First request, background and
+discarded usage are subsets of total. Discarded is also included in background.
+First request after load identifies an actor starting with prior history.
 Null means unknown. Task success needs separate verification.`)
-else console.log(JSON.stringify({ turns: await measure(file) }, null, 2))
+else
+  console.log(
+    JSON.stringify(
+      {
+        ...(context ? { pricing: prices.status } : {}),
+        turns: await measure(file),
+      },
+      null,
+      2,
+    ),
+  )

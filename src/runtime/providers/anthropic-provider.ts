@@ -30,7 +30,11 @@ import {
   reportAnthropicThinkingChanges,
   thinkingBindingBeta,
 } from "./anthropic-thinking-policy.ts"
-import { AssetMediaError, prepareProviderMedia } from "../models/asset-media.ts"
+import {
+  AssetMediaError,
+  MediaBudgetError,
+  prepareProviderMedia,
+} from "../models/asset-media.ts"
 import { nativeDeferredToolProtocol } from "../deferred-tool-loading.ts"
 import { prepareKimiCodeImage } from "./kimi-code-image-policy.ts"
 import {
@@ -213,7 +217,7 @@ async function* streamAnthropic(
           ? 100
           : 600)
     )
-      throw new AssetMediaError(
+      throw new MediaBudgetError(
         "Images were not sent: the request exceeds the applicable Claude image-count guard (the documented model allowance when known, otherwise the shared API maximum). Send fewer attachments; originals have not been changed.",
       )
     const screenshotTools = new Set(
@@ -268,7 +272,7 @@ async function* streamAnthropic(
       // candidates; no upload or model request has happened yet.
       if (preparedImageBytes > ANTHROPIC_REQUEST_MAX_BYTES) {
         if (!preferSmallerImages) throw new AnthropicImageBudgetFallback()
-        throw new AssetMediaError(
+        throw new MediaBudgetError(
           "Images were not sent: image data alone exceeds the 32 MB Yakitori request budget after bounded preparation. Send fewer attachments; originals have not been changed.",
         )
       }
@@ -370,7 +374,7 @@ async function* streamAnthropic(
       }
       const requestBytes = Buffer.byteLength(JSON.stringify(body), "utf8")
       if (requestBytes > ANTHROPIC_REQUEST_MAX_BYTES)
-        throw new AssetMediaError(
+        throw new MediaBudgetError(
           `Images were not sent: the Anthropic request is ${requestBytes} bytes after bounded preparation, exceeding the 32 MB Yakitori whole-request budget. Send fewer attachments or reduce other request content; originals have not been changed.`,
         )
     }
@@ -489,7 +493,8 @@ async function* streamAnthropic(
           provider: request.target.provider,
           wireApi: "anthropic_messages",
           message: error.message,
-          ...(error instanceof ModelHistoryScopeError
+          ...(error instanceof ModelHistoryScopeError ||
+          error instanceof MediaBudgetError
             ? { providerCode: error.code }
             : {}),
         },
