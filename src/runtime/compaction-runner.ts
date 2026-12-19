@@ -264,6 +264,27 @@ export type CompactionRunInput = Readonly<{
   ) => Promise<ModelResponse>
 }>
 
+// Keep everything admitted since the last successful request intact, including
+// steering and the latest tools. Prefer earlier Turns so even the active user's
+// attachments stay outside the checkpoint. Never guess a native window boundary.
+export function rejectedInputPrefix(
+  history: readonly ResponseItemEnvelope[],
+  turnId: string,
+  sampledThrough: string | undefined,
+  strategy: CompactionRunInput["strategy"],
+) {
+  const start = history.findIndex((entry) => entry.turnId === turnId)
+  if (start > 0) {
+    const previous = history.slice(0, start)
+    if (previous.some(({ item }) => item.role === "assistant")) return previous
+  }
+  if (strategy || !sampledThrough) return
+  const anchor = history.findIndex(({ id }) => id === sampledThrough)
+  if (anchor < 0) return
+  const sampled = history.slice(0, anchor + 1)
+  if (canCompactPrefix(sampled)) return sampled
+}
+
 // Keep the latest complete exchange verbatim when there is earlier work to
 // summarize. Never split interleaved outputs from one sampling attempt.
 function localCheckpointPrefix(input: CompactionRunInput) {

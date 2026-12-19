@@ -36,7 +36,11 @@ import {
   canCompactPrefix,
   createBackgroundCompaction,
 } from "./background-compaction.ts"
-import { buildCompactionRequest, isContextOverflowError } from "./compaction.ts"
+import {
+  buildCompactionRequest,
+  isContextOverflowError,
+  isRejectedContextInput,
+} from "./compaction.ts"
 import {
   isMediaBudgetFailure,
   mediaBudgetCheckpoint,
@@ -47,6 +51,7 @@ import {
   compactLiveHistory,
   compactModelHandoff,
   completeCompactionItem,
+  rejectedInputPrefix,
 } from "./compaction-runner.ts"
 import { ModelNotConfiguredError } from "./models/configured-models-manager.ts"
 import { observeEnvironment } from "./environment-context.ts"
@@ -697,7 +702,7 @@ async function executeTurnModelLoop(
   let previousDiagnostics = new Set<string>()
   for (;;) {
     let step: StepContext | undefined
-    let samplingPrefix: readonly ResponseItemEnvelope[] | undefined
+    let pendingRequest: CompactionRunInput | undefined
     const pendingTools: Promise<PromiseSettledResult<void>>[] = []
     let resultBatch = new ToolResultBatch()
     let pendingToolBatches = 0
@@ -1639,7 +1644,7 @@ async function executeTurnModelLoop(
       throwIfAborted(samplingSignal)
       modelCalls += 1
       if (modelCalls === 1) firstRequestAfterLoad = input.beginSampling()
-      samplingPrefix = stablePrefix
+      pendingRequest = { ...compactionRun, history: stablePrefix }
       const response = await consumeModelStream({
         request: { ...request, signal: samplingSignal },
         discardOutput: (itemIds) => {
@@ -1652,6 +1657,7 @@ async function executeTurnModelLoop(
         stream,
         attempt,
         async onOutputItem(content, itemId, native) {
+          pendingRequest = undefined
           throwIfAborted(samplingSignal)
           for (const block of content) {
             if (block.type !== "tool_call") continue
@@ -1672,8 +1678,10 @@ async function executeTurnModelLoop(
         get itemId() {
           return responseItemId
         },
-        emitHostedTool: (item) =>
-          input.session.emitItemStarted(input.execution, item),
+        emitHostedTool: (item) => {
+          pendingRequest = undefined
+          input.session.emitItemStarted(input.execution, item)
+        },
         emitModelStream: (event) => {
           if (event.kind === "assistant" && event.delta.trim().length > 0)
             latency.firstUsefulOutputMs ??= elapsed()
@@ -1688,6 +1696,7 @@ async function executeTurnModelLoop(
           input.session.emitWarning(input.execution, message, diagnostic),
         onOperationalFailure: input.options.onOperationalFailure,
         onRetry(committed) {
+          if (committed) pendingRequest = undefined
           reasoningTimes.clear()
           input.session.invalidateRequestStartedAt(input.execution)
           if (committed) {
@@ -1705,9 +1714,11 @@ async function executeTurnModelLoop(
           }
         },
         onFirstToken: () => {
+          pendingRequest = undefined
           firstTokenAt ??= Date.now()
         },
         async onUsage(usage) {
+          if (usage.outputTokens) pendingRequest = undefined
           usages.push(usage)
           const aggregate = aggregateTokenUsage(usages)
           if (aggregate !== undefined)
@@ -1748,7 +1759,7 @@ async function executeTurnModelLoop(
       })
       input.setActiveStream(undefined)
       sampledThrough = requestHistoryAnchorItemId
-      samplingPrefix = undefined
+      pendingRequest = undefined
       throwIfAborted(samplingSignal)
 
       const calls = response.content.filter(
@@ -2222,13 +2233,43 @@ async function executeTurnModelLoop(
       return finish(reason)
     } catch (error) {
       if (
-        samplingPrefix &&
+        pendingRequest &&
         !input.signal.aborted &&
         !samplingAbort.signal.aborted &&
-        pendingTools.length === 0 &&
-        isMediaBudgetFailure(error)
+        pendingTools.length === 0
       ) {
-        if (await checkpointMedia(samplingPrefix, false)) continue
+        if (isMediaBudgetFailure(error)) {
+          if (await checkpointMedia(pendingRequest.history, false)) continue
+        } else if (
+          !continuingAnswer &&
+          compactedAtModelCall !== modelCalls - 1 &&
+          isRejectedContextInput(error)
+        ) {
+          const history = rejectedInputPrefix(
+            pendingRequest.history,
+            pendingRequest.turnId,
+            sampledThrough,
+            pendingRequest.strategy,
+          )
+          if (history) {
+            await settlePreparation(true)
+            throwIfAborted(input.signal)
+            const startedAt = Date.now()
+            const compacted = await compactLiveHistory({
+              ...pendingRequest,
+              history,
+              baseHistoryLength: history.length,
+              injectWorldState: true,
+            })
+            latency.compactionWaitMs =
+              (latency.compactionWaitMs ?? 0) + Math.max(0, Date.now() - startedAt)
+            if (compacted) {
+              preparedThisCycle = false
+              compactedAtModelCall = modelCalls
+              continue
+            }
+          }
+        }
       }
       if (
         samplingAbort.signal.aborted &&

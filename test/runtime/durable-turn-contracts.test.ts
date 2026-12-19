@@ -324,6 +324,90 @@ describe("durable Turn execution contracts", () => {
       expect(latest.text.split(`${id}/page.png`)).toHaveLength(2)
   })
 
+  it.each([
+    "recovered",
+    "streamed",
+    "rejected",
+    "partial",
+  ])("handles a %s input overflow without replaying completed effects", async (outcome) => {
+    const rejection = {
+      failure: {
+        kind: "invalid_request",
+        ...(outcome === "streamed"
+          ? { stage: "model_event" as const }
+          : { stage: "connect" as const, status: 400 }),
+        providerCode: "context_length_exceeded",
+        message: "Request rejected",
+        provider: "faux",
+        wireApi: "openai_responses",
+      },
+    } as const
+    const provider = createFauxProvider([
+      { content: [{ type: "text", text: "past context ".repeat(1000) }] },
+      {
+        stopReason: ModelStopReason.ToolUse,
+        content: [{ type: "tool_call", id: "saved", name: "save", input: {} }],
+      },
+      {
+        ...rejection,
+        ...(outcome === "partial" ? { snapshots: ["already started"] } : {}),
+      },
+      {
+        assertRequest(request) {
+          expect(request.compaction).toBe("local")
+          expect(JSON.stringify(request.messages)).not.toContain(
+            "save exactly once",
+          )
+        },
+        content: [{ type: "text", text: "older work" }],
+      },
+      outcome === "rejected"
+        ? rejection
+        : { content: [{ type: "text", text: "confirmed" }] },
+    ])
+    const log = join(testHome.path, "effects")
+    const stream =
+      outcome === "streamed"
+        ? createModelRequestStream(provider.stream, {
+            wireApi: "openai_responses",
+            maxAttempts: 1,
+          })
+        : provider.stream
+    const runtime = await createRuntime(stream, [
+      {
+        ...tool("save"),
+        async execute() {
+          await appendFile(log, "saved\n")
+          return { ok: true, output: {}, content: "write succeeded" }
+        },
+      },
+    ])
+    const thread = await runtime.createThread()
+    await thread.startIfIdle(input("Prepare", "past_turn"))
+    await throughTerminal(thread)
+    await thread.startIfIdle(input("save exactly once", "save_turn"))
+    const journal = await assertDurableTerminal(
+      runtime.root,
+      thread.id,
+      "save_turn",
+      outcome === "recovered" || outcome === "streamed"
+        ? "completed"
+        : "failed",
+      await throughTerminal(thread),
+    )
+    expect(await readFile(log, "utf8")).toEqual("saved\n")
+    expect(
+      journal.filter(({ item }) => item.type === "compacted"),
+    ).toHaveLength(outcome === "partial" ? 0 : 1)
+    expect(provider.callCount).toBe(outcome === "partial" ? 3 : 5)
+    if (outcome === "partial") return
+    const retry = provider.requests.at(-1)?.messages ?? []
+    expect(JSON.stringify(retry)).toContain("older work")
+    expect(JSON.stringify(retry)).not.toContain("past context")
+    expect(JSON.stringify(retry).split("save exactly once")).toHaveLength(2)
+    expect(retry.slice(-2)).toEqual(provider.requests[2]?.messages.slice(-2))
+  })
+
   it("bounds rejected summary requests and retains the latest complete tool exchange", async () => {
     const ids = Array.from({ length: 16 }, (_, index) => `probe_${index}`)
     const provider = createFauxProvider([
