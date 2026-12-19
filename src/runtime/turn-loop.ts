@@ -976,7 +976,7 @@ async function executeTurnModelLoop(
           const modelStartedAt = Date.now()
           input.session.recordRequestStartedAt(input.execution, modelStartedAt)
           let firstTokenAt: number | undefined
-          const response = await consumeModelStream({
+          return consumeModelStream({
             request,
             stream,
             wireApi,
@@ -999,14 +999,14 @@ async function executeTurnModelLoop(
               budget?.recordUsage(usage)
             },
             setActiveStream: input.setActiveStream,
+          }).finally(() => {
+            onCompactionModelTiming(
+              Date.now() - modelStartedAt,
+              firstTokenAt === undefined
+                ? undefined
+                : firstTokenAt - modelStartedAt,
+            )
           })
-          onCompactionModelTiming(
-            Date.now() - modelStartedAt,
-            firstTokenAt === undefined
-              ? undefined
-              : firstTokenAt - modelStartedAt,
-          )
-          return response
         },
       }
       if (input.input.manualCompact) {

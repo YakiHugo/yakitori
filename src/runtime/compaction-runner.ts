@@ -300,6 +300,38 @@ function localCheckpointPrefix(input: CompactionRunInput) {
   return tokens < limit / 2 ? prefix : history
 }
 
+// A provider can interleave results and assistant items from the same attempt.
+// Cut only between whole exchanges, even when a retry skips multiple groups.
+function shorterSummarySource(source: readonly ModelMessage[], groups: number) {
+  const attemptEnds = new Map<string, number>()
+  const resultEnds = new Map<string, number>()
+  for (const [index, item] of source.entries()) {
+    if (item.role === "assistant" && item.response)
+      attemptEnds.set(item.response.attemptId, index)
+    if (item.role === "tool") resultEnds.set(item.toolCallId, index)
+  }
+  let through = 0
+  let cut = 0
+  for (const [index, item] of source.entries()) {
+    if (index > through && item.role !== "tool") {
+      cut = index
+      if (--groups === 0) break
+    }
+    // Only the owning model can translate an opaque checkpoint.
+    if (item.role === "compaction" && item.mode === "opaque") break
+    if (item.role !== "assistant") continue
+    if (item.response)
+      through = Math.max(
+        through,
+        attemptEnds.get(item.response.attemptId) ?? index,
+      )
+    for (const block of item.content)
+      if (block.type === "tool_call")
+        through = Math.max(through, resultEnds.get(block.id) ?? index)
+  }
+  return cut > 0 ? source.slice(cut) : undefined
+}
+
 export async function compactLiveHistory(
   input: CompactionRunInput,
 ): Promise<boolean> {
@@ -309,6 +341,7 @@ export async function compactLiveHistory(
   let scope = input.scope
   let usedFallback = false
   let fallbackSourceError: unknown
+  let groupsToSkip = 1
   const prefix = localCheckpointPrefix(input)
   let source = prefix.map((item) => item.item)
   if (source.length === 0) return false
@@ -394,7 +427,9 @@ export async function compactLiveHistory(
       if (summary.length === 0)
         throw new Error("Compaction produced an empty checkpoint.")
       return withCheckpointResources(
-        summary,
+        groupsToSkip === 1
+          ? summary
+          : `Earlier messages were omitted from the summary request after a context limit rejection. Verify earlier effects before repeating them.\n\n${summary}`,
         prefix,
         input.rolloutAssets,
         input.session.executionSnapshot(input.execution).metadata.rolloutId,
@@ -472,6 +507,7 @@ export async function compactLiveHistory(
           canRetryCompactionWithCurrentModel(error)
         ) {
           usedFallback = true
+          groupsToSkip = 1
           fallbackSourceError = error
           compactionStep = input.fallback.step
           compactionStream = input.fallback.stream
@@ -499,9 +535,12 @@ export async function compactLiveHistory(
           source.length <= 1
         )
           throw error
-        // Codex retries local compaction by dropping the oldest input item.
-        // The live history stays intact until a complete checkpoint is ready.
-        source = source.slice(1)
+        // Start with the smallest cut. Double it only after further rejections
+        // so a long history costs logarithmic requests, not one per message.
+        const shorter = shorterSummarySource(source, groupsToSkip)
+        if (!shorter) throw error
+        source = shorter
+        groupsToSkip *= 2
       }
     }
     const fullWorldState = diffWorldState(undefined, input.worldState)

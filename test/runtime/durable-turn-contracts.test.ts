@@ -324,6 +324,66 @@ describe("durable Turn execution contracts", () => {
       expect(latest.text.split(`${id}/page.png`)).toHaveLength(2)
   })
 
+  it("bounds rejected summary requests and retains the latest complete tool exchange", async () => {
+    const ids = Array.from({ length: 16 }, (_, index) => `probe_${index}`)
+    const provider = createFauxProvider([
+      ...ids.map((id) => ({
+        stopReason: ModelStopReason.ToolUse,
+        content: [
+          { type: "tool_call", id, name: "probe", input: { id } },
+        ] satisfies ModelContentBlock[],
+      })),
+      { content: [{ type: "text", text: "finished" }] },
+      { content: [{ type: "text", text: "partial checkpoint" }] },
+    ])
+    let requests = 0
+    const limited: StreamFn = async function* (request) {
+      if (request.compaction) {
+        requests++
+        const results = request.messages.filter(
+          (message) => message.role === "tool",
+        )
+        if (results.some((message) => message.toolCallId === "probe_7"))
+          throw new Error("context length exceeded")
+        expect(results.at(-1)?.toolCallId).toBe("probe_15")
+      }
+      yield* provider.stream(request)
+    }
+    const runtime = await createRuntime(limited, [
+      {
+        ...tool("probe"),
+        async execute(_input, context) {
+          return {
+            ok: true,
+            output: {},
+            content: `observed ${context.toolCallId}`,
+          }
+        },
+      },
+    ])
+    const thread = await runtime.createThread()
+    await thread.startIfIdle(input("Keep all files intact", "probe_turn"))
+    expect((await throughTerminal(thread)).at(-1)?.type).toBe("turn.completed")
+    await thread.compact("shrink_turn")
+    const journal = await assertDurableTerminal(
+      runtime.root,
+      thread.id,
+      "shrink_turn",
+      "completed",
+      await throughTerminal(thread),
+    )
+    expect(requests).toBeLessThanOrEqual(6)
+    expect(
+      journal.findLast(({ item }) => item.type === "turn_completed")?.item,
+    ).toMatchObject({ metrics: { modelCalls: requests } })
+    expect(JSON.stringify(thread.snapshot().context.history)).toContain(
+      "Keep all files intact",
+    )
+    expect(
+      journal.filter(({ item }) => item.type === "compacted"),
+    ).toHaveLength(1)
+  })
+
   it("interrupts uncooperative readiness without executing the tool or publishing a second terminal", async () => {
     const entered = deferred()
     const release = deferred()
