@@ -218,23 +218,27 @@ describe("durable Turn execution contracts", () => {
   it("checkpoints old media first and gives the model paths for an unsendable new batch without rerunning tools", async () => {
     const calls: string[] = []
     const provider = createFauxProvider([
-      ...["old", "new", "large"].map((id) => ({
+      ...["old", "new", "large", "tail"].map((id) => ({
         stopReason: ModelStopReason.ToolUse,
         content: [
           { type: "tool_call", name: "capture", id, input: {} },
         ] satisfies ModelContentBlock[],
       })),
       { content: [{ type: "text", text: "done" }] },
-      { content: [{ type: "text", text: "resumed" }] },
+      {
+        content: [{ type: "text", text: "resumed" }],
+        usage: { inputTokens: 400, cacheReadInputTokens: 200 },
+      },
       { content: [{ type: "text", text: "Screenshots taken." }] },
     ])
+    let imageLimit = 3
     const limited: StreamFn = async function* (request) {
       const images = request.messages.flatMap((item) =>
         item.role === "tool"
           ? item.content.filter((block) => block.type === "image")
           : [],
       )
-      if (images.length > 3) {
+      if (images.length > imageLimit) {
         yield {
           type: "failure",
           failure: {
@@ -292,7 +296,7 @@ describe("durable Turn execution contracts", () => {
       "completed",
       await throughTerminal(thread),
     )
-    expect(calls).toEqual(["old", "new", "large"])
+    expect(calls).toEqual(["old", "new", "large", "tail"])
     const after = provider.requests[2]?.messages.filter(
       (item) => item.role === "tool",
     )
@@ -316,18 +320,28 @@ describe("durable Turn execution contracts", () => {
           ? item.item.item.content.filter((part) => part.type === "image")
           : [],
       ),
-    ).toHaveLength(8)
+    ).toHaveLength(10)
     await runtime.manager.shutdown()
-    const reopened = await createRuntime(
-      provider.stream,
-      [],
-      "Updated constraint",
-    )
+    imageLimit = 1
+    const reopened = await createRuntime(limited, [], "Updated constraint")
     const resumed = await reopened.manager.resumeThread(thread.id)
     assert(resumed)
     await resumed.startIfIdle(input("Resume work", "resume_media"))
-    expect((await throughTerminal(resumed)).at(-1)?.type).toBe("turn.completed")
+    const recovered = await assertDurableTerminal(
+      runtime.root,
+      thread.id,
+      "resume_media",
+      "completed",
+      await throughTerminal(resumed),
+    )
+    expect(recovered.at(-1)?.item).toMatchObject({
+      metrics: {
+        firstRequestAfterLoad: true,
+        firstRequestUsage: { inputTokens: 400, cacheReadInputTokens: 200 },
+      },
+    })
     const messages = provider.requests.at(-1)?.messages
+    expect(JSON.stringify(messages)).toContain("tail/page.png")
     expect(
       messages?.filter(
         (message) =>
@@ -584,6 +598,10 @@ describe("durable Turn execution contracts", () => {
     )
     expect(interrupted.at(-1)?.item).toMatchObject({
       usage: { inputTokens: 9, outputTokens: 2 },
+      metrics: {
+        firstRequestUsage: { inputTokens: 9, outputTokens: 2 },
+        toolCalls: 1,
+      },
     })
     await runtime.manager.shutdown()
 
@@ -649,6 +667,7 @@ describe("durable Turn execution contracts", () => {
     )
     expect(failed.at(-1)?.item).toMatchObject({
       usage: { inputTokens: 4, outputTokens: 1 },
+      metrics: { firstRequestUsage: { inputTokens: 4, outputTokens: 1 } },
       error: {
         code: "model.provider_error",
         details: {

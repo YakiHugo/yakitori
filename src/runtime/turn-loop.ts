@@ -492,14 +492,14 @@ async function executeTurn(input: {
       )
       return true
     }
-    const background: { current?: CompactionPreparation } = {}
+    const loop: { finalize?: () => Promise<void> } = {}
     try {
       return await executeTurnModelLoop(
         input,
         turn,
         stream,
         modelSession,
-        background,
+        loop,
         admitInitialInput,
         {
           startedAt: processorStartedAt,
@@ -509,7 +509,7 @@ async function executeTurn(input: {
         },
       )
     } finally {
-      await background.current?.settle(true)
+      await loop.finalize?.()
     }
   } catch (error) {
     if (input.signal.aborted || isAbortError(error)) {
@@ -539,7 +539,7 @@ async function executeTurnModelLoop(
   turn: ReturnType<typeof createTurnContext>,
   stream: StreamFn,
   modelSession: ModelClientSession | undefined,
-  background: { current?: CompactionPreparation },
+  loop: { finalize?: () => Promise<void> },
   admitInitialInput: () => Promise<boolean>,
   timing: Readonly<{ startedAt: number; admittedAt: number | undefined }>,
 ): Promise<TurnCompletion | undefined> {
@@ -589,14 +589,18 @@ async function executeTurnModelLoop(
   const discardedUsage: ModelUsage[] = []
   let firstRequestUsage: TokenUsage | undefined
   let firstRequestAfterLoad = false
+  let firstRequestIndex = 1
   let preparedThisCycle = false
+  const background: { current?: CompactionPreparation } = {}
   const settlePreparation = async (discard: boolean) => {
     const job = background.current
     if (!job) return
     delete background.current
-    const stop = input.session.observeSteering(input.execution, () =>
-      job.controller.abort(),
-    )
+    const stop = discard
+      ? undefined
+      : input.session.observeSteering(input.execution, () =>
+          job.controller.abort(),
+        )
     const startedAt = Date.now()
     try {
       const candidate = await job.settle(discard)
@@ -615,19 +619,24 @@ async function executeTurnModelLoop(
       }
       return candidate
     } finally {
-      stop()
+      stop?.()
     }
   }
-  const finish = async (
-    reason?: TurnCompletion["reason"],
-  ): Promise<TurnCompletion> => {
+  const finish = (reason?: TurnCompletion["reason"]): TurnCompletion => ({
+    answerItemIds: [...answerItemIds],
+    ...(reason ? { reason } : {}),
+  })
+  // Failed and interrupted Turns can still have measured usage, including
+  // a discarded draft. Settle all producers before taking the final snapshot.
+  loop.finalize = async () => {
     await settlePreparation(true)
+    if (modelCalls + compactionModelCalls + warmupModelCalls === 0) return
     const prepared = aggregateTokenUsage(backgroundUsage)
     const discarded = aggregateTokenUsage(discardedUsage)
     input.session.recordTurnMetrics(input.execution, {
       modelCalls: modelCalls + compactionModelCalls + warmupModelCalls,
       ...(firstRequestUsage ? { firstRequestUsage } : {}),
-      firstRequestAfterLoad,
+      ...(modelCalls === 0 ? {} : { firstRequestAfterLoad }),
       ...(prepared ? { backgroundCompactionUsage: prepared } : {}),
       ...(discarded ? { discardedCompactionUsage: discarded } : {}),
       toolCalls,
@@ -647,7 +656,6 @@ async function executeTurnModelLoop(
             ),
           }),
     })
-    return { answerItemIds: [...answerItemIds], ...(reason ? { reason } : {}) }
   }
   const onCompactionModelTiming = (
     durationMs: number,
@@ -1034,23 +1042,7 @@ async function executeTurnModelLoop(
         })
         if (!compacted)
           throw new Error("There is no conversation history to compact.")
-        input.session.recordTurnMetrics(input.execution, {
-          modelCalls: compactionModelCalls,
-          latency: {
-            ...latency,
-            compactionWaitMs: Math.max(0, Date.now() - startedAt),
-          },
-          toolCalls: 0,
-          modelDurationMs,
-          toolDurationMs: 0,
-          ...(timeToFirstTokenSamples === 0
-            ? {}
-            : {
-                averageTimeToFirstTokenMs: Math.round(
-                  timeToFirstTokenTotalMs / timeToFirstTokenSamples,
-                ),
-              }),
-        })
+        latency.compactionWaitMs = Math.max(0, Date.now() - startedAt)
         return
       }
       const handoffStartedAt = Date.now()
@@ -1726,7 +1718,10 @@ async function executeTurnModelLoop(
           const aggregate = aggregateTokenUsage(usages)
           if (aggregate !== undefined)
             await input.session.checkpointUsage(input.execution, aggregate)
-          if (modelCalls === 1 && usage.inputTokens !== undefined) {
+          if (
+            modelCalls === firstRequestIndex &&
+            usage.inputTokens !== undefined
+          ) {
             firstRequestUsage ??= {
               inputTokens: usage.inputTokens,
               outputTokens: usage.outputTokens ?? 0,
@@ -2260,7 +2255,12 @@ async function executeTurnModelLoop(
         pendingTools.length === 0
       ) {
         if (isMediaBudgetFailure(error)) {
-          if (await checkpointMedia(pendingRequest.history, false)) continue
+          if (await checkpointMedia(pendingRequest.history, false)) {
+            // Request construction failed locally. The provider has not seen
+            // a first request whose cache reads we could measure yet.
+            if (modelCalls === firstRequestIndex) firstRequestIndex++
+            continue
+          }
         } else if (
           !continuingAnswer &&
           compactedAtModelCall !== modelCalls - 1 &&

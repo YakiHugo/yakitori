@@ -1608,6 +1608,11 @@ describe("Turn processor", () => {
       ).toMatchObject({
         outcome: "interrupted",
         usage: { inputTokens: 300, outputTokens: 40 },
+        metrics: {
+          backgroundCompactionUsage: { inputTokens: 100, outputTokens: 20 },
+          discardedCompactionUsage: { inputTokens: 100, outputTokens: 20 },
+          latency: { backgroundCompactionsDiscarded: 1 },
+        },
       })
       expect(JSON.stringify(thread.snapshot().context.history)).toContain(
         "large old output",
