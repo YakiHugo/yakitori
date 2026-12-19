@@ -25,7 +25,9 @@ export type ToolExecutionGate = Readonly<{
   ): ToolExecutionReservation
 }>
 
-export function createToolExecutionGate(): ToolExecutionGate {
+export function createToolExecutionGate(
+  onActiveCount?: (count: number) => void,
+): ToolExecutionGate {
   let activeReaders = 0
   let activeWriter = false
   const queue: Waiter[] = []
@@ -40,6 +42,7 @@ export function createToolExecutionGate(): ToolExecutionGate {
   const release = (mode: GateMode) => {
     if (mode === "parallel") activeReaders -= 1
     else activeWriter = false
+    onActiveCount?.(activeReaders)
     drain()
   }
 
@@ -48,6 +51,7 @@ export function createToolExecutionGate(): ToolExecutionGate {
     removeAbortListener(waiter)
     if (waiter.mode === "parallel") activeReaders += 1
     else activeWriter = true
+    onActiveCount?.(activeWriter ? 1 : activeReaders)
     const operation = waiter.operation
     if (operation === undefined) {
       throw new Error(

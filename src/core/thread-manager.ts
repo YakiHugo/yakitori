@@ -142,6 +142,14 @@ export class ThreadManager {
     return [...this.#runningThreadIds]
   }
 
+  get activeTurns(): readonly { sessionId: string; turnId: string }[] {
+    return [...this.#threads.values()].flatMap((thread) => {
+      if (thread.status !== SessionStatus.Active) return []
+      const turnId = thread.activeTurnId
+      return turnId ? [{ sessionId: thread.id, turnId }] : []
+    })
+  }
+
   get residentThreadCount(): number {
     return this.#threads.size
   }

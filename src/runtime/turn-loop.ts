@@ -136,7 +136,7 @@ export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
   const approvalPolicy = options.approvalPolicy ?? "always_approve"
   const provider = options.provider ?? "faux"
   const model = options.model ?? "scripted"
-  const toolExecutionGate = createToolExecutionGate()
+  const toolExecutionGate = createToolExecutionGate(options.onActiveToolCount)
   const { ensureSessionHooks, lifecycle } = createTurnHooks(options)
   return {
     async dispose() {

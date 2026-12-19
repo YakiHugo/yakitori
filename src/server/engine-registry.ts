@@ -100,6 +100,7 @@ type RegistryOptions = Readonly<{
   sessionRemoved?: (id: string) => void
   sessionArchived?: (id: string) => void
   summaryChanged?: (summary: EngineSessionSummary) => void
+  activityChanged?: () => void
   changed: (sessionId?: string, listChanged?: true) => void
   completed?: (event: SessionCompletedNotification) => void
   reportReloadError: (cause: unknown) => void
@@ -338,6 +339,7 @@ export class EngineRegistry {
         ? { discardAssets: options.discardAssets }
         : {}),
       publish: (change) => {
+        if (change.session || change.receipts) options.activityChanged?.()
         for (const listener of this.#streamListeners.get(change.sessionId) ??
           [])
           listener(change)

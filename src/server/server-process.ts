@@ -1,4 +1,8 @@
 import type { YakitoriApplicationOptions } from "./application-options.ts"
+import {
+  type DesktopActivity,
+  isDesktopActivity,
+} from "../protocol/desktop-activity.ts"
 import type {
   ServerControlRequest,
   ServerControlResponse,
@@ -52,6 +56,7 @@ export async function runYakitoriServerProcess(
     !input.application.desktopBrowser && process.send && input.desktopBrowserIpc
       ? createDesktopBrowserClient()
       : undefined
+  let quitting: DesktopActivity | "drain" | undefined
   const application = await createYakitoriApplication({
     // Both desktop entry points have an IPC parent and use stdout for startup.
     ...(process.send
@@ -61,6 +66,14 @@ export async function runYakitoriServerProcess(
         }
       : {}),
     ...input.application,
+    ...(process.send && input.desktopBrowserIpc
+      ? {
+          onDesktopActivity(activity: DesktopActivity) {
+            if (quitting) interruptOnQuit(activity, quitting)
+            if (process.connected) void sendControlMessage(activity, reporter)
+          },
+        }
+      : {}),
     ...(browserClient ? { desktopBrowser: browserClient } : {}),
     reportOperationalFailure: reporter,
   }).catch((cause: unknown) => {
@@ -70,16 +83,16 @@ export async function runYakitoriServerProcess(
   const requestGate = createRequestGate()
   const server = application.createHttpServer({ requestGate })
   let httpShutdown: HttpServerShutdown | undefined
-  const onMessage = createServerControlMessageHandler({
+  const handleMessage = createServerControlMessageHandler({
     requestGate,
     handleRequest: (request) =>
       handleServerControlRequest(application, request),
-    sendResponse: (response) => sendServerControlResponse(response, reporter),
+    sendResponse: (response) => sendControlMessage(response, reporter),
     reportOperationalFailure: reporter,
   })
 
-  function sendServerControlResponse(
-    response: ServerControlResponse,
+  function sendControlMessage(
+    response: ServerControlResponse | DesktopActivity,
     responseReporter: OperationalFailureReporter,
   ): Promise<void> {
     return new Promise((resolve) => {
@@ -113,8 +126,41 @@ export async function runYakitoriServerProcess(
       }
     })
   }
+  // A file discard dialog can outlive the turn the user agreed to stop.
+  // Drain newer work, except approvals with no remaining window to answer.
+  function interruptOnQuit(
+    activity: DesktopActivity,
+    confirmed: DesktopActivity | "drain",
+  ) {
+    for (const task of activity.tasks) {
+      if (task.external) continue
+      if (
+        !task.waiting &&
+        (confirmed === "drain" ||
+          !confirmed.tasks.some(
+            (previous) =>
+              !previous.external &&
+              previous.sessionId === task.sessionId &&
+              previous.turnId === task.turnId,
+          ))
+      )
+        continue
+      void application.threadManager
+        .getThread(task.sessionId)
+        ?.interruptTurn(task.turnId, "Desktop quit")
+        .catch((cause: unknown) => {
+          reportOperationalFailure(reporter, {
+            component: "server-lifecycle",
+            operation: "interrupt-on-quit",
+            cause,
+            sessionId: task.sessionId,
+          })
+        })
+    }
+  }
+  const turnsToDrain = () => application.threadManager.runningTurnCount
   const shutdown = createShutdownController({
-    runningTurnCount: () => application.threadManager.runningTurnCount,
+    runningTurnCount: turnsToDrain,
     subscribeRunningTurnCount: (listener) =>
       application.threadManager.subscribeRunningTurnCount(listener),
     beginShutdown: () => {
@@ -124,7 +170,7 @@ export async function runYakitoriServerProcess(
     shutdown: async () => {
       const requestsClean = await drainAdmittedRequestsAndTurns({
         drainRequests: requestGate.shutdown(),
-        runningTurnCount: () => application.threadManager.runningTurnCount,
+        runningTurnCount: turnsToDrain,
         subscribeRunningTurnCount: (listener) =>
           application.threadManager.subscribeRunningTurnCount(listener),
         onTimeout: (step) => {
@@ -159,6 +205,30 @@ export async function runYakitoriServerProcess(
     reportOperationalFailure: reporter,
   })
   const onSignal = (): void => shutdown.requestShutdown()
+  const onMessage = (message: unknown) => {
+    if (
+      input.desktopBrowserIpc &&
+      message &&
+      typeof message === "object" &&
+      "type" in message &&
+      message.type === "desktop_stop" &&
+      "confirmed" in message &&
+      (message.confirmed === "drain" || isDesktopActivity(message.confirmed))
+    ) {
+      if (shutdown.phase !== "running") return
+      quitting = message.confirmed
+      requestGate.close()
+      void application.beginDesktopShutdown().catch((cause: unknown) => {
+        reportOperationalFailure(reporter, {
+          component: "server-lifecycle",
+          operation: "desktop-shutdown",
+          cause,
+        })
+      })
+      interruptOnQuit(application.desktopActivity(), quitting)
+      shutdown.requestShutdown()
+    } else handleMessage(message)
+  }
 
   process.on("message", onMessage)
   process.on("disconnect", onSignal)
@@ -210,10 +280,21 @@ export async function handleServerControlRequest(
     YakitoriApplication,
     "rolloutAssets" | "resolveSessionRolloutId"
   > &
-    Partial<Pick<YakitoriApplication, "releaseDraftRolloutAssets">>,
+    Partial<
+      Pick<YakitoriApplication, "releaseDraftRolloutAssets" | "desktopActivity">
+    >,
   request: ServerControlRequest,
 ): Promise<ServerControlResponse> {
   try {
+    if (request.type === "read_desktop_activity") {
+      if (!application.desktopActivity)
+        throw new Error("Desktop activity unavailable.")
+      return {
+        requestId: request.requestId,
+        ok: true,
+        activity: application.desktopActivity(),
+      }
+    }
     if (
       request.type === "import_attachment_paths" ||
       request.type === "import_attachment_bytes"

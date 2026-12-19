@@ -50,6 +50,7 @@ export type TurnLoopOptions = Readonly<{
   waitForConnection?: boolean
   toolRegistry: ToolRegistry
   permissionGate?: PermissionGate
+  onActiveToolCount?: (count: number) => void
   provider?: string
   model?: string
   executionPolicy?: SessionExecutionPolicy

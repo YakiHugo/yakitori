@@ -76,6 +76,7 @@ export function createSessionTurnFactory({
   modelRouter,
   provider,
   permissionGate,
+  onActiveToolCount,
   agentRuntime,
   threadCollaboration,
   rolloutAssets,
@@ -104,6 +105,7 @@ export function createSessionTurnFactory({
   modelRouter: ReturnType<typeof createModelRouter>
   provider: { provider: string; model: string }
   permissionGate: ReturnType<typeof createPermissionGate>
+  onActiveToolCount?: (sessionId: string, count: number) => void
   agentRuntime: AgentRuntime
   threadCollaboration: ThreadCollaboration
   rolloutAssets: ReturnType<typeof createRolloutAssets>
@@ -374,6 +376,10 @@ export function createSessionTurnFactory({
                 sessionConfiguration.modelAutoCompactTokenLimitScope,
             }),
         permissionGate,
+        ...(onActiveToolCount && {
+          onActiveToolCount: (count: number) =>
+            onActiveToolCount(stored.metadata.id, count),
+        }),
         resolveShellName: () => sessionShellEnv.shellName(),
         // Each Session owns both its external catalog and process manager.
         toolRegistry,

@@ -15,6 +15,7 @@ import type {
 } from "./session-io.ts"
 
 export type LocalSessionAccess = Readonly<{
+  activeTurnId: string | undefined
   snapshot(): SessionSnapshot
   withForkBarrier<T>(run: (snapshot: SessionSnapshot) => Promise<T>): Promise<T>
 }>
@@ -212,6 +213,10 @@ export class AgentThread {
         })
         .catch(reject)
     })
+  }
+
+  get activeTurnId(): string | undefined {
+    return this.#local.activeTurnId
   }
 
   snapshot(): SessionSnapshot {

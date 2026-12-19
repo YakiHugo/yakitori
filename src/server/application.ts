@@ -93,6 +93,7 @@ import {
   type ProjectStore,
 } from "./sqlite-project-store.ts"
 import { createUserConfigStore, type UserConfigStore } from "./user-config.ts"
+import { desktopActivity } from "./desktop-activity.ts"
 import {
   createElicitationBroker,
   createSessionInteractions,
@@ -110,6 +111,8 @@ const defaultMateProfile = {
 const serverUserAgent = `${packageJson.name}/${packageJson.version}`
 
 export type YakitoriApplication = {
+  desktopActivity(): ReturnType<typeof desktopActivity>
+  beginDesktopShutdown(): Promise<void>
   readonly goals: SessionGoalService
   readonly handlers: ServerHandlers
   readonly mateKernel: MateKernel
@@ -171,9 +174,11 @@ export async function createYakitoriApplication(
   let threadManagerForCleanup: ThreadManager | undefined
   let agentRuntimeForCleanup: AgentRuntime | undefined
   let computerPreview: ComputerPreviewService | undefined
-  const elicitations = createElicitationBroker((sessionId) =>
-    broadcastNotification(sessionElicitationChangedMethod, { sessionId }),
-  )
+  let publishActivity: (() => void) | undefined
+  const elicitations = createElicitationBroker((sessionId) => {
+    publishActivity?.()
+    broadcastNotification(sessionElicitationChangedMethod, { sessionId })
+  })
   const mcpOAuth = createMcpOAuth({ storePath: join(rootDir, "mcp-auth") })
   const closeExtensions = async () => {
     const results = await Promise.allSettled([
@@ -224,8 +229,11 @@ export async function createYakitoriApplication(
     const eventHub = createSessionEventHub({
       reportOperationalFailure: reporter,
     })
-    const permissionGate = createPermissionGate()
     const clientStateStore = createClientStateStore(database)
+    const activeToolCounts = new Map<string, number>()
+    const permissionGate = createPermissionGate({
+      publish: () => publishActivity?.(),
+    })
     const projectStore = createSqliteProjectStore(database)
     await ensureWorkspaceProject(projectStore, workspace)
     const userConfig = createUserConfigStore({
@@ -271,6 +279,10 @@ export async function createYakitoriApplication(
       writeValue: async (input) => {
         if (input.cwd === undefined) {
           const result = await userConfig.writeValue(input)
+          if (input.keyPath[0] === "preferences") {
+            preferences = result.configuration.preferences
+            publishActivity?.()
+          }
           if (input.keyPath[0] === "engines") await engineRegistry.reload()
           if (
             input.keyPath[0] === "mcp_servers" &&
@@ -296,6 +308,7 @@ export async function createYakitoriApplication(
       })
     }
     const userConfiguration = await userConfig.readConfiguration()
+    let preferences = userConfiguration.preferences
     const configuredShellEnvironmentPolicy =
       options.shellEnvironmentPolicy ?? userConfiguration.shellEnvironmentPolicy
     const defaultUserShellEnv =
@@ -371,7 +384,11 @@ export async function createYakitoriApplication(
       projectStore,
       rolloutAssets: () => rolloutAssets,
       discardAssets: (id) => discardEngineAssets(id),
-      sessionRemoved: () => broadcastNotification(sidebarChangedMethod, {}),
+      activityChanged: () => publishActivity?.(),
+      sessionRemoved: () => {
+        publishActivity?.()
+        broadcastNotification(sidebarChangedMethod, {})
+      },
       sessionArchived: (sessionId) =>
         broadcastNotification(sidebarChangedMethod, {
           sessionId,
@@ -550,6 +567,17 @@ export async function createYakitoriApplication(
       modelRouter,
       provider,
       permissionGate,
+      ...(options.onDesktopActivity && {
+        onActiveToolCount(sessionId: string, count: number) {
+          if (count) activeToolCounts.set(sessionId, count)
+          else activeToolCounts.delete(sessionId)
+          if (
+            permissionGate.list(sessionId).length ||
+            elicitations.list(sessionId).length
+          )
+            publishActivity?.()
+        },
+      }),
       agentRuntime,
       threadCollaboration,
       rolloutAssets,
@@ -585,7 +613,29 @@ export async function createYakitoriApplication(
     })
     threadManagerForCleanup = threadManager
 
+    const readActivity = () =>
+      desktopActivity(
+        database,
+        threadManager,
+        permissionGate,
+        elicitations,
+        activeToolCounts,
+        preferences,
+      )
+    if (options.onDesktopActivity) {
+      const send = options.onDesktopActivity
+      let last = ""
+      publishActivity = () => {
+        const activity = readActivity()
+        const key = JSON.stringify(activity)
+        if (key === last) return
+        last = key
+        send(activity)
+      }
+      publishActivity()
+    }
     threadManager.subscribeRunningTurnCount(() => {
+      publishActivity?.()
       broadcastNotification(sessionsActivityMethod, {
         activeSessionIds: threadManager.runningSessionIds,
       })
@@ -696,6 +746,11 @@ export async function createYakitoriApplication(
 
     let closePromise: Promise<void> | undefined
     return {
+      desktopActivity: readActivity,
+      async beginDesktopShutdown() {
+        threadManager.beginShutdown()
+        await Promise.all([coordinator.queuedItems.close(), goalRuntime.stop()])
+      },
       goals: sessionGoals,
       handlers,
       mateKernel,

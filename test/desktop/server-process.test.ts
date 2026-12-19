@@ -7,11 +7,72 @@ import { SqliteThreadStore } from "../../src/core/sqlite-thread-store.ts"
 import { describe, expect, it, vi } from "vitest"
 import { requireStoredAssetSource } from "../support/asset-source.ts"
 import { spawnServerProcess } from "../../src/desktop/server-process.ts"
+import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
+import { createUserInput } from "../../src/core/user-input.ts"
+import type { DesktopActivity } from "../../src/protocol/desktop-activity.ts"
 import { pdfFixture } from "../runtime/tools/pdf-fixture.ts"
 
 const node = process.execPath
 
 describe("spawnServerProcess", () => {
+  it("reports running and blocked work over IPC and drains approvals without a renderer", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "yakitori-run-controls-"))
+    const states: DesktopActivity[] = []
+    const server = await spawnServerProcess({
+      command: node,
+      args: [join(process.cwd(), "src/server/start.ts")],
+      cwd: workspace,
+      env: {
+        ...process.env,
+        PORT: "0",
+        YAKITORI_HOME: join(workspace, "home"),
+        YAKITORI_WORKSPACE: workspace,
+        YAKITORI_PROVIDER: "faux",
+        YAKITORI_FAUX_SCENARIO: "command",
+        YAKITORI_APPROVAL_POLICY: "auto_file_tools",
+      },
+      desktopBrowser: {
+        request: async () => ({}),
+        finishTurn: async () => {},
+        closeSession: async () => {},
+      },
+      onActivity: (state) => states.push(state),
+    })
+    const client = createAppRpcClient({ apiBase: server.url })
+    try {
+      const { session } = await client.request("session/create", {})
+      await client.request("session/input", {
+        sessionId: session.id,
+        requestId: "tool",
+        content: createUserInput("test"),
+      })
+      await vi.waitFor(() =>
+        expect(states.at(-1)?.tasks).toMatchObject([
+          { sessionId: session.id, waiting: true, external: false },
+        ]),
+      )
+      expect(states[0]?.tasks).toEqual([])
+      expect(
+        states.some((state) => state.tasks.some((task) => !task.waiting)),
+      ).toBe(true)
+      await client.request("config/write", {
+        keyPath: ["preferences", "keep_awake"],
+        value: false,
+      })
+      await vi.waitFor(() => expect(states.at(-1)?.keepAwake).toBe(false))
+      expect(
+        await server.request({ type: "read_desktop_activity" }),
+      ).toMatchObject({ ok: true, activity: states.at(-1) })
+      client.close()
+      await server.stop("drain")
+      expect(server.child.exitCode).toBe(0)
+    } finally {
+      client.close()
+      await server.forceStop()
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
+
   it("parses the listening line out of surrounding log noise", async () => {
     const server = await spawnServerProcess({
       command: node,

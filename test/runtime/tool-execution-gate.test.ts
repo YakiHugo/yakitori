@@ -3,7 +3,10 @@ import { createToolExecutionGate } from "../../src/runtime/tool-execution-gate.t
 
 describe("tool execution gate", () => {
   it("runs readers together, gives an earlier writer its barrier, then resumes readers together", async () => {
-    const gate = createToolExecutionGate()
+    let executing = 0
+    const gate = createToolExecutionGate((count) => {
+      executing = count
+    })
     const releaseReaders = deferred<void>()
     const releaseWriter = deferred<void>()
     const enteredReaders = deferred<void>()
@@ -43,8 +46,10 @@ describe("tool execution gate", () => {
 
     await Promise.resolve()
     expect(events).toEqual(["start:a", "start:b"])
+    expect(executing).toBe(2)
     releaseReaders.resolve()
     await enteredWriter.promise
+    expect(executing).toBe(1)
     expect(events).toEqual([
       "start:a",
       "start:b",
@@ -57,6 +62,7 @@ describe("tool execution gate", () => {
     expect(events.slice(5, 8)).toEqual(["end:write", "start:d", "start:e"])
     releaseLaterReaders.resolve()
     await Promise.all([first, second, writer, fourth, fifth])
+    expect(executing).toBe(0)
   })
 
   it("removes an aborted waiter without blocking the queue", async () => {
