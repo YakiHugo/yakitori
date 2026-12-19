@@ -13,6 +13,7 @@ import { McpSettings } from "../../src/gui/components/mcp-settings.tsx"
 import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
 import {
   useSessionStore,
+  useSidebarStore,
   useUiOverlayStore,
 } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
@@ -43,13 +44,19 @@ const { request, openUrlTarget, mcpStatusChanged } = vi.hoisted(() => {
     },
   }
 })
-vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
+vi.mock("../../src/gui/lib/rpc-client.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/gui/lib/rpc-client.ts")>()),
   getAppRpcClient: () => ({
     request,
     subscribeToMcpStatusChanges: mcpStatusChanged.subscribe,
   }),
 }))
-vi.mock("../../src/gui/lib/open-resource.ts", () => ({ openUrlTarget }))
+vi.mock("../../src/gui/lib/open-resource.ts", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../src/gui/lib/open-resource.ts")
+  >()),
+  openUrlTarget,
+}))
 
 const docsServer = {
   name: "docs",
@@ -92,7 +99,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
+  useSidebarStore.setState({ projects: [] })
   useSessionStore.setState(createInitialSessionState())
 })
 
@@ -110,6 +119,162 @@ it("opens MCP settings with global status when no conversation is selected", asy
   expect(request).toHaveBeenCalledWith("mcp/status", {})
 })
 
+it("starts with the marketplace and only requests authorization after the service is saved", async () => {
+  const user = userEvent.setup()
+  const layer = {
+    source: "user",
+    path: "/home/config.toml",
+    version: "1",
+    mcpServers: {},
+  }
+  let writes = 0
+  let authorizing = false
+  request.mockImplementation(async (method) => {
+    if (method === "config/read") return { layers: [layer] }
+    if (method === "config/write") {
+      if (++writes === 1) throw new Error("File is read-only")
+      return {
+        layers: [
+          {
+            ...layer,
+            version: "2",
+            mcpServers: { notion: { url: "https://mcp.notion.com/mcp" } },
+          },
+        ],
+      }
+    }
+    if (method === "mcp/login") {
+      authorizing = true
+      return { authorizationUrl: "https://accounts.example/authorize" }
+    }
+    return {
+      servers: authorizing
+        ? [{ ...docsServer, name: "notion", loginState: "pending" }]
+        : [],
+    }
+  })
+  render(<McpSettings />)
+  const connect = await screen.findByRole("button", { name: "Connect Notion" })
+  await user.click(connect)
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "File is read-only",
+  )
+  expect(request).not.toHaveBeenCalledWith("mcp/login", expect.anything())
+  await user.click(connect)
+  expect(request).toHaveBeenCalledWith("config/write", {
+    keyPath: ["mcp_servers", "notion"],
+    value: { url: "https://mcp.notion.com/mcp" },
+    expectedVersion: "1",
+  })
+  expect(request).toHaveBeenCalledWith("mcp/login", {
+    name: "notion",
+    expectedUrl: "https://mcp.notion.com/mcp",
+  })
+  expect(openUrlTarget).toHaveBeenCalledWith({
+    kind: "url",
+    url: "https://accounts.example/authorize",
+  })
+  expect(
+    await screen.findByText("Waiting for sign-in in your browser…"),
+  ).toBeDefined()
+  await user.click(
+    screen.getByRole("button", { name: "Reopen sign-in for notion" }),
+  )
+  expect(openUrlTarget).toHaveBeenCalledTimes(2)
+  expect(request.mock.calls.filter(([m]) => m === "mcp/login")).toHaveLength(1)
+})
+
+it("recognizes existing URLs under aliases and retries failed sign-in without overwriting a namesake", async () => {
+  const user = userEvent.setup()
+  const layer = {
+    source: "user",
+    version: "1",
+    path: "/home/config.toml",
+    mcpServers: {
+      builds: { url: "https://mcp.vercel.com/", enabled: false },
+      notion: { command: "my-local-server" },
+    },
+  }
+  let attempts = 0
+  request.mockImplementation(async (method) => {
+    if (method === "config/read") return { layers: [layer] }
+    if (method === "config/write")
+      return {
+        layers: [
+          {
+            ...layer,
+            version: "2",
+            mcpServers: {
+              ...layer.mcpServers,
+              "notion-2": { url: "https://mcp.notion.com/mcp" },
+            },
+          },
+        ],
+      }
+    if (method === "mcp/login") {
+      if (++attempts === 1) throw new Error("Sign-in unavailable")
+      return { authorizationUrl: "https://accounts.example/authorize" }
+    }
+    return { servers: [] }
+  })
+  render(<McpSettings />)
+  await screen.findByText("builds")
+  await user.click(screen.getByRole("button", { name: "Service marketplace" }))
+  expect(
+    screen.getByRole("button", { name: "Manage Vercel" }).textContent,
+  ).toBe("Disabled")
+  await user.click(screen.getByRole("button", { name: "Connect Notion" }))
+  expect(request).toHaveBeenCalledWith("config/write", {
+    keyPath: ["mcp_servers", "notion-2"],
+    value: { url: "https://mcp.notion.com/mcp" },
+    expectedVersion: "1",
+  })
+  expect(request).toHaveBeenCalledWith("mcp/login", {
+    name: "notion-2",
+    expectedUrl: "https://mcp.notion.com/mcp",
+  })
+  expect(await screen.findByText("notion-2: Sign-in unavailable")).toBeDefined()
+  await user.click(screen.getByRole("button", { name: "Log in to Notion" }))
+  expect(openUrlTarget).toHaveBeenCalledTimes(1)
+  expect(request.mock.calls.filter(([m]) => m === "config/write")).toHaveLength(
+    1,
+  )
+})
+
+it("opens the user file in its own directory on desktop and copies the selected project path on web", async () => {
+  const user = userEvent.setup()
+  const openFile = vi.fn().mockResolvedValue(undefined)
+  const path = "/home/fixture/.yakitori/config.toml"
+  const projectFile = "/repo/.yakitori/config.toml"
+  request.mockImplementation(async (method) =>
+    method === "config/read"
+      ? {
+          layers: [
+            { source: "user", path, version: "1" },
+            { source: "project", path: projectFile, version: "2" },
+          ],
+        }
+      : { servers: [] },
+  )
+  vi.stubGlobal("yakitoriDesktop", { openFile })
+  useSessionStore.setState({ selectedSession: session("work") })
+  render(<McpSettings />)
+  await user.click(screen.getByRole("button", { name: "Global" }))
+  await screen.findAllByText(path)
+  await user.click(screen.getByRole("button", { name: "Open config.toml" }))
+  expect(openFile).toHaveBeenCalledWith({
+    path,
+    workspaceRoot: "/home/fixture/.yakitori",
+  })
+  vi.unstubAllGlobals()
+  await user.click(screen.getByRole("button", { name: "Project" }))
+  await screen.findAllByText(projectFile)
+  await user.click(
+    screen.getByRole("button", { name: "Copy config.toml path" }),
+  )
+  expect(await navigator.clipboard.readText()).toBe(projectFile)
+})
+
 it("shows only the current project's configuration sources on request", async () => {
   useSessionStore.setState({ selectedSession: session("work") })
   request.mockResolvedValueOnce({ servers: [] }).mockResolvedValueOnce({
@@ -121,9 +286,123 @@ it("shows only the current project's configuration sources on request", async ()
   render(<McpSettings />)
   const summary = await screen.findByText("View configuration sources")
   await userEvent.setup().click(summary)
-  expect(await screen.findByText("/repo/.yakitori/config.toml")).toBeDefined()
-  expect(request).toHaveBeenCalledWith("config/read", { cwd: "/repo" })
+  expect(summary.parentElement?.textContent).toContain(
+    "/repo/.yakitori/config.toml",
+  )
+  expect(request).toHaveBeenCalledWith("config/read", {
+    cwd: "/repo",
+    includeMcp: true,
+  })
   expect(screen.queryByText(/not for display/)).toBeNull()
+})
+
+it("discovers the displayed root server even when the active conversation has nested overrides", async () => {
+  const user = userEvent.setup()
+  useSidebarStore.setState({
+    projects: [
+      {
+        id: "project",
+        name: "repo",
+        roots: ["/repo"],
+        metadata: {},
+        pinned: false,
+        position: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ],
+  })
+  useSessionStore.setState({
+    selectedSession: {
+      ...session("nested"),
+      projectId: "project",
+      workingDirectory: "/repo/sub",
+    },
+  })
+  request.mockImplementation(async (method) => {
+    if (method === "config/read")
+      return {
+        layers: [
+          { source: "user", path: "/home/config.toml", version: "1" },
+          {
+            source: "project",
+            path: "/repo/.yakitori/config.toml",
+            version: "2",
+            mcpServers: { local: { command: "root-command" } },
+          },
+        ],
+      }
+    if (method === "mcp/discover") return { tools: [{ name: "root_tool" }] }
+    return { servers: [] }
+  })
+  render(<McpSettings />)
+  await user.click(
+    await screen.findByRole("button", { name: "Tools for local" }),
+  )
+  await user.click(screen.getByRole("button", { name: "Discover tools" }))
+  expect(await screen.findByRole("switch", { name: "root_tool" })).toBeDefined()
+  expect(request).toHaveBeenCalledWith("mcp/discover", {
+    name: "local",
+    projectId: "project",
+    root: "/repo",
+  })
+})
+
+it("keeps an empty allowlist restrictive and can re-enable a denied tool without changing credentials", async () => {
+  const user = userEvent.setup()
+  const server = {
+    url: "https://docs.example/mcp",
+    http_headers: { Authorization: "fixture-token" },
+  }
+  let entry: unknown = {
+    ...server,
+    enabled_tools: ["read"],
+    disabled_tools: ["write"],
+  }
+  request.mockImplementation(async (method, params) => {
+    if (method === "mcp/status")
+      return {
+        servers: [
+          {
+            ...docsServer,
+            state: "ready",
+            catalog: [{ name: "read" }, { name: "write" }],
+          },
+        ],
+      }
+    if (method === "config/write") entry = params.value
+    return {
+      layers: [
+        {
+          source: "user",
+          version: "v1",
+          path: "/home/config.toml",
+          mcpServers: { docs: entry },
+        },
+      ],
+    }
+  })
+  render(<McpSettings />)
+  await user.click(
+    await screen.findByRole("button", { name: "Tools for docs" }),
+  )
+  const read = screen.getByRole("switch", { name: "read" })
+  const write = screen.getByRole("switch", { name: "write" })
+  await user.click(read)
+  expect(entry).toEqual({
+    ...server,
+    enabled_tools: [],
+    disabled_tools: ["write"],
+  })
+  expect(write).toHaveProperty("checked", false)
+  await user.click(write)
+  expect(entry).toEqual({ ...server, enabled_tools: ["write"] })
+  expect(read).toHaveProperty("checked", false)
+  expect(write).toHaveProperty("checked", true)
+  await user.click(screen.getByRole("button", { name: "Restore defaults" }))
+  expect(entry).toEqual(server)
+  expect(read).toHaveProperty("checked", true)
+  expect(screen.queryByText(/fixture-token/)).toBeNull()
 })
 
 it("refreshes immediately on a status-changed push for the visible session", async () => {

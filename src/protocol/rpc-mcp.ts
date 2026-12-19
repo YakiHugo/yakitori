@@ -1,16 +1,19 @@
-import type { McpServerSummary } from "./connections.ts"
+import type { McpServerSummary, McpToolSummary } from "./connections.ts"
 
-type ServerParams = Readonly<{ name: string; sessionId?: string }>
+type Scope = Readonly<{ sessionId?: string; projectId?: string; root?: string }>
+type ServerParams = Scope & Readonly<{ name: string }>
 
 export type McpRpcParams = {
-  "mcp/status": Readonly<{ sessionId?: string }>
-  "mcp/login": ServerParams
+  "mcp/status": Scope
+  "mcp/discover": ServerParams
+  "mcp/login": ServerParams & Readonly<{ expectedUrl?: string }>
   "mcp/logout": ServerParams
   "mcp/reconnect": ServerParams
 }
 
 export type McpRpcResponses = {
   "mcp/status": { servers: readonly McpServerSummary[] }
+  "mcp/discover": { tools: readonly McpToolSummary[] }
   "mcp/login": { authorizationUrl: string }
   "mcp/logout": Record<string, never>
   "mcp/reconnect": Record<string, never>

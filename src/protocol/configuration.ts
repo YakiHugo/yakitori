@@ -37,11 +37,25 @@ export type ApplicationConfiguration = Readonly<{
 
 export type ConfigLayerSource = "user" | "project"
 
+// The persisted server table, before inheritance and relative path resolution.
+export type McpSettingsEntry = Readonly<{
+  command?: string
+  args?: readonly string[]
+  cwd?: string
+  url?: string
+  enabled?: boolean
+  required?: boolean
+  enabled_tools?: readonly string[]
+  disabled_tools?: readonly string[]
+  [key: string]: unknown
+}>
+
 export type ConfigLayerSnapshot = Readonly<{
   source: ConfigLayerSource
   path: string
   version: string
   disabledReason?: string
+  mcpServers?: Readonly<Record<string, McpSettingsEntry>>
 }>
 
 export type ConfigOrigin = Readonly<{

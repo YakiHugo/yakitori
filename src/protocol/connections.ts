@@ -30,12 +30,15 @@ export type ComputerUseStatus = Readonly<{
   message?: string
 }>
 
+export type McpToolSummary = Readonly<{ name: string; description?: string }>
+
 export type McpServerSummary = Readonly<{
   name: string
   transport: "stdio" | "http"
   enabled: boolean
   state: "ready" | "stopped" | "failed" | "unconnected" | "connecting"
   toolCount: number
+  catalog?: readonly McpToolSummary[]
   required: boolean
   authenticated: boolean
   loginState?: "pending" | "failed"

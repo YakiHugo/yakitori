@@ -2,7 +2,10 @@ import { createHash } from "node:crypto"
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
 import type { JsonObject, JsonValue } from "../../kernel/index.ts"
 import { destructiveMcpToolReason } from "../../protocol/permissions.ts"
-import { computerUseServerName } from "../../protocol/connections.ts"
+import {
+  computerUseServerName,
+  type McpToolSummary,
+} from "../../protocol/connections.ts"
 import {
   McpClient,
   McpConnectionError,
@@ -11,7 +14,7 @@ import {
   type McpToolDescription,
 } from "./mcp-client.ts"
 import { isMcpToolEnabled, type McpServerConfig } from "./mcp-config.ts"
-import { mcpResourceTools } from "./mcp-resources.ts"
+import { mcpResourceTools, resourceOperations } from "./mcp-resources.ts"
 import { mcpResponseFailure, mcpResult } from "../tools/mcp-result.ts"
 import type { ToolName } from "../tools/tool-name.ts"
 import type { RuntimeTool, ToolExecutionContext } from "../tools/types.ts"
@@ -34,6 +37,10 @@ export type McpConnectionManager = Readonly<{
   ): Promise<void>
   tools(): readonly RuntimeTool[]
   status(): readonly McpServerStatus[]
+  catalog(
+    name: string,
+    config: McpServerConfig,
+  ): readonly McpToolSummary[] | undefined
   // Waits for in-flight optional connections up to a shared deadline so a
   // Step snapshot usually includes servers that are nearly ready (codex-rs
   // optional_mcp_startup_grace). Required servers are already awaited by
@@ -50,6 +57,8 @@ export type McpConnectionManager = Readonly<{
 
 type Connection = Readonly<{
   fingerprint: string
+  catalogFingerprint: string
+  catalog: readonly McpToolSummary[]
   client: McpClient
   tools: readonly RuntimeTool[]
 }>
@@ -293,7 +302,13 @@ export function createMcpConnectionManager(
       }))
       publish(name, tools, () => {
         client.retain(tools.length)
-        connections.set(name, { fingerprint: identity, client, tools })
+        connections.set(name, {
+          fingerprint: identity,
+          catalogFingerprint: catalogFingerprint(config),
+          client,
+          tools,
+          catalog: toolCatalog(descriptions, client),
+        })
         failures.delete(name)
       })
     }
@@ -539,6 +554,12 @@ export function createMcpConnectionManager(
     tools() {
       return [...connections.values()].flatMap((connection) => connection.tools)
     },
+    catalog(name, config) {
+      const connection = connections.get(name)
+      return connection?.catalogFingerprint === catalogFingerprint(config)
+        ? connection.catalog
+        : undefined
+    },
     status() {
       const required = (name: string) =>
         configuredServers.get(name)?.required === true
@@ -728,6 +749,29 @@ function runtimeTool(
       )
     },
   }
+}
+
+// Keep protocol names before filtering and provider-specific name allocation.
+export function toolCatalog(
+  descriptions: readonly McpToolDescription[],
+  client: McpClient,
+): readonly McpToolSummary[] {
+  const tools = new Map<string, McpToolSummary>()
+  for (const { name, description } of descriptions)
+    tools.set(name, { name, ...(description ? { description } : {}) })
+  if (client.hasResources())
+    for (const name of resourceOperations)
+      if (!tools.has(name)) tools.set(name, { name })
+  return [...tools.values()]
+}
+
+// The raw catalog remains valid while a changed filter awaits the next step.
+function catalogFingerprint(config: McpServerConfig) {
+  return fingerprint({
+    ...config,
+    enabledTools: undefined,
+    disabledTools: undefined,
+  })
 }
 
 function fingerprint(value: unknown): string {

@@ -10,6 +10,7 @@ import {
   type ApplicationConfiguration,
   type ConfigLayerSource,
   type ConfigOrigin,
+  type McpSettingsEntry,
   xSearchModels,
 } from "../protocol/configuration.ts"
 import { isUsageSourceId } from "../protocol/usage.ts"
@@ -34,7 +35,9 @@ export type {
 } from "../protocol/configuration.ts"
 
 import { createHash, randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import {
+  lstat,
   mkdir,
   open,
   readFile,
@@ -89,13 +92,16 @@ export type UserConfigStore = {
   writeValue(input: ConfigValueWrite): Promise<ConfigurationSnapshot>
 }
 
-export type ConfigReadInput = Readonly<{ cwd?: string }>
+export type ConfigReadInput = Readonly<{ cwd?: string; includeMcp?: boolean }>
 
 export type ConfigValueWrite = Readonly<{
   keyPath: readonly string[]
-  value: unknown
+  value?: unknown
+  remove?: boolean
   expectedVersion?: string
   cwd?: string
+  project?: Readonly<{ expectedUserVersion: string }>
+  projectRoots?: readonly string[]
 }>
 
 export class ConfigVersionConflictError extends Error {
@@ -199,15 +205,85 @@ async function writePreference(
     effort: preference.effort,
     speed: preference.speed,
   }
-  const content = stringify(value)
-  const candidate = parseConfigDocument(configPath, content)
+  const candidate = await updatedDocument(configPath, document, value)
   await readConfigurationSnapshot(configPath, {}, candidate)
   await writeAtomically(
     configPath,
-    content,
+    candidate.content,
     document?.version ?? fingerprint(""),
   )
   return preference
+}
+
+async function updatedDocument(
+  path: string,
+  original: ConfigDocument | undefined,
+  value: Parameters<typeof stringify>[0],
+) {
+  // Keep smol-toml authoritative for both validation and the semantic result.
+  const expected = parseConfigDocument(path, stringify(value))
+  if (!original?.content) return expected
+  const providerIds = (doc: ConfigDocument) =>
+    Object.keys(doc.value.model_providers ?? {})
+  const providerOrderChanged = !isDeepStrictEqual(
+    providerIds(original),
+    providerIds(expected),
+  )
+  // For implicit parent tables the patcher inserts new dotted keys at the
+  // beginning. Append complete sections instead, preserving file headers and
+  // the account order used to route models.
+  let source = original.content
+  for (const group of ["mcp_servers", "model_providers"]) {
+    const previous = original.value[group] ?? {}
+    const next = expected.value[group]
+    if (!isTomlTable(next) || !isTomlTable(previous)) continue
+    const additions = Object.entries(next).filter(
+      ([name]) => !Object.hasOwn(previous, name),
+    )
+    if (!additions.length) continue
+    const appended = `${source}\n${stringify({ [group]: Object.fromEntries(additions) })}`
+    try {
+      const doc = parseConfigDocument(path, appended)
+      if (
+        isDeepStrictEqual(doc.value, expected.value) &&
+        isDeepStrictEqual(providerIds(doc), providerIds(expected))
+      )
+        return doc
+      source = appended
+    } catch (cause) {
+      // TOML forbids extending an inline table. Patch it in place instead.
+      if (!(cause instanceof ConfigurationError && cause.code === "syntax"))
+        throw cause
+    }
+  }
+  const { patch } = await import("@decimalturn/toml-patch")
+  let content: string
+  try {
+    content = patch(source, expected.value, {
+      updateOrder: providerOrderChanged,
+      inlineTableStart: 2,
+    })
+  } catch (cause) {
+    throw new ConfigurationError(
+      "Unable to preserve TOML formatting. The file was not changed.",
+      { path, cause },
+    )
+  }
+  const candidate = parseConfigDocument(path, content)
+  if (!isDeepStrictEqual(candidate.value, expected.value))
+    throw new ConfigurationError(
+      "TOML edit changed unrelated values. The file was not changed.",
+      { path },
+    )
+  // Preserve the ordered serializer for unsupported structural provider edits.
+  if (!isDeepStrictEqual(providerIds(candidate), providerIds(expected))) {
+    if (providerOrderChanged) return expected
+    throw new ConfigurationError(
+      "TOML edit changed provider order. The file was not changed.",
+      { path },
+    )
+  }
+  return candidate
 }
 
 async function writeConfigValue(
@@ -241,7 +317,37 @@ async function writeConfigValue(
       "Preferences must be configured in the user configuration.",
       { keyPath: "preferences" },
     )
-  const document = await readConfigDocument(configPath)
+  let path = configPath
+  let user: ConfigDocument | undefined
+  if (input.project) {
+    if (
+      !workspaceRoot ||
+      !input.cwd ||
+      input.expectedVersion === undefined ||
+      input.keyPath[0] !== "mcp_servers" ||
+      input.keyPath.length !== 2
+    )
+      throw new ConfigurationError(
+        "Project edits require one MCP server and a version.",
+      )
+    const root = await realpath(workspaceRoot)
+    if (root !== (await realpath(input.cwd)))
+      throw new ConfigurationError("Project edits require the project root.")
+    user = await readConfigDocument(configPath)
+    if (!user || user.version !== input.project.expectedUserVersion)
+      throw new ConfigVersionConflictError()
+    if (
+      projectTrustLevel(root, await projectTrustPaths(user.value)) !== "trusted"
+    )
+      throw new ConfigurationError("Project is not trusted.")
+    path = join(root, ".yakitori", "config.toml")
+    if (path === resolve(configPath))
+      throw new ConfigurationError(
+        "Project and user configuration paths overlap.",
+      )
+    await checkProjectPath(path)
+  }
+  const document = await readConfigDocument(path)
   const version = document?.version ?? fingerprint("")
   if (
     input.expectedVersion !== undefined &&
@@ -249,7 +355,7 @@ async function writeConfigValue(
   ) {
     throw new ConfigVersionConflictError()
   }
-  const value = structuredClone(document?.value ?? {})
+  const value: TomlTable = { ...document?.value }
   let target = value
   for (const segment of input.keyPath.slice(0, -1)) {
     const current = Object.hasOwn(target, segment) ? target[segment] : undefined
@@ -258,28 +364,85 @@ async function writeConfigValue(
         `Configuration path ${input.keyPath.join(".")} crosses a non-table value.`,
       )
     }
-    const next: TomlTable = current ?? {}
+    const next: TomlTable = { ...current }
     target[segment] = next
     target = next
   }
   const leaf = input.keyPath.at(-1)
   if (leaf === undefined) throw new Error("Configuration keyPath is empty.")
-  target[leaf] = configurationValue(input.value)
-  const content = stringify(value)
-  const candidate = parseConfigDocument(configPath, content)
+  if (input.remove) {
+    if (
+      input.keyPath[0] !== "mcp_servers" ||
+      input.keyPath.length !== 2 ||
+      input.expectedVersion === undefined ||
+      input.value !== undefined ||
+      !Object.hasOwn(target, leaf)
+    )
+      throw new ConfigurationError(
+        "Removal requires an existing MCP server and its version.",
+      )
+    if (!input.project) {
+      const trust = await projectTrustPaths(value)
+      for (const root of input.projectRoots ?? []) {
+        if (projectTrustLevel(root, trust) !== "trusted") continue
+        const localPath = join(root, ".yakitori", "config.toml")
+        const servers = (await readConfigDocument(localPath))?.value.mcp_servers
+        if (!isTomlTable(servers) || !Object.hasOwn(servers, leaf)) continue
+        const entry = servers[leaf]
+        if (
+          isTomlTable(entry) &&
+          entry.command === undefined &&
+          entry.url === undefined
+        )
+          throw new ConfigurationError(
+            `Restore inheritance for ${leaf} in ${localPath} before deleting the global server.`,
+            { code: "dependent_override", path: localPath },
+          )
+      }
+    }
+    delete target[leaf]
+  } else target[leaf] = configurationValue(input.value)
+  const candidate = await updatedDocument(path, document, value)
   // Validate the user layer even when the selected project overrides its values.
-  await readConfigurationSnapshot(configPath, {}, candidate)
+  if (!input.project && input.cwd !== undefined)
+    await readConfigurationSnapshot(configPath, {}, candidate)
   const snapshot = await readConfigurationSnapshot(
     configPath,
     {
       ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+      ...(input.keyPath[0] === "mcp_servers" ? { includeMcp: true } : {}),
     },
-    candidate,
+    input.project ? user : candidate,
+    input.project ? { path, ...candidate } : undefined,
   )
 
-  await writeAtomically(configPath, content, version)
+  await writeAtomically(
+    path,
+    candidate.content,
+    version,
+    input.project
+      ? async () => {
+          await checkProjectPath(path)
+          if ((await readConfigDocument(configPath))?.version !== user?.version)
+            throw new ConfigVersionConflictError()
+        }
+      : undefined,
+  )
   return snapshot
+}
+
+async function checkProjectPath(path: string) {
+  for (const item of [dirname(path), path]) {
+    const stats = await lstat(item).catch((error) => {
+      if (!isMissingFile(error)) throw error
+    })
+    if (stats && !(item === path ? stats.isFile() : stats.isDirectory()))
+      throw new ConfigurationError(
+        "Project configuration cannot use symbolic links or special files.",
+        { path: item },
+      )
+  }
 }
 
 const unsafeConfigPathSegments = new Set([
@@ -347,11 +510,17 @@ async function writeAtomically(
   path: string,
   content: string,
   expectedVersion: string,
+  check?: () => Promise<void>,
 ): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
   const temporary = `${path}.${randomUUID()}.tmp`
   try {
-    await writeFile(temporary, content, "utf8")
+    await writeFile(temporary, content, {
+      encoding: "utf8",
+      mode: 0o600,
+      flag: "wx",
+    })
+    await check?.()
     // The lock serializes Yakitori writers. Recheck after staging to detect
     // external edits through this point; an editor ignoring the lock can still
     // race the final read/rename pair.
@@ -442,6 +611,7 @@ async function readConfigurationSnapshot(
   configPath: string,
   input: ConfigReadInput & Readonly<{ workspaceRoot?: string }>,
   candidate?: ConfigDocument,
+  projectCandidate?: ConfigDocument & { path: string },
 ): Promise<ConfigurationSnapshot> {
   const user = candidate ?? (await readConfigDocument(configPath))
   const layers: LoadedConfigLayer[] = [
@@ -461,7 +631,14 @@ async function readConfigurationSnapshot(
     requireInside(workspaceRoot, cwd, "Configuration cwd")
     for (const directory of directoriesFromRoot(workspaceRoot, cwd)) {
       const projectPath = join(directory, ".yakitori", "config.toml")
-      const layer = await readProjectLayer(projectPath, trust)
+      const layer = await readProjectLayer(
+        projectPath,
+        trust,
+        projectCandidate?.path === projectPath
+          ? projectCandidate.content
+          : undefined,
+        input.includeMcp === true && directory === workspaceRoot,
+      )
       if (layer !== undefined) layers.push(layer)
     }
   }
@@ -496,10 +673,17 @@ async function readConfigurationSnapshot(
     configuration,
     effective: jsonSafeTomlTable(effective),
     origins,
-    layers: layers.map(({ source, path, version, disabledReason }) => ({
+    layers: layers.map(({ source, path, version, disabledReason, value }) => ({
       source,
       path,
       version,
+      ...(input.includeMcp
+        ? {
+            mcpServers: isTomlTable(value.mcp_servers)
+              ? (value.mcp_servers as Record<string, McpSettingsEntry>)
+              : {},
+          }
+        : {}),
       ...(disabledReason === undefined ? {} : { disabledReason }),
     })),
   }
@@ -508,13 +692,16 @@ async function readConfigurationSnapshot(
 async function readProjectLayer(
   path: string,
   projectTrust: ReadonlyMap<string, ProjectTrustLevel>,
+  candidate?: string,
+  includeMissing = false,
 ): Promise<LoadedConfigLayer | undefined> {
   let content: string
   try {
-    content = await readFile(path, "utf8")
+    content = candidate ?? (await readFile(path, "utf8"))
   } catch (error) {
-    if (isMissingFile(error)) return undefined
-    throw error
+    if (!isMissingFile(error)) throw error
+    if (!includeMissing) return undefined
+    content = ""
   }
   const projectDirectory = dirname(dirname(path))
   const trustLevel = projectTrustLevel(projectDirectory, projectTrust)

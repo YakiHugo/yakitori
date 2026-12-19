@@ -38,6 +38,7 @@ export default defineConfig({
         "agy-workbench.spec.ts",
         "agy-mcp.spec.ts",
         "engine-settings.spec.ts",
+        "mcp-settings.spec.ts",
         "session-workbench.spec.ts",
         "sidebar-account-usage.spec.ts",
         "usage-dashboard.spec.ts",

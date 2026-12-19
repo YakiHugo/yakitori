@@ -16,6 +16,7 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { useUiOverlayStore } from "../store/renderer-stores.ts"
 import type { SettingsSection } from "../store/ui-overlay-store.ts"
+import { ConfigFileButton } from "./config-file-button.tsx"
 import { EngineSettings } from "./engine-settings.tsx"
 import { McpSettings } from "./mcp-settings.tsx"
 import { ProviderSettings } from "./provider-settings.tsx"
@@ -174,9 +175,18 @@ export function SettingsPage() {
             aria-label={t(sectionAria[section])}
           >
             <div className="settings-content-inner" data-section={section}>
-              {section !== "usage" && section !== "traffic" && current && (
-                <h2 className="settings-title">{t(current.label)}</h2>
-              )}
+              {section !== "usage" &&
+                section !== "traffic" &&
+                section !== "mcp" &&
+                current &&
+                (section === "general" || section === "runtime" ? (
+                  <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="settings-title">{t(current.label)}</h2>
+                    <ConfigFileButton />
+                  </div>
+                ) : (
+                  <h2 className="settings-title">{t(current.label)}</h2>
+                ))}
               {section === "general" ? (
                 <GeneralSettingsSection />
               ) : section === "runtime" ? (

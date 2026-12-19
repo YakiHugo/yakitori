@@ -175,13 +175,16 @@ export type ProjectMoveParams = Readonly<{
 
 export type ProjectDeleteParams = Readonly<{ projectId: string }>
 
-export type ConfigReadParams = Readonly<{ cwd?: string }>
+export type ConfigReadParams = Readonly<{ cwd?: string; includeMcp?: boolean }>
 
 export type ConfigWriteParams = Readonly<{
   keyPath: readonly string[]
-  value: unknown
+  value?: unknown
+  remove?: boolean
   expectedVersion?: string
   cwd?: string
+  projectId?: string
+  expectedUserVersion?: string
 }>
 
 export type SessionEventNotification = Readonly<{
