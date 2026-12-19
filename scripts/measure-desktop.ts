@@ -116,6 +116,7 @@ type Turn = {
   snapshots: Map<string, string>
   calls: Map<string, Call>
   bytes: Map<string, number>
+  initialBytes: Map<string, number>
 }
 
 // Measure the final projected content once. Count UTF-8 text and media payload
@@ -132,7 +133,11 @@ function payloadBytes(parts: ToolResultContent["parts"]) {
 }
 
 function recordProjection(turn: Turn, { id, item }: ResponseItemEnvelope) {
-  if (item.role === "tool") turn.bytes.set(id, payloadBytes(item.content))
+  if (item.role !== "tool") return
+  const prior = turn.bytes.get(id)
+  if (scripts && prior !== undefined && !turn.initialBytes.has(id))
+    turn.initialBytes.set(id, prior)
+  turn.bytes.set(id, payloadBytes(item.content))
 }
 
 function totalBytes(sizes: readonly (number | undefined)[]) {
@@ -229,6 +234,16 @@ function report(turnId: string, turn: Turn) {
     const nested = calls.filter((call) => call.parentToolCallId)
     const resultBytes = (call: Call) =>
       call.resultId ? turn.bytes.get(call.resultId) : undefined
+    // The journal shows reductions to earlier siblings, but a result can
+    // already be clipped at first publication. Count only observed shrinkage.
+    const reductions = roots.flatMap(({ resultId }) => {
+      if (!resultId) return []
+      const first = turn.initialBytes.get(resultId)
+      const last = turn.bytes.get(resultId)
+      return first !== undefined && last !== undefined && first > last
+        ? [first - last]
+        : []
+    })
     // Include direct-only turns for comparison. The model sees the parent's
     // projection once, even when that script invokes many child tools.
     return [
@@ -242,6 +257,8 @@ function report(turnId: string, turn: Turn) {
         nestedResultBytes: totalBytes(nested.map((call) => call.nestedBytes)),
         scriptResultBytes: totalBytes(batches.map(resultBytes)),
         modelVisibleResultBytes: totalBytes(roots.map(resultBytes)),
+        reducedPriorResults: reductions.length,
+        removedPriorResultBytes: totalBytes(reductions),
       },
     ]
   }
@@ -342,6 +359,7 @@ async function measure(path: string) {
       checkpoints: 0,
       calls: new Map(),
       bytes: new Map(),
+      initialBytes: new Map(),
       snapshots: new Map(),
     }
     turns.set(id, turn)
@@ -396,6 +414,8 @@ Repeated reads are adjacent successful action/read calls on one tab or app/windo
 Result bytes count final tool projections including any outer script result once.
 --scripts reports all tool turns, separating direct calls, scripts and child
 projections. Payload sizes describe the recorded data and exclude billing estimates.
+reducedPriorResults and removedPriorResultBytes measure the net shrinkage of
+previously recorded results in a batch. Initial truncation is not observable.
 --context reports cache reads as a fraction of all input tokens, compaction
 waits and estimates using bundled USD rates. First request, background and
 discarded usage are subsets of total. Discarded is also included in background.

@@ -198,7 +198,12 @@ it("counts child payloads separately from a script's final model-visible project
     completed(tool("run_script", "batch", { code: "private" })),
     completed(tool("tool_search", "search", {}, "batch")),
     completed(tool("lookup", "read", {}, "batch"), {}, true),
-    { type: "response_item", item: projection("batch", "long version") },
+    { type: "response_item", item: projection("batch", "long version", true) },
+    {
+      type: "tool_result_projections",
+      turnId,
+      items: [projection("batch", "shorter", true)],
+    },
     {
       type: "tool_result_projections",
       turnId,
@@ -215,6 +220,8 @@ it("counts child payloads separately from a script's final model-visible project
         nestedResultBytes: 26,
         scriptResultBytes: 83,
         modelVisibleResultBytes: 89,
+        reducedPriorResults: 1,
+        removedPriorResultBytes: 9,
       },
     ],
   })
