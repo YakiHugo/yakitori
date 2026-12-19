@@ -393,15 +393,13 @@ export async function compactLiveHistory(
         .trim()
       if (summary.length === 0)
         throw new Error("Compaction produced an empty checkpoint.")
-      return {
-        summary: withCheckpointResources(
-          summary,
-          prefix,
-          input.rolloutAssets,
-          input.session.executionSnapshot(input.execution).metadata.rolloutId,
-          toolHistoryOutputBudget(compactionStep.configuration).maxBytes,
-        ),
-      }
+      return withCheckpointResources(
+        summary,
+        prefix,
+        input.rolloutAssets,
+        input.session.executionSnapshot(input.execution).metadata.rolloutId,
+        toolHistoryOutputBudget(compactionStep.configuration).maxBytes,
+      )
     }
     let result: Awaited<ReturnType<typeof compact>> | undefined
     while (result === undefined) {
@@ -526,12 +524,14 @@ export async function compactLiveHistory(
           : retainCompactionUserMessages(prefix)
     // Codex keeps its checkpoint last. The public compact API instead supplies
     // an entire canonical window, followed by fresh harness context.
-    const summaryItem =
-      result.checkpoint === undefined
-        ? generated.at(-1)
-        : envelope(input.turnId, result.checkpoint)
+    let summaryItem =
+      "checkpoint" in result && result.checkpoint
+        ? envelope(input.turnId, result.checkpoint)
+        : generated.at(-1)
     if (summaryItem === undefined)
       throw new Error("Missing compaction checkpoint.")
+    if ("resources" in result && result.resources)
+      summaryItem = { ...summaryItem, checkpointResources: result.resources }
     const replacement = [
       ...(input.strategy?.replacement === "native_window"
         ? [summaryItem, ...generated.slice(0, -1)]

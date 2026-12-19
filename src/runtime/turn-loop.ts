@@ -1998,7 +1998,7 @@ async function executeTurnModelLoop(
                 .join("")
                 .trim()
               if (text.length === 0 || signal.aborted) return
-              const summary = withCheckpointResources(
+              const { summary, resources } = withCheckpointResources(
                 text,
                 prefix,
                 input.options.rolloutAssets,
@@ -2013,7 +2013,10 @@ async function executeTurnModelLoop(
                 prefix,
                 epoch: compactionEpoch,
                 summary,
-                checkpoint: envelope(input.input.submissionId, checkpoint),
+                checkpoint: {
+                  ...envelope(input.input.submissionId, checkpoint),
+                  ...(resources ? { checkpointResources: resources } : {}),
+                },
               })
             } catch (error) {
               if (error instanceof TaskCleanupError) throw error

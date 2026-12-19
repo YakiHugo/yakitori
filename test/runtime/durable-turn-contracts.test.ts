@@ -67,7 +67,12 @@ describe("durable Turn execution contracts", () => {
         assertRequest(request) {
           expect(request.compaction).toBe("local")
         },
-        content: [{ type: "text", text: "User asked for screenshots." }],
+        content: [
+          {
+            type: "text",
+            text: `User asked for screenshots. See ${join(testHome.path, "files", "unrelated", "fake.png")}`,
+          },
+        ],
       },
     ])
     const image = pngImageBytes()
@@ -177,6 +182,37 @@ describe("durable Turn execution contracts", () => {
       expect(checkpoint.text).toContain(
         join(runtime.root, "files", thread.id, "tools", id, "capture.png"),
       )
+
+    await runtime.manager.shutdown()
+    const next = createFauxProvider([
+      { content: [{ type: "text", text: "Checkpoint without paths" }] },
+      { content: [{ type: "text", text: "ready" }] },
+    ])
+    const reopened = await createRuntime(next.stream)
+    const resumed = await reopened.manager.resumeThread(thread.id)
+    assert(resumed)
+    await resumed.compact("second_checkpoint")
+    expect((await throughTerminal(resumed)).at(-1)?.type).toBe("turn.completed")
+    await resumed.startIfIdle(input("Which files?", "recover_images"))
+    expect((await throughTerminal(resumed)).at(-1)?.type).toBe("turn.completed")
+    const latest = next.requests
+      .at(-1)
+      ?.messages.find((message) => message.role === "compaction")
+    assert(latest?.role === "compaction" && latest.mode === "summary")
+    expect(latest.text).toContain("Checkpoint without paths")
+    expect(latest.text).not.toContain("fake.png")
+    for (const id of screenshotCalls) {
+      const path = join(
+        runtime.root,
+        "files",
+        thread.id,
+        "tools",
+        id,
+        "capture.png",
+      )
+      expect(latest.text.split(path)).toHaveLength(2)
+      expect(await readFile(path)).toEqual(image)
+    }
   })
 
   it("checkpoints old media first and gives the model paths for an unsendable new batch without rerunning tools", async () => {
@@ -189,6 +225,7 @@ describe("durable Turn execution contracts", () => {
         ] satisfies ModelContentBlock[],
       })),
       { content: [{ type: "text", text: "done" }] },
+      { content: [{ type: "text", text: "Screenshots taken." }] },
     ])
     const limited: StreamFn = async function* (request) {
       const images = request.messages.flatMap((item) =>
@@ -279,6 +316,12 @@ describe("durable Turn execution contracts", () => {
           : [],
       ),
     ).toHaveLength(8)
+    await thread.compact("after_media_limit")
+    expect((await throughTerminal(thread)).at(-1)?.type).toBe("turn.completed")
+    const latest = thread.snapshot().context.history.at(-1)?.item
+    assert(latest?.role === "compaction" && latest.mode === "summary")
+    for (const id of calls)
+      expect(latest.text.split(`${id}/page.png`)).toHaveLength(2)
   })
 
   it("interrupts uncooperative readiness without executing the tool or publishing a second terminal", async () => {

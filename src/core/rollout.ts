@@ -1,3 +1,4 @@
+import type { RolloutAssetReference } from "../protocol/asset-types.ts"
 import type {
   InputPurpose,
   InputSource,
@@ -80,6 +81,8 @@ export type ResponseItemEnvelope = Readonly<{
   turnId: string
   createdAt: string
   item: ModelMessage
+  // Local checkpoint provenance, never inferred from model-authored text.
+  checkpointResources?: readonly RolloutAssetReference[]
   desktopFailureCodes?: readonly string[]
   historyOutputBudget?: HistoryOutputBudget
   // Hook context follows these blocks and does not establish file observations.
