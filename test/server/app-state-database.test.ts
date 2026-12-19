@@ -51,7 +51,7 @@ function seed(path: string, sql: string) {
 it.each([
   "individual stores",
   "consolidated app-state.sqlite",
-])("imports %s including WAL rows, receipts, and the queue revision high-water mark", (source) => {
+])("imports %s including WAL rows and preserves the queue revision high-water mark across upgrades", (source) => {
   const paths = fixture()
   const projects = join(paths.rootDir, "custom-projects.sqlite")
   seed(
@@ -253,14 +253,6 @@ it.each([
     ).toEqual([
       { thread_id: "child", title: "Retained title", section_id: "work" },
     ])
-    db.exec("INSERT INTO input_queue VALUES('q2','other','new','{}',0,'now')")
-    expect(
-      db
-        .prepare(
-          "SELECT revision FROM input_queue_revisions WHERE session_id='other'",
-        )
-        .get(),
-    ).toEqual({ revision: 91 })
     expect(
       db
         .prepare(
@@ -281,6 +273,8 @@ it.each([
         ),
       ).toBe("external session asset")
     db.exec("DELETE FROM projects")
+    // Reopen with the import marker intact and a missing queue trigger.
+    db.exec("DROP TRIGGER input_queue_revision_after_insert")
   }
   expect(readFileSync(projects)).toEqual(original)
   using reopened = openAppStateDatabase({
@@ -288,6 +282,37 @@ it.each([
     projectDatabasePath: projects,
   })
   expect(reopened.prepare("SELECT id FROM projects").all()).toEqual([])
+  reopened.exec(
+    "INSERT INTO input_queue VALUES('q2','other','new','{}',0,'now')",
+  )
+  expect(
+    reopened
+      .prepare(
+        "SELECT session_id, revision FROM input_queue_revisions ORDER BY revision",
+      )
+      .all(),
+  ).toEqual([
+    { session_id: "child", revision: 17 },
+    { session_id: "other", revision: 91 },
+  ])
+})
+
+it("preserves existing projects when upgrading a shared database without pinning", () => {
+  const paths = fixture()
+  seed(
+    join(paths.sessionStoreRoot, "sessions.sqlite"),
+    `
+    CREATE TABLE app_state_import(version INTEGER PRIMARY KEY CHECK(version=1));
+    INSERT INTO app_state_import VALUES(1);
+    CREATE TABLE projects(id TEXT PRIMARY KEY, name TEXT, metadata TEXT,
+      position INTEGER, created_at_ms INTEGER, updated_at_ms INTEGER);
+    INSERT INTO projects VALUES('p','Keep','{}',3,1,2);
+  `,
+  )
+  using upgraded = openAppStateDatabase(paths)
+  expect(
+    upgraded.prepare("SELECT name, pinned, position FROM projects").get(),
+  ).toEqual({ name: "Keep", pinned: 0, position: 3 })
 })
 
 it("rolls back earlier imports when a later source is invalid and retries from the originals", () => {
@@ -442,9 +467,11 @@ it("rejects existing cross-engine identity collisions without changing the previ
   )
   expect(
     db
-      .prepare("SELECT 1 FROM sqlite_schema WHERE name='session_directory'")
-      .get(),
-  ).toBeUndefined()
+      .prepare(
+        "SELECT name FROM sqlite_schema WHERE name IN ('session_directory','app_state_import','goal_review_state')",
+      )
+      .all(),
+  ).toEqual([])
   expect(db.prepare("SELECT id FROM external_sessions").get()).toEqual({
     id: "duplicate",
   })

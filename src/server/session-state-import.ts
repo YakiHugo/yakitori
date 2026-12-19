@@ -37,117 +37,26 @@ type LegacyStorePaths = Readonly<{
   projectDatabasePath?: string | undefined
 }>
 
-// The caller holds the session runtime lock across import and startup. The
-// version and copied rows commit together, even if a later source is unreadable.
+// The caller holds the session runtime lock. Stores sharing this connection
+// rely on startup to apply their schema changes on every open.
 export function initializeAppStateDatabase(
   database: DatabaseSync,
   paths: LegacyStorePaths,
 ): void {
   database.exec("BEGIN IMMEDIATE")
   try {
-    database.exec(
-      "CREATE TABLE IF NOT EXISTS app_state_import (version INTEGER PRIMARY KEY CHECK(version=1)) STRICT",
-    )
     initializeExternalSessionTables(database)
-    // The import marker can predate goal reviews. Check the current schema
-    // on every open without copying legacy data again.
+    initializeMateTables(database)
+    initializeProjectTables(database)
+    initializeAgentGraphTables(database)
     initializeGoalTables(database)
-    if (!database.prepare("SELECT 1 FROM app_state_import").get()) {
-      initializeMateTables(database)
-      initializeProjectTables(database)
-      initializeAgentGraphTables(database)
-      initializeInputQueueTables(database)
+    initializeInputQueueTables(database)
 
-      const previous = join(paths.sessionStoreRoot, "app-state.sqlite")
-      if (statSync(previous, { throwIfNoEntry: false })) {
-        importLegacyStore(
-          database,
-          previous,
-          [
-            "mate_events",
-            "mate_summaries",
-            "projects",
-            "project_roots",
-            "project_idempotency_keys",
-            "external_sessions",
-            "external_events",
-            "external_requests",
-            "thread_spawn_edges",
-            "thread_goals",
-            "goal_usage_receipts",
-            "goal_continuation_deferrals",
-            "input_queue",
-            "input_queue_revisions",
-          ],
-          1,
-        )
-      } else {
-        importLegacyStore(
-          database,
-          paths.mateDatabasePath ?? join(paths.rootDir, "mates.sqlite"),
-          ["mate_events", "mate_summaries"],
-        )
-        importLegacyStore(
-          database,
-          paths.projectDatabasePath ?? join(paths.rootDir, "projects.sqlite"),
-          ["projects", "project_roots", "project_idempotency_keys"],
-        )
-        importLegacyStore(
-          database,
-          join(paths.rootDir, "external-sessions.sqlite"),
-          ["external_sessions", "external_events", "external_requests"],
-        )
-        importLegacyStore(
-          database,
-          join(paths.sessionStoreRoot, "agent-graph.sqlite"),
-          ["thread_spawn_edges"],
-        )
-        importLegacyStore(
-          database,
-          join(paths.sessionStoreRoot, "thread-goals.sqlite"),
-          [
-            "thread_goals",
-            "goal_usage_receipts",
-            "goal_continuation_deferrals",
-          ],
-        )
-        importLegacyStore(
-          database,
-          join(paths.sessionStoreRoot, "input-queue.sqlite"),
-          ["input_queue", "input_queue_revisions"],
-        )
-      }
-      // External session records keep their file references across the cutover.
-      // Publish a complete directory before committing the import marker.
-      for (const { id } of database
-        .prepare("SELECT id FROM external_sessions")
-        .iterate()) {
-        if (typeof id !== "string" || !isStorageKey(id))
-          throw new Error("Invalid external session identity.")
-        const source = join(paths.sessionStoreRoot, "rollouts", id, "files")
-        const files = join(paths.sessionStoreRoot, "files")
-        const target = join(files, id)
-        if (!existsSync(source)) continue
-        if (!existsSync(target)) {
-          mkdirSync(files, { recursive: true, mode: 0o700 })
-          const temporary = join(files, `.import-${id}`)
-          rmSync(temporary, { recursive: true, force: true })
-          cpSync(source, temporary, {
-            recursive: true,
-            errorOnExist: true,
-            force: false,
-          })
-          syncCopiedTree(temporary)
-          renameSync(temporary, target)
-        }
-        syncPath(files)
-        syncPath(paths.sessionStoreRoot)
-      }
-      // Queue mutations normally advance per-session revisions. Install those
-      // triggers after restoring the exact saved revisions and pending inputs.
-      initializeInputQueueRevisions(database)
-      database.exec("INSERT INTO app_state_import VALUES(1)")
-    }
+    importLegacyAppStateOnce(database, paths)
+
+    // Restore pending inputs and their exact revisions before installing the
+    // triggers that advance revisions on each queue mutation.
+    initializeInputQueueRevisions(database)
     const importSidebar = !database
       .prepare("SELECT 1 FROM sqlite_schema WHERE name='sidebar_sections'")
       .get()
@@ -162,6 +71,99 @@ export function initializeAppStateDatabase(
   } finally {
     if (database.isTransaction) database.exec("ROLLBACK")
   }
+}
+
+function importLegacyAppStateOnce(
+  database: DatabaseSync,
+  paths: LegacyStorePaths,
+): void {
+  database.exec(
+    "CREATE TABLE IF NOT EXISTS app_state_import (version INTEGER PRIMARY KEY CHECK(version=1)) STRICT",
+  )
+  if (database.prepare("SELECT 1 FROM app_state_import").get()) return
+
+  const previous = join(paths.sessionStoreRoot, "app-state.sqlite")
+  if (statSync(previous, { throwIfNoEntry: false })) {
+    importLegacyStore(
+      database,
+      previous,
+      [
+        "mate_events",
+        "mate_summaries",
+        "projects",
+        "project_roots",
+        "project_idempotency_keys",
+        "external_sessions",
+        "external_events",
+        "external_requests",
+        "thread_spawn_edges",
+        "thread_goals",
+        "goal_usage_receipts",
+        "goal_continuation_deferrals",
+        "input_queue",
+        "input_queue_revisions",
+      ],
+      1,
+    )
+  } else {
+    importLegacyStore(
+      database,
+      paths.mateDatabasePath ?? join(paths.rootDir, "mates.sqlite"),
+      ["mate_events", "mate_summaries"],
+    )
+    importLegacyStore(
+      database,
+      paths.projectDatabasePath ?? join(paths.rootDir, "projects.sqlite"),
+      ["projects", "project_roots", "project_idempotency_keys"],
+    )
+    importLegacyStore(
+      database,
+      join(paths.rootDir, "external-sessions.sqlite"),
+      ["external_sessions", "external_events", "external_requests"],
+    )
+    importLegacyStore(
+      database,
+      join(paths.sessionStoreRoot, "agent-graph.sqlite"),
+      ["thread_spawn_edges"],
+    )
+    importLegacyStore(
+      database,
+      join(paths.sessionStoreRoot, "thread-goals.sqlite"),
+      ["thread_goals", "goal_usage_receipts", "goal_continuation_deferrals"],
+    )
+    importLegacyStore(
+      database,
+      join(paths.sessionStoreRoot, "input-queue.sqlite"),
+      ["input_queue", "input_queue_revisions"],
+    )
+  }
+  // External session records keep their file references across the cutover.
+  // Publish a complete directory before committing the import marker.
+  for (const { id } of database
+    .prepare("SELECT id FROM external_sessions")
+    .iterate()) {
+    if (typeof id !== "string" || !isStorageKey(id))
+      throw new Error("Invalid external session identity.")
+    const source = join(paths.sessionStoreRoot, "rollouts", id, "files")
+    const files = join(paths.sessionStoreRoot, "files")
+    const target = join(files, id)
+    if (!existsSync(source)) continue
+    if (!existsSync(target)) {
+      mkdirSync(files, { recursive: true, mode: 0o700 })
+      const temporary = join(files, `.import-${id}`)
+      rmSync(temporary, { recursive: true, force: true })
+      cpSync(source, temporary, {
+        recursive: true,
+        errorOnExist: true,
+        force: false,
+      })
+      syncCopiedTree(temporary)
+      renameSync(temporary, target)
+    }
+    syncPath(files)
+    syncPath(paths.sessionStoreRoot)
+  }
+  database.exec("INSERT INTO app_state_import VALUES(1)")
 }
 
 // The database marker may outlive an unsynced rename after power loss.
