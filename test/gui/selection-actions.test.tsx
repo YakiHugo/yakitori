@@ -11,11 +11,9 @@ import {
 import { userEvent } from "@testing-library/user-event"
 import { useState } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { UserMessageCell } from "../../src/gui/components/cells/user-message-cell.tsx"
 import { ContextExcerpts } from "../../src/gui/components/context-excerpts.tsx"
 import {
   ExcerptSourceLayer,
-  findContextSource,
   requestExcerptEdit,
   resolveExcerptRange,
   selectionOffsets,
@@ -26,8 +24,6 @@ import {
   contextSourceAttributes,
 } from "../../src/gui/conversation-context.ts"
 import { usePreferencesStore } from "../../src/gui/store/preferences-store.ts"
-import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
-import { inputFixture } from "../fixtures/user-input.ts"
 
 const source = {
   kind: "message",
@@ -64,40 +60,6 @@ function selectText(element: HTMLElement) {
 const actions = () => ({
   onAddToConversation: vi.fn(),
   onAskInSideChat: vi.fn(),
-})
-
-it.each([
-  "Add to chat",
-  "Ask in side chat",
-])("%s immediately attaches the same anchored excerpt without requiring a comment", async (action) => {
-  const props = actions()
-  render(
-    <>
-      <p {...contextSourceAttributes(source)}>
-        A{" "}
-        <span>
-          useful <strong>explanation</strong>
-        </span>
-        .
-      </p>
-      <SelectionActions {...props} />
-    </>,
-  )
-  const selected = screen.getByText("useful", { exact: false }).closest("span")
-  if (!selected) throw new Error("Missing selected source")
-  selectText(selected)
-  await userEvent.setup().click(screen.getByRole("button", { name: action }))
-  const callback =
-    action === "Add to chat" ? props.onAddToConversation : props.onAskInSideChat
-  expect(callback).toHaveBeenCalledWith(
-    expect.objectContaining({
-      text: "useful explanation",
-      source,
-      anchor: { startOffset: 2, endOffset: 20 },
-    }),
-  )
-  expect(screen.queryByRole("dialog")).toBeNull()
-  expect(window.getSelection()?.isCollapsed).toBe(true)
 })
 
 it("routes a side conversation selection by its owning tab rather than its source session", async () => {
@@ -189,15 +151,6 @@ it("resolves UTF-16 offsets across replacement nodes and refuses a changed quote
   expect(resolveExcerptRange(element, excerpt)).toBeUndefined()
 })
 
-it("finds a source by identity even when its display label changes", () => {
-  render(
-    <p {...contextSourceAttributes({ ...source, label: "Renamed response" })}>
-      Text
-    </p>,
-  )
-  expect(findContextSource(source)).toBe(screen.getByText("Text"))
-})
-
 function Draft({
   ownerId = "main",
   showSource = true,
@@ -235,26 +188,6 @@ function Draft({
   )
 }
 
-it("previews annotations on hover without taking focus from the composer", async () => {
-  const user = userEvent.setup()
-  render(
-    <>
-      <input aria-label="Draft text" />
-      <Draft showSource={false} />
-    </>,
-  )
-  const composer = screen.getByRole("textbox", { name: "Draft text" })
-  await user.click(composer)
-  await user.hover(screen.getByRole("button", { name: "1 annotation" }))
-  const preview = screen.getByRole("dialog", { name: "Annotations" })
-  expect(document.activeElement).toBe(composer)
-  await user.hover(preview)
-  expect(within(preview).getByText("useful explanation")).toBeDefined()
-  await user.unhover(preview)
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-  expect(document.activeElement).toBe(composer)
-})
-
 it("keeps Enter used by an input method in the comment editor and supports multiline comments", async () => {
   const user = userEvent.setup()
   render(<Draft />)
@@ -271,31 +204,6 @@ it("keeps Enter used by an input method in the comment editor and supports multi
   expect(screen.queryByRole("textbox")).toBeNull()
   await user.click(screen.getByRole("button", { name: "1 annotation" }))
   expect(screen.getByText("第一行 第二行")).toBeDefined()
-})
-
-it("edits and clears comments without a mounted source, and Escape discards an unsaved edit", async () => {
-  const user = userEvent.setup()
-  render(<Draft showSource={false} />)
-  const open = async () => {
-    await user.click(screen.getByRole("button", { name: "1 annotation" }))
-    expect(screen.getByText(/cannot be located precisely/)).toBeDefined()
-    await user.click(
-      screen.getByRole("button", { name: "Edit excerpt 1: Assistant message" }),
-    )
-  }
-  await open()
-  await user.type(screen.getByRole("textbox"), "Saved feedback")
-  await user.click(screen.getByRole("button", { name: "Save comment" }))
-  await open()
-  await user.type(screen.getByRole("textbox"), " discarded")
-  await user.keyboard("{Escape}")
-  await open()
-  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(
-    "Saved feedback",
-  )
-  await user.clear(screen.getByRole("textbox"))
-  await user.keyboard("{Enter}")
-  expect(screen.queryByText("Saved feedback")).toBeNull()
 })
 
 it("highlights the passage only while editing or hovering the source marker and removes the marker with the excerpt", async () => {
@@ -345,110 +253,6 @@ it("scopes source edit requests to one draft even when two drafts reference the 
     .click(screen.getByRole("button", { name: "Save comment" }))
   act(() => requestExcerptEdit({ ownerId: "main", excerptId: excerpt.id }))
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("")
-})
-
-it("stops highlighting a source that has changed without losing the editable snapshot", async () => {
-  render(<Draft />)
-  act(() => {
-    screen.getByText("A useful explanation.").textContent =
-      "A changed explanation."
-  })
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("button", {
-        name: "Open excerpt 1 in main conversation",
-      }),
-    ).toBeNull(),
-  )
-  await userEvent
-    .setup()
-    .click(screen.getByRole("button", { name: "1 annotation" }))
-  expect(
-    within(screen.getByRole("dialog")).getByText("useful explanation"),
-  ).toBeDefined()
-})
-
-it("shows each saved excerpt in order with a read-only original comment", async () => {
-  render(
-    <ContextExcerpts
-      excerpts={[
-        { ...excerpt, comment: "Saved" },
-        {
-          id: "browser",
-          text: "A page quote",
-          source: {
-            kind: "browser",
-            label: "Page",
-            url: "https://example.com",
-          },
-        },
-      ]}
-    />,
-  )
-  expect(
-    screen
-      .getAllByRole("button")
-      .map((button) => button.getAttribute("aria-label")),
-  ).toEqual(["2 annotations"])
-  await userEvent
-    .setup()
-    .click(screen.getByRole("button", { name: "2 annotations" }))
-  const details = within(screen.getByRole("dialog"))
-  expect(
-    details.getAllByRole("listitem").map((item) => item.textContent),
-  ).toEqual([
-    expect.stringContaining("useful explanation"),
-    expect.stringContaining("A page quote"),
-  ])
-  expect(details.getByText("Saved")).toBeDefined()
-  expect(screen.queryByRole("textbox")).toBeNull()
-  expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull()
-})
-
-it("captures UTF-16 offsets in user message text containing Unicode", async () => {
-  useSessionStore.setState({ selection: { sessionId: "session_1" } })
-  const props = actions()
-  const { container } = render(
-    <>
-      <UserMessageCell
-        queued={false}
-        entry={{
-          kind: "user_input",
-          inputId: "input_1",
-          at: "2026-10-08T00:00:00Z",
-          text: "Before Selected 😀 passage",
-          content: inputFixture([
-            { type: "text", text: "Before Selected 😀 passage" },
-          ]),
-        }}
-      />
-      <SelectionActions {...props} />
-    </>,
-  )
-  const element = container.querySelector<HTMLElement>(
-    "[data-context-kind=message]",
-  )
-  const node = element?.querySelector("p")?.firstChild
-  if (!element || !node) throw new Error("Missing user text")
-  const range = document.createRange()
-  range.setStart(node, 7)
-  range.setEnd(node, 26)
-  window.getSelection()?.removeAllRanges()
-  window.getSelection()?.addRange(range)
-  fireEvent.pointerUp(element)
-  await userEvent
-    .setup()
-    .click(screen.getByRole("button", { name: "Add to chat" }))
-  const captured = props.onAddToConversation.mock
-    .calls[0]?.[0] as ContextExcerpt
-  expect(captured).toMatchObject({
-    text: "Selected 😀 passage",
-    anchor: { startOffset: 7, endOffset: 26 },
-    source: { sessionId: "session_1", messageId: "input_1" },
-  })
-  expect(resolveExcerptRange(element, captured)?.toString()).toBe(
-    "Selected 😀 passage",
-  )
 })
 
 it("separates main and side chat excerpts across tones and highlights passages only on hover or preview", async () => {

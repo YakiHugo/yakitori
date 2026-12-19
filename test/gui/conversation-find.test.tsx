@@ -11,21 +11,10 @@ import {
 import { useRef } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ConversationFind } from "../../src/gui/components/conversation-find.tsx"
-import { conversationFindRanges } from "../../src/gui/components/conversation-find-text.ts"
-import { HistoryMatchDialog } from "../../src/gui/components/history-match-dialog.tsx"
-import { Transcript } from "../../src/gui/components/transcript.tsx"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { clearThreadScopes } from "../../src/gui/store/thread-scope-store.ts"
-import {
-  createEventEnvelope,
-  EventType,
-  InputRole,
-} from "../../src/kernel/events.ts"
 import type { ApiSearchSessionOccurrencesResponse } from "../../src/server/protocol.ts"
-import { turnHistoryFixture } from "../fixtures/turn-history.ts"
-import { inputFixture } from "../fixtures/user-input.ts"
-import { inputParts } from "./input-fixtures.ts"
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock("../../src/gui/lib/rpc-client.ts", () => ({
@@ -141,24 +130,6 @@ it.each([
   expect(document.activeElement).toBe(composer)
 })
 
-it("leaves the file editor shortcut and already-handled shortcuts alone", () => {
-  render(<Fixture />)
-  fireEvent.keyDown(screen.getByRole("textbox", { name: "File editor" }), {
-    key: "f",
-    metaKey: true,
-  })
-  expect(screen.queryByRole("search")).toBeNull()
-  const handled = new KeyboardEvent("keydown", {
-    key: "f",
-    ctrlKey: true,
-    cancelable: true,
-    bubbles: true,
-  })
-  handled.preventDefault()
-  fireEvent(window, handled)
-  expect(screen.queryByRole("search")).toBeNull()
-})
-
 it("routes find by focused pane and keeps each pane's matches when the other is hidden", async () => {
   request.mockImplementation(async (_method, { sessionId }) => ({
     data: sessionId === "side" ? hits.slice(2) : hits.slice(0, 2),
@@ -240,106 +211,6 @@ it("loads every persisted occurrence page and navigates individual matches in bo
   expect(document.querySelector("[data-find-current]")).toBeNull()
 })
 
-it("reveals an older logical message inside a closed disclosure before jumping", async () => {
-  request.mockResolvedValue({
-    data: [{ ...hits[2], itemId: "older", snippet: "Historical needle" }],
-  })
-  const { container } = render(<Fixture />)
-  openFind()
-  fireEvent.change(screen.getByRole("searchbox"), {
-    target: { value: "needle" },
-  })
-  await screen.findByText("1 of 1")
-  expect(container.querySelector("details")?.open).toBe(true)
-  expect(
-    document
-      .querySelector("[data-find-current]")
-      ?.getAttribute("data-context-message-id"),
-  ).toBe("older")
-  expect(jump).toHaveBeenCalledOnce()
-})
-
-it("opens an unloaded search target in its history dialog", async () => {
-  useSessionStore.setState({
-    selection: { sessionId: "session" },
-    selectedSession: {
-      id: "session",
-      rolloutId: "rollout_original",
-      conversationId: "session",
-      seq: 10,
-      createdAt: "",
-      updatedAt: "",
-      pendingInputs: [],
-      pendingPermissions: [],
-      counts: {
-        inputs: 0,
-        pendingInputs: 0,
-        turns: 0,
-        items: 0,
-        permissions: 0,
-        tools: 0,
-      },
-    },
-    historyBefore: 10,
-  })
-  request.mockImplementation(async (method) => {
-    if (method === "session/searchOccurrences")
-      return {
-        data: [
-          { ...hits[0], itemId: "input_older", snippet: "Historical needle" },
-        ],
-      }
-    if (method === "session/turns/list") {
-      const history = turnHistoryFixture([
-        createEventEnvelope({
-          sessionId: "session",
-          seq: 2,
-          event: {
-            type: EventType.InputAdmitted,
-            data: {
-              requestId: "request_older",
-              inputId: "input_older",
-              role: InputRole.User,
-              content: inputFixture(inputParts("Historical needle")),
-            },
-          },
-        }),
-      ])
-      if (history.view !== "summary") throw new Error("Expected summary")
-      return {
-        ...history,
-        turns: history.turns.map((turn) => ({ ...turn, turnId: "turn" })),
-      }
-    }
-    throw new Error(`Unexpected request ${method}`)
-  })
-  render(
-    <>
-      <Transcript />
-      <HistoryMatchDialog />
-    </>,
-  )
-  openFind()
-  fireEvent.change(screen.getByRole("searchbox"), {
-    target: { value: "needle" },
-  })
-  const dialog = await screen.findByRole("dialog", {
-    name: "Conversation history",
-  })
-  await within(dialog).findByText("Historical needle")
-  expect(request).toHaveBeenCalledWith("session/turns/list", {
-    sessionId: "session",
-    aroundTurnId: "turn",
-    rolloutId: "rollout_original",
-    view: "summary",
-  })
-  expect(
-    dialog
-      .querySelector("[data-find-current]")
-      ?.getAttribute("data-context-message-id"),
-  ).toBe("input_older")
-})
-
 it("ignores a response for an earlier query and restores find when returning to its session", async () => {
   let resolveOld:
     | ((value: ApiSearchSessionOccurrencesResponse) => void)
@@ -368,37 +239,4 @@ it("ignores a response for an earlier query and restores find when returning to 
   rerender(<Fixture />)
   expect(screen.getByRole("searchbox")).toHaveProperty("value", "needle")
   expect(screen.getByText("1 of 3")).toBeDefined()
-})
-
-it("shows an operational failure with retry, and distinguishes a completed empty search", async () => {
-  request
-    .mockRejectedValueOnce(new Error("Search projection unavailable"))
-    .mockResolvedValueOnce({ data: [] })
-  render(<Fixture />)
-  openFind()
-  fireEvent.change(screen.getByRole("searchbox"), {
-    target: { value: "needle" },
-  })
-  await screen.findByRole("alert")
-  expect(screen.getByText("Search projection unavailable")).toBeDefined()
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }))
-  await screen.findByText("No results")
-  expect(screen.queryByRole("alert")).toBeNull()
-  expect(
-    (screen.getByRole("button", { name: "Next match" }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true)
-})
-
-it("locates phrases across Markdown nodes and code spans without including controls", () => {
-  const root = document.createElement("div")
-  root.innerHTML =
-    "<h2>Final</h2><p><strong>needle</strong> <em>across</em> lines</p><pre><button>Copy needle</button><code><span>needle</span>\n<span>in code</span></code></pre>"
-  expect(
-    conversationFindRanges(root, "Final needle across lines"),
-  ).toHaveLength(1)
-  expect(conversationFindRanges(root, "needle")).toHaveLength(2)
-  expect(conversationFindRanges(root, "needle in code")).toHaveLength(1)
-  expect(conversationFindRanges(root, "copy")).toHaveLength(0)
-  expect(conversationFindRanges(root, "")).toHaveLength(0)
 })

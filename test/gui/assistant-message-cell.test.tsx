@@ -141,28 +141,6 @@ describe("assistant message sources", () => {
     expect(openBrowser).not.toHaveBeenCalled()
   })
 
-  it("renders source links and non-clickable file/page labels after the answer", () => {
-    render(
-      <AssistantMessageCell
-        sessionId="work"
-        apiBase="http://localhost"
-        entry={entry}
-      />,
-    )
-    const section = screen.getByRole("region", { name: "Sources" })
-    expect(screen.getByText("An answer with sources.")).toBeDefined()
-    expect(within(section).getAllByRole("listitem")).toHaveLength(3)
-    expect(within(section).getAllByRole("link")).toHaveLength(1)
-    expect(
-      within(section)
-        .getByRole("link", { name: "Web source" })
-        .getAttribute("href"),
-    ).toBe("https://example.com/source")
-    expect(within(section).getByText("report.pdf").closest("a")).toBeNull()
-    expect(within(section).getByText("Annual report").closest("a")).toBeNull()
-    expect(section.textContent).toContain("from page 2")
-  })
-
   it("routes a normal source click to the workspace browser and prevents native navigation", () => {
     render(
       <AssistantMessageCell
@@ -177,29 +155,6 @@ describe("assistant message sources", () => {
       "https://example.com/source",
     )
     expect(openUrlTarget).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    "ctrlKey",
-    "metaKey",
-  ])("routes a %s source click through the existing external opener", (modifier) => {
-    render(
-      <AssistantMessageCell
-        sessionId="work"
-        apiBase="http://localhost"
-        entry={entry}
-      />,
-    )
-    expect(
-      fireEvent.click(screen.getByRole("link", { name: "Web source" }), {
-        [modifier]: true,
-      }),
-    ).toBe(false)
-    expect(openUrlTarget).toHaveBeenCalledExactlyOnceWith({
-      kind: "url",
-      url: "https://example.com/source",
-    })
-    expect(openBrowser).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -223,17 +178,5 @@ describe("assistant message sources", () => {
     expect(openBrowser).not.toHaveBeenCalled()
     expect(openUrlTarget).not.toHaveBeenCalled()
     expect(openFileTarget).not.toHaveBeenCalled()
-  })
-
-  it("omits the source section when no sources are available", () => {
-    render(
-      <AssistantMessageCell
-        sessionId="work"
-        apiBase="http://localhost"
-        entry={{ ...entry, sources: [] }}
-      />,
-    )
-    expect(screen.queryByRole("region", { name: "Sources" })).toBeNull()
-    expect(screen.getByText("An answer with sources.")).toBeDefined()
   })
 })

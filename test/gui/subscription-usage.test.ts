@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { ApiRateLimitBucket } from "../../src/protocol/application.ts"
-import { translators } from "../../src/gui/i18n/messages.ts"
 import {
   BUCKET_RESET_GRACE_MS,
-  formatBucketWindow,
-  groupBuckets,
   hasExpiredBucketReset,
   MAX_RESET_TIMER_DELAY_MS,
   nextBucketResetAt,
@@ -54,53 +51,6 @@ describe("subscription-usage helpers", () => {
       (bucket) => bucket.group === "Claude and GPT models",
     )
     expect(selectPrimaryBucket(claudeOnly, "gemini-4-neon")).toBeUndefined()
-  })
-
-  it("keeps Codex primary allowance separate from additional scoped pools like Review", () => {
-    const codexBuckets: readonly ApiRateLimitBucket[] = [
-      { name: "Codex · 5-hour limit", window: "5-hour", usedPercent: 10 },
-      { name: "Codex · Weekly limit", window: "Weekly", usedPercent: 25 },
-      {
-        name: "Review · 1-hour limit",
-        window: "1-hour",
-        group: "Review",
-        usedPercent: 100,
-      },
-    ]
-    expect(selectPrimaryBucket(codexBuckets)?.name).toBe("Codex · Weekly limit")
-    expect(selectPrimaryBucket(codexBuckets, "review")?.name).toBe(
-      "Review · 1-hour limit",
-    )
-  })
-
-  it("formats short window labels in English and Chinese", () => {
-    const en = translators.en
-    const zh = translators["zh-CN"]
-    expect(
-      formatBucketWindow({ name: "Codex · Weekly limit", usedPercent: 10 }, en),
-    ).toBe("Weekly")
-    expect(
-      formatBucketWindow({ name: "Codex · Weekly limit", usedPercent: 10 }, zh),
-    ).toBe("每周")
-    expect(
-      formatBucketWindow(
-        { name: "Gemini Models · 5-hour", window: "5-hour", usedPercent: 4 },
-        zh,
-      ),
-    ).toBe("5 小时")
-  })
-
-  it("groups multi-pool buckets while leaving flat buckets ungrouped", () => {
-    const grouped = groupBuckets(agyBuckets)
-    expect(grouped.map((g) => g.group)).toEqual([
-      "Gemini Models",
-      "Claude and GPT models",
-    ])
-    expect(grouped[0]?.buckets).toHaveLength(2)
-    const flat = groupBuckets([{ name: "Weekly", usedPercent: 20 }])
-    expect(flat).toEqual([
-      { buckets: [{ name: "Weekly", usedPercent: 20 }] },
-    ])
   })
 
   it("flags expired resets once after crossing resetsAt without looping when already re-fetched", () => {

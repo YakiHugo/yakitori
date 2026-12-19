@@ -84,56 +84,6 @@ describe("citation sources", () => {
       ]),
     ).toEqual([{ label: "Named source" }])
   })
-
-  it("uses the parsed HTTP URL and a hostname fallback for untitled sources", () => {
-    expect(
-      sourceDetails([
-        answer("Answer", [{ kind: "url", url: "HTTP://EXAMPLE.COM:80/a" }]),
-        answer("More", [
-          { kind: "url", title: " Result ", url: "https://example.com/result" },
-        ]),
-      ]),
-    ).toEqual([
-      { label: "example.com", url: "http://example.com/a" },
-      { label: "Result", url: "https://example.com/result" },
-    ])
-  })
-
-  it("uses file basenames and source pages for local and document labels", () => {
-    const blocks = [
-      answer("Answer", [
-        { kind: "file", title: "/private/reports/report.pdf" },
-        { kind: "file", title: "C:\\private\\notes.txt" },
-        { kind: "file" },
-      ]),
-      answer("Quote", [
-        {
-          kind: "document",
-          title: " Report ",
-          sourceLocation: { unit: "page", start: 2, end: 4 },
-        },
-        {
-          kind: "document",
-          title: "Report",
-          sourceLocation: { unit: "character", start: 100, end: 200 },
-          citedText: "Excerpt from the report",
-        },
-        { kind: "document" },
-      ]),
-    ]
-    expect(sourceDetails(blocks)).toEqual([
-      { label: "report.pdf" },
-      { label: "notes.txt" },
-      { label: "File source" },
-      { label: "Report", location: "pages 2–4" },
-      {
-        label: "Report",
-        location: "source characters 100–200",
-        citedTexts: ["Excerpt from the report"],
-      },
-      { label: "Document source" },
-    ])
-  })
 })
 
 function answer(

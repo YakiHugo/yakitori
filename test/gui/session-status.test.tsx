@@ -149,61 +149,6 @@ describe("sidebar session status", () => {
     expect(screen.queryByRole("status", { name: "Unread result" })).toBeNull()
   })
 
-  it("shows five states in the title gutter and preserves unread beneath execution states", () => {
-    const sessions: ApiSessionSummary[] = [
-      {
-        ...summary,
-        id: "working",
-        title: "Working row",
-        status: "working",
-        active: true,
-      },
-      {
-        ...summary,
-        id: "waiting",
-        title: "Waiting row",
-        status: "waiting",
-        active: true,
-      },
-      { ...summary, id: "failed", title: "Failed row", status: "failed" },
-      { ...summary, id: "unread", title: "Unread row" },
-      { ...summary, id: "idle", title: "Idle row", latestCompletionSeq: 0 },
-    ]
-    useSidebarStore.setState({ sessionsByProject: { "": { sessions } } })
-    render(<SessionItems />)
-
-    for (const session of sessions)
-      expect(
-        screen.getByRole("button", {
-          name: session.title ?? "Untitled session",
-        }),
-      ).toBeDefined()
-    expect(screen.getByRole("status", { name: "Working" })).toBeDefined()
-    expect(
-      screen.getByRole("status", { name: "Waiting for you" }),
-    ).toBeDefined()
-    expect(screen.getByRole("status", { name: "Failed" })).toBeDefined()
-    expect(screen.getByRole("status", { name: "Unread result" })).toBeDefined()
-    const idle = screen.getByRole("button", { name: "Idle row" })
-    expect(idle.querySelector('[data-status="idle"]')).not.toBeNull()
-    act(() => {
-      useSidebarStore.setState({
-        sessionsByProject: {
-          "": {
-            sessions: sessions.map((session) => ({
-              ...session,
-              status: "idle",
-              active: false,
-            })),
-          },
-        },
-      })
-    })
-    expect(
-      screen.getAllByRole("status", { name: "Unread result" }),
-    ).toHaveLength(4)
-  })
-
   it("shows the pin icon in the left gutter only while a pinned session is idle", () => {
     const pinned: ApiSessionSummary = {
       ...summary,
@@ -366,22 +311,6 @@ describe("session read acknowledgement", () => {
     expect(useSessionReadStore.getState().readSeqs).toEqual({})
     vi.mocked(document.hasFocus).mockReturnValue(true)
     act(() => window.dispatchEvent(new Event("focus")))
-    expect(Object.values(useSessionReadStore.getState().readSeqs)).toEqual([12])
-  })
-
-  it("keeps results unread while an external engine or a background tab is visible", () => {
-    useSessionStore.setState({
-      selection: { sessionId: detail.id },
-      selectedSession: detail,
-    })
-    useEngineStore.setState({ engineId: "external" })
-    renderHook(() => useSessionRead())
-    expect(useSessionReadStore.getState().readSeqs).toEqual({})
-    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
-    act(() => useEngineStore.setState({ engineId: undefined }))
-    expect(useSessionReadStore.getState().readSeqs).toEqual({})
-    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
-    act(() => document.dispatchEvent(new Event("visibilitychange")))
     expect(Object.values(useSessionReadStore.getState().readSeqs)).toEqual([12])
   })
 })

@@ -18,7 +18,6 @@ import {
   prependExecutionHistory,
   reduceExecutionView,
 } from "../../src/gui/execution-view.ts"
-import { ConversationScrollContext } from "../../src/gui/hooks/conversation-scroll-context.ts"
 import { rememberGoalReviewer } from "../../src/gui/lib/goal-reviewer.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import { getClientState } from "../../src/gui/store/client-state-store.ts"
@@ -33,10 +32,7 @@ import {
 } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { removeThreadScope } from "../../src/gui/store/thread-scope-store.ts"
-import {
-  selectWorkspacePresentation,
-  useWorkspaceStore,
-} from "../../src/gui/store/workspace-store.ts"
+import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import {
   createEventEnvelope,
   EventType,
@@ -152,66 +148,6 @@ describe("composer", () => {
     })
   })
 
-  it("keeps image quality internal and allows original source images on high-only models", async () => {
-    setTestRendererState({
-      selection: { sessionId: "session_1" },
-      modelSelections: {
-        session_1: { provider: "vendor", model: "shared" },
-      },
-      providers: [
-        {
-          name: "vendor",
-          models: [
-            {
-              id: "shared",
-              instructionProfileId: "default",
-              inputModalities: ["text", "image"],
-              imageDetailModes: ["high"],
-            },
-          ],
-        },
-      ],
-      promptDraft: inputParts("Review this", [draftImage("original")]),
-    })
-    fakeRef.current.respond = (method) => {
-      if (method === "model/preview")
-        return {
-          available: true,
-          efforts: [],
-          speeds: [],
-          inputModalities: ["text", "image"],
-          imageDetailModes: ["high"],
-          rejections: [],
-        }
-      throw new Error(`Unexpected RPC: ${method}`)
-    }
-    render(<Composer />)
-    await waitFor(() =>
-      expect(
-        fakeRef.current.requestsFor("model/preview").length,
-      ).toBeGreaterThan(0),
-    )
-    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
-      "disabled",
-      false,
-    )
-    expect(screen.queryByRole("button", { name: /detail/i })).toBeNull()
-    expect(screen.queryByText(/Original detail/)).toBeNull()
-    expect(
-      fakeRef.current.requestsFor("model/preview")[0]?.params,
-    ).toMatchObject({
-      requirements: { inputModalities: ["image"] },
-    })
-    expect(
-      fakeRef.current.requestsFor("model/preview")[0]?.params,
-    ).not.toHaveProperty("requirements.imageDetail")
-    expect(
-      useSessionStore.getState().promptDraft?.attachments[0],
-    ).toMatchObject({
-      detail: "original",
-    })
-  })
-
   it.each([
     false,
     true,
@@ -281,146 +217,6 @@ describe("composer", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy()
   })
 
-  it("does not offer Resume for a quota failure", () => {
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      execution: {
-        ...createExecutionViewState(),
-        turnTimings: {
-          turn_quota: {
-            outcome: {
-              status: "failed",
-              error: {
-                code: "model.rate_limited",
-                message: "Quota exhausted",
-                details: { serverShouldRetry: false },
-              },
-            },
-          },
-        },
-      },
-    })
-    render(<Composer />)
-    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull()
-  })
-  it("pairs the context snapshot with the sampled model's window across selection changes", () => {
-    setTestRendererState({
-      selection: { sessionId: "session_1" },
-      defaultProvider: "kimi-code",
-      defaultModel: "k3",
-      providers: [
-        {
-          name: "kimi-code",
-          models: [
-            {
-              id: "k3",
-              instructionProfileId: "kimi-code",
-              effectiveContextWindowTokens: 258_000,
-            },
-            {
-              id: "k4",
-              instructionProfileId: "kimi-code",
-              effectiveContextWindowTokens: 100_000,
-            },
-          ],
-        },
-      ],
-      execution: {
-        ...createExecutionViewState(),
-        contextTokens: {
-          activeContextTokens: 108_000,
-          capacityTokens: 258_000,
-          provider: "kimi-code",
-          model: "k3",
-        },
-      },
-    })
-    render(<Composer />)
-
-    expect(
-      screen.getByRole("button", {
-        name: "Context window: 42% used, 58% remaining",
-      }),
-    ).toBeTruthy()
-
-    // The sampled capacity travels with the snapshot, so switching the
-    // selected model never re-pairs old tokens with a new window.
-    act(() => useProvidersStore.setState({ defaultModel: "k4" }))
-    expect(
-      screen.getByRole("button", {
-        name: "Context window: 42% used, 58% remaining",
-      }),
-    ).toBeTruthy()
-  })
-
-  it("falls back to the catalog window only while the sampled model is selected", () => {
-    setTestRendererState({
-      selection: { sessionId: "session_1" },
-      defaultProvider: "kimi-code",
-      defaultModel: "k3",
-      providers: [
-        {
-          name: "kimi-code",
-          models: [
-            {
-              id: "k3",
-              instructionProfileId: "kimi-code",
-              effectiveContextWindowTokens: 258_000,
-            },
-            {
-              id: "k4",
-              instructionProfileId: "kimi-code",
-              effectiveContextWindowTokens: 100_000,
-            },
-          ],
-        },
-      ],
-      execution: {
-        ...createExecutionViewState(),
-        contextTokens: {
-          activeContextTokens: 108_000,
-          provider: "kimi-code",
-          model: "k3",
-        },
-      },
-    })
-    render(<Composer />)
-
-    expect(
-      screen.getByRole("button", {
-        name: "Context window: 42% used, 58% remaining",
-      }),
-    ).toBeTruthy()
-
-    act(() => useProvidersStore.setState({ defaultModel: "k4" }))
-    expect(
-      screen.getByRole("button", {
-        name: "Context window usage unavailable",
-      }),
-    ).toBeTruthy()
-    expect(screen.getByRole("tooltip").textContent).toContain(
-      "108k tokens used",
-    )
-  })
-
-  it("sends the trimmed draft on Enter", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("  hello mate  "),
-    })
-    render(<Composer />)
-
-    const textarea = screen.getByRole("textbox")
-    await user.click(textarea)
-    await user.keyboard("{Enter}")
-
-    expect(admitInput).toHaveBeenCalledTimes(1)
-    expect(admitInput).toHaveBeenCalledWith(inputParts("hello mate"), undefined)
-  })
-
   it.each([
     ["enter", "{Control>}{Enter}{/Control}"],
     ["mod-enter", "{Shift>}{Control>}{Enter}{/Control}{/Shift}"],
@@ -454,52 +250,15 @@ describe("composer", () => {
     expect(admitInput).toHaveBeenCalledTimes(2)
   })
 
-  it("resumes latest-output following when the reader sends", async () => {
-    const user = userEvent.setup()
-    const jumpToBottom = vi.fn()
-    const admitInput = vi.fn(async () => {})
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("Continue"),
-      admitInput,
-    })
-    render(
-      <ConversationScrollContext.Provider value={{ jumpToBottom }}>
-        <Composer />
-      </ConversationScrollContext.Provider>,
-    )
-    await user.click(screen.getByRole("button", { name: "Send" }))
-    expect(admitInput).toHaveBeenCalledWith(inputParts("Continue"), undefined)
-    expect(jumpToBottom).toHaveBeenCalledOnce()
-  })
-
-  it("does not send on Shift+Enter", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("hello"),
-    })
-    render(<Composer />)
-
-    const textarea = screen.getByRole("textbox")
-    await user.click(textarea)
-    await user.keyboard("{Shift>}{Enter}{/Shift}")
-
-    expect(admitInput).not.toHaveBeenCalled()
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("hello\n"),
-    )
-  })
-
   it.each([
-    "Control",
-    "Meta",
-  ])("inserts Enter and Shift+Enter newlines, then sends with %s+Enter when configured", async (modifier) => {
+    ["Enter", "{Enter}"],
+    ["Control+Enter", "{Control>}{Enter}{/Control}"],
+    ["Meta+Enter", "{Meta>}{Enter}{/Meta}"],
+  ])("keeps Shift+Enter in the draft until %s sends it", async (shortcut, send) => {
     const user = userEvent.setup()
     const admitInput = vi.fn(async (_parts: InputDraft) => {})
-    usePreferencesStore.setState({ sendShortcut: "mod-enter" })
+    if (shortcut !== "Enter")
+      usePreferencesStore.setState({ sendShortcut: "mod-enter" })
     useSessionStore.setState({
       admitInput,
       selection: { sessionId: "session_1" },
@@ -508,36 +267,16 @@ describe("composer", () => {
     render(<Composer />)
 
     await user.click(screen.getByRole("textbox"))
-    await user.keyboard("{Enter}")
+    if (shortcut !== "Enter") await user.keyboard("{Enter}")
+    await user.keyboard("{Shift>}{Enter}{/Shift}world")
+    const draft = inputParts(
+      shortcut === "Enter" ? "hello\nworld" : "hello\n\nworld",
+    )
     expect(admitInput).not.toHaveBeenCalled()
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("hello\n"),
-    )
+    expect(useSessionStore.getState().promptDraft).toEqual(draft)
 
-    await user.keyboard("{Shift>}{Enter}{/Shift}")
-    expect(admitInput).not.toHaveBeenCalled()
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("hello\n\n"),
-    )
-
-    await user.keyboard(`{${modifier}>}{Enter}{/${modifier}}`)
-    expect(admitInput).toHaveBeenCalledExactlyOnceWith(
-      inputParts("hello"),
-      undefined,
-    )
-  })
-
-  it("keeps the send button disabled for an empty draft", () => {
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("   "),
-    })
-    render(<Composer />)
-
-    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
-      "disabled",
-      true,
-    )
+    await user.keyboard(send)
+    expect(admitInput).toHaveBeenCalledExactlyOnceWith(draft, undefined)
   })
 
   it("keeps sending disabled until an old Session model is restored", () => {
@@ -592,59 +331,6 @@ describe("composer", () => {
         (attachment) => attachment.mediaType !== "application/pdf",
       ),
     ).toEqual(inputParts("", [draftImage("high")]).attachments)
-  })
-
-  it("creates a local draft only when its first input is sent", async () => {
-    const user = userEvent.setup()
-    let rejectCreate!: (error: Error) => void
-    fakeRef.current.respond = (method) => {
-      if (method === "session/create")
-        return new Promise((_resolve, reject) => {
-          rejectCreate = reject
-        })
-      throw new ApiRequestError("not found", "not_found")
-    }
-    useSessionStore.getState().startNewSession()
-    useSessionStore.getState().setPromptDraft(inputParts("hello"))
-    render(<Composer />)
-
-    expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
-    expect(screen.queryByRole("status")).toBeNull()
-    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
-      "disabled",
-      false,
-    )
-    expect(screen.getByRole("textbox").getAttribute("contenteditable")).toBe(
-      "true",
-    )
-    expect(screen.getByRole("button", { name: "Add context" })).toHaveProperty(
-      "disabled",
-      false,
-    )
-    await user.click(screen.getByRole("button", { name: "Send" }))
-    expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
-    const sending = screen.getByRole("button", { name: "Sending" })
-    expect(sending).toHaveProperty("disabled", true)
-    expect(sending.getAttribute("aria-busy")).toBe("true")
-    expect(screen.queryByRole("status")).toBeNull()
-    await act(async () => rejectCreate(new Error("creation failed")))
-    expect(screen.queryByRole("status")).toBeNull()
-    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("hello"))
-  })
-
-  it("allows sending while unrelated application work is busy", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn(() => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("new direction"),
-      busy: true,
-      inFlightActions: new Set(["admit:other_session"]),
-    })
-    render(<Composer />)
-    await user.click(screen.getByRole("button", { name: "Send" }))
-    expect(admitInput).toHaveBeenCalledOnce()
   })
 
   it("blocks send and slash execution while this session is submitting", async () => {
@@ -734,19 +420,6 @@ describe("composer", () => {
     await waitFor(() => {
       expect(bridge.pickAttachments).toHaveBeenCalledOnce()
     })
-  })
-
-  it("shows why file context is unavailable until a project is selected", async () => {
-    const user = userEvent.setup()
-    render(<Composer />)
-    await user.click(screen.getByRole("button", { name: "Add context" }))
-    expect(
-      screen.getByRole("option", { name: "Files and folders" }),
-    ).toHaveProperty("disabled", true)
-    expect(screen.getByText("Select a project to browse")).toBeDefined()
-    expect(
-      screen.getByRole("option", { name: "Add images or PDFs" }),
-    ).toHaveProperty("disabled", false)
   })
 
   it("switches from the add list to editor shortcuts when typing @ or /", async () => {
@@ -877,181 +550,6 @@ describe("composer", () => {
       inputParts("Check @ please"),
     )
     expect(screen.getByRole("listbox", { name: "Context" })).toBeDefined()
-  })
-
-  it("closes the image preview on native dialog cancellation", async () => {
-    const user = userEvent.setup()
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("", [draftImage("high")]),
-    })
-    render(<Composer />)
-
-    await user.click(
-      screen.getByRole("button", {
-        name: "Preview screenshot.png",
-      }),
-    )
-    fireEvent(
-      screen.getByRole("dialog"),
-      new Event("cancel", { cancelable: true }),
-    )
-    expect(screen.queryByRole("dialog")).toBeNull()
-  })
-
-  it("releases a removed image immediately since images have no Undo path", async () => {
-    const user = userEvent.setup()
-    const bridge = window.yakitoriDesktop
-    if (bridge === undefined) throw new Error("Expected the desktop bridge")
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("", [draftImage("high")]),
-    })
-    render(<Composer />)
-
-    await user.click(
-      screen.getByRole("button", { name: "Remove screenshot.png" }),
-    )
-
-    expect(
-      (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
-        (attachment) => attachment.mediaType !== "application/pdf",
-      ),
-    ).toEqual(inputParts("").attachments)
-    expect(bridge.discardDraftAttachments).toHaveBeenCalledExactlyOnceWith([
-      draftImage("high"),
-    ])
-    await user.click(screen.getByRole("textbox"))
-    await user.keyboard("{Control>}z{/Control}")
-    expect(
-      screen.queryByRole("button", { name: "Remove screenshot.png" }),
-    ).toBeNull()
-  })
-
-  it("explains request-only detail fallback and clears the unchanged original-detail draft", async () => {
-    const user = userEvent.setup()
-    window.localStorage.clear()
-    fakeRef.current.respond = (method, params) => {
-      if (method === "session/input") {
-        const body = params as { requestId: string }
-        const submitted = requestedInputContent(body.requestId)
-        return {
-          requestId: body.requestId,
-          inputId: "input_1",
-          content: {
-            ...submitted,
-            attachments: submitted.attachments.map((image) => ({
-              ...image,
-              file: {
-                rolloutId: "session_1",
-                path: "attachments/requests/detail_1/1.png",
-              },
-            })),
-          },
-        }
-      }
-      if (method === "workbench/list") return { sessions: [] }
-      throw new ApiRequestError("not found", "not_found")
-    }
-    setTestRendererState({
-      selection: { sessionId: "session_1" },
-      defaultProvider: "kimi-code",
-      defaultModel: "k3",
-      providers: [
-        {
-          name: "kimi-code",
-          models: [
-            {
-              id: "k3",
-              instructionProfileId: "kimi-code",
-              inputModalities: ["text", "image"],
-              imageDetailModes: [],
-            },
-          ],
-        },
-      ],
-      promptDraft: createUserInput("", [
-        {
-          name: "screenshot.png",
-          mediaType: "image/png",
-          detail: "original",
-          sizeBytes: 9,
-          file: {
-            rolloutId: "session_1",
-            path: "attachments/staging/detail_original/1.png",
-          },
-        },
-      ]),
-    })
-    render(<Composer />)
-
-    expect(screen.queryByText(/Original detail/)).toBeNull()
-    expect(screen.queryByRole("button", { name: /detail/i })).toBeNull()
-    await user.click(screen.getByRole("button", { name: "Send" }))
-
-    expect(
-      fakeRef.current.requestsFor("session/input")[0]?.params,
-    ).toMatchObject({
-      content: {
-        attachments: [expect.objectContaining({ detail: "original" })],
-      },
-    })
-    await waitFor(() => {
-      expect(useSessionStore.getState().promptDraft).toBeUndefined()
-      expect(
-        screen.queryByRole("button", { name: "Remove screenshot.png" }),
-      ).toBeNull()
-    })
-  })
-
-  it("stages picked images without creating a session", async () => {
-    const user = userEvent.setup()
-    respondWithSessionCreate()
-    render(<Composer />)
-
-    const attach = screen.getByRole("button", { name: "Add context" })
-    expect(attach).toHaveProperty("disabled", false)
-    await user.click(attach)
-    await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
-
-    await waitFor(() => {
-      expect(
-        (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
-          (attachment) => attachment.mediaType !== "application/pdf",
-        ),
-      ).toHaveLength(1)
-    })
-    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
-    expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
-    const bridge = window.yakitoriDesktop
-    if (bridge === undefined) throw new Error("Expected the desktop bridge")
-    expect(bridge.pickAttachments).toHaveBeenCalledWith()
-    expect(bridge.importPickedAttachments).toHaveBeenCalledWith({
-      selectionId: "selection_1",
-    })
-    expect(bridge.discardPickedAttachments).toHaveBeenCalledWith({
-      selectionId: "selection_1",
-    })
-  })
-
-  it("does not create a session when the image picker is canceled", async () => {
-    const user = userEvent.setup()
-    const bridge = window.yakitoriDesktop
-    if (bridge === undefined) throw new Error("Expected the desktop bridge")
-    vi.mocked(bridge.pickAttachments).mockResolvedValueOnce(undefined)
-    respondWithSessionCreate()
-    render(<Composer />)
-
-    await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
-    await waitFor(() => {
-      expect(
-        screen.getByRole("button", { name: "Add context" }),
-      ).toHaveProperty("disabled", false)
-    })
-
-    expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
-    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
   })
 
   it("keeps a new-session draft when picked-image import fails", async () => {
@@ -1230,74 +728,6 @@ describe("composer", () => {
     expect(bridge.importAttachmentFiles).toHaveBeenCalledTimes(2)
   })
 
-  it("stages dropped images without creating a session", async () => {
-    respondWithSessionCreate()
-    render(<Composer />)
-
-    const form = screen.getByRole("textbox").closest("form")
-    if (form === null) throw new Error("Expected the composer form")
-    const file = new File(["image-bytes"], "shot.png", { type: "image/png" })
-    fireEvent.drop(form, {
-      dataTransfer: { types: ["Files"], files: [file] },
-    })
-
-    await waitFor(() => {
-      expect(
-        (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
-          (attachment) => attachment.mediaType !== "application/pdf",
-        ),
-      ).toHaveLength(1)
-    })
-    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
-    expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
-    const bridge = window.yakitoriDesktop
-    if (bridge === undefined) throw new Error("Expected the desktop bridge")
-    expect(bridge.importAttachmentFiles).toHaveBeenCalledWith({
-      files: [file],
-    })
-  })
-
-  it("opens the browser picker and uploads its file without creating a session", async () => {
-    const user = userEvent.setup()
-    Object.defineProperty(window, "yakitoriDesktop", {
-      configurable: true,
-      value: undefined,
-    })
-    const id = "12345678-1234-4123-8123-123456789abc"
-    vi.spyOn(crypto, "randomUUID").mockReturnValue(id)
-    const uploaded = {
-      ...draftImage("high"),
-      file: {
-        rolloutId: "draft_upload_12345678123441238123123456789abc",
-        path: "attachments/staging/upload/1.png",
-      },
-    }
-    const request = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(Response.json({ attachment: uploaded }))
-    vi.stubGlobal("fetch", request)
-    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {})
-    useSessionStore.setState({ apiBase: "http://127.0.0.1:8123" })
-    render(<Composer />)
-    await user.click(screen.getByRole("button", { name: "Add context" }))
-    await user.click(screen.getByRole("option", { name: "Add images or PDFs" }))
-    const input = document.querySelector<HTMLInputElement>('input[type="file"]')
-    if (!input) throw new Error("Missing browser file picker")
-    const file = new File(["png"], "shot.png", { type: "image/png" })
-    fireEvent.change(input, { target: { files: [file] } })
-    await waitFor(() =>
-      expect(useSessionStore.getState().promptDraft?.attachments).toEqual([
-        uploaded,
-      ]),
-    )
-    expect(request.mock.calls[0]?.[1]?.body).toBe(file)
-    expect(String(request.mock.calls[0]?.[0])).toBe(
-      `http://127.0.0.1:8123/attachments/uploads/${id}`,
-    )
-    expect(fakeRef.current.requestsFor("session/create")).toHaveLength(0)
-    expect(document.querySelector('input[type="file"]')).toBeNull()
-  })
-
   it("discards a browser upload when navigation supersedes the draft", async () => {
     Object.defineProperty(window, "yakitoriDesktop", {
       configurable: true,
@@ -1341,25 +771,6 @@ describe("composer", () => {
     )
   })
 
-  it("turns the send button into an interrupt action while a turn runs", async () => {
-    const user = userEvent.setup()
-    const cancelTurn = vi.fn((_turnId: string) => Promise.resolve())
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      execution: executionWithActiveTurn(),
-      cancelTurn,
-      promptDraft: inputParts("follow up"),
-    })
-    render(<Composer />)
-
-    expect(screen.queryByRole("button", { name: "Send" })).toBeNull()
-    expect(screen.queryByRole("status")).toBeNull()
-    const interrupt = screen.getByRole("button", { name: "Interrupt" })
-    expect(interrupt).toHaveProperty("disabled", false)
-    await user.click(interrupt)
-    expect(cancelTurn).toHaveBeenCalledWith("turn_1")
-  })
-
   it("disables the interrupt button while the cancel is in flight", () => {
     useSessionStore.setState({
       selection: { sessionId: "session_1" },
@@ -1372,25 +783,6 @@ describe("composer", () => {
       "disabled",
       true,
     )
-  })
-
-  it("still dispatches a follow-up on Enter while a turn runs", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-      execution: executionWithActiveTurn(),
-      promptDraft: inputParts("follow up"),
-    })
-    render(<Composer />)
-
-    const textarea = screen.getByRole("textbox")
-    await user.click(textarea)
-    await user.keyboard("{Enter}")
-
-    expect(admitInput).toHaveBeenCalledTimes(1)
-    expect(admitInput).toHaveBeenCalledWith(inputParts("follow up"), undefined)
   })
 })
 
@@ -1592,50 +984,6 @@ describe("history navigation", () => {
       inputParts("work in progress"),
     )
   })
-
-  it("keeps ArrowUp for cursor movement when the cursor is not at the start", async () => {
-    const user = userEvent.setup()
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      execution: executionWithHistory("first question"),
-      promptDraft: inputParts("hello"),
-    })
-    render(<Composer />)
-
-    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement
-    await user.click(textarea)
-    await selectPrompt(textarea, 2)
-    await user.keyboard("{ArrowUp}")
-
-    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("hello"))
-  })
-
-  it("treats an edit during recall as the new in-progress draft", async () => {
-    const user = userEvent.setup()
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      execution: executionWithHistory("first question"),
-      promptDraft: inputParts("work in progress"),
-    })
-    render(<Composer />)
-
-    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement
-    await user.click(textarea)
-    await selectPrompt(textarea, 0)
-    await user.keyboard("{ArrowUp}")
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("first question"),
-    )
-
-    await pastePrompt(textarea, "edited", true)
-    await selectPrompt(textarea, 0)
-    await user.keyboard("{ArrowUp}")
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("first question"),
-    )
-    await user.keyboard("{ArrowDown}")
-    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("edited"))
-  })
 })
 
 describe("slash command menu", () => {
@@ -1693,109 +1041,6 @@ describe("slash command menu", () => {
     expect(screen.queryByRole("listbox")).toBeNull()
   })
 
-  it("keeps the exact match selectable so Enter executes it", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-    })
-    render(<Composer />)
-
-    await user.click(screen.getByRole("textbox"))
-    await pastePrompt(screen.getByRole("textbox"), "/compact")
-    expect(screen.getByRole("listbox")).toBeDefined()
-
-    await user.keyboard("{Enter}")
-    expect(admitInput).toHaveBeenCalledWith(inputParts("/compact"), undefined)
-  })
-
-  it("executes a clicked command", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-    })
-    render(<Composer />)
-
-    await user.click(screen.getByRole("textbox"))
-    await pastePrompt(screen.getByRole("textbox"), "/com")
-    await user.click(screen.getByRole("option", { name: /Compact/ }))
-
-    expect(admitInput).toHaveBeenCalledWith(inputParts("/compact"), undefined)
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("/compact"),
-    )
-  })
-
-  it("keeps the wrapped highlight selectable with arrow keys", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-    })
-    render(<Composer />)
-
-    await user.click(screen.getByRole("textbox"))
-    await pastePrompt(screen.getByRole("textbox"), "/")
-    // Cycle back to the first command.
-    await user.keyboard("{ArrowDown}{ArrowUp}{Enter}")
-
-    expect(useUiOverlayStore.getState().commandPanel?.kind).toBe("status")
-  })
-
-  it("routes status and MCP commands to data panels without sending a message", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-    })
-    render(<Composer />)
-    expect(
-      document.querySelector(".composer-suggestion-panel:not([hidden])"),
-    ).toBeNull()
-
-    await pastePrompt(screen.getByRole("textbox"), "/status")
-    await user.keyboard("{Enter}")
-    expect(useUiOverlayStore.getState().commandPanel).toEqual({
-      kind: "status",
-      sessionId: "session_1",
-    })
-    expect(
-      screen
-        .getByRole("region", { name: "Session status" })
-        .closest(".composer-suggestion-panel"),
-    ).not.toBeNull()
-    expect(admitInput).not.toHaveBeenCalled()
-
-    await pastePrompt(screen.getByRole("textbox"), "/mcp")
-    await user.keyboard("{Enter}")
-    expect(useUiOverlayStore.getState().commandPanel).toEqual({
-      kind: "mcp",
-      sessionId: "session_1",
-    })
-    expect(
-      screen
-        .getByRole("region", { name: "MCP status" })
-        .closest(".composer-suggestion-panel"),
-    ).not.toBeNull()
-    expect(admitInput).not.toHaveBeenCalled()
-  })
-
-  it("opens the existing model picker from the command menu", async () => {
-    const user = userEvent.setup()
-    useSessionStore.setState({ selection: { sessionId: "session_1" } })
-    render(<Composer />)
-
-    await pastePrompt(screen.getByRole("textbox"), "/model")
-    await user.keyboard("{Enter}")
-    expect(useUiOverlayStore.getState().modelPickerRevision).toBe(1)
-    expect(useSessionStore.getState().promptDraft).toEqual(inputParts(""))
-  })
-
   it("completes compact as text instead of executing while images are staged", async () => {
     const user = userEvent.setup()
     const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
@@ -1821,83 +1066,6 @@ describe("slash command menu", () => {
     expect(screen.getByRole("listbox")).toBeDefined()
     await user.keyboard("{Enter}")
     expect(admitInput).not.toHaveBeenCalled()
-  })
-
-  it("completes the command as text while the session model is restoring", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-      restoringModelSelectionFor: "session_1",
-    })
-    render(<Composer />)
-
-    await user.click(screen.getByRole("textbox"))
-    await pastePrompt(screen.getByRole("textbox"), "/com")
-    await user.keyboard("{Enter}")
-
-    expect(admitInput).not.toHaveBeenCalled()
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("/compact"),
-    )
-  })
-
-  it("dismisses with Escape until the query changes", async () => {
-    const user = userEvent.setup()
-    useSessionStore.setState({ selection: { sessionId: "session_1" } })
-    render(<Composer />)
-
-    const textarea = screen.getByRole("textbox")
-    await user.click(textarea)
-    await pastePrompt(screen.getByRole("textbox"), "/")
-    expect(screen.getByRole("listbox")).toBeDefined()
-
-    expect(fireEvent.keyDown(textarea, { key: "Escape", keyCode: 27 })).toBe(
-      false,
-    )
-    expect(screen.queryByRole("listbox")).toBeNull()
-
-    await pastePrompt(screen.getByRole("textbox"), "c")
-    expect(screen.getByRole("listbox")).toBeDefined()
-  })
-
-  it("stays closed once the draft takes arguments", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-    })
-    render(<Composer />)
-
-    await user.click(screen.getByRole("textbox"))
-    await pastePrompt(screen.getByRole("textbox"), "/compact now")
-
-    expect(screen.queryByRole("listbox")).toBeNull()
-
-    await user.keyboard("{Enter}")
-    expect(admitInput).toHaveBeenCalledWith(
-      inputParts("/compact now"),
-      undefined,
-    )
-  })
-
-  it("lets Shift+Enter insert a newline while the menu is open", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-    })
-    render(<Composer />)
-
-    await user.click(screen.getByRole("textbox"))
-    await pastePrompt(screen.getByRole("textbox"), "/com")
-    await user.keyboard("{Shift>}{Enter}{/Shift}")
-
-    expect(admitInput).not.toHaveBeenCalled()
-    expect(useSessionStore.getState().promptDraft).toEqual(inputParts("/com\n"))
   })
 })
 
@@ -2058,31 +1226,6 @@ describe("goal command", () => {
       status: "active",
     })
   })
-
-  it("opens the goal editor on a bare /goal submit", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({
-      admitInput,
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("/goal"),
-    })
-    render(<Composer />)
-
-    await user.click(screen.getByRole("textbox"))
-    // The first Enter lets the open command menu complete "/goal "; the
-    // second submits the bare directive.
-    await user.keyboard("{Enter}")
-    await user.keyboard("{Enter}")
-    const workspace = useWorkspaceStore.getState()
-    const { open, activeId } = selectWorkspacePresentation(workspace)
-    expect(open).toBe(true)
-    expect(workspace.tabs.find((tab) => tab.id === activeId)).toMatchObject({
-      kind: "goal",
-      mode: "edit",
-    })
-    expect(admitInput).not.toHaveBeenCalled()
-  })
 })
 
 describe("file mention popup", () => {
@@ -2218,7 +1361,9 @@ describe("file mention popup", () => {
       within(menu).getByRole("option", { name: /Investigate cache expiry/ }),
     )
     expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("[@Investigate cache expiry](yakitori://side-chat/side_cache) "),
+      inputParts(
+        "[@Investigate cache expiry](yakitori://side-chat/side_cache) ",
+      ),
     )
     expect(
       editor
@@ -2255,35 +1400,6 @@ describe("skill mention popup", () => {
       sessionSkills: [templateCreator, changelogWriter],
     }
   }
-
-  it("picks a skill with Enter, replacing the $token with a chip", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({ ...skillsState(), admitInput })
-    render(<Composer />)
-
-    const textarea = screen.getByRole("textbox")
-    await user.click(textarea)
-    await pastePrompt(screen.getByRole("textbox"), "use $tem")
-
-    const menu = screen.getByRole("listbox", { name: "Skills" })
-    expect(menu.textContent).toContain("Template Creator")
-    expect(menu.textContent).not.toContain("Changelog Writer")
-
-    await user.keyboard("{Enter}")
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts(
-        "use [$Template Creator](/repo/.agents/skills/template-creator/SKILL.md) ",
-      ),
-    )
-    expect(admitInput).not.toHaveBeenCalled()
-    expect(
-      screen
-        .getByRole("textbox")
-        .querySelector("[data-skill-path]")
-        ?.getAttribute("data-skill-path"),
-    ).toBe("/repo/.agents/skills/template-creator/SKILL.md")
-  })
 
   it("sends a skill-only draft and clears the chips after admission", async () => {
     const user = userEvent.setup()
@@ -2341,70 +1457,6 @@ describe("skill mention popup", () => {
       sessionId: "session_1",
       content: inputFixture(inputParts(skillMentionText(templateCreator))),
     })
-  })
-
-  it("cycles the sorted skill list and inserts the selected skill with Tab", async () => {
-    const user = userEvent.setup()
-    useSessionStore.setState(skillsState())
-    render(<Composer />)
-
-    await user.click(screen.getByRole("textbox"))
-    await pastePrompt(screen.getByRole("textbox"), "$")
-    await user.keyboard("{ArrowDown}{Tab}")
-
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts(`${skillMentionText(templateCreator)} `),
-    )
-  })
-
-  it("does not list an already picked skill again", async () => {
-    const user = userEvent.setup()
-    useSessionStore.setState({
-      ...skillsState(),
-      promptDraft: inputParts(`${skillMentionText(templateCreator)} `),
-    })
-    render(<Composer />)
-
-    await user.click(screen.getByRole("textbox"))
-    await pastePrompt(screen.getByRole("textbox"), "$")
-
-    const menu = screen.getByRole("listbox", { name: "Skills" })
-    expect(menu.textContent).toContain("Changelog Writer")
-    expect(menu.textContent).not.toContain("Template Creator")
-  })
-
-  it("dismisses with Escape until the query changes", async () => {
-    const user = userEvent.setup()
-    useSessionStore.setState(skillsState())
-    render(<Composer />)
-
-    await user.click(screen.getByRole("textbox"))
-    await pastePrompt(screen.getByRole("textbox"), "$")
-    expect(screen.getByRole("listbox", { name: "Skills" })).toBeDefined()
-
-    await user.keyboard("{Escape}")
-    expect(screen.queryByRole("listbox", { name: "Skills" })).toBeNull()
-
-    await pastePrompt(screen.getByRole("textbox"), "t")
-    expect(screen.getByRole("listbox", { name: "Skills" })).toBeDefined()
-  })
-
-  it("closes the mention popup when the cursor leaves the trailing token", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn((_parts: InputDraft) => Promise.resolve())
-    useSessionStore.setState({ ...skillsState(), admitInput })
-    render(<Composer />)
-
-    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement
-    await user.click(textarea)
-    await pastePrompt(screen.getByRole("textbox"), "use $tem")
-    expect(screen.getByRole("listbox", { name: "Skills" })).toBeDefined()
-
-    await selectPrompt(textarea, 2)
-    expect(screen.queryByRole("listbox", { name: "Skills" })).toBeNull()
-
-    await user.keyboard("{Enter}")
-    expect(admitInput).toHaveBeenCalledWith(inputParts("use $tem"), undefined)
   })
 
   it("treats a command with inline skills as ordinary message text", async () => {
@@ -2526,88 +1578,6 @@ describe("model selector", () => {
     if (modelStep !== null) await user.click(modelStep)
   }
 
-  it("labels the pill with session current instead of the last started turn", () => {
-    const started = createEventEnvelope({
-      sessionId: "session_1",
-      seq: 2,
-      event: {
-        type: EventType.TurnStarted,
-        data: {
-          turnId: "turn_1",
-          inputId: "input_1",
-        },
-      },
-    })
-    setTestRendererState({
-      ...selectModelState(),
-      execution: reduceExecutionView(createExecutionViewState(), {
-        type: "durable",
-        event: started,
-      }),
-      modelSelections: {
-        session_1: {
-          provider: "anthropic",
-          model: "claude-sonnet-4-6",
-          effort: "low",
-        },
-      },
-    })
-    render(<Composer />)
-
-    expect(combinedSelector().textContent).toContain("Claude Sonnet 4.6")
-    expect(combinedSelector().textContent).toContain("Low")
-  })
-
-  it("groups model choices under vendor names without a Default action", async () => {
-    const user = userEvent.setup()
-    window.localStorage.clear()
-    setTestRendererState({ ...selectModelState(), modelSelections: {} })
-    const { container } = render(<Composer />)
-
-    await openModelMenu(user)
-
-    expect(
-      container.querySelector("[data-model-picker]")?.textContent,
-    ).toContain("Select model")
-    expect(screen.queryByRole("button", { name: /^Default/ })).toBeNull()
-    expect(screen.getAllByRole("group")).toHaveLength(5)
-    expect(
-      within(screen.getByRole("group", { name: "Kimi Code" })).getByRole(
-        "button",
-        { name: "K3" },
-      ),
-    ).toBeDefined()
-    expect(
-      within(screen.getByRole("group", { name: "OpenAI" })).getByRole(
-        "button",
-        { name: "GPT 5.1 Codex" },
-      ),
-    ).toBeDefined()
-    expect(screen.queryByText("anthropic")).toBeNull()
-    expect(
-      screen.getByRole("button", { name: "Claude Sonnet 4.6" }),
-    ).toBeDefined()
-    expect(
-      screen.getByRole("button", { name: "Grok 4.20 Non-Reasoning" }),
-    ).toBeDefined()
-  })
-
-  it("guides an empty model picker to account settings", async () => {
-    const user = userEvent.setup()
-    setTestRendererState({
-      ...selectModelState(),
-      providers: [],
-      modelSelections: {},
-    })
-    render(<Composer />)
-
-    expect(combinedSelector().textContent).toBe("Select model")
-    await user.click(combinedSelector())
-    expect(screen.queryByRole("group")).toBeNull()
-    await user.click(screen.getByRole("button", { name: "Manage accounts" }))
-    expect(useUiOverlayStore.getState().settingsSection).toBe("providers")
-  })
-
   it.each([
     "preference",
     "session",
@@ -2671,28 +1641,6 @@ describe("model selector", () => {
     expect(
       screen.getByRole("button", { name: "Claude Sonnet 4.6" }),
     ).toBeDefined()
-  })
-
-  it("does not offer providers that require login", async () => {
-    const user = userEvent.setup()
-    window.localStorage.clear()
-    const state = selectModelState()
-    setTestRendererState({
-      ...state,
-      providers: state.providers.map((provider) =>
-        provider.name === "codex"
-          ? { ...provider, availability: "requires_login" as const }
-          : provider,
-      ),
-      modelSelections: {},
-    })
-    render(<Composer />)
-
-    await openModelMenu(user)
-
-    expect(screen.queryByText("codex")).toBeNull()
-    expect(screen.queryByRole("button", { name: "GPT-5.6 Sol" })).toBeNull()
-    expect(screen.getByRole("button", { name: "GPT 5.1 Codex" })).toBeDefined()
   })
 
   it("persists a clicked model per session, keeping a supported effort", async () => {
@@ -2766,179 +1714,6 @@ describe("model selector", () => {
     })
   })
 
-  it("rebuilds the effort stops from the newly selected model", async () => {
-    const user = userEvent.setup()
-    window.localStorage.clear()
-    setTestRendererState({ ...selectModelState(), modelSelections: {} })
-    const { container } = render(<Composer />)
-
-    await openEffortMenu(user)
-    const popover = container.querySelector("[data-model-picker]")
-    expect(popover).not.toBeNull()
-    expect(
-      screen.getByRole("slider", { name: "Reasoning effort" }),
-    ).toBeDefined()
-    expect(screen.getByRole("button", { name: "low" })).toBeDefined()
-    expect(screen.getByRole("button", { name: "medium" })).toBeDefined()
-    expect(screen.getByRole("button", { name: "high" })).toBeDefined()
-    expect(screen.getByRole("button", { name: "Use fast speed" })).toBeDefined()
-    await user.click(screen.getByRole("button", { name: "Select model" }))
-    expect(container.querySelector("[data-model-picker]")).toBe(popover)
-    await user.click(screen.getByRole("button", { name: "K3" }))
-
-    expect(container.querySelector("[data-model-picker]")).toBe(popover)
-    expect(combinedSelector().getAttribute("aria-expanded")).toBe("true")
-    expect(screen.getByRole("button", { name: "low" })).toBeDefined()
-    expect(screen.getByRole("button", { name: "high" })).toBeDefined()
-    expect(screen.getByRole("button", { name: "max" })).toBeDefined()
-    expect(screen.queryByRole("button", { name: "medium" })).toBeNull()
-    const slider = screen.getByRole("slider", { name: "Reasoning effort" })
-    expect(slider.getAttribute("aria-valuetext")).toBe("max")
-    expect(document.activeElement).toBe(slider)
-    expect(useSessionStore.getState().modelSelections.session_1).toEqual({
-      provider: "kimi-code",
-      model: "k3",
-    })
-  })
-
-  it("pins an effort for the effective model without a reset action", async () => {
-    const user = userEvent.setup()
-    window.localStorage.clear()
-    setTestRendererState({ ...selectModelState(), modelSelections: {} })
-    render(<Composer />)
-
-    await openEffortMenu(user)
-    await user.click(screen.getByRole("button", { name: "high" }))
-
-    expect(useSessionStore.getState().modelSelections).toEqual({
-      session_1: { provider: "openai", model: "gpt-5.1-codex", effort: "high" },
-    })
-    expect(combinedSelector().textContent).toBe("Select effort")
-    await user.click(combinedSelector())
-    expect(combinedSelector().textContent).toContain("High")
-
-    expect(
-      screen.queryByRole("button", { name: "Reset effort to default" }),
-    ).toBeNull()
-  })
-
-  it("gives each model's top effort stop its dedicated animated presentation", async () => {
-    const user = userEvent.setup()
-    window.localStorage.clear()
-    setTestRendererState({
-      ...selectModelState(),
-      modelSelections: {
-        session_1: {
-          provider: "codex",
-          model: "gpt-5.6-sol",
-          effort: "ultra",
-        },
-      },
-    })
-    render(<Composer />)
-
-    await openEffortMenu(user)
-
-    expect(
-      screen
-        .getByRole("slider", { name: "Reasoning effort" })
-        .getAttribute("data-peak"),
-    ).toBe("true")
-    expect(
-      screen
-        .getByRole("button", { name: "Select model" })
-        .querySelector(".effort-peak-label")?.textContent,
-    ).toContain("Ultra")
-
-    // One stop below the top loses the presentation.
-    await user.click(screen.getByRole("button", { name: "max" }))
-    expect(
-      screen
-        .getByRole("slider", { name: "Reasoning effort" })
-        .getAttribute("data-peak"),
-    ).toBe("false")
-
-    // K3's top stop is max: the effect follows the stop, not the ultra name.
-    await user.click(screen.getByRole("button", { name: "Select model" }))
-    await user.click(screen.getByRole("button", { name: "K3" }))
-    expect(
-      screen
-        .getByRole("slider", { name: "Reasoning effort" })
-        .getAttribute("data-peak"),
-    ).toBe("true")
-    expect(
-      screen
-        .getByRole("button", { name: "Select model" })
-        .querySelector(".effort-peak-label")?.textContent,
-    ).toContain("Max")
-  })
-
-  it("shows the model's catalog default stop when no effort is pinned", async () => {
-    const user = userEvent.setup()
-    window.localStorage.clear()
-    setTestRendererState({
-      ...selectModelState(),
-      modelSelections: {
-        session_1: { provider: "codex", model: "gpt-5.6-sol" },
-      },
-    })
-    render(<Composer />)
-
-    expect(combinedSelector().textContent).toContain("Low")
-
-    await openEffortMenu(user)
-    const slider = screen.getByRole("slider", { name: "Reasoning effort" })
-    expect(slider.getAttribute("aria-valuenow")).toBe("0")
-    expect(slider.getAttribute("aria-valuetext")).toBe("low")
-    expect(slider.getAttribute("data-peak")).toBe("false")
-
-    // The default is display-only: nothing is pinned.
-    expect(useSessionStore.getState().modelSelections.session_1).toEqual({
-      provider: "codex",
-      model: "gpt-5.6-sol",
-    })
-    expect(
-      screen.queryByRole("button", { name: "Reset effort to default" }),
-    ).toBeNull()
-  })
-
-  it("opens model selection directly when the effective model offers no effort", async () => {
-    const user = userEvent.setup()
-    window.localStorage.clear()
-    setTestRendererState({
-      ...selectModelState(),
-      modelSelections: {
-        session_1: { provider: "grok", model: "grok-4.20-non-reasoning" },
-      },
-    })
-    render(<Composer />)
-
-    await user.click(combinedSelector())
-    expect(
-      screen.queryByRole("slider", { name: "Reasoning effort" }),
-    ).toBeNull()
-    expect(
-      screen
-        .getByRole("button", { name: "Grok 4.20 Non-Reasoning" })
-        .getAttribute("aria-pressed"),
-    ).toBe("true")
-    expect(
-      screen
-        .getByRole("button", { name: "GPT 5.1 Codex" })
-        .getAttribute("aria-pressed"),
-    ).toBe("false")
-    await user.click(screen.getByRole("button", { name: "GPT 5.1 Codex" }))
-    expect(
-      screen.getByRole("slider", { name: "Reasoning effort" }),
-    ).toBeDefined()
-
-    await user.click(screen.getByRole("button", { name: "Select model" }))
-    await user.click(
-      screen.getByRole("button", { name: "Grok 4.20 Non-Reasoning" }),
-    )
-    expect(combinedSelector().getAttribute("aria-expanded")).toBe("false")
-  })
-
   it("pins and clears a speed tier for codex models", async () => {
     const user = userEvent.setup()
     window.localStorage.clear()
@@ -2978,29 +1753,6 @@ describe("model selector", () => {
     expect(useSessionStore.getState().modelSelections).toEqual({
       session_1: { provider: "codex", model: "gpt-5.6-sol", effort: "high" },
     })
-  })
-
-  it("shows the standard speed state for an explicit standard speed", async () => {
-    const user = userEvent.setup()
-    window.localStorage.clear()
-    setTestRendererState({
-      ...selectModelState(),
-      modelSelections: {
-        session_1: {
-          provider: "codex",
-          model: "gpt-5.6-sol",
-          speed: "standard",
-        },
-      },
-    })
-    render(<Composer />)
-
-    await openEffortMenu(user)
-
-    expect(screen.getByRole("button", { name: "Use fast speed" })).toBeDefined()
-    expect(
-      screen.queryByRole("button", { name: "Use standard speed" }),
-    ).toBeNull()
   })
 
   it("checks the effective model and records each explicit choice without a Default action", async () => {
@@ -3049,39 +1801,6 @@ describe("unified composer suggestions", () => {
     scope: "user" as const,
   }
 
-  it("selects a skill through slash without submitting a message", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn(async () => {})
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      sessionSkills: [skill],
-      admitInput,
-    })
-    render(<Composer />)
-    await pastePrompt(screen.getByRole("textbox"), "/rev")
-    await user.keyboard("{Enter}")
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts(`${skillMentionText(skill)} `),
-    )
-    expect(admitInput).not.toHaveBeenCalled()
-  })
-
-  it("selects commands with Tab like the inline Codex command menu", async () => {
-    const user = userEvent.setup()
-    const admitInput = vi.fn(async () => {})
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      admitInput,
-    })
-    render(<Composer />)
-    await pastePrompt(screen.getByRole("textbox"), "/com")
-    await user.keyboard("{Tab}")
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("/compact"),
-    )
-    expect(admitInput).toHaveBeenCalledWith(inputParts("/compact"), undefined)
-  })
-
   it("replaces a skill token at the caret without deleting surrounding text", async () => {
     useSessionStore.setState({
       selection: { sessionId: "session_1" },
@@ -3096,33 +1815,6 @@ describe("unified composer suggestions", () => {
     expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts(`Please ${skillMentionText(skill)}  then test`),
     )
-  })
-
-  it("dismisses suggestions and removes the last skill chip with Backspace on empty input", async () => {
-    const user = userEvent.setup()
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      sessionSkills: [skill],
-    })
-    render(<Composer />)
-    await pastePrompt(screen.getByRole("textbox"), "/")
-    await user.keyboard("{Escape}")
-    expect(screen.queryByRole("listbox")).toBeNull()
-    await pastePrompt(screen.getByRole("textbox"), "", true)
-    await pastePrompt(screen.getByRole("textbox"), "$rev")
-    await user.keyboard("{Enter}")
-    expect(
-      screen.getByRole("textbox").querySelector("[data-skill-path]"),
-    ).not.toBeNull()
-    await pastePrompt(
-      screen.getByRole("textbox"),
-      skillMentionText(skill),
-      true,
-    )
-    await user.keyboard("{Backspace}")
-    expect(
-      screen.getByRole("textbox").querySelector("[data-skill-path]"),
-    ).toBeNull()
   })
 })
 

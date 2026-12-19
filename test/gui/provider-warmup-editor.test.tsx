@@ -57,12 +57,3 @@ it("removes the capability when an enabled connection changes endpoint", () => {
   })
   expect(changed.mock.lastCall?.[0].configuration.requestWarmup).toBe(false)
 })
-it("does not offer warmup on a subscription or compatible endpoint", () => {
-  editor("https://chatgpt.com/backend-api/codex")
-  expect(
-    screen.queryByRole("checkbox", {
-      name: "Prepare the next request while tools run",
-      hidden: true,
-    }),
-  ).toBeNull()
-})

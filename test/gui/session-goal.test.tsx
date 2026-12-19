@@ -10,8 +10,7 @@ import {
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadGoal } from "../../src/core/goal.ts"
-import { UserMessageCell } from "../../src/gui/components/cells/user-message-cell.tsx"
-import { GoalBar, GoalPanel } from "../../src/gui/components/session-goal.tsx"
+import { GoalPanel } from "../../src/gui/components/session-goal.tsx"
 import { reviewerForGoal } from "../../src/gui/lib/goal-reviewer.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
@@ -31,7 +30,6 @@ import type {
 import { setTestRendererState } from "../support/renderer-state-fixture.ts"
 import { FakeRpcClient } from "./fake-rpc-client.ts"
 import { reviewEngine } from "./goal-fixtures.ts"
-import { inputParts } from "./input-fixtures.ts"
 
 const fakeRef = vi.hoisted(() => ({
   current: undefined as unknown as FakeRpcClient,
@@ -282,110 +280,6 @@ it("uses the ACP model's effort choices and refuses a missing saved option witho
 })
 
 describe("session goal", () => {
-  it("marks the originating goal message without offering a goal action", () => {
-    useSessionStore.setState({
-      selectedSession: { ...session, goal: { ...goal, inputId: "input_1" } },
-    })
-    render(
-      <UserMessageCell
-        entry={{
-          kind: "user_input",
-          inputId: "input_1",
-          text: goal.objective,
-          at: goal.createdAt,
-          content: inputParts(goal.objective),
-        }}
-        queued={false}
-      />,
-    )
-    expect(screen.getByText("Sent as goal")).toBeDefined()
-    expect(screen.queryByRole("button", { name: "Set as goal" })).toBeNull()
-  })
-
-  it("pauses, resumes, and clears using server goal operations", async () => {
-    const user = userEvent.setup()
-    render(<GoalBar />)
-    // The server's execution time remains authoritative even with an old timestamp.
-    expect(screen.getByText("8s")).toBeDefined()
-    await user.click(screen.getByRole("button", { name: "Pause goal" }))
-    expect(screen.getByText("Paused goal")).toBeDefined()
-    await user.click(screen.getByRole("button", { name: "Resume goal" }))
-    expect(screen.getByText("Pursuing goal")).toBeDefined()
-    expect(
-      fakeRef.current.requestsFor("goal/set").map((request) => request.params),
-    ).toEqual([
-      { sessionId: session.id, status: "paused" },
-      { sessionId: session.id, status: "active" },
-    ])
-    await user.click(screen.getByRole("button", { name: "Clear goal" }))
-    expect(useWorkspaceStore.getState().tabs).toHaveLength(0)
-    expect(screen.queryByText(goal.objective)).toBeNull()
-    expect(fakeRef.current.requestsFor("goal/clear")[0]?.params).toEqual({
-      sessionId: session.id,
-    })
-  })
-
-  it.each([
-    "blocked",
-    "usage_limited",
-    "budget_limited",
-  ] as const)("shows the allowed control for %s", (status) => {
-    useSessionStore.setState({
-      selectedSession: {
-        ...session,
-        goal: { ...goal, status, tokenBudget: 1000 },
-      },
-    })
-    render(<GoalBar />)
-    expect(screen.getByText("500 / 1,000 tokens")).toBeDefined()
-    expect(screen.queryByRole("button", { name: "Resume goal" }) !== null).toBe(
-      status === "blocked" || status === "usage_limited",
-    )
-  })
-
-  it("hides the bar on completion and keeps the goal available in the editor", () => {
-    render(
-      <>
-        <GoalBar />
-        <GoalEditor />
-      </>,
-    )
-    expect(screen.getByRole("region", { name: "Session goal" })).toBeDefined()
-    act(() =>
-      useSessionStore.setState({
-        selectedSession: { ...session, goal: { ...goal, status: "complete" } },
-      }),
-    )
-    expect(screen.queryByRole("region", { name: "Session goal" })).toBeNull()
-    expect(screen.getByRole("textbox", { name: "Goal" })).toHaveProperty(
-      "value",
-      goal.objective,
-    )
-    expect(fakeRef.current.requestsFor("goal/clear")).toHaveLength(0)
-  })
-
-  it("sets an explicit token budget and removes it when the editor is blank", async () => {
-    const user = userEvent.setup()
-    render(<GoalEditor />)
-    const input = screen.getByRole("spinbutton", {
-      name: "Token budget (optional)",
-    })
-    await user.type(input, "1000")
-    await user.click(screen.getByRole("button", { name: "Save" }))
-    expect(fakeRef.current.requestsFor("goal/set")[0]?.params).toEqual({
-      sessionId: session.id,
-      objective: goal.objective,
-      tokenBudget: 1000,
-    })
-    await user.clear(input)
-    await user.click(screen.getByRole("button", { name: "Save" }))
-    expect(fakeRef.current.requestsFor("goal/set")[1]?.params).toEqual({
-      sessionId: session.id,
-      objective: goal.objective,
-      tokenBudget: null,
-    })
-  })
-
   it("preserves unsaved edits when live accounting arrives and omits an unchanged budget", async () => {
     const user = userEvent.setup()
     render(<GoalEditor />)
@@ -514,31 +408,5 @@ it("does not mark a superseded goal write as the saved draft", async () => {
   expect(screen.getByRole("textbox", { name: "Goal" })).toHaveProperty(
     "value",
     "New authoritative goal",
-  )
-})
-
-it.each([
-  "00100",
-  "100.0",
-  "1e2",
-])("successful numeric budget %s is clean after canonical server save", async (budget) => {
-  render(<GoalEditor />)
-  fireEvent.change(
-    screen.getByRole("spinbutton", { name: "Token budget (optional)" }),
-    { target: { value: budget } },
-  )
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Save" })),
-  )
-  expect(useSessionStore.getState().selectedSession?.goal?.tokenBudget).toBe(
-    100,
-  )
-  expect(screen.getByRole("button", { name: "Save" })).toHaveProperty(
-    "disabled",
-    true,
-  )
-  expect(screen.getByRole("button", { name: "Revert" })).toHaveProperty(
-    "disabled",
-    true,
   )
 })

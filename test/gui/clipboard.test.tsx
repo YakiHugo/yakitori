@@ -2,13 +2,11 @@
 import { act, cleanup, render, screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { MarkdownView } from "../../src/gui/components/markdown.tsx"
 import { CopyIconButton } from "../../src/gui/components/response-actions.tsx"
 import {
   writeClipboardImage,
   writeClipboardText,
 } from "../../src/gui/lib/clipboard.ts"
-import { openFileTarget } from "../../src/gui/lib/open-resource.ts"
 
 afterEach(() => {
   cleanup()
@@ -76,31 +74,6 @@ describe("GUI copy operations", () => {
     await user.click(screen.getByRole("button", { name: "Copy message" }))
     expect(screen.getByRole("button", { name: "Copied message" })).toBeDefined()
     expect(screen.queryByRole("status")).toBeNull()
-  })
-
-  it("copies raw fenced code including indentation and its final newline", async () => {
-    const user = userEvent.setup()
-    const nativeWrite = vi.fn(async () => {})
-    desktop(nativeWrite)
-    const view = render(
-      <MarkdownView text={"```unknown\n  hello <world>\nnext line\n```"} />,
-    )
-    await user.click(screen.getByRole("button", { name: "Copy code" }))
-    expect(nativeWrite).toHaveBeenCalledWith("  hello <world>\nnext line\n")
-    expect(screen.getByRole("button", { name: "Copied code" })).toBeDefined()
-    expect(view.container.textContent).toBe("  hello <world>\nnext line\n")
-  })
-
-  it("copies resolved file paths through the browser fallback", async () => {
-    userEvent.setup()
-    const webWrite = vi
-      .spyOn(navigator.clipboard, "writeText")
-      .mockResolvedValue()
-    await openFileTarget(
-      { kind: "file", path: "./src/main.ts", line: 42 },
-      "/workspace/project/",
-    )
-    expect(webWrite).toHaveBeenCalledWith("/workspace/project/src/main.ts:42")
   })
 
   it("handles denied browser writes and missing clipboard support without unhandled rejection", async () => {

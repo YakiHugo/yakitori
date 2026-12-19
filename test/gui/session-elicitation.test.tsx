@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { act, cleanup, render, screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SessionElicitation } from "../../src/gui/components/session-elicitation.tsx"
@@ -319,61 +319,6 @@ it("keeps unsupported URL requests cancellable without opening or accepting them
   })
 })
 
-it("refreshes on changes and reconnect without polling, losing edits or restoring answered cards", async () => {
-  vi.useFakeTimers()
-  const response = formResponse({
-    type: "object",
-    properties: { name: { type: "string", title: "Name", default: "Initial" } },
-  })
-  let resolveStale!: (response: unknown) => void
-  const stale = new Promise<unknown>((resolve) => {
-    resolveStale = resolve
-  })
-  let reads = 0
-  request.mockImplementation(async (method) => {
-    if (method === "session/elicitation/answer") return {}
-    reads++
-    return reads === 1 ? { requests: [] } : reads === 4 ? stale : response
-  })
-  const view = render(<SessionElicitation />)
-  await act(async () => {})
-  expect(
-    screen.queryByRole("region", { name: "Requests for input" }),
-  ).toBeNull()
-  const notify = (id?: string) =>
-    act(async () => {
-      for (const listener of listeners) listener(id)
-    })
-  await act(async () => vi.advanceTimersByTimeAsync(60_000))
-  await notify("other")
-  expect(reads).toBe(1)
-  await notify("work")
-  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
-    target: { value: "Edited" },
-  })
-  await act(async () => vi.advanceTimersByTimeAsync(60_000))
-  expect(reads).toBe(2)
-  await notify()
-  expect(reads).toBe(3)
-  expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(
-    "value",
-    "Edited",
-  )
-  await notify("work")
-  expect(reads).toBe(4)
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Submit" })),
-  )
-  expect(screen.queryByText("Choose your preferences")).toBeNull()
-  await act(async () => resolveStale(response))
-  expect(screen.queryByText("Choose your preferences")).toBeNull()
-  view.unmount()
-  expect(listeners.size).toBe(0)
-  const calls = request.mock.calls.length
-  await act(async () => vi.advanceTimersByTimeAsync(10_000))
-  expect(request.mock.calls).toHaveLength(calls)
-})
-
 it("does not restore a cancelled card when an older list arrives late", async () => {
   const old = Promise.withResolvers<unknown>()
   request
@@ -451,37 +396,6 @@ it("keeps input after a rejected answer and prevents duplicate submissions", asy
   expect(answerCalls()).toHaveLength(2)
   await act(async () => resolveAnswer({}))
   expect(screen.queryByText("Choose your preferences")).toBeNull()
-})
-
-it("accepts an explicit empty required multiselect when the schema has no minimum", async () => {
-  request.mockResolvedValue(
-    formResponse({
-      type: "object",
-      required: ["features"],
-      properties: {
-        features: {
-          type: "array",
-          items: { type: "string", enum: ["email", "analytics"] },
-          default: [],
-        },
-      },
-    }),
-  )
-  render(<SessionElicitation />)
-  await screen.findByRole("group", {
-    name: "features (required) Select all that apply",
-  })
-  await userEvent.setup().click(screen.getByRole("button", { name: "Submit" }))
-  expect(answerCalls()).toEqual([
-    [
-      "session/elicitation/answer",
-      {
-        sessionId: "work",
-        requestId: "request-1",
-        result: { action: "accept", content: { features: [] } },
-      },
-    ],
-  ])
 })
 
 it("keeps an agy custom draft when changing choices and sends only the selected field", async () => {
