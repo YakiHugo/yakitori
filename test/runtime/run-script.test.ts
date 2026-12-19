@@ -14,10 +14,12 @@ import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
 import { createEditFileTool } from "../../src/runtime/tools/edit-file.ts"
 import { mcpResult } from "../../src/runtime/tools/mcp-result.ts"
 import { createReadFileTool } from "../../src/runtime/tools/read-file.ts"
+import { createViewImageTool } from "../../src/runtime/tools/read-media.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createRunScriptTool } from "../../src/runtime/tools/run-script.ts"
 import type { RuntimeTool } from "../../src/runtime/tools/types.ts"
 import { createTurnLoop } from "../../src/runtime/turn-loop.ts"
+import { pngImageBase64, secondPngImageBase64 } from "../fixtures/images.ts"
 import { createFauxProvider } from "../support/faux-provider.ts"
 
 async function fixture(
@@ -261,6 +263,41 @@ it.each(["native", "MCP"])("stops a serial %s poll before another dispatch and r
           item.item.parentToolCallId === "script",
       ),
     ).toHaveLength(12)
+  } finally {
+    await f.close()
+  }
+})
+
+it.each(["local", "MCP"])("recognizes repeated %s image bytes across snapshots without stopping on a same-size change", async (source) => {
+  const image = createViewImageTool()
+  let reads = 0
+  const f = await fixture(
+    `for (let i = 0; i < 30; i++) {
+       const result = await tools.call("capture", {path: "screen.png"})
+       if (!result.ok) throw new Error(result.message)
+     }`,
+    [
+      {
+        ...image,
+        toolName: { name: "capture" },
+        async execute(input, context) {
+          const data = ++reads <= 11 ? pngImageBase64 : secondPngImageBase64
+          if (source === "MCP")
+            return mcpResult({ content: [{ type: "image", data, mimeType: "image/png" }] }, context)
+          await writeFile(join(context.workspaceRoot, "screen.png"), Buffer.from(data, "base64"))
+          return image.execute(input, context)
+        },
+      },
+    ],
+  )
+  try {
+    await f.start()
+    const messages = await f.finish()
+    expect(reads).toBe(11 + 12)
+    expect(messages?.[0]).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: expect.stringContaining("12 consecutive calls to capture") }],
+    })
   } finally {
     await f.close()
   }

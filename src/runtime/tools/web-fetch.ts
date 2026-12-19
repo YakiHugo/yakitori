@@ -1,3 +1,4 @@
+import { hash } from "node:crypto"
 import { isIPv4 } from "node:net"
 import { noToolApprovalRequired } from "./approval-requirements.ts"
 import {
@@ -282,15 +283,18 @@ async function buildResult(
           Buffer.from(fullContent),
         )
       : undefined
+  const metadata = {
+    url: url.href,
+    status: response.status,
+    contentType: contentType ?? null,
+    redirects,
+    truncated: truncated || body.truncated,
+    characters: text.length,
+  }
   return {
     ok: true,
     output: {
-      url: url.href,
-      status: response.status,
-      contentType: contentType ?? null,
-      redirects,
-      truncated: truncated || body.truncated,
-      characters: text.length,
+      ...metadata,
       ...(saved === undefined ? {} : { outputPath: saved.path }),
       content,
     },
@@ -298,6 +302,8 @@ async function buildResult(
     ...(saved === undefined
       ? {}
       : {
+          // The preview can stay identical while the end of the page changes.
+          stableObservation: { ...metadata, sha256: hash("sha256", fullContent) },
           presentation: {
             toModelContent(budget) {
               const notice = `[Page preview truncated. Full received text saved to ${saved.path}. Use read_file with offset and limit, or a bounded command for long lines.${body.truncated ? " Response reception limit reached; saved text is incomplete." : ""}]`

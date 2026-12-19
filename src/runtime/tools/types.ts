@@ -121,6 +121,9 @@ export type ToolSuccess = Readonly<{
   // A mixed-effect tool can report a read-only result. Pending observations
   // can still change externally even when several polls return the same data.
   observationState?: "pending" | "settled"
+  // Host-only equivalent of the public output and media for repeat detection.
+  // Use content identities for snapshots whose addresses change on every call.
+  stableObservation?: JsonValue
 }>
 
 export type ToolFailure = Readonly<{

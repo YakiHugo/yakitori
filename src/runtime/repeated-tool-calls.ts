@@ -41,22 +41,24 @@ export class RepeatedToolCalls {
       this.reset()
       return
     }
-    const signature = fingerprintOperation([
-      name,
-      input,
-      // Scripts can act on structured replies even when the text is unchanged.
-      "scriptResult" in visible
-        ? visible.scriptResult
-        : result.ok
-          ? // Recovery paths contain the fresh call ID. Compare the original
-            // text and keep media/version evidence for observations that changed.
-            [
-              result.content,
-              visible.content.filter((part) => part.type !== "text"),
-              visible.fileObservations ?? [],
-            ]
-          : [result.code, result.message],
-    ])
+    let outcome: JsonValue
+    if (result.ok && result.stableObservation !== undefined) {
+      // The original text includes hook feedback that can signal progress.
+      outcome = [result.content, result.stableObservation]
+    } else if ("scriptResult" in visible) {
+      outcome = visible.scriptResult
+    } else if (result.ok) {
+      // Recovery paths contain the fresh call ID. Keep media and version
+      // evidence in addition to the original text.
+      outcome = [
+        result.content,
+        visible.content.filter((part) => part.type !== "text"),
+        visible.fileObservations ?? [],
+      ]
+    } else {
+      outcome = [result.code, result.message]
+    }
+    const signature = fingerprintOperation([name, input, outcome])
     if (signature !== this.#signature) {
       this.reset()
       this.#signature = signature

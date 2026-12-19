@@ -1,3 +1,4 @@
+import { hash } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
 import type {
@@ -27,6 +28,7 @@ export async function mcpResult(
     parts.push({ type: "text", text: value })
   }
   const visible: JsonObject[] = []
+  const mediaHashes = new Map<number, string>()
   for (const [index, block] of blocks.entries()) {
     const item = record(block)
     if (item === undefined) continue
@@ -110,6 +112,7 @@ export async function mcpResult(
         sizeBytes: bytes.length,
         file: saved.reference,
       })
+    mediaHashes.set(visible.length, hash("sha256", bytes))
     visible.push({
       type: item.type ?? "resource",
       mediaType,
@@ -143,10 +146,21 @@ export async function mcpResult(
     // MCP metadata belongs to the host/UI, never the model projection.
     ...(result?._meta === undefined ? {} : { _meta: result._meta }),
   }
+  // Only replace addresses we created. Keep server-supplied fields, including
+  // structured progress and file names, even if a screenshot is unchanged.
+  const stableObservation = mediaHashes.size
+    ? {
+        ...structured,
+        content: scriptOutput.content.map((block, index) => {
+          const sha256 = mediaHashes.get(index)
+          return sha256 ? { ...block, file: { sha256 } } : block
+        }),
+      }
+    : undefined
   const base: ToolExecutionResult =
     result?.isError === true
       ? { ok: false, code: "mcp_tool_error", message: content, content, output }
-      : { ok: true, content, output }
+      : { ok: true, content, output, ...(stableObservation ? { stableObservation } : {}) }
   // Text offload remains the common policy, while media never enters text truncation.
   return {
     ...base,

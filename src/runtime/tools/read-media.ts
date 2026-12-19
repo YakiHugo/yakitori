@@ -1,3 +1,4 @@
+import { hash } from "node:crypto"
 import { open } from "node:fs/promises"
 import { basename } from "node:path"
 import { inspectImageBytes } from "../../kernel/image-metadata.ts"
@@ -196,6 +197,7 @@ function createMediaTool(kind: "image" | "document"): RuntimeTool {
       return {
         ok: true,
         content,
+        stableObservation: hash("sha256", bytes),
         output: {
           path: path.displayPath,
           mediaType,
@@ -256,6 +258,7 @@ async function readDocument(
     bytes,
   )
   const summary = `Read PDF: ${path.displayPath} (${result.totalPages} pages)${format === "native" ? "" : `; selected pages: ${result.pages.join(", ")}.`}`
+  const stableObservation = { format, sha256: hash("sha256", bytes) }
   const output = {
     path: path.displayPath,
     mediaType: "application/pdf",
@@ -268,6 +271,7 @@ async function readDocument(
   if (format === "native")
     return {
       ok: true,
+      stableObservation,
       content: summary,
       output,
       presentation: mediaPresentation({
@@ -286,6 +290,7 @@ async function readDocument(
   if (format === "text")
     return {
       ok: true,
+      stableObservation,
       content: `${summary}\n\n${result.text}`,
       output,
     }
@@ -307,6 +312,7 @@ async function readDocument(
   }
   return {
     ok: true,
+    stableObservation,
     content: summary,
     output: { ...output, images },
     presentation: mediaPresentation({
