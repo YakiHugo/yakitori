@@ -11,7 +11,6 @@ import type {
   ModelNativeItem,
   ModelRequest,
   ModelResponse,
-  ModelStreamEvent,
   ModelUsage,
   ModelWireApi,
   StreamFn,
@@ -54,9 +53,7 @@ export async function consumeModelStream(
     onFirstToken?: () => void
     onRetry?: (committedOutput: boolean, nextAttempt: number) => void
     onUsage: (usage: ModelUsage) => void | Promise<void>
-    setActiveStream: (
-      stream: AsyncIterator<ModelStreamEvent> | undefined,
-    ) => void
+    setStreamCleanup: (close: (() => Promise<void>) | undefined) => void
   }>,
 ): Promise<ModelResponse> {
   const attempt =
@@ -80,7 +77,14 @@ export async function consumeModelStream(
       },
     })
     [Symbol.asyncIterator]()
-  input.setActiveStream(iterator)
+  // Abort may have to unblock next() before we reach finally. Join that
+  // cleanup there without invoking a provider's return() twice.
+  let closing: Promise<void> | undefined
+  const close = () =>
+    (closing ??= Promise.resolve().then(async () => {
+      await iterator.return?.()
+    }))
+  input.setStreamCleanup(close)
   let terminal: ModelResponse | undefined
   let exhausted = false
   const provisionalItems = new Set<string>()
@@ -274,11 +278,11 @@ export async function consumeModelStream(
     }
     throw error
   } finally {
-    input.setActiveStream(undefined)
-    if (!exhausted) {
+    input.setStreamCleanup(undefined)
+    if (!exhausted || closing) {
       await settleTaskResources(async () => {
         try {
-          await iterator.return?.()
+          await close()
         } catch (error) {
           reportOperationalFailure(input.onOperationalFailure, {
             operation: "close-model-stream",

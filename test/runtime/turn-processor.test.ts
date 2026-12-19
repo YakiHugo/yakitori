@@ -1652,10 +1652,14 @@ describe("Turn processor", () => {
   it.each([
     "due",
     "unused",
+    "blocked",
   ])("keeps sampling on the original prefix while a draft is pending and accounts for a %s draft", async (mode) => {
     const started = deferred<void>()
     const release = deferred<void>()
     const ready = deferred<void>()
+    const channelClosed = deferred<void>()
+    let channels = 0
+    let draftCloses = 0
     cleanups.push(async () => {
       release.resolve()
       started.resolve()
@@ -1680,6 +1684,7 @@ describe("Turn processor", () => {
           },
         }
         ready.resolve()
+        if (mode === "blocked") await channelClosed.promise
         return
       }
       steps++
@@ -1740,13 +1745,36 @@ describe("Turn processor", () => {
           },
         },
       ]),
-      { modelContextWindowTokens: 60_000, modelAutoCompactTokenLimit: 5000 },
+      {
+        modelContextWindowTokens: 60_000,
+        modelAutoCompactTokenLimit: 5000,
+        modelClient: {
+          hasProvider: () => true,
+          models: () => createStaticModelsManager("faux"),
+          startTurn() {
+            const draft = ++channels === 2
+            return {
+              models: createStaticModelsManager("faux"),
+              stream,
+              close() {
+                if (draft) {
+                  draftCloses++
+                  channelClosed.resolve()
+                }
+              },
+            }
+          },
+          close() {},
+        },
+      },
     )
+    cleanups.push(async () => channelClosed.resolve())
     const thread = await runtime.createThread()
     await thread.startIfIdle({
       content: inputFixture([{ type: "text", text: "Continue work" }]),
     })
     await expect.poll(() => thread.agentStatus).toEqual({ completed: "Done" })
+    expect(draftCloses).toBe(1)
     const applied = mode === "due"
     expect(effects).toBe(applied ? 3 : 2)
     const stored = await runtime.store.readThread(thread.id)

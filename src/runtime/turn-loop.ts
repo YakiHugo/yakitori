@@ -67,7 +67,6 @@ import {
   type ModelNativeItem,
   type ModelRequest,
   ModelStopReason,
-  type ModelStreamEvent,
   type ModelToolCallBlock,
   type ModelToolDefinition,
   type ModelUsage,
@@ -255,7 +254,7 @@ export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
         selection.provider,
         resolveModelRequestPolicy(modelTransport, selection.provider),
       )
-      let activeStream: AsyncIterator<ModelStreamEvent> | undefined
+      let closeActiveStream: (() => Promise<void>) | undefined
       let closePromise: Promise<void> | undefined
       const closeModelSession = () =>
         (closePromise ??= Promise.resolve().then(() => modelSession?.close()))
@@ -317,8 +316,8 @@ export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
               runtimeTiming,
               toolExecutionGate,
               options,
-              setActiveStream(stream) {
-                activeStream = stream
+              setStreamCleanup(close) {
+                closeActiveStream = close
               },
             })
           } finally {
@@ -328,7 +327,7 @@ export function createTurnLoop(options: TurnLoopOptions): SessionTaskRunner {
         async abort() {
           const results = await Promise.allSettled([
             Promise.resolve()
-              .then(() => activeStream?.return?.())
+              .then(() => closeActiveStream?.())
               .catch((cause: unknown) => {
                 reportOperationalFailure(options.onOperationalFailure, {
                   operation: "abort-model-stream",
@@ -426,9 +425,7 @@ async function executeTurn(input: {
   readonly runtimeTiming: RunnerTimingPolicy
   readonly toolExecutionGate: ToolExecutionGate
   readonly options: TurnLoopOptions
-  readonly setActiveStream: (
-    stream: AsyncIterator<ModelStreamEvent> | undefined,
-  ) => void
+  readonly setStreamCleanup: (close: (() => Promise<void>) | undefined) => void
 }): Promise<TurnCompletion | undefined> {
   const processorStartedAt = Date.now()
   let admittedAt: number | undefined
@@ -1003,7 +1000,7 @@ async function executeTurnModelLoop(
                 await input.session.checkpointUsage(input.execution, aggregate)
               budget?.recordUsage(usage)
             },
-            setActiveStream: input.setActiveStream,
+            setStreamCleanup: input.setStreamCleanup,
           }).finally(() => {
             onCompactionModelTiming(
               Date.now() - modelStartedAt,
@@ -1749,7 +1746,7 @@ async function executeTurnModelLoop(
           }
           budget?.recordUsage(usage)
         },
-        setActiveStream: input.setActiveStream,
+        setStreamCleanup: input.setStreamCleanup,
       }).finally(() => {
         modelDurationMs += Date.now() - modelStartedAt
         if (firstTokenAt !== undefined) {
@@ -1757,7 +1754,6 @@ async function executeTurnModelLoop(
           timeToFirstTokenSamples += 1
         }
       })
-      input.setActiveStream(undefined)
       sampledThrough = requestHistoryAnchorItemId
       pendingRequest = undefined
       throwIfAborted(samplingSignal)
@@ -1925,7 +1921,22 @@ async function executeTurnModelLoop(
             let firstTokenAt: number | undefined
             let requestStartedAt: number | undefined
             let channel: ModelClientSession | undefined
+            let closing: Promise<void> | undefined
+            let closeStream: (() => Promise<void>) | undefined
+            const closeChannel = () =>
+              (closing ??= settleTaskResources(() =>
+                channel === modelSession ? undefined : channel?.close(),
+              ))
+            const interrupt = () => {
+              // Some providers release pending reads only when the transport
+              // closes. Both cleanup promises are joined by their owners below.
+              void Promise.allSettled([closeStream?.(), closeChannel()])
+            }
+            const stop = input.session.observeSteering(input.execution, () =>
+              preparation.controller.abort(),
+            )
             try {
+              throwIfAborted(signal)
               // Never share the foreground iterator, socket or retry state.
               channel = input.options.modelClient?.startTurn(
                 executionStep.target.provider,
@@ -1944,6 +1955,7 @@ async function executeTurnModelLoop(
                   channel.compactionStrategy !== undefined)
               )
                 return
+              signal.addEventListener("abort", interrupt, { once: true })
               requestStartedAt = Date.now()
               const result = await consumeModelStream({
                 toolPolicy: executionStep.modelInfo.toolPolicy,
@@ -1993,7 +2005,9 @@ async function executeTurnModelLoop(
                     )
                   budget?.recordUsage(usage)
                 },
-                setActiveStream() {},
+                setStreamCleanup(close) {
+                  closeStream = close
+                },
               })
               if (
                 result.stopReason !== ModelStopReason.EndTurn ||
@@ -2051,6 +2065,8 @@ async function executeTurnModelLoop(
                 }
               }
             } finally {
+              stop()
+              signal.removeEventListener("abort", interrupt)
               if (requestStartedAt !== undefined)
                 onCompactionModelTiming(
                   Date.now() - requestStartedAt,
@@ -2058,8 +2074,7 @@ async function executeTurnModelLoop(
                     ? undefined
                     : firstTokenAt - requestStartedAt,
                 )
-              if (channel && channel !== modelSession)
-                await settleTaskResources(() => channel?.close())
+              await closeChannel()
             }
           },
         )
