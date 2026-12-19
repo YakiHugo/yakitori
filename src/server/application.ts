@@ -736,15 +736,18 @@ export async function createYakitoriApplication(
         if ((await threadManager.resumeThread(sessionId)) === undefined)
           throw new McpServiceError("Session not found.")
       },
-      async readServers(sessionId) {
+      async readServers(sessionId, projectRoot) {
         if (options.mcp === false) return {}
-        const stored =
-          sessionId === undefined
-            ? undefined
-            : await threadStore.readThread(sessionId)
-        if (sessionId !== undefined && stored === undefined)
+        if (sessionId === undefined) {
+          const config = await routedUserConfig.readSnapshot(
+            projectRoot ? { cwd: projectRoot } : {},
+          )
+          return resolveSessionMcpServers(config, projectRoot ?? workspace)
+        }
+        const stored = await threadStore.readThread(sessionId)
+        if (stored === undefined)
           throw new McpServiceError("Session not found.")
-        const cwd = stored?.metadata.workingDirectory ?? workspace
+        const cwd = stored.metadata.workingDirectory ?? workspace
         const root = await resolveProjectConfigRoot(
           projectStore,
           cwd,

@@ -220,73 +220,114 @@ function callback(authorizationUrl: string): URL {
   return url
 }
 
-it("activates catalogs through login RPC and removes them on logout without invoking tools", async () => {
-  await withMcpService(async ({ invoke, managers, counters, root }) => {
+it("refuses to authorize a different endpoint under the same marketplace server name", async () => {
+  await withMcpService(async ({ invoke, config }) => {
+    if (!("url" in config)) throw new Error("Expected a remote server")
+    await expect(
+      invoke("mcp/login", {
+        name: "remote",
+        expectedUrl: `${config.url}/other`,
+      }),
+    ).rejects.toMatchObject({
+      rpcCode: INVALID_PARAMS,
+      message: "MCP server URL changed. Reload settings.",
+    })
     expect(
-      (await invoke("mcp/status", { sessionId: "session_one" })).servers,
-    ).toMatchObject([
-      { name: "remote", state: "failed", authenticated: false, toolCount: 0 },
-    ])
+      (await invoke("mcp/status", {})).servers[0]?.loginState,
+    ).toBeUndefined()
     const login = await invoke("mcp/login", {
       name: "remote",
-      sessionId: "session_one",
+      expectedUrl: config.url,
     })
-    expect(
-      (await invoke("mcp/status", { sessionId: "session_one" })).servers[0]
-        ?.loginState,
-    ).toBe("pending")
     expect((await fetch(callback(login.authorizationUrl))).status).toBe(200)
-    for (const sessionId of managers.keys()) {
-      await expect
-        .poll(
-          async () => (await invoke("mcp/status", { sessionId })).servers[0],
-        )
-        .toMatchObject({
-          state: "ready",
-          authenticated: true,
-          toolCount: 1,
-        })
-      expect(
-        managers
-          .get(sessionId)
-          ?.tools()
-          .map((tool) => tool.toolName.name),
-      ).toEqual(["first"])
-    }
-    expect(counters.calls).toBe(0)
-    const first = managers.get("session_one")?.tools()[0]
-    const secondSession = managers.get("session_two")?.tools()[0]
-    await expect(
-      first?.execute({}, { workspaceRoot: root }),
-    ).resolves.toMatchObject({ content: "called once" })
-    await invoke("mcp/reconnect", { name: "remote", sessionId: "session_one" })
-    expect(managers.get("session_one")?.tools()[0]).not.toBe(first)
-    expect(managers.get("session_two")?.tools()[0]).toBe(secondSession)
-    expect(counters.calls).toBe(1)
-    await invoke("mcp/logout", { name: "remote", sessionId: "session_one" })
-    for (const sessionId of managers.keys()) {
-      const status = await invoke("mcp/status", { sessionId })
-      expect(status.servers).toMatchObject([
-        { authenticated: false, state: "failed", toolCount: 0 },
-      ])
-      expect(managers.get(sessionId)?.tools()).toEqual([])
-      expect(JSON.stringify(status)).not.toMatch(
-        /private-(access|refresh)-token/,
-      )
-    }
-    expect(counters.calls).toBe(1)
-
-    const pending = await invoke("mcp/login", {
-      name: "remote",
-      sessionId: "session_one",
-    })
-    await invoke("mcp/logout", { name: "remote", sessionId: "session_one" })
-    await expect(fetch(callback(pending.authorizationUrl))).rejects.toThrow()
-    const status = await invoke("mcp/status", { sessionId: "session_one" })
-    expect(status.servers[0]?.loginState).toBeUndefined()
-    expect(status.servers[0]?.authenticated).toBe(false)
-    expect(counters.tokens).toBe(1)
   })
+})
+
+it("activates catalogs through login RPC and removes them on logout without invoking tools", async () => {
+  await withMcpService(
+    async ({ invoke, managers, counters, root, configs, config }) => {
+      expect(
+        (await invoke("mcp/status", { sessionId: "session_one" })).servers,
+      ).toMatchObject([
+        { name: "remote", state: "failed", authenticated: false, toolCount: 0 },
+      ])
+      await expect(
+        invoke("mcp/discover", { name: "remote" }),
+      ).rejects.toMatchObject({
+        rpcCode: INVALID_PARAMS,
+        message: "MCP authentication is required.",
+      })
+      const login = await invoke("mcp/login", {
+        name: "remote",
+        sessionId: "session_one",
+      })
+      expect(
+        (await invoke("mcp/status", { sessionId: "session_one" })).servers[0]
+          ?.loginState,
+      ).toBe("pending")
+      expect((await fetch(callback(login.authorizationUrl))).status).toBe(200)
+      for (const sessionId of managers.keys()) {
+        await expect
+          .poll(
+            async () => (await invoke("mcp/status", { sessionId })).servers[0],
+          )
+          .toMatchObject({
+            state: "ready",
+            authenticated: true,
+            toolCount: 1,
+            catalog: [{ name: "first" }, { name: "second" }],
+          })
+        expect(
+          managers
+            .get(sessionId)
+            ?.tools()
+            .map((tool) => tool.toolName.name),
+        ).toEqual(["first"])
+      }
+      configs.set("session_one", { remote: { ...config, enabledTools: [] } })
+      expect(
+        (await invoke("mcp/status", { sessionId: "session_one" })).servers[0]
+          ?.catalog,
+      ).toMatchObject([{ name: "first" }, { name: "second" }])
+      configs.set("session_one", { remote: config })
+      expect(counters.calls).toBe(0)
+      const first = managers.get("session_one")?.tools()[0]
+      const secondSession = managers.get("session_two")?.tools()[0]
+      await expect(
+        first?.execute({}, { workspaceRoot: root }),
+      ).resolves.toMatchObject({ content: "called once" })
+      await invoke("mcp/reconnect", {
+        name: "remote",
+        sessionId: "session_one",
+      })
+      expect(managers.get("session_one")?.tools()[0]).not.toBe(first)
+      expect(managers.get("session_two")?.tools()[0]).toBe(secondSession)
+      expect(counters.calls).toBe(1)
+      await invoke("mcp/logout", { name: "remote", sessionId: "session_one" })
+      for (const sessionId of managers.keys()) {
+        const status = await invoke("mcp/status", { sessionId })
+        expect(status.servers).toMatchObject([
+          { authenticated: false, state: "failed", toolCount: 0 },
+        ])
+        expect(managers.get(sessionId)?.tools()).toEqual([])
+        expect(JSON.stringify(status)).not.toMatch(
+          /private-(access|refresh)-token/,
+        )
+      }
+      expect(counters.calls).toBe(1)
+
+      const pending = await invoke("mcp/login", {
+        name: "remote",
+        sessionId: "session_one",
+      })
+      await invoke("mcp/logout", { name: "remote", sessionId: "session_one" })
+      await expect(fetch(callback(pending.authorizationUrl))).rejects.toThrow()
+      const status = await invoke("mcp/status", { sessionId: "session_one" })
+      expect(status.servers[0]?.loginState).toBeUndefined()
+      expect(status.servers[0]?.authenticated).toBe(false)
+      expect(counters.tokens).toBe(1)
+    },
+  )
 })
 
 it("uses current per-session configuration and OAuth identity when login completes", async () => {

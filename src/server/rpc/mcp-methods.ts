@@ -8,7 +8,13 @@ import { INTERNAL_ERROR, INVALID_PARAMS } from "./messages.ts"
 import { type RpcMethodDefinition, RpcMethodError } from "./method-types.ts"
 
 export const mcpMethods: readonly RpcMethodDefinition[] = (
-  ["mcp/status", "mcp/login", "mcp/logout", "mcp/reconnect"] as const
+  [
+    "mcp/status",
+    "mcp/login",
+    "mcp/logout",
+    "mcp/reconnect",
+    "mcp/discover",
+  ] as const
 ).map((method) => ({
   method,
   scope: () => undefined,
@@ -21,6 +27,21 @@ export const mcpMethods: readonly RpcMethodDefinition[] = (
       (typeof sessionId !== "string" || sessionId === "")
     )
       throw new RpcMethodError(INVALID_PARAMS, "Invalid sessionId.")
+    let root: string | undefined
+    if ("projectId" in params || "root" in params) {
+      if (
+        sessionId !== undefined ||
+        !("projectId" in params) ||
+        typeof params.projectId !== "string" ||
+        !("root" in params) ||
+        typeof params.root !== "string" ||
+        !(
+          await context.projectStore?.readProject(params.projectId)
+        )?.roots.includes(params.root)
+      )
+        throw new RpcMethodError(INVALID_PARAMS, "Invalid MCP project root.")
+      root = params.root
+    }
     const service = context.mcp
     if (!service)
       throw new RpcMethodError(
@@ -29,17 +50,36 @@ export const mcpMethods: readonly RpcMethodDefinition[] = (
       )
     try {
       if (method === "mcp/status")
-        return { result: await service.status(sessionId) }
+        return { result: await service.status(sessionId, root) }
       if (
         !("name" in params) ||
         typeof params.name !== "string" ||
         params.name.trim() === ""
       )
         throw new RpcMethodError(INVALID_PARAMS, "A server name is required.")
-      if (method === "mcp/login")
-        return { result: await service.login(params.name, sessionId) }
+      if (method === "mcp/discover")
+        return { result: await service.discover(params.name, sessionId, root) }
+      if (method === "mcp/login") {
+        const expectedUrl =
+          "expectedUrl" in params ? params.expectedUrl : undefined
+        if (expectedUrl !== undefined && typeof expectedUrl !== "string")
+          throw new RpcMethodError(INVALID_PARAMS, "Invalid MCP server URL.")
+        return {
+          result: await service.login(
+            params.name,
+            sessionId,
+            root,
+            expectedUrl,
+          ),
+        }
+      }
       if (method === "mcp/logout")
-        return { result: await service.logout(params.name, sessionId) }
+        return { result: await service.logout(params.name, sessionId, root) }
+      if (root)
+        throw new RpcMethodError(
+          INVALID_PARAMS,
+          "Reconnect requires a session.",
+        )
       return { result: await service.reconnect(params.name, sessionId) }
     } catch (error) {
       if (error instanceof McpServiceError)
