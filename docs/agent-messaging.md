@@ -86,10 +86,15 @@ the queue. Ending the turn cancels queued calls and drains active ones.
 
 Example (using IDs from the local test engine):
 
-1. `list_models({engine:"reviewer"})` discovers models and their effort IDs.
-   Without a filter it lists all engines without starting an ACP process per
-   entry. `null` efforts are unknown; a targeted query may use a disposable
-   catalog session, without sending a model prompt.
+1. `list_models({engine:"reviewer"})` discovers models, their effort IDs and
+   `defaultEffort`. Without a filter it lists all engines without starting an
+   ACP process per entry. `null` values are unknown; a targeted query may use a
+   disposable catalog session, without sending a model prompt. Per-model
+   defaults can be configured in `~/.yakitori/config.toml` or a trusted
+   project's `.yakitori/config.toml` under
+   `[thread_defaults.<engine>.<model>]` (`reasoning_effort = "..."`), which
+   `list_models` reports as `defaultEffort` and `create_thread` applies when
+   `reasoning_effort` is omitted.
 2. `create_thread({engine:"reviewer", model:"slow", reasoning_effort:"max",
    message:"Review this change", request_id:"review-1"})` creates a normal
    conversation in the same workspace and project, not a subagent.

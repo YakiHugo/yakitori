@@ -1221,3 +1221,76 @@ it("persists user preferences in config.toml and rejects project-level overrides
     )
   })
 })
+
+it("merges thread_defaults from user and trusted project configs and rejects invalid entries", async () => {
+  await withConfigPath(async (configPath) => {
+    const root = dirname(configPath)
+    const projectDir = join(root, ".yakitori")
+    const projectPath = join(projectDir, "config.toml")
+    await mkdir(projectDir, { recursive: true })
+    const store = createUserConfigStore({ configPath, workspaceRoot: root })
+
+    await writeFile(
+      configPath,
+      [
+        '[thread_defaults.yakitori."openai/gpt-6.3-astra"]',
+        'reasoning_effort = "high"',
+        '[thread_defaults.antigravity."gemini-4-neon"]',
+        'reasoning_effort = "medium"',
+        "",
+      ].join("\n"),
+    )
+    await writeFile(
+      projectPath,
+      [
+        '[thread_defaults.yakitori."openai/gpt-6.3-astra"]',
+        'reasoning_effort = "xhigh"',
+        "",
+      ].join("\n"),
+    )
+
+    // Untrusted project layer is ignored; global defaults still apply.
+    expect(
+      (await store.readConfiguration({ cwd: root })).threadDefaults,
+    ).toEqual({
+      yakitori: { "openai/gpt-6.3-astra": { reasoningEffort: "high" } },
+      antigravity: { "gemini-4-neon": { reasoningEffort: "medium" } },
+    })
+
+    // Trusting the project overrides the configured model while inheriting others.
+    await writeFile(
+      configPath,
+      [
+        `[projects."${root}"]`,
+        'trust_level = "trusted"',
+        '[thread_defaults.yakitori."openai/gpt-6.3-astra"]',
+        'reasoning_effort = "high"',
+        '[thread_defaults.antigravity."gemini-4-neon"]',
+        'reasoning_effort = "medium"',
+        "",
+      ].join("\n"),
+    )
+    expect(
+      (await store.readConfiguration({ cwd: root })).threadDefaults,
+    ).toEqual({
+      yakitori: { "openai/gpt-6.3-astra": { reasoningEffort: "xhigh" } },
+      antigravity: { "gemini-4-neon": { reasoningEffort: "medium" } },
+    })
+
+    await writeFile(
+      projectPath,
+      '[thread_defaults.yakitori."openai/gpt-6.3-astra"]\nreasoning_effort = ""\n',
+    )
+    await expect(store.readConfiguration({ cwd: root })).rejects.toThrow(
+      ConfigurationError,
+    )
+
+    await writeFile(
+      projectPath,
+      '[thread_defaults.yakitori."openai/gpt-6.3-astra"]\nunknown_field = "xhigh"\n',
+    )
+    await expect(store.readConfiguration({ cwd: root })).rejects.toThrow(
+      /Unknown thread_defaults field/,
+    )
+  })
+})

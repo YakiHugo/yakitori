@@ -17,6 +17,7 @@ import {
   ThreadCollaborationError,
   validateThreadMessage,
 } from "../runtime/thread-collaboration.ts"
+import { ConfigurationError } from "./config-errors.ts"
 import { EngineRegistryError, type EngineRegistry } from "./engine-registry.ts"
 import { AcpRpcError } from "./engines/acp/stdio.ts"
 import { EngineSessionStateError } from "./engines/engine.ts"
@@ -28,8 +29,23 @@ import {
 import { type createModelRouter, ModelRouteError } from "./model-router.ts"
 import type { ServerHandlers } from "./session-handler-contract.ts"
 import { isUserSession } from "./session-navigation.ts"
+import type { ThreadDefaultsConfiguration } from "./user-config.ts"
 
 type ModelRouter = ReturnType<typeof createModelRouter>
+
+function configuredDefaultEffort(
+  defaults: ThreadDefaultsConfiguration | undefined,
+  engineId: string,
+  modelId: string,
+): string | undefined {
+  const engine =
+    defaults && Object.hasOwn(defaults, engineId)
+      ? defaults[engineId]
+      : undefined
+  return engine && Object.hasOwn(engine, modelId)
+    ? engine[modelId]?.reasoningEffort
+    : undefined
+}
 
 function nativeModels(router: ModelRouter) {
   return router.list().flatMap(({ name, models }) =>
@@ -38,19 +54,31 @@ function nativeModels(router: ModelRouter) {
       .map((model) => ({
         id: `${name}/${model.id}`,
         efforts: model.efforts ?? [],
+        defaultEffort: model.defaultEffort ?? null,
         selection: { provider: name, model: model.id },
       })),
   )
 }
 
-function describeEngine(engine: EngineDescriptor, router: ModelRouter) {
+function describeEngine(
+  engine: EngineDescriptor,
+  router: ModelRouter,
+  defaults?: ThreadDefaultsConfiguration,
+) {
   const { id, label, available, catalog } = engine
   if (engine.kind === "native")
     return {
       id,
       label,
       available,
-      models: nativeModels(router).map(({ id, efforts }) => ({ id, efforts })),
+      models: nativeModels(router).map(
+        ({ id: modelId, efforts, defaultEffort }) => ({
+          id: modelId,
+          efforts,
+          defaultEffort:
+            configuredDefaultEffort(defaults, id, modelId) ?? defaultEffort,
+        }),
+      ),
     }
   const model = catalog?.controls.find(isAcpModelControl)
   return {
@@ -61,15 +89,23 @@ function describeEngine(engine: EngineDescriptor, router: ModelRouter) {
     catalog: catalog?.status ?? "not_loaded",
     models:
       catalog && model
-        ? model.options.map(({ value, label }) => ({
-            id: value,
-            label,
-            efforts: Object.hasOwn(catalog.modelOptions, value)
-              ? (catalog.modelOptions[value]
-                  ?.find(isAcpEffortControl)
-                  ?.options.map((option) => option.value) ?? [])
-              : null,
-          }))
+        ? model.options.map(({ value, label }) => {
+            const observed = Object.hasOwn(catalog.modelOptions, value)
+            const effortControl = observed
+              ? catalog.modelOptions[value]?.find(isAcpEffortControl)
+              : undefined
+            return {
+              id: value,
+              label,
+              efforts: observed
+                ? (effortControl?.options.map((option) => option.value) ?? [])
+                : null,
+              defaultEffort:
+                configuredDefaultEffort(defaults, id, value) ??
+                effortControl?.value ??
+                null,
+            }
+          })
         : [],
   }
 }
@@ -123,6 +159,8 @@ async function engineOperation<T>(run: () => Promise<T>) {
       error instanceof ModelRouteError
     )
       throw new ThreadCollaborationError("engine_unavailable", error.message)
+    if (error instanceof ConfigurationError)
+      throw new ThreadCollaborationError("invalid_configuration", error.message)
     if (error instanceof AcpRpcError)
       throw new ThreadCollaborationError(
         "engine_rejected",
@@ -139,6 +177,9 @@ export function createSessionCollaboration(
     router: ModelRouter
     getHandlers(): ServerHandlers
     notifyCreated(id: string): void
+    readThreadDefaults?(
+      workspace: Readonly<{ cwd?: string; projectId?: string }>,
+    ): Promise<ThreadDefaultsConfiguration | undefined>
   },
 ): ThreadCollaboration {
   const { engines, database, router, store } = input
@@ -158,6 +199,18 @@ export function createSessionCollaboration(
     reserved_id TEXT NOT NULL, target_id TEXT
   ) STRICT`)
   const pending = new Map<string, Promise<JsonValue>>()
+
+  async function readSourceWorkspace(source: string) {
+    if (engines.hasSession(source)) {
+      const { session } = engines.read(source)
+      return { cwd: session.cwd, projectId: session.projectId }
+    }
+    const thread = await store.readThread(source)
+    return {
+      cwd: thread?.metadata.workingDirectory,
+      projectId: thread?.metadata.projectId,
+    }
+  }
 
   async function sourceWorkspace(source: string, turnId?: string) {
     if (engines.hasSession(source)) {
@@ -201,14 +254,20 @@ export function createSessionCollaboration(
         key: string,
         signal?: AbortSignal,
       ) {
-        const { engine, model, reasoningEffort, title, requestId, message } =
-          request
+        const { engine, model, title, requestId, message } = request
         const { cwd, projectId } = await sourceWorkspace(source, turnId)
         if (!cwd)
           throw new ThreadCollaborationError(
             "invalid_source",
             "Missing working directory.",
           )
+        const defaults = await input.readThreadDefaults?.({
+          cwd,
+          ...(projectId ? { projectId } : {}),
+        })
+        const reasoningEffort =
+          request.reasoningEffort ??
+          configuredDefaultEffort(defaults, engine, model)
         const params = {
           ...(projectId && { projectId }),
           ...(title && { title }),
@@ -294,6 +353,13 @@ export function createSessionCollaboration(
                 "Unknown engine. Call list_models without an engine first.",
               )
             if (!id || id === "yakitori") await router.refresh()
+            const workspace = await readSourceWorkspace(source)
+            const defaults = await input.readThreadDefaults?.({
+              ...(workspace.cwd ? { cwd: workspace.cwd } : {}),
+              ...(workspace.projectId
+                ? { projectId: workspace.projectId }
+                : {}),
+            })
             return {
               engines: await Promise.all(
                 entries.map(async (engine) =>
@@ -307,6 +373,7 @@ export function createSessionCollaboration(
                         })
                       : engine,
                     router,
+                    defaults,
                   ),
                 ),
               ),
