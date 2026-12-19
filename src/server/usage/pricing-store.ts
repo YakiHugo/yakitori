@@ -130,11 +130,22 @@ export class PricingStore {
   async prices(accounts: readonly ApiConfiguredProvider[]) {
     this.cached ??= this.load()
     const remote = await this.cached
+    return PricingStore.#sheet(accounts, remote, this.now())
+  }
+  // Offline export analysis must not read the user's accounts or cache.
+  static bundled() {
+    return PricingStore.#sheet([], undefined, Date.now())
+  }
+  static #sheet(
+    accounts: readonly ApiConfiguredProvider[],
+    remote: PriceTable | undefined,
+    now: number,
+  ) {
     const current = remote ?? bundled
     const status: UsagePricingStatus = {
       source: remote ? "remote" : "bundled",
       updatedAt: current.updatedAt,
-      stale: this.now() - Date.parse(current.updatedAt) > freshnessMs,
+      stale: now - Date.parse(current.updatedAt) > freshnessMs,
       unknownModels: [],
     }
     const configured = accountPrices(accounts)
