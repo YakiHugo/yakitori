@@ -10,7 +10,10 @@ import type {
 } from "./types.ts"
 
 export function fitText(text: string, budget: ToolOutputBudget): string {
+  // UTF-8 needs at least one byte per UTF-16 code unit. Bound the work
+  // before splitting lines, with one extra unit for a crossing surrogate.
   const lines = text
+    .slice(0, Math.max(0, budget.maxBytes) + 1)
     .split("\n")
     .slice(0, Math.max(0, budget.maxLines))
     .join("\n")
@@ -267,6 +270,7 @@ function previewEnds(
   })
   if (lines === 0 || bytes === 0) return [head, ""]
   const tailLines = text
+    .slice(-bytes - 1)
     .split("\n")
     .slice(-Math.max(1, lines - headLines))
     .join("\n")
