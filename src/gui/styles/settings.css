@@ -279,6 +279,30 @@
   border-bottom: 0;
 }
 
+.settings-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 24px 1px 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-section-heading [data-power] {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+.settings-section-heading [data-power="awake"] {
+  color: light-dark(#106945, #78dbb3);
+}
+
+.settings-section-heading [data-power="unavailable"] {
+  color: var(--destructive);
+}
+
 .sidebar-dialog.engine-packages {
   width: min(660px, calc(100vw - 32px));
   overflow-wrap: anywhere;

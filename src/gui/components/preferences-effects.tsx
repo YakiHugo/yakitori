@@ -12,6 +12,7 @@ import {
 } from "../store/preferences-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { useSessionReadStore } from "../store/session-read-store.ts"
+import { useNoticeStore } from "../store/notice-store.ts"
 
 export function applyAppearance(
   appearance: Preferences["appearance"],
@@ -24,6 +25,31 @@ export function applyAppearance(
 
 export function PreferencesEffects() {
   const { locale, t } = useTranslation()
+  useEffect(() => {
+    const controls = window.yakitoriDesktop?.runControls
+    if (!controls) return
+    const { push, dismiss } = useNoticeStore.getState()
+    let id: string | undefined
+    const off = controls.onQuitHint((hint) => {
+      if (id) dismiss(id)
+      id = hint
+        ? push({
+            message:
+              hint === "double"
+                ? t("Press ⌘Q again to quit")
+                : hint === "release"
+                  ? t("Release ⌘Q to quit")
+                  : t("Hold ⌘Q to quit"),
+            tone: "neutral",
+            autoDismissMs: 0,
+          })
+        : undefined
+    })
+    return () => {
+      off()
+      if (id) dismiss(id)
+    }
+  }, [t])
   const appearance = usePreferencesStore((state) => state.appearance)
   const dockBadge = usePreferencesStore((state) => state.dockBadge)
   const dockBounce = usePreferencesStore((state) => state.dockBounce)

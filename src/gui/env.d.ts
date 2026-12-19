@@ -2,6 +2,7 @@
 
 type YakitoriDesktopBridge = {
   platform: string
+  runControls?: import("../protocol/desktop-activity.ts").DesktopRunControls
   setLocale?(locale: import("./i18n/locale.ts").Locale): void
   setAppearance?(
     appearance: "system" | "light" | "dark",
