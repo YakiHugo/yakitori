@@ -91,7 +91,8 @@ struct Recognition {
             case .failed(let error): self.fail(error)
             }
         }
-        let engine = try await recognitionEngine(locale, context, microphone.format, update)
+        let hints = DictationVocabulary.hints(for: context)
+        let engine = try await recognitionEngine(locale, hints, microphone.format, update)
         guard !Task.isCancelled else { engine.cancel(); return }
         capture = microphone
         recognition = engine

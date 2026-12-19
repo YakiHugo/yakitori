@@ -9,9 +9,34 @@ import Speech
 ) async throws -> Recognition? {
     // A system-installed dictation language can be usable even when AssetInventory
     // reports only .supported for this app's modules.
+    if locale.language.languageCode == .chinese, SpeechTranscriber.isAvailable,
+       let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale),
+       await SpeechTranscriber.installedLocales.contains(supported) {
+        try Task.checkCancellation()
+        // The editors show a waveform during capture. Let the model use the whole
+        // phrase for mixed Chinese/English speech instead of requesting fast results.
+        let transcriber = SpeechTranscriber(locale: supported, preset: .transcription)
+        do {
+            return try await analyze(transcriber, context, inputFormat, update) {
+                DictationVocabulary.formatChinese(String($0.text.characters))
+            }
+        } catch {
+            // Only fall back during preparation, before any audio has been consumed.
+            try Task.checkCancellation()
+        }
+    }
     guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: locale),
           await DictationTranscriber.installedLocales.contains(locale) else { return nil }
     let transcriber = DictationTranscriber(locale: locale, preset: .progressiveLongDictation)
+    return try await analyze(transcriber, context, inputFormat, update) { String($0.text.characters) }
+}
+
+@available(macOS 26, *)
+@MainActor private func analyze<Transcriber: SpeechModule>(
+    _ transcriber: Transcriber, _ context: [String], _ inputFormat: AVAudioFormat,
+    _ update: @escaping @MainActor (RecognitionUpdate) -> Void,
+    text: @escaping (Transcriber.Result) -> String
+) async throws -> Recognition {
     guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber], considering: inputFormat) else {
         throw SpeechFailure("recognition_failed", "No compatible dictation audio format is available.")
     }
@@ -31,7 +56,7 @@ import Speech
             var transcript = DictationTranscript()
             for try await result in transcriber.results {
                 try Task.checkCancellation()
-                transcript.apply(String(result.text.characters), over: result.range, finalizedThrough: result.resultsFinalizationTime)
+                transcript.apply(text(result), over: result.range, finalizedThrough: result.resultsFinalizationTime)
                 update(.transcript(transcript.final, transcript.volatile))
             }
             try Task.checkCancellation()
