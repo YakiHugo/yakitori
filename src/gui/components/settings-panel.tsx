@@ -119,6 +119,25 @@ export function GeneralSettingsSection() {
           update={update}
         />
       )}
+      <h3 className="settings-section-heading">{t("Conversation actions")}</h3>
+      <div className="settings-group">
+        <SwitchRow
+          title={t("Confirm before deleting conversations")}
+          description={t(
+            "Includes side chats. We always ask before stopping tasks, discarding drafts or deleting attached side chats.",
+          )}
+          checked={preferences.confirmDelete}
+          onChange={(confirmDelete) => update({ confirmDelete })}
+        />
+        <SwitchRow
+          title={t("Confirm before archiving a conversation")}
+          description={t(
+            "Archived conversations can be restored. We always ask before archiving in bulk.",
+          )}
+          checked={preferences.confirmArchive}
+          onChange={(confirmArchive) => update({ confirmArchive })}
+        />
+      </div>
       {saveFailed && (
         <p role="alert" className="text-sm text-destructive">
           {t("Your preferences could not be saved. Check available storage.")}

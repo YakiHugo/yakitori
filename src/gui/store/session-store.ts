@@ -831,7 +831,7 @@ export function createSessionStores(
         })
       },
 
-      deleteSession: async (sessionId) => {
+      deleteSession: async (sessionId, scope) => {
         const key = `delete:${sessionId}`
         if (get().inFlightActions.has(key)) return
         set((state) => ({
@@ -843,6 +843,7 @@ export function createSessionStores(
             .runSessionDelete(sessionId, async () => {
               await getAppRpcClient(get().apiBase).request("session/delete", {
                 sessionId,
+                ...(scope && { scope }),
               })
               const removedThreadId =
                 get().sessionThreadIds[sessionId] ?? sessionId

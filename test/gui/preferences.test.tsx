@@ -100,6 +100,8 @@ describe("saved preferences", () => {
       keepAwake: true,
       confirmQuit: "active",
       quitShortcut: "single",
+      confirmDelete: true,
+      confirmArchive: false,
       language: "system",
       dictationLanguage: "system",
       appearance: "light",
@@ -270,6 +272,27 @@ describe("appearance", () => {
 })
 
 describe("settings page", () => {
+  it("keeps conversation confirmations available without a desktop bridge", async () => {
+    const user = userEvent.setup()
+    useUiOverlayStore.setState({ settingsSection: "general" })
+    render(<SettingsPage />)
+    expect(screen.queryByText("Desktop controls")).toBeNull()
+    await user.click(
+      screen.getByRole("switch", {
+        name: "Confirm before deleting conversations",
+      }),
+    )
+    await user.click(
+      screen.getByRole("switch", {
+        name: "Confirm before archiving a conversation",
+      }),
+    )
+    expect(savedPreferences).toMatchObject({
+      confirmDelete: false,
+      confirmArchive: true,
+    })
+  })
+
   it("shows live power status on desktop and persists the desktop controls", async () => {
     let publish: ((state: string) => void) | undefined
     const initial = Promise.withResolvers<string>()

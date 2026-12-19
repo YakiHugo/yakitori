@@ -1,8 +1,19 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, screen, within } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { App } from "../../src/gui/app.tsx"
+import {
+  defaultPreferences,
+  usePreferencesStore,
+} from "../../src/gui/store/preferences-store.ts"
 import {
   useProvidersStore,
   useSessionStore,
@@ -53,6 +64,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  usePreferencesStore.setState(defaultPreferences)
 })
 
 describe("sidebar", () => {
@@ -322,7 +334,82 @@ describe("sidebar", () => {
     expect(deleteSession).not.toHaveBeenCalled()
     await user.click(screen.getByRole("button", { name: "Confirm" }))
 
-    expect(deleteSession).toHaveBeenCalledWith("session_1")
+    expect(deleteSession).toHaveBeenCalledWith("session_1", {
+      sideChatIds: [],
+      runningIds: [],
+    })
+  })
+
+  it("skips confirmation only for idle, draft-free conversations without children", async () => {
+    const deleteSession = vi.fn()
+    const changeSidebar = vi.fn()
+    setTestRendererState({
+      projects: [project("project_1", "yakitori")],
+      currentProject: "project_1",
+      sessionsByProject: {
+        project_1: {
+          sessions: [
+            session("idle", "Idle"),
+            { ...session("working", "Working"), active: true },
+            {
+              ...session("family", "Family"),
+              sideChats: [
+                {
+                  id: "side",
+                  running: false,
+                  rolloutId: "r",
+                  updatedAt: "now",
+                },
+              ],
+            },
+            session("draft", "Draft"),
+          ],
+        },
+      },
+      deleteSession,
+      changeSidebar,
+    })
+    useSessionStore.setState({
+      sessionDrafts: { draft: { content: inputParts("unsent"), excerpts: [] } },
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    act(() =>
+      usePreferencesStore.setState({
+        confirmDelete: false,
+        confirmArchive: true,
+      }),
+    )
+    async function choose(name: string, action: string) {
+      await user.pointer({
+        target: screen.getByRole("button", { name }),
+        keys: "[MouseRight]",
+      })
+      await user.click(screen.getByRole("menuitem", { name: action }))
+      await waitFor(() =>
+        expect(screen.queryByRole("menuitem", { name: action })).toBeNull(),
+      )
+    }
+    await choose("Idle", "Delete conversation")
+    expect(deleteSession).toHaveBeenCalledWith("idle", {
+      sideChatIds: [],
+      runningIds: [],
+    })
+    for (const name of ["Working", "Family", "Draft"]) {
+      await choose(name, "Delete conversation")
+      await user.click(screen.getByRole("button", { name: "Cancel" }))
+    }
+    expect(deleteSession).toHaveBeenCalledTimes(1)
+    await choose("Idle", "Archive conversation")
+    expect(changeSidebar).not.toHaveBeenCalled()
+    await user.click(
+      screen.getByRole("button", { name: "Archive conversation" }),
+    )
+    expect(changeSidebar).toHaveBeenCalledWith({
+      type: "session",
+      sessionId: "idle",
+      archived: true,
+    })
   })
 
   it("offers Show more only when the project session list has another page", async () => {

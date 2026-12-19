@@ -70,6 +70,8 @@ import { GoalPanel } from "./session-goal.tsx"
 import { SessionSummary } from "./session-summary.tsx"
 import { SideChatPanel } from "./side-chat-panel.tsx"
 import { SidebarFrame } from "./sidebar-frame.tsx"
+import { SidebarDialog } from "./sidebar-surfaces.tsx"
+import { Button } from "./ui/button.tsx"
 import { SubagentsWorkspace } from "./subagents-workspace.tsx"
 import { WindowChrome } from "./window-chrome.tsx"
 import { WorkspaceChanges } from "./workspace-changes.tsx"
@@ -806,6 +808,35 @@ export function WorkspaceFrame({
         } as CSSProperties
       }
     >
+      {history.pendingDelete && (
+        <SidebarDialog
+          title={t("Delete side chat?")}
+          onClose={history.closeDelete}
+        >
+          <p className="mb-2 truncate text-sm font-medium">
+            {history.pendingDelete.title ?? t("Untitled session")}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            {t(
+              "This will permanently delete the side chat and its drafts. The main conversation will be kept.",
+            )}
+            {externalEngine &&
+              ` ${t("The external engine may keep its own history.")}`}
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              data-autofocus
+              onClick={history.closeDelete}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button variant="destructive" onClick={history.confirmDelete}>
+              {t("Delete")}
+            </Button>
+          </div>
+        </SidebarDialog>
+      )}
       <WindowChrome
         usageTarget={usageTarget}
         updateSlot={sidebarOpen && !settingsOpen ? updateSlot : null}
