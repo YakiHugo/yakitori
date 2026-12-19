@@ -240,7 +240,8 @@ describe("durable Turn execution contracts", () => {
     }
   })
 
-  it("preserves a script's saved text alongside a displayed child image across compaction", async () => {
+  it("preserves the script's own text and only displayed child files across compaction", async () => {
+    const children: string[] = []
     const provider = createFauxProvider([
       {
         stopReason: ModelStopReason.ToolUse,
@@ -250,7 +251,10 @@ describe("durable Turn execution contracts", () => {
             id: "report",
             name: "run_script",
             input: {
-              code: `show(await tools.call("view_image", {path:"photo.png"})); return "x".repeat(96000)`,
+              code: `show(await tools.call("view_image", {path:"photo.png"}))
+                show(await tools.call("details"))
+                await tools.call("details")
+                return "x".repeat(96000)`,
             },
           },
         ],
@@ -261,6 +265,18 @@ describe("durable Turn execution contracts", () => {
     const runtime = await createRuntime(provider.stream, [
       createRunScriptTool(),
       createViewImageTool(),
+      {
+        ...tool("details"),
+        async execute(_input, context) {
+          assert(context.toolCallId)
+          children.push(context.toolCallId)
+          return {
+            ok: true,
+            output: null,
+            content: `detail ${children.length} `.repeat(3000),
+          }
+        },
+      },
     ])
     const image = pngImageBytes()
     await appendFile(join(runtime.root, "photo.png"), image)
@@ -278,6 +294,12 @@ describe("durable Turn execution contracts", () => {
     const root = join(runtime.root, "files", thread.id)
     const photo = join(root, shown.file.path)
     const report = join(root, "tools", "report", "script-result.txt")
+    const [displayed, hidden] = children.map((id) =>
+      join(root, "tools", id, "result.txt"),
+    )
+    assert(displayed && hidden)
+    expect(await readFile(displayed, "utf8")).toBe("detail 1 ".repeat(3000))
+    expect(await readFile(hidden, "utf8")).toBe("detail 2 ".repeat(3000))
     expect(await readFile(photo)).toEqual(image)
     expect(await readFile(report, "utf8")).toContain("x".repeat(96000))
     await thread.compact("save_report")
@@ -286,6 +308,8 @@ describe("durable Turn execution contracts", () => {
     assert(summary?.role === "compaction" && summary.mode === "summary")
     expect(summary.text).toContain(photo)
     expect(summary.text).toContain(report)
+    expect(summary.text).toContain(displayed)
+    expect(summary.text).not.toContain(hidden)
   })
 
   it("checkpoints old media first and gives the model paths for an unsendable new batch without rerunning tools", async () => {

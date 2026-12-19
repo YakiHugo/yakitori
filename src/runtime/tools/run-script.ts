@@ -1,7 +1,7 @@
 import { isJsonValue } from "../../kernel/index.ts"
 import { finalizeToolContent } from "./result-output.ts"
 import { plainToolName } from "./tool-name.ts"
-import type { RuntimeTool } from "./types.ts"
+import type { RuntimeTool, ToolResultPresentation } from "./types.ts"
 
 export function createRunScriptTool(): RuntimeTool {
   return {
@@ -63,20 +63,26 @@ export function createRunScriptTool(): RuntimeTool {
         text: result.text,
         fileObservations: result.fileObservations,
       }
-      const presentation = result.shown.length
+      const presentation: ToolResultPresentation | undefined = result.shown.length
         ? {
-            toModelContent: (
-              budget: Parameters<typeof finalizeToolContent>[1],
-            ) =>
-              finalizeToolContent(
+            async toModelContent(budget) {
+              const projected = await finalizeToolContent(
                 [
-                  { type: "text" as const, text: content },
+                  { type: "text", text: content },
                   ...result.shown.flatMap((shown) => shown.content),
                 ],
                 budget,
                 context,
                 "script-result.txt",
-              ),
+              )
+              return {
+                ...projected,
+                recoveryFiles: [
+                  ...(projected.recoveryFiles ?? []),
+                  ...result.shown.flatMap((shown) => shown.recoveryFiles ?? []),
+                ],
+              }
+            },
           }
         : undefined
       return result.outcome.ok

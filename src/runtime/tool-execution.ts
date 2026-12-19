@@ -291,6 +291,9 @@ async function executeComposedTool(
       effect: input.toolPlan.get(item.name)?.effect,
       result,
       content: projected.content,
+      ...(projected.recoveryFiles?.length
+        ? { recoveryFiles: projected.recoveryFiles }
+        : {}),
     }
   }
   const execute = async (

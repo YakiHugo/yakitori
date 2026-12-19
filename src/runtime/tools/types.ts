@@ -66,12 +66,12 @@ export type ToolExecutionContext = Readonly<{
   }>
 }>
 
-export type ComposedToolResult = Readonly<{
-  toolCallId: string
-  effect: ToolEffect | undefined
-  result: ToolExecutionResult
-  content: ModelToolResultMessage["content"]
-}>
+export type ComposedToolResult = Pick<ToolModelContent, "content" | "recoveryFiles"> &
+  Readonly<{
+    toolCallId: string
+    effect: ToolEffect | undefined
+    result: ToolExecutionResult
+  }>
 
 export type ToolReadinessContext = Readonly<{
   workspaceRoot: string
