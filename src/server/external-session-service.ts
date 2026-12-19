@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { coversDeletion, type DeleteScope } from "../protocol/session-delete.ts"
 import type {
   EngineConfigChoice,
   EngineInheritedContext,
@@ -1590,7 +1591,7 @@ export class ExternalSessionService {
     return this.#require(id)
   }
 
-  delete(id: string): Promise<boolean> {
+  delete(id: string, scope?: DeleteScope): Promise<boolean> {
     const pending = this.#deleting.get(id)
     if (pending) return pending
     this.#checkAccepting(id)
@@ -1612,6 +1613,33 @@ export class ExternalSessionService {
         ),
       )
       const targets = [...children, session]
+      if (
+        scope &&
+        !coversDeletion(scope, {
+          ...(session.parentSessionId
+            ? { parentSessionId: session.parentSessionId }
+            : {}),
+          sideChatIds: children.map((child) => child.id),
+          runningIds: targets
+            .filter((target) => {
+              const activity = externalSessionActivity(
+                this.#database,
+                target.id,
+              )
+              return (
+                activity.activeTurnId ||
+                activity.pendingApprovalCount ||
+                this.#requests(target.id).some(
+                  (request) => request.status === "pending",
+                )
+              )
+            })
+            .map((target) => target.id),
+        })
+      )
+        throw new EngineSessionStateError(
+          "Conversation activity or side chats changed. Review and retry deletion.",
+        )
       const stopped = await Promise.allSettled(
         targets.map((target) => this.#stopForDeletion(target)),
       )

@@ -1,4 +1,5 @@
 import type { EngineRpcParams } from "../../protocol/engine.ts"
+import { isDeleteScope } from "../../protocol/session-delete.ts"
 import { inputContentText, isInputContent } from "../../protocol/user-input.ts"
 import { type EngineRegistry, EngineRegistryError } from "../engine-registry.ts"
 import { parseAcpEngineSettings } from "../engine-configuration.ts"
@@ -224,9 +225,11 @@ export const engineMethods: readonly RpcMethodDefinition[] = [
       throw new EngineRegistryError("refresh must be a boolean.")
     return registry.readUsage(string(params, "engineId"), params.refresh)
   }),
-  entry("engineSession/delete", (registry, params) =>
-    registry.delete(string(params, "sessionId")),
-  ),
+  entry("engineSession/delete", (registry, params) => {
+    if (params.scope !== undefined && !isDeleteScope(params.scope))
+      throw new EngineRegistryError("Invalid delete scope.")
+    return registry.delete(string(params, "sessionId"), params.scope)
+  }),
   entry("engineSession/list", (registry) => ({ sessions: registry.list() })),
   entry("engineSession/createSideChat", (registry, params) => {
     const throughSeq = params.throughSeq

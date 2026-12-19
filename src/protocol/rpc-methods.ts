@@ -1,3 +1,4 @@
+import type { DeleteScope } from "./session-delete.ts"
 import type {
   ClientStateReadParams,
   ClientStateReadResponse,
@@ -287,7 +288,7 @@ export type RpcMethodParams = Readonly<
       "session/forkSide": ApiForkSideRequest
       "session/listSideChats": ApiReadSessionRequest
       "session/promote": ApiReadSessionRequest
-      "session/delete": ApiReadSessionRequest
+      "session/delete": ApiReadSessionRequest & { scope?: DeleteScope }
       "session/close": ApiReadSessionRequest
       "session/revert": ApiRevertSessionRequest &
         Readonly<{ sessionId: string }>
