@@ -27,11 +27,17 @@ import {
 let wasm: Promise<WebAssembly.Module> | undefined
 let active = 0
 
+type ScriptPreview = Pick<ComposedToolResult, "content" | "recoveryFiles">
+type ScriptCall =
+  | { state: "running" }
+  | { state: "sent"; preview: ScriptPreview; grants: readonly FileObservationGrant[] }
+  | { state: "received"; preview: ScriptPreview }
+
 export type ScriptRun = Readonly<{
   outcome: ScriptOutcome
   calledTools: boolean
   text: string[]
-  shown: ComposedToolResult[]
+  shown: ScriptPreview[]
   fileObservations: FileObservationGrant[]
 }>
 
@@ -77,16 +83,9 @@ export async function runScript(
     flags = new Int32Array(interrupt)
   const terminal = Promise.withResolvers<ScriptOutcome>(),
     text: string[] = [],
-    shown: ComposedToolResult[] = [],
+    shown: ScriptPreview[] = [],
     fileObservations: FileObservationGrant[] = []
-  const pending = new Map<
-    number,
-    {
-      state: "running" | "sent" | "received"
-      result?: ComposedToolResult
-      complete?: boolean
-    }
-  >()
+  const pending = new Map<number, ScriptCall>()
   const operations: Promise<void>[] = []
   const repeats = new RepeatedToolCalls()
   let serial: { id: number; name: string; input: JsonValue } | undefined
@@ -194,16 +193,10 @@ export async function runScript(
             }
             serial = { id: message.id, name: message.name, input: args }
           }
-          const entry: {
-            state: "running" | "sent" | "received"
-            result?: ComposedToolResult
-            complete?: boolean
-          } = { state: "running" }
-          pending.set(message.id, entry)
+          pending.set(message.id, { state: "running" })
           const operation = calls
             .execute(message.name, args, lifetime)
             .then((result) => {
-              entry.result = result
               const output =
                 result.result.receipt?.scriptOutput === undefined
                   ? result.result.output
@@ -220,9 +213,9 @@ export async function runScript(
                     }),
               }
               let encoded = JSON.stringify({ callId: message.id, ...body })
-              entry.complete =
+              const complete =
                 Buffer.byteLength(encoded) <= scriptSafety.resultBytes
-              if (serial?.id === message.id && entry.complete) {
+              if (serial?.id === message.id && complete) {
                 repeats.observe(
                   message.name,
                   args,
@@ -241,7 +234,7 @@ export async function runScript(
                   },
                 )
               } else repeats.reset()
-              if (!entry.complete)
+              if (!complete)
                 encoded = JSON.stringify({
                   callId: message.id,
                   ok: result.result.ok,
@@ -259,7 +252,18 @@ export async function runScript(
                         ),
                       }),
                 })
-              entry.state = "sent"
+              // show() only needs the projection. Drop the raw receipt and
+              // presentation closure before waiting for guest delivery.
+              pending.set(message.id, {
+                state: "sent",
+                preview: {
+                  content: result.content,
+                  ...(result.recoveryFiles ? { recoveryFiles: result.recoveryFiles } : {}),
+                },
+                grants: complete && result.result.output !== undefined
+                  ? grantsFromToolOutput(result.result.output)
+                  : [],
+              })
               post({ type: "reply", id: message.id, resultJson: encoded })
             })
             .catch((cause: unknown) => {
@@ -272,27 +276,23 @@ export async function runScript(
         }
         case "received": {
           const entry = pending.get(message.id)
-          if (entry?.state !== "sent" || !entry.result)
+          if (entry?.state !== "sent")
             throw new Error("Invalid script delivery acknowledgement.")
-          entry.state = "received"
-          if (entry.complete && entry.result.result.output !== undefined) {
-            for (const grant of grantsFromToolOutput(
-              entry.result.result.output,
-            )) {
-              // Mutation observations are already applied at the tool boundary.
-              if (
-                grant.kind === "whole_file_read" ||
-                grant.kind === "ranged_read"
-              )
-                context.visibleFileObservations?.apply(grant)
-              fileObservations.push(grant)
-            }
+          pending.set(message.id, { state: "received", preview: entry.preview })
+          for (const grant of entry.grants) {
+            // Mutation observations are already applied at the tool boundary.
+            if (
+              grant.kind === "whole_file_read" ||
+              grant.kind === "ranged_read"
+            )
+              context.visibleFileObservations?.apply(grant)
+            fileObservations.push(grant)
           }
           break
         }
         case "show": {
           const entry = pending.get(message.id)
-          if (entry?.state !== "received" || !entry.result) {
+          if (entry?.state !== "received") {
             stop({
               ok: false,
               code: "script_invalid_result",
@@ -301,7 +301,7 @@ export async function runScript(
             })
             break
           }
-          if (!shown.includes(entry.result)) shown.push(entry.result)
+          if (!shown.includes(entry.preview)) shown.push(entry.preview)
           break
         }
         case "done": {
