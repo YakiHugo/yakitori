@@ -1,308 +1,831 @@
+import {
+  Blocks,
+  ChevronDown,
+  Folder,
+  Globe,
+  Info,
+  Pencil,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Store,
+  Terminal,
+  Undo2,
+} from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
-import { useTranslation } from "../i18n/use-translation.ts"
+import { ApiErrorCode, type ApiProject } from "../../protocol/application.ts"
+import type {
+  ConfigLayerSnapshot,
+  McpSettingsEntry,
+} from "../../protocol/configuration.ts"
+import type { McpServerSummary } from "../../protocol/connections.ts"
+import type { McpRpcParams } from "../../protocol/rpc-mcp.ts"
+import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
-import { getAppRpcClient } from "../lib/rpc-client.ts"
-import { useSessionStore } from "../store/renderer-stores.ts"
+import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
+import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import { ConfigFileButton } from "./config-file-button.tsx"
+import { type McpEdit, McpEditor } from "./mcp-editor.tsx"
+import {
+  McpMarketplace,
+  type McpMarketSearch,
+  type McpPreset,
+  McpServiceIcon,
+  presetForUrl,
+} from "./mcp-marketplace.tsx"
 import { mcpStatusLabel, mcpToolCount } from "./mcp-presentation.ts"
+import { McpTools } from "./mcp-tools.tsx"
 import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
+import "./mcp-settings.css"
 
-type McpServers = RpcMethodResponses["mcp/status"]["servers"]
-type McpAction = "login" | "logout" | "reconnect"
+type Scope = McpRpcParams["mcp/status"]
+type Action = "login" | "logout" | "reconnect"
 
-function ConfigurationSources({ apiBase }: Readonly<{ apiBase: string }>) {
-  const { t } = useTranslation()
-  const cwd = useSessionStore(
-    (state) => state.selectedSession?.workingDirectory,
-  )
-  const [expanded, setExpanded] = useState(false)
-  const [layers, setLayers] =
-    useState<RpcMethodResponses["config/read"]["layers"]>()
+function useMcpStatus(apiBase: string, { sessionId, projectId, root }: Scope) {
+  const [servers, setServers] = useState<readonly McpServerSummary[]>()
   const [error, setError] = useState<string>()
+  const [revision, setRevision] = useState(0)
+  const refresh = () => setRevision((n) => n + 1)
+  useEffect(
+    () =>
+      getAppRpcClient(apiBase).subscribeToMcpStatusChanges((notification) => {
+        if (!sessionId || notification.sessionId === sessionId)
+          setRevision((n) => n + 1)
+      }),
+    [apiBase, sessionId],
+  )
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A push or action invalidates in-flight reads.
   useEffect(() => {
-    if (!expanded) return
     let current = true
-    setLayers(undefined)
-    setError(undefined)
-    void getAppRpcClient(apiBase)
-      .request("config/read", cwd ? { cwd } : {})
-      .then(
-        ({ layers }) => {
-          if (current) setLayers(layers)
-        },
-        (cause: unknown) => {
-          if (current) setError(cause instanceof Error ? cause.message : "")
-        },
-      )
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const poll = async () => {
+      let delay = 5000
+      try {
+        const response = await getAppRpcClient(apiBase).request(
+          "mcp/status",
+          sessionId
+            ? { sessionId }
+            : projectId && root
+              ? { projectId, root }
+              : {},
+        )
+        if (!current) return
+        setServers(response.servers)
+        setError(undefined)
+        if (
+          response.servers.some(
+            (s) => s.loginState === "pending" || s.state === "connecting",
+          )
+        )
+          delay = 2000
+      } catch (cause) {
+        if (current)
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : translate("Could not refresh MCP servers."),
+          )
+      } finally {
+        if (current) timer = setTimeout(() => void poll(), delay)
+      }
+    }
+    void poll()
     return () => {
       current = false
+      clearTimeout(timer)
     }
-  }, [apiBase, cwd, expanded])
-  return (
-    <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-foreground">
-        {t("View configuration sources")}
-      </summary>
-      <p className="mt-2">
-        {t("MCP servers are defined in the mcp_servers table in config.toml.")}
-      </p>
-      {error !== undefined ? (
-        <p role="alert">
-          {t("Could not load configuration sources.")} {error}
-        </p>
-      ) : !layers ? (
-        <p role="status">{t("Locating configuration…")}</p>
-      ) : layers.length === 0 ? (
-        <p>{t("No configuration files found.")}</p>
-      ) : (
-        <ul>
-          {layers.map((layer) => (
-            <li key={layer.path} className="mt-2">
-              {t(
-                layer.source === "user"
-                  ? "User configuration"
-                  : "Project configuration",
-              )}
-              {layer.disabledReason &&
-                ` · ${t("Disabled")} · ${layer.disabledReason}`}
-              <code className="block select-text">{layer.path}</code>
-            </li>
-          ))}
-        </ul>
-      )}
-    </details>
-  )
+  }, [apiBase, sessionId, root, projectId, revision])
+  return { servers, error, refresh }
 }
 
 export function McpSettings() {
-  const apiBase = useSessionStore((state) => state.apiBase)
-  const sessionId = useSessionStore((state) => state.selectedSession?.id)
+  const apiBase = useSessionStore((s) => s.apiBase)
+  const session = useSessionStore((s) => s.selectedSession)
+  const project = useSidebarStore((s) =>
+    s.projects.find((p) => p.id === (session?.projectId ?? s.currentProject)),
+  )
+  const cwd = session?.workingDirectory
+  const root = project?.roots
+    .filter((path) => !cwd || cwd === path || cwd.startsWith(`${path}/`))
+    .sort((a, b) => b.length - a.length)[0]
+  return (
+    <McpPage
+      key={`${apiBase}:${session?.id}:${project?.id}:${root}`}
+      apiBase={apiBase}
+      project={root ? project : undefined}
+      root={root}
+      sessionId={session?.id}
+      cwd={cwd}
+    />
+  )
+}
+
+type PageProps = Readonly<{
+  apiBase: string
+  project: ApiProject | undefined
+  root: string | undefined
+  sessionId: string | undefined
+  cwd: string | undefined
+}>
+function McpPage(props: PageProps) {
+  const [local, setLocal] = useState(!!props.sessionId)
+  const [market, setMarket] = useState<boolean>()
+  const [search, setSearch] = useState<McpMarketSearch>({
+    query: "",
+    category: "All",
+  })
   return (
     <McpServerList
-      key={`${apiBase}:${sessionId ?? ""}`}
-      apiBase={apiBase}
-      sessionId={sessionId}
+      key={String(local)}
+      {...props}
+      local={local}
+      changeScope={setLocal}
+      market={market}
+      setMarket={setMarket}
+      search={search}
+      setSearch={(next) => {
+        setMarket(true)
+        setSearch(next)
+      }}
     />
   )
 }
 
 function McpServerList({
   apiBase,
+  project,
+  root,
   sessionId,
-}: Readonly<{ apiBase: string; sessionId: string | undefined }>) {
+  cwd,
+  local,
+  changeScope,
+  market,
+  setMarket,
+  search,
+  setSearch,
+}: PageProps &
+  Readonly<{
+    local: boolean
+    changeScope(local: boolean): void
+    market: boolean | undefined
+    setMarket(show: boolean): void
+    search: McpMarketSearch
+    setSearch(search: McpMarketSearch): void
+  }>) {
   const { t } = useTranslation()
-  const [servers, setServers] = useState<McpServers>()
-  const [statusError, setStatusError] = useState<string>()
-  const [actionError, setActionError] = useState<string>()
-  const [refreshRevision, setRefreshRevision] = useState(0)
-  const [pendingAction, setPendingAction] = useState<{
-    name: string
-    action: McpAction
-  }>()
+  // A nested session can override the root server's command or endpoint.
+  // Discovery and authentication must target the definition being edited.
+  const scope: Scope =
+    local && sessionId && (!root || !cwd || cwd === root)
+      ? { sessionId }
+      : local && project && root
+        ? { projectId: project.id, root }
+        : {}
+  const status = useMcpStatus(apiBase, scope)
+  const [layers, setLayers] = useState<readonly ConfigLayerSnapshot[]>()
+  const [error, setError] = useState<string>()
+  const [confirmTrust, setConfirmTrust] = useState(false)
+  const [pending, setPending] = useState<string>()
+  const [edit, setEdit] = useState<McpEdit>()
+  const [expanded, setExpanded] = useState<string>()
+  const [signIn, setSignIn] = useState<{ name: string; url: string }>()
+  const [revision, setRevision] = useState(0)
   const mounted = useRef(true)
-
+  const directory = local ? (root ?? cwd) : undefined
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reload is explicit so drafts retain the version they were based on.
   useEffect(() => {
+    let active = true
     mounted.current = true
+    void getAppRpcClient(apiBase)
+      .request("config/read", {
+        includeMcp: true,
+        ...(directory ? { cwd: directory } : {}),
+      })
+      .then(
+        (result) => {
+          if (active) setLayers(result.layers)
+        },
+        (cause) => {
+          if (active)
+            setError(
+              cause instanceof Error
+                ? cause.message
+                : translate("Could not load configuration sources."),
+            )
+        },
+      )
     return () => {
+      active = false
       mounted.current = false
     }
-  }, [])
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Refresh invalidates in-flight reads after user actions.
-  useEffect(() => {
-    let current = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const refresh = async () => {
-      let delay = 5_000
-      try {
-        const response = await getAppRpcClient(apiBase).request(
-          "mcp/status",
-          sessionId === undefined ? {} : { sessionId },
+  }, [apiBase, directory, revision])
+  const user = layers?.find((layer) => layer.source === "user")
+  const layer = local
+    ? layers?.find((layer) => layer.source === "project")
+    : user
+  const writable =
+    !!layer && !layer.disabledReason && (!local || !!(project && root && user))
+  const inherited = new Map(
+    Object.entries(local ? (user?.mcpServers ?? {}) : {}),
+  )
+  const entries = new Map(Object.entries(layer?.mcpServers ?? {}))
+  const names = new Set([...inherited.keys(), ...entries.keys()])
+  const list = layer?.mcpServers
+    ? [...names]
+    : status.servers?.map((s) => s.name)
+  const browsing = market ?? (!!layer?.mcpServers && names.size === 0)
+  const configured = new Map<string, McpSettingsEntry>(
+    list?.map((name) => [
+      name,
+      { ...inherited.get(name), ...entries.get(name) },
+    ]),
+  )
+  const client = getAppRpcClient(apiBase)
+  const clear = () => {
+    setError(undefined)
+    setConfirmTrust(false)
+  }
+  function showWriteError(cause: unknown, name?: string) {
+    if (cause instanceof ApiRequestError) {
+      if (cause.code === ApiErrorCode.Conflict) {
+        setError(
+          t(
+            "Configuration changed elsewhere. Your changes were not saved. Reload settings before trying again.",
+          ),
         )
-        if (!current) return
-        setServers(response.servers)
-        setStatusError(undefined)
-        if (
-          response.servers.some(
-            (server) =>
-              server.loginState === "pending" || server.state === "connecting",
-          )
+        return
+      }
+      const data = cause.data
+      if (
+        name &&
+        data &&
+        typeof data === "object" &&
+        "configurationError" in data &&
+        data.configurationError === "dependent_override" &&
+        "path" in data &&
+        typeof data.path === "string"
+      ) {
+        setError(
+          t(
+            "Restore inheritance for {0} in {1} before deleting the global server.",
+            name,
+            data.path,
+          ),
         )
-          delay = 2_000
-      } catch (error) {
-        if (!current) return
-        setStatusError(
-          error instanceof Error
-            ? error.message
-            : t("Could not refresh MCP servers."),
-        )
-      } finally {
-        if (current) {
-          // Schedule after completion so a slow server cannot stack requests.
-          timer = setTimeout(() => void refresh(), delay)
-        }
+        return
       }
     }
-    void refresh()
-    return () => {
-      current = false
-      clearTimeout(timer)
-    }
-  }, [apiBase, sessionId, refreshRevision])
-
-  // The server pushes connection-state changes; polling above stays as a
-  // backstop for missed notifications.
-  useEffect(() => {
-    return getAppRpcClient(apiBase).subscribeToMcpStatusChanges(
-      (notification) => {
-        if (sessionId === undefined || notification.sessionId === sessionId) {
-          setRefreshRevision((revision) => revision + 1)
-        }
-      },
+    setError(
+      cause instanceof Error
+        ? cause.message
+        : t("Could not save MCP settings."),
     )
-  }, [apiBase, sessionId])
-
-  const perform = async (name: string, action: McpAction) => {
-    setPendingAction({ name, action })
-    setActionError(undefined)
-    const params = { name, ...(sessionId === undefined ? {} : { sessionId }) }
+  }
+  async function perform(
+    name: string,
+    action: Action,
+    expectedUrl = configured.get(name)?.url,
+  ) {
+    setPending(`${action}:${name}`)
+    clear()
+    const params = { name, ...scope }
     try {
-      const client = getAppRpcClient(apiBase)
       if (action === "login") {
-        const response = await client.request("mcp/login", params)
-        if (!mounted.current) return
-        await openUrlTarget({ kind: "url", url: response.authorizationUrl })
-      } else {
+        const response = await client.request("mcp/login", {
+          ...params,
+          ...(expectedUrl ? { expectedUrl } : {}),
+        })
+        if (mounted.current) {
+          setSignIn({ name, url: response.authorizationUrl })
+          await openUrlTarget({ kind: "url", url: response.authorizationUrl })
+        }
+      } else
         await client.request(
           action === "logout" ? "mcp/logout" : "mcp/reconnect",
           params,
         )
-      }
-    } catch (error) {
-      if (mounted.current)
-        setActionError(
-          `${name}: ${error instanceof Error ? error.message : `Could not ${action}.`}`,
-        )
+    } catch (cause) {
+      setError(
+        `${name}: ${cause instanceof Error ? cause.message : t("Could not refresh MCP servers.")}`,
+      )
     } finally {
-      if (mounted.current) {
-        setPendingAction(undefined)
-        setRefreshRevision((revision) => revision + 1)
-      }
+      setPending(undefined)
+      status.refresh()
     }
   }
-
+  async function save(name: string, entry: McpSettingsEntry | undefined) {
+    if (!writable || !layer || !user || pending) return
+    clear()
+    setPending("save")
+    try {
+      const result = await client.request("config/write", {
+        keyPath: ["mcp_servers", name],
+        ...(entry && Object.keys(entry).length
+          ? { value: entry }
+          : { remove: true }),
+        expectedVersion: layer.version,
+        ...(local && root && project
+          ? {
+              cwd: root,
+              projectId: project.id,
+              expectedUserVersion: user.version,
+            }
+          : {}),
+      })
+      setLayers(result.layers)
+      if (edit) {
+        if (!edit.name || !entry) setExpanded(undefined)
+        setMarket(false)
+      }
+      setEdit(undefined)
+      status.refresh()
+      return true
+    } catch (cause) {
+      showWriteError(cause, name)
+    } finally {
+      setPending(undefined)
+    }
+  }
+  function custom() {
+    clear()
+    setEdit({ name: "", entry: {} })
+  }
+  async function connect(preset: McpPreset) {
+    setMarket(true)
+    let name = preset.id
+    for (let i = 2; names.has(name); i++) name = `${preset.id}-${i}`
+    const saved = await save(name, { url: preset.url })
+    if (saved && mounted.current && preset.signIn)
+      await perform(name, "login", preset.url)
+  }
+  async function changeTrust() {
+    if (!local || !root || !project || !user || !layer || pending) return
+    setPending("trust")
+    clear()
+    try {
+      await client.request("config/write", {
+        keyPath: ["projects", root, "trust_level"],
+        value: layer.disabledReason ? "trusted" : "untrusted",
+        expectedVersion: user.version,
+        cwd: root,
+      })
+      reload()
+    } catch (cause) {
+      showWriteError(cause)
+    } finally {
+      setPending(undefined)
+    }
+  }
+  function reload() {
+    clear()
+    setLayers(undefined)
+    setExpanded(undefined)
+    setRevision((n) => n + 1)
+    status.refresh()
+  }
+  const busy = pending !== undefined
   return (
     <>
-      <p className="mb-4 text-xs text-muted-foreground">
-        {sessionId === undefined
-          ? t("Tool connections from your global configuration.")
-          : t("Tool connections configured for the current conversation.")}
-      </p>
-      {statusError ? (
-        <p role="alert" className="mb-3 text-sm text-destructive">
-          {statusError}
-          {servers === undefined ? "" : t("Showing the previous status.")}
-        </p>
-      ) : null}
-      {actionError ? (
-        <p role="alert" className="mb-3 text-sm text-destructive">
-          {actionError}
-        </p>
-      ) : null}
-      {servers === undefined ? (
-        statusError ? null : (
-          <p role="status">{t("Loading MCP servers…")}</p>
-        )
-      ) : servers.length === 0 ? (
-        <div className="settings-hint flex-col">
-          <p>{t("No MCP servers configured.")}</p>
-          <ConfigurationSources apiBase={apiBase} />
+      <div className="mcp-line mb-6">
+        <h2 className="settings-title">{t("MCP servers")}</h2>
+        <div className="mcp-actions">
+          {!browsing && (
+            <ConfigFileButton
+              path={layer?.path}
+              root={local ? root : undefined}
+              disabled={!layer}
+            />
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!writable || busy}
+            onClick={custom}
+          >
+            <Plus />
+            {t("Custom server")}
+          </Button>
         </div>
-      ) : (
-        <ul
-          className="settings-group flex flex-col"
-          aria-label={t("Configured MCP servers")}
-        >
-          {servers.map((server) => (
-            <li key={server.name} className="settings-row flex-wrap">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="break-all">{server.name}</h4>
-                  <Badge
-                    variant={
-                      server.state === "failed" ? "destructive" : "secondary"
-                    }
+      </div>
+      <div className="mcp-line mcp-switcher">
+        <div className="mcp-views">
+          <button
+            type="button"
+            disabled={busy}
+            aria-pressed={browsing}
+            onClick={() => setMarket(true)}
+          >
+            <Store size={16} />
+            {t("Service marketplace")}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            aria-pressed={!browsing}
+            onClick={() => setMarket(false)}
+          >
+            <Blocks size={16} />
+            {t("My servers")}
+            <span>{list?.length}</span>
+          </button>
+        </div>
+        <div className="mcp-tabs">
+          <button
+            type="button"
+            disabled={busy}
+            aria-pressed={!local}
+            onClick={() => changeScope(false)}
+          >
+            <Globe />
+            {t("Global")}
+          </button>
+          {(project || sessionId) && (
+            <button
+              type="button"
+              disabled={busy}
+              aria-pressed={local}
+              onClick={() => changeScope(true)}
+            >
+              <Folder />
+              {project?.name ?? t("Project")}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="mcp-line">
+        {!browsing && <code className="mcp-path">{layer?.path}</code>}
+        {local && root && project && layer && user ? (
+          <button
+            type="button"
+            className="mcp-trust"
+            data-trusted={writable}
+            disabled={busy}
+            aria-expanded={confirmTrust}
+            onClick={() => setConfirmTrust(!confirmTrust)}
+          >
+            <ShieldCheck size={15} />
+            {writable ? t("Trusted project") : t("Trust this project…")}
+          </button>
+        ) : (
+          (!browsing || local) && (
+            <small>
+              {local
+                ? t("Project settings are read-only.")
+                : t("Tool connections from your global configuration.")}
+            </small>
+          )
+        )}
+        {(!browsing || error) && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("Reload settings")}
+            disabled={busy}
+            onClick={reload}
+          >
+            <RefreshCw />
+          </Button>
+        )}
+      </div>
+      {confirmTrust && root && (
+        <div className="mcp-confirm mb-4 rounded-xl border p-4 text-sm">
+          <strong>
+            {writable
+              ? t("Stop trusting this project?")
+              : t("Trust this project?")}
+          </strong>
+          <code className="mcp-path">{root}</code>
+          <p className="my-3">
+            {writable
+              ? t(
+                  "Project settings will be ignored. Existing files and running processes will be kept.",
+                )
+              : t(
+                  "Review the configuration first. Settings in this directory and its subdirectories can start local MCP processes and run approved hooks.",
+                )}
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmTrust(false)}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => void changeTrust()}
+            >
+              {writable ? t("Stop trusting") : t("Trust this project")}
+            </Button>
+          </div>
+        </div>
+      )}
+      {layer?.disabledReason && !confirmTrust && (
+        <p className="settings-hint mb-3">
+          {t("This project is not trusted. Only global settings are active.")}
+        </p>
+      )}
+      {local && root && cwd && root !== cwd && (
+        <p className="settings-hint mb-3">
+          {t(
+            "Editing the project root. Nested settings may override it for this conversation.",
+          )}
+        </p>
+      )}
+      {!browsing && (
+        <details className="mb-4 text-xs text-muted-foreground">
+          <summary className="cursor-pointer">
+            {t("View configuration sources")}
+          </summary>
+          {layers?.map((item) => (
+            <p key={item.path}>
+              {t(
+                item.source === "user"
+                  ? "User configuration"
+                  : "Project configuration",
+              )}{" "}
+              {item.disabledReason && t("Disabled")}{" "}
+              <code className="select-text">{item.path}</code>
+            </p>
+          ))}
+        </details>
+      )}
+      {status.error && (
+        <p role="alert">
+          {status.error} {status.servers && t("Showing the previous status.")}
+        </p>
+      )}
+      {error && !edit && <p role="alert">{error}</p>}
+      {signIn &&
+        status.servers?.some(
+          (s) => s.name === signIn.name && s.loginState === "pending",
+        ) && (
+          <Button
+            size="sm"
+            variant="link"
+            onClick={() =>
+              void openUrlTarget({ kind: "url", url: signIn.url }).catch(() =>
+                setError(t("Could not open sign-in.")),
+              )
+            }
+          >
+            {t("Reopen sign-in for {0}", signIn.name)}
+          </Button>
+        )}
+      {browsing && (
+        <McpMarketplace
+          search={search}
+          setSearch={setSearch}
+          entries={configured}
+          servers={status.servers}
+          writable={writable}
+          pending={pending}
+          connect={(preset) => void connect(preset)}
+          manage={(name) => {
+            setMarket(false)
+            setExpanded(name)
+          }}
+          login={(name) => void perform(name, "login")}
+          custom={custom}
+        />
+      )}
+      {!browsing && !list && !status.error && (
+        <p role="status">{t("Loading MCP servers…")}</p>
+      )}
+      {!browsing && list?.length === 0 && (
+        <p className="settings-hint">{t("No MCP servers configured.")}</p>
+      )}
+      {!browsing && (
+        <ul aria-label={t("Configured MCP servers")}>
+          {list?.map((name) => {
+            const current = status.servers?.find(
+              (server) => server.name === name,
+            )
+            const base = inherited.get(name)
+            const own = entries.get(name)
+            const entry = configured.get(name) ?? {}
+            const preset = presetForUrl(entry.url)
+            const enabled = layer?.mcpServers
+              ? entry.enabled !== false
+              : current?.enabled !== false
+            const http =
+              entry.url !== undefined || current?.transport === "http"
+            const Icon = http ? Globe : Terminal
+            const show = expanded === name
+            const override = !!(base && own)
+            const loginPending = current?.loginState === "pending"
+            const authenticated = current?.authenticated === true
+            return (
+              <li className="mcp-server" key={name}>
+                <div className="mcp-line mcp-header">
+                  <button
+                    type="button"
+                    className="mcp-name"
+                    aria-expanded={show}
+                    onClick={() => setExpanded(show ? undefined : name)}
                   >
-                    {mcpStatusLabel(server, t)}
-                  </Badge>
-                  {server.required ? (
-                    <Badge variant="outline">{t("Required")}</Badge>
-                  ) : null}
+                    <span className="mcp-logo">
+                      {preset ? (
+                        <McpServiceIcon preset={preset} />
+                      ) : (
+                        <Icon size={20} />
+                      )}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="flex flex-wrap gap-2 items-center">
+                        <strong title={name}>
+                          {preset?.id === name ? preset.title : name}
+                        </strong>
+                        {local && layer?.mcpServers && (
+                          <Badge variant={override ? "outline" : "secondary"}>
+                            {override
+                              ? t("Project override")
+                              : base
+                                ? t("Inherited")
+                                : t("Project only")}
+                          </Badge>
+                        )}
+                        {entry.required && (
+                          <Badge variant="outline">{t("Required")}</Badge>
+                        )}
+                      </span>
+                      <span className="mcp-caption">
+                        <span
+                          data-ready={enabled && current?.state === "ready"}
+                        >
+                          {!enabled
+                            ? t("Disabled")
+                            : current
+                              ? mcpStatusLabel({ ...current, enabled }, t)
+                              : t("Not connected")}
+                        </span>
+                        {" · "}
+                        {http ? "HTTP" : t("Local process")}
+                        {enabled &&
+                          current?.state === "ready" &&
+                          ` · ${mcpToolCount(current.toolCount, t)}`}
+                        {authenticated && ` ${t("· Signed in")}`}
+                      </span>
+                    </span>
+                  </button>
+                  <div className="mcp-actions">
+                    {http && preset?.signIn !== false && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        aria-label={t(
+                          authenticated ? "Log out of {0}" : "Log in to {0}",
+                          name,
+                        )}
+                        disabled={
+                          busy || (!authenticated && (!enabled || loginPending))
+                        }
+                        onClick={() =>
+                          void perform(name, authenticated ? "logout" : "login")
+                        }
+                      >
+                        {authenticated ? t("Log out") : t("Log in")}
+                      </Button>
+                    )}
+                    {!scope.projectId && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("Reconnect {0}", name)}
+                        title={t("Reconnect")}
+                        disabled={busy || !enabled}
+                        onClick={() => void perform(name, "reconnect")}
+                      >
+                        <RefreshCw
+                          className={
+                            pending === `reconnect:${name}`
+                              ? "animate-spin"
+                              : ""
+                          }
+                        />
+                      </Button>
+                    )}
+                    {writable && !base && own && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={busy}
+                        aria-label={t("Edit {0}", name)}
+                        onClick={() => {
+                          clear()
+                          setEdit({ name, entry: own })
+                        }}
+                      >
+                        <Pencil />
+                      </Button>
+                    )}
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-checked={enabled}
+                      aria-label={t("Enable {0}", name)}
+                      disabled={busy || !writable}
+                      className="settings-switch"
+                      checked={enabled}
+                      onChange={() => {
+                        const next = { ...own }
+                        if (base && !enabled === (base.enabled !== false))
+                          delete next.enabled
+                        else next.enabled = !enabled
+                        void save(name, next)
+                      }}
+                    />
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-expanded={show}
+                      aria-label={t("Tools for {0}", name)}
+                      onClick={() => setExpanded(show ? undefined : name)}
+                    >
+                      <ChevronDown className={show ? "rotate-180" : ""} />
+                    </Button>
+                  </div>
                 </div>
-                <p>
-                  {server.transport === "http" ? "HTTP" : t("Local process")} ·{" "}
-                  {mcpToolCount(server.toolCount, t)}
-                  {server.authenticated ? ` ${t("· Signed in")}` : ""}
-                </p>
-                {server.loginState === "pending" ? (
+                {loginPending && (
                   <p role="status">
                     {t("Waiting for sign-in in your browser…")}
                   </p>
-                ) : server.loginState === "failed" ? (
+                )}
+                {current?.loginState === "failed" && (
                   <p role="alert">
                     {t("Sign-in failed. Try logging in again.")}
                   </p>
-                ) : null}
-                {server.error ? <p role="alert">{server.error}</p> : null}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {server.transport === "http" ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    aria-label={t(
-                      server.authenticated ? "Log out of {0}" : "Log in to {0}",
-                      server.name,
+                )}
+                {current?.error && <p role="alert">{current.error}</p>}
+                {show && (
+                  <>
+                    <McpTools
+                      key={JSON.stringify([
+                        entry.command,
+                        entry.args,
+                        entry.url,
+                        entry.cwd,
+                      ])}
+                      entry={entry}
+                      base={base}
+                      own={own ?? {}}
+                      catalog={current?.catalog}
+                      saving={!writable || busy}
+                      save={(next) => void save(name, next)}
+                      discover={async () =>
+                        (
+                          await client.request("mcp/discover", {
+                            name,
+                            ...scope,
+                          })
+                        ).tools
+                      }
+                    />
+                    {override && writable && (
+                      <div className="mcp-inherit">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void save(name, undefined)}
+                        >
+                          <Undo2 />
+                          {t("Restore inheritance")}
+                        </Button>
+                      </div>
                     )}
-                    disabled={
-                      pendingAction !== undefined ||
-                      (!server.authenticated &&
-                        (!server.enabled || server.loginState === "pending"))
-                    }
-                    onClick={() =>
-                      void perform(
-                        server.name,
-                        server.authenticated ? "logout" : "login",
-                      )
-                    }
-                  >
-                    {pendingAction?.name === server.name &&
-                    pendingAction.action !== "reconnect"
-                      ? t("Please wait…")
-                      : server.authenticated
-                        ? t("Log out")
-                        : t("Log in")}
-                  </Button>
-                ) : null}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={t("Reconnect {0}", server.name)}
-                  disabled={!server.enabled || pendingAction !== undefined}
-                  onClick={() => void perform(server.name, "reconnect")}
-                >
-                  {pendingAction?.name === server.name &&
-                  pendingAction.action === "reconnect"
-                    ? t("Connecting…")
-                    : t("Reconnect")}
-                </Button>
-              </div>
-            </li>
-          ))}
+                  </>
+                )}
+              </li>
+            )
+          })}
         </ul>
+      )}
+      {!browsing && (
+        <p className="mcp-note">
+          <Info size={15} />
+          {t(
+            "Native sessions use changes at the next step. Running calls continue. Restart external sessions to apply changes.",
+          )}
+        </p>
+      )}
+      {edit && layer && (
+        <McpEditor
+          path={layer.path}
+          projectName={local ? project?.name : undefined}
+          existingNames={names}
+          edit={edit}
+          error={error}
+          saving={busy}
+          close={() => {
+            clear()
+            setEdit(undefined)
+          }}
+          save={(name, value) => void save(name, value)}
+        />
       )}
     </>
   )

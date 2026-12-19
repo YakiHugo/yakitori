@@ -1,0 +1,143 @@
+.mcp-switcher {
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.mcp-views,
+.mcp-views button,
+.mcp-filters,
+.mcp-market-search,
+.mcp-service-line {
+  display: flex;
+  align-items: center;
+}
+.mcp-views {
+  gap: 22px;
+}
+.mcp-views button {
+  gap: 7px;
+  padding: 12px 0;
+  margin-bottom: -1px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  border-bottom: 2px solid transparent;
+}
+.mcp-views span {
+  border-radius: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  background: var(--muted);
+}
+.mcp-views button[aria-pressed="true"] {
+  border-color: currentColor;
+  color: var(--foreground);
+}
+.mcp-market-search {
+  color: var(--muted-foreground);
+  gap: 9px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  margin-top: 12px;
+}
+.mcp-market-search:focus-within {
+  border-color: var(--ring);
+}
+.mcp-market-search input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  padding: 10px 0;
+  outline: none;
+  color: var(--foreground);
+}
+.mcp-filters {
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-block: 14px 18px;
+}
+.mcp-filters button {
+  font-size: 12px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+}
+.mcp-filters button:hover {
+  background: var(--muted);
+}
+.mcp-filters button[aria-pressed="true"] {
+  background: var(--foreground);
+  color: var(--background);
+}
+.mcp-market-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr));
+  gap: 14px;
+}
+.mcp-service {
+  padding: 17px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.mcp-service-line {
+  gap: 10px;
+}
+.mcp-service .mcp-logo {
+  background: var(--muted);
+  border: none;
+  height: 40px;
+  width: 40px;
+  border-radius: 11px;
+}
+.mcp-service strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.mcp-service small,
+.mcp-market-footer {
+  display: block;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.mcp-service-line small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+}
+.mcp-service button {
+  font-size: 12px;
+  height: 29px;
+  border-radius: 999px;
+}
+.mcp-service .mcp-added {
+  color: light-dark(#15704e, #77daac);
+  background: color-mix(in oklab, currentColor 9%, transparent);
+}
+.mcp-service p {
+  font-size: 13px;
+  line-height: 1.55;
+  flex: 1;
+  margin: 14px 0 10px;
+}
+.mcp-market-footer {
+  margin-block: 20px;
+  text-align: center;
+}
+@container settings (width < 540px) {
+  .mcp-line.mcp-switcher {
+    flex-direction: column-reverse;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .mcp-service {
+    padding: 14px;
+  }
+  .mcp-filters button {
+    padding-inline: 8px;
+  }
+}
