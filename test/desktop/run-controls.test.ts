@@ -31,6 +31,7 @@ const initial: DesktopActivity = {
   keepAwake: true,
   confirmQuit: "active",
   quitShortcut: "single",
+  developerTools: false,
 }
 const key = {
   key: "q",

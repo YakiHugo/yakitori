@@ -13,7 +13,7 @@ export type DesktopTask = Readonly<{
 
 export type DesktopActivity = Pick<
   Preferences,
-  "keepAwake" | "confirmQuit" | "quitShortcut"
+  "keepAwake" | "confirmQuit" | "quitShortcut" | "developerTools"
 > &
   Readonly<{
     type: "desktop_activity"
@@ -26,6 +26,7 @@ export function isDesktopActivity(value: unknown): value is DesktopActivity {
   return (
     activity.type === "desktop_activity" &&
     typeof activity.keepAwake === "boolean" &&
+    typeof activity.developerTools === "boolean" &&
     isQuitConfirmation(activity.confirmQuit) &&
     isQuitShortcut(activity.quitShortcut) &&
     Array.isArray(activity.tasks) &&

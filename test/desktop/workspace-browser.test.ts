@@ -130,7 +130,10 @@ beforeEach(() => {
   vi.mocked(clipboard.writeText).mockClear()
 })
 
-function setup(menuLabels?: typeof englishMenuLabels) {
+function setup(
+  menuLabels?: typeof englishMenuLabels,
+  developerToolsEnabled = () => false,
+) {
   const mainFrame = {}
   const sent = vi.fn()
   const webContents = Object.assign(new EventEmitter(), {
@@ -150,6 +153,7 @@ function setup(menuLabels?: typeof englishMenuLabels) {
   })
   const controller = registerWorkspaceBrowser(
     window as unknown as BrowserWindow,
+    developerToolsEnabled,
   )
   const browser = {
     ...controller,
@@ -626,7 +630,8 @@ it("retires tabs on renderer navigation while preserving the window's menu langu
 })
 
 it("forwards only recognized workspace shortcuts from a remote page", () => {
-  const { call, sent } = setup()
+  let developerTools = true
+  const { call, sent } = setup(undefined, () => developerTools)
   call("create", { tabId: "a", url: "https://example.com" })
   const view = electron.views[0]
   if (!view) throw new Error("Missing page")
@@ -655,6 +660,8 @@ it("forwards only recognized workspace shortcuts from a remote page", () => {
   }
   sent.mockClear()
   event.preventDefault.mockClear()
+  developerTools = false
+  view.webContents.emit("before-input-event", event, { ...input, key: "p" })
   view.webContents.emit("before-input-event", event, { ...input, key: "x" })
   view.webContents.emit("before-input-event", event, {
     ...input,
