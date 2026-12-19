@@ -87,7 +87,10 @@ import {
   createSessionTurnFactory,
   resolveSessionMcpServers,
 } from "./session-turn-factory.ts"
-import { resolveProjectConfigRoot } from "./session-workspace.ts"
+import {
+  registeredProjectRoots,
+  resolveProjectConfigRoot,
+} from "./session-workspace.ts"
 import {
   createSqliteProjectStore,
   type ProjectStore,
@@ -277,8 +280,21 @@ export async function createYakitoriApplication(
         return result
       },
       writeValue: async (input) => {
+        const store =
+          input.cwd === undefined
+            ? userConfig
+            : createSessionUserConfig(
+                await resolveProjectConfigRoot(projectStore, input.cwd),
+              )
+        const result = await store.writeValue(
+          input.remove && !input.project && input.keyPath[0] === "mcp_servers"
+            ? {
+                ...input,
+                projectRoots: await registeredProjectRoots(projectStore),
+              }
+            : input,
+        )
         if (input.cwd === undefined) {
-          const result = await userConfig.writeValue(input)
           if (input.keyPath[0] === "preferences") {
             preferences = result.configuration.preferences
             publishActivity?.()
@@ -290,12 +306,7 @@ export async function createYakitoriApplication(
               input.keyPath[1] === computerUseServerName)
           )
             await computerPreview?.stopAll()
-          await publishSessionConfigurations()
-          broadcastNotification(configChangedMethod, {})
-          return result
         }
-        const root = await resolveProjectConfigRoot(projectStore, input.cwd)
-        const result = await createSessionUserConfig(root).writeValue(input)
         await publishSessionConfigurations()
         broadcastNotification(configChangedMethod, {})
         return result

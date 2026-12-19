@@ -18,15 +18,22 @@ export async function resolveProjectConfigRoot(
   projectId?: string,
 ): Promise<string> {
   const canonicalCwd = await realpath(cwd)
-  if (projectId !== undefined) {
-    const project = await projectStore.readProject(projectId)
-    const root =
-      project === undefined
-        ? undefined
-        : await closestRoot(project.roots, canonicalCwd)
-    return root ?? canonicalCwd
-  }
+  const roots =
+    projectId === undefined
+      ? await registeredProjectRoots(projectStore)
+      : await canonicalProjectRoots(
+          (await projectStore.readProject(projectId))?.roots ?? [],
+        )
+  return (
+    roots
+      .filter((root) => containsDirectory(root, canonicalCwd))
+      .sort((left, right) => right.length - left.length)[0] ?? canonicalCwd
+  )
+}
 
+export async function registeredProjectRoots(
+  projectStore: ProjectStore,
+): Promise<readonly string[]> {
   const roots: string[] = []
   let cursor: string | undefined
   do {
@@ -37,13 +44,10 @@ export async function resolveProjectConfigRoot(
     roots.push(...page.projects.flatMap((project) => project.roots))
     cursor = page.nextCursor
   } while (cursor !== undefined)
-  return (await closestRoot(roots, canonicalCwd)) ?? canonicalCwd
+  return canonicalProjectRoots([...new Set(roots)])
 }
 
-async function closestRoot(
-  roots: readonly string[],
-  cwd: string,
-): Promise<string | undefined> {
+async function canonicalProjectRoots(roots: readonly string[]) {
   const canonicalRoots = await Promise.all(
     roots.map(async (root) => {
       try {
@@ -64,8 +68,5 @@ async function closestRoot(
       }
     }),
   )
-  return canonicalRoots
-    .filter((root) => root !== undefined)
-    .filter((root) => containsDirectory(root, cwd))
-    .sort((left, right) => right.length - left.length)[0]
+  return canonicalRoots.filter((root) => root !== undefined)
 }

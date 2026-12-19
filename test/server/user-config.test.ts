@@ -6,6 +6,7 @@ import {
   realpath,
   rename,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -29,6 +30,102 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 })
 
 describe("user config", () => {
+  it("can create and remove a project override without copying inherited connection details or losing comments", async () => {
+    await withConfigPath(async (configPath) => {
+      const root = dirname(configPath)
+      const path = join(root, ".yakitori", "config.toml")
+      const store = createUserConfigStore({ configPath, workspaceRoot: root })
+      const source = `# Notes\n[projects."${root}"]\ntrust_level = "trusted"\n[mcp_servers.docs]\ncommand = "test" # retained\n`
+      await writeFile(configPath, source)
+      const read = () => store.readSnapshot({ cwd: root, includeMcp: true })
+      const [user, project] = (await read()).layers
+      if (!user || !project) throw new Error("Missing layers")
+      const edit = {
+        cwd: root,
+        project: { expectedUserVersion: user.version },
+        keyPath: ["mcp_servers", "docs"],
+        expectedVersion: project.version,
+      }
+      const saved = await store.writeValue({
+        ...edit,
+        value: { disabled_tools: ["write"] },
+      })
+      expect(saved.configuration.mcpServers?.docs).toMatchObject({
+        command: "test",
+        disabledTools: ["write"],
+      })
+      expect(parse(await readFile(path, "utf8"))).toEqual({
+        mcp_servers: { docs: { disabled_tools: ["write"] } },
+      })
+      expect(await readFile(configPath, "utf8")).toBe(source)
+      await expect(
+        store.writeValue({ ...edit, remove: true }),
+      ).rejects.toBeInstanceOf(ConfigVersionConflictError)
+      const current = `# keep this\ninstructions = "one" # local\n${await readFile(path, "utf8")}`
+      await writeFile(path, current)
+      const version = (await read()).layers[1]?.version
+      if (!version) throw new Error("Missing project layer")
+      const restored = await store.writeValue({
+        ...edit,
+        expectedVersion: version,
+        remove: true,
+      })
+      expect(restored.configuration.mcpServers?.docs).toEqual({
+        command: "test",
+      })
+      expect(await readFile(path, "utf8")).toContain(
+        '# keep this\ninstructions = "one" # local',
+      )
+      await store.writeValue({
+        keyPath: ["mcp_servers", "docs", "enabled"],
+        value: false,
+      })
+      expect(await readFile(configPath, "utf8")).toContain(
+        'command = "test" # retained',
+      )
+      await expect(
+        store.writeValue({
+          ...edit,
+          expectedVersion: restored.layers[1]?.version ?? "",
+          value: { enabled: true },
+        }),
+      ).rejects.toBeInstanceOf(ConfigVersionConflictError)
+    })
+  })
+
+  it("refuses untrusted, invalid and redirected project writes before replacing files", async () => {
+    await withConfigPath(async (configPath) => {
+      const root = dirname(configPath),
+        dir = join(root, ".yakitori")
+      const store = createUserConfigStore({ configPath, workspaceRoot: root })
+      const write = async (value: unknown) => {
+        const { layers } = await store.readSnapshot({
+          cwd: root,
+          includeMcp: true,
+        })
+        return store.writeValue({
+          keyPath: ["mcp_servers", "docs"],
+          value,
+          cwd: root,
+          expectedVersion: layers[1]?.version ?? "",
+          project: { expectedUserVersion: layers[0]?.version ?? "" },
+        })
+      }
+      await writeFile(configPath, "# untrusted\n")
+      await expect(write({ command: "unsafe" })).rejects.toThrow(/not trusted/)
+      await writeFile(
+        configPath,
+        `[projects."${root}"]\ntrust_level = "trusted"\n`,
+      )
+      await expect(write({ url: "file:///invalid" })).rejects.toThrow(/HTTP/)
+      await mkdir(join(root, "other"))
+      await symlink(join(root, "other"), dir)
+      await expect(write({ command: "unsafe" })).rejects.toThrow(/symbolic/)
+      await expect(
+        readFile(join(root, "other", "config.toml")),
+      ).rejects.toMatchObject({ code: "ENOENT" })
+    })
+  })
   it("persists disabled usage sources and rejects unknown source IDs before writing", async () => {
     await withConfigPath(async (configPath) => {
       const store = createUserConfigStore({ configPath })

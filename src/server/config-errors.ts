@@ -11,7 +11,11 @@ export type ConfigTextRange = Readonly<{
 // Configuration failures are actionable input errors. Unexpected exceptions and
 // filesystem failures retain their original identity for the host error boundary.
 export class ConfigurationError extends Error {
-  readonly code: "syntax" | "invalid_value" | "unknown_field"
+  readonly code:
+    | "syntax"
+    | "invalid_value"
+    | "unknown_field"
+    | "dependent_override"
   readonly path?: string
   readonly range?: ConfigTextRange
   readonly keyPath?: string
@@ -19,7 +23,7 @@ export class ConfigurationError extends Error {
   constructor(
     message: string,
     options: ErrorOptions & {
-      code?: "syntax" | "invalid_value" | "unknown_field"
+      code?: ConfigurationError["code"]
       path?: string
       range?: ConfigTextRange
       keyPath?: string

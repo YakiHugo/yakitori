@@ -1107,9 +1107,10 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
         throw invalidParams("cwd must be a string when provided.")
       }
       return {
-        result: await context.userConfig.readSnapshot(
-          record.cwd === undefined ? {} : { cwd: record.cwd },
-        ),
+        result: await context.userConfig.readSnapshot({
+          ...(record.cwd === undefined ? {} : { cwd: record.cwd }),
+          ...(record.includeMcp === true ? { includeMcp: true } : {}),
+        }),
       }
     },
   },
@@ -1142,9 +1143,36 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
       if (record.cwd !== undefined && typeof record.cwd !== "string") {
         throw invalidParams("cwd must be a string when provided.")
       }
+      let project: { expectedUserVersion: string } | undefined
+      if (
+        record.projectId !== undefined ||
+        record.expectedUserVersion !== undefined
+      ) {
+        if (
+          typeof record.projectId !== "string" ||
+          typeof record.expectedUserVersion !== "string" ||
+          !record.cwd
+        )
+          throw invalidParams(
+            "Project edits require a project, root and user configuration version.",
+          )
+        const selected = await requireProjectStore(
+          context,
+          "config/write",
+        ).readProject(record.projectId)
+        if (!selected?.roots.includes(record.cwd))
+          throw invalidParams(
+            "The selected directory is not a registered project root.",
+          )
+        project = { expectedUserVersion: record.expectedUserVersion }
+      }
+      if (record.remove !== undefined && typeof record.remove !== "boolean")
+        throw invalidParams("remove must be a boolean.")
       const result = await context.userConfig.writeValue({
         keyPath: record.keyPath as string[],
         value: record.value,
+        ...(project ? { project } : {}),
+        ...(record.remove ? { remove: true } : {}),
         ...(record.expectedVersion === undefined
           ? {}
           : { expectedVersion: record.expectedVersion }),
