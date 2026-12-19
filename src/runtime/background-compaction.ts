@@ -59,13 +59,18 @@ export class CompactionPreparation {
 // tool results stay in the append-only tail, byte-for-byte, until checkpoint.
 export function canCompactPrefix(
   prefix: readonly ResponseItemEnvelope[],
+  purpose: "speculative" | "foreground" = "speculative",
 ): boolean {
   const pending = new Set<string>()
-  let hasCompletedTools = false
+  let hasWork = false
   for (const { item } of prefix) {
     if (item.role === "compaction" && item.mode === "opaque") return false
     if (item.role === "assistant") {
       for (const block of item.content) {
+        // A required summary can consume earlier answers on their own.
+        // Plain conversation still must not trigger a speculative request.
+        if (purpose === "foreground" && block.type === "text" && block.text)
+          hasWork = true
         if (block.type === "tool_call") {
           if (pending.has(block.id)) return false
           pending.add(block.id)
@@ -73,10 +78,10 @@ export function canCompactPrefix(
       }
     } else if (item.role === "tool") {
       if (!pending.delete(item.toolCallId)) return false
-      hasCompletedTools = true
+      hasWork = true
     }
   }
-  return hasCompletedTools && pending.size === 0
+  return hasWork && pending.size === 0
 }
 
 export function createBackgroundCompaction(

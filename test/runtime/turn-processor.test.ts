@@ -4762,6 +4762,54 @@ describe("Turn processor", () => {
     }
   })
 
+  it("summarizes earlier text without consuming the first file read", async () => {
+    const provider = createFauxProvider([
+      {
+        content: [{ type: "text", text: "old answer ".repeat(3000) }],
+        usage: { activeContextTokens: 20_000 },
+      },
+      {
+        stopReason: ModelStopReason.ToolUse,
+        content: [
+          {
+            type: "tool_call",
+            id: "first_read",
+            name: "read_file",
+            input: { path: "result.txt" },
+          },
+        ],
+        usage: { activeContextTokens: 30_001 },
+      },
+      {
+        assertRequest(request) {
+          expect(request.compaction).toBe("local")
+        },
+        content: [{ type: "text", text: "earlier answer summarized" }],
+      },
+      { content: [{ type: "text", text: "done" }] },
+    ])
+    const runtime = await createRuntime(provider.stream, createToolRegistry(), {
+      approvalPolicy: "auto_file_tools",
+      modelContextWindowTokens: 60_000,
+      modelAutoCompactTokenLimit: 30_000,
+    })
+    await writeFile(join(runtime.root, "result.txt"), "fresh observation")
+    const thread = await runtime.createThread()
+    for (const text of ["Explain the design.", "Read the result."]) {
+      await thread.startIfIdle({
+        content: inputFixture([{ type: "text", text }]),
+      })
+      await expect.poll(() => thread.status).toBe("idle")
+      expect(thread.agentStatus).toMatchObject({ completed: expect.any(String) })
+    }
+    expect(
+      provider.requests[2]?.messages.some((message) => message.role === "tool"),
+    ).toBe(false)
+    const next = JSON.stringify(provider.requests[3]?.messages)
+    expect(next).toContain("earlier answer summarized")
+    expect(next).toContain("fresh observation")
+  })
+
   it("applies tool-result visibility limits to compaction sources", async () => {
     const hiddenTail = "hidden tool output ".repeat(2_000)
     const oldText = "old context ".repeat(3_000)

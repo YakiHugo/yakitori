@@ -282,7 +282,7 @@ export function rejectedInputPrefix(
   const anchor = history.findIndex(({ id }) => id === sampledThrough)
   if (anchor < 0) return
   const sampled = history.slice(0, anchor + 1)
-  if (canCompactPrefix(sampled)) return sampled
+  if (canCompactPrefix(sampled, "foreground")) return sampled
 }
 
 // Keep the latest complete exchange verbatim when there is earlier work to
@@ -308,7 +308,8 @@ function localCheckpointPrefix(input: CompactionRunInput) {
   }
   const tail = history.slice(start)
   const prefix = history.slice(0, start)
-  if (!canCompactPrefix(tail) || !canCompactPrefix(prefix)) return history
+  if (!canCompactPrefix(tail) || !canCompactPrefix(prefix, "foreground"))
+    return history
   const tokens = estimateHistoryTokens(
     tail.map(({ item }) => item),
     input.step.imageTokenEstimator,
