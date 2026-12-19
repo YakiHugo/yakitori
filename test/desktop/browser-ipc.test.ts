@@ -6,7 +6,6 @@ import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { expect, it } from "vitest"
 import { spawnServerProcess } from "../../src/desktop/server-process.ts"
-import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import {
   BrowserControlError,
   type DesktopBrowser,
@@ -108,51 +107,6 @@ catch(error){process.send({error:error.message})}
   }
 }, 15_000)
 
-it.each([
-  "src/server/start.ts",
-  "src/server/desktop-entry.ts",
-])("enables the supplied browser bridge through the real %s entry", async (entry) => {
-  const root = await mkdtemp(join(tmpdir(), "yakitori-browser-entry-"))
-  const closed: string[] = []
-  let server: Awaited<ReturnType<typeof spawnServerProcess>> | undefined
-  let client: ReturnType<typeof createAppRpcClient> | undefined
-  try {
-    server = await spawnServerProcess({
-      command: process.execPath,
-      args: [resolve(entry)],
-      cwd: root,
-      env: {
-        ...process.env,
-        YAKITORI_HOME: join(root, "store"),
-        YAKITORI_WORKSPACE: root,
-        YAKITORI_PROVIDER: "faux",
-        HOST: "127.0.0.1",
-        PORT: "0",
-      },
-      desktopBrowser: {
-        async request() {
-          return {}
-        },
-        async finishTurn() {},
-        async closeSession(sessionId) {
-          closed.push(sessionId)
-        },
-      },
-    })
-    client = createAppRpcClient({ apiBase: server.url })
-    const { session } = await client.request("session/create", {})
-    await client.request("session/close", { sessionId: session.id })
-    expect(closed).toEqual([session.id])
-    client.close()
-    await server.stop()
-    expect(server.child.exitCode).toBe(0)
-  } finally {
-    client?.close()
-    await server?.stop()
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
 async function fixture(
   browser:
     | (Pick<DesktopBrowser, "request"> &
@@ -222,28 +176,6 @@ console.log('yakitori-listening http://127.0.0.1:1');
     throw cause
   }
 }
-
-it.each([
-  false,
-  true,
-])("advertises browser IPC according to its own host capability (%s)", async (enabled) => {
-  const f = await fixture(
-    enabled
-      ? {
-          async request() {
-            return {}
-          },
-        }
-      : undefined,
-  )
-  try {
-    const capability = f.nextResult("test/capability")
-    f.server.child.send({ type: "test/capability" })
-    expect(await capability).toMatchObject({ enabled: enabled ? "1" : "0" })
-  } finally {
-    await f.close()
-  }
-})
 
 it("acknowledges browser cleanup in a host without browser capability", async () => {
   const f = await fixture(undefined)

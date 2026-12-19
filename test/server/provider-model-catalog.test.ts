@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
+import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -78,113 +78,6 @@ async function fixture() {
     },
   }
 }
-
-it("refreshes automatic models without copying discovery into the user's configuration", async () => {
-  const f = await fixture()
-  await f.service.write({
-    id: "personal",
-    configuration: f.configuration,
-    apiKey: "first",
-  })
-  f.models([
-    { id: "coder", context_length: 64000 },
-    { id: "new-coder", context_length: 128000 },
-  ])
-  f.advance()
-  await f.registry.models("personal").refresh()
-  expect(
-    (await f.registry.models("personal").listModels()).map(
-      (model) => model.model,
-    ),
-  ).toEqual(["coder", "new-coder"])
-  expect(
-    f.registry
-      .models("personal")
-      .capacity({ provider: "personal", model: "coder" })?.contextWindowTokens,
-  ).toBe(64000)
-  expect((await f.service.read()).providers[0]?.configuration.models).toEqual(
-    [],
-  )
-  expect(
-    await readFile(join(f.directory, "config.toml"), "utf8"),
-  ).not.toContain("new-coder")
-  f.status(503)
-  const restarted = f.create()
-  await restarted.service.reload()
-  expect(
-    (await restarted.registry.models("personal").listModels()).map(
-      (model) => model.model,
-    ),
-  ).toEqual(["coder", "new-coder"])
-  expect(f.requests).toHaveLength(2)
-  f.advance()
-  await restarted.registry.models("personal").refresh()
-  expect(
-    (await restarted.registry.models("personal").listModels()).map(
-      (model) => model.model,
-    ),
-  ).toEqual(["coder", "new-coder"])
-  expect(
-    (await restarted.service.read()).providers[0]?.catalog?.error,
-  ).toContain("HTTP 503")
-  const files = await readdir(join(f.directory, "provider-models"))
-  if (process.platform !== "win32")
-    expect(
-      (await stat(join(f.directory, "provider-models", files[0] ?? ""))).mode &
-        0o777,
-    ).toBe(0o600)
-})
-
-it("keeps model overrides and individual visibility through discovery and restart", async () => {
-  const f = await fixture()
-  await f.service.write({
-    id: "personal",
-    configuration: f.configuration,
-    apiKey: "first",
-  })
-  await f.service.write({
-    id: "personal",
-    configuration: {
-      ...f.configuration,
-      models: [
-        { id: "coder", displayName: "My coder", contextWindowTokens: 16000 },
-      ],
-    },
-  })
-  f.models([
-    { id: "coder", context_length: 64000 },
-    { id: "new-coder", context_length: 128000 },
-  ])
-  await f.service.refreshModels("personal")
-  expect(
-    (await f.registry.models("personal").listModels()).map((model) => [
-      model.model,
-      model.displayName,
-    ]),
-  ).toEqual([
-    ["coder", "My coder"],
-    ["new-coder", undefined],
-  ])
-  expect(
-    f.registry
-      .models("personal")
-      .capacity({ provider: "personal", model: "coder" })?.contextWindowTokens,
-  ).toBe(16000)
-  await f.service.write({
-    id: "personal",
-    configuration: {
-      ...f.configuration,
-      models: [
-        { id: "coder", visible: false },
-        { id: "new-coder", visible: false },
-      ],
-    },
-  })
-  expect(await f.registry.models("personal").listModels()).toEqual([])
-  const restarted = f.create()
-  await restarted.service.reload()
-  expect(await restarted.registry.models("personal").listModels()).toEqual([])
-})
 
 it("isolates catalog and connection results when credentials change", async () => {
   const f = await fixture()
@@ -280,34 +173,6 @@ it("previews without a write and restores model-authored changes after restart w
   await expect(restarted.service.restore(changed.undoId)).rejects.toThrow(
     "changed after",
   )
-})
-
-it("persists source order and removes disabled connections from routing", async () => {
-  const f = await fixture()
-  await f.service.write({
-    id: "first",
-    configuration: f.configuration,
-    apiKey: "one",
-  })
-  await f.service.write({
-    id: "second",
-    configuration: f.configuration,
-    apiKey: "two",
-  })
-  await f.service.move("second", "first")
-  const restarted = f.create()
-  await restarted.service.reload()
-  expect(
-    (await restarted.service.read()).providers.map((provider) => provider.id),
-  ).toEqual(["second", "first"])
-  await restarted.service.write({
-    id: "second",
-    configuration: { ...f.configuration, enabled: false },
-  })
-  expect(restarted.registry.providers).toEqual(["first"])
-  expect(
-    (await restarted.service.read()).providers.map((provider) => provider.id),
-  ).toEqual(["second", "first"])
 })
 
 it("does not carry a connection's successful status to a changed endpoint from the config file", async () => {

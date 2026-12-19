@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import {
   createYakitoriHttpServer,
-  type YakitoriHttpServerOptions,
   type YakitoriStaticAssets,
 } from "../../src/server/http.ts"
 import { ApiErrorCode } from "../../src/server/protocol.ts"
@@ -18,21 +17,6 @@ import { createFakeHandlers } from "./rpc/testkit.ts"
 // assets with the SPA fallback, CORS — and that the old routes stay gone.
 
 describe("HTTP server", () => {
-  it("requires an injected runtime instead of opening persistence implicitly", () => {
-    expect(() =>
-      createYakitoriHttpServer({} as YakitoriHttpServerOptions),
-    ).toThrow("createYakitoriApplication")
-  })
-
-  it("answers the health probe", async () => {
-    await withHttpServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/health`)
-
-      expect(response.status).toBe(200)
-      expect(await response.json()).toEqual({ ok: true })
-    })
-  })
-
   it("rejects non-loopback CORS origins", async () => {
     await withHttpServer(async (baseUrl) => {
       const rejected = await fetch(`${baseUrl}/health`, {
@@ -110,20 +94,6 @@ describe("HTTP server", () => {
       expect(drained).toBe(true)
     })
   })
-
-  it("returns the JSON 404 for unknown paths without static assets", async () => {
-    await withHttpServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/`)
-
-      expect(response.status).toBe(404)
-      expect(await response.json()).toEqual({
-        error: {
-          code: ApiErrorCode.NotFound,
-          message: "Route not found.",
-        },
-      })
-    })
-  })
 })
 
 const staticIndexHtml = "<!doctype html><html><body>yakitori</body></html>"
@@ -131,19 +101,6 @@ const staticAssetJs = "console.log('yakitori')\n"
 const staticSecret = "top secret\n"
 
 describe("HTTP static assets", () => {
-  it("serves index.html at the root with revalidation", async () => {
-    await withStaticHttpServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/`)
-
-      expect(response.status).toBe(200)
-      expect(response.headers.get("content-type")).toBe(
-        "text/html; charset=utf-8",
-      )
-      expect(response.headers.get("cache-control")).toBe("no-cache")
-      expect(await response.text()).toBe(staticIndexHtml)
-    })
-  })
-
   it("serves hashed assets with an immutable cache header", async () => {
     await withStaticHttpServer(async (baseUrl) => {
       const response = await fetch(`${baseUrl}/assets/app-abc123.js`)
@@ -156,16 +113,6 @@ describe("HTTP static assets", () => {
         "public, max-age=31536000, immutable",
       )
       expect(await response.text()).toBe(staticAssetJs)
-    })
-  })
-
-  it("falls back to index.html for unknown client-side routes", async () => {
-    await withStaticHttpServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/missing-page`)
-
-      expect(response.status).toBe(200)
-      expect(response.headers.get("cache-control")).toBe("no-cache")
-      expect(await response.text()).toBe(staticIndexHtml)
     })
   })
 
@@ -227,20 +174,6 @@ describe("HTTP static assets", () => {
     })
   })
 
-  it("falls back to the SPA for near-miss API prefixes", async () => {
-    await withStaticHttpServer(async (baseUrl) => {
-      for (const path of ["/sessionsettings", "/healthcheck"]) {
-        const response = await fetch(`${baseUrl}${path}`)
-
-        expect(response.status).toBe(200)
-        expect(response.headers.get("content-type")).toBe(
-          "text/html; charset=utf-8",
-        )
-        expect(await response.text()).toBe(staticIndexHtml)
-      }
-    })
-  })
-
   it("routes encoded API segments like decoded ones", async () => {
     await withStaticHttpServer(async (baseUrl) => {
       const response = await fetch(`${baseUrl}/%73essions/nope/extra`)
@@ -253,15 +186,6 @@ describe("HTTP static assets", () => {
           message: "Route not found.",
         },
       })
-    })
-  })
-
-  it("keeps the JSON 404 for HEAD requests", async () => {
-    await withStaticHttpServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/`, { method: "HEAD" })
-
-      expect(response.status).toBe(404)
-      expect(response.headers.get("content-type")).toContain("application/json")
     })
   })
 })

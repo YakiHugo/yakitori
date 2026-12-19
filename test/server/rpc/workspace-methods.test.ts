@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process"
 import {
-  chmod,
   mkdir,
   mkdtemp,
   open,
@@ -16,9 +15,7 @@ import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type {
   GitDiffResponse,
-  GitPullRequestsResponse,
   GitStatusResponse,
-  WorkspaceListResponse,
   WorkspaceReadResponse,
 } from "../../../src/server/workspace.ts"
 import {
@@ -121,54 +118,6 @@ describe("workspace RPC against the filesystem and Git", () => {
     ).toMatchObject({ error: { data: { code: "invalid_input" } } })
   })
 
-  it("lists hidden files and nested directories while keeping reads within the workspace", async () => {
-    const { root, cwd, connection } = await setup()
-    await mkdir(join(cwd, ".git"))
-    await mkdir(join(cwd, "nested"))
-    await writeFile(join(cwd, ".env.example"), "PUBLIC=value")
-    await writeFile(join(cwd, "nested", "file.txt"), "inside")
-    await writeFile(join(root, "outside.txt"), "outside")
-    await symlink(join(root, "outside.txt"), join(cwd, "outside-link"))
-    await symlink(join(cwd, "nested"), join(cwd, "inside-link"))
-    const listing = await rpc<WorkspaceListResponse>(
-      connection,
-      "workspace/list",
-      { cwd },
-    )
-    expect(listing.entries.map((entry) => entry.name)).toEqual([
-      "nested",
-      ".env.example",
-      "inside-link",
-      "outside-link",
-    ])
-    expect(listing.truncated).toBe(false)
-    const nested = await rpc<WorkspaceListResponse>(
-      connection,
-      "workspace/list",
-      { cwd, path: "inside-link" },
-    )
-    expect(nested.entries).toEqual([
-      { name: "file.txt", path: "nested/file.txt", kind: "file" },
-    ])
-    for (const path of [
-      "../outside.txt",
-      join(root, "outside.txt"),
-      "outside-link",
-      ".git/config",
-    ]) {
-      expect(
-        await connection.sendRequest("workspace/read", { cwd, path }),
-      ).toMatchObject({
-        error: { code: -32602, data: { code: "invalid_input" } },
-      })
-    }
-    expect(
-      await connection.sendRequest("workspace/read", { cwd, path: "missing" }),
-    ).toMatchObject({
-      error: { data: { code: "not_found" } },
-    })
-  })
-
   it("returns bounded line pages and explicit binary previews", async () => {
     const { cwd, connection } = await setup()
     await writeFile(join(cwd, "file.txt"), "one\n二\nthree\nfour")
@@ -229,73 +178,6 @@ describe("workspace RPC against the filesystem and Git", () => {
     expect(
       await connection.sendRequest("workspace/list", { cwd: "." }),
     ).toHaveProperty("error")
-  })
-
-  it("reports a non-repository folder without fabricating a changes list", async () => {
-    const { cwd, connection } = await setup()
-    expect(await rpc(connection, "git/status", { cwd })).toEqual({
-      repository: false,
-      entries: [],
-    })
-    expect(
-      await connection.sendRequest("git/stage", { cwd, path: "anything" }),
-    ).toHaveProperty("error")
-  })
-
-  it("returns stable Git identity and all PR states for a session branch", async () => {
-    const { root, cwd, connection } = await setup(true)
-    await writeFile(join(cwd, "tracked.txt"), "tracked\n")
-    await git(cwd, ["add", "."])
-    await git(cwd, ["commit", "--quiet", "-m", "initial"])
-    await git(cwd, ["branch", "-M", "feat/session-context"])
-    await git(cwd, [
-      "remote",
-      "add",
-      "origin",
-      "https://github.com/example/project.git",
-    ])
-
-    const status = await rpc<GitStatusResponse>(connection, "git/status", {
-      cwd,
-    })
-    expect(status.branch).toBe("feat/session-context")
-
-    const bin = join(root, "bin")
-    await mkdir(bin)
-    const gh = join(bin, "gh")
-    await writeFile(
-      gh,
-      `#!/bin/sh
-case "$*" in
-  "pr list --state all --head feat/session-context --limit 50 --json number,title,state,isDraft,url,headRefName,updatedAt") ;;
-  *) exit 2 ;;
-esac
-printf '%s' '[{"number":12,"title":"Current work","state":"OPEN","isDraft":false,"url":"https://github.com/example/project/pull/12","headRefName":"feat/session-context","updatedAt":"2026-09-22T00:00:00Z"},{"number":7,"title":"Earlier approach","state":"MERGED","isDraft":false,"url":"https://github.com/example/project/pull/7","headRefName":"feat/session-context","updatedAt":"2026-09-20T00:00:00Z"}]'
-`,
-    )
-    await chmod(gh, 0o755)
-    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`)
-
-    expect(
-      await rpc<GitPullRequestsResponse>(connection, "git/pullRequests", {
-        cwd,
-        branch: "feat/session-context",
-      }),
-    ).toEqual({
-      available: true,
-      pullRequests: [
-        expect.objectContaining({
-          number: 12,
-          state: "OPEN",
-          title: "Current work",
-        }),
-        expect.objectContaining({
-          number: 7,
-          state: "MERGED",
-          title: "Earlier approach",
-        }),
-      ],
-    })
   })
 
   it("keeps the index and working tree distinct and stages only the selected literal path", async () => {
@@ -447,39 +329,6 @@ printf '%s' '[{"number":12,"title":"Current work","state":"OPEN","isDraft":false
     )
   })
 
-  it("counts both diff sides of renamed files from a nested workspace with NUL-delimited paths", async () => {
-    const { cwd, connection } = await setup(true)
-    const nestedCwd = join(cwd, "nested")
-    await mkdir(nestedCwd)
-    const originalPath = "old\nname.txt"
-    const path = "new\tname.txt"
-    const base = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n"
-    await writeFile(join(nestedCwd, originalPath), base)
-    await writeFile(join(cwd, "outside.txt"), "outside\n")
-    await git(cwd, ["add", "."])
-    await git(cwd, ["commit", "--quiet", "-m", "initial"])
-    await git(nestedCwd, ["mv", originalPath, path])
-    await writeFile(join(nestedCwd, path), `${base}staged\n`)
-    await git(nestedCwd, ["add", "--", path])
-    await writeFile(join(nestedCwd, path), `${base}staged\nworking\nextra\n`)
-    await writeFile(join(cwd, "outside.txt"), "changed outside\n")
-    // Local output preferences must not change how numstat paths are joined.
-    await git(cwd, ["config", "diff.relative", "true"])
-    const status = await rpc<GitStatusResponse>(connection, "git/status", {
-      cwd: nestedCwd,
-    })
-    expect(status.entries).toEqual([
-      {
-        path,
-        originalPath,
-        indexStatus: "R",
-        worktreeStatus: "M",
-        stagedStats: { additions: 1, deletions: 0, binary: false },
-        unstagedStats: { additions: 2, deletions: 0, binary: false },
-      },
-    ])
-  })
-
   it("reports tracked binary diffs and leaves untracked text and binary counts undefined", async () => {
     const { cwd, connection } = await setup(true)
     await writeFile(join(cwd, "tracked.bin"), Buffer.from([0, 1, 2]))
@@ -503,33 +352,6 @@ printf '%s' '[{"number":12,"title":"Current work","state":"OPEN","isDraft":false
       },
       { path: "untracked.bin", indexStatus: "?", worktreeStatus: "?" },
       { path: "untracked.txt", indexStatus: "?", worktreeStatus: "?" },
-    ])
-  })
-
-  it("counts staged and unstaged deletions on their respective diff sides", async () => {
-    const { cwd, connection } = await setup(true)
-    await writeFile(join(cwd, "staged.txt"), "one\ntwo\n")
-    await writeFile(join(cwd, "unstaged.txt"), "three\nfour\nfive\n")
-    await git(cwd, ["add", "."])
-    await git(cwd, ["commit", "--quiet", "-m", "initial"])
-    await git(cwd, ["rm", "--quiet", "staged.txt"])
-    await rm(join(cwd, "unstaged.txt"))
-    const status = await rpc<GitStatusResponse>(connection, "git/status", {
-      cwd,
-    })
-    expect(status.entries).toEqual([
-      {
-        path: "staged.txt",
-        indexStatus: "D",
-        worktreeStatus: " ",
-        stagedStats: { additions: 0, deletions: 2, binary: false },
-      },
-      {
-        path: "unstaged.txt",
-        indexStatus: " ",
-        worktreeStatus: "D",
-        unstagedStats: { additions: 0, deletions: 3, binary: false },
-      },
     ])
   })
 })

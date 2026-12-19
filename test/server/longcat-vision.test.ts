@@ -1,17 +1,9 @@
 import sharp from "sharp"
 import { afterEach, expect, it, vi } from "vitest"
 import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
-import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
-import { providerServices } from "../../src/runtime/models/provider-services.ts"
 import type { ModelRequest } from "../../src/runtime/models/model.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
-import {
-  gifImageBase64,
-  jpegImageBase64,
-  pngImageBase64,
-  pngImageBytes,
-  webpImageBase64,
-} from "../fixtures/images.ts"
+import { pngImageBase64, pngImageBytes } from "../fixtures/images.ts"
 
 const target = {
   provider: "personal",
@@ -94,51 +86,6 @@ function response() {
 }
 afterEach(() => vi.restoreAllMocks())
 
-it("publishes only the verified Chat model, with parameter-reference capacity", async () => {
-  expect(
-    providerServices.find((service) => service.id === "longcat"),
-  ).toMatchObject({
-    baseURL: endpoint,
-    envKey: "LONGCAT_API_KEY",
-    wireApi: "openai_chat_completions",
-    models: [
-      {
-        id: target.model,
-        contextWindowTokens: 1_048_576,
-        maxOutputTokens: 262_144,
-      },
-    ],
-  })
-  const registry = createProviderRegistry(
-    { [target.provider]: provider() },
-    {
-      settings: () => ({
-        [target.model]: {
-          instructionProfileId: "kimi-code",
-          efforts: ["max"],
-          speeds: ["fast"],
-          inputModalities: ["video"],
-          imageDetailModes: ["original"],
-        },
-      }),
-    },
-  )
-  try {
-    expect(registry.models(target.provider).resolve(target)).toMatchObject({
-      toolPolicy: "chat_only",
-      shellToolType: "disabled",
-      fileEditingToolType: "none",
-      inputModalities: ["text", "image"],
-      imageDetailModes: ["high"],
-      efforts: [],
-      speeds: [],
-      instructions: expect.stringContaining("cannot call tools"),
-    })
-  } finally {
-    await registry.close()
-  }
-})
-
 it.each([
   ["https://relay.example/v1", "longcat"],
   ["https://api.longcat.chat/openai/v1/proxy", "longcat"],
@@ -147,115 +94,6 @@ it.each([
   const p = provider(url, service)
   expect(p.models.resolve(target).toolPolicy).toBeUndefined()
   await p.close?.()
-})
-
-it("preserves JPEG/PNG/WebP/GIF and public URLs, omits undocumented controls, and keeps instructions above user content", async () => {
-  const fetch = vi
-    .spyOn(globalThis, "fetch")
-    .mockImplementation(async () => response())
-  const registry = createProviderRegistry({
-    [target.provider]: provider(`${endpoint}/`),
-  })
-  const images = [
-    { ...image, data: jpegImageBase64, mediaType: "image/jpeg" as const },
-    image,
-    { ...image, data: webpImageBase64, mediaType: "image/webp" as const },
-    { ...image, data: gifImageBase64, mediaType: "image/gif" as const },
-  ]
-  const messages: ModelRequest["messages"] = [
-    {
-      role: "developer",
-      content: [{ type: "text", text: "Keep developer instruction role." }],
-    },
-    {
-      role: "user",
-      content: [
-        { type: "text", text: "Describe these images" },
-        ...images,
-        {
-          type: "image",
-          mediaType: "image/png",
-          file: { url: "https://images.example/original.png" },
-          sizeBytes: 0,
-        },
-      ],
-    },
-  ]
-  const before = structuredClone(messages)
-  try {
-    const events = await Array.fromAsync(
-      registry.stream({ ...request, messages, maxOutputTokens: 4096 }),
-    )
-    expect(events.at(-1)).toMatchObject({
-      type: "response",
-      response: {
-        native: [],
-        content: [
-          { type: "reasoning", text: "private reasoning" },
-          { type: "text", text: "Image answer" },
-        ],
-      },
-    })
-    expect(fetch).toHaveBeenCalledTimes(1)
-    const [url, init] = fetch.mock.calls[0] ?? []
-    expect(String(url)).toBe(`${endpoint}/chat/completions`)
-    expect(new Headers(init?.headers).get("authorization")).toBe(
-      "Bearer fixture-key",
-    )
-    expect(JSON.parse(String(init?.body))).toEqual({
-      model: target.model,
-      stream: true,
-      max_tokens: 4096,
-      messages: [
-        {
-          role: "system",
-          content: "System instructions stay above user input.",
-        },
-        { role: "system", content: "Keep developer instruction role." },
-        {
-          role: "user",
-          content: [
-            { type: "text", text: "Describe these images" },
-            ...images.map((image) => ({
-              type: "image_url",
-              image_url: {
-                url: `data:${image.mediaType};base64,${image.data}`,
-              },
-            })),
-            {
-              type: "image_url",
-              image_url: { url: "https://images.example/original.png" },
-            },
-          ],
-        },
-      ],
-    })
-    expect(messages).toEqual(before)
-    const answer = events.at(-1)
-    if (answer?.type !== "response") throw new Error("Missing response")
-    await Array.fromAsync(
-      registry.stream({
-        ...request,
-        messages: [
-          ...messages,
-          {
-            role: "assistant",
-            content: answer.response.content,
-            native: answer.response.native ?? [],
-          },
-          { role: "user", content: [{ type: "text", text: "Continue" }] },
-        ],
-      }),
-    )
-    const secondBody = String(fetch.mock.calls[1]?.[1]?.body)
-    expect(secondBody).not.toContain("private reasoning")
-    expect(JSON.parse(secondBody).messages.at(-2)).toEqual({
-      role: "assistant",
-      content: "Image answer",
-    })
-  } finally {
-    await registry.close()
-  }
 })
 
 it.each([

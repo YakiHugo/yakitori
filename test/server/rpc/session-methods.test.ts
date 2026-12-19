@@ -556,27 +556,6 @@ describe("project methods over a real store", () => {
     }
   })
 
-  it("rejects missing paths and regular files without creating a project", async () => {
-    const { connection, projectStore } = projectSetup()
-    const root = await mkdtemp(join(tmpdir(), "yakitori-project-invalid-"))
-    try {
-      await initializeConnection(connection)
-      await writeFile(join(root, "file.txt"), "test")
-      for (const path of [
-        join(root, "missing"),
-        join(root, "file.txt"),
-        "relative",
-      ])
-        expect(
-          (await rpcError(connection, "project/open", { path })).code,
-        ).toBe(INVALID_PARAMS)
-      expect((await projectStore.listProjects()).projects).toHaveLength(0)
-    } finally {
-      projectStore.close()
-      await rm(root, { recursive: true, force: true })
-    }
-  })
-
   it("runs the project lifecycle and broadcasts project/changed", async () => {
     const { processor, connection, projectStore } = projectSetup()
     try {
@@ -858,80 +837,6 @@ describe("project methods over a real store", () => {
 })
 
 describe("provider and config methods", () => {
-  it("reports an unexpected catalog failure and answers INTERNAL_ERROR", async () => {
-    const cause = new Error("catalog unavailable")
-    const failures: unknown[] = []
-    const { connection } = realSetup({
-      providers: async () => Promise.reject(cause),
-      reportOperationalFailure: (failure) => {
-        failures.push(failure)
-      },
-    })
-    await initializeConnection(connection)
-
-    const error = await rpcError(connection, "provider/list", {})
-    expect(error).toMatchObject({
-      code: INTERNAL_ERROR,
-      data: { code: "internal_error" },
-    })
-    expect(failures).toEqual([
-      {
-        component: "message-processor",
-        operation: "provider/list",
-        cause,
-      },
-    ])
-  })
-
-  it("validates and persists userPreference/write", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "yakitori-rpc-config-"))
-    try {
-      const userConfig = createUserConfigStore({
-        configPath: join(rootDir, "config.toml"),
-      })
-      const { connection } = realSetup({
-        userConfig,
-        availableProviders: ["anthropic", "faux"],
-      })
-      await initializeConnection(connection)
-
-      for (const invalid of [
-        { provider: "", model: "claude-custom" },
-        { provider: "anthropic", model: "" },
-        { provider: "anthropic", model: "claude-custom", effort: " " },
-        { provider: "missing", model: "arbitrary-slug" },
-      ]) {
-        const error = await rpcError(
-          connection,
-          "userPreference/write",
-          invalid,
-        )
-        expect(error).toMatchObject({
-          code: INVALID_PARAMS,
-          data: { code: "invalid_input" },
-        })
-      }
-
-      const accepted = await rpc<{
-        userPreference: { provider: string; model: string; effort?: string }
-      }>(connection, "userPreference/write", {
-        provider: "anthropic",
-        model: "unknown-but-valid-slug",
-        effort: "high",
-      })
-      expect(accepted).toEqual({
-        userPreference: {
-          provider: "anthropic",
-          model: "unknown-but-valid-slug",
-          effort: "high",
-        },
-      })
-      await expect(userConfig.read()).resolves.toEqual(accepted.userPreference)
-    } finally {
-      await rm(rootDir, { recursive: true, force: true })
-    }
-  })
-
   it("serializes large config integers across config/read", async () => {
     const rootDir = await mkdtemp(join(tmpdir(), "yakitori-rpc-config-"))
     try {

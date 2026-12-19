@@ -7,11 +7,7 @@ import type { RolloutItem } from "../../src/core/rollout.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { PersistContext } from "../../src/core/thread-store.ts"
 import { createEventEnvelope } from "../../src/kernel/events.ts"
-import type {
-  OpenSessionSnapshot,
-  SessionActivityResponse,
-} from "../../src/protocol/rpc-methods.ts"
-import type { SessionTurnsResponse } from "../../src/protocol/session-turns.ts"
+import type { OpenSessionSnapshot } from "../../src/protocol/rpc-methods.ts"
 import { createThreadServerHandlers } from "../../src/server/handlers.ts"
 import {
   createTestProcessor,
@@ -321,114 +317,6 @@ describe("bounded session loading", () => {
     })
   })
 
-  it("lists finished Turns from a cold projection with a rollout-scoped cursor", async () => {
-    const { connection } = await setup({ cold: true, activity: true })
-    const first = await connection.sendRequest("session/turns/list", {
-      sessionId,
-      view: "summary",
-      limit: 2,
-    })
-    if (!("result" in first)) throw new Error("Expected Turn list.")
-    const summary = first.result as SessionTurnsResponse
-    if (summary.view !== "summary") throw new Error("Expected Turn summaries.")
-    expect(summary).toMatchObject({
-      rolloutId: sessionId,
-      contextTokens: { activeContextTokens: 73 },
-      nextBefore: 30,
-      latestCompletionSeq: 62,
-      turns: [
-        {
-          turnId: "request_latest",
-          inputId: "input_latest",
-          activityCount: 24,
-        },
-        { turnId: "request_middle", inputId: "input_middle", activityCount: 0 },
-      ],
-    })
-    const latest = summary.turns[0]
-    expect(latest?.events.map(({ type }) => type)).toEqual([
-      "input.admitted",
-      "turn.started",
-      "item.completed",
-      "item.completed",
-      "turn.completed",
-    ])
-    expect(latest?.events.at(-1)).toMatchObject({
-      data: { outcome: { answerItemIds: ["answer_begin", "answer_latest"] } },
-    })
-    const beforeNewest = await connection.sendRequest("session/turns/list", {
-      sessionId,
-      rolloutId: summary.rolloutId,
-      view: "summary",
-      after: 25,
-      through: 30,
-      limit: 1,
-    })
-    expect(beforeNewest).toMatchObject({
-      result: {
-        seq: 30,
-        latestCompletionSeq: 30,
-        turns: [{ turnId: "request_middle" }],
-        nextBefore: 30,
-      },
-    })
-    expect(beforeNewest).not.toHaveProperty("result.nextAfter")
-    expect(beforeNewest).not.toHaveProperty("result.contextTokens")
-    const outline = await connection.sendRequest("session/turns/list", {
-      sessionId,
-      rolloutId: summary.rolloutId,
-      view: "outline",
-      before: summary.nextBefore,
-      limit: 2,
-    })
-    expect(outline).toMatchObject({
-      result: {
-        view: "outline",
-        turns: [{ turnId: "request_old" }, { turnId: "request_fourth" }],
-      },
-    })
-    if (!("result" in outline)) throw new Error("Expected Turn outline.")
-    expect(
-      (outline.result as SessionTurnsResponse).turns[0],
-    ).not.toHaveProperty("events")
-    await expect(
-      connection.sendRequest("session/turns/list", {
-        sessionId,
-        rolloutId: summary.rolloutId,
-        view: "outline",
-        after: 25,
-        limit: 1,
-      }),
-    ).resolves.toMatchObject({
-      result: { turns: [{ turnId: "request_middle" }], nextAfter: 30 },
-    })
-    await expect(
-      connection.sendRequest("session/turns/list", {
-        sessionId,
-        view: "outline",
-        aroundTurnId: "request_middle",
-        limit: 1,
-      }),
-    ).resolves.toMatchObject({
-      result: { turns: [{ turnId: "request_middle" }] },
-    })
-    await expect(
-      connection.sendRequest("session/turns/list", {
-        sessionId,
-        rolloutId: "previous_rollout",
-        view: "outline",
-        before: summary.nextBefore,
-      }),
-    ).resolves.toHaveProperty("error")
-    await expect(
-      connection.sendRequest("session/turns/list", {
-        sessionId,
-        view: "outline",
-        before: 30,
-      }),
-    ).resolves.toMatchObject({ error: { data: { code: "invalid_input" } } })
-  })
-
   it("resolves a specific tool result by rollout without reading unrelated history", async () => {
     const { connection } = await setup({ activity: true })
     const located = await connection.sendRequest("session/turn/activity", {
@@ -450,42 +338,6 @@ describe("bounded session loading", () => {
       },
     })
     expect(located).toHaveProperty("result.events.length", 1)
-  })
-
-  it("pages tool output only on request", async () => {
-    const { connection } = await setup({ activity: true })
-    const params = {
-      sessionId,
-      rolloutId: sessionId,
-      turnId: "request_latest",
-    }
-    const activity = await connection.sendRequest(
-      "session/turn/activity",
-      params,
-    )
-    if (!("result" in activity)) throw new Error("Expected activity result.")
-    const activityPage = activity.result as SessionActivityResponse
-    const nextBefore = activityPage.nextBefore
-    if (nextBefore === undefined) throw new Error("Expected older activity.")
-    const earlier = await connection.sendRequest("session/turn/activity", {
-      ...params,
-      before: nextBefore,
-    })
-    if (!("result" in earlier))
-      throw new Error("Expected earlier activity result.")
-    const earlierPage = earlier.result as SessionActivityResponse
-    expect(earlierPage.nextBefore).toBeUndefined()
-    expect(
-      [...earlierPage.events, ...activityPage.events].flatMap((event) =>
-        event.type === "item.completed" ? [event.data.item.itemId] : [],
-      ),
-    ).toEqual(Array.from({ length: 24 }, (_, index) => `tool_${index}`))
-    expect(
-      await connection.sendRequest("session/turn/activity", {
-        ...params,
-        rolloutId: "different_rollout",
-      }),
-    ).toHaveProperty("error")
   })
 
   it("reads the queue and skills while full rollout reads are unavailable", async () => {

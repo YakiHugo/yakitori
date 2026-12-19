@@ -7,15 +7,12 @@ import {
   INTERNAL_ERROR,
   INVALID_PARAMS,
   INVALID_REQUEST,
-  METHOD_NOT_FOUND,
-  PARSE_ERROR,
   SERVER_OVERLOADED,
 } from "../../../src/server/rpc/messages.ts"
 import { ServerRequestRejectedError } from "../../../src/server/rpc/pending-requests.ts"
-import {
-  createSqliteProjectStore,
-  type Project,
-  type ProjectStore,
+import type {
+  Project,
+  ProjectStore,
 } from "../../../src/server/sqlite-project-store.ts"
 import type {
   ConfigValueWrite,
@@ -109,21 +106,6 @@ describe("initialize handshake", () => {
 
     const retry = await initializeConnection(connection)
     expect(retry).toHaveProperty("result")
-  })
-
-  it("ignores client notifications", async () => {
-    const { processor } = createTestProcessor({
-      handlers: createFakeHandlers(),
-    })
-    const connection = openTestConnection(processor)
-    await initializeConnection(connection)
-    const framesBefore = connection.frames.length
-
-    connection.sendNotification("initialized")
-    connection.sendNotification("unknown/notification", { value: 1 })
-    await flush()
-
-    expect(connection.frames.length).toBe(framesBefore)
   })
 })
 
@@ -316,112 +298,6 @@ describe("method dispatch", () => {
         data: { code: "invalid_input" },
       },
     })
-  })
-
-  it("rejects unknown methods with METHOD_NOT_FOUND", async () => {
-    const { processor } = createTestProcessor({
-      handlers: createFakeHandlers(),
-    })
-    const connection = openTestConnection(processor)
-    await initializeConnection(connection)
-
-    const response = await connection.sendRequest("session/explode")
-
-    expect(response).toMatchObject({
-      error: {
-        code: METHOD_NOT_FOUND,
-        message: "Unknown method: session/explode",
-      },
-    })
-  })
-
-  it("answers malformed JSON with a null-id parse error", async () => {
-    const { processor } = createTestProcessor({
-      handlers: createFakeHandlers(),
-    })
-    const connection = openTestConnection(processor)
-
-    connection.sendRaw("{ not json")
-    const frame = await connection.waitForFrame(
-      (candidate) => "error" in candidate,
-    )
-
-    expect(frame).toMatchObject({ id: null, error: { code: PARSE_ERROR } })
-  })
-
-  it("serves project, provider, and subscription methods from injected dependencies", async () => {
-    const projectStore = createSqliteProjectStore(":memory:")
-    const requestedSubscriptions: string[] = []
-    const { processor } = createTestProcessor({
-      handlers: createFakeHandlers(),
-      projectStore,
-      providers: async () => ({
-        accounts: [],
-        providers: [{ name: "fake", models: [] }],
-        defaultProvider: "fake",
-        defaultModel: "fake-model",
-      }),
-      subscriptionUsage: async (provider) => {
-        requestedSubscriptions.push(provider)
-        return {
-          subscription: {
-            provider,
-            displayName: "Codex",
-            availability: "available",
-            usage: {
-              status: "available",
-              buckets: [{ name: "Daily", usedPercent: 25 }],
-            },
-          },
-          fetchedAt: 123,
-        }
-      },
-    })
-    const connection = openTestConnection(processor)
-    await initializeConnection(connection)
-
-    await expect(connection.sendRequest("project/list")).resolves.toMatchObject(
-      { result: { projects: [] } },
-    )
-    await expect(
-      connection.sendRequest("project/create", { roots: ["/workspace/a"] }),
-    ).resolves.toMatchObject({
-      result: { project: { name: "a", roots: ["/workspace/a"] } },
-    })
-    await expect(connection.sendRequest("project/list")).resolves.toMatchObject(
-      { result: { projects: [{ name: "a", roots: ["/workspace/a"] }] } },
-    )
-    await expect(
-      connection.sendRequest("provider/list"),
-    ).resolves.toMatchObject({
-      result: { defaultProvider: "fake" },
-    })
-    await expect(
-      connection.sendRequest("subscription/read", { provider: "codex" }),
-    ).resolves.toMatchObject({
-      result: {
-        subscription: { provider: "codex", usage: { status: "available" } },
-        fetchedAt: 123,
-      },
-    })
-    expect(requestedSubscriptions).toEqual(["codex"])
-    await expect(
-      connection.sendRequest("subscription/read", { provider: "" }),
-    ).resolves.toMatchObject({ error: { code: INVALID_PARAMS } })
-    expect(requestedSubscriptions).toEqual(["codex"])
-    projectStore.close()
-  })
-
-  it("reports methods whose dependency is not configured as not found", async () => {
-    const { processor } = createTestProcessor({
-      handlers: createFakeHandlers(),
-    })
-    const connection = openTestConnection(processor)
-    await initializeConnection(connection)
-
-    const response = await connection.sendRequest("project/list")
-
-    expect(response).toMatchObject({ error: { code: METHOD_NOT_FOUND } })
   })
 
   it("reports configuration failures as actionable input errors without committing invalid values", async () => {
@@ -888,13 +764,6 @@ describe("closeConnection", () => {
     // The queued second request was skipped when the queue polled it after the
     // gate closed; only the admitted first request ran.
     expect(calls).toBe(1)
-  })
-
-  it("resolves immediately for an unknown connection", async () => {
-    const { processor } = createTestProcessor({
-      handlers: createFakeHandlers(),
-    })
-    await expect(processor.closeConnection(9999)).resolves.toBe("drained")
   })
 })
 

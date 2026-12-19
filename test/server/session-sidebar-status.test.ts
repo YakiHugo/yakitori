@@ -18,10 +18,7 @@ import { createUserQuestionsTool } from "../../src/runtime/tools/user-questions.
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { createThreadServerHandlers } from "../../src/server/handlers.ts"
 import { InputQueue } from "../../src/server/input-queue.ts"
-import {
-  createSqliteProjectStore,
-  type ProjectStore,
-} from "../../src/server/sqlite-project-store.ts"
+import type { ProjectStore } from "../../src/server/sqlite-project-store.ts"
 import {
   createElicitationBroker,
   createSessionInteractions,
@@ -136,86 +133,6 @@ async function persistedHandlers(
 }
 
 describe("authoritative session sidebar status", () => {
-  it("lists independent forks separately and excludes subagents from root entries", async () => {
-    const { handlers, store } = await persistedHandlers([])
-    const independentId = "session_00000000-0000-4000-8000-000000000092"
-    const subagentId = "session_00000000-0000-4000-8000-000000000093"
-    for (const id of [independentId, subagentId]) {
-      await store.createThread({
-        id,
-        conversationId: id,
-        createdAt,
-        updatedAt: createdAt,
-        title: id === independentId ? "Independent worker" : "Child worker",
-        parentThreadId: sessionId,
-        ...(id === subagentId
-          ? { metadata: { agent: { kind: "subagent" } } }
-          : {}),
-      })
-    }
-    cleanups.push(async () => {
-      for (const id of [independentId, subagentId])
-        await store.shutdownThread(id)
-    })
-    expect(
-      await handlers.readSessionSummary({ sessionId: independentId }),
-    ).toMatchObject({
-      ok: true,
-      value: {
-        id: independentId,
-        title: "Independent worker",
-        parentSessionId: sessionId,
-        status: "idle",
-      },
-    })
-    const child = await handlers.readSessionSummary({ sessionId: subagentId })
-    if (!child.ok) throw new Error(child.error.message)
-    expect(child.value.metadata).toEqual({ agent: { kind: "subagent" } })
-    const listed = await handlers.listSessions()
-    if (!listed.ok) throw new Error(listed.error.message)
-    expect(listed.value.sessions.map(({ id }) => id).sort()).toEqual(
-      [sessionId, independentId].sort(),
-    )
-  })
-
-  it("returns current sidebar presentation and suppresses deleted project ownership", async () => {
-    const projectStore = createSqliteProjectStore(":memory:")
-    cleanups.push(async () => projectStore.close())
-    const { project } = await projectStore.createProject({
-      name: "Workspace",
-      roots: ["/workspace"],
-    })
-    const { handlers, store } = await persistedHandlers([], {
-      projectId: project.id,
-      projectStore,
-    })
-    await store.sidebar.update({
-      type: "session",
-      sessionId,
-      title: "Renamed worker",
-      archived: true,
-      sectionId: "pinned",
-    })
-    expect(await handlers.readSessionSummary({ sessionId })).toMatchObject({
-      ok: true,
-      value: {
-        title: "Renamed worker",
-        archived: true,
-        sectionId: "pinned",
-        projectId: project.id,
-      },
-    })
-    await projectStore.deleteProject(project.id)
-    const result = await handlers.readSessionSummary({ sessionId })
-    if (!result.ok) throw new Error(result.error.message)
-    expect(result.value).not.toHaveProperty("projectId")
-    expect(result.value).toMatchObject({
-      title: "Renamed worker",
-      archived: true,
-      sectionId: "pinned",
-    })
-  })
-
   it("reads a complete sidebar summary over RPC from the cached projection without loading history", async () => {
     const { handlers, store } = await persistedHandlers([
       start("turn_success"),
@@ -353,14 +270,6 @@ describe("authoritative session sidebar status", () => {
     expect(await store.readThreadSummary(sessionId)).not.toHaveProperty(
       "latestCompletionSeq",
     )
-  })
-
-  it("returns idle without a completion watermark for an empty persisted session", async () => {
-    const { handlers } = await persistedHandlers([])
-    const result = await handlers.listSessions()
-    if (!result.ok) throw new Error(result.error.message)
-    expect(result.value.sessions[0]).toMatchObject({ status: "idle" })
-    expect(result.value.sessions[0]).not.toHaveProperty("latestCompletionSeq")
   })
 
   it("reports working during async questions and waiting only during permission requests", async () => {

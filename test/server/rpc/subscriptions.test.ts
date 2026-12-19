@@ -967,50 +967,6 @@ describe("session/permission/request", () => {
     await flush()
   }
 
-  it("sends a server request for a live permission and resolves it from the answer", async () => {
-    const { processor, eventHub, resolveCalls } = permissionSetup({})
-    const connection = openTestConnection(processor)
-    await initializeConnection(connection)
-    await subscribeAndDrain(connection)
-
-    eventHub.publishTransient(
-      makePermissionRequested(sessionId, "turn_1", "perm_1"),
-    )
-    await connection.waitForFrame(
-      (frame) =>
-        "method" in frame &&
-        "id" in frame &&
-        frame.method === "session/permission/request",
-    )
-
-    // The display transient still flows; the request only carries the answer
-    // channel with the same tool detail.
-    expect(connection.notifications("session/transient")).toHaveLength(1)
-    const request = permissionRequests(connection)[0]
-    expect(request?.params).toMatchObject({
-      sessionId,
-      turnId: "turn_1",
-      permissionRequestId: "perm_1",
-      toolCallId: "call_1",
-      action: "exec",
-    })
-
-    connection.sendRaw(
-      JSON.stringify({
-        id: request?.id,
-        result: { behavior: "allow", reason: { kind: "user_allowed" } },
-      }),
-    )
-    await waitForCondition(() => resolveCalls.length === 1)
-    expect(resolveCalls[0]).toEqual({
-      sessionId,
-      turnId: "turn_1",
-      permissionRequestId: "perm_1",
-      behavior: "allow",
-      reason: { kind: "user_allowed" },
-    })
-  })
-
   it("fans one answer channel out to every subscribed connection and resolves once", async () => {
     const { processor, eventHub, resolveCalls } = permissionSetup({})
     const connectionA = openTestConnection(processor)

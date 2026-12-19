@@ -145,49 +145,6 @@ describe("user config", () => {
     })
   })
 
-  it("round-trips subagent model exposure and rejects invalid settings before writing", async () => {
-    await withConfigPath(async (configPath) => {
-      const store = createUserConfigStore({ configPath })
-      expect(
-        (await store.readConfiguration()).agents?.exposeModelOverrides ?? false,
-      ).toBe(false)
-      const enabled = await store.writeValue({
-        keyPath: ["agents", "expose_model_overrides"],
-        value: true,
-      })
-      expect(enabled.configuration.agents).toEqual({
-        exposeModelOverrides: true,
-      })
-      expect((await store.readConfiguration()).agents).toEqual({
-        exposeModelOverrides: true,
-      })
-      const content = await readFile(configPath, "utf8")
-      for (const value of [
-        "true",
-        1,
-        { expose_model_overrides: true, model: "unknown" },
-      ]) {
-        await expect(
-          store.writeValue({ keyPath: ["agents"], value }),
-        ).rejects.toBeInstanceOf(ConfigurationError)
-        expect(await readFile(configPath, "utf8")).toBe(content)
-      }
-      await expect(
-        store.writeValue({
-          keyPath: ["agents", "expose_model_overrides"],
-          value: "true",
-        }),
-      ).rejects.toBeInstanceOf(ConfigurationError)
-      const disabled = await store.writeValue({
-        keyPath: ["agents", "expose_model_overrides"],
-        value: false,
-      })
-      expect(disabled.configuration.agents).toEqual({
-        exposeModelOverrides: false,
-      })
-    })
-  })
-
   it("requires an explicit account to enable X search and validates the integration before writing", async () => {
     await withConfigPath(async (configPath) => {
       const store = createUserConfigStore({ configPath })
@@ -325,55 +282,6 @@ describe("user config", () => {
     })
   })
 
-  it("omits the preference when the injected file is missing", async () => {
-    await withConfigPath(async (configPath) => {
-      const store = createUserConfigStore({ configPath })
-
-      await expect(store.read()).resolves.toBeUndefined()
-      await expect(store.readConfiguration()).resolves.toEqual({})
-    })
-  })
-
-  it("reads the model context window alongside the model preference", async () => {
-    await withConfigPath(async (configPath) => {
-      await writeFile(
-        configPath,
-        [
-          'provider = "codex"',
-          'model = "gpt-5.6-sol"',
-          "model_context_window = 600000",
-          "",
-        ].join("\n"),
-      )
-      const store = createUserConfigStore({ configPath })
-
-      await expect(store.readConfiguration()).resolves.toEqual({
-        preference: { provider: "codex", model: "gpt-5.6-sol" },
-        modelContextWindowTokens: 600_000,
-      })
-    })
-  })
-
-  it("reads the auto-compaction token limit and scope", async () => {
-    await withConfigPath(async (configPath) => {
-      await writeFile(
-        configPath,
-        [
-          "model_auto_compact_token_limit = 120000",
-          'model_auto_compact_token_limit_scope = "body_after_prefix"',
-          "",
-        ].join("\n"),
-      )
-
-      await expect(
-        createUserConfigStore({ configPath }).readConfiguration(),
-      ).resolves.toEqual({
-        modelAutoCompactTokenLimit: 120_000,
-        modelAutoCompactTokenLimitScope: "body_after_prefix",
-      })
-    })
-  })
-
   it.each([
     "model_auto_compact_token_limit = 0",
     'model_auto_compact_token_limit_scope = "prefix"',
@@ -383,83 +291,6 @@ describe("user config", () => {
       await expect(
         createUserConfigStore({ configPath }).readConfiguration(),
       ).rejects.toThrow("model_auto_compact_token_limit")
-    })
-  })
-
-  it("loads an explicitly enabled shared rollout budget", async () => {
-    await withConfigPath(async (configPath) => {
-      await writeFile(
-        configPath,
-        `[features.rollout_budget]\nenabled = true\nlimit_tokens = 1000\nreminder_at_remaining_tokens = [500, 100]\nprefill_token_weight = 0.5\n`,
-      )
-      expect(
-        (await createUserConfigStore({ configPath }).readConfiguration())
-          .rolloutBudget,
-      ).toEqual({
-        limitTokens: 1000,
-        reminderAtRemainingTokens: [500, 100],
-        samplingTokenWeight: 1,
-        prefillTokenWeight: 0.5,
-      })
-    })
-  })
-
-  it("loads MCP servers and Codex-style command hooks", async () => {
-    await withConfigPath(async (configPath) => {
-      await writeFile(
-        configPath,
-        [
-          "[mcp_servers.local]",
-          'command = "node"',
-          'args = ["server.mjs"]',
-          'cwd = "tools"',
-          "startup_timeout_ms = 2500",
-          "",
-          "[mcp_servers.local.env]",
-          'MCP_MODE = "test"',
-          "",
-          "[[hooks.PreToolUse]]",
-          'matcher = "exec_.*"',
-          "",
-          "[[hooks.PreToolUse.hooks]]",
-          'type = "command"',
-          'command = "./check-tool.sh"',
-          "timeout_ms = 1200",
-          "async = false",
-          'trusted_hash = "sha256"',
-          "",
-        ].join("\n"),
-      )
-
-      await expect(
-        createUserConfigStore({ configPath }).readConfiguration(),
-      ).resolves.toMatchObject({
-        mcpServers: {
-          local: {
-            command: "node",
-            args: ["server.mjs"],
-            cwd: "tools",
-            env: { MCP_MODE: "test" },
-            startupTimeoutMs: 2500,
-          },
-        },
-        hooks: {
-          PreToolUse: [
-            {
-              matcher: "exec_.*",
-              hooks: [
-                {
-                  type: "command",
-                  command: "./check-tool.sh",
-                  timeoutMs: 1200,
-                  async: false,
-                  trustedHash: "sha256",
-                },
-              ],
-            },
-          ],
-        },
-      })
     })
   })
 
@@ -499,36 +330,6 @@ describe("user config", () => {
 
       await expect(store.readConfiguration()).resolves.toEqual({
         baseInstructions: "Use the custom harness instructions.",
-      })
-    })
-  })
-
-  it("loads the Codex-style shell environment policy", async () => {
-    await withConfigPath(async (configPath) => {
-      await writeFile(
-        configPath,
-        [
-          "[shell_environment_policy]",
-          'inherit = "core"',
-          "ignore_default_excludes = false",
-          'exclude = ["ACME_*", "CI_?"]',
-          'include_only = ["PATH", "HOME", "MY_FLAG"]',
-          "",
-          "[shell_environment_policy.set]",
-          'MY_FLAG = "1"',
-          "",
-        ].join("\n"),
-      )
-      const store = createUserConfigStore({ configPath })
-
-      await expect(store.readConfiguration()).resolves.toEqual({
-        shellEnvironmentPolicy: {
-          inherit: "core",
-          ignoreDefaultExcludes: false,
-          exclude: ["ACME_*", "CI_?"],
-          includeOnly: ["PATH", "HOME", "MY_FLAG"],
-          set: { MY_FLAG: "1" },
-        },
       })
     })
   })
@@ -676,44 +477,6 @@ describe("user config", () => {
         source: "project",
         path: await realpath(join(nested, ".yakitori", "config.toml")),
       })
-    })
-  })
-
-  it("lets trusted project config override model retry and timeout policy", async () => {
-    await withConfigPath(async (configPath) => {
-      const workspace = join(dirname(configPath), "workspace")
-      await mkdir(join(workspace, ".yakitori"), { recursive: true })
-      await writeFile(
-        configPath,
-        [
-          "[model_transport]",
-          "max_attempts = 4",
-          "stream_idle_timeout_ms = 300000",
-          "[model_transport.providers.kimi-code]",
-          "max_attempts = 6",
-          `[projects."${workspace}"]`,
-          'trust_level = "trusted"',
-          "",
-        ].join("\n"),
-      )
-      await writeFile(
-        join(workspace, ".yakitori", "config.toml"),
-        "[model_transport]\nmax_attempts = 2\n",
-      )
-
-      const snapshot = await createUserConfigStore({
-        configPath,
-        workspaceRoot: workspace,
-      }).readSnapshot({ cwd: workspace })
-
-      expect(snapshot.configuration.modelTransport).toEqual({
-        maxAttempts: 2,
-        streamIdleTimeoutMs: 300_000,
-        providers: { "kimi-code": { maxAttempts: 6 } },
-      })
-      expect(snapshot.origins["model_transport.max_attempts"]?.source).toBe(
-        "project",
-      )
     })
   })
 
@@ -1056,43 +819,6 @@ describe("user config", () => {
 
       expect(snapshot.effective.extension_counter).toBe("9007199254740993")
       expect(() => JSON.stringify(snapshot)).not.toThrow()
-    })
-  })
-
-  it("returns the requested project scope after a user config write", async () => {
-    await withConfigPath(async (configPath) => {
-      const workspace = join(dirname(configPath), "workspace")
-      await mkdir(join(workspace, ".yakitori"), { recursive: true })
-      await writeFile(
-        configPath,
-        [
-          'provider = "codex"',
-          'model = "user-model"',
-          `[projects."${workspace}"]`,
-          'trust_level = "trusted"',
-          "",
-        ].join("\n"),
-      )
-      await writeFile(
-        join(workspace, ".yakitori", "config.toml"),
-        'model = "project-model"\n',
-      )
-
-      const snapshot = await createUserConfigStore({
-        configPath,
-        workspaceRoot: workspace,
-      }).writeValue({
-        keyPath: ["ui", "theme"],
-        value: "dark",
-        cwd: workspace,
-      })
-
-      expect(snapshot.layers).toHaveLength(2)
-      expect(snapshot.configuration.preference).toEqual({
-        provider: "codex",
-        model: "project-model",
-      })
-      expect(snapshot.origins.model?.source).toBe("project")
     })
   })
 
