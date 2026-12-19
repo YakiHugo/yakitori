@@ -48,6 +48,14 @@ export function withCheckpointResources(
     for (const file of entry?.checkpointResources ?? [])
       add(file, assets.resolve(file))
     const item = entry?.item
+    if (item?.role === "assistant") {
+      for (const block of item.content) {
+        if (block.type !== "image_output") continue
+        const file = resourceFile(block.image)
+        if (file) add(file, assets.resolve(file))
+      }
+      continue
+    }
     if (item?.role !== "tool" && item?.role !== "user") continue
     for (const block of item.content) {
       const file = resourceFile(block)

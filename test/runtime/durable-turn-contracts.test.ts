@@ -64,7 +64,19 @@ describe("durable Turn execution contracts", () => {
           { type: "tool_call", id, name: "browser_capture", input: {} },
         ] satisfies ModelContentBlock[],
       })),
-      { content: [{ type: "text", text: "done" }] },
+      {
+        content: [
+          { type: "text", text: "done" },
+          {
+            type: "image_output",
+            image: {
+              type: "image",
+              mediaType: "image/png",
+              data: pngImageBytes().toString("base64"),
+            },
+          },
+        ],
+      },
       {
         assertRequest(request) {
           expect(request.compaction).toBe("local")
@@ -170,6 +182,15 @@ describe("durable Turn execution contracts", () => {
           : [],
       ),
     ).toEqual(screenshotCalls)
+    const generated = thread.snapshot().context.history.flatMap(({ item }) =>
+      item.role === "assistant"
+        ? item.content.flatMap((block) =>
+            block.type === "image_output" ? [block.image.file] : [],
+          )
+        : [],
+    )[0]
+    assert(generated && "rolloutId" in generated)
+    const generatedPath = join(runtime.root, "files", thread.id, generated.path)
     await thread.compact("checkpoint")
     await throughTerminal(thread)
     const summaryRequest = provider.requests.at(-1)
@@ -203,6 +224,8 @@ describe("durable Turn execution contracts", () => {
     assert(latest?.role === "compaction" && latest.mode === "summary")
     expect(latest.text).toContain("Checkpoint without paths")
     expect(latest.text).not.toContain("fake.png")
+    expect(latest.text.split(generatedPath)).toHaveLength(2)
+    expect(await readFile(generatedPath)).toEqual(image)
     for (const id of screenshotCalls) {
       const path = join(
         runtime.root,
