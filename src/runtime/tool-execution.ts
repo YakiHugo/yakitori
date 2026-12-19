@@ -293,7 +293,11 @@ async function executeComposedTool(
     )
     return {
       toolCallId: item.toolCallId,
-      effect: input.toolPlan.get(item.name)?.effect,
+      invocation: {
+        name: item.name,
+        input: item.input,
+        effect: input.toolPlan.get(item.name)?.effect,
+      },
       result,
       content: projected.content,
       ...(projected.recoveryFiles?.length

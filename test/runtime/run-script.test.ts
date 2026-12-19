@@ -8,6 +8,7 @@ import { SessionStatus } from "../../src/core/session-io.ts"
 import { TaskCleanupError } from "../../src/core/session-task.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
+import { HookEvent, type HookRunner } from "../../src/runtime/extensions/hooks.ts"
 import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
 import { createEditFileTool } from "../../src/runtime/tools/edit-file.ts"
@@ -22,7 +23,7 @@ import { createFauxProvider } from "../support/faux-provider.ts"
 async function fixture(
   code: string,
   extra: RuntimeTool[] = [],
-  sibling = false,
+  { sibling, hookRunner }: { sibling?: boolean; hookRunner?: HookRunner } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-script-")),
     gate = createPermissionGate(),
@@ -61,6 +62,7 @@ async function fixture(
       createTurnLoop({
         stream: provider.stream,
         rolloutAssets,
+        ...(hookRunner ? { hookRunner } : {}),
         permissionGate: gate,
         approvalPolicy: "auto_file_tools",
         toolRegistry: createToolRegistry([
@@ -264,6 +266,50 @@ it.each(["native", "MCP"])("stops a serial %s poll before another dispatch and r
   }
 })
 
+it("keeps reading distinct pages selected by a pre-tool hook despite identical empty results", async () => {
+  let page = 0
+  const seen: unknown[] = []
+  const f = await fixture(
+    `for (let i = 0; i < 13; i++) await tools.call("status", {})
+     return "finished"`,
+    [
+      {
+        toolName: { name: "status" },
+        description: "Read a page",
+        inputSchema: { type: "object" },
+        effect: "observe",
+        approvalRequirement: { kind: "none" },
+        async execute(input) {
+          seen.push(input)
+          return { ok: true, output: null, content: "empty" }
+        },
+      },
+    ],
+    {
+      hookRunner: {
+        async run(request) {
+          return {
+            continue: true,
+            additionalContext: [],
+            ...(request.event === HookEvent.PreToolUse && request.matcher === "status"
+              ? { updatedInput: { page: ++page } }
+              : {}),
+          }
+        },
+        async dispose() {},
+      },
+    },
+  )
+  try {
+    await f.start()
+    const messages = await f.finish()
+    expect(seen).toEqual(Array.from({ length: 13 }, (_, i) => ({ page: i + 1 })))
+    expect(messages?.[0]?.content).toEqual([{ type: "text", text: '"finished"' }])
+  } finally {
+    await f.close()
+  }
+})
+
 it("retains normal approval decisions for a script's child tool", async () => {
   let effects = 0
   const f = await fixture(
@@ -355,7 +401,7 @@ it("holds the outer execution barrier until unawaited child effects drain", asyn
         return { ok: true, output: null, content: "sibling" }
       }),
     ],
-    true,
+    { sibling: true },
   )
   try {
     await f.start()

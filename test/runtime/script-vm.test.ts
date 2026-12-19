@@ -22,7 +22,7 @@ const noCalls: ToolExecutionContext = {
 }
 const reply = (output: JsonValue): ComposedToolResult => ({
   toolCallId: "child",
-  effect: "opaque",
+  invocation: { name: "child", input: {}, effect: "opaque" },
   result: { ok: true, output: output ?? null, content: "result" },
   content: [{ type: "text", text: "result" }],
 })
@@ -97,11 +97,11 @@ it("keeps pending observations, changing structured replies, writes and parallel
     {
       workspaceRoot: "/",
       toolCalls: {
-        async execute(name) {
+        async execute(name, input) {
           const observation = reply(null)
           return {
             ...observation,
-            effect: name === "write" ? "mutate" : "observe",
+            invocation: { name, input, effect: name === "write" ? "mutate" : "observe" },
             result: {
               ok: true,
               content: "same preview",
@@ -207,7 +207,7 @@ it("retains the child failure and guest stack for diagnostics", async () => {
     toolCalls: {
       execute: async () => ({
         toolCallId: "child",
-        effect: undefined,
+        invocation: { name: "large", input: {}, effect: undefined },
         result: {
           ok: false,
           code: "child_failure",

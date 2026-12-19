@@ -216,10 +216,13 @@ export async function runScript(
               const complete =
                 Buffer.byteLength(encoded) <= scriptSafety.resultBytes
               if (serial?.id === message.id && complete) {
+                // A pre-tool hook may select a different page on each request.
+                // Compare the executed inputs without sending them to the guest.
+                const { name, input, effect } = result.invocation
                 repeats.observe(
-                  message.name,
-                  args,
-                  result.effect,
+                  name,
+                  input,
+                  effect,
                   result.result,
                   {
                     // Native and MCP text previews include a fresh child path.
