@@ -12,47 +12,50 @@ import type { EngineParentHistory } from "./engines/engine.ts"
 // Bound the extra text in one prompt independently of provider limits.
 const handoffByteLimit = 64 * 1024
 
-function externalSideEntries(snapshot: EngineSessionSnapshot, end: number) {
+function externalSideSnapshot(snapshot: EngineSessionSnapshot, throughSeq: number) {
   const finished = new Set<string>()
   let replayPending = false
-  let replayThrough = 0
   for (const { event, seq } of snapshot.events) {
-    if (seq > end) break
+    if (seq > throughSeq) break
+    if (event.type === "session.update") {
+      if (event.replayed) replayPending = true
+      else if (event.update.sessionUpdate === "session_initialized")
+        replayPending = false
+    }
+    // A disconnect leaves the outcome unknown, including after a restart.
     if (
       event.type === "turn.status" &&
-      event.status !== "accepted" &&
-      event.status !== "running"
+      ["completed", "failed", "cancelled"].includes(event.status)
     )
       finished.add(event.turnId)
-    if (event.type !== "session.update") continue
-    if (event.replayed) replayPending = true
-    else if (
-      replayPending &&
-      event.update.sessionUpdate === "session_initialized"
-    ) {
-      // A partial replay must not replace the last successfully loaded history.
-      replayThrough = seq
-      replayPending = false
-    }
   }
-  const { entries, turnTimings } = projectEngineSession({
+  const history = {
     ...snapshot,
     requests: snapshot.requests.filter(
       ({ turnId }) => turnId !== undefined && finished.has(turnId),
     ),
     events: snapshot.events.filter(
       ({ event, seq }) =>
-        (seq <= replayThrough &&
-          event.type === "session.update" &&
+        seq <= throughSeq &&
+        ((event.type === "session.update" &&
           (event.replayed ||
             event.update.sessionUpdate === "session_initialized")) ||
-        (seq <= end &&
-          !(event.type === "session.update" && event.replayed) &&
-          "turnId" in event &&
-          event.turnId !== undefined &&
-          finished.has(event.turnId)),
+          ("turnId" in event &&
+            event.turnId !== undefined &&
+            finished.has(event.turnId))),
     ),
-  }).executionView
+  }
+  return { history, finished, replayPending }
+}
+
+function projectSideHistory({
+  history,
+  finished,
+  replayPending,
+}: ReturnType<typeof externalSideSnapshot>) {
+  // The projection commits only sealed replays. A sealed load can still
+  // contain an unanswered draft, which a native fork would copy verbatim.
+  const { entries, turnTimings } = projectEngineSession(history).executionView
   const answered = new Set(
     entries.flatMap((entry) =>
       entry.kind === "tool" || (entry.kind === "assistant" && entry.text.trim())
@@ -60,17 +63,19 @@ function externalSideEntries(snapshot: EngineSessionSnapshot, end: number) {
         : [],
     ),
   )
-  const unansweredInputs = new Set(
+  const drafts = new Set(
     Object.entries(turnTimings).flatMap(([turnId, { inputId }]) =>
       inputId !== undefined && !finished.has(turnId) && !answered.has(turnId)
         ? [inputId]
         : [],
     ),
   )
-  return entries.filter(
-    (entry) =>
-      entry.kind !== "user_input" || !unansweredInputs.has(entry.inputId),
-  )
+  return {
+    canFork: !replayPending && drafts.size === 0,
+    entries: entries.filter(
+      (entry) => entry.kind !== "user_input" || !drafts.has(entry.inputId),
+    ),
+  }
 }
 
 function attachmentId(inputId: string, index: number) {
@@ -81,15 +86,14 @@ function attachmentId(inputId: string, index: number) {
     .digest("hex")}`
 }
 
-function parentAttachments(
-  snapshot: EngineSessionSnapshot,
-  throughSeq: number,
-) {
-  return snapshot.events.flatMap(({ event, seq }) =>
-    seq <= throughSeq && event.type === "input.submitted"
+function parentAttachments({
+  history,
+}: ReturnType<typeof externalSideSnapshot>) {
+  return history.events.flatMap(({ event }) =>
+    event.type === "input.submitted"
       ? (event.content?.attachments.flatMap(
           ({ file, mediaType, name }, index) =>
-            "url" in file || file.rolloutId !== snapshot.session.id
+            "url" in file || file.rolloutId !== history.session.id
               ? []
               : [
                   {
@@ -221,20 +225,19 @@ export async function externalSideContext(
   snapshot: EngineSessionSnapshot,
   throughSeq = snapshot.events.at(-1)?.seq ?? 0,
   openAttachment?: RolloutAssets["openRead"],
-): Promise<EngineInheritedContext> {
+): Promise<{ inheritedContext: EngineInheritedContext; canFork: boolean }> {
+  const parent = externalSideSnapshot(snapshot, throughSeq)
+  const { entries, canFork } = projectSideHistory(parent)
   const attachmentIds = new Set<string>()
   if (openAttachment) {
-    for (const { id, file } of parentAttachments(snapshot, throughSeq)) {
+    for (const { id, file } of parentAttachments(parent)) {
       const asset = await openParentAttachment(openAttachment, file)
       if (!asset) continue
       asset.stream.destroy()
       attachmentIds.add(id)
     }
   }
-  const items = externalSideItems(
-    externalSideEntries(snapshot, throughSeq),
-    attachmentIds,
-  )
+  const items = externalSideItems(entries, attachmentIds)
   const included = new Map<number, string>()
   let remaining = handoffByteLimit
   const select = (index: number) => {
@@ -254,7 +257,7 @@ export async function externalSideContext(
   const omittedItemIds = items.flatMap(({ id }, index) =>
     included.has(index) ? [] : [id],
   )
-  return {
+  const inheritedContext = {
     sourceSessionId: snapshot.session.id,
     throughSeq,
     summary: [...included]
@@ -265,6 +268,7 @@ export async function externalSideContext(
     ...(omittedItemIds.length ? { omittedItemIds } : {}),
     ...(attachmentIds.size ? { attachmentIds: [...attachmentIds] } : {}),
   }
+  return { inheritedContext, canFork }
 }
 
 export function openExternalParentHistory(
@@ -278,10 +282,15 @@ export function openExternalParentHistory(
   if (!ids.length && !attachmentIds.length) return undefined
   const omitted = new Set(ids)
   const attachments = new Set(attachmentIds)
+  // Recheck the cutoff on reads, including for IDs saved by older versions.
+  const readParent = () => {
+    const snapshot = read()
+    return snapshot && externalSideSnapshot(snapshot, context.throughSeq)
+  }
   return {
     readItem(itemId, offset) {
-      const snapshot = read()
-      if (!snapshot)
+      const parent = readParent()
+      if (!parent)
         return JSON.stringify({ error: "Parent history is unavailable." })
       if (itemId === undefined) {
         const next = offset + 32
@@ -290,11 +299,9 @@ export function openExternalParentHistory(
           itemIds: ids.slice(offset, next),
           ...(page.size
             ? {
-                attachments: parentAttachments(
-                  snapshot,
-                  context.throughSeq,
-                ).flatMap(({ id, name, mediaType }) =>
-                  page.has(id) ? [{ attachmentId: id, name, mediaType }] : [],
+                attachments: parentAttachments(parent).flatMap(
+                  ({ id, name, mediaType }) =>
+                    page.has(id) ? [{ attachmentId: id, name, mediaType }] : [],
                 ),
               }
             : {}),
@@ -305,7 +312,7 @@ export function openExternalParentHistory(
       }
       const item = omitted.has(itemId)
         ? externalSideItems(
-            externalSideEntries(snapshot, context.throughSeq),
+            projectSideHistory(parent).entries,
             attachments,
           ).find(({ id }) => id === itemId)
         : undefined
@@ -328,9 +335,9 @@ export function openExternalParentHistory(
     async readAttachment(id, maxBytes) {
       if (!attachments.has(id) || !openAttachment)
         return { error: "Unknown parent attachment." }
-      const snapshot = read()
-      if (!snapshot) return { error: "Parent history is unavailable." }
-      const attachment = parentAttachments(snapshot, context.throughSeq).find(
+      const parent = readParent()
+      if (!parent) return { error: "Parent history is unavailable." }
+      const attachment = parentAttachments(parent).find(
         (entry) => entry.id === id,
       )
       if (!attachment) return { error: "Unknown parent attachment." }
