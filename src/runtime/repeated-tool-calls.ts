@@ -25,7 +25,9 @@ export class RepeatedToolCalls {
     input: JsonValue,
     effect: ToolEffect | undefined,
     result: ToolExecutionResult,
-    visible: Pick<ModelToolResultMessage, "content" | "fileObservations">,
+    visible:
+      | Pick<ModelToolResultMessage, "content" | "fileObservations">
+      | Readonly<{ scriptResult: JsonValue }>,
   ): void {
     // A successful opaque/mutating call can advance external state with an
     // identical receipt (in particular write_stdin on a quiet live process or
@@ -42,15 +44,18 @@ export class RepeatedToolCalls {
     const signature = fingerprintOperation([
       name,
       input,
-      result.ok
-        ? // Recovery paths contain the fresh call ID. Compare the original
-          // text and keep media/version evidence for observations that changed.
-          [
-            result.content,
-            visible.content.filter((part) => part.type !== "text"),
-            visible.fileObservations ?? [],
-          ]
-        : [result.code, result.message],
+      // Scripts can act on structured replies even when the text is unchanged.
+      "scriptResult" in visible
+        ? visible.scriptResult
+        : result.ok
+          ? // Recovery paths contain the fresh call ID. Compare the original
+            // text and keep media/version evidence for observations that changed.
+            [
+              result.content,
+              visible.content.filter((part) => part.type !== "text"),
+              visible.fileObservations ?? [],
+            ]
+          : [result.code, result.message],
     ])
     if (signature !== this.#signature) {
       this.reset()
@@ -60,11 +65,14 @@ export class RepeatedToolCalls {
     this.#count++
   }
 
+  stopReason(): string | undefined {
+    if (this.#count < stopCount) return undefined
+    return `Stopped after ${this.#count} consecutive calls to ${this.#name} returned the same outcome for the same input. Inspect the last result and change the approach before continuing.`
+  }
+
   beforeSampling(): string | undefined {
-    if (this.#count >= stopCount)
-      throw new Error(
-        `Stopped after ${this.#count} consecutive calls to ${this.#name} returned the same outcome for the same input. Inspect the last result and change the approach before continuing.`,
-      )
+    const reason = this.stopReason()
+    if (reason) throw new Error(reason)
     const milestone = reminderCounts.findLast((count) => count <= this.#count)
     if (milestone === undefined || milestone <= this.#notifiedAt)
       return undefined

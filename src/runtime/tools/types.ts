@@ -68,6 +68,7 @@ export type ToolExecutionContext = Readonly<{
 
 export type ComposedToolResult = Readonly<{
   toolCallId: string
+  effect: ToolEffect | undefined
   result: ToolExecutionResult
   content: ModelToolResultMessage["content"]
 }>

@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises"
+import { isDeepStrictEqual } from "node:util"
 import { Worker } from "node:worker_threads"
 import { settleTaskResources } from "../../core/session-task.ts"
 import { utf8Prefix } from "../instruction-files.ts"
+import { RepeatedToolCalls } from "../repeated-tool-calls.ts"
 import {
   isJsonObject,
   isJsonValue,
@@ -86,6 +88,8 @@ export async function runScript(
     }
   >()
   const operations: Promise<void>[] = []
+  const repeats = new RepeatedToolCalls()
+  let serial: { id: number; name: string; input: JsonValue } | undefined
   let settled = false,
     outputBytes = 0
   const stop = (outcome: ScriptOutcome) => {
@@ -173,6 +177,23 @@ export async function runScript(
           const args: unknown = JSON.parse(message.argumentsJson)
           if (!isJsonValue(args))
             throw new Error("Invalid script tool arguments.")
+          // Concurrent calls cannot be responding to each other's results.
+          if ([...pending.values()].some((call) => call.state !== "received")) {
+            serial = undefined
+            repeats.reset()
+          } else {
+            // Allow consuming the last result, returning, or changing course.
+            const reason = repeats.stopReason()
+            if (
+              reason &&
+              serial?.name === message.name &&
+              isDeepStrictEqual(serial.input, args)
+            ) {
+              stop({ ok: false, code: "script_repeated_call", message: reason })
+              break
+            }
+            serial = { id: message.id, name: message.name, input: args }
+          }
           const entry: {
             state: "running" | "sent" | "received"
             result?: ComposedToolResult
@@ -183,13 +204,13 @@ export async function runScript(
             .execute(message.name, args, lifetime)
             .then((result) => {
               entry.result = result
+              const output =
+                result.result.receipt?.scriptOutput === undefined
+                  ? result.result.output
+                  : result.result.receipt.scriptOutput
               const body = {
-                callId: message.id,
                 ok: result.result.ok,
-                output:
-                  result.result.receipt?.scriptOutput === undefined
-                    ? result.result.output
-                    : result.result.receipt.scriptOutput,
+                ...(output === undefined ? {} : { output }),
                 content: result.content,
                 ...(result.result.ok
                   ? {}
@@ -198,9 +219,20 @@ export async function runScript(
                       message: result.result.message,
                     }),
               }
-              let encoded = JSON.stringify(body)
+              let encoded = JSON.stringify({ callId: message.id, ...body })
               entry.complete =
                 Buffer.byteLength(encoded) <= scriptSafety.resultBytes
+              if (serial?.id === message.id && entry.complete) {
+                repeats.observe(
+                  message.name,
+                  args,
+                  result.effect,
+                  result.result,
+                  {
+                    scriptResult: body,
+                  },
+                )
+              } else repeats.reset()
               if (!entry.complete)
                 encoded = JSON.stringify({
                   callId: message.id,

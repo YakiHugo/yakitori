@@ -207,6 +207,52 @@ it("discovers a callable schema inside the script without advertising recursive 
   }
 })
 
+it("stops a serial poll before another dispatch and retains the completed child receipts", async () => {
+  let reads = 0
+  const f = await fixture(
+    `for (let i = 0; i < 30; i++)
+       await tools.call("status", i % 2 ? {a: 1, b: 2} : {b: 2, a: 1})`,
+    [
+      {
+        toolName: { name: "status" },
+        description: "Read a settled status",
+        inputSchema: { type: "object" },
+        effect: "observe",
+        approvalRequirement: { kind: "none" },
+        async execute() {
+          reads++
+          return { ok: true, output: "finished", content: "finished" }
+        },
+      },
+    ],
+  )
+  try {
+    await f.start()
+    const messages = await f.finish()
+    expect(reads).toBe(12)
+    expect(messages?.[0]).toMatchObject({
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: expect.stringContaining("12 consecutive calls to status"),
+        },
+      ],
+    })
+    const stored = await f.store.readThread(f.thread.id)
+    expect(
+      stored?.rollout.filter(
+        ({ item }) =>
+          item.type === "item_completed" &&
+          "parentToolCallId" in item.item &&
+          item.item.parentToolCallId === "script",
+      ),
+    ).toHaveLength(12)
+  } finally {
+    await f.close()
+  }
+})
+
 it("retains normal approval decisions for a script's child tool", async () => {
   let effects = 0
   const f = await fixture(

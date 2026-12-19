@@ -286,7 +286,12 @@ async function executeComposedTool(
         input,
       ),
     )
-    return { toolCallId: item.toolCallId, result, content: projected.content }
+    return {
+      toolCallId: item.toolCallId,
+      effect: input.toolPlan.get(item.name)?.effect,
+      result,
+      content: projected.content,
+    }
   }
   const execute = async (
     name: string,
