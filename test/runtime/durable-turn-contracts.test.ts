@@ -225,6 +225,7 @@ describe("durable Turn execution contracts", () => {
         ] satisfies ModelContentBlock[],
       })),
       { content: [{ type: "text", text: "done" }] },
+      { content: [{ type: "text", text: "resumed" }] },
       { content: [{ type: "text", text: "Screenshots taken." }] },
     ])
     const limited: StreamFn = async function* (request) {
@@ -316,9 +317,29 @@ describe("durable Turn execution contracts", () => {
           : [],
       ),
     ).toHaveLength(8)
-    await thread.compact("after_media_limit")
-    expect((await throughTerminal(thread)).at(-1)?.type).toBe("turn.completed")
-    const latest = thread.snapshot().context.history.at(-1)?.item
+    await runtime.manager.shutdown()
+    const reopened = await createRuntime(
+      provider.stream,
+      [],
+      "Updated constraint",
+    )
+    const resumed = await reopened.manager.resumeThread(thread.id)
+    assert(resumed)
+    await resumed.startIfIdle(input("Resume work", "resume_media"))
+    expect((await throughTerminal(resumed)).at(-1)?.type).toBe("turn.completed")
+    const messages = provider.requests.at(-1)?.messages
+    expect(
+      messages?.filter(
+        (message) =>
+          message.role === "developer" &&
+          message.context?.type === "world_state" &&
+          message.context.sectionId === "permissions",
+      ),
+    ).toHaveLength(1)
+    expect(JSON.stringify(messages)).toContain("Updated constraint")
+    await resumed.compact("after_media_limit")
+    expect((await throughTerminal(resumed)).at(-1)?.type).toBe("turn.completed")
+    const latest = resumed.snapshot().context.history.at(-1)?.item
     assert(latest?.role === "compaction" && latest.mode === "summary")
     for (const id of calls)
       expect(latest.text.split(`${id}/page.png`)).toHaveLength(2)
@@ -895,7 +916,11 @@ describe("durable Turn execution contracts", () => {
   })
 })
 
-async function createRuntime(stream: StreamFn, tools: RuntimeTool[] = []) {
+async function createRuntime(
+  stream: StreamFn,
+  tools: RuntimeTool[] = [],
+  instructions?: string,
+) {
   const root = testHome.path
   const store = await openTestSqliteThreadStore(root)
   const assets = createRolloutAssets(root, {
@@ -909,7 +934,8 @@ async function createRuntime(stream: StreamFn, tools: RuntimeTool[] = []) {
         stream,
         toolRegistry: createToolRegistry(tools),
         rolloutAssets: assets,
-        loadProjectInstructions: async () => undefined,
+        loadProjectInstructions: async () =>
+          instructions ? { directory: root, text: instructions } : undefined,
       }),
   })
   cleanups.push(() => manager.shutdown())

@@ -678,7 +678,12 @@ async function executeTurnModelLoop(
     await settlePreparation(true)
     const startedAt = Date.now()
     throwIfAborted(input.signal)
-    if (!(await input.session.checkpointHistory(input.execution, checkpoint)))
+    if (
+      !(await input.session.checkpointHistory(input.execution, {
+        ...checkpoint,
+        worldState: "preserve",
+      }))
+    )
       return false
     const item: StartedExecutionItem = {
       type: "context_compaction",
@@ -911,6 +916,7 @@ async function executeTurnModelLoop(
               summary: candidate.summary,
               baseHistoryLength: candidate.prefix.length,
               expectedPrefix: candidate.prefix,
+              worldState: "preserve",
             },
           )
           if (applied) {

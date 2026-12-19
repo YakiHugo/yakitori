@@ -1701,6 +1701,14 @@ describe("Turn processor", () => {
         expect(payload).not.toContain("old result")
         expect(payload).toContain("new result 2")
         expect(payload).toContain("new result 3")
+        expect(
+          request.messages.filter(
+            (message) =>
+              message.role === "developer" &&
+              message.context?.type === "world_state" &&
+              message.context.sectionId === "permissions",
+          ),
+        ).toHaveLength(1)
       }
       if (steps === (mode === "due" ? 4 : 3)) {
         yield responseEvent("Done")

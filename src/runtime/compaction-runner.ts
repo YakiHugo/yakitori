@@ -621,12 +621,7 @@ export async function compactLiveHistory(
       baseHistoryLength: input.baseHistoryLength ?? prefix.length,
       ...(input.injectWorldState === false
         ? {}
-        : {
-            worldState: {
-              state: fullWorldState.state,
-              snapshot: fullWorldState.snapshot,
-            },
-          }),
+        : { worldState: fullWorldState.snapshot }),
     })
     const checkpointHistory = input.session.executionSnapshot(input.execution)
       .context.history

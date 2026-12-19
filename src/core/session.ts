@@ -1666,17 +1666,16 @@ export class Session {
       summary: string
       baseHistoryLength: number
       expectedPrefix?: readonly ResponseItemEnvelope[]
-      worldState?: Readonly<{
-        state: JsonObject
-        snapshot: JsonObject
-      }>
+      // Preserve only when every existing world-state fragment survives.
+      worldState?: JsonObject | "preserve"
     }>,
   ): Promise<boolean> {
     const active = this.#requireExecution(execution)
 
     return this.#withContextMutation(async () => {
       this.#requireExecution(execution)
-      const current = this.#contextManager.snapshot().history
+      const { history: current, worldStateBaseline } =
+        this.#contextManager.snapshot()
       if (
         input.expectedPrefix !== undefined &&
         (input.expectedPrefix.length !== input.baseHistoryLength ||
@@ -1688,6 +1687,8 @@ export class Session {
       // already admitted current input and messages appended meanwhile.
       const concurrentTail = current.slice(input.baseHistoryLength)
       const replacement = [...input.replacement, ...concurrentTail]
+      const worldState =
+        input.worldState === "preserve" ? worldStateBaseline : input.worldState
       const items: readonly RolloutItem[] = [
         {
           type: "compacted",
@@ -1695,14 +1696,14 @@ export class Session {
           replacement,
           summary: input.summary,
         },
-        ...(input.worldState === undefined
+        ...(worldState === undefined
           ? []
           : [
               {
                 type: "world_state" as const,
                 turnId: active.input.submissionId,
                 full: true,
-                state: input.worldState.state,
+                state: worldState,
               },
             ]),
       ]
@@ -1715,8 +1716,8 @@ export class Session {
         throw error
       }
       this.#contextManager.replace(replacement)
-      if (input.worldState !== undefined) {
-        this.#contextManager.setWorldStateBaseline(input.worldState.snapshot)
+      if (worldState !== undefined) {
+        this.#contextManager.setWorldStateBaseline(worldState)
       }
       this.#events.send({
         type: "rollout.appended",
