@@ -4,6 +4,7 @@ import CoreMedia
 @main enum SpeechContracts {
     static func main() throws {
         testPartialPhrasesCanBeRevisedRevokedAndFinalizedWithoutReissue()
+        testChineseDictationPreservesCommandsAndIdentifiers()
         testMeterRespondsToAmplitudeAtThirtyFramesPerSecondAcrossTapBoundaries()
         try testConvertingAndFlushingPreservesDurationAcrossChunks()
         print("Speech contracts passed")
@@ -25,6 +26,12 @@ import CoreMedia
         precondition(text.volatile == "")
         text.apply(" evening.", over: range(1, 2), finalizedThrough: range(1, 2).end)
         precondition(text.final == "Good evening.")
+    }
+
+    static func testChineseDictationPreservesCommandsAndIdentifiers() {
+        let text = "把 react组件改成 typescript ，检查 src/react.ts、react-dom 和 react_test，再运行 pnpm add react。"
+        precondition(DictationVocabulary.formatChinese(text) ==
+            "把 React 组件改成 TypeScript，检查 src/react.ts、react-dom 和 react_test，再运行 pnpm add react。")
     }
 
     static func testMeterRespondsToAmplitudeAtThirtyFramesPerSecondAcrossTapBoundaries() {
