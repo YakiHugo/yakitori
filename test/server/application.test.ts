@@ -1759,16 +1759,16 @@ describe("application composition", () => {
             ),
           ),
         ).toEqual(imageBytes)
-        await expect(
-          readFile(
-            join(
-              application.sessionStoreRoot,
-              "files",
-              draftRolloutId,
-              requireStoredAssetSource(attachments[0]?.file).path ?? "",
-            ),
-          ),
-        ).rejects.toMatchObject({ code: "ENOENT" })
+        // Publication starts draft cleanup independently of the Turn going idle.
+        const draftPath = join(
+          application.sessionStoreRoot,
+          "files",
+          draftRolloutId,
+          requireStoredAssetSource(attachments[0]?.file).path,
+        )
+        await vi.waitFor(() =>
+          expect(readFile(draftPath)).rejects.toMatchObject({ code: "ENOENT" }),
+        )
         expect(captured?.messages).toContainEqual({
           role: "user",
           content: [
