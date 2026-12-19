@@ -9,6 +9,8 @@ final class DictationAudioConverter {
         guard let converter = AVAudioConverter(from: input, to: output) else {
             throw SpeechFailure("recognition_failed", "Could not convert microphone audio to the dictation format.")
         }
+        // The default stereo-to-mono mapping drops the right input entirely.
+        converter.downmix = input.channelCount > output.channelCount
         self.converter = converter
         format = output
     }

@@ -5,7 +5,7 @@ import CoreMedia
     static func main() throws {
         testPartialPhrasesCanBeRevisedRevokedAndFinalizedWithoutReissue()
         testMeterRespondsToAmplitudeAtThirtyFramesPerSecondAcrossTapBoundaries()
-        try testConvertingAndFlushingPreservesDurationAcrossChunks()
+        try testConvertingAndFlushingPreservesBothChannelsAndDurationAcrossChunks()
         print("Speech contracts passed")
     }
 
@@ -45,7 +45,7 @@ import CoreMedia
         precondition(levels[2] > 0)
     }
 
-    static func testConvertingAndFlushingPreservesDurationAcrossChunks() throws {
+    static func testConvertingAndFlushingPreservesBothChannelsAndDurationAcrossChunks() throws {
         let input = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
         let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
                                                   channels: 1, interleaved: false)!
@@ -53,16 +53,20 @@ import CoreMedia
         let buffer = AVAudioPCMBuffer(pcmFormat: input, frameCapacity: 480)!
         buffer.frameLength = 480
         let inputChannels = buffer.floatChannelData!
-        for channel in 0..<2 { inputChannels[channel].update(repeating: 0.5, count: 480) }
         var samples: [Int16] = []
         let collect: (AVAudioPCMBuffer) throws -> Void = { chunk in
             precondition(chunk.format == output)
             let data = chunk.int16ChannelData![0]
             samples.append(contentsOf: UnsafeBufferPointer(start: data, count: Int(chunk.frameLength)))
         }
-        for _ in 0..<10 { try conversion.append(buffer, yield: collect) }
+        // A stereo interface may carry the microphone on either input.
+        for active in 0..<2 {
+            inputChannels[active].update(repeating: 1, count: 480)
+            inputChannels[1 - active].update(repeating: 0, count: 480)
+            for _ in 0..<5 { try conversion.append(buffer, yield: collect) }
+        }
         try conversion.finish(yield: collect)
         precondition(samples.count == 1600)
-        precondition(samples[800] > 15_000)
+        precondition(samples[400] > 15_000 && samples[1200] > 15_000)
     }
 }
