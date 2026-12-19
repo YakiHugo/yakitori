@@ -1441,6 +1441,7 @@ async function executeTurnModelLoop(
                   toolContentTruncated,
                   retainedReadText,
                   recoveryControls,
+                  recoveryFiles,
                   toolContentBlockCount,
                   content,
                 } = await finalizeToolOutput(
@@ -1466,6 +1467,9 @@ async function executeTurnModelLoop(
                     ),
                   envelope: {
                     ...original,
+                    ...(recoveryFiles?.length
+                      ? { checkpointResources: recoveryFiles }
+                      : {}),
                     ...(desktopFailureCodes.length
                       ? { desktopFailureCodes }
                       : {}),

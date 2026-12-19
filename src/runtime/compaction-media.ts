@@ -128,6 +128,8 @@ export function mediaBudgetCheckpoint(
       if (item === entry.item) return entry
       changed = true
       const files = new Map<string, RolloutAssetReference>()
+      for (const file of entry.checkpointResources ?? [])
+        files.set(assetSourceKey(file), file)
       for (const block of entry.item.content) {
         const file = resourceFile(block)
         if (file) files.set(assetSourceKey(file), file)

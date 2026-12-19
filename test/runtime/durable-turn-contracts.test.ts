@@ -17,6 +17,8 @@ import {
   type StreamFn,
 } from "../../src/runtime/models/model.ts"
 import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
+import { createViewImageTool } from "../../src/runtime/tools/read-media.ts"
+import { createRunScriptTool } from "../../src/runtime/tools/run-script.ts"
 import { mediaPresentation } from "../../src/runtime/tools/result-output.ts"
 import {
   createToolRegistry,
@@ -213,6 +215,54 @@ describe("durable Turn execution contracts", () => {
       expect(latest.text.split(path)).toHaveLength(2)
       expect(await readFile(path)).toEqual(image)
     }
+  })
+
+  it("preserves a script's saved text alongside a displayed child image across compaction", async () => {
+    const provider = createFauxProvider([
+      {
+        stopReason: ModelStopReason.ToolUse,
+        content: [
+          {
+            type: "tool_call",
+            id: "report",
+            name: "run_script",
+            input: {
+              code: `show(await tools.call("view_image", {path:"photo.png"})); return "x".repeat(96000)`,
+            },
+          },
+        ],
+      },
+      { content: [{ type: "text", text: "done" }] },
+      { content: [{ type: "text", text: "Report produced" }] },
+    ])
+    const runtime = await createRuntime(provider.stream, [
+      createRunScriptTool(),
+      createViewImageTool(),
+    ])
+    const image = pngImageBytes()
+    await appendFile(join(runtime.root, "photo.png"), image)
+    const thread = await runtime.createThread()
+    await thread.startIfIdle(input("Prepare report", "report_turn"))
+    expect((await throughTerminal(thread)).at(-1)?.type).toBe("turn.completed")
+    const shown = thread
+      .snapshot()
+      .context.history.flatMap(({ item }) =>
+        item.role === "tool"
+          ? item.content.filter((part) => part.type === "image")
+          : [],
+      )[0]
+    assert(shown?.file && "rolloutId" in shown.file)
+    const root = join(runtime.root, "files", thread.id)
+    const photo = join(root, shown.file.path)
+    const report = join(root, "tools", "report", "script-result.txt")
+    expect(await readFile(photo)).toEqual(image)
+    expect(await readFile(report, "utf8")).toContain("x".repeat(96000))
+    await thread.compact("save_report")
+    expect((await throughTerminal(thread)).at(-1)?.type).toBe("turn.completed")
+    const summary = thread.snapshot().context.history.at(-1)?.item
+    assert(summary?.role === "compaction" && summary.mode === "summary")
+    expect(summary.text).toContain(photo)
+    expect(summary.text).toContain(report)
   })
 
   it("checkpoints old media first and gives the model paths for an unsendable new batch without rerunning tools", async () => {
@@ -1024,7 +1074,9 @@ async function assertDurableTerminal(
   expect(
     events
       .filter((event) =>
-        ["turn.started", ...terminalEvents, "session.error"].includes(event.type),
+        ["turn.started", ...terminalEvents, "session.error"].includes(
+          event.type,
+        ),
       )
       .map((event) => event.type),
   ).toEqual(

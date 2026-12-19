@@ -691,6 +691,10 @@ async function executePreparedTool(
                 ...(body.recoveryControls ?? []),
                 ...(hook.recoveryControls ?? []),
               ],
+              recoveryFiles: [
+                ...(body.recoveryFiles ?? []),
+                ...(hook.recoveryFiles ?? []),
+              ],
               toolContentBlockCount: body.content.filter(
                 (part) => part.type !== "text" || part.text !== "",
               ).length,
