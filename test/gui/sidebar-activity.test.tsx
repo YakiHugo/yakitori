@@ -39,7 +39,10 @@ import {
 } from "../../src/gui/store/session-read-store.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { createInitialSidebarState } from "../../src/gui/store/sidebar-store.ts"
-import type { WorkbenchExternalSession } from "../../src/protocol/workbench.ts"
+import type {
+  WorkbenchExternalSession,
+  WorkbenchSession,
+} from "../../src/protocol/workbench.ts"
 import type {
   ApiProject,
   ApiSessionSummary,
@@ -217,6 +220,74 @@ describe("sidebar activity grouping logic", () => {
 })
 
 describe("sidebar Activity View UI", () => {
+  it("keeps running chats in place across progress updates and prioritizes approvals and fresh runs", () => {
+    const show = (...sessions: WorkbenchSession[]) => {
+      act(() => {
+        useSidebarStore.setState({
+          activityView: true,
+          sessionsByProject: {
+            "": { sessions },
+            "sidebar:section:pinned": { sessions: [] },
+          },
+        })
+      })
+    }
+    const activeTitles = () =>
+      within(screen.getByRole("region", { name: "Active" }))
+        .getAllByRole("button", { name: /chat/ })
+        .map((button) => button.getAttribute("aria-label"))
+
+    const native = nativeSession("native", "Native chat", {
+      status: "working",
+      updatedAt: "2026-12-11T08:01:00+08:00",
+    })
+    const external = externalSession("external", "codex", "External chat", {
+      activity: { status: "running", pendingApprovalCount: 0 },
+    })
+    show(external, native)
+    render(<App />)
+    expect(activeTitles()).toEqual(["Native chat", "External chat"])
+
+    const progress = {
+      ...external,
+      title: "Renamed chat",
+      updatedAt: "2026-12-11T08:02:00+08:00",
+    }
+    show(progress, native)
+    expect(activeTitles()).toEqual(["Native chat", "Renamed chat"])
+    act(() => {
+      setClientState(
+        ACTIVITY_OPTIONS_STATE_KEY,
+        JSON.stringify({ engineId: "yakitori" }),
+      )
+    })
+    expect(activeTitles()).toEqual(["Native chat"])
+    act(() => {
+      setClientState(ACTIVITY_OPTIONS_STATE_KEY, "{}")
+    })
+    expect(activeTitles()).toEqual(["Native chat", "Renamed chat"])
+
+    const latest = { ...native, updatedAt: "2026-12-11T08:03:00+08:00" }
+    show(latest, progress)
+    expect(activeTitles()).toEqual(["Native chat", "Renamed chat"])
+
+    show(latest, {
+      ...progress,
+      activity: { status: "waiting_approval", pendingApprovalCount: 1 },
+    })
+    expect(activeTitles()).toEqual(["Renamed chat", "Native chat"])
+
+    show(latest, progress)
+    expect(activeTitles()).toEqual(["Native chat", "Renamed chat"])
+    show(latest, {
+      ...progress,
+      activity: { status: "idle", pendingApprovalCount: 0 },
+    })
+    expect(activeTitles()).toEqual(["Native chat"])
+    show(latest, progress)
+    expect(activeTitles()).toEqual(["Renamed chat", "Native chat"])
+  })
+
   it("shows active indicator only when a session is active, toggles Activity View, and persists across reloads", async () => {
     const loadSessions = vi.fn(async () => true)
     useSidebarStore.setState({
