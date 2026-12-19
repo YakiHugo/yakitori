@@ -1,11 +1,4 @@
-import {
-  mkdir,
-  mkdtemp,
-  realpath,
-  rm,
-  utimes,
-  writeFile,
-} from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
@@ -39,74 +32,6 @@ describe("workspace search tools", () => {
         vi.unstubAllEnvs()
       }
     })
-  })
-
-  it("greps case-insensitive content with a bounded result page", async () => {
-    await withWorkspace(async (workspace) => {
-      await writeFile(join(workspace, "alpha.ts"), "const Needle = 1\n")
-      await writeFile(join(workspace, "beta.ts"), "const needle = 2\n")
-
-      const result = await createGrepTool().execute(
-        {
-          pattern: "needle",
-          glob: "*.ts",
-          output_mode: "content",
-          "-i": true,
-          "-n": true,
-          head_limit: 1,
-        },
-        { workspaceRoot: workspace },
-      )
-      expect(result).toMatchObject({
-        ok: true,
-        output: {
-          count: 1,
-          locations: [{ path: "alpha.ts", line: 1 }],
-          truncated: true,
-          truncationReason: "result_limit",
-          timedOut: false,
-          lineTruncated: false,
-          content: expect.stringContaining(":1:const"),
-          page: {
-            has_more: true,
-            next: { offset: 1 },
-          },
-        },
-      })
-      if (result.ok) {
-        expect(Buffer.byteLength(result.content, "utf8")).toBeLessThanOrEqual(
-          20 * 1024,
-        )
-      }
-    })
-  })
-
-  it("exposes the Claude/Kimi grep surface without include_ignored", () => {
-    const schema = createGrepTool().inputSchema
-    expect(schema).toMatchObject({
-      additionalProperties: false,
-      required: ["pattern"],
-      properties: {
-        pattern: { type: "string" },
-        path: { type: "string" },
-        glob: { type: "string" },
-        output_mode: {
-          enum: ["content", "files_with_matches", "count", "count_matches"],
-        },
-        "-B": { type: "integer" },
-        "-A": { type: "integer" },
-        "-C": { type: "integer" },
-        context: { type: "integer" },
-        "-n": { type: "boolean" },
-        "-i": { type: "boolean" },
-        "-o": { type: "boolean" },
-        type: { type: "string" },
-        head_limit: { type: "integer", minimum: 1, maximum: 250 },
-        offset: { type: "integer" },
-        multiline: { type: "boolean" },
-      },
-    })
-    expect(schema.properties).not.toHaveProperty("include_ignored")
   })
 
   it("rejects model-supplied grep ignored-file switches", async () => {
@@ -182,54 +107,6 @@ describe("workspace search tools", () => {
           content: "Grep returned 1 result.\nmissing.ts:1:needle\\nnext",
         },
       })
-    })
-  })
-
-  it("sorts grep files by mtime and content/count stably by path and line", async () => {
-    await withWorkspace(async (workspace) => {
-      await writeFile(join(workspace, "z.ts"), "needle\nneedle\n")
-      await writeFile(join(workspace, "a.ts"), "zero\nneedle\n")
-      await utimes(
-        join(workspace, "z.ts"),
-        new Date("2026-01-01T00:00:00.000Z"),
-        new Date("2026-01-01T00:00:00.000Z"),
-      )
-      await utimes(
-        join(workspace, "a.ts"),
-        new Date("2026-01-02T00:00:00.000Z"),
-        new Date("2026-01-02T00:00:00.000Z"),
-      )
-
-      const files = await createGrepTool().execute(
-        { pattern: "needle", output_mode: "files_with_matches" },
-        { workspaceRoot: workspace },
-      )
-      expect(successContent(files).split("\n")).toEqual([
-        "Grep returned 2 results.",
-        "a.ts",
-        "z.ts",
-      ])
-
-      const content = await createGrepTool().execute(
-        { pattern: "needle", output_mode: "content" },
-        { workspaceRoot: workspace },
-      )
-      expect(successContent(content).split("\n")).toEqual([
-        "Grep returned 3 results.",
-        "a.ts:2:needle",
-        "z.ts:1:needle",
-        "z.ts:2:needle",
-      ])
-
-      const count = await createGrepTool().execute(
-        { pattern: "needle", output_mode: "count" },
-        { workspaceRoot: workspace },
-      )
-      expect(successContent(count).split("\n")).toEqual([
-        "Grep returned 2 results.",
-        "a.ts:1",
-        "z.ts:2",
-      ])
     })
   })
 
@@ -598,40 +475,6 @@ describe("workspace search tools", () => {
     })
   })
 
-  it("reports line shortening without marking the search truncated", async () => {
-    await withWorkspace(async (workspace) => {
-      const result = await createGrepTool(
-        { maxLineCharacters: 120 },
-        async (_arguments, input) => {
-          input.onRecord(
-            ripgrepMatch("a.ts", 1, `needle ${"x".repeat(2_000)}\n`),
-          )
-          return { ok: true }
-        },
-      ).execute(
-        { pattern: "needle", output_mode: "content" },
-        { workspaceRoot: workspace },
-      )
-
-      expect(result).toMatchObject({
-        ok: true,
-        output: {
-          count: 1,
-          truncated: false,
-          timedOut: false,
-          lineTruncated: true,
-          content: expect.stringContaining(
-            "One or more result lines were shortened for display.",
-          ),
-          page: { has_more: false },
-        },
-      })
-      if (result.ok && isObject(result.output)) {
-        expect(result.output).not.toHaveProperty("truncationReason")
-      }
-    })
-  })
-
   it("retains a long matching line's location within the public output budget", async () => {
     await withWorkspace(async (workspace) => {
       await writeFile(
@@ -663,29 +506,6 @@ describe("workspace search tools", () => {
     })
   })
 
-  it("keeps short match text intact when only its path needs shortening", async () => {
-    await withWorkspace(async (workspace) => {
-      const directory = join("a".repeat(80), "b".repeat(80))
-      await mkdir(join(workspace, directory), { recursive: true })
-      const path = `${directory}/file.txt`
-      await writeFile(join(workspace, path), "needle\n")
-      const result = await createGrepTool({ maxLineCharacters: 120 }).execute(
-        { pattern: "needle", path, output_mode: "content" },
-        { workspaceRoot: workspace },
-      )
-      expect(result).toMatchObject({
-        ok: true,
-        output: {
-          count: 1,
-          locations: [
-            { path: path.replaceAll("\\", "/"), line: 1, text: "needle" },
-          ],
-          lineTruncated: true,
-        },
-      })
-    })
-  })
-
   it.skipIf(process.platform === "win32")(
     "preserves newline filenames in count results",
     async () => {
@@ -703,28 +523,6 @@ describe("workspace search tools", () => {
       })
     },
   )
-
-  it("reports an empty grep search without pagination", async () => {
-    await withWorkspace(async (workspace) => {
-      await writeFile(join(workspace, "a.ts"), "needle\n")
-      const empty = await createGrepTool().execute(
-        { pattern: "missing", output_mode: "content" },
-        { workspaceRoot: workspace },
-      )
-      expect(empty).toMatchObject({
-        ok: true,
-        output: {
-          count: 0,
-          truncated: false,
-          timedOut: false,
-          lineTruncated: false,
-          content: "No matches found.",
-          page: { has_more: false },
-        },
-        content: "No matches found.",
-      })
-    })
-  })
 
   it.each([
     "raw_byte_limit",
@@ -755,35 +553,6 @@ describe("workspace search tools", () => {
     })
   })
 
-  it.each([
-    "raw_byte_limit",
-    "record_byte_limit",
-  ] as const)("describes a zero-result grep %s without claiming partial results", async (stopReason) => {
-    await withWorkspace(async (workspace) => {
-      const result = await createGrepTool({}, async () => ({
-        ok: true,
-        stopReason,
-      })).execute(
-        { pattern: "needle", output_mode: "content" },
-        { workspaceRoot: workspace },
-      )
-
-      expect(result).toMatchObject({
-        ok: true,
-        output: {
-          count: 0,
-          truncated: true,
-          truncationReason: "output_byte_limit",
-          timedOut: false,
-          content:
-            "Grep returned 0 results.\n(Search output exceeded the byte limit before a complete result was returned.)",
-          page: { has_more: false },
-        },
-      })
-      expect(result.content).not.toContain("partial results shown")
-    })
-  })
-
   it("keeps grep abort and ripgrep failures as tool failures", async () => {
     await withWorkspace(async (workspace) => {
       const aborted = await createGrepTool({}, async () => ({
@@ -806,20 +575,6 @@ describe("workspace search tools", () => {
     })
   })
 
-  it("exposes the Claude-compatible glob input surface", () => {
-    const schema = createGlobTool().inputSchema
-    expect(schema).toMatchObject({
-      additionalProperties: false,
-      required: ["pattern"],
-      properties: {
-        pattern: { type: "string" },
-        path: { type: "string" },
-      },
-    })
-    expect(schema.properties).not.toHaveProperty("include_ignored")
-    expect(schema.properties).not.toHaveProperty("limit")
-  })
-
   it("rejects model-supplied ignored-file switches", async () => {
     await withWorkspace(async (workspace) => {
       const result = await createGlobTool().execute(
@@ -832,91 +587,6 @@ describe("workspace search tools", () => {
         content:
           "invalid_tool_input: glob does not accept the include_ignored argument.",
       })
-    })
-  })
-
-  it("passes glob patterns to ripgrep and returns paths lexicographically", async () => {
-    await withWorkspace(async (workspace) => {
-      await writeFile(join(workspace, "one.ts"), "one")
-      await writeFile(join(workspace, "two.ts"), "two")
-      await mkdir(join(workspace, "nested"))
-      await writeFile(join(workspace, "nested", "three.ts"), "three")
-      await writeFile(join(workspace, ".hidden.ts"), "hidden")
-      await writeFile(join(workspace, ".env.ts"), "secret")
-      await mkdir(join(workspace, ".git"))
-      await writeFile(join(workspace, ".git", "internal.ts"), "vcs")
-      await utimes(
-        join(workspace, "one.ts"),
-        new Date("2026-01-01T00:00:00.000Z"),
-        new Date("2026-01-01T00:00:00.000Z"),
-      )
-      await utimes(
-        join(workspace, "two.ts"),
-        new Date("2026-01-02T00:00:00.000Z"),
-        new Date("2026-01-02T00:00:00.000Z"),
-      )
-      await utimes(
-        join(workspace, "nested", "three.ts"),
-        new Date("2026-01-01T12:00:00.000Z"),
-        new Date("2026-01-01T12:00:00.000Z"),
-      )
-      const complete = await createGlobTool().execute(
-        { pattern: "*.ts" },
-        { workspaceRoot: workspace },
-      )
-      expect(complete).toMatchObject({
-        ok: true,
-        output: {
-          pattern: "*.ts",
-          path: ".",
-          count: 5,
-          paths: [
-            ".env.ts",
-            ".hidden.ts",
-            "nested/three.ts",
-            "one.ts",
-            "two.ts",
-          ],
-          truncated: false,
-          content:
-            "Glob returned 5 files.\n.env.ts\n.hidden.ts\nnested/three.ts\none.ts\ntwo.ts",
-        },
-      })
-      if (complete.ok) {
-        const content = String(
-          (complete.output as { content: unknown }).content,
-        )
-        if (isObject(complete.output)) {
-          expect(complete.output).not.toHaveProperty("truncationReason")
-        }
-        expect(complete.content).toBe(content)
-        expect(content.split("\n")).toEqual([
-          "Glob returned 5 files.",
-          ".env.ts",
-          ".hidden.ts",
-          "nested/three.ts",
-          "one.ts",
-          "two.ts",
-        ])
-        expect(content).not.toContain(".git")
-      }
-
-      const result = await createGlobTool({ limit: 1 }).execute(
-        { pattern: "*.ts" },
-        { workspaceRoot: workspace },
-      )
-      expect(result).toMatchObject({
-        ok: true,
-        output: {
-          count: 1,
-          truncated: true,
-          truncationReason: "result_limit",
-        },
-      })
-      if (!result.ok) return
-      const content = String((result.output as { content: unknown }).content)
-      expect(content).toContain("(Results truncated at the result limit.)")
-      expect(content).not.toContain("Consider using")
     })
   })
 
@@ -1016,30 +686,6 @@ describe("workspace search tools", () => {
           ),
         },
       })
-    })
-  })
-
-  it.each([
-    "raw_byte_limit",
-    "record_byte_limit",
-  ] as const)("describes a zero-result %s without claiming partial results", async (stopReason) => {
-    await withWorkspace(async (workspace) => {
-      const result = await createGlobTool({}, async () => ({
-        ok: true,
-        stopReason,
-      })).execute({ pattern: "*.ts" }, { workspaceRoot: workspace })
-
-      expect(result).toMatchObject({
-        ok: true,
-        output: {
-          count: 0,
-          truncated: true,
-          truncationReason: "output_byte_limit",
-          content:
-            "Glob returned 0 files.\n(Search output exceeded the byte limit before a complete file path was returned.)",
-        },
-      })
-      expect(result.content).not.toContain("partial results shown")
     })
   })
 

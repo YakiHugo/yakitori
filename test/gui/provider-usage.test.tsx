@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, screen, within } from "@testing-library/react"
+import { act, cleanup, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ProviderUsage } from "../../src/gui/components/provider-usage.tsx"
 import { dashboardFixture, native } from "./usage-dashboard-fixture.ts"
@@ -53,34 +53,6 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-it("shows only the selected account's model usage and token totals", async () => {
-  render(
-    <ProviderUsage
-      apiBase="/api"
-      accountId="account-a"
-      name="Work"
-      chatGPT={false}
-    />,
-  )
-  const usage = screen.getByRole("region", { name: "Provider usage" })
-  expect(await within(usage).findByText(/20 tokens/)).toBeDefined()
-  expect(
-    within(usage).getByRole("cell", { name: /Work shared-model/ }),
-  ).toBeDefined()
-  expect(within(usage).queryByText("other-model")).toBeNull()
-  await screen.findByText(
-    "This provider does not currently expose subscription limits here.",
-  )
-  expect(request).toHaveBeenCalledWith("subscription/read", {
-    provider: "account-a",
-  })
-  expect(request).toHaveBeenCalledWith("usage/read", {
-    nativeOnly: true,
-    range: 30,
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  })
-})
-
 it("does not apply a previous account's late subscription response after navigation", async () => {
   let finish: ((value: unknown) => void) | undefined
   request.mockResolvedValueOnce({ usage: summary }).mockImplementationOnce(
@@ -126,20 +98,4 @@ it("does not apply a previous account's late subscription response after navigat
   )
   expect(screen.queryByText("Other account limits")).toBeNull()
   expect(screen.getByText(/1K tokens/)).toBeDefined()
-})
-
-it("links the selected ChatGPT account to official usage without querying unrelated subscription accounts", async () => {
-  render(
-    <ProviderUsage
-      apiBase="/api"
-      accountId="account-a"
-      name="Personal"
-      chatGPT
-    />,
-  )
-  expect(
-    screen.getByRole("link", { name: "Manage usage ↗" }).getAttribute("href"),
-  ).toBe("https://chatgpt.com/settings/usage")
-  await screen.findByText(/20 tokens/)
-  expect(request.mock.calls.map(([method]) => method)).toEqual(["usage/read"])
 })

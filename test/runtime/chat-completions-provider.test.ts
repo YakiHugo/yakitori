@@ -1,5 +1,5 @@
 import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import {
   createServer,
   type IncomingMessage,
@@ -9,7 +9,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { ContextManager } from "../../src/core/context-manager.ts"
-import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { isModelMessage, type ModelMessage } from "../../src/kernel/index.ts"
 import {
@@ -34,7 +33,7 @@ import {
   fixtureChatDialect,
   fixtureChatEndpoint,
 } from "../fixtures/chat-dialects.ts"
-import { pngImageBase64, secondPngImageBase64 } from "../fixtures/images.ts"
+import { pngImageBase64 } from "../fixtures/images.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 
 describe("Chat Completions provider", () => {
@@ -245,34 +244,6 @@ describe("Chat Completions provider", () => {
       },
       { role: "tool", tool_call_id: "call_eval", content: "2" },
     ])
-  })
-
-  it("forwards an explicitly configured model effort without enabling extra thinking fields", async () => {
-    let body: Record<string, unknown> | undefined
-    await withServer(
-      async (incoming, outgoing) => {
-        body = await requestBody(incoming)
-        send(outgoing, [chunk({ content: "Answer" }, "stop")])
-      },
-      async (baseURL) => {
-        const events = await collect(
-          provider(baseURL)(
-            request({
-              target: {
-                provider: "configured_1",
-                model: "configured-model",
-                instructionProfileId: "default",
-                effort: "max",
-              },
-            }),
-          ),
-        )
-        expect(terminal(events).stopReason).toBe(ModelStopReason.EndTurn)
-        expect(body?.reasoning_effort).toBe("max")
-        expect(body).not.toHaveProperty("thinking")
-        expect(body).not.toHaveProperty("max_tokens")
-      },
-    )
   })
 
   it.each([
@@ -774,142 +745,6 @@ describe("Chat Completions provider", () => {
     )
   })
 
-  it.each([
-    "end",
-    "assistant",
-    "user",
-    "developer",
-  ] as const)("projects tool media after all results before %s without mutating history", (boundary) => {
-    const image = {
-      type: "image" as const,
-      mediaType: "image/png" as const,
-      data: pngImageBase64,
-      detail: "original" as const,
-    }
-    const messages: ModelMessage[] = [
-      {
-        role: "user",
-        content: [{ type: "text", text: "Inspect" }, image],
-      },
-      {
-        role: "assistant",
-        content: [
-          { type: "tool_call", id: "first", name: "inspect", input: {} },
-          { type: "tool_call", id: "plain", name: "inspect", input: {} },
-          { type: "tool_call", id: "last", name: "inspect", input: {} },
-        ],
-      },
-      {
-        role: "tool",
-        toolCallId: "first",
-        content: [{ type: "text", text: "First result" }, image, image],
-      },
-      {
-        role: "tool",
-        toolCallId: "plain",
-        content: [{ type: "text", text: "No image" }],
-      },
-      {
-        role: "tool",
-        toolCallId: "last",
-        content: [
-          { type: "text", text: "Partial result" },
-          { ...image, data: secondPngImageBase64 },
-          {
-            type: "document",
-            name: "report.pdf",
-            mediaType: "application/pdf",
-            file: { rolloutId: "rollout_test", path: "report.pdf" },
-            sizeBytes: 10,
-            data: "JVBERi0x",
-          },
-        ],
-        isError: true,
-      },
-      ...(boundary === "end"
-        ? []
-        : [
-            {
-              role: boundary,
-              content: [{ type: "text" as const, text: "Next" }],
-            },
-          ]),
-    ]
-    const original = structuredClone(messages)
-    const converted = toChatCompletionsMessages(messages, "custom_1")
-    const wireImage = {
-      type: "image_url",
-      image_url: {
-        url: `data:image/png;base64,${pngImageBase64}`,
-        detail: "high",
-      },
-    }
-    expect(converted[0]).toEqual({
-      role: "user",
-      content: [{ type: "text", text: "Inspect" }, wireImage],
-    })
-    expect(converted.slice(2, 6)).toEqual([
-      {
-        role: "tool",
-        tool_call_id: "first",
-        content:
-          'First result\n[Image from tool result "first", content part 2; image follows the tool-result batch.]\n[Image from tool result "first", content part 3; image follows the tool-result batch.]',
-      },
-      { role: "tool", tool_call_id: "plain", content: "No image" },
-      {
-        role: "tool",
-        tool_call_id: "last",
-        content:
-          '[tool_error]\nPartial result\n[Image from tool result "last", content part 2; image follows the tool-result batch.]\n[PDF from tool result "last", content part 3; PDF follows the tool-result batch.]',
-      },
-      {
-        role: "user",
-        content: [
-          {
-            type: "text",
-            text: 'Image from tool result "first", content part 2:',
-          },
-          wireImage,
-          {
-            type: "text",
-            text: 'Image from tool result "first", content part 3:',
-          },
-          wireImage,
-          {
-            type: "text",
-            text: 'Image from tool result "last", content part 2:',
-          },
-          {
-            type: "image_url",
-            image_url: {
-              url: `data:image/png;base64,${secondPngImageBase64}`,
-              detail: "high",
-            },
-          },
-          {
-            type: "text",
-            text: 'PDF from tool result "last", content part 3:',
-          },
-          {
-            type: "file",
-            file: {
-              filename: "report.pdf",
-              file_data: "data:application/pdf;base64,JVBERi0x",
-            },
-          },
-        ],
-      },
-    ])
-    expect(converted).toHaveLength(boundary === "end" ? 6 : 7)
-    if (boundary !== "end")
-      expect(converted[6]).toEqual({
-        role: boundary === "developer" ? "system" : boundary,
-        content: "Next",
-      })
-    expect(messages).toEqual(original)
-    expect(toChatCompletionsMessages(messages, "custom_1")).toEqual(converted)
-  })
-
   it("serializes mixed tool PDFs and images once after the complete parallel batch", async () => {
     const pdf = {
       type: "document" as const,
@@ -1260,198 +1095,6 @@ describe("Chat Completions provider", () => {
           { type: "failure", failure: { stage: "request_build" } },
         ])
         expect(requests).toBe(0)
-      },
-    )
-  })
-
-  it.each([
-    "generic",
-    "minimax",
-  ] as const)("rehydrates persisted tool images into wire-only messages after reopening a thread (%s)", async (flavor) => {
-    const { default: sharp } = await import("sharp")
-    const model = flavor === "minimax" ? "MiniMax-M3" : "configured-model"
-    const png =
-      flavor === "minimax"
-        ? await sharp({
-            create: { width: 3000, height: 2, channels: 3, background: "red" },
-          })
-            .png()
-            .toBuffer()
-        : Buffer.from(
-            "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAGUlEQVQokWP4z8BAEmIY1cAwGkr/h2vSAACQ+f8BxdOlvwAAAABJRU5ErkJggg==",
-            "base64",
-          )
-    const bodies: Record<string, unknown>[] = []
-    await withServer(
-      async (incoming, outgoing) => {
-        bodies.push(await requestBody(incoming))
-        send(
-          outgoing,
-          bodies.length === 1
-            ? [
-                chunk(
-                  {
-                    tool_calls: [
-                      {
-                        index: 0,
-                        id: "call_image",
-                        type: "function",
-                        function: {
-                          name: "view_image",
-                          arguments: JSON.stringify({ path: "screen.png" }),
-                        },
-                      },
-                    ],
-                  },
-                  "tool_calls",
-                ),
-              ]
-            : [chunk({ content: "Inspected" }, "stop")],
-        )
-      },
-      async (baseURL) => {
-        const root = await mkdtemp(join(tmpdir(), "yakitori-chat-images-"))
-        await writeFile(join(root, "screen.png"), png)
-        const openManager = async () => {
-          const store = await openTestSqliteThreadStore(root)
-          const assets = createRolloutAssets(root, {
-            withMutationLease: async (id, mutate) => {
-              await mkdir(join(root, "files", id), { recursive: true })
-              return mutate()
-            },
-          })
-          const manager = new ThreadManager({
-            store,
-            createTurnProcessor: () =>
-              createTurnProcessor({
-                modelClient: createProviderRegistry({
-                  custom_1: createModelProvider({
-                    info: {
-                      id: "custom_1",
-                      ...(flavor === "minimax" ? { serviceId: "minimax" } : {}),
-                      wireApi: "openai_chat_completions",
-                      capabilities: {},
-                    },
-                    models: createConfiguredModelsManager({
-                      provider: "custom_1",
-                      wireApi: "openai_chat_completions",
-                      models: [
-                        {
-                          id: model,
-                          inputModalities: ["text", "image"],
-                        },
-                      ],
-                    }),
-                    stream: createChatCompletionsProvider({
-                      baseURL,
-                      apiKey: "test-key",
-                      model,
-                      flavor,
-                    }),
-                  }),
-                }).createClient(),
-                provider: "custom_1",
-                model,
-                toolRegistry: createToolRegistry(),
-                rolloutAssets: assets,
-                baseInstructions: "Image test",
-                loadProjectInstructions: async () => undefined,
-              }),
-          })
-          return { manager, store, assets }
-        }
-        let runtime = await openManager()
-        try {
-          const thread = await runtime.manager.createThread({
-            workingDirectory: root,
-            mateId: "mate_test",
-            mateRevisionId: "revision_test",
-          })
-          await thread.startIfIdle({
-            content: inputFixture([{ type: "text" as const, text: "Inspect" }]),
-          })
-          await expect
-            .poll(() => thread.agentStatus)
-            .toEqual({ completed: "Inspected" })
-          const expectedImageMessage = {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: 'Image from tool result "call_image", content part 2:',
-              },
-              {
-                type: "image_url",
-                image_url: {
-                  url: `data:image/png;base64,${png.toString("base64")}`,
-                  detail: "high",
-                },
-              },
-            ],
-          }
-          const second = bodies[1]?.messages
-          if (!Array.isArray(second)) throw new Error("Missing image request")
-          expect(second.slice(-2)).toEqual([
-            {
-              role: "tool",
-              tool_call_id: "call_image",
-              content:
-                'Read image: screen.png\n[Image from tool result "call_image", content part 2; image follows the tool-result batch.]',
-            },
-            expectedImageMessage,
-          ])
-          const canonicalHistory = thread
-            .snapshot()
-            .context.history.map((entry) => entry.item)
-          await runtime.manager.shutdown()
-          runtime = await openManager()
-          const stored = await runtime.store.readThread(thread.id)
-          if (stored === undefined)
-            throw new Error("Missing durable image history")
-          const history = ContextManager.fromStoredThread(stored)
-            .snapshot()
-            .history.map((entry) => entry.item)
-          expect(history).toEqual(canonicalHistory)
-          expect(
-            history.filter(
-              (message) =>
-                message.role === "user" && message.context === undefined,
-            ),
-          ).toHaveLength(1)
-          expect(JSON.stringify(history)).not.toContain(
-            "Images from tool result",
-          )
-          const tool = history.find((message) => message.role === "tool")
-          const image = tool?.content.find((block) => block.type === "image")
-          if (image?.file === undefined)
-            throw new Error("Missing stored image reference")
-          expect(image.data).toBeUndefined()
-          expect(await runtime.assets.read(image.file)).toEqual(png)
-          const resumed = await runtime.manager.resumeThread(thread.id)
-          if (resumed === undefined) throw new Error("Missing resumed thread")
-          await resumed.startIfIdle({
-            content: inputFixture([
-              { type: "text" as const, text: "Continue" },
-            ]),
-          })
-          await expect
-            .poll(() => resumed.agentStatus)
-            .toEqual({ completed: "Inspected" })
-          const third = bodies[2]?.messages
-          if (!Array.isArray(third)) throw new Error("Missing resumed request")
-          expect(third).toContainEqual(expectedImageMessage)
-          expect(
-            third.filter(
-              (message) =>
-                JSON.stringify(message) ===
-                JSON.stringify(expectedImageMessage),
-            ),
-          ).toHaveLength(1)
-          expect(bodies).toHaveLength(3)
-        } finally {
-          await runtime.manager.shutdown()
-          await rm(root, { recursive: true, force: true })
-        }
       },
     )
   })

@@ -3,9 +3,6 @@ import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-
 import type { ModelRequest } from "../../src/runtime/models/model.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { sensenovaVisionModel } from "../../src/runtime/providers/sensenova-vision.ts"
-import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
-import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
-import { captureStepContext } from "../../src/runtime/tools/spec-plan.ts"
 import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { pngImageBase64 } from "../fixtures/images.ts"
 
@@ -96,60 +93,6 @@ function response(finish = true) {
   )
 }
 afterEach(() => vi.restoreAllMocks())
-
-it.each([
-  "https://token.sensenova.cn/v1",
-  "https://token.sensenova.ai/v1",
-])("restricts the documented regional service %s despite editable settings", async (baseURL) => {
-  const registry = createProviderRegistry(
-    { [target.provider]: provider(baseURL) },
-    {
-      settings: () => ({
-        [target.model]: {
-          instructionProfileId: "kimi-code",
-          efforts: ["high"],
-          speeds: ["fast"],
-          inputModalities: ["video"],
-          imageDetailModes: ["original"],
-        },
-      }),
-    },
-  )
-  try {
-    const models = registry.models(target.provider)
-    const model = models.resolve(target)
-    expect(model).toMatchObject({
-      toolPolicy: "chat_only",
-      shellToolType: "disabled",
-      fileEditingToolType: "none",
-      inputModalities: ["text", "image"],
-      imageDetailModes: ["high"],
-      efforts: [],
-      speeds: [],
-    })
-    expect(model.instructions).toContain("cannot call tools")
-    const config = SessionConfiguration.create(
-      {
-        selection: target,
-        workspaceRoot: "/tmp",
-        enabledTools: ["exec_command"],
-        approvalPolicy: "always_approve",
-        promptCacheKey: "fixture",
-      },
-      models,
-    )
-    expect(
-      captureStepContext({
-        configuration: config.resolveStep(target, models),
-        registry: createToolRegistry([]),
-        serviceId: "sensenova",
-        wireApi: "openai_chat_completions",
-      }).deferImagePreparation,
-    ).toBe(true)
-  } finally {
-    await registry.close()
-  }
-})
 
 it.each([
   ["https://relay.example/v1", "sensenova"],

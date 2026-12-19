@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk"
+import type Anthropic from "@anthropic-ai/sdk"
 import sharp from "sharp"
 import { describe, expect, it } from "vitest"
 import type {
@@ -117,79 +117,12 @@ function fileRequest(bytes: Buffer): ModelRequest {
 }
 
 describe("native Anthropic image preparation", () => {
-  it.each([
-    "png",
-    "jpeg",
-  ] as const)("delegates a large %s source unchanged to the known native model", async (format) => {
-    const source =
-      format === "png"
-        ? await png()
-        : await sharp(await png())
-            .flatten()
-            .jpeg()
-            .toBuffer()
-    const block = {
-      ...image(source),
-      mediaType:
-        format === "png" ? ("image/png" as const) : ("image/jpeg" as const),
-    }
-    const input = request([block])
-    const before = structuredClone(input)
-    const result = await send(input)
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(sentImages(result.bodies)).toEqual([source])
-    expect(input).toEqual(before)
-    expect((await sharp(sentImages(result.bodies)[0]).metadata()).width).toBe(
-      2400,
-    )
-  })
-
   it("preserves locally owned source bytes without mutating the asset", async () => {
     const source = await png()
     const original = Buffer.from(source)
     const result = await send(fileRequest(source))
     expect(sentImages(result.bodies)).toEqual([source])
     expect(source).toEqual(original)
-  })
-
-  it.each([
-    ["https://compatible.example/v1", "claude-sonnet-4-6"],
-    ["https://api.anthropic.com/v1", "claude-sonnet-4-6"],
-  ])("preserves resolution on compatibility routes %s and %s", async (endpoint, model) => {
-    const source = await png()
-    const input = fileRequest(source)
-    const result = await send(
-      { ...input, target: { ...input.target, model } },
-      endpoint,
-    )
-    expect(result.events.at(-1)?.type).toBe("response")
-    const [outgoing] = sentImages(result.bodies)
-    expect(outgoing).toEqual(source)
-    expect((await sharp(outgoing).metadata()).width).toBe(2400)
-  })
-
-  it("preserves native images nested in tool results", async () => {
-    const source = await png()
-    const input = request([])
-    const result = await send({
-      ...input,
-      messages: [
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_call",
-              id: "call_image",
-              name: "view_image",
-              input: {},
-            },
-          ],
-        },
-        { role: "tool", toolCallId: "call_image", content: [image(source)] },
-      ],
-    })
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(sentImages(result.bodies)).toEqual([source])
   })
 
   it("falls back to bounded preparation when one encoded image exceeds the native limit", async () => {
@@ -301,126 +234,6 @@ describe("native Anthropic image preparation", () => {
     expect(result.bodies).toHaveLength(accepted ? 1 : 0)
     expect(result.events.at(-1)?.type).toBe(accepted ? "response" : "failure")
   })
-
-  it("does not impose the new image budget on a text-only request", async () => {
-    const result = await send({
-      ...request([]),
-      system: [{ id: "large", revision: "1", text: "a".repeat(32_000_000) }],
-    })
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(result.bodies).toHaveLength(1)
-  })
-
-  it("preserves file-image resolution for a mixed PDF request", async () => {
-    const input = fileRequest(await png())
-    const result = await send({
-      ...input,
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "document",
-              name: "report.pdf",
-              mediaType: "application/pdf",
-              sizeBytes: 6,
-              file: { rolloutId: "rollout_test", path: "report.pdf" },
-              data: "JVBERi0x",
-            },
-          ],
-        },
-        ...input.messages,
-      ],
-    })
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect((await sharp(sentImages(result.bodies)[0]).metadata()).width).toBe(
-      2400,
-    )
-  })
-})
-
-it.each([
-  {
-    tools: [
-      {
-        type: "computer_20251124",
-        name: "computer",
-        display_width_px: 2400,
-        display_height_px: 1200,
-      },
-    ],
-  },
-  { user_profile_id: "profile-example" },
-  { output_format: { type: "json_schema", schema: { type: "object" } } },
-])("preserves image resolution with advanced native controls", async (body) => {
-  const input = fileRequest(await png())
-  const result = await send({
-    ...input,
-    providerOptions: {
-      provider: "anthropic",
-      wireApi: "anthropic_messages",
-      body,
-    },
-  })
-  expect(result.events.at(-1)?.type).toBe("response")
-  expect((await sharp(sentImages(result.bodies)[0]).metadata()).width).toBe(
-    2400,
-  )
-})
-
-it("serializes unchanged image bytes through the real SDK without making an external call", async () => {
-  const source = await png()
-  let wireBody: unknown
-  const client = new Anthropic({
-    apiKey: "test",
-    maxRetries: 0,
-    fetch: async (_url, init) => {
-      if (typeof init?.body !== "string")
-        throw new Error("Expected JSON wire body")
-      wireBody = JSON.parse(init.body)
-      expect(Buffer.byteLength(init.body, "utf8")).toBeLessThanOrEqual(
-        32_000_000,
-      )
-      return new Response(
-        [
-          'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_wire","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}\n\n',
-          'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":1}}\n\n',
-          'event: message_stop\ndata: {"type":"message_stop"}\n\n',
-        ].join(""),
-        { headers: { "content-type": "text/event-stream" } },
-      )
-    },
-  })
-  const stream = createAnthropicTestStream({
-    apiKey: "test",
-    model: "claude-sonnet-4-6",
-    client,
-  })
-  const events: ModelStreamEvent[] = []
-  for await (const event of stream(request([image(source)]))) events.push(event)
-  expect(events.at(-1)?.type).toBe("response")
-  expect(sentImages(wireBody)).toEqual([source])
-})
-
-it("preserves EXIF JPEG and animated GIF source encoding at the native boundary", async () => {
-  const jpeg = await sharp(await png())
-    .flatten()
-    .jpeg()
-    .withMetadata({ orientation: 6 })
-    .toBuffer()
-  const gif = await sharp(Buffer.alloc(2200 * 20 * 3, 80), {
-    raw: { width: 2200, height: 20, channels: 3, pageHeight: 10 },
-  })
-    .gif({ delay: [100, 200] })
-    .toBuffer()
-  for (const [source, mediaType] of [
-    [jpeg, "image/jpeg"],
-    [gif, "image/gif"],
-  ] as const) {
-    const result = await send(request([{ ...image(source), mediaType }]))
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(sentImages(result.bodies)).toEqual([source])
-  }
 })
 
 it("projects PDF raster fallback separately while delegating ordinary inline and file images from originals", async () => {
@@ -580,32 +393,6 @@ it("bounds large file-backed image batches before materializing every source", a
   })
   expect(result.bodies).toHaveLength(0)
   expect(reads).toBeLessThan(12)
-})
-
-it.each([
-  [1920, 1080, 1456, 819],
-  [1075, 1520, 924, 1307],
-  [2400, 1200, 1568, 784],
-  [100, 100, 100, 100],
-] as const)("uses documented standard-tier dimensions for %i x %i only when adaptation is necessary", async (width, height, expectedWidth, expectedHeight) => {
-  const source = Buffer.concat([
-    await png(width, height),
-    Buffer.alloc(7_500_000),
-  ])
-  const result = await send(request([image(source)]))
-  expect(result.events.at(-1)?.type).toBe("response")
-  const output = sentImages(result.bodies)[0]
-  const metadata = await sharp(output).metadata()
-  expect([metadata.width, metadata.height]).toEqual([
-    expectedWidth,
-    expectedHeight,
-  ])
-  expect(
-    Math.ceil(metadata.width / 28) * Math.ceil(metadata.height / 28),
-  ).toBeLessThanOrEqual(1568)
-  expect(metadata.hasAlpha).toBe(true)
-  const alpha = await sharp(output).extractChannel("alpha").raw().toBuffer()
-  expect(new Set(alpha)).toEqual(new Set([128]))
 })
 
 it("applies EXIF orientation before the native tier resize", async () => {

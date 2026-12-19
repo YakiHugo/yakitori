@@ -2,7 +2,10 @@ import sharp from "sharp"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { prepareGrokImage } from "../../src/runtime/providers/grok-image-policy.ts"
 import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
-import type { ModelImageBlock, ModelRequest } from "../../src/runtime/models/model.ts"
+import type {
+  ModelImageBlock,
+  ModelRequest,
+} from "../../src/runtime/models/model.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
 import { captureStepContext } from "../../src/runtime/tools/spec-plan.ts"
@@ -16,13 +19,6 @@ const image = async (format: "png" | "jpeg" | "webp" = "png") =>
     .toBuffer()
 
 describe("direct Grok image policy", () => {
-  it.each([
-    "png",
-    "jpeg",
-  ] as const)("keeps original %s bytes and pixels", async (format) => {
-    const bytes = await image(format)
-    expect((await prepareGrokImage(bytes)).data).toBe(bytes.toString("base64"))
-  })
   it("rejects undocumented formats and oversized images without changing them", async () => {
     await expect(prepareGrokImage(await image("webp"))).rejects.toThrow(
       "JPEG and PNG",

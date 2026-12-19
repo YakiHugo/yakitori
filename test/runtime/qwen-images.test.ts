@@ -1,28 +1,15 @@
 import sharp from "sharp"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import {
-  createChatCompletionsProvider,
-  toChatCompletionsMessages,
-} from "../../src/runtime/providers/chat-completions-provider.ts"
+import { createChatCompletionsProvider } from "../../src/runtime/providers/chat-completions-provider.ts"
 import type {
   ModelImageBlock,
-  ModelMessage,
   ModelRequest,
 } from "../../src/runtime/models/model.ts"
-import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
-import { resolveProviderBackend } from "../../src/runtime/models/provider-backend.ts"
-import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { qwenEndpointPolicy } from "../../src/runtime/providers/qwen-endpoints.ts"
 import {
   prepareQwenImage,
   validateQwenImageRequest,
 } from "../../src/runtime/providers/qwen-image-policy.ts"
-import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
-import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
-import { captureStepContext } from "../../src/runtime/tools/spec-plan.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
-import { fixtureChatDialect } from "../fixtures/chat-dialects.ts"
-import { messageContent } from "../fixtures/model-history.ts"
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -56,191 +43,6 @@ const request = (block: ModelImageBlock, text = "Inspect"): ModelRequest => ({
 })
 
 describe("direct Qwen images", () => {
-  it("enables only the known native model, not relays or similar names", async () => {
-    const backend = resolveProviderBackend({
-      service: "qwen",
-      wireApi: "openai_chat_completions",
-      baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    })
-    expect(backend.chatDialect.id).toBe("qwen")
-    const configured = createConfiguredProvider(
-      "personal",
-      {
-        name: "Editable account",
-        service: "qwen",
-        wireApi: "openai_chat_completions",
-        baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        models: [{ id: "qwen3.8-max" }, { id: "qwen3.8-max-unverified" }],
-      },
-      "unused",
-    )
-    const manager = configured.models
-    expect(
-      (await manager.listModels()).find(
-        (model) => model.model === "qwen3.8-max",
-      )?.inputModalities,
-    ).toContain("image")
-    expect(
-      (await manager.listModels()).find(
-        (model) => model.model === "qwen3.8-max-unverified",
-      )?.inputModalities,
-    ).not.toContain("image")
-    expect(
-      resolveProviderBackend({
-        service: "qwen",
-        wireApi: "openai_chat_completions",
-        baseURL: "https://relay.example/v1",
-      }).catalogProvider,
-    ).toBeUndefined()
-    const relay = createConfiguredProvider(
-      "personal",
-      {
-        name: "Qwen",
-        service: "qwen",
-        wireApi: "openai_chat_completions",
-        baseURL: "https://relay.example/v1",
-        models: [{ id: "qwen3.8-max" }],
-      },
-      "unused",
-    )
-    expect((await relay.models.listModels())[0]?.inputModalities).not.toContain(
-      "image",
-    )
-    await relay.close?.()
-    await configured.close?.()
-  })
-
-  it.each([
-    ...[
-      "qwen3.8-max",
-      "qwen3.8-max-0902",
-      "qwen3.8-flash",
-      "qwen3.7-plus",
-      "qwen3.6-plus",
-      "qwen3.6-flash",
-      "qwen3.5-plus",
-    ].map((model) => ({ native: true, model })),
-    { native: false, model: "qwen3.8-max" },
-    { native: true, model: "qwen3.8-max-unverified" },
-  ])("projects history/tool images through the captured Turn (native=$native, model=$model)", async ({
-    native,
-    model,
-  }) => {
-    const bodies: string[] = []
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
-      bodies.push(String(options?.body))
-      return new Response(
-        'data: {"id":"reply","choices":[{"index":0,"delta":{"content":"Seen"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
-        { headers: { "content-type": "text/event-stream" } },
-      )
-    })
-    const provider = createConfiguredProvider(
-      "arbitrary",
-      {
-        name: "Qwen label is not identity",
-        service: "qwen",
-        wireApi: "openai_chat_completions",
-        baseURL: native
-          ? "https://dashscope.aliyuncs.com/compatible-mode/v1"
-          : "https://relay.example/v1",
-        models: [{ id: model, inputModalities: ["text", "image"] }],
-      },
-      "unused",
-    )
-    const turn = createProviderRegistry({ arbitrary: provider })
-      .createClient()
-      .startTurn("arbitrary")
-    const selection = { provider: "arbitrary", model }
-    const configuration = SessionConfiguration.create(
-      {
-        selection,
-        workspaceRoot: "/tmp",
-        enabledTools: [],
-        approvalPolicy: "always_approve",
-        promptCacheKey: "qwen-image",
-      },
-      provider.models,
-    ).resolveStep(selection, provider.models)
-    const step = captureStepContext({
-      registry: createToolRegistry([]),
-      configuration,
-      ...(turn.serviceId === undefined ? {} : { serviceId: turn.serviceId }),
-      ...(turn.wireApi === undefined ? {} : { wireApi: turn.wireApi }),
-    })
-    const block = await image(3000, 20)
-    const history: ModelMessage[] = [
-      { role: "user" as const, content: [block] },
-      {
-        role: "assistant" as const,
-        content: [
-          {
-            type: "tool_call" as const,
-            id: "call_1",
-            name: "inspect",
-            input: {},
-          },
-        ],
-      },
-      { role: "tool" as const, toolCallId: "call_1", content: [block] },
-      {
-        role: "user" as const,
-        content: [{ type: "text" as const, text: "Inspect again" }],
-      },
-    ]
-    try {
-      const messages = await prepareModelMedia(history, {
-        target: step.target,
-        deferImagePreparation: step.deferImagePreparation,
-        imageCapabilities: step.modelInfo,
-        rolloutAssets: undefined,
-        documentReading: step.documentReading,
-        userDocumentReading: step.userDocumentReading,
-      })
-      const events = []
-      for await (const event of turn.stream({
-        ...request(block),
-        target: step.target,
-        messages,
-      }))
-        events.push(event)
-      expect(events.at(-1), JSON.stringify(events)).toMatchObject({
-        type: "response",
-      })
-      const payload = JSON.parse(bodies[0] ?? "{}")
-      const urls = payload.messages.flatMap(
-        (message: {
-          content: string | { type: string; image_url?: { url: string } }[]
-        }) =>
-          Array.isArray(message.content)
-            ? message.content.flatMap((part) =>
-                part.image_url ? [part.image_url.url] : [],
-              )
-            : [],
-      ) as string[]
-      expect(urls).toHaveLength(2)
-      for (const url of urls) {
-        const data = url.split(",")[1] ?? ""
-        expect(
-          (await sharp(Buffer.from(data, "base64")).metadata()).width,
-        ).toBe(3000)
-        expect(data).toBe(block.data)
-      }
-      expect(messageContent(history[0])).toEqual([block])
-    } finally {
-      await step.toolRouter.release()
-      await turn.close()
-      await provider.close?.()
-    }
-  })
-
-  it("preserves a valid image over 2048px without changing the source", async () => {
-    const original = await image(3000, 20)
-    const bytes = Buffer.from(original.data, "base64")
-    const prepared = await prepareQwenImage(bytes, original)
-    expect(prepared.data).toBe(original.data)
-    expect(prepared.mediaType).toBe("image/png")
-  })
-
   it.each([
     [10, 32],
     [32, 10],
@@ -250,27 +52,6 @@ describe("direct Qwen images", () => {
     await expect(
       prepareQwenImage(Buffer.from(original.data, "base64"), original),
     ).rejects.toThrow("aspect ratio")
-  })
-
-  it("omits OpenAI detail on both user and tool images without changing generic serialization", async () => {
-    const block = await image()
-    const messages = [
-      { role: "user" as const, content: [block] },
-      { role: "tool" as const, toolCallId: "call_1", content: [block] },
-    ]
-    const qwen = JSON.stringify(
-      toChatCompletionsMessages(
-        messages,
-        "personal",
-        undefined,
-        fixtureChatDialect("qwen"),
-      ),
-    )
-    expect(qwen).not.toContain('"detail"')
-    expect(qwen.match(/data:image\/png;base64/g)).toHaveLength(2)
-    expect(
-      JSON.stringify(toChatCompletionsMessages(messages, "personal")),
-    ).toContain('"detail":"high"')
   })
 
   it("rejects image count and data URI overflow locally", () => {

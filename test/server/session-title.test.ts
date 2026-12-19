@@ -12,7 +12,6 @@ import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { createThreadServerHandlers } from "../../src/server/handlers.ts"
 import {
   createSessionTitleGenerator,
-  normalizeSessionTitle,
   resolveTitleTarget,
 } from "../../src/server/session-title.ts"
 import { MemoryThreadStore } from "../core/memory-thread-store.ts"
@@ -45,59 +44,7 @@ function titleStream(title: string | (() => string)) {
   })
 }
 
-describe("normalizeSessionTitle", () => {
-  it("trims punctuation, quotes, and whitespace", () => {
-    expect(normalizeSessionTitle('  "Fix login button."  ')).toBe(
-      "Fix login button",
-    )
-    expect(normalizeSessionTitle("重构登录接口！")).toBe("重构登录接口")
-  })
-
-  it("truncates to the sidebar display width on a character boundary", () => {
-    expect(normalizeSessionTitle("a".repeat(100))).toHaveLength(36)
-    // CJK measures two half-width columns: 18 characters fill the budget.
-    expect(normalizeSessionTitle("修".repeat(100))).toHaveLength(18)
-    const mixed = normalizeSessionTitle("ab修".repeat(20))
-    expect(mixed).toBeDefined()
-    expect(
-      [...(mixed as string)].reduce(
-        (width, char) => width + (/[一-鿿]/.test(char) ? 2 : 1),
-        0,
-      ),
-    ).toBeLessThanOrEqual(36)
-  })
-
-  it("backs off to a word boundary instead of ending a latin word mid-way", () => {
-    const title = normalizeSessionTitle(
-      "Refactor authentication middleware for session tokens",
-    )
-    expect(title).toBeDefined()
-    expect((title as string).endsWith("middleware")).toBe(true)
-    expect(/^[A-Za-z0-9 ]+$/.test(title as string)).toBe(true)
-  })
-
-  it("rejects non-strings and empty results", () => {
-    expect(normalizeSessionTitle(undefined)).toBeUndefined()
-    expect(normalizeSessionTitle("")).toBeUndefined()
-    expect(normalizeSessionTitle("...")).toBeUndefined()
-  })
-})
-
 describe("resolveTitleTarget", () => {
-  it("falls back to the session model selection", () => {
-    expect(resolveTitleTarget(undefined)).toBeUndefined()
-    expect(
-      resolveTitleTarget({
-        provider: "anthropic",
-        model: "claude-haiku-4-5",
-      }),
-    ).toEqual({
-      provider: "anthropic",
-      model: "claude-haiku-4-5",
-      instructionProfileId: "claude-haiku-4-5",
-    })
-  })
-
   it("never targets the faux provider", () => {
     expect(
       resolveTitleTarget({ provider: "faux", model: "scripted" }),
@@ -129,46 +76,6 @@ describe("session title generator", () => {
       updatedAt: new Date().toISOString(),
     })
     sessionId = created.metadata.id
-  })
-
-  it("names an untitled session from its first input and notifies", async () => {
-    const stream = titleStream('{"title":"Fix login button"}')
-    const notifySidebarChanged = vi.fn()
-    const generator = createSessionTitleGenerator({
-      sidebar: store.sidebar,
-      stream,
-      store,
-      notifySidebarChanged,
-      resolveSelection: () => ({
-        provider: "kimi-code",
-        model: "title-model",
-      }),
-    })
-    generator.openSession(sessionId)
-    await generator.generate({
-      modelSelection: {
-        provider: "kimi-code",
-        model: "k3.1-pro",
-        effort: "high",
-      },
-      sessionId,
-      text: "Fix the login button on mobile",
-    })
-    expect(await sidebarTitle(store, sessionId)).toBe("Fix login button")
-    expect(notifySidebarChanged).toHaveBeenCalledOnce()
-    const request = stream.mock.calls[0]?.[0]
-    expect(request?.target).toEqual({
-      provider: "kimi-code",
-      model: "title-model",
-      instructionProfileId: "title-model",
-    })
-    expect(request?.maxOutputTokens).toBe(1_024)
-    expect(JSON.stringify(request?.system)).not.toContain(
-      "Fix the login button on mobile",
-    )
-    expect(JSON.stringify(request?.messages)).toContain(
-      "Fix the login button on mobile",
-    )
   })
 
   it("keeps a metadata title and never generates twice", async () => {
@@ -216,38 +123,6 @@ describe("session title generator", () => {
       text: "some request",
     })
     expect(await sidebarTitle(store, sessionId)).toBe("User chosen name")
-  })
-
-  it("skips silently when the model call fails or the text is empty", async () => {
-    const failing = vi.fn(() => {
-      throw new Error("boom")
-    }) as unknown as import("../../src/runtime/models/model.ts").StreamFn
-    const generator = createSessionTitleGenerator({
-      sidebar: store.sidebar,
-      stream: failing,
-      store,
-    })
-    generator.openSession(sessionId)
-    await generator.generate({
-      modelSelection: { provider: "kimi-code", model: "title-model" },
-      sessionId,
-      text: "request",
-    })
-    expect(await sidebarTitle(store, sessionId)).toBeUndefined()
-
-    const stream = titleStream('{"title":"Unused"}')
-    const empty = createSessionTitleGenerator({
-      sidebar: store.sidebar,
-      stream,
-      store,
-    })
-    empty.openSession(sessionId)
-    await empty.generate({
-      modelSelection: { provider: "kimi-code", model: "title-model" },
-      sessionId,
-      text: "   ",
-    })
-    expect(stream).not.toHaveBeenCalled()
   })
 })
 

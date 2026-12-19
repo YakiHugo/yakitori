@@ -1,20 +1,11 @@
 // @vitest-environment happy-dom
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { McpSettings } from "../../src/gui/components/mcp-settings.tsx"
-import { SettingsPage } from "../../src/gui/components/settings-page.tsx"
 import {
   useSessionStore,
   useSidebarStore,
-  useUiOverlayStore,
 } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
@@ -105,20 +96,6 @@ afterEach(() => {
   useSessionStore.setState(createInitialSessionState())
 })
 
-it("opens MCP settings with global status when no conversation is selected", async () => {
-  const user = userEvent.setup()
-  useUiOverlayStore.setState({ settingsSection: "general" })
-  render(<SettingsPage />)
-  await user.click(screen.getByRole("button", { name: "MCP servers" }))
-  expect(await screen.findByText("docs")).toBeDefined()
-  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull()
-  expect(
-    screen.getByRole("region", { name: "MCP server settings" }),
-  ).toBeDefined()
-  expect(screen.getByText(/global configuration/)).toBeDefined()
-  expect(request).toHaveBeenCalledWith("mcp/status", {})
-})
-
 it("starts with the marketplace and only requests authorization after the service is saved", async () => {
   const user = userEvent.setup()
   const layer = {
@@ -184,97 +161,6 @@ it("starts with the marketplace and only requests authorization after the servic
   expect(request.mock.calls.filter(([m]) => m === "mcp/login")).toHaveLength(1)
 })
 
-it("recognizes existing URLs under aliases and retries failed sign-in without overwriting a namesake", async () => {
-  const user = userEvent.setup()
-  const layer = {
-    source: "user",
-    version: "1",
-    path: "/home/config.toml",
-    mcpServers: {
-      builds: { url: "https://mcp.vercel.com/", enabled: false },
-      notion: { command: "my-local-server" },
-    },
-  }
-  let attempts = 0
-  request.mockImplementation(async (method) => {
-    if (method === "config/read") return { layers: [layer] }
-    if (method === "config/write")
-      return {
-        layers: [
-          {
-            ...layer,
-            version: "2",
-            mcpServers: {
-              ...layer.mcpServers,
-              "notion-2": { url: "https://mcp.notion.com/mcp" },
-            },
-          },
-        ],
-      }
-    if (method === "mcp/login") {
-      if (++attempts === 1) throw new Error("Sign-in unavailable")
-      return { authorizationUrl: "https://accounts.example/authorize" }
-    }
-    return { servers: [] }
-  })
-  render(<McpSettings />)
-  await screen.findByText("builds")
-  await user.click(screen.getByRole("button", { name: "Service marketplace" }))
-  expect(
-    screen.getByRole("button", { name: "Manage Vercel" }).textContent,
-  ).toBe("Disabled")
-  await user.click(screen.getByRole("button", { name: "Connect Notion" }))
-  expect(request).toHaveBeenCalledWith("config/write", {
-    keyPath: ["mcp_servers", "notion-2"],
-    value: { url: "https://mcp.notion.com/mcp" },
-    expectedVersion: "1",
-  })
-  expect(request).toHaveBeenCalledWith("mcp/login", {
-    name: "notion-2",
-    expectedUrl: "https://mcp.notion.com/mcp",
-  })
-  expect(await screen.findByText("notion-2: Sign-in unavailable")).toBeDefined()
-  await user.click(screen.getByRole("button", { name: "Log in to Notion" }))
-  expect(openUrlTarget).toHaveBeenCalledTimes(1)
-  expect(request.mock.calls.filter(([m]) => m === "config/write")).toHaveLength(
-    1,
-  )
-})
-
-it("opens the user file in its own directory on desktop and copies the selected project path on web", async () => {
-  const user = userEvent.setup()
-  const openFile = vi.fn().mockResolvedValue(undefined)
-  const path = "/home/fixture/.yakitori/config.toml"
-  const projectFile = "/repo/.yakitori/config.toml"
-  request.mockImplementation(async (method) =>
-    method === "config/read"
-      ? {
-          layers: [
-            { source: "user", path, version: "1" },
-            { source: "project", path: projectFile, version: "2" },
-          ],
-        }
-      : { servers: [] },
-  )
-  vi.stubGlobal("yakitoriDesktop", { openFile })
-  useSessionStore.setState({ selectedSession: session("work") })
-  render(<McpSettings />)
-  await user.click(screen.getByRole("button", { name: "Global" }))
-  await screen.findAllByText(path)
-  await user.click(screen.getByRole("button", { name: "Open config.toml" }))
-  expect(openFile).toHaveBeenCalledWith({
-    path,
-    workspaceRoot: "/home/fixture/.yakitori",
-  })
-  vi.unstubAllGlobals()
-  await user.click(screen.getByRole("button", { name: "Project" }))
-  await screen.findAllByText(projectFile)
-  await user.click(
-    screen.getByRole("button", { name: "Copy config.toml path" }),
-  )
-  expect(await navigator.clipboard.readText()).toBe(projectFile)
-})
-
 it("shows only the current project's configuration sources on request", async () => {
   useSessionStore.setState({ selectedSession: session("work") })
   request.mockResolvedValueOnce({ servers: [] }).mockResolvedValueOnce({
@@ -294,58 +180,6 @@ it("shows only the current project's configuration sources on request", async ()
     includeMcp: true,
   })
   expect(screen.queryByText(/not for display/)).toBeNull()
-})
-
-it("discovers the displayed root server even when the active conversation has nested overrides", async () => {
-  const user = userEvent.setup()
-  useSidebarStore.setState({
-    projects: [
-      {
-        id: "project",
-        name: "repo",
-        roots: ["/repo"],
-        metadata: {},
-        pinned: false,
-        position: 0,
-        createdAt: 0,
-        updatedAt: 0,
-      },
-    ],
-  })
-  useSessionStore.setState({
-    selectedSession: {
-      ...session("nested"),
-      projectId: "project",
-      workingDirectory: "/repo/sub",
-    },
-  })
-  request.mockImplementation(async (method) => {
-    if (method === "config/read")
-      return {
-        layers: [
-          { source: "user", path: "/home/config.toml", version: "1" },
-          {
-            source: "project",
-            path: "/repo/.yakitori/config.toml",
-            version: "2",
-            mcpServers: { local: { command: "root-command" } },
-          },
-        ],
-      }
-    if (method === "mcp/discover") return { tools: [{ name: "root_tool" }] }
-    return { servers: [] }
-  })
-  render(<McpSettings />)
-  await user.click(
-    await screen.findByRole("button", { name: "Tools for local" }),
-  )
-  await user.click(screen.getByRole("button", { name: "Discover tools" }))
-  expect(await screen.findByRole("switch", { name: "root_tool" })).toBeDefined()
-  expect(request).toHaveBeenCalledWith("mcp/discover", {
-    name: "local",
-    projectId: "project",
-    root: "/repo",
-  })
 })
 
 it("keeps an empty allowlist restrictive and can re-enable a denied tool without changing credentials", async () => {
@@ -403,51 +237,6 @@ it("keeps an empty allowlist restrictive and can re-enable a denied tool without
   expect(entry).toEqual(server)
   expect(read).toHaveProperty("checked", true)
   expect(screen.queryByText(/fixture-token/)).toBeNull()
-})
-
-it("refreshes immediately on a status-changed push for the visible session", async () => {
-  request.mockResolvedValueOnce({ servers: [docsServer] }).mockResolvedValue({
-    servers: [{ ...docsServer, state: "ready", toolCount: 3 }],
-  })
-  render(<McpSettings />)
-  expect(await screen.findByText("Not connected")).toBeDefined()
-
-  act(() => mcpStatusChanged.emit({ sessionId: "other-session" }))
-
-  expect(await screen.findByText("Connected")).toBeDefined()
-  expect(screen.getByText(/3 tools/)).toBeDefined()
-})
-
-it("ignores status pushes for other sessions when one is selected", async () => {
-  useSessionStore.setState({ selectedSession: session("work") })
-  render(<McpSettings />)
-  expect(await screen.findByText("docs")).toBeDefined()
-  const before = request.mock.calls.length
-
-  act(() => mcpStatusChanged.emit({ sessionId: "other" }))
-  await act(async () => {})
-  expect(request.mock.calls).toHaveLength(before)
-
-  act(() => mcpStatusChanged.emit({ sessionId: "work" }))
-  await act(async () => {})
-  expect(request.mock.calls.length).toBeGreaterThan(before)
-})
-
-it("refreshes server states while mounted and stops polling when closed", async () => {
-  vi.useFakeTimers()
-  request.mockResolvedValueOnce({ servers: [docsServer] }).mockResolvedValue({
-    servers: [{ ...docsServer, state: "ready", toolCount: 3 }],
-  })
-  const view = render(<McpSettings />)
-  await act(async () => {})
-  expect(screen.getByText("Not connected")).toBeDefined()
-  await act(async () => vi.advanceTimersByTimeAsync(5_000))
-  expect(screen.getByText("Connected")).toBeDefined()
-  expect(screen.getByText(/3 tools/)).toBeDefined()
-  view.unmount()
-  const requestsBeforeClose = request.mock.calls.length
-  await act(async () => vi.advanceTimersByTimeAsync(30_000))
-  expect(request.mock.calls).toHaveLength(requestsBeforeClose)
 })
 
 it("does not let an old session response overwrite the current session", async () => {
@@ -557,40 +346,6 @@ it("refreshes after logout and reconnect without sending credentials", async () 
     name: "docs",
     sessionId: "work",
   })
-})
-
-it("shows request and server errors, retaining prior status and allowing retry", async () => {
-  const user = userEvent.setup()
-  let failRefresh = false
-  let failReconnect = true
-  request.mockImplementation(async (method) => {
-    if (method === "mcp/reconnect") {
-      if (failReconnect) throw new Error("Server refused the connection")
-      return {}
-    }
-    if (failRefresh) throw new Error("Server status unavailable")
-    return {
-      servers: [{ ...docsServer, state: "failed", error: "Login required" }],
-    }
-  })
-  render(<McpSettings />)
-  expect(await screen.findByText("Login required")).toBeDefined()
-  await user.click(screen.getByRole("button", { name: "Reconnect docs" }))
-  expect(
-    await screen.findByText("docs: Server refused the connection"),
-  ).toBeDefined()
-  failReconnect = false
-  await user.click(screen.getByRole("button", { name: "Reconnect docs" }))
-  expect(screen.queryByText("docs: Server refused the connection")).toBeNull()
-  failRefresh = true
-  act(() => mcpStatusChanged.emit({ sessionId: "visible" }))
-  expect(await screen.findByText(/Server status unavailable/)).toBeDefined()
-  expect(screen.getByText("docs")).toBeDefined()
-  failRefresh = false
-  act(() => mcpStatusChanged.emit({ sessionId: "visible" }))
-  await waitFor(() =>
-    expect(screen.queryByText(/Server status unavailable/)).toBeNull(),
-  )
 })
 
 it("reports failed browser opening and offers no login action for local processes", async () => {

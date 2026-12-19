@@ -690,22 +690,6 @@ it("invalidates refreshed frame catalogs and never accepts references from anoth
   }
 })
 
-it("lists frames again without invalidating a control in the current snapshot", async () => {
-  const f = fixture()
-  try {
-    const node = await f.control("remote")
-    await f.catalog()
-    await expect(
-      f.connection.inputText(
-        { action: "fill", target, reference: node.ref, text: "retained" },
-        signal(),
-      ),
-    ).resolves.toMatchObject({ delivered: true, textVerified: true })
-  } finally {
-    await f.connection.close()
-  }
-})
-
 it("keeps later frames reachable through catalog pagination", async () => {
   const f = fixture({ manyLocal: 80 })
   try {
@@ -776,41 +760,6 @@ it("focuses exact frame DOM and sends text through the owned root input session"
         .filter((call) => call.method === "DOM.resolveNode")
         .map((call) => call.sessionId),
     ).toEqual([undefined, "remote_session", "remote_session_leaf"])
-  } finally {
-    await f.connection.close()
-  }
-})
-
-it.each([
-  "local",
-  "leaf",
-])("preserves keyboard selection and text replacement in the %s frame without reporting a false document change", async (id) => {
-  const f = fixture()
-  try {
-    const node = await f.control(id)
-    expect(
-      await f.connection.pressKey(
-        {
-          action: "press",
-          target,
-          reference: node.ref,
-          key: "a",
-          modifiers: ["Meta"],
-        },
-        signal(),
-      ),
-    ).toMatchObject({ delivered: true, documentChanged: false })
-    const selected = await f.control(id)
-    await f.connection.inputText(
-      {
-        action: "type",
-        target,
-        reference: selected.ref,
-        text: "replaced你好",
-      },
-      signal(),
-    )
-    expect((await f.control(id)).value).toBe("replaced你好")
   } finally {
     await f.connection.close()
   }

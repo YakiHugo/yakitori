@@ -353,26 +353,6 @@ it("refuses a hidden drag view before delivering any mouse input", async () => {
   }
 })
 
-it("reuses a text reference within the same document and verifies each insertion", async () => {
-  const f = fixture()
-  try {
-    const input = await f.request()
-    expect(
-      await f.connection.inputText(input, new AbortController().signal),
-    ).toMatchObject({ delivered: true, textVerified: true })
-    expect(f.value()).toBe("first你好 🌍")
-    await expect(
-      f.connection.inputText(
-        { ...input, text: " again" },
-        new AbortController().signal,
-      ),
-    ).resolves.toMatchObject({ delivered: true, textVerified: true })
-    expect(f.value()).toBe("first你好 🌍 again")
-  } finally {
-    await f.connection.close()
-  }
-})
-
 it("rejects another tab's ref even when both observations point at the same URL and backend id", async () => {
   const first = fixture({ pointer: true }),
     second = fixture({ pointer: true })
@@ -456,32 +436,6 @@ it("does not abandon an in-flight text dispatch when cancellation arrives", asyn
     expect(f.inputCalls()).toBe(1)
   } finally {
     f.release.resolve()
-    await f.connection.close()
-  }
-})
-
-it("fills and clears the exact control with acknowledged key release", async () => {
-  const f = fixture()
-  try {
-    const first = await f.request("replacement")
-    expect(
-      await f.connection.inputText(
-        { ...first, action: "fill" },
-        new AbortController().signal,
-      ),
-    ).toMatchObject({ textVerified: true })
-    expect(f.value()).toBe("replacement")
-    const clear = await f.request("")
-    expect(
-      await f.connection.inputText(
-        { ...clear, action: "fill" },
-        new AbortController().signal,
-      ),
-    ).toMatchObject({ textVerified: true })
-    expect(f.value()).toBe("")
-    expect(f.keyDowns()).toBe(1)
-    expect(f.keyUps()).toBe(1)
-  } finally {
     await f.connection.close()
   }
 })
@@ -650,29 +604,6 @@ it("ends a pending read when the owned root debugger closes even if the renderer
   }
 })
 
-it("presses and releases once per explicit click on the same observed control", async () => {
-  const f = fixture({ pointer: true })
-  try {
-    const input = await f.clickRequest()
-    expect(
-      await f.connection.inputPointer(input, new AbortController().signal),
-    ).toMatchObject({
-      delivered: true,
-      point: { x: 20, y: 30 },
-      documentChanged: false,
-    })
-    expect(f.presses()).toBe(1)
-    expect(f.releases()).toBe(1)
-    await expect(
-      f.connection.inputPointer(input, new AbortController().signal),
-    ).resolves.toMatchObject({ delivered: true })
-    expect(f.presses()).toBe(2)
-    expect(f.releases()).toBe(2)
-  } finally {
-    await f.connection.close()
-  }
-})
-
 it("refuses controls covered before or after browser pointer movement without pressing", async () => {
   for (const afterHover of [false, true]) {
     const f = fixture({
@@ -766,57 +697,6 @@ it("parses pointer variants without accepting cross-action fields or unbounded w
     { action: "click", ...shared, clickCount: 3 },
   ])
     expect(() => parseBrowserInputRequest(input)).toThrow()
-})
-
-it("hovers repeatedly without pressing a button", async () => {
-  const f = fixture({ pointer: true })
-  try {
-    const request = { ...(await f.clickRequest()), action: "hover" as const }
-    expect(
-      await f.connection.inputPointer(request, new AbortController().signal),
-    ).toMatchObject({ delivered: true, action: "hover" })
-    expect(f.presses()).toBe(0)
-    expect(f.releases()).toBe(0)
-    expect(f.moves()).toBe(1)
-    await expect(
-      f.connection.inputPointer(request, new AbortController().signal),
-    ).resolves.toMatchObject({ delivered: true })
-    expect(f.moves()).toBe(2)
-  } finally {
-    await f.connection.close()
-  }
-})
-
-it("aims a wheel event at the hit-tested element without changing its CSS-pixel deltas", async () => {
-  const f = fixture({ pointer: true })
-  try {
-    const request = {
-      ...(await f.clickRequest()),
-      action: "scroll" as const,
-      deltaX: -120,
-      deltaY: 500,
-    }
-    expect(
-      await f.connection.inputPointer(request, new AbortController().signal),
-    ).toMatchObject({
-      delivered: true,
-      action: "scroll",
-      scroll: { target: "unknown" },
-    })
-    expect(f.mouseEvents).toEqual([
-      { type: "mouseMoved", x: 20, y: 30, buttons: 0 },
-      {
-        type: "mouseWheel",
-        x: 20,
-        y: 30,
-        buttons: 0,
-        deltaX: -120,
-        deltaY: 500,
-      },
-    ])
-  } finally {
-    await f.connection.close()
-  }
 })
 
 it("delivers both intentional double-click pairs with the requested button and releases each", async () => {

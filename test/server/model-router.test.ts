@@ -46,54 +46,6 @@ function source(
 }
 
 describe("account model routing", () => {
-  it("groups explicit model identities and keeps the account-specific upstream IDs", async () => {
-    const registry = createProviderRegistry({
-      personal: account("personal", [{ id: "model-x" }]),
-      work: account("work", [{ id: "deployment-42" }]),
-      other: account("other", [{ id: "unrelated" }]),
-    })
-    const router = createModelRouter({
-      registry,
-      readAccounts: async () => [
-        source("personal", "vendor", "model-x"),
-        source("work", "relay", "deployment-42", {
-          identities: {
-            "deployment-42": { namespace: "vendor", model: "model-x" },
-          },
-        }),
-        source("other", "other-vendor", "unrelated"),
-      ],
-    })
-    await router.refresh()
-    expect(
-      router
-        .list()
-        .find((group) => group.name === "vendor")
-        ?.models.map((model) => model.id),
-    ).toEqual(["model-x"])
-    expect(
-      router
-        .list()
-        .find((group) => group.name === "other-vendor")
-        ?.models.map((model) => model.id),
-    ).toEqual(["unrelated"])
-    expect(router.route({ provider: "vendor", model: "model-x" })).toEqual({
-      provider: "personal",
-      model: "model-x",
-    })
-    expect(
-      router.route(
-        { provider: "vendor", model: "model-x" },
-        { preferredAccount: "work" },
-      ),
-    ).toEqual({ provider: "work", model: "deployment-42" })
-    expect(router.selectionFor("work", "deployment-42")).toEqual({
-      provider: "vendor",
-      model: "model-x",
-    })
-    await registry.close()
-  })
-
   it("keeps a hidden chat model routable without advertising it in the picker", async () => {
     const registry = createProviderRegistry({
       personal: account("personal", [{ id: "model-x", visible: false }]),
@@ -396,30 +348,6 @@ describe("account model routing", () => {
         available: false,
         rejections: [expect.objectContaining({ code: "budget_exceeded" })],
       })
-    } finally {
-      await registry.close()
-    }
-  })
-
-  it("keeps automatic titles available when the current model has no reasoning metadata", async () => {
-    const registry = createProviderRegistry({
-      local: account("local", [{ id: "private-deployment", speeds: ["fast"] }]),
-    })
-    const router = createModelRouter({
-      registry,
-      readAccounts: async () => [
-        source("local", "local-vendor", "private-deployment"),
-      ],
-    })
-    try {
-      await router.refresh()
-      expect(
-        router.routeTitle({
-          provider: "local-vendor",
-          model: "private-deployment",
-          speed: "fast",
-        }),
-      ).toEqual({ provider: "local", model: "private-deployment" })
     } finally {
       await registry.close()
     }

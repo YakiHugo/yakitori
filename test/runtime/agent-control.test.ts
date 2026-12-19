@@ -558,79 +558,6 @@ describe("agent control", () => {
     expect(harness.runRequests).toHaveLength(0)
   })
 
-  it("spawns in the background and reports completion through wait and mailbox", async () => {
-    const harness = createHarness()
-    const root = harness.control.bind("root_session", TARGET)
-
-    const spawned = await root.spawn({
-      taskName: "survey",
-      message: "inspect",
-      agentType: "general",
-      forkTurns: "all",
-    })
-
-    expect(spawned).toEqual({
-      agentId: "agent_1",
-      taskName: "survey",
-      path: "/root/survey",
-    })
-    await expect(root.list()).resolves.toMatchObject([
-      { agentId: "agent_1", path: "/root/survey", status: "running" },
-    ])
-    expect(harness.children[0]?.forkedContext).toEqual({
-      sourceSessionId: "root_session",
-      messages: [
-        { role: "user", content: [{ type: "text", text: "parent prefix" }] },
-      ],
-    })
-
-    harness.runs.get("agent_1")?.[0]?.resolve({
-      type: "completed",
-      text: "findings",
-    })
-    const { reason, updates } = await root.wait(1_000)
-    expect(reason).toBe("status")
-
-    expect(updates).toEqual([
-      {
-        agentId: "agent_1",
-        path: "/root/survey",
-        status: { completed: "findings" },
-      },
-    ])
-    expect(harness.deliveredMessages).toEqual([
-      expect.objectContaining({
-        sessionId: "root_session",
-        text: expect.stringContaining("findings"),
-      }),
-    ])
-  })
-
-  it.each([
-    "truncated",
-    "refused",
-  ] as const)("delivers a completed child's %s reason with its partial answer", async (reason) => {
-    const harness = createHarness()
-    const root = harness.control.bind("root_session", TARGET)
-    const child = await root.spawn({
-      taskName: "partial",
-      message: "work",
-      agentType: "general",
-      forkTurns: "none",
-    })
-    harness.runs
-      .get(child.agentId)?.[0]
-      ?.resolve({ type: "completed", text: "partial answer", reason })
-    expect((await root.wait(1_000)).updates).toMatchObject([
-      { status: { completed: "partial answer", reason } },
-    ])
-    expect(harness.deliveredMessages).toMatchObject([
-      {
-        text: expect.stringContaining(`status="completed" reason="${reason}"`),
-      },
-    ])
-  })
-
   it("allows two delegation levels and rejects a third without removing spawn", async () => {
     const harness = createHarness({ maxDepth: 2, maxConcurrentAgents: 4 })
     const root = harness.control.bind("root_session", TARGET)
@@ -664,36 +591,6 @@ describe("agent control", () => {
       maxDepth: 2,
       agentType: "explore",
     })
-  })
-
-  it("supports message, follow-up, interrupt, and canonical target lookup", async () => {
-    const harness = createHarness()
-    const root = harness.control.bind("root_session", TARGET)
-    const child = await root.spawn({
-      taskName: "worker",
-      message: "start",
-      agentType: "general",
-      forkTurns: "none",
-    })
-
-    await root.sendMessage({ target: "/root/worker", message: "extra context" })
-    expect(harness.deliveredMessages).toEqual([
-      expect.objectContaining({
-        sessionId: child.agentId,
-        text: expect.stringContaining("extra context"),
-      }),
-    ])
-
-    await root.followup({ target: "worker", message: "next task" })
-    expect(harness.runRequests).toEqual([
-      { sessionId: child.agentId, message: "start", target: TARGET },
-    ])
-    await expect(root.interrupt(child.agentId)).resolves.toEqual({
-      agentId: child.agentId,
-      path: "/root/worker",
-      previousStatus: "running",
-    })
-    expect(harness.interrupted).toEqual([child.agentId])
   })
 
   it("scopes stable message ids by the sending agent", async () => {

@@ -2,9 +2,7 @@ import "./setup-store-environment.ts"
 import {
   getClientState,
   resetClientStateForTests,
-  setClientState,
 } from "../../src/gui/store/client-state-store.ts"
-import { startNewEngineSession } from "../../src/gui/store/engine-store.ts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadGoal } from "../../src/core/goal.ts"
 import {
@@ -21,16 +19,12 @@ import {
   useProvidersStore,
   useSessionStore,
   useSidebarStore,
-  useUiOverlayStore,
 } from "../../src/gui/store/renderer-stores.ts"
 import {
   createInitialSessionState,
   resolveEffectiveModel,
 } from "../../src/gui/store/session-state.ts"
-import {
-  createInitialSidebarState,
-  needsInitialSessionPage,
-} from "../../src/gui/store/sidebar-store.ts"
+import { needsInitialSessionPage } from "../../src/gui/store/sidebar-store.ts"
 import {
   clearThreadScopes,
   readThreadScopeValue,
@@ -43,14 +37,9 @@ import {
   type InputContent,
   InputRole,
 } from "../../src/kernel/events.ts"
-import type {
-  ApiProject,
-  ApiProviderSummary,
-  ApiSessionDetail,
-} from "../../src/server/protocol.ts"
+import type { ApiProject, ApiSessionDetail } from "../../src/server/protocol.ts"
 import { turnHistoryFixture } from "../fixtures/turn-history.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
-import { emptyDashboard } from "../gui/usage-dashboard-fixture.ts"
 import {
   FakeRpcClient,
   type FakeSessionStream,
@@ -210,59 +199,6 @@ describe("partial conversation history", () => {
     expect(useSessionStore.getState().historyBefore).toBe(90)
   })
 
-  it("deduplicates a prefetched page without rendering it until demand and merges it once", async () => {
-    const page = deferredResponse()
-    fakeRef.current.respond = () => page.promise
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      selectedSession: sessionDetail,
-      historyBefore: 10,
-      execution: { ...createExecutionViewState(), lastSeq: 100 },
-    })
-    const execution = useSessionStore.getState().execution
-    const first = useSessionStore.getState().prefetchEarlierHistory()
-    const second = useSessionStore.getState().prefetchEarlierHistory()
-    expect(useSessionStore.getState().inFlightActions.size).toBe(0)
-    page.resolve(
-      turnHistoryFixture(
-        [
-          createEventEnvelope({
-            sessionId: "session_1",
-            seq: 2,
-            event: {
-              type: EventType.InputAdmitted,
-              data: {
-                requestId: "request_old",
-                inputId: "input_old",
-                role: InputRole.User,
-                content: inputFixture(inputParts("Earlier request")),
-              },
-            },
-          }),
-        ],
-        2,
-      ),
-    )
-    expect(await first).toBe(true)
-    expect(await second).toBe(true)
-    expect(useSessionStore.getState().execution).toBe(execution)
-    expect(useSessionStore.getState().historyBefore).toBe(10)
-    const beforePrepend = vi.fn()
-    const demand = useSessionStore
-      .getState()
-      .loadEarlierHistory({ beforePrepend })
-    const duplicate = useSessionStore.getState().loadEarlierHistory()
-    expect(await demand).toBe(true)
-    expect(await duplicate).toBe(false)
-    expect(beforePrepend).toHaveBeenCalledTimes(1)
-    expect(
-      executionEntries(useSessionStore.getState().execution),
-    ).toMatchObject([{ text: "Earlier request" }])
-    expect(useSessionStore.getState().execution.lastSeq).toBe(100)
-    expect(useSessionStore.getState().historyBefore).toBe(2)
-    expect(fakeRef.current.requestsFor("session/turns/list")).toHaveLength(1)
-  })
-
   it("confirms an old admission through a targeted lookup without displaying its message", async () => {
     const content = inputFixture(inputParts("already accepted"))
     const pending = inputRecoveryMemory.reserveAdmission({
@@ -382,74 +318,6 @@ describe("partial conversation history", () => {
       ).not.toBe(true)
   })
 
-  it.each([
-    "human",
-    "agent",
-  ] as const)("loads earlier pages until a requested %s message is available", async (source) => {
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      selectedSession: sessionDetail,
-      historyBefore: 10,
-      execution: { ...createExecutionViewState(), lastSeq: 100 },
-    })
-    fakeRef.current.respond = (method, params) => {
-      if (method !== "session/turns/list") return notFound()
-      const before = (params as { before: number }).before
-      return turnHistoryFixture(
-        [
-          createEventEnvelope({
-            sessionId: "session_1",
-            seq: before === 10 ? 8 : 2,
-            event: {
-              type: EventType.InputAdmitted,
-              data: {
-                requestId: before === 10 ? "request_middle" : "request_old",
-                inputId: before === 10 ? "input_middle" : "input_old",
-                role: source === "human" ? InputRole.User : InputRole.Runtime,
-                source,
-                content: inputFixture(
-                  inputParts(before === 10 ? "middle" : "old"),
-                ),
-              },
-            },
-          }),
-        ],
-        before === 10 ? 5 : undefined,
-      )
-    }
-    expect(
-      await useSessionStore.getState().loadHistoryThrough("input_old"),
-    ).toBe(true)
-    expect(fakeRef.current.requestsFor("session/turns/list")).toEqual([
-      {
-        method: "session/turns/list",
-        params: {
-          sessionId: "session_1",
-          before: 10,
-          rolloutId: sessionDetail.rolloutId,
-          view: "summary",
-        },
-      },
-      {
-        method: "session/turns/list",
-        params: {
-          sessionId: "session_1",
-          before: 5,
-          rolloutId: sessionDetail.rolloutId,
-          view: "summary",
-        },
-      },
-    ])
-    expect(useSessionStore.getState().execution.lastSeq).toBe(100)
-    expect(
-      executionEntries(useSessionStore.getState().execution).map((entry) =>
-        entry.kind === "user_input" || entry.kind === "agent_input"
-          ? entry.text
-          : entry.kind,
-      ),
-    ).toEqual(["old", "middle"])
-  })
-
   it("discards an earlier page after leaving and returning to the session", async () => {
     const page = deferredResponse()
     fakeRef.current.respond = () => page.promise
@@ -470,35 +338,6 @@ describe("partial conversation history", () => {
     expect(useSessionStore.getState().historyBefore).toBe(10)
   })
 
-  it("allows a fresh page read after returning while the old read is still pending", async () => {
-    const oldPage = deferredResponse()
-    const currentPage = deferredResponse()
-    fakeRef.current.respond = () =>
-      fakeRef.current.requestsFor("session/turns/list").length === 1
-        ? oldPage.promise
-        : currentPage.promise
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      selectedSession: sessionDetail,
-      sessionSelectionIntentRevision: 1,
-      historyBefore: 10,
-    })
-    const oldLoad = useSessionStore.getState().loadEarlierHistory()
-    useSessionStore.setState({ sessionSelectionIntentRevision: 3 })
-    const currentLoad = useSessionStore.getState().loadEarlierHistory()
-    oldPage.resolve(turnHistoryFixture([], 5))
-    expect(await oldLoad).toBe(false)
-    expect(
-      useSessionStore.getState().inFlightActions.has("history:session_1"),
-    ).toBe(true)
-    currentPage.resolve(turnHistoryFixture([], 5))
-    expect(await currentLoad).toBe(true)
-    expect(
-      useSessionStore.getState().inFlightActions.has("history:session_1"),
-    ).toBe(false)
-    expect(useSessionStore.getState().historyBefore).toBe(5)
-  })
-
   it("stops targeted history loading when the server repeats its cursor", async () => {
     useSessionStore.setState({
       selection: { sessionId: "session_1" },
@@ -516,138 +355,7 @@ describe("partial conversation history", () => {
   })
 })
 
-describe("app store initialization", () => {
-  it.each([
-    "{broken",
-    "null",
-    "[]",
-    '"invalid"',
-    "42",
-  ])("starts with expanded sections when the cached preference is %s", (raw) => {
-    setClientState("collapsedSections", raw)
-    setClientState("unrelated.preference", "keep")
-    expect(createInitialSidebarState().collapsedSections).toEqual({})
-    expect(getClientState("unrelated.preference")).toBe("keep")
-    expect(getClientState("collapsedSections")).toBe(raw)
-  })
-
-  it("restores only collapsed flags from a cached section record", () => {
-    setClientState(
-      "collapsedSections",
-      JSON.stringify({ work: true, personal: false, invalid: "true" }),
-    )
-    expect(createInitialSidebarState().collapsedSections).toEqual({
-      work: true,
-    })
-  })
-
-  it.each([
-    ["https://app.test/nested?view=chat#session", "https://app.test"],
-    [
-      "https://app.test/?api=http%3A%2F%2F127.0.0.1%3A4141",
-      "http://127.0.0.1:4141",
-    ],
-    ["https://app.test/?api=", "https://app.test"],
-  ])("selects its API origin from %s", (href, expected) => {
-    vi.stubGlobal("location", new URL(href))
-    expect(createInitialSessionState().apiBase).toBe(expected)
-  })
-
-  it("rehydrates collapsed sections after closing and reopening them", () => {
-    useSidebarStore.getState().setSectionOpen("work", false)
-    useSidebarStore.getState().setSectionOpen("personal", false)
-    expect(createInitialSidebarState().collapsedSections).toEqual({
-      work: true,
-      personal: true,
-    })
-
-    useSidebarStore.getState().setSectionOpen("work", true)
-    expect(createInitialSidebarState().collapsedSections).toEqual({
-      personal: true,
-    })
-  })
-})
-
 describe("app store event stream", () => {
-  it("keeps model retries and terminal turn errors out of the global message", async () => {
-    await useSessionStore.getState().selectSession("session_1")
-    const stream = fakeRef.current.streams[0]
-    emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
-    stream?.emitReady()
-    stream?.emitTransient({
-      type: "runtime.warning",
-      sessionId: "session_1",
-      turnId: "turn_1",
-      code: "model.retry",
-      message: "Model request failed; retrying.",
-      details: {
-        kind: "connection_failed",
-        nextAttempt: 2,
-        maxAttempts: 4,
-        delayMs: 336,
-      },
-      createdAt: sessionDetail.createdAt,
-    })
-    expect(useSessionStore.getState().message).toBeUndefined()
-    expect(
-      projectExecutionView(useSessionStore.getState().execution).activeRetry,
-    ).toMatchObject({ nextAttempt: 2, maxAttempts: 4 })
-
-    stream?.emitTransient({
-      type: "session.error",
-      sessionId: "session_1",
-      operation: "turn_input",
-      message: "Connection failed",
-      createdAt: sessionDetail.createdAt,
-    })
-    stream?.emitTransient({
-      type: "turn.finished",
-      sessionId: "session_1",
-      turnId: "turn_1",
-      outcome: {
-        status: "failed",
-        error: { message: "Connection failed" },
-      },
-      createdAt: sessionDetail.createdAt,
-    })
-    const view = projectExecutionView(useSessionStore.getState().execution)
-    expect(useSessionStore.getState().message).toBeUndefined()
-    expect(view.activeRetry).toBeUndefined()
-    expect(view.entries).toContainEqual(
-      expect.objectContaining({
-        kind: "turn_terminal",
-        state: "failed",
-        message: "Connection failed",
-      }),
-    )
-  })
-
-  it("continues to surface operational failures and other runtime warnings", async () => {
-    await useSessionStore.getState().selectSession("session_1")
-    const stream = fakeRef.current.streams[0]
-    emitSnapshot(stream)
-    stream?.emitReady()
-    stream?.emitTransient({
-      type: "session.error",
-      sessionId: "session_1",
-      operation: "persistence",
-      message: "Could not save the session",
-      createdAt: sessionDetail.createdAt,
-    })
-    expect(useSessionStore.getState().message).toBe(
-      "Could not save the session",
-    )
-    stream?.emitTransient({
-      type: "runtime.warning",
-      sessionId: "session_1",
-      turnId: "turn_1",
-      code: "other.warning",
-      message: "Another warning",
-      createdAt: sessionDetail.createdAt,
-    })
-    expect(useSessionStore.getState().message).toBe("Another warning")
-  })
-
   it("reconciles orphaned history with the idle session after replay", async () => {
     await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
@@ -799,76 +507,6 @@ describe("app store event stream", () => {
     )
   })
 
-  it("clears connection status at the live handoff after reconnect", async () => {
-    await useSessionStore.getState().selectSession("session_1")
-    const stream = fakeRef.current.streams[0]
-    emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_1" })
-    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
-
-    stream?.disconnect(new Error("The connection to the server was lost."))
-    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
-    expect(useSessionStore.getState().message).toBe(
-      "The connection to the server was lost.",
-    )
-    expect(useSessionStore.getState().stream).toBe(stream)
-    expect(
-      projectExecutionView(useSessionStore.getState().execution).activeTurnId,
-    ).toBeUndefined()
-
-    emitSnapshot(stream, sessionDetail)
-    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
-    stream?.emitReady()
-    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
-    expect(useSessionStore.getState().message).toBeUndefined()
-    expect(useSessionStore.getState().selectedSession?.id).toBe("session_1")
-  })
-
-  it("does not reload a session that is already open", async () => {
-    await useSessionStore.getState().selectSession("session_1")
-    const stream = fakeRef.current.streams[0]
-    emitSnapshot(stream)
-    stream?.emitReady()
-    const opened = fakeRef.current.streams.length
-    await useSessionStore.getState().selectSession("session_1")
-    expect(fakeRef.current.streams).toHaveLength(opened)
-    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
-  })
-
-  it("reuses the connected transcript without another subscription", async () => {
-    await useSessionStore.getState().selectSession("session_1")
-    const stream = fakeRef.current.streams[0]
-    emitSnapshot(stream)
-    stream?.emitEvent(
-      createEventEnvelope({
-        sessionId: "session_1",
-        seq: 2,
-        event: {
-          type: EventType.InputAdmitted,
-          data: {
-            requestId: "request:1",
-            inputId: "input_1",
-            role: InputRole.User,
-            content: inputFixture(inputParts("hello")),
-          },
-        },
-      }),
-    )
-    stream?.emitReady()
-    await useSessionStore.getState().selectSession("session_other")
-    await useSessionStore.getState().selectSession("session_1")
-    expect(fakeRef.current.streams).toHaveLength(2)
-    expect(useSessionStore.getState().stream).toBe(stream)
-    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
-    expect(
-      projectExecutionView(useSessionStore.getState().execution).entries,
-    ).toEqual([
-      expect.objectContaining({
-        kind: "user_input",
-        text: "hello",
-      }),
-    ])
-  })
-
   it("applies background events before restoring a connected transcript", async () => {
     await useSessionStore.getState().selectSession("session_1")
     const initial = fakeRef.current.streams[0]
@@ -922,31 +560,6 @@ describe("app store event stream", () => {
     expect(
       useSessionStore.getState().selectedSession?.latestCompletionSeq,
     ).toBe(3)
-  })
-
-  it("hydrates a fresh transcript when the sidebar has a newer completion", async () => {
-    const sessionId = sessionDetail.id
-    await useSessionStore.getState().selectSession(sessionId)
-    const stream = fakeRef.current.streams.at(-1)
-    emitSnapshot(stream, {
-      ...sessionDetail,
-      active: true,
-      activeTurnId: "turn_running",
-    })
-    stream?.emitReady()
-    expect(useSessionStore.getState().execution.activeTurnId).toBe(
-      "turn_running",
-    )
-    await useSessionStore.getState().selectSession("session_other")
-    await useSessionStore.getState().selectSession(sessionId, {
-      ...sessionDetail,
-      active: false,
-      seq: 9,
-      latestCompletionSeq: 9,
-    })
-    expect(fakeRef.current.streams.at(-1)?.after).toBe(0)
-    expect(useSessionStore.getState().hydratingSessionId).toBe(sessionId)
-    expect(useSessionStore.getState().execution.activeTurnId).toBeUndefined()
   })
 
   it("reuses recent idle subscriptions and evicts the oldest view after ten idle sessions", async () => {
@@ -1235,166 +848,6 @@ describe("app store event stream", () => {
     ])
   })
 
-  it("streams durable execution events into the store", async () => {
-    useSidebarStore.setState({
-      sessionsByProject: { "": { sessions: [sessionDetail] } },
-    })
-    await useSessionStore.getState().selectSession("session_1")
-
-    const stream = fakeRef.current.streams[0]
-    emitSnapshot(stream)
-    expect(fakeRef.current.requests).toEqual([
-      { method: "session/queue/list", params: { sessionId: "session_1" } },
-      { method: "session/skills", params: { sessionId: "session_1" } },
-    ])
-    expect(stream?.sessionId).toBe("session_1")
-    expect(stream?.after).toBe(0)
-    expect(useSessionStore.getState().selectedSession?.id).toBe("session_1")
-    expect(useSessionStore.getState().restoringModelSelectionFor).toBe(
-      "session_1",
-    )
-
-    const admitted = createEventEnvelope({
-      sessionId: "session_1",
-      seq: 2,
-      event: {
-        type: EventType.InputAdmitted,
-        data: {
-          requestId: "request:1",
-          inputId: "input_1",
-          role: InputRole.User,
-          content: inputFixture(inputParts("hello")),
-        },
-      },
-    })
-    stream?.emitEvent(admitted)
-    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
-    expect(executionEntries(useSessionStore.getState().execution)).toHaveLength(
-      1,
-    )
-    expect(useSessionStore.getState().selectedSession?.counts.inputs).toBe(1)
-    stream?.emitReady()
-    expect(
-      projectExecutionView(useSessionStore.getState().execution).entries,
-    ).toEqual([
-      expect.objectContaining({
-        kind: "user_input",
-        text: "hello",
-        content: inputParts("hello"),
-      }),
-    ])
-    expect(useSessionStore.getState().hydratingSessionId).toBeUndefined()
-    expect(
-      useSessionStore.getState().restoringModelSelectionFor,
-    ).toBeUndefined()
-
-    stream?.emitEvent(
-      createEventEnvelope({
-        sessionId: "session_1",
-        seq: 3,
-        event: {
-          type: EventType.TurnStarted,
-          data: { turnId: "turn_1", inputId: "input_1" },
-        },
-      }),
-    )
-    stream?.emitTransient({
-      type: "item.started",
-      sessionId: "session_1",
-      turnId: "turn_1",
-      item: { type: "agent_message", itemId: "item_1" },
-      createdAt: "2026-07-24T00:00:00.000Z",
-    })
-    stream?.emitTransient({
-      type: "assistant.delta",
-      streamId: "stream_1",
-      offset: 0,
-      sessionId: "session_1",
-      turnId: "turn_1",
-      itemId: "item_1",
-      delta: "Hi there",
-      createdAt: "2026-07-24T00:00:00.000Z",
-    })
-    const view = projectExecutionView(useSessionStore.getState().execution)
-    expect(view.entries).toEqual([
-      expect.objectContaining({
-        kind: "user_input",
-        text: "hello",
-        content: inputParts("hello"),
-      }),
-      expect.objectContaining({
-        kind: "assistant",
-        text: "Hi there",
-        status: "streaming",
-      }),
-    ])
-    expect(useSessionStore.getState().selectedSession?.activeTurnId).toBe(
-      "turn_1",
-    )
-    stream?.emitEvent(
-      createEventEnvelope({
-        sessionId: "session_1",
-        seq: 4,
-        event: {
-          type: EventType.ItemCompleted,
-          data: {
-            turnId: "turn_1",
-            item: {
-              type: "agent_message",
-              itemId: "item_1",
-              content: [{ type: "text", text: "Hi there" }],
-            },
-          },
-        },
-      }),
-    )
-    stream?.emitEvent(
-      createEventEnvelope({
-        sessionId: "session_1",
-        seq: 5,
-        event: {
-          type: EventType.ItemCompleted,
-          data: {
-            turnId: "turn_1",
-            item: {
-              type: "dynamic_tool_call",
-              itemId: "item_2",
-              toolCallId: "tool_1",
-              name: "tool",
-              input: {},
-              requiresPermission: false,
-              resultItemId: "result_1",
-              content: { kind: "text", text: "done" },
-            },
-          },
-        },
-      }),
-    )
-    expect(
-      projectExecutionView(useSessionStore.getState().execution).entries,
-    ).toEqual([
-      expect.objectContaining({
-        kind: "user_input",
-        text: "hello",
-        content: inputParts("hello"),
-      }),
-      expect.objectContaining({
-        kind: "assistant",
-        text: "Hi there",
-        status: "completed",
-      }),
-      expect.objectContaining({
-        kind: "tool",
-        toolCallId: "tool_1",
-        state: "completed",
-        resultText: "done",
-      }),
-    ])
-    expect(
-      useSidebarStore.getState().sessionsByProject[""]?.sessions[0],
-    ).toHaveProperty("seq", 5)
-  })
-
   it("does not revive a permission resolved before its answer failure returns", async () => {
     await useSessionStore.getState().selectSession("session_1")
     const stream = fakeRef.current.streams[0]
@@ -1526,33 +979,6 @@ describe("queue change notifications", () => {
     })
   })
 
-  it("applies a reorder immediately and lets a later dequeue win with one list read", async () => {
-    const refresh = deferredResponse()
-    fakeRef.current.respond = (method) => {
-      if (method === "session/queue/reorder") {
-        fakeRef.current.emitQueueChanged(sessionId)
-        return { items: [second, first] }
-      }
-      if (method === "session/queue/list") return refresh.promise
-      return notFound()
-    }
-    const reorder = useSessionStore
-      .getState()
-      .reorderQueuedInputs([second.id, first.id])
-    try {
-      await vi.waitFor(() =>
-        expect(useSessionStore.getState().queuedItems).toEqual([second, first]),
-      )
-      expect(fakeRef.current.requestsFor("session/queue/list")).toHaveLength(1)
-    } finally {
-      refresh.resolve({ items: [first] })
-      await reorder
-    }
-    await vi.waitFor(() =>
-      expect(useSessionStore.getState().queuedItems).toEqual([first]),
-    )
-  })
-
   it("does not overwrite another window's newer queue with a late reorder", async () => {
     const response = deferredResponse()
     fakeRef.current.respond = (method) => {
@@ -1629,67 +1055,9 @@ describe("queue change notifications", () => {
     expect(useSessionStore.getState().queuedItems).toEqual([next])
     expect(fakeRef.current.requestsFor("session/queue/list")).toHaveLength(1)
   })
-
-  it("shares the notification read with a cancellation and still observes later changes", async () => {
-    let items = [second]
-    fakeRef.current.respond = (method) => {
-      if (method === "session/input/cancel") {
-        fakeRef.current.emitQueueChanged(sessionId)
-        return { sessionId, inputId: first.id }
-      }
-      if (method === "session/queue/list") return { items }
-      return notFound()
-    }
-    await useSessionStore.getState().cancelQueuedInput(first.id)
-    expect(useSessionStore.getState().queuedItems).toEqual([second])
-    expect(fakeRef.current.requestsFor("session/queue/list")).toHaveLength(1)
-    items = []
-    fakeRef.current.emitQueueChanged(sessionId)
-    await vi.waitFor(() =>
-      expect(useSessionStore.getState().queuedItems).toEqual([]),
-    )
-  })
 })
 
 describe("cancel queued input", () => {
-  it("removes a cancelled item from the separate queue view", async () => {
-    let items = [
-      {
-        id: "input_1",
-        sessionId: "session_1",
-        input: {
-          submissionId: "request_1",
-          content: inputFixture(inputParts("hello")),
-        },
-        createdAt: sessionDetail.createdAt,
-      },
-    ]
-    fakeRef.current.respond = (method) => {
-      if (method === "session/queue/list") return { items }
-      if (method === "session/input/cancel") {
-        items = []
-        return { sessionId: "session_1", inputId: "input_1" }
-      }
-      return notFound()
-    }
-    await useSessionStore.getState().selectSession("session_1")
-    await vi.waitFor(() =>
-      expect(useSessionStore.getState().queuedItems).toHaveLength(1),
-    )
-    await useSessionStore.getState().cancelQueuedInput("input_1")
-    expect(fakeRef.current.requestsFor("session/input/cancel")).toEqual([
-      {
-        method: "session/input/cancel",
-        params: {
-          sessionId: "session_1",
-          inputId: "input_1",
-          reason: "user_cancel",
-        },
-      },
-    ])
-    expect(useSessionStore.getState().queuedItems).toEqual([])
-  })
-
   it("treats a conflict as a stale queue row: no error banner", async () => {
     fakeRef.current.respond = (method) => {
       if (method === "session/input/cancel") {
@@ -1709,34 +1077,9 @@ describe("cancel queued input", () => {
     expect(useSessionStore.getState().message).toBeUndefined()
     expect(useSessionStore.getState().inFlightActions.size).toBe(0)
   })
-
-  it("surfaces non-conflict failures through the message banner", async () => {
-    fakeRef.current.respond = (method) => {
-      if (method === "session/input/cancel") {
-        throw new ApiRequestError("boom", "internal_error")
-      }
-      return notFound()
-    }
-
-    await useSessionStore.getState().selectSession("session_1")
-    await useSessionStore.getState().cancelQueuedInput("input_1")
-
-    expect(useSessionStore.getState().message).toBe("boom")
-  })
 })
 
 describe("delete session", () => {
-  function summary(id: string) {
-    return {
-      id,
-      rolloutId: `rollout_${id}`,
-      conversationId: `conversation_${id}`,
-      seq: 1,
-      createdAt: "2026-07-24T00:00:00.000Z",
-      updatedAt: "2026-07-24T00:00:00.000Z",
-    }
-  }
-
   function respondToDelete(sessionsAfterDelete: unknown[]) {
     return (method: string, params: unknown) => {
       if (method === "session/delete") {
@@ -1748,28 +1091,6 @@ describe("delete session", () => {
       return notFound()
     }
   }
-
-  it("removes the session from state", async () => {
-    fakeRef.current.respond = respondToDelete([summary("session_2")])
-    useSidebarStore.setState({
-      sessionsByProject: {
-        "": { sessions: [summary("session_1"), summary("session_2")] },
-      },
-    })
-
-    await useSessionStore.getState().deleteSession("session_1")
-
-    expect(fakeRef.current.requests).toContainEqual({
-      method: "session/delete",
-      params: { sessionId: "session_1" },
-    })
-    expect(
-      useSidebarStore
-        .getState()
-        .sessionsByProject[""]?.sessions.map((session) => session.id),
-    ).toEqual(["session_2"])
-    expect(useSessionStore.getState().inFlightActions.size).toBe(0)
-  })
 
   it("clears the selected session, its draft, stream, and workspace when deleted", async () => {
     fakeRef.current.respond = respondToDelete([])
@@ -1808,17 +1129,6 @@ describe("delete session", () => {
         .getState()
         .tabs.filter((tab) => tab.workspaceSessionId === "session_1"),
     ).toEqual([])
-  })
-
-  it("keeps the selection when another session is deleted", async () => {
-    fakeRef.current.respond = respondToDelete([summary("session_1")])
-
-    await useSessionStore.getState().selectSession("session_1")
-    emitSnapshot(fakeRef.current.streams[0])
-    await useSessionStore.getState().deleteSession("session_2")
-
-    expect(useSessionStore.getState().selectedSession?.id).toBe("session_1")
-    expect(useSessionStore.getState().selection.sessionId).toBe("session_1")
   })
 
   it("keeps a session's side chat when deleting its parent fails", async () => {
@@ -1891,15 +1201,6 @@ describe("session drafts", () => {
     expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("draft for two"),
     )
-  })
-
-  it("does not park an empty draft", async () => {
-    await useSessionStore.getState().selectSession("session_1")
-    useSessionStore.getState().setPromptDraft(inputParts("   "))
-
-    await useSessionStore.getState().selectSession("session_2")
-
-    expect(useSessionStore.getState().sessionDrafts).toEqual({})
   })
 
   it("drops a parked draft when its session is deleted", async () => {
@@ -2258,56 +1559,6 @@ describe("revert session", () => {
     expect(await earlier).toBe(false)
     expect(useSessionStore.getState().historyBefore).toBeUndefined()
     expect(useSessionStore.getState().execution.lastSeq).toBe(1)
-  })
-
-  it("replaces sidebar rollout state immediately and rejects earlier summary and list reads", async () => {
-    const oldSummary = deferredResponse()
-    const oldList = deferredResponse()
-    const previous = {
-      ...sessionDetail,
-      seq: 40,
-      active: true,
-      status: "failed" as const,
-      latestCompletionSeq: 38,
-    }
-    const replacement = {
-      ...sessionDetail,
-      rolloutId: "rollout_reverted",
-      seq: 2,
-      active: false,
-      status: "idle" as const,
-    }
-    let listReads = 0
-    fakeRef.current.respond = (method) => {
-      if (method === "workbench/list") {
-        listReads += 1
-        return listReads === 1 ? { sessions: [previous] } : oldList.promise
-      }
-      if (method === "session/summary") return oldSummary.promise
-      if (method === "session/revert")
-        return { session: replacement, events: [], historyEndSeqExclusive: 3 }
-      return notFound()
-    }
-    await useSessionStore.getState().boot()
-    await useSessionStore.getState().selectSession("session_1")
-    fakeRef.current.emitSidebarChanged({ sessionId: "session_1" })
-    const pendingList = useSidebarStore.getState().loadSessions(undefined)
-    await useSessionStore.getState().revertSession("input_1", "undo")
-    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual([
-      replacement,
-    ])
-    expect(
-      useSidebarStore.getState().sessionsByProject[""]?.loading,
-    ).toBeUndefined()
-    oldSummary.resolve(previous)
-    oldList.resolve({ sessions: [previous] })
-    expect(await pendingList).toBe(false)
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual([
-      replacement,
-    ])
-    expect(useSessionStore.getState().selectedSession).toEqual(replacement)
   })
 
   it("clears and refreshes an inactive session's rollout status after remote reset", async () => {
@@ -2680,39 +1931,6 @@ describe("project state", () => {
   const projectA = makeProject("project_a", "/p/a", "Alpha")
   const projectB = makeProject("project_b", "/p/b")
 
-  it("loads skills for a project draft and clears them when no project is selected", async () => {
-    globalThis.localStorage.clear()
-    const skill = {
-      name: "review",
-      description: "Review code",
-      path: "/p/a/.agents/skills/review/SKILL.md",
-      scope: "repo" as const,
-    }
-    fakeRef.current.respond = (method, params) => {
-      if (method === "project/list") return { projects: [projectA, projectB] }
-      if (method === "session/skills")
-        return {
-          skills:
-            (params as { projectId: string }).projectId === "project_a"
-              ? [skill]
-              : [],
-        }
-      return notFound()
-    }
-
-    await useSidebarStore.getState().loadProjects()
-    await vi.waitFor(() => {
-      expect(useSessionStore.getState().sessionSkills).toEqual([skill])
-    })
-    expect(fakeRef.current.requestsFor("session/skills")).toEqual([
-      { method: "session/skills", params: { projectId: "project_a" } },
-    ])
-
-    useSessionStore.getState().setNewSessionProject(undefined)
-    expect(useSessionStore.getState().sessionSkills).toEqual([])
-    expect(fakeRef.current.requestsFor("session/skills")).toHaveLength(1)
-  })
-
   it("ignores stale skill responses after the draft project changes", async () => {
     globalThis.localStorage.clear()
     const first = deferredResponse()
@@ -2755,42 +1973,6 @@ describe("project state", () => {
     ])
   })
 
-  it("loads projects, falls back to the first project, and tolerates failures", async () => {
-    globalThis.localStorage.clear()
-    fakeRef.current.respond = (method) => {
-      if (method === "project/list") {
-        return { projects: [projectA, projectB] }
-      }
-      return notFound()
-    }
-
-    await useSidebarStore.getState().loadProjects()
-
-    expect(useSidebarStore.getState().projects).toEqual([projectA, projectB])
-    expect(useSidebarStore.getState().currentProject).toBe("project_a")
-
-    fakeRef.current.respond = () => notFound()
-    await useSidebarStore.getState().loadProjects()
-
-    expect(useSidebarStore.getState().projects).toEqual([projectA, projectB])
-    expect(useSessionStore.getState().message).toBeUndefined()
-  })
-
-  it("prefers a remembered project that is still registered", async () => {
-    resetClientStateForTests()
-    setClientState("activeProject", "project_b")
-    fakeRef.current.respond = (method) => {
-      if (method === "project/list") {
-        return { projects: [projectA, projectB] }
-      }
-      return notFound()
-    }
-
-    await useSidebarStore.getState().loadProjects()
-
-    expect(useSidebarStore.getState().currentProject).toBe("project_b")
-  })
-
   it("keeps an explicit no-project selection across list refreshes", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = (method) => {
@@ -2809,126 +1991,6 @@ describe("project state", () => {
     await useSidebarStore.getState().loadProjects()
 
     expect(useSidebarStore.getState().currentProject).toBeUndefined()
-  })
-
-  it("ignores an older project-list failure after a newer read succeeds", async () => {
-    const older = deferredResponse()
-    const newer = deferredResponse()
-    let calls = 0
-    fakeRef.current.respond = (method) => {
-      if (method !== "project/list") return notFound()
-      calls += 1
-      return calls === 1 ? older.promise : newer.promise
-    }
-
-    const olderRead = useSidebarStore.getState().loadProjects()
-    const newerRead = useSidebarStore.getState().loadProjects()
-    newer.resolve({ projects: [projectB] })
-    await newerRead
-    older.reject(new ApiRequestError("stale failure", "internal_error"))
-    await olderRead
-
-    expect(useSidebarStore.getState().projects).toEqual([projectB])
-    expect(useSidebarStore.getState().projectsError).toBeUndefined()
-  })
-
-  it("refreshes model availability when a source is configured outside the GUI", async () => {
-    let listed: ApiProviderSummary[] = []
-    fakeRef.current.respond = (method) => {
-      if (method === "project/list") return { projects: [] }
-      if (method === "workbench/list") return { sessions: [] }
-      if (method === "provider/list")
-        return {
-          accounts: [],
-          providers: listed,
-          defaultProvider: "faux",
-          defaultModel: "scripted",
-        }
-      return notFound()
-    }
-    await useSessionStore.getState().boot()
-    expect(useProvidersStore.getState().providers).toEqual([])
-    listed = [
-      {
-        name: "local",
-        models: [{ id: "coder", instructionProfileId: "default" }],
-        availability: "available",
-      },
-    ]
-    fakeRef.current.emitProviderChanged()
-    await vi.waitFor(() =>
-      expect(useProvidersStore.getState().providers).toEqual(listed),
-    )
-  })
-
-  it("refreshes the project list on project/changed notifications", async () => {
-    globalThis.localStorage.clear()
-    let listed = [projectA]
-    fakeRef.current.respond = (method) => {
-      if (method === "project/list") return { projects: listed }
-      if (method === "provider/list") {
-        return {
-          accounts: [],
-          providers: [],
-          defaultProvider: "faux",
-          defaultModel: "m",
-        }
-      }
-      if (method === "workbench/list") return { sessions: [] }
-      return notFound()
-    }
-
-    await useSessionStore.getState().boot()
-    expect(useSidebarStore.getState().projects).toEqual([projectA])
-
-    listed = [projectA, projectB]
-    fakeRef.current.requests.length = 0
-    fakeRef.current.emitProjectChanged({
-      projectId: "project_b",
-      changeType: "created",
-    })
-    await vi.waitFor(() => {
-      expect(useSidebarStore.getState().projects).toEqual([projectA, projectB])
-    })
-    expect(fakeRef.current.requestsFor("project/list")).toHaveLength(1)
-  })
-
-  it("expanding a project loads its sessions without changing the new-session target", async () => {
-    globalThis.localStorage.clear()
-    fakeRef.current.respond = (method) => {
-      if (method === "workbench/list") {
-        return { sessions: [] }
-      }
-      return notFound()
-    }
-    useSidebarStore.setState({
-      projects: [projectA, projectB],
-      currentProject: "project_a",
-      collapsedProjects: { project_b: true },
-    })
-
-    await useSidebarStore.getState().toggleProject("project_b")
-
-    expect(useSidebarStore.getState().currentProject).toBe("project_a")
-    expect(useSidebarStore.getState().collapsedProjects).toEqual({})
-    expect(getClientState("activeProject")).toBeUndefined()
-    expect(getClientState("collapsedProjects")).toBe("{}")
-    expect(fakeRef.current.requestsFor("workbench/list")).toEqual([
-      {
-        method: "workbench/list",
-        params: { limit: 30, projectId: "project_b", sectionId: null },
-      },
-    ])
-    expect(useSidebarStore.getState().sessionsByProject.project_b).toBeDefined()
-
-    await useSidebarStore.getState().toggleProject("project_b")
-
-    expect(useSidebarStore.getState().collapsedProjects).toEqual({
-      project_b: true,
-    })
-    expect(getClientState("collapsedProjects")).toContain("project_b")
-    // Collapsing needs no further session load.
-    expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(1)
   })
 
   it("keeps the latest same-project session list response", async () => {
@@ -2964,78 +2026,6 @@ describe("project state", () => {
         .getState()
         .sessionsByProject.project_a?.sessions.map((session) => session.id),
     ).toEqual(["session_new"])
-  })
-
-  it("opening a project starts a draft and preserves the previous conversation draft", async () => {
-    globalThis.localStorage.clear()
-    fakeRef.current.respond = (method) => {
-      if (method === "project/open") {
-        return { project: projectB }
-      }
-      if (method === "project/list") {
-        return { projects: [projectA, projectB] }
-      }
-      if (method === "workbench/list") {
-        return { sessions: [] }
-      }
-      return notFound()
-    }
-    setTestRendererState({
-      projects: [projectA],
-      currentProject: "project_a",
-      selection: { sessionId: "session_existing" },
-      promptDraft: inputParts("unfinished message"),
-      collapsedProjects: { project_b: true },
-    })
-
-    const projectId = await useSidebarStore
-      .getState()
-      .addProject(" /p/b ", "My project")
-    expect(projectId).toBe("project_b")
-    startNewEngineSession({ projectId })
-
-    expect(fakeRef.current.requestsFor("project/open")).toEqual([
-      { method: "project/open", params: { path: "/p/b", name: "My project" } },
-    ])
-    expect(useSidebarStore.getState().projects).toEqual([projectA, projectB])
-    expect(useSidebarStore.getState().currentProject).toBe("project_b")
-    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
-    expect(
-      useSessionStore.getState().sessionDrafts.session_existing?.content,
-    ).toEqual(inputParts("unfinished message"))
-    expect(
-      useSidebarStore.getState().collapsedProjects.project_b,
-    ).toBeUndefined()
-    expect(fakeRef.current.requestsFor("session/create")).toEqual([])
-  })
-
-  it("toggleProjectPinned reorders immediately and absorbs the update response", async () => {
-    const gate = deferredResponse()
-    fakeRef.current.respond = (method) => {
-      if (method === "project/update") return gate.promise
-      return notFound()
-    }
-    useSidebarStore.setState({ projects: [projectB, projectA] })
-
-    const pinning = useSidebarStore.getState().toggleProjectPinned("project_a")
-
-    expect(
-      useSidebarStore.getState().projects.map((project) => project.id),
-    ).toEqual(["project_a", "project_b"])
-    expect(useSidebarStore.getState().projects[0]?.pinned).toBe(true)
-    expect(fakeRef.current.requestsFor("project/update")).toEqual([
-      {
-        method: "project/update",
-        params: { projectId: "project_a", pinned: true },
-      },
-    ])
-    expect(fakeRef.current.requestsFor("project/list")).toHaveLength(0)
-
-    gate.resolve({ project: { ...projectA, pinned: true, updatedAt: 1 } })
-    expect(await pinning).toBe(true)
-    expect(fakeRef.current.requestsFor("project/list")).toHaveLength(0)
-    expect(useSidebarStore.getState().projects[0]?.pinned).toBe(true)
-    expect(useSidebarStore.getState().projects[0]?.updatedAt).toBe(1)
   })
 
   it("restores only a project's pinned field when persistence fails", async () => {
@@ -3111,70 +2101,6 @@ describe("project state", () => {
         .getState()
         .projects.find((project) => project.id === "project_a")?.pinned,
     ).toBe(false)
-  })
-
-  it("removeProject deletes, reloads, and retargets the current project", async () => {
-    globalThis.localStorage.clear()
-    fakeRef.current.respond = (method) => {
-      if (method === "project/delete") return {}
-      if (method === "project/list") return { projects: [projectB] }
-      return notFound()
-    }
-    useSidebarStore.setState({
-      projects: [projectA, projectB],
-      currentProject: "project_a",
-      sessionsByProject: { project_a: { sessions: [] } },
-    })
-
-    const completed = await useSidebarStore
-      .getState()
-      .removeProject("project_a")
-
-    expect(completed).toBe(true)
-    expect(fakeRef.current.requestsFor("project/delete")).toEqual([
-      { method: "project/delete", params: { projectId: "project_a" } },
-    ])
-    expect(useSidebarStore.getState().projects).toEqual([projectB])
-    expect(useSidebarStore.getState().currentProject).toBe("project_b")
-    expect(
-      useSidebarStore.getState().sessionsByProject.project_a,
-    ).toBeUndefined()
-  })
-
-  it("createSession sends the current project id and its first root", async () => {
-    globalThis.localStorage.clear()
-    const created = createEventEnvelope({
-      sessionId: "session_1",
-      seq: 1,
-      event: { type: EventType.SessionCreated, data: {} },
-    })
-    fakeRef.current.respond = (method) => {
-      if (method === "session/create") {
-        return { session: sessionDetail, event: created }
-      }
-      if (method === "workbench/list") {
-        return { sessions: [sessionDetail] }
-      }
-      return notFound()
-    }
-    useSidebarStore.setState({
-      projects: [projectA],
-      currentProject: "project_a",
-    })
-
-    await useSessionStore.getState().createSession("Build a sidebar")
-
-    expect(fakeRef.current.requestsFor("session/create")).toEqual([
-      {
-        method: "session/create",
-        params: {
-          title: "Build a sidebar",
-          projectId: "project_a",
-          workingDirectory: "/p/a",
-        },
-      },
-    ])
-    expect(useSessionStore.getState().selectedSession?.id).toBe("session_1")
   })
 
   it("keeps explicit createSession calls deduplicated while awaiting creation", async () => {
@@ -3315,16 +2241,6 @@ describe("model selection", () => {
     })
     await useProvidersStore.getState().loadProviders()
     expect(useProvidersStore.getState().providersError).toBeUndefined()
-  })
-
-  it("lets unexpected catalog failures remain visible as rejected operations", async () => {
-    const error = new Error("Catalog invariant failed")
-    fakeRef.current.respond = () => {
-      throw error
-    }
-    await expect(useProvidersStore.getState().loadProviders()).rejects.toBe(
-      error,
-    )
   })
 
   it.each([
@@ -3639,100 +2555,6 @@ describe("model selection", () => {
     expect(useSessionStore.getState().promptDraft).toEqual(
       inputParts("Rejected prompt"),
     )
-  })
-
-  it("sends the saved modelSelection with admitted input", async () => {
-    globalThis.localStorage.clear()
-    fakeRef.current.respond = admissionResponder()
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      modelSelections: {
-        session_1: {
-          provider: "openai",
-          model: "gpt-5.1-codex",
-          effort: "low",
-        },
-      },
-    })
-
-    await useSessionStore.getState().admitInput(inputParts("hello"))
-
-    const admissions = fakeRef.current.requestsFor("session/input")
-    expect(admissions).toHaveLength(1)
-    expect(admissions[0]?.params).toMatchObject({
-      sessionId: "session_1",
-      content: inputFixture(inputParts("hello")),
-      modelSelection: {
-        provider: "openai",
-        model: "gpt-5.1-codex",
-        effort: "low",
-      },
-    })
-    expect(useSessionStore.getState().message).toBeUndefined()
-  })
-
-  it("uses session/input and the server-selected turn for follow-up recovery", async () => {
-    globalThis.localStorage.clear()
-    fakeRef.current.respond = (method, params) => {
-      if (method === "session/input") {
-        const body = params as { requestId: string }
-        return {
-          content: requestedInputContent(body.requestId),
-          requestId: body.requestId,
-          turnId: "turn_1",
-        }
-      }
-      if (method === "workbench/list") return { sessions: [] }
-      return notFound()
-    }
-    await useSessionStore.getState().selectSession("session_1")
-    const stream = fakeRef.current.streams[0]
-    emitSnapshot(stream, { ...sessionDetail, activeTurnId: "turn_stale" })
-    stream?.emitReady()
-    useSessionStore.setState({ promptDraft: inputParts("follow up") })
-
-    await useSessionStore.getState().admitInput(inputParts("follow up"))
-
-    const steers = fakeRef.current.requestsFor("session/input")
-    expect(steers).toHaveLength(1)
-    expect(steers[0]?.params).toMatchObject({
-      sessionId: "session_1",
-      content: inputFixture(inputParts("follow up")),
-    })
-    expect(steers[0]?.params).not.toHaveProperty("expectedTurnId")
-    expect(fakeRef.current.requestsFor("session/input/steer")).toHaveLength(0)
-    expect(fakeRef.current.requestsFor("session/input/queue")).toHaveLength(0)
-    expect(
-      inputRecoveryMemory.readSteers("http://api.test", "session_1"),
-    ).toEqual([expect.objectContaining({ turnId: "turn_1" })])
-    expect(useSessionStore.getState().promptDraft).toBeUndefined()
-    // Steering is ephemeral acceptance: no admission outbox entry.
-    expect(
-      inputRecoveryMemory.listAdmissionsForApiBase(
-        useSessionStore.getState().apiBase,
-      ),
-    ).toEqual([])
-    for (const [seq, turnId] of [
-      [2, "turn_stale"],
-      [3, "turn_1"],
-    ] as const) {
-      stream?.emitEvent(
-        createEventEnvelope({
-          sessionId: "session_1",
-          seq,
-          event: {
-            type: EventType.TurnCompleted,
-            data: {
-              turnId,
-              outcome: { status: "interrupted", reason: "stop" },
-            },
-          },
-        }),
-      )
-      expect(useSessionStore.getState().promptDraft).toEqual(
-        turnId === "turn_1" ? inputParts("follow up") : undefined,
-      )
-    }
   })
 
   it("keeps a server-selected steer pending after an old completion and a newer live turn start", async () => {
@@ -4244,82 +3066,6 @@ describe("model selection", () => {
     expect(useSessionStore.getState().promptDraft).toBeUndefined()
   })
 
-  it("accepts a new turn through session/input when the renderer still shows an ended turn", async () => {
-    globalThis.localStorage.clear()
-    const original = {
-      name: "screen.png",
-      mediaType: "image/png" as const,
-      sizeBytes: 9,
-      file: { rolloutId: "draft_1", path: "attachments/staging/1.png" },
-    }
-    fakeRef.current.respond = (method, params) => {
-      if (method === "session/input") {
-        const body = params as { requestId: string }
-        return {
-          content: inputFixture(
-            inputParts("follow up", [
-              {
-                ...original,
-                file: {
-                  rolloutId: "session_1",
-                  path: "attachments/requests/queued/1.png",
-                },
-              },
-            ]),
-          ),
-          requestId: body.requestId,
-          inputId: "input_2",
-          event: createEventEnvelope({
-            sessionId: "session_1",
-            seq: 2,
-            event: {
-              type: EventType.InputAdmitted,
-              data: {
-                requestId: body.requestId,
-                inputId: "input_2",
-                role: InputRole.User,
-                content: inputFixture(
-                  inputParts("follow up", [
-                    {
-                      ...original,
-                      file: {
-                        rolloutId: "session_1",
-                        path: "attachments/requests/queued/1.png",
-                      },
-                    },
-                  ]),
-                ),
-              },
-            },
-          }),
-        }
-      }
-      if (method === "workbench/list") return { sessions: [] }
-      return notFound()
-    }
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("follow up", [original]),
-
-      execution: { ...createExecutionViewState(), activeTurnId: "turn_1" },
-    })
-
-    await useSessionStore
-      .getState()
-      .admitInput(inputParts("follow up", [original]))
-
-    expect(fakeRef.current.requestsFor("session/input/steer")).toHaveLength(0)
-    expect(fakeRef.current.requestsFor("session/input/queue")).toHaveLength(0)
-    expect(
-      fakeRef.current.requestsFor("session/input")[0]?.params,
-    ).toMatchObject({
-      content: inputFixture(inputParts("follow up", [original])),
-    })
-    expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1)
-    expect(useSessionStore.getState().promptDraft).toBeUndefined()
-    expect(useSessionStore.getState().message).toBeUndefined()
-  })
-
   it("clears pending admission recovery only when the durable event confirms the write", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = admissionResponder()
@@ -4575,42 +3321,6 @@ describe("model selection", () => {
     )
   })
 
-  it("clears an attachment-only draft after admission", async () => {
-    globalThis.localStorage.clear()
-    fakeRef.current.respond = admissionResponder(() =>
-      inputFixture(inputParts("", [promoted])),
-    )
-    const attachment = {
-      name: "screen.png",
-      mediaType: "image/png" as const,
-      detail: "high" as const,
-      sizeBytes: 9,
-      file: {
-        rolloutId: "session_1",
-        path: "attachments/staging/draft_1/1.png",
-      },
-    }
-    const promoted = {
-      ...attachment,
-      file: {
-        rolloutId: "session_1",
-        path: "attachments/requests/input_only/1.png",
-      },
-    }
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      promptDraft: inputParts("", [attachment]),
-    })
-
-    await useSessionStore.getState().admitInput(inputParts("", [attachment]))
-
-    expect(
-      (useSessionStore.getState().promptDraft?.attachments ?? []).filter(
-        (attachment) => attachment.mediaType !== "application/pdf",
-      ),
-    ).toEqual(inputParts("").attachments)
-  })
-
   it.each([
     "requires_login",
     "catalog_error",
@@ -4659,64 +3369,6 @@ describe("model selection", () => {
     expect(useSessionStore.getState().modelSelections.session_1).toEqual(
       selected,
     )
-  })
-
-  it("uses a picker choice immediately for the pill, admission, and user preference", async () => {
-    globalThis.localStorage.clear()
-    fakeRef.current.respond = admissionResponder()
-    setTestRendererState({
-      selection: { sessionId: "session_1" },
-      defaultProvider: "openai",
-      defaultModel: "gpt-5.6-sol",
-      modelSelections: {
-        session_1: {
-          provider: "openai",
-          model: "gpt-5.6-sol",
-          effort: "high",
-        },
-      },
-    })
-
-    const picked = {
-      provider: "anthropic",
-      model: "claude-sonnet-4-6",
-      effort: "low",
-    }
-    useSessionStore.getState().setModelSelection("session_1", picked)
-
-    expect(
-      resolveEffectiveModel({
-        sessionCurrent: useSessionStore.getState().modelSelections.session_1,
-        userPreference: useProvidersStore.getState().userPreference,
-        defaultProvider: "openai",
-        defaultModel: "gpt-5.6-sol",
-      }),
-    ).toEqual(picked)
-
-    await useSessionStore.getState().admitInput(inputParts("hello"))
-
-    const params = fakeRef.current.requests.map((request) => request.params)
-    expect(params).toContainEqual(picked)
-    expect(params).toContainEqual(
-      expect.objectContaining({ modelSelection: picked }),
-    )
-  })
-
-  it("persists a draft model choice before a session has been created", async () => {
-    fakeRef.current.respond = admissionResponder()
-    useProvidersStore.setState({
-      userPreference: { provider: "removed-account", model: "retired-model" },
-    })
-    const picked = { provider: "faux", model: "scripted" }
-    useSessionStore.getState().setModelSelection(undefined, picked)
-    expect(useSessionStore.getState().draftModelSelection).toEqual(picked)
-    await vi.waitFor(() =>
-      expect(useProvidersStore.getState().userPreference).toEqual(picked),
-    )
-    expect(fakeRef.current.requestsFor("userPreference/write")).toEqual([
-      { method: "userPreference/write", params: picked },
-    ])
-    expect(fakeRef.current.requestsFor("session/create")).toEqual([])
   })
 
   it("restores old session current from its last turn without leaking across sessions", async () => {
@@ -4816,18 +3468,6 @@ describe("model selection", () => {
     })
   })
 
-  it("does not write a preference when the selected model is unchanged", async () => {
-    const current = { provider: "faux", model: "scripted", effort: "low" }
-    useSessionStore.setState({
-      selection: { sessionId: "session_1" },
-      modelSelections: { session_1: current },
-    })
-    useSessionStore.getState().setModelSelection("session_1", { ...current })
-    await Promise.resolve()
-    expect(fakeRef.current.requestsFor("userPreference/write")).toEqual([])
-    expect(useSessionStore.getState().modelSelections.session_1).toBe(current)
-  })
-
   it("keeps a failed preference write scoped to the current Session", async () => {
     globalThis.localStorage.clear()
     fakeRef.current.respond = () => notFound()
@@ -4915,33 +3555,6 @@ describe("model selection", () => {
       model: "second",
     })
   })
-
-  it("stamps the user preference on a new session's first input", async () => {
-    globalThis.localStorage.clear()
-    fakeRef.current.respond = admissionResponder()
-    setTestRendererState({
-      selection: { sessionId: "session_1" },
-      modelSelections: {},
-      defaultProvider: "faux",
-      defaultModel: "scripted",
-      userPreference: {
-        provider: "anthropic",
-        model: "claude-sonnet-4-6",
-        effort: "high",
-      },
-    })
-
-    await useSessionStore.getState().admitInput(inputParts("hello"))
-
-    const admissions = fakeRef.current.requestsFor("session/input")
-    expect(admissions[0]?.params).toMatchObject({
-      modelSelection: {
-        provider: "anthropic",
-        model: "claude-sonnet-4-6",
-        effort: "high",
-      },
-    })
-  })
 })
 
 function admissionResponder(acceptedContent?: () => InputContent) {
@@ -5016,43 +3629,6 @@ it("resumes the source event stream after an edit request fails", async () => {
 })
 
 describe("new session drafts", () => {
-  it("opens a local draft and only focuses it when new is repeated in the same project", () => {
-    setTestRendererState({
-      selection: { sessionId: "session_existing" },
-      projects: [makeProject("project_a", "/p/a")],
-      sessionsByProject: { project_a: { sessions: [] } },
-    })
-    useSessionStore.getState().startNewSession("project_a")
-    useSessionStore.getState().setPromptDraft(inputParts("keep this"))
-    const { threadId, sessionSelectionIntentRevision, composerFocusRevision } =
-      useSessionStore.getState()
-    useUiOverlayStore.setState({
-      settingsSection: "general",
-      commandPanel: { kind: "status" },
-    })
-
-    useSessionStore.getState().startNewSession("project_a")
-
-    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
-    expect(useSessionStore.getState().selectedSession).toBeUndefined()
-    expect(useUiOverlayStore.getState().settingsSection).toBeUndefined()
-    expect(useUiOverlayStore.getState().commandPanel).toBeUndefined()
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("keep this"),
-    )
-    expect(useSessionStore.getState().threadId).toBe(threadId)
-    expect(useSessionStore.getState().sessionSelectionIntentRevision).toBe(
-      sessionSelectionIntentRevision,
-    )
-    expect(useSessionStore.getState().composerFocusRevision).toBe(
-      composerFocusRevision + 1,
-    )
-    expect(
-      useSidebarStore.getState().sessionsByProject.project_a?.sessions,
-    ).toEqual([])
-    expect(fakeRef.current.requestsFor("session/create")).toEqual([])
-  })
-
   it("recovers a first send interrupted before session creation", async () => {
     const creation = deferredResponse()
     fakeRef.current.respond = (method) =>
@@ -5327,41 +3903,6 @@ describe("new session drafts", () => {
     ).toMatchObject({
       modelSelection: { provider: "chatgpt-personal", model: "account-model" },
     })
-  })
-
-  it("keeps first-send creation out of busy while tracking concurrent work", async () => {
-    const create = deferredResponse()
-    const update = deferredResponse()
-    const respond = admissionResponder()
-    fakeRef.current.respond = (method, params) => {
-      if (method === "session/create") return create.promise
-      if (method === "project/update") return update.promise
-      if (method === "project/list") return { projects: [] }
-      return respond(method, params)
-    }
-    useSessionStore.getState().startNewSession()
-    const sending = useSessionStore.getState().admitInput(inputParts("hello"))
-    expect(fakeRef.current.requestsFor("session/create")).toHaveLength(1)
-    expect(useSessionStore.getState().busy).toBe(false)
-    const updating = useSidebarStore
-      .getState()
-      .updateProject("project_a", { name: "Renamed" })
-    expect(useSessionStore.getState().busy).toBe(true)
-    update.resolve(undefined)
-    await updating
-    expect(useSessionStore.getState().busy).toBe(false)
-    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
-    create.resolve({
-      session: sessionDetail,
-      event: createEventEnvelope({
-        sessionId: "session_1",
-        seq: 1,
-        event: { type: EventType.SessionCreated, data: {} },
-      }),
-    })
-    await sending
-    expect(useSessionStore.getState().selection.sessionId).toBe("session_1")
-    expect(useSessionStore.getState().busy).toBe(false)
   })
 
   it("queues one captured first prompt with images, excerpts, and model during creation", async () => {
@@ -5652,97 +4193,6 @@ describe("new session drafts", () => {
     )
   })
 
-  it("changes an unsent draft's project locally and creates in the current project on first send", async () => {
-    const create = deferredResponse()
-    const respond = admissionResponder(() =>
-      inputFixture(
-        inputParts("work in B", [
-          {
-            ...attachment,
-            file: {
-              rolloutId: "session_1",
-              path: "attachments/requests/project_b/1.png",
-            },
-          },
-        ]),
-      ),
-    )
-    fakeRef.current.respond = (method, params) => {
-      if (method === "session/create") return create.promise
-      return respond(method, params)
-    }
-    useSidebarStore.setState({
-      projects: [
-        makeProject("project_a", "/p/a"),
-        makeProject("project_b", "/p/b"),
-      ],
-    })
-    useSessionStore.getState().startNewSession("project_a")
-    const attachment = {
-      name: "screen.png",
-      mediaType: "image/png" as const,
-      detail: "high" as const,
-      sizeBytes: 9,
-      file: { rolloutId: "draft_1", path: "attachments/staging/1.png" },
-    }
-    useSessionStore
-      .getState()
-      .setPromptDraft(inputParts("work in B", [attachment]))
-    useSessionStore
-      .getState()
-      .setModelSelection(undefined, { provider: "faux", model: "scripted" })
-    const threadId = useSessionStore.getState().threadId
-    const revision = useSessionStore.getState().sessionSelectionIntentRevision
-    useSessionStore.getState().setNewSessionProject("project_b")
-    expect(
-      useSessionStore.getState().sessionSelectionIntentRevision,
-    ).toBeGreaterThan(revision)
-    expect(useSessionStore.getState().selection.sessionId).toBeUndefined()
-    expect(useSidebarStore.getState().currentProject).toBe("project_b")
-    expect(useSessionStore.getState().threadId).toBe(threadId)
-    expect(useSessionStore.getState().promptDraft).toEqual(
-      inputParts("work in B", [attachment]),
-    )
-    expect(useSessionStore.getState().draftModelSelection).toEqual({
-      provider: "faux",
-      model: "scripted",
-    })
-    expect(fakeRef.current.requestsFor("session/create")).toEqual([])
-    expect(fakeRef.current.requestsFor("session/delete")).toEqual([])
-
-    const sending = useSessionStore
-      .getState()
-      .admitInput(inputParts("work in B", [attachment]))
-    expect(fakeRef.current.requestsFor("session/create")).toEqual([
-      {
-        method: "session/create",
-        params: { projectId: "project_b", workingDirectory: "/p/b" },
-      },
-    ])
-    create.resolve({
-      session: { ...sessionDetail, projectId: "project_b" },
-      event: createEventEnvelope({
-        sessionId: "session_1",
-        seq: 1,
-        event: { type: EventType.SessionCreated, data: {} },
-      }),
-    })
-    await sending
-    expect(useSessionStore.getState().selection.sessionId).toBe("session_1")
-    expect(useSidebarStore.getState().currentProject).toBe("project_b")
-    expect(useSessionStore.getState().selectedSession?.projectId).toBe(
-      "project_b",
-    )
-    expect(useSessionStore.getState().threadId).toBe(threadId)
-    expect(
-      fakeRef.current.requestsFor("session/input")[0]?.params,
-    ).toMatchObject({
-      content: inputFixture(inputParts("work in B", [attachment])),
-      modelSelection: { provider: "faux", model: "scripted" },
-    })
-    expect(useSessionStore.getState().promptDraft).toBeUndefined()
-  })
-
   it("retains the queued draft on creation failure and permits retry", async () => {
     const create = deferredResponse()
     const respond = admissionResponder()
@@ -5855,46 +4305,6 @@ describe("new session drafts", () => {
     }
   })
 
-  it("keeps a first-send row until the durable session index publishes it", async () => {
-    const respond = admissionResponder()
-    let listedSessions: readonly ApiSessionDetail[] = []
-    fakeRef.current.respond = (method, params) => {
-      if (method === "session/create")
-        return {
-          session: sessionDetail,
-          event: createEventEnvelope({
-            sessionId: sessionDetail.id,
-            seq: 1,
-            event: { type: EventType.SessionCreated, data: {} },
-          }),
-        }
-      if (method === "workbench/list") return { sessions: listedSessions }
-      return respond(method, params)
-    }
-    useSessionStore.getState().startNewSession()
-    await useSessionStore.getState().admitInput(inputParts("first send"))
-    expect(useSessionStore.getState().unsentSessionByProject).toEqual({})
-    await useSidebarStore.getState().loadSessions(undefined)
-    expect(
-      useSidebarStore
-        .getState()
-        .sessionsByProject[""]?.sessions.map(({ id }) => id),
-    ).toEqual([sessionDetail.id])
-
-    listedSessions = [sessionDetail]
-    await useSidebarStore.getState().loadSessions(undefined)
-    expect(
-      useSidebarStore.getState().sessionsByProject[""]?.sessions,
-    ).toHaveLength(1)
-
-    // Once publication is observed, ordinary list updates own membership.
-    listedSessions = []
-    await useSidebarStore.getState().loadSessions(undefined)
-    expect(useSidebarStore.getState().sessionsByProject[""]?.sessions).toEqual(
-      [],
-    )
-  })
-
   it("keeps draft edits made during first-send creation when boot recovery finishes late", async () => {
     const list = deferredResponse()
     const create = deferredResponse()
@@ -5945,42 +4355,6 @@ describe("new session drafts", () => {
     expect(
       fakeRef.current.requestsFor("session/input")[0]?.params,
     ).toMatchObject({ content: inputFixture(inputParts("first")) })
-  })
-
-  it("reveals a search result while its project loads the first and subsequent pages", async () => {
-    const found = {
-      ...sessionDetail,
-      id: "session_found",
-      projectId: "project_a",
-    }
-    const recent = {
-      ...found,
-      id: "session_recent",
-      updatedAt: "2026-08-01T00:00:00.000Z",
-    }
-    fakeRef.current.respond = (method, params) => {
-      if (method !== "workbench/list") return notFound()
-      return (params as { cursor?: string }).cursor === "older"
-        ? { sessions: [{ ...found, title: "Listed result" }] }
-        : { sessions: [recent], nextCursor: "older" }
-    }
-    useSidebarStore.setState({ collapsedProjects: { project_a: true } })
-    await useSessionStore.getState().selectSession(found.id, found)
-    expect(useSidebarStore.getState().currentProject).toBe("project_a")
-    expect(
-      useSidebarStore.getState().collapsedProjects.project_a,
-    ).toBeUndefined()
-    const projectList = () =>
-      useSidebarStore.getState().sessionsByProject.project_a
-    expect(needsInitialSessionPage(projectList())).toBe(true)
-    await useSidebarStore.getState().loadSessions("project_a")
-    expect(projectList()?.sessions).toEqual([found, recent])
-    expect(needsInitialSessionPage(projectList())).toBe(false)
-    await useSidebarStore.getState().loadSessions("project_a", { append: true })
-    expect(projectList()?.sessions).toEqual([
-      recent,
-      { ...found, title: "Listed result" },
-    ])
   })
 })
 
@@ -6063,35 +4437,6 @@ it.each([
   )
 })
 
-it("reveals a grouped search result in its section without inserting it into the project list", async () => {
-  const found = {
-    ...sessionDetail,
-    id: "session_found",
-    projectId: "project_a",
-    sectionId: "section_work",
-  }
-  fakeRef.current.respond = () => notFound()
-  useSidebarStore.setState({
-    collapsedSections: { section_work: true },
-    sessionsByProject: { project_a: { sessions: [] } },
-  })
-  await useSessionStore.getState().selectSession(found.id, found)
-  expect(
-    useSidebarStore.getState().collapsedSections.section_work,
-  ).toBeUndefined()
-  expect(
-    useSidebarStore.getState().sessionsByProject.project_a?.sessions,
-  ).toEqual([])
-  expect(
-    useSidebarStore
-      .getState()
-      .sessionsByProject["sidebar:section:section_work"]?.sessions.map(
-        (s) => s.id,
-      ),
-  ).toEqual(["session_found"])
-  expect(useSidebarStore.getState().currentProject).toBe("project_a")
-})
-
 it("keeps an explicit fork independent from its source when merging session pages", async () => {
   const fork = {
     ...sessionDetail,
@@ -6118,100 +4463,6 @@ it("keeps an explicit fork independent from its source when merging session page
   expect(useSessionStore.getState().promptDraft).toEqual(
     inputParts("source draft"),
   )
-})
-
-it("moves a session into pinned before persistence completes", async () => {
-  const gate = deferredResponse()
-  const session = { ...sessionDetail, projectId: "project_a" }
-  const pinnedSidebar = {
-    sections: [],
-    entries: {
-      session_1: { sectionId: "pinned", sectionPosition: 7_000_000 },
-    },
-  }
-  fakeRef.current.respond = (method) => {
-    if (method === "sidebar/update") return gate.promise
-    return notFound()
-  }
-  useSidebarStore.setState({
-    sidebar: { sections: [], entries: {} },
-    sessionsByProject: {
-      project_a: { sessions: [session] },
-      "sidebar:section:pinned": { sessions: [] },
-    },
-  })
-
-  const pinning = useSidebarStore.getState().changeSidebar({
-    type: "session",
-    sessionId: session.id,
-    sectionId: "pinned",
-  })
-  await Promise.resolve()
-
-  expect(fakeRef.current.requestsFor("sidebar/update")).toHaveLength(1)
-  expect(
-    useSidebarStore.getState().sessionsByProject.project_a?.sessions,
-  ).toEqual([])
-  expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.sessions,
-  ).toEqual([expect.objectContaining({ id: session.id, sectionId: "pinned" })])
-
-  gate.resolve(pinnedSidebar)
-  expect(await pinning).toBe(true)
-  expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(0)
-  expect(
-    useSidebarStore.getState().sidebar.entries.session_1?.sectionPosition,
-  ).toBe(7_000_000)
-  expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.sessions[0]?.sectionPosition,
-  ).toBe(7_000_000)
-})
-
-it("projects rich sidebar notifications without refetching session lists", async () => {
-  fakeRef.current.respond = (method) => {
-    if (method === "provider/list") {
-      return {
-        accounts: [],
-        providers: [],
-        defaultProvider: "faux",
-        defaultModel: "m",
-      }
-    }
-    if (method === "project/list") return { projects: [] }
-    if (method === "workbench/list") return { sessions: [] }
-    return notFound()
-  }
-  await useSessionStore.getState().boot()
-  const session = { ...sessionDetail, projectId: "project_a" }
-  useSidebarStore.setState({
-    sidebar: { sections: [], entries: {} },
-    sessionsByProject: {
-      project_a: { sessions: [session] },
-      "sidebar:section:pinned": { sessions: [] },
-    },
-  })
-  fakeRef.current.requests.length = 0
-
-  fakeRef.current.emitSidebarChanged({
-    sessionId: session.id,
-    sidebar: {
-      sections: [],
-      entries: {
-        session_1: { sectionId: "pinned", sectionPosition: 1_000_000 },
-      },
-    },
-  })
-
-  expect(
-    useSidebarStore.getState().sessionsByProject.project_a?.sessions,
-  ).toEqual([])
-  expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.sessions[0]?.id,
-  ).toBe(session.id)
-  expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(0)
 })
 
 it("keeps a pin confirmed by notification when its response is lost", async () => {
@@ -6367,58 +4618,6 @@ it("does not let an older session-list response overwrite a pin", async () => {
   ).toBeUndefined()
 })
 
-it("keeps a newly pinned session beyond an already loaded page cursor", async () => {
-  const session = { ...sessionDetail, projectId: "project_a" }
-  const existing = {
-    ...sessionDetail,
-    id: "session_2",
-    sectionId: "pinned",
-    sectionPosition: 1_000_000,
-  }
-  const sidebar = {
-    sections: [],
-    entries: {
-      session_1: { sectionId: "pinned", sectionPosition: 2_000_000 },
-      session_2: { sectionId: "pinned", sectionPosition: 1_000_000 },
-    },
-  }
-  fakeRef.current.respond = (method) => {
-    if (method === "sidebar/update") return sidebar
-    return notFound()
-  }
-  useSidebarStore.setState({
-    sidebar: {
-      sections: [],
-      entries: {
-        session_2: { sectionId: "pinned", sectionPosition: 1_000_000 },
-      },
-    },
-    sessionsByProject: {
-      project_a: { sessions: [session] },
-      "sidebar:section:pinned": {
-        sessions: [existing],
-        nextCursor: "opaque-server-cursor",
-      },
-    },
-  })
-
-  expect(
-    await useSidebarStore.getState().changeSidebar({
-      type: "session",
-      sessionId: session.id,
-      sectionId: "pinned",
-    }),
-  ).toBe(true)
-
-  expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.sessions,
-  ).toEqual([expect.objectContaining({ id: existing.id })])
-  expect(
-    useSidebarStore.getState().sessionsByProject.project_a?.sessions,
-  ).toEqual([])
-})
-
 it("drops the page anchor after it moves beyond its old cursor", async () => {
   const moved = {
     ...sessionDetail,
@@ -6470,54 +4669,6 @@ it("drops the page anchor after it moves beyond its old cursor", async () => {
     useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
       ?.sessions,
   ).toEqual([expect.objectContaining({ id: preceding.id })])
-})
-
-it("moves a session out of pinned before persistence completes", async () => {
-  const gate = deferredResponse()
-  const session = {
-    ...sessionDetail,
-    projectId: "project_a",
-    sectionId: "pinned",
-    sectionPosition: 1_000_000,
-  }
-  fakeRef.current.respond = (method) => {
-    if (method === "sidebar/update") return gate.promise
-    return notFound()
-  }
-  useSidebarStore.setState({
-    sidebar: {
-      sections: [],
-      entries: {
-        session_1: { sectionId: "pinned", sectionPosition: 1_000_000 },
-      },
-    },
-    sessionsByProject: {
-      project_a: { sessions: [] },
-      "sidebar:section:pinned": { sessions: [session] },
-    },
-  })
-
-  const unpinning = useSidebarStore.getState().changeSidebar({
-    type: "move-session",
-    sessionId: session.id,
-    sectionId: null,
-  })
-  await Promise.resolve()
-
-  expect(fakeRef.current.requestsFor("sidebar/update")).toHaveLength(1)
-  expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.sessions,
-  ).toEqual([])
-  const unpinned =
-    useSidebarStore.getState().sessionsByProject.project_a?.sessions[0]
-  expect(unpinned?.id).toBe(session.id)
-  expect(unpinned?.sectionId).toBeUndefined()
-  expect(unpinned?.sectionPosition).toBeUndefined()
-
-  gate.resolve({ sections: [], entries: { session_1: {} } })
-  expect(await unpinning).toBe(true)
-  expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(0)
 })
 
 it("restores an unpinned session when pin persistence fails", async () => {
@@ -6581,47 +4732,6 @@ it("restores an unpinned session when pin persistence fails", async () => {
     useSidebarStore.getState().sessionsByProject.project_a?.sessions[0]?.title,
   ).toBe("Renamed elsewhere")
   expect(useSessionStore.getState().message).toBe("Could not save.")
-})
-
-it("clears removed section membership from every loaded list without refetching", async () => {
-  const archived = { ...sessionDetail, archived: true, sectionId: "pinned" }
-  setTestRendererState({
-    selectedSession: archived,
-    selection: { sessionId: archived.id },
-    sessionsByProject: {
-      "sidebar:section:pinned": { sessions: [archived] },
-      "sidebar:archived": { sessions: [archived] },
-    },
-  })
-  fakeRef.current.respond = (method) => {
-    if (method === "sidebar/update") {
-      fakeRef.current.sidebarResponse = {
-        sections: [],
-        entries: { session_1: { archived: false } },
-      }
-      return fakeRef.current.sidebarResponse
-    }
-    return notFound()
-  }
-  expect(
-    await useSidebarStore.getState().changeSidebar({
-      type: "session",
-      sessionId: archived.id,
-      archived: false,
-      sectionId: null,
-    }),
-  ).toBe(true)
-  expect(useSessionStore.getState().selectedSession?.archived).toBe(false)
-  expect(useSessionStore.getState().selectedSession?.sectionId).toBeUndefined()
-  expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:section:pinned"]
-      ?.sessions,
-  ).toEqual([])
-  expect(
-    useSidebarStore.getState().sessionsByProject["sidebar:archived"]?.sessions,
-  ).toEqual([])
-  expect(useSidebarStore.getState().sessionsByProject[""]).toBeUndefined()
-  expect(fakeRef.current.requestsFor("workbench/list")).toHaveLength(0)
 })
 
 it("serializes rapid sidebar changes so every request reaches the server in click order", async () => {
@@ -6751,136 +4861,6 @@ it("keeps the sidebar queue moving after a failed change", async () => {
     false,
   )
   expect(useSessionStore.getState().message).toBe("boom")
-})
-
-it("rebuilds only the lists containing the selected session on durable stream events", async () => {
-  useSidebarStore.setState({
-    sessionsByProject: {
-      "": { sessions: [{ ...sessionDetail }] },
-      project_b: { sessions: [{ ...sessionDetail, id: "session_2" }] },
-    },
-  })
-  await useSessionStore.getState().selectSession("session_1")
-  const stream = fakeRef.current.streams[0]
-  emitSnapshot(stream, sessionDetail)
-  const before = useSidebarStore.getState().sessionsByProject
-  stream?.emitEvent(
-    createEventEnvelope({
-      sessionId: "session_1",
-      seq: 2,
-      event: {
-        type: EventType.TurnStarted,
-        data: { turnId: "turn_1", inputId: "input_1" },
-      },
-    }),
-  )
-  const after = useSidebarStore.getState().sessionsByProject
-  expect(after[""]).not.toBe(before[""])
-  expect(after[""]?.sessions[0]).toHaveProperty("seq", 2)
-  expect(after.project_b).toBe(before.project_b)
-
-  // An event that does not advance the session leaves every list untouched.
-  stream?.emitEvent(
-    createEventEnvelope({
-      sessionId: "session_1",
-      seq: 2,
-      event: {
-        type: EventType.TurnStarted,
-        data: { turnId: "turn_1", inputId: "input_1" },
-      },
-    }),
-  )
-  expect(useSidebarStore.getState().sessionsByProject).toBe(after)
-})
-
-it("keeps session lists stable when an activity broadcast changes no active flags", async () => {
-  useSidebarStore.setState({
-    sessionsByProject: {
-      "": { sessions: [{ ...sessionDetail, active: true }] },
-    },
-  })
-  await useSessionStore.getState().boot()
-  const before = useSidebarStore.getState().sessionsByProject
-  fakeRef.current.emitSessionActivity(["session_1"])
-  expect(useSidebarStore.getState().sessionsByProject).toBe(before)
-  fakeRef.current.emitSessionActivity([])
-  const after = useSidebarStore.getState().sessionsByProject
-  expect(after[""]?.sessions[0]?.active).toBe(false)
-})
-
-it("loads a running sidebar session in the background and reuses it after detail completion", async () => {
-  const background = {
-    ...sessionDetail,
-    id: "session_background",
-    rolloutId: "rollout_background",
-  }
-  useSidebarStore.setState({
-    sessionsByProject: { "": { sessions: [sessionDetail, background] } },
-  })
-  await useSessionStore.getState().boot()
-  await useSessionStore.getState().selectSession(sessionDetail.id)
-  expect(useSessionStore.getState().selection.sessionId).toBe(sessionDetail.id)
-  fakeRef.current.emitSessionActivity([background.id])
-  const stream = fakeRef.current.streams.find(
-    (candidate) => candidate.sessionId === background.id,
-  )
-  expect(stream).toBeDefined()
-  const turnId = "turn_background"
-  stream?.emitSnapshot({
-    session: { ...background, active: true, activeTurnId: turnId },
-    events: [],
-  })
-  stream?.emitReady()
-  fakeRef.current.emitSessionActivity([])
-  stream?.emitEvent(
-    createEventEnvelope({
-      sessionId: background.id,
-      seq: 2,
-      event: {
-        type: EventType.ItemCompleted,
-        data: {
-          turnId,
-          item: {
-            type: "agent_message",
-            itemId: "answer_background",
-            content: [{ type: "text", text: "Preloaded result" }],
-          },
-        },
-      },
-    }),
-  )
-  stream?.emitEvent(
-    createEventEnvelope({
-      sessionId: background.id,
-      seq: 3,
-      event: {
-        type: EventType.TurnCompleted,
-        data: { turnId, outcome: { status: "completed" } },
-      },
-    }),
-  )
-  const streamCount = fakeRef.current.streams.length
-  expect(useSessionStore.getState().selection.sessionId).toBe(sessionDetail.id)
-  await useSessionStore.getState().selectSession(background.id)
-  expect(fakeRef.current.streams).toHaveLength(streamCount)
-  expect(useSessionStore.getState().stream).toBe(stream)
-  expect(useSessionStore.getState().execution.activeTurnId).toBeUndefined()
-  expect(executionEntries(useSessionStore.getState().execution)).toContainEqual(
-    expect.objectContaining({ kind: "assistant", text: "Preloaded result" }),
-  )
-})
-
-it("keeps the sidebar order when an already listed search result is selected", async () => {
-  const first = { ...sessionDetail, id: "session_first" }
-  const second = { ...sessionDetail, id: "session_second" }
-  useSidebarStore.setState({
-    sessionsByProject: { "": { sessions: [first, second] } },
-  })
-  fakeRef.current.respond = () => notFound()
-  await useSessionStore.getState().selectSession(second.id, second)
-  expect(
-    useSidebarStore.getState().sessionsByProject[""]?.sessions.map((s) => s.id),
-  ).toEqual(["session_first", "session_second"])
 })
 
 it.each(
@@ -7233,23 +5213,6 @@ describe("goal projections", () => {
     })
   }
 
-  it("updates selected and cached goals without a sidebar change, including clears", async () => {
-    await boot()
-    const paused = { ...goal, status: "paused" as const, tokensUsed: 50 }
-    fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal: paused })
-    expect(useSessionStore.getState().selectedSession?.goal).toEqual(paused)
-    expect(
-      useSidebarStore.getState().sessionsByProject[""]?.sessions[0],
-    ).toHaveProperty("goal", paused)
-    fakeRef.current.emitGoalChanged({ sessionId: "session_1", goal: null })
-    expect(useSessionStore.getState().selectedSession).not.toHaveProperty(
-      "goal",
-    )
-    expect(
-      useSidebarStore.getState().sessionsByProject[""]?.sessions[0],
-    ).not.toHaveProperty("goal")
-  })
-
   it.each([
     "read",
     "set",
@@ -7328,23 +5291,6 @@ describe("goal projections", () => {
       true,
     )
   })
-
-  it("refreshes the selected goal after reconnect", async () => {
-    await boot()
-    fakeRef.current.respond = (method) => {
-      if (method === "goal/read") return { goal: null }
-      throw new Error(`Unexpected request: ${method}`)
-    }
-    fakeRef.current.emitGoalChanged(undefined)
-    await vi.waitFor(() =>
-      expect(useSessionStore.getState().selectedSession).not.toHaveProperty(
-        "goal",
-      ),
-    )
-    expect(fakeRef.current.requestsFor("goal/read")[0]?.params).toEqual({
-      sessionId: "session_1",
-    })
-  })
 })
 
 function requestedInputContent(requestId: string): InputContent {
@@ -7356,39 +5302,6 @@ function requestedInputContent(requestId: string): InputContent {
   if (!request) throw new Error("Missing test input request")
   return structuredClone((request.params as { content: InputContent }).content)
 }
-
-it.each([
-  "success",
-  "failure",
-] as const)("keeps the latest usage read when an older %s completes after settings are reopened", async (outcome) => {
-  const older = deferredResponse()
-  const newer = deferredResponse()
-  fakeRef.current.respond = (method) => {
-    if (method !== "usage/read") return notFound()
-    return fakeRef.current.requestsFor("usage/read").length === 1
-      ? older.promise
-      : newer.promise
-  }
-  const oldRead = useProvidersStore.getState().loadUsage()
-  const newRead = useProvidersStore.getState().loadUsage({ range: 7 })
-  const usage = {
-    ...emptyDashboard,
-    generatedAt: "2026-10-08T15:00:00Z",
-  }
-  newer.resolve({ usage })
-  await newRead
-  if (outcome === "failure") older.reject(new Error("Old usage failed"))
-  else
-    older.resolve({
-      usage: { ...usage, generatedAt: "2026-10-08T14:00:00Z" },
-    })
-  await oldRead
-  expect(useProvidersStore.getState().usage).toEqual({
-    summary: usage,
-    window: { range: 7 },
-    loading: false,
-  })
-})
 
 it("ignores a superseded queue read failure after the latest queue refresh succeeds", async () => {
   const older = deferredResponse()

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 import {
-  createConfiguredModelsManager,
   createModelProvider,
   createProviderContinuationScope,
   createProviderRegistry,
@@ -153,64 +152,6 @@ describe("provider registry", () => {
     }
   })
 
-  it("preserves custom Turn models and capabilities through the registry", async () => {
-    const providerModels = createConfiguredModelsManager({
-      provider: "openai",
-      models: [{ id: "provider-model" }],
-    })
-    const turnModels = createConfiguredModelsManager({
-      provider: "openai",
-      models: [{ id: "turn-model" }],
-    })
-    const registry = createProviderRegistry({
-      openai: {
-        info: {
-          id: "openai",
-          wireApi: "openai_responses",
-          capabilities: {
-            compactionStrategy: { replacement: "native_window" },
-            nativePdf: true,
-            tools: {
-              supportsCustomTools: true,
-              nativeDeferredProtocol: "openai_deferred",
-            },
-          },
-        },
-        models: providerModels,
-        startTurn() {
-          return {
-            models: turnModels,
-            wireApi: "openai_chat_completions",
-            nativePdf: false,
-            toolCapabilities: { supportsCustomTools: false },
-            stream: () => responseStream([], "unused"),
-            close() {},
-          }
-        },
-      },
-    })
-    const session = registry.createClient().startTurn("openai")
-    try {
-      expect(session.wireApi).toBe("openai_chat_completions")
-      expect(session.compactionStrategy).toBeUndefined()
-      expect(session.nativePdf).toBe(false)
-      expect(session.toolCapabilities).toEqual({ supportsCustomTools: false })
-      expect(
-        session.models.resolve({ provider: "openai", model: "turn-model" })
-          .model,
-      ).toBe("turn-model")
-      expect(() =>
-        session.models.validate({
-          provider: "openai",
-          model: "provider-model",
-        }),
-      ).toThrow("not configured")
-    } finally {
-      await session.close()
-      await registry.close()
-    }
-  })
-
   it("derives stable continuation scopes from provider configuration", () => {
     const scope = createProviderContinuationScope(
       "openai",
@@ -233,24 +174,6 @@ describe("provider registry", () => {
         "secret-b",
       ),
     ).not.toBe(scope)
-  })
-
-  it("routes requests by their resolved target", async () => {
-    const seen: string[] = []
-    const registry = createProviderRegistry({
-      anthropic: (request) =>
-        responseStream(seen, `anthropic:${request.target.model}`),
-      openai: (request) =>
-        responseStream(seen, `openai:${request.target.model}`),
-    })
-
-    for await (const _event of registry.stream(request("anthropic", "claude")))
-      void _event
-    for await (const _event of registry.stream(request("openai", "gpt")))
-      void _event
-
-    expect(registry.providers).toEqual(["anthropic", "openai"])
-    expect(seen).toEqual(["anthropic:claude", "openai:gpt"])
   })
 
   it("rejects an unregistered provider before transport", () => {

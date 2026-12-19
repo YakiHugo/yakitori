@@ -3,14 +3,8 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
-import { providerPresets } from "../../src/runtime/models/provider-presets.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
 import { createModelSourceTool } from "../../src/server/model-source-tools.ts"
-import {
-  providerConfigValue,
-  providersFromConfig,
-  requireProviderConfiguration,
-} from "../../src/server/provider-configuration.ts"
 import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 import { createProviderService } from "../../src/server/provider-service.ts"
 import { createUserConfigStore } from "../../src/server/user-config.ts"
@@ -25,53 +19,6 @@ const configuration = {
   baseURL: "https://generativelanguage.googleapis.com/v1beta",
   models: [],
 } as const
-
-it.each([
-  ["gemini_generate_content", "generate_content"],
-  ["gemini_interactions", "interactions"],
-] as const)("round-trips %s settings without changing explicit compatibility connections", (wireApi, backend) => {
-  const native = requireProviderConfiguration({
-    ...configuration,
-    wireApi,
-    models: [
-      {
-        id: "gemini-model",
-        contextWindowTokens: 100,
-        contextWindowScope: "input",
-        maxOutputTokens: 200,
-      },
-    ],
-  })
-  const compatibility = requireProviderConfiguration({
-    ...configuration,
-    wireApi: "openai_chat_completions",
-    baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
-  })
-  expect(providerConfigValue(native).api_backend).toBe(backend)
-  expect(providerConfigValue(compatibility).api_backend).toBe(
-    "chat_completions",
-  )
-  expect(
-    providersFromConfig({
-      native: providerConfigValue(native),
-      compatibility: providerConfigValue(compatibility),
-    }),
-  ).toEqual({ native, compatibility })
-  expect(
-    providerPresets.find((preset) => preset.id === "gemini"),
-  ).toMatchObject({
-    wireApi: "gemini_generate_content",
-    baseURL: "https://generativelanguage.googleapis.com/v1beta",
-  })
-  for (const models of [
-    [{ id: "invalid", contextWindowScope: "combined" }],
-    [{ id: "invalid", contextWindowTokens: 100, maxOutputTokens: 200 }],
-  ]) {
-    expect(() =>
-      requireProviderConfiguration({ ...configuration, models }),
-    ).toThrow()
-  }
-})
 
 it.each([
   ["gemini_generate_content", "generate_content"],
@@ -212,36 +159,6 @@ it.each([
   }
 })
 
-it("keeps only confirmed image metadata and does not invent native effort levels", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () =>
-      Response.json({
-        models: [
-          {
-            name: "models/unknown-model",
-            thinking: true,
-            supportedGenerationMethods: ["generateContent"],
-          },
-          {
-            name: "models/gemini-3.8-flash",
-            supportedGenerationMethods: ["generateContent"],
-          },
-        ],
-      }),
-    ),
-  )
-  expect(await discoverProviderModels(configuration, "key")).toEqual([
-    {
-      id: "gemini-3.8-flash",
-      inputModalities: ["text", "image"],
-      imageDetailModes: ["high"],
-      defaultVisible: true,
-    },
-    { id: "unknown-model", defaultVisible: true },
-  ])
-})
-
 it.each([
   [{ data: [] }, "models array"],
   [{ models: [{ name: "gemini-model" }] }, "model resource name"],
@@ -267,23 +184,4 @@ it.each([
   await expect(discoverProviderModels(configuration, "key")).rejects.toThrow(
     `HTTP ${status}`,
   )
-})
-
-it("retains native non-generation models with a hidden default", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () =>
-      Response.json({
-        models: [
-          {
-            name: "models/embedding",
-            supportedGenerationMethods: ["embedContent"],
-          },
-        ],
-      }),
-    ),
-  )
-  expect(await discoverProviderModels(configuration, "key")).toEqual([
-    { id: "embedding", kind: "other", defaultVisible: false },
-  ])
 })

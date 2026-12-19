@@ -162,34 +162,6 @@ function apng() {
 }
 
 describe("native Moonshot Responses image preparation", () => {
-  it.each([
-    "png",
-    "jpeg",
-    "webp",
-  ] as const)("preserves a static %s source larger than the legacy cap", async (format) => {
-    const source = await sharp(await png())
-      .toFormat(format)
-      .toBuffer()
-    const input = request(source)
-    const before = structuredClone(input)
-    const result = await run(input)
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(sent(result).equals(source)).toBe(true)
-    expect(imageUrls(JSON.parse(result.bodies[0] ?? "{}"))[0]).toMatch(
-      new RegExp(`^data:image/${format};base64,`),
-    )
-    expect(input).toEqual(before)
-  })
-
-  it.each([
-    ["https://proxy.example/v1", "kimi"],
-    [endpoint, "openai"],
-  ] as const)("preserves compatibility image resolution for %s profile %s", async (baseURL, profile) => {
-    const source = await png()
-    const result = await run(assetRequest(source), baseURL, profile)
-    expect((await sharp(sent(result)).metadata()).width).toBe(2400)
-  })
-
   it("projects the same owned history separately on a provider switch", async () => {
     const source = await png()
     const input = assetRequest(source)

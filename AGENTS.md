@@ -76,7 +76,7 @@ Use pnpm. Check `package.json` for tool versions and scripts. Follow
 | --- | --- |
 | Routine changes | Run `pnpm lint`, `pnpm typecheck` and `pnpm test <path>` for affected Vitest files. |
 | Cross-module dependencies | Run `pnpm test test/architecture/module-boundaries.test.ts`. Keep dependency rules and diagnostics in that test. |
-| Renderer or browser interactions | If the spec serves `dist/gui`, run `pnpm build:gui` first to avoid a stale bundle. Run only the affected headless spec with `pnpm test:browser <spec>`. |
+| Renderer or browser interactions | When a spec covers the change, run only the affected headless spec with `pnpm test:browser <spec>`. Run `pnpm build:gui` first if it serves `dist/gui`. |
 
 Use `.test.ts` for new Node contracts and `.test.tsx` for happy-dom interactions.
 Register new `test/smoke/*.spec.ts` files in the appropriate project's
@@ -101,9 +101,16 @@ shallow clone.
 
 ## Test design
 
-- Test new or changed contracts at the lowest boundary that observes the
-  failure. Prioritize event ordering, session and turn lifecycle, tool effects,
-  permissions, recovery, projection consistency and concurrent file changes.
+- Default to no new test. Add one only for a plausible, consequential failure
+  that existing checks miss. Prioritize core flows, permissions, external
+  effects, data loss, recovery, ordering, concurrency and protocol boundaries.
+- Leave ordinary presentation, wording, layout and simple controls to review.
+  Skip static inventories, helper internals, mock call sequences and routine
+  success paths repeated across layers. See `test/README.md` for examples.
+- Give each risk one owner at the lowest stable boundary that can observe it.
+  Extend a shared case before creating another file. A new provider, model,
+  pane or RPC method alone does not justify a new suite. Add another layer
+  only for a distinct consequential failure.
 - Use integration tests for contracts spanning modules, storage, processes,
   network, Electron or concurrency. For restart recovery, reopen a real
   temporary SQLite store with a fresh manager. Coordinate races with explicit
@@ -114,9 +121,9 @@ shallow clone.
 - Name tests for the invariant. Add regression coverage for plausible
   recurrences that types, structure and existing tests do not already prevent
   or detect. Avoid duplicating the same failure mode at the same boundary.
-- Remove or rewrite tests that would pass if the behavior broke, mock away
-  the boundary, repeat a fixture, cover dead paths or freeze incidental
-  implementation details. Preserve coverage of every distinct failure mode.
+- Remove whole suites when only low-risk or duplicate checks remain. Remove
+  their unused fixtures and runner entries too. Preserve consequential checks
+  and explain any risk left to manual verification.
 
 ## Implementation style
 

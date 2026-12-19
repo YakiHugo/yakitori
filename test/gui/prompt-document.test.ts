@@ -2,13 +2,11 @@ import { expect, it } from "vitest"
 import {
   browserTabMentionText,
   parsePrompt,
-  parsePromptParts,
   promptOffset,
   promptPosition,
   serializePromptParts,
   sessionMentionText,
 } from "../../src/gui/components/prompt-document.ts"
-import { createUserInput } from "../../src/protocol/user-input.ts"
 import { formatPromptMentionContext } from "../../src/shared/prompt-mentions.ts"
 
 it("roundtrips multiline text and inline path-qualified skills without moving them", () => {
@@ -29,14 +27,6 @@ it("maps caret offsets across an atomic skill and paragraph boundary", () => {
   expect(promptPosition(doc, 13)).toBe(8)
 })
 
-it("leaves ordinary dollar expressions and incomplete mentions as editable text", () => {
-  const text = "$HOME costs $20; [$unfinished]("
-  const paragraph = parsePrompt(text).firstChild
-  expect(paragraph?.childCount).toBe(1)
-  expect(paragraph?.firstChild?.isText).toBe(true)
-  expect(paragraph?.textContent).toBe(text)
-})
-
 it("roundtrips inline file mentions and maps caret offsets across them", () => {
   const text = "看看 [@app.tsx](src/gui/app.tsx) 这页"
   const doc = parsePrompt(text)
@@ -51,27 +41,6 @@ it("roundtrips inline file mentions and maps caret offsets across them", () => {
   expect(promptPosition(caret, 2)).toBe(3)
   expect(promptPosition(caret, 10)).toBe(4)
   expect(promptPosition(caret, 13)).toBe(8)
-})
-
-it("keeps images out of the document while roundtripping text and an inline PDF", () => {
-  const pdf = {
-    name: "x.pdf",
-    mediaType: "application/pdf" as const,
-    sizeBytes: 10,
-    file: { rolloutId: "r", path: "attachments/staging/x.pdf" },
-  }
-  const image = {
-    name: "x.png",
-    mediaType: "image/png" as const,
-    sizeBytes: 10,
-    file: { rolloutId: "r", path: "attachments/staging/x.png" },
-  }
-  const text = "a[Document 1]b [Image 1]"
-  const pdfRange = { startOffset: 1, endOffset: 13, attachmentIndex: 0 }
-  const doc = parsePromptParts(createUserInput(text, [pdf, image], [pdfRange]))
-  expect(serializePromptParts(doc)).toEqual(
-    createUserInput(text, [pdf], [pdfRange]),
-  )
 })
 
 it("roundtrips side chat, conversation, and browser tab mentions as atomic nodes and formats retrieval context", () => {

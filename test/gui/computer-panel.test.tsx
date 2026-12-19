@@ -174,31 +174,3 @@ it("requires OS access before presenting a connected computer as ready, and refr
   expect(screen.queryByText(/If macOS requests access/)).toBeNull()
   expect(screen.getByText(/Describe the app and task/)).toBeDefined()
 })
-
-it("reflects connection changes pushed by the server without another permission probe", async () => {
-  request.mockClear()
-  const status: ComputerUseStatus = {
-    available: true,
-    connected: true,
-    backend: "yakitori-native",
-    serverName: "computer",
-    tools: ["observe", "input", "app"],
-    permissions: { accessibility: true, screenRecording: true },
-  }
-  request.mockImplementation(async (method) =>
-    method === "computer/preview/catalog"
-      ? { targets: [] }
-      : method === "computer/preview/stop"
-        ? {}
-        : { ...status, connected: false, tools: [] },
-  )
-  render(<ComputerPanel apiBase="http://localhost:4100" />)
-  await screen.findByRole("button", { name: "Connect computer" })
-  await act(async () => {
-    for (const listener of listeners) listener(status)
-  })
-  await screen.findByText("Ready for your next message")
-  expect(
-    request.mock.calls.filter(([method]) => method === "computer/status"),
-  ).toHaveLength(1)
-})

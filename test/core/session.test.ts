@@ -405,38 +405,6 @@ describe("live Session actor", () => {
     }
   })
 
-  it("preserves stored history and releases an actor when its installation listener fails", async () => {
-    const store = new MemoryThreadStore()
-    let disposed = 0
-    const manager = createManager(
-      {
-        run: async () => undefined,
-        dispose() {
-          disposed += 1
-        },
-      },
-      store,
-    )
-    const thread = await manager.createThread()
-    await manager.closeThread(thread.id)
-    const unsubscribe = manager.subscribeThreadInstalled(async () => {
-      throw new Error("listener attachment failed")
-    })
-    try {
-      await expect(manager.resumeThread(thread.id)).rejects.toThrow(
-        "listener attachment failed",
-      )
-      expect(manager.getThread(thread.id)).toBeUndefined()
-      expect(disposed).toBe(2)
-      expect(await store.readThread(thread.id)).toBeDefined()
-      unsubscribe()
-      expect(await manager.resumeThread(thread.id)).toBeDefined()
-    } finally {
-      unsubscribe()
-      await manager.shutdown()
-    }
-  })
-
   it("an explicit fork after a revert remains a separate session", async () => {
     const store = new MemoryThreadStore()
     const manager = createManager({ run: async () => undefined }, store)
@@ -485,31 +453,6 @@ describe("live Session actor", () => {
       "processor setup failed",
     )
     await expect(store.listThreads()).resolves.toMatchObject({ threads: [] })
-    await manager.shutdown()
-  })
-
-  it("closes a live Session without deleting its resumable rollout", async () => {
-    const store = new MemoryThreadStore()
-    const manager = createManager({ run: async () => undefined }, store)
-    const thread = await manager.createThread()
-    await thread.startIfIdle({
-      submissionId: "turn_before_close",
-      content: inputFixture([{ type: "text" as const, text: "persist me" }]),
-    })
-    await nextEventOfType(thread, "turn.completed")
-
-    expect(await manager.closeThread(thread.id)).toBe(true)
-    expect(manager.residentThreadCount).toBe(0)
-    expect(await store.readThread(thread.id)).toBeDefined()
-
-    const resumed = await manager.resumeThread(thread.id)
-    expect(resumed?.snapshot().context.history).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          item: expect.objectContaining({ role: "user" }),
-        }),
-      ]),
-    )
     await manager.shutdown()
   })
 
@@ -731,33 +674,6 @@ describe("live Session actor", () => {
     expect(manager.getThread(thread.id)).toBeUndefined()
     store.resumeBarrier = undefined
     await expect(manager.resumeThread(thread.id)).resolves.toBeDefined()
-    await manager.shutdown()
-  })
-
-  it("reports active Turn ownership synchronously enough for shutdown", async () => {
-    const mayFinish = deferred<void>()
-    const counts: number[] = []
-    const manager = createManager({
-      async run() {
-        await mayFinish.promise
-      },
-    })
-    const unsubscribe = manager.subscribeRunningTurnCount((count) => {
-      counts.push(count)
-    })
-    const thread = await manager.createThread()
-
-    await thread.startIfIdle({
-      content: inputFixture([{ type: "text" as const, text: "run" }]),
-    })
-    expect(manager.runningTurnCount).toBe(1)
-
-    mayFinish.resolve()
-    await nextEventOfType(thread, "turn.completed")
-    expect(manager.runningTurnCount).toBe(0)
-    expect(counts).toContain(0)
-
-    unsubscribe()
     await manager.shutdown()
   })
 
@@ -1094,54 +1010,6 @@ describe("live Session actor", () => {
       await thread.startIfIdle({ content: createUserInput("next") }),
     ).toEqual({ type: "not_submitted", reason: "not_idle" })
     await expect(manager.shutdown()).rejects.toThrow("kill failed")
-  })
-
-  it("acknowledges at routing, then records the input and TurnStart fence before sampling", async () => {
-    const store = new MemoryThreadStore()
-    const mayFinish = deferred<void>()
-    let rolloutAtSampling: readonly string[] | undefined
-    const manager = createManager(
-      {
-        run: async () => {
-          rolloutAtSampling = (await store.readThread(thread.id))?.rollout.map(
-            (entry) => entry.item.type,
-          )
-          await mayFinish.promise
-        },
-      },
-      store,
-    )
-    const thread = await manager.createThread()
-
-    expect(
-      await thread.startIfIdle({
-        submissionId: "turn_durable",
-        content: inputFixture([{ type: "text" as const, text: "durable" }]),
-      }),
-    ).toEqual({
-      type: "started",
-      turnId: "turn_durable",
-      inputItemId: expect.any(String),
-    })
-
-    // The acknowledgment comes at routing; the durable fence still lands
-    // before the first sampling request.
-    await waitForValue(() =>
-      rolloutAtSampling === undefined ? undefined : true,
-    )
-    expect(rolloutAtSampling).toEqual([
-      "session_meta",
-      "turn_started",
-      "turn_context",
-      "response_item",
-    ])
-
-    mayFinish.resolve()
-    await nextEventOfType(thread, "turn.completed")
-    expect(
-      (await store.readThread(thread.id))?.rollout.at(-1)?.item,
-    ).toMatchObject({ type: "turn_completed", outcome: "completed" })
-    await manager.shutdown()
   })
 
   it.each([

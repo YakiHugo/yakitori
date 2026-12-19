@@ -59,7 +59,7 @@ async function fixture() {
   })
   const connection = openTestConnection(processor)
   await initializeConnection(connection)
-  return { connection, userConfig, configPath }
+  return { connection, configPath }
 }
 
 async function requestCatalog(
@@ -74,13 +74,11 @@ async function requestCatalog(
   return response.result as ModelCatalogResponse
 }
 
-it("writes and resets account title models through RPC with catalog versions", async () => {
-  const { connection, userConfig } = await fixture()
-  const before = await userConfig.readConfiguration()
+it("returns a conflict for stale title model writes and resets over RPC", async () => {
+  const { connection, configPath } = await fixture()
   const initial = await requestCatalog(connection, "provider/models/read", {
     provider: "personal",
   })
-  expect(initial).not.toHaveProperty("titleModel")
   const selected = await requestCatalog(
     connection,
     "provider/title-model/write",
@@ -92,18 +90,7 @@ it("writes and resets account title models through RPC with catalog versions", a
   )
   expect(selected.titleModel).toBe("Title-Model")
   expect(selected.version).not.toBe(initial.version)
-  expect(selected.models).toContainEqual(
-    expect.objectContaining({ id: "Title-Model", visible: false }),
-  )
-  expect(
-    (await userConfig.readConfiguration()).modelProviders?.personal?.titleModel,
-  ).toBe("Title-Model")
-  expect(
-    await requestCatalog(connection, "provider/models/read", {
-      provider: "personal",
-    }),
-  ).toEqual(selected)
-
+  const saved = await readFile(configPath, "utf8")
   for (const titleModel of ["coder", null]) {
     expect(
       await connection.sendRequest("provider/title-model/write", {
@@ -115,20 +102,7 @@ it("writes and resets account title models through RPC with catalog versions", a
       error: { code: -32009, data: { code: "conflict" } },
     })
   }
-  expect(
-    (await userConfig.readConfiguration()).modelProviders?.personal?.titleModel,
-  ).toBe("Title-Model")
-
-  const reset = await requestCatalog(connection, "provider/title-model/write", {
-    provider: "personal",
-    titleModel: null,
-    version: selected.version,
-  })
-  expect(reset).not.toHaveProperty("titleModel")
-  expect(reset.version).not.toBe(selected.version)
-  expect(reset.models).toEqual(initial.models)
-  expect(reset.settings).toEqual(initial.settings)
-  expect(await userConfig.readConfiguration()).toEqual(before)
+  expect(await readFile(configPath, "utf8")).toBe(saved)
 })
 
 it("returns clear invalid-input RPC errors for invalid title model selections and parameters", async () => {

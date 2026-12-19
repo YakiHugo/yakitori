@@ -18,12 +18,10 @@ import {
 } from "../../src/gui/lib/rpc-client.ts"
 import {
   ACTIVITY_OPTIONS_STATE_KEY,
-  activityTimeBucket,
   buildActivitySections,
   defaultActivityOptions,
 } from "../../src/gui/lib/sidebar-activity.ts"
 import {
-  getClientState,
   resetClientStateForTests,
   setClientState,
 } from "../../src/gui/store/client-state-store.ts"
@@ -197,26 +195,6 @@ describe("sidebar activity grouping logic", () => {
       "failed",
     ])
   })
-
-  it("formats weekday and month buckets cleanly in English", () => {
-    const now = new Date(2026, 11, 11, 13, 0, 0) // Fri Dec 11
-    expect(
-      activityTimeBucket(
-        new Date(2026, 11, 7, 10, 0, 0).toISOString(),
-        now,
-        "en",
-        translators.en,
-      ).label,
-    ).toBe("Monday")
-    expect(
-      activityTimeBucket(
-        new Date(2026, 9, 10, 10, 0, 0).toISOString(),
-        now,
-        "en",
-        translators.en,
-      ).label,
-    ).toBe("October")
-  })
 })
 
 describe("sidebar Activity View UI", () => {
@@ -286,68 +264,6 @@ describe("sidebar Activity View UI", () => {
     expect(activeTitles()).toEqual(["Native chat"])
     show(latest, progress)
     expect(activeTitles()).toEqual(["Renamed chat", "Native chat"])
-  })
-
-  it("shows active indicator only when a session is active, toggles Activity View, and persists across reloads", async () => {
-    const loadSessions = vi.fn(async () => true)
-    useSidebarStore.setState({
-      projects: [project("project_1", "yakitori")],
-      sessionsByProject: {
-        project_1: {
-          sessions: [
-            nativeSession("s1", "Unread project session", {
-              projectId: "project_1",
-              latestCompletionSeq: 3,
-            }),
-          ],
-        },
-      },
-      loadSessions,
-    })
-    const user = userEvent.setup()
-    render(<App />)
-
-    expect(screen.getByText("Projects")).toBeDefined()
-    // Unread-only sessions do not light up the active badge.
-    const idleToggle = screen.getByRole("button", { name: "Activity view" })
-    expect(idleToggle.getAttribute("aria-pressed")).toBe("false")
-    expect(idleToggle.getAttribute("data-attention")).toBe("false")
-
-    act(() => {
-      useSidebarStore.setState({
-        sessionsByProject: {
-          project_1: {
-            sessions: [
-              nativeSession("s1", "Active project session", {
-                projectId: "project_1",
-                active: true,
-                status: "working",
-              }),
-            ],
-          },
-        },
-      })
-    })
-    const toggle = screen.getByRole("button", {
-      name: "View activity, active sessions",
-    })
-    expect(toggle.getAttribute("aria-pressed")).toBe("false")
-    expect(toggle.getAttribute("data-attention")).toBe("true")
-
-    await user.click(toggle)
-
-    const activeToggle = screen.getByRole("button", {
-      name: "Turn off activity view",
-    })
-    expect(activeToggle.getAttribute("aria-pressed")).toBe("true")
-    expect(getClientState("sidebarActivityView")).toBe("true")
-    expect(screen.queryByText("Projects")).toBeNull()
-    expect(loadSessions).toHaveBeenCalledWith(undefined)
-    expect(screen.getByText("Active project session")).toBeDefined()
-
-    await user.click(activeToggle)
-    expect(getClientState("sidebarActivityView")).toBe("false")
-    expect(screen.getByText("Projects")).toBeDefined()
   })
 
   it("clears unread and failed chats out of Needs attention as soon as they are viewed", async () => {

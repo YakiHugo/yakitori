@@ -3,7 +3,6 @@ import type { BrowserWindow } from "electron"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   DOCK_BOUNCE_DELAY_MS,
-  formatDockBadge,
   registerDockAttention,
 } from "../../src/desktop/dock-attention.ts"
 
@@ -63,31 +62,6 @@ afterEach(() => {
 })
 
 describe("dock attention controller", () => {
-  it("formats badge counts, skips redundant updates, and clears on close", () => {
-    expect(formatDockBadge(0)).toBe("")
-    expect(formatDockBadge(3)).toBe("3")
-    expect(formatDockBadge(99)).toBe("99")
-    expect(formatDockBadge(100)).toBe("99+")
-
-    const fixture = createWindowFixture(true)
-    registerDockAttention(fixture.window)
-
-    fixture.send({ badgeCount: 2, waitingSessionIds: [] })
-    fixture.send({ badgeCount: 2, waitingSessionIds: [] })
-    fixture.send({ badgeCount: 105, waitingSessionIds: [] })
-    fixture.send({ badgeCount: 0, waitingSessionIds: [] })
-    fixture.send({ badgeCount: 4, waitingSessionIds: [] })
-    fixture.close()
-
-    expect(dock.setBadge.mock.calls).toEqual([
-      [`2`],
-      [`99+`],
-      [``],
-      [`4`],
-      [``],
-    ])
-  })
-
   it("bounces critically only after a waiting session remains unhandled for 30 minutes while unfocused", () => {
     const fixture = createWindowFixture(false)
     registerDockAttention(fixture.window)

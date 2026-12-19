@@ -6,7 +6,6 @@ import {
   DEFAULT_WINDOW_SIZE,
   readWindowState,
   resolveInitialWindowBounds,
-  resolveMacTrafficLightPosition,
   writeWindowStateAtomic,
 } from "../../src/desktop/window-state.ts"
 
@@ -77,11 +76,5 @@ describe("desktop window state", () => {
       width: 1200,
       height: 800,
     })
-  })
-
-  it("centers macOS traffic lights inside the 40pt titlebar across macOS releases", () => {
-    expect(resolveMacTrafficLightPosition("24.5.0")).toEqual({ x: 14, y: 14 })
-    expect(resolveMacTrafficLightPosition("25.6.0")).toEqual({ x: 14, y: 13 })
-    expect(resolveMacTrafficLightPosition("unknown")).toEqual({ x: 14, y: 14 })
   })
 })

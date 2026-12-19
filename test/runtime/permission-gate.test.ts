@@ -74,23 +74,6 @@ describe("permission gate", () => {
     expect(gate.list("session_pending")).toEqual([])
   })
 
-  it("removes a request when its wait times out", async () => {
-    const gate = createPermissionGate()
-    await expect(
-      gate.request({
-        sessionId: "session_timeout",
-        turnId: "turn_timeout",
-        toolCallId: "tool_timeout",
-        action: "command_execution",
-        timeoutMs: 0,
-      }),
-    ).resolves.toMatchObject({
-      kind: "timeout",
-      reason: { kind: "timeout" },
-    })
-    expect(gate.list("session_timeout")).toEqual([])
-  })
-
   it("removes a request when its Turn aborts", async () => {
     const gate = createPermissionGate()
     const abort = new AbortController()

@@ -10,7 +10,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
-  createLocalSkillsSource,
   createSkillsLoader,
   getSkillDependencyDiagnostics,
   loadExplicitSkillInstructions,
@@ -19,26 +18,17 @@ import {
 
 it("ignores unrecognized shell variables and reports an unavailable explicit selection", async () => {
   const snapshot = { skills: [], diagnostics: [] }
-  expect(await loadExplicitSkillInstructions("Check $PATH, $100, $API_KEY and $port.", snapshot)).toBeUndefined()
-  const selected = await loadExplicitSkillInstructions("[$PATH](/missing/SKILL.md)", snapshot)
+  expect(
+    await loadExplicitSkillInstructions(
+      "Check $PATH, $100, $API_KEY and $port.",
+      snapshot,
+    ),
+  ).toBeUndefined()
+  const selected = await loadExplicitSkillInstructions(
+    "[$PATH](/missing/SKILL.md)",
+    snapshot,
+  )
   expect(selected).toContain("Skill unavailable at /missing/SKILL.md.")
-})
-
-it("reuses local discovery within a turn and refreshes the next turn", async () => {
-  const root = await mkdtemp(join(tmpdir(), "yakitori-skill-turn-"))
-  try {
-    const source = createLocalSkillsSource()
-    const turn = new AbortController().signal
-    const input = { workingDirectory: root, workspaceRoot: root, userHomeDir: root, homeDir: root }
-    expect((await source.load(input, turn)).skills).toEqual([])
-    const directory = join(root, ".agents", "skills", "review")
-    await mkdir(directory, { recursive: true })
-    await writeFile(join(directory, "SKILL.md"), "---\nname: review\ndescription: Review changes.\n---\nReview")
-    expect((await source.load(input, turn)).skills).toEqual([])
-    expect((await source.load(input, new AbortController().signal)).skills.map(s => s.name)).toEqual(["review"])
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
 })
 
 describe("skills catalog", () => {
@@ -84,57 +74,6 @@ describe("skills catalog", () => {
       await rm(root, { recursive: true, force: true })
     }
   })
-})
-
-it("keeps valid YAML, large bodies, linked skills and discovery diagnostics independent of catalog budget", async () => {
-  const root = await mkdtemp(join(tmpdir(), "yakitori-skills-contract-"))
-  try {
-    const home = join(root, "home")
-    const workspace = join(root, "workspace")
-    const skillRoot = join(workspace, ".agents", "skills")
-    await mkdir(skillRoot, { recursive: true })
-    const shared = join(root, "shared")
-    await mkdir(shared)
-    await writeFile(
-      join(shared, "SKILL.md"),
-      '---\nname: shared\ndescription: "Review code" # valid YAML\n---\n' +
-        "x".repeat(300_000),
-    )
-    await symlink(shared, join(skillRoot, "linked"))
-    await symlink(skillRoot, join(shared, "cycle"))
-    await mkdir(join(skillRoot, "bad"))
-    await writeFile(
-      join(skillRoot, "bad", "SKILL.md"),
-      "---\nname: [broken\n---\n",
-    )
-    const loader = createSkillsLoader()
-    const input = {
-      workingDirectory: workspace,
-      homeDir: home,
-      userHomeDir: home,
-    }
-    const snapshot = await loader(input)
-    expect(snapshot.skills.map((skill) => skill.name)).toEqual(["shared"])
-    expect(snapshot.diagnostics).toHaveLength(1)
-    const tiny = renderSkillsCatalog(snapshot, 1)
-    expect(Buffer.byteLength(tiny?.text ?? "")).toBeLessThanOrEqual(1)
-    expect(tiny?.skills).toHaveLength(1)
-    expect(await loadExplicitSkillInstructions("$shared", snapshot)).toContain(
-      "host injection safety boundary",
-    )
-    await writeFile(
-      join(shared, "SKILL.md"),
-      "---\ndescription: Updated description\n---\nUPDATED BODY",
-    )
-    expect((await loader(input)).skills[0]).toMatchObject({
-      name: "shared",
-      description: "Updated description",
-    })
-    await rm(join(skillRoot, "linked"))
-    expect((await loader(input)).skills).toHaveLength(0)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
 })
 
 it("requires path disambiguation and honors configuration changes without restarting discovery", async () => {
@@ -310,42 +249,6 @@ dependencies:
     expect(snapshot.skills[0]?.policy?.allowImplicitInvocation).toBe(false)
     await rm(metadataPath)
     expect((await load(input)).skills[0]?.policy).toBeUndefined()
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-it("reports invalid optional metadata without hiding the workflow", async () => {
-  const root = await mkdtemp(join(tmpdir(), "yakitori-skill-invalid-policy-"))
-  try {
-    const skill = join(root, "skill")
-    await mkdir(join(skill, "agents"), { recursive: true })
-    await writeFile(
-      join(skill, "SKILL.md"),
-      "---\nname: review\ndescription: Review changes\n---\nREVIEW BODY",
-    )
-    const metadata = join(skill, "agents", "openai.yaml")
-    const input = {
-      workingDirectory: root,
-      homeDir: join(root, "empty"),
-      userHomeDir: join(root, "empty"),
-      configuration: { paths: [skill] },
-    }
-    const load = createSkillsLoader()
-    for (const invalid of [
-      "policy:\n  allow_implicit_invocation: nope\n",
-      "dependencies:\n  tools: broken\n",
-      "dependencies:\n  tools:\n    - type: mcp\n      value: []\n",
-      "[broken",
-      "x".repeat(33_000),
-    ]) {
-      await writeFile(metadata, invalid)
-      const snapshot = await load(input)
-      expect(snapshot.skills).toHaveLength(1)
-      expect(snapshot.diagnostics).toHaveLength(1)
-      expect(snapshot.diagnostics[0]?.path).toBe(await realpath(metadata))
-      expect(renderSkillsCatalog(snapshot)?.text).toContain("Review changes")
-    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }

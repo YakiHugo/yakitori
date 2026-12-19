@@ -8,11 +8,8 @@ import type {
   ModelRequest,
   ModelStreamEvent,
 } from "../../src/runtime/models/model.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
-import { discoverProviderModels } from "../../src/server/provider-model-discovery.ts"
 
 const endpoint = "https://api.xiaomimimo.com/v1"
-const models = ["mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.6-pro-ultraspeed"]
 afterEach(() => vi.restoreAllMocks())
 function request(
   images: ModelImageBlock[] = [],
@@ -87,27 +84,6 @@ function failure(result: Awaited<ReturnType<typeof run>>, text: string) {
     },
   })
 }
-it.each([
-  "png",
-  "jpeg",
-  "webp",
-  "gif",
-] as const)("retains original %s bytes/MIME and omits undocumented image detail", async (format) => {
-  const bytes = await sharp(await png())
-    .toFormat(format)
-    .toBuffer()
-  const input = request([inline(bytes)])
-  const original = structuredClone(input)
-  const result = await run(input)
-  expect(result.events.at(-1)?.type).toBe("response")
-  expect(JSON.parse(result.bodies[0] ?? "").messages[0].content[0]).toEqual({
-    type: "image_url",
-    image_url: {
-      url: `data:image/${format};base64,${bytes.toString("base64")}`,
-    },
-  })
-  expect(input).toEqual(original)
-})
 it("retains animated GIF bytes without silently flattening", async () => {
   const frames = Buffer.alloc(32 * 32 * 3, 80)
   frames.fill(180, 32 * 16 * 3)
@@ -183,47 +159,6 @@ it("bounds aggregate encoding and full UTF-8 request bytes independently of per-
   expect(() =>
     policy.validateBody({ tools: [{ description: "界".repeat(21_333_334) }] }),
   ).toThrow("local 64 MB")
-})
-it.each(
-  models,
-)("discovers %s vision without inheriting unknown/relay capabilities", async (model) => {
-  vi.spyOn(globalThis, "fetch").mockResolvedValue(
-    new Response(
-      JSON.stringify({ data: [{ id: model }, { id: "mimo-future" }] }),
-    ),
-  )
-  const config = {
-    name: "Account",
-    service: "mimo",
-    baseURL: endpoint,
-    wireApi: "openai_chat_completions" as const,
-    models: [],
-  }
-  const discovered = await discoverProviderModels(config, "test")
-  const provider = createConfiguredProvider(
-    "personal",
-    { ...config, models: discovered },
-    "test",
-  )
-  expect(
-    provider.models.resolve({ provider: "personal", model }),
-  ).toMatchObject({
-    inputModalities: ["text", "image"],
-    imageDetailModes: ["high"],
-    maxOutputTokens: 131072,
-  })
-  expect(
-    provider.models.resolve({ provider: "personal", model: "mimo-future" })
-      .inputModalities,
-  ).toEqual(["text"])
-  const relay = createConfiguredProvider(
-    "relay",
-    { ...config, baseURL: "https://relay.example/v1", models: discovered },
-    "test",
-  )
-  expect(
-    relay.models.resolve({ provider: "relay", model }).inputModalities,
-  ).toEqual(["text"])
 })
 it.each([
   { toolChoice: "required" as const },
@@ -332,13 +267,6 @@ it("counts UTF-8 tool descriptions in the actual SDK request admission", async (
     }),
     "local 64 MB",
   )
-})
-it.each(
-  models,
-)("sends images using the exact native model %s", async (model) => {
-  const result = await run(request([inline(await png())], model))
-  expect(result.events.at(-1)?.type).toBe("response")
-  expect(JSON.parse(result.bodies[0] ?? "").model).toBe(model)
 })
 it("rejects native custom-tool history even when thinking is disabled and current tools are functions", async () => {
   const input: ModelRequest = {

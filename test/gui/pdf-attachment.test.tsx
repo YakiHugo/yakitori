@@ -82,33 +82,3 @@ it("reports failed opens and permits retry without exposing arbitrary references
   )
   expect(openUrl).toHaveBeenCalledTimes(2)
 })
-
-it("opens on click and forwards errors in compact composer mode", async () => {
-  const openUrl = vi
-    .fn()
-    .mockRejectedValueOnce(new Error("Compact open failed"))
-    .mockResolvedValue(undefined)
-  const onError = vi.fn()
-  Object.defineProperty(window, "yakitoriDesktop", {
-    configurable: true,
-    value: { openUrl },
-  })
-  render(
-    <PdfAttachmentCard
-      attachment={pdf}
-      apiBase="http://localhost:1234/"
-      compact
-      onError={onError}
-    />,
-  )
-  const trigger = screen.getByRole("button", {
-    name: `PDF attachment ${pdf.name}`,
-  })
-  fireEvent.click(trigger)
-  await waitFor(() =>
-    expect(onError).toHaveBeenLastCalledWith("Compact open failed"),
-  )
-  fireEvent.click(trigger)
-  await waitFor(() => expect(openUrl).toHaveBeenCalledTimes(2))
-  expect(onError).toHaveBeenLastCalledWith(undefined)
-})

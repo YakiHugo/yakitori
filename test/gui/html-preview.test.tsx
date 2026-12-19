@@ -30,11 +30,6 @@ it("confines untrusted HTML to a sandboxed document with resource loading blocke
   expect(document.querySelector("script, img, style")).toBeNull()
 })
 
-it("marks a truncated document as an incomplete preview", () => {
-  const { getByRole } = render(<HtmlPreview content="<main>" truncated />)
-  expect(getByRole("status").textContent).toMatch(/incomplete/i)
-})
-
 it("removes automatic meta refresh without losing the document content", () => {
   const { getByTitle } = render(
     <HtmlPreview

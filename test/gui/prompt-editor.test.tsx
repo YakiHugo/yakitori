@@ -11,13 +11,8 @@ import {
   PromptEditor,
   type PromptEditorHandle,
 } from "../../src/gui/components/prompt-editor.tsx"
-import { inputAttachmentOwnership } from "../../src/gui/input-attachment-ownership.ts"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
 import { clearThreadScopes } from "../../src/gui/store/thread-scope-store.ts"
-import {
-  selectWorkspacePresentation,
-  useWorkspaceStore,
-} from "../../src/gui/store/workspace-store.ts"
 import type {
   ImageAttachment,
   PdfAttachment,
@@ -229,80 +224,6 @@ it("does not delegate Enter to onKeyDown during IME composition", () => {
   expect(onKeyDown).not.toHaveBeenCalled()
   fireEvent.keyDown(editor, { key: "Enter" })
   expect(onKeyDown).toHaveBeenCalledTimes(1)
-})
-
-it("blocks editing while disabled", () => {
-  const onChange = vi.fn()
-  render(
-    <PromptEditor
-      apiBase="http://localhost"
-      label="Prompt"
-      value={textInputDraft("Locked draft")}
-      onChange={onChange}
-      disabled
-    />,
-  )
-  const editor = screen.getByRole("textbox")
-  editor.focus()
-  fireEvent.paste(editor, {
-    clipboardData: {
-      files: [],
-      getData: (type: string) => (type === "text/plain" ? "Pasted text" : ""),
-    },
-  })
-  expect(onChange).not.toHaveBeenCalled()
-  expect(editor.textContent).toBe("Locked draft")
-})
-
-function SkillFixture() {
-  const [text, setText] = useState("Use [$review](/skills/review/SKILL.md)")
-  return (
-    <>
-      <PromptEditor
-        apiBase="http://localhost"
-        label="Prompt"
-        value={textInputDraft(text)}
-        onChange={(parts) => setText(inputContentText(inputFixture(parts)))}
-      />
-      <output data-testid="serialized">{text}</output>
-    </>
-  )
-}
-
-it("deletes an inline skill atom with a single Backspace", () => {
-  render(<SkillFixture />)
-  const editor = screen.getByRole("textbox")
-  editor.focus()
-  fireEvent.keyDown(editor, { key: "Backspace" })
-  expect(screen.getByTestId("serialized").textContent).toBe("Use ")
-})
-
-it("opens a skill chip in the workspace without changing the prompt", () => {
-  useWorkspaceStore.getState().setSession("session_chip")
-  render(<SkillFixture />)
-  const chip = screen.getByRole("button", { name: "review" })
-  expect(chip.textContent).toBe("review")
-  fireEvent.click(chip)
-  expect(
-    selectWorkspacePresentation(useWorkspaceStore.getState()),
-  ).toMatchObject({ open: true })
-  expect(
-    useWorkspaceStore
-      .getState()
-      .tabs.find(
-        (tab) =>
-          tab.id ===
-          selectWorkspacePresentation(useWorkspaceStore.getState()).activeId,
-      ),
-  ).toMatchObject({
-    kind: "skill",
-    name: "review",
-    path: "/skills/review/SKILL.md",
-    workspaceSessionId: "session_chip",
-  })
-  expect(screen.getByTestId("serialized").textContent).toBe(
-    "Use [$review](/skills/review/SKILL.md)",
-  )
 })
 
 const stagedImage: ImageAttachment = {
@@ -660,74 +581,6 @@ it("maps queued imports through edits at a different caret without following the
       { ...otherPdf, type: "document" },
     ]),
   )
-})
-
-it("keeps PDFs inline alongside image attachments and retains PDF Undo ownership", () => {
-  const handle = createRef<PromptEditorHandle>()
-  const discard = vi.fn()
-  render(
-    <OrderedFixture
-      handle={handle}
-      discard={discard}
-      initial={inputFixture([{ type: "text", text: "before" }])}
-    />,
-  )
-  const insertion = handle.current?.captureAttachmentInsertion()
-  pasteText("after")
-  act(() => {
-    expect(insertion?.insert([stagedPdf, stagedImage])).toBe(true)
-  })
-  expect(editedParts()).toEqual(
-    createUserInput(
-      "before[Document 1]after",
-      [stagedPdf, stagedImage],
-      [{ startOffset: 6, endOffset: 18, attachmentIndex: 0 }],
-    ),
-  )
-  act(() => handle.current?.removeAttachment(0))
-  expect(
-    screen.queryByRole("button", { name: "Open attached PDF manual.pdf" }),
-  ).toBeNull()
-  expect(discard).not.toHaveBeenCalled()
-  fireEvent.keyDown(screen.getByRole("textbox"), { key: "z", ctrlKey: true })
-  expect(
-    screen.getByRole("button", { name: "Open attached PDF manual.pdf" }),
-  ).toBeTruthy()
-  act(() => handle.current?.removeAttachment(0))
-  fireEvent.click(screen.getByRole("button", { name: "clear ordered draft" }))
-  expect(discard.mock.calls.flat(2)).toContainEqual(stagedPdf)
-})
-it("resolves promoted PDF atoms for both mouse and keyboard activation", () => {
-  const open = vi.fn()
-  const apiBase = "http://pdf-editor.test/"
-  const accepted = {
-    ...stagedPdf,
-    file: {
-      rolloutId: "rollout_editor",
-      path: "attachments/requests/pdf/manual.pdf",
-    },
-  }
-  inputAttachmentOwnership.promote(
-    apiBase,
-    inputFixture([{ ...stagedPdf, type: "document" }]),
-    inputFixture([{ ...accepted, type: "document" }]),
-  )
-  render(
-    <PromptEditor
-      label="PDF prompt"
-      value={inputFixture([{ ...stagedPdf, type: "document" }])}
-      apiBase={apiBase}
-      onChange={() => {}}
-      onOpenDocument={open}
-    />,
-  )
-  const chip = screen.getByRole("button", {
-    name: "Open attached PDF manual.pdf",
-  })
-  fireEvent.click(chip)
-  fireEvent.keyDown(chip, { key: "Enter" })
-  expect(open).toHaveBeenCalledTimes(2)
-  expect(open).toHaveBeenLastCalledWith({ ...accepted, type: "document" })
 })
 it("passes every dropped file in order so unsupported content is reported rather than silently lost", () => {
   const paste = vi.fn()

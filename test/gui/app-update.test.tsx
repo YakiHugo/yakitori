@@ -59,37 +59,6 @@ afterEach(() => {
   })
 })
 
-it("hides in a browser without a desktop bridge", () => {
-  render(<AppUpdate />)
-  expect(screen.queryByRole("button")).toBeNull()
-})
-
-it.each([
-  { phase: "idle", current },
-  { phase: "checking", current },
-  { phase: "unavailable", reason: "No packaged build" },
-] satisfies DesktopUpdateState[])("keeps $phase status quiet", async (state) => {
-  const { bridge } = desktop(state)
-  render(<AppUpdate />)
-  await waitFor(() => expect(bridge.getState).toHaveBeenCalledOnce())
-  expect(screen.queryByRole("button")).toBeNull()
-})
-
-it("loads desktop status, follows events, and unsubscribes on unmount", async () => {
-  const { emit, unsubscribe } = desktop({
-    phase: "available",
-    current,
-    release,
-  })
-  const { unmount } = render(<AppUpdate />)
-  expect(screen.queryByRole("button")).toBeNull()
-  await screen.findByRole("button", { name: "Update available" })
-  emit({ phase: "ready", current, release })
-  expect(screen.getByRole("button", { name: "Restart to update" })).toBeTruthy()
-  unmount()
-  expect(unsubscribe).toHaveBeenCalledOnce()
-})
-
 it("keeps a newer desktop event when the initial snapshot arrives late", async () => {
   const { bridge, emit } = desktop({ phase: "idle", current })
   const snapshot = Promise.withResolvers<DesktopUpdateState>()

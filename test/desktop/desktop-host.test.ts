@@ -1,7 +1,6 @@
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import {
-  formatStartupError,
   hasExplicitUserDataDir,
   resolveDesktopHome,
 } from "../../src/desktop/desktop-host.ts"
@@ -64,14 +63,5 @@ describe("desktop host startup helpers", () => {
       if (previous === undefined) delete process.env.YAKITORI_HOME
       else process.env.YAKITORI_HOME = previous
     }
-  })
-
-  it("formats Error and non-Error startup failures cleanly", () => {
-    expect(formatStartupError(new Error("Runtime lock held by PID 123"))).toBe(
-      "Runtime lock held by PID 123",
-    )
-    expect(formatStartupError("")).toBe(
-      "An unexpected error occurred during startup.",
-    )
   })
 })

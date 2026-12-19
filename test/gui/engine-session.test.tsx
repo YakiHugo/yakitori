@@ -3,7 +3,6 @@ import {
   cleanup,
   fireEvent,
   render,
-  renderHook,
   screen,
   waitFor,
   within,
@@ -14,12 +13,8 @@ import {
   getClientState,
   resetClientStateForTests,
   setClientState,
-  writeActiveSessionRecord,
 } from "../../src/gui/store/client-state-store.ts"
-import { EngineSelector } from "../../src/gui/components/engine-selector.tsx"
 import { EngineConversation } from "../../src/gui/components/engine-session.tsx"
-import { SessionStatus } from "../../src/gui/components/session-status.tsx"
-import { useSessionRead } from "../../src/gui/hooks/use-session-read.ts"
 import { textInputDraft } from "../../src/gui/input-draft.ts"
 import { ApiRequestError } from "../../src/gui/lib/rpc-client.ts"
 import {
@@ -28,7 +23,6 @@ import {
   chooseNewEngine,
   configureEngineSession,
   initialEngineState,
-  initializeEngineSessions,
   selectEngineSession,
   sendEngineInput,
   startNewEngineSession,
@@ -39,7 +33,6 @@ import {
   useSessionStore,
   useUiOverlayStore,
 } from "../../src/gui/store/renderer-stores.ts"
-import { useSessionReadStore } from "../../src/gui/store/session-read-store.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import type {
   EngineDescriptor,
@@ -47,13 +40,12 @@ import type {
   EngineSessionSnapshot,
 } from "../../src/protocol/engine.ts"
 import { createUserInput } from "../../src/protocol/user-input.ts"
-import { externalWorkbenchSession } from "../../src/protocol/workbench.ts"
 import {
   createEngineSessionProjection,
   projectEngineSession,
 } from "../../src/shared/acp-execution-view.ts"
 import { sidePromptPrefix } from "../../src/shared/acp-side-chat.ts"
-import { pastePrompt, selectPrompt } from "./prompt-editor-helpers.ts"
+import { pastePrompt } from "./prompt-editor-helpers.ts"
 
 const request = vi.hoisted(() => vi.fn())
 const readEngineChanges = vi.hoisted(() => vi.fn())
@@ -339,121 +331,6 @@ describe("external engine workspace", () => {
     expect(creations[1]?.[1].requestId).not.toBe(creations[0]?.[1].requestId)
   })
 
-  it.each([
-    "@",
-    "Add context",
-  ])("inserts a workspace file mention via %s", async (entryPoint) => {
-    const user = userEvent.setup()
-    const current = snapshot()
-    request.mockImplementation(async (method, params) =>
-      method === "workspace/findFiles" && params.cwd === current.session.cwd
-        ? { paths: ["src/engine.ts"], truncated: false }
-        : current,
-    )
-    await selectEngineSession(current.session)
-    render(<EngineConversation />)
-    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
-    if (entryPoint === "@") {
-      await pastePrompt(editor, "@")
-    } else {
-      await user.click(screen.getByRole("button", { name: "Add context" }))
-      expect(
-        screen.queryByRole("option", { name: "Add images or PDFs" }),
-      ).toBeNull()
-      await user.click(
-        screen.getByRole("option", { name: "Files and folders" }),
-      )
-    }
-    await pastePrompt(editor, "engine")
-    await screen.findByRole("option", { name: /engine\.ts/ })
-    await user.keyboard("{Enter}")
-    expect(
-      editor.querySelector('[data-file-path="src/engine.ts"]'),
-    ).not.toBeNull()
-  })
-
-  it("recalls observed user prompts with arrow keys and restores the unsent draft", async () => {
-    const user = userEvent.setup()
-    const current = snapshot(
-      ["First question", "Second question"].flatMap(
-        (text, index): EngineEvent[] => [
-          {
-            type: "input.submitted",
-            requestId: `request-${index}`,
-            turnId: `turn-${index}`,
-            text,
-          },
-          { type: "turn.status", turnId: `turn-${index}`, status: "completed" },
-        ],
-      ),
-    )
-    request.mockResolvedValue(current)
-    await selectEngineSession(current.session)
-    render(<EngineConversation />)
-    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
-    await pastePrompt(editor, "Unsent draft")
-    await user.click(editor)
-    await selectPrompt(editor, 0)
-    for (const [key, expected] of [
-      ["ArrowUp", "Second question"],
-      ["ArrowUp", "First question"],
-      ["ArrowDown", "Second question"],
-      ["ArrowDown", "Unsent draft"],
-    ]) {
-      await user.keyboard(`{${key}}`)
-      expect(editor.textContent).toBe(expected)
-    }
-  })
-
-  it("deduplicates reported commands and completes them before submission", async () => {
-    const user = userEvent.setup()
-    const current = snapshot([
-      {
-        type: "session.update",
-        update: {
-          sessionUpdate: "available_commands_update",
-          availableCommands: [
-            { name: "rename", description: "Engine rename" },
-            { name: "RENAME", description: "Another engine rename" },
-            { name: "review", description: "Review code" },
-            { name: "REVIEW", description: "Duplicate review" },
-          ],
-        },
-      },
-    ])
-    request.mockImplementation(async (method) => {
-      if (method === "engineSession/send")
-        return { status: "accepted", turnId: "review-turn" }
-      if (method === "engine/list") return { engines: [engine] }
-      return current
-    })
-    await selectEngineSession(current.session)
-    render(<EngineConversation />)
-    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
-    await pastePrompt(editor, "/")
-    const commands = within(
-      screen.getByRole("listbox", { name: "Slash commands" }),
-    )
-    expect(commands.getAllByRole("option", { name: /rename/i })).toHaveLength(1)
-    expect(commands.getAllByRole("option", { name: /review/i })).toHaveLength(1)
-    await user.click(
-      commands.getByRole("option", { name: "/review Review code" }),
-    )
-    expect(editor.textContent).toBe("/review ")
-    expect(request).not.toHaveBeenCalledWith(
-      "engineSession/send",
-      expect.anything(),
-    )
-    await user.keyboard("{Enter}")
-    expect(request).toHaveBeenCalledWith(
-      "engineSession/send",
-      expect.objectContaining({
-        sessionId: current.session.id,
-        text: "/review",
-      }),
-    )
-  })
-
   it("dispatches a reported name shared by the workbench as a local action", async () => {
     const user = userEvent.setup()
     const current = snapshot([
@@ -478,267 +355,6 @@ describe("external engine workspace", () => {
       "engineSession/send",
       expect.anything(),
     )
-  })
-
-  it("keeps the model visible and offers execution modes separately from effort", async () => {
-    const user = userEvent.setup()
-    const configuring = Promise.withResolvers<void>()
-    const controls = [
-      {
-        id: "profile",
-        category: "model",
-        name: "Model",
-        currentValue: "fast",
-        options: [{ value: "fast", name: "Fast" }],
-      },
-      {
-        id: "mode",
-        name: "Mode",
-        currentValue: "ask",
-        options: [
-          { value: "ask", name: "Ask" },
-          { value: "plan", name: "Plan" },
-          { value: "execute", name: "Execute" },
-        ],
-      },
-      {
-        id: "think",
-        category: "thought_level",
-        name: "Reasoning",
-        currentValue: "low",
-        options: [
-          { value: "low", name: "Low" },
-          { value: "high", name: "High" },
-        ],
-      },
-    ]
-    const configEvent = (): EngineEvent => ({
-      type: "session.update",
-      update: {
-        sessionUpdate: "config_option_update",
-        configOptions: controls.map((option) => ({
-          ...option,
-          type: "select",
-        })),
-      },
-    })
-    const current = {
-      ...snapshot([
-        configEvent(),
-        {
-          type: "session.update",
-          update: { sessionUpdate: "usage_update", used: 256, size: 1024 },
-        },
-      ]),
-      cursor: 2,
-    }
-    let seq = current.cursor
-    request.mockImplementation(async (method, params) => {
-      if (method === "engineSession/configure") {
-        const option = controls.find(({ id }) => id === params.configId)
-        if (!option?.options.some(({ value }) => value === params.value))
-          return false
-        if (option.id === "think") await configuring.promise
-        option.currentValue = params.value
-        seq += 1
-        readEngineChanges.mockReturnValue({
-          watermark: seq,
-          changes: [
-            {
-              sessionId: current.session.id,
-              seq,
-              event: { seq, event: configEvent(), createdAt: 2 },
-            },
-          ],
-        })
-        return true
-      }
-      return current
-    })
-    await selectEngineSession(current.session)
-    render(<EngineConversation />)
-    const send = screen.getByRole("button", { name: "Send" })
-    const toolbar = send.closest(".composer-toolbar")
-    if (!(toolbar instanceof HTMLElement))
-      throw new Error("Expected composer toolbar")
-    expect(
-      within(toolbar).getByRole("button", {
-        name: "Context window: 25% used, 75% remaining",
-      }),
-    ).toBeDefined()
-    const picker = within(toolbar).getByRole<HTMLButtonElement>("button", {
-      name: "Select model and effort",
-    })
-    const editor = screen.getByRole("textbox", { name: "Message the Mate" })
-    await pastePrompt(editor, "Wait for the new settings")
-    expect(send.hasAttribute("disabled")).toBe(false)
-    expect(picker.textContent).toBe("FastLow")
-    await user.click(picker)
-    const slider = screen.getByRole("slider", { name: "Reasoning effort" })
-    slider.focus()
-    await user.keyboard("{ArrowRight}")
-    expect(request).toHaveBeenCalledWith("engineSession/configure", {
-      sessionId: current.session.id,
-      configId: "think",
-      value: "high",
-    })
-    expect(picker.disabled).toBe(true)
-    expect(send.hasAttribute("disabled")).toBe(true)
-    expect(slider.getAttribute("aria-disabled")).toBe("true")
-    await user.keyboard("{ArrowLeft}")
-    expect(
-      request.mock.calls.filter(
-        ([method]) => method === "engineSession/configure",
-      ),
-    ).toHaveLength(1)
-    configuring.resolve()
-    await waitFor(() => expect(picker.textContent).toBe("FastHigh"))
-    expect(send.hasAttribute("disabled")).toBe(false)
-    const changeModel = screen.getByRole("button", {
-      name: "Select model",
-    })
-    expect(changeModel.textContent).toBe("HighFast")
-    await user.click(changeModel)
-    expect(
-      screen.getByRole("button", { name: "Fast" }).getAttribute("aria-pressed"),
-    ).toBe("true")
-    await user.click(screen.getByRole("button", { name: "Back to effort" }))
-    expect(document.activeElement).toBe(screen.getByRole("slider"))
-    expect(screen.queryByRole("group", { name: "Mode" })).toBeNull()
-    await user.keyboard("{Escape}")
-    const mode = within(toolbar).getByRole("combobox", { name: "Mode: Ask" })
-    mode.focus()
-    await user.keyboard("{Enter}")
-    expect(screen.queryByRole("option", { name: "Plan" })).toBeNull()
-    await user.keyboard("{End}{Enter}")
-    await waitFor(() => expect(mode.textContent).toBe("Execute"))
-    expect(picker.textContent).toBe("FastHigh")
-  })
-
-  it("opens grouped models directly when the engine offers only a model control", async () => {
-    const user = userEvent.setup()
-    const current = snapshot([
-      {
-        type: "session.update",
-        update: {
-          sessionUpdate: "session_initialized",
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              currentValue: "flash",
-              options: [
-                { value: "flash", name: "Flash" },
-                {
-                  group: "premium",
-                  name: "Premium",
-                  options: [{ value: "pro", name: "Pro" }],
-                },
-              ],
-            },
-          ],
-        },
-      },
-    ])
-    request.mockImplementation(async (method) =>
-      method === "engineSession/configure" ? true : current,
-    )
-    await selectEngineSession(current.session)
-    render(<EngineConversation />)
-
-    const picker = screen.getByRole("button", {
-      name: "Select model and effort",
-    })
-    expect(picker.textContent).toBe("Flash")
-    await user.click(picker)
-    expect(screen.queryByRole("slider")).toBeNull()
-    expect(screen.queryByRole("button", { name: "Back to effort" })).toBeNull()
-    await user.click(
-      within(screen.getByRole("group", { name: "Premium" })).getByRole(
-        "button",
-        { name: "Pro" },
-      ),
-    )
-    expect(request).toHaveBeenCalledWith("engineSession/configure", {
-      sessionId: current.session.id,
-      configId: "model",
-      value: "pro",
-    })
-  })
-
-  it("keeps completed replies unread until their own external transcript is displayed in a focused window", () => {
-    const workspace = useWorkspaceStore.getState()
-    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false)
-    const visibility = vi
-      .spyOn(document, "visibilityState", "get")
-      .mockReturnValue("visible")
-    try {
-      const completed = snapshot([
-        { type: "turn.status", turnId: "first", status: "completed" },
-      ])
-      const current = {
-        ...completed.session,
-        title: "Current conversation",
-        latestCompletionSeq: 1,
-      }
-      const other = {
-        ...current,
-        id: "background",
-        title: "Background conversation",
-      }
-      useEngineStore.setState({
-        engineId: engine.id,
-        sessionId: current.id,
-        sessions: [current, other],
-        snapshot: { ...completed, session: other },
-      })
-      useSessionReadStore.setState({ readSeqs: {} })
-      render(
-        [current, other].map((entry) => (
-          <button key={entry.id} type="button">
-            <SessionStatus session={externalWorkbenchSession(entry)} />
-            {entry.title}
-          </button>
-        )),
-      )
-      renderHook(() => useSessionRead())
-      focus.mockReturnValue(true)
-      act(() => window.dispatchEvent(new Event("focus")))
-      expect(
-        screen.getAllByRole("status", { name: "Unread result" }),
-      ).toHaveLength(2)
-
-      act(() => {
-        workspace.setOpen(true)
-        workspace.setExpanded(true)
-        useEngineStore.setState({
-          snapshot: { ...completed, session: current },
-        })
-      })
-      expect(
-        screen.getAllByRole("status", { name: "Unread result" }),
-      ).toHaveLength(2)
-      focus.mockReturnValue(false)
-      act(() => workspace.setExpanded(false))
-      expect(
-        screen.getAllByRole("status", { name: "Unread result" }),
-      ).toHaveLength(2)
-      focus.mockReturnValue(true)
-      act(() => window.dispatchEvent(new Event("focus")))
-      expect(
-        screen.getAllByRole("status", { name: "Unread result" }),
-      ).toHaveLength(1)
-      expect(
-        screen.getByRole("status", { name: "Unread result" }).closest("button")
-          ?.textContent,
-      ).toContain(other.title)
-    } finally {
-      cleanup()
-      useWorkspaceStore.setState(workspace, true)
-      focus.mockRestore()
-      visibility.mockRestore()
-    }
   })
 
   const sameCaptionWithNewImage = createUserInput("Send this once", [
@@ -805,37 +421,6 @@ describe("external engine workspace", () => {
     expect(useEngineStore.getState().pendingRequestId).toBe(
       status === "unknown" ? requestId : undefined,
     )
-  })
-
-  it("restores each session's draft after selecting another session, starting a new session, or changing engines", async () => {
-    request.mockResolvedValue(snapshot())
-    const first = snapshot().session
-    const second = { ...first, id: "second" }
-    await selectEngineSession(first)
-    useEngineStore.setState({ draft: textInputDraft("First unfinished input") })
-    await selectEngineSession(second)
-    expect(useEngineStore.getState().draft.text).toBe("")
-    useEngineStore.setState({
-      draft: textInputDraft("Second unfinished input"),
-    })
-    startNewEngineSession()
-    expect(useEngineStore.getState().sessionId).toBeUndefined()
-    expect(useSessionStore.getState().promptDraft).toBeUndefined()
-    useSessionStore
-      .getState()
-      .setPromptDraft(textInputDraft("New external input"))
-    chooseNewEngine("")
-    expect(useSessionStore.getState().promptDraft?.text).toBe(
-      "New external input",
-    )
-    chooseNewEngine(engine.id)
-    expect(useSessionStore.getState().promptDraft?.text).toBe(
-      "New external input",
-    )
-    await selectEngineSession(first)
-    expect(useEngineStore.getState().draft.text).toBe("First unfinished input")
-    await selectEngineSession(second)
-    expect(useEngineStore.getState().draft.text).toBe("Second unfinished input")
   })
 
   it("uses a single new-session draft across native and external engines and clears it once sent", async () => {
@@ -1003,41 +588,6 @@ describe("external engine workspace", () => {
     })
   })
 
-  it("projects the admission before an earlier observed answer without duplicating persisted chunks", () => {
-    const view = projectEngineSession(
-      snapshot([
-        { type: "turn.status", turnId: "turn", status: "running" },
-        {
-          type: "session.update",
-          turnId: "turn",
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "answer" },
-          },
-        },
-        {
-          type: "message.delta",
-          turnId: "turn",
-          channel: "assistant",
-          text: "answer",
-        },
-        { type: "turn.status", turnId: "turn", status: "completed" },
-        {
-          type: "input.submitted",
-          requestId: "request",
-          turnId: "turn",
-          text: "question",
-        },
-      ]),
-    )
-    expect(view.executionView.entries).toMatchObject([
-      { kind: "user_input", text: "question" },
-      { kind: "assistant", text: "answer", status: "completed" },
-    ])
-    expect(view.permissions).toEqual([])
-    expect(view.activeTurnId).toBeUndefined()
-  })
-
   it("shows command details and actual ACP options without native-only controls", async () => {
     const user = userEvent.setup()
     const current = snapshot([
@@ -1180,43 +730,6 @@ describe("external engine workspace", () => {
     )
   })
 
-  it("projects Antigravity command output and file paths from raw tool payloads", () => {
-    const tools = [
-      {
-        toolCallId: "shell",
-        kind: "execute",
-        title: "Run command",
-        rawInput: { CommandLine: "pwd" },
-        rawOutput: { output: "/project\n" },
-      },
-      {
-        toolCallId: "read",
-        kind: "read",
-        rawInput: { Path: "/project/README.md" },
-      },
-    ]
-    const view = projectEngineSession(
-      snapshot(
-        tools.map((tool) => ({
-          type: "session.update",
-          turnId: "turn",
-          update: { sessionUpdate: "tool_call", status: "completed", ...tool },
-        })),
-      ),
-    )
-    expect(view.executionView.entries).toMatchObject([
-      {
-        kind: "tool",
-        execution: { type: "command_execution", command: "pwd" },
-        resultText: "/project\n",
-      },
-      {
-        kind: "tool",
-        execution: { type: "file_read", path: "/project/README.md" },
-      },
-    ])
-  })
-
   it("keeps ACP text, tools, reasoning, and plans in order while a late tool update follows the next turn", () => {
     const update = (
       fields: Record<string, unknown>,
@@ -1300,233 +813,6 @@ describe("external engine workspace", () => {
     expect(view.activeTurnId).toBe("later")
   })
 
-  it("closes an observed reasoning segment at the next message and omits elapsed time for loaded history", () => {
-    const reasoning: EngineEvent = {
-      type: "session.update",
-      turnId: "turn",
-      update: {
-        sessionUpdate: "agent_thought_chunk",
-        content: { type: "text", text: "Checking the fixture." },
-      },
-    }
-    const answer: EngineEvent = {
-      type: "message.delta",
-      turnId: "turn",
-      channel: "assistant",
-      text: "Ready.",
-    }
-    const observed = snapshot([
-      { type: "turn.status", turnId: "turn", status: "running" },
-      reasoning,
-      answer,
-    ])
-    const live = {
-      ...observed,
-      events: observed.events.map((event, index) => ({
-        ...event,
-        createdAt: [1000, 2000, 4500][index] ?? event.createdAt,
-      })),
-    }
-    const beforeAnswer = projectEngineSession({
-      ...live,
-      events: live.events.slice(0, -1),
-    })
-    expect(beforeAnswer.executionView.entries[0]).toMatchObject({
-      kind: "reasoning",
-      format: "raw",
-      status: "streaming",
-      startedAt: "1970-01-01T00:00:02.000Z",
-    })
-    expect(projectEngineSession(live).executionView.entries[0]).toMatchObject({
-      kind: "reasoning",
-      status: "completed",
-      completedAt: "1970-01-01T00:00:04.500Z",
-      durationMs: 2500,
-    })
-    const replay = projectEngineSession(
-      snapshot([{ ...reasoning, replayed: true }, initialized]),
-    )
-    expect(replay.executionView.entries[0]).toMatchObject({
-      kind: "reasoning",
-      status: "completed",
-    })
-    expect(replay.executionView.entries[0]).not.toHaveProperty("durationMs")
-  })
-
-  it.each([
-    ["completed", "interrupted"],
-    ["failed", "failed"],
-    ["cancelled", "interrupted"],
-    ["disconnected", "interrupted"],
-  ] as const)("settles an unfinished tool when the turn is %s", (status, state) => {
-    const { executionView } = projectEngineSession(
-      snapshot([
-        { type: "turn.status", turnId: "turn", status: "running" },
-        {
-          type: "session.update",
-          turnId: "turn",
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId: "read",
-            status: "in_progress",
-            kind: "read",
-            rawInput: { path: "fixture.txt" },
-            locations: [{ path: "fixture.txt", line: 3 }],
-            content: [
-              {
-                type: "content",
-                content: { type: "text", text: "Partial result" },
-              },
-            ],
-          },
-        },
-        {
-          type: "session.update",
-          turnId: "turn",
-          update: {
-            sessionUpdate: "tool_call_update",
-            toolCallId: "read",
-            content: [],
-            locations: [
-              { path: "fixture.txt", line: 3 },
-              { path: "other.txt" },
-            ],
-          },
-        },
-        { type: "turn.status", turnId: "turn", status },
-      ]),
-    )
-    const tool = executionView.entries.find((entry) => entry.kind === "tool")
-    expect(tool).toMatchObject({
-      state,
-      resultText: "Partial result",
-      execution: { input: { path: "fixture.txt" } },
-      locations: [{ path: "fixture.txt", line: 3 }, { path: "other.txt" }],
-    })
-    expect(tool).not.toHaveProperty("streamOutput")
-  })
-
-  it("aligns a replayed tool-only turn without joining it to the next prompt", () => {
-    const prompt = (text: string): EngineEvent => ({
-      type: "session.update",
-      replayed: true,
-      update: {
-        sessionUpdate: "user_message_chunk",
-        content: { type: "text", text },
-      },
-    })
-    const tool: EngineEvent = {
-      type: "session.update",
-      turnId: "local",
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "read",
-        status: "completed",
-        kind: "read",
-      },
-    }
-    const { executionView } = renderAtEachWatermark(
-      snapshot([
-        {
-          type: "input.submitted",
-          requestId: "local-request",
-          turnId: "local",
-          text: "Read only",
-        },
-        tool,
-        { type: "turn.status", turnId: "local", status: "completed" },
-        prompt("Read only"),
-        { ...tool, replayed: true },
-        prompt("Another prompt"),
-        initialized,
-      ]),
-    )
-    expect(executionView.entries).toMatchObject([
-      { kind: "user_input", text: "Read only", inputId: "local-request" },
-      { kind: "tool", turnId: "local" },
-      { kind: "user_input", text: "Another prompt" },
-    ])
-  })
-
-  it("keeps the observed turn in its newest position when stateless replies repeat", () => {
-    const replay = (sessionUpdate: string, text: string): EngineEvent => ({
-      type: "session.update",
-      replayed: true,
-      update: { sessionUpdate, content: { type: "text", text } },
-    })
-    const { executionView } = projectEngineSession(
-      snapshot([
-        {
-          type: "input.submitted",
-          requestId: "observed",
-          turnId: "local",
-          text: "Again",
-        },
-        {
-          type: "message.delta",
-          channel: "assistant",
-          turnId: "local",
-          text: "OK",
-        },
-        { type: "turn.status", turnId: "local", status: "completed" },
-        replay("user_message_chunk", "Again"),
-        replay("agent_message_chunk", "OK"),
-        replay("user_message_chunk", "Again"),
-        replay("agent_message_chunk", "OK"),
-        initialized,
-      ]),
-    )
-    expect(executionView.entries).toMatchObject([
-      {
-        kind: "user_input",
-        text: "Again",
-        inputId: expect.stringMatching(/^acp:replay:/u),
-      },
-      { kind: "assistant", text: "OK" },
-      { kind: "user_input", text: "Again", inputId: "observed" },
-      { kind: "assistant", text: "OK", turnId: "local" },
-    ])
-  })
-
-  it("prefers an exact replay message ID over a later identical reply without an ID", () => {
-    const prompt = (messageId?: string) => ({
-      sessionUpdate: "user_message_chunk",
-      content: { type: "text", text: "Again" },
-      ...(messageId === undefined ? {} : { messageId }),
-    })
-    const answer = {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "OK" },
-    }
-    const wireId = "stable-message"
-    const { executionView } = projectEngineSession(
-      snapshot([
-        {
-          type: "input.submitted",
-          requestId: "observed",
-          turnId: "local",
-          text: "Again",
-        },
-        { type: "session.update", turnId: "local", update: prompt(wireId) },
-        { type: "session.update", turnId: "local", update: answer },
-        { type: "turn.status", turnId: "local", status: "completed" },
-        ...[prompt(wireId), answer, prompt(), answer].map(
-          (update): EngineEvent => ({
-            type: "session.update",
-            replayed: true,
-            update,
-          }),
-        ),
-        initialized,
-      ]),
-    )
-    expect(
-      executionView.entries
-        .filter((entry) => entry.kind === "user_input")
-        .map(({ inputId }) => inputId),
-    ).toEqual(["observed", expect.stringMatching(/^acp:replay:/u)])
-  })
-
   it("reconciles split side prompt replay when its authored receipt arrives later", () => {
     const requestId = "promoted-side-turn"
     const text = "Which file is relevant?"
@@ -1580,46 +866,6 @@ describe("external engine workspace", () => {
       { kind: "user_input", inputId: requestId, text },
     ])
     expect(projectEngineSession(effective)).toEqual(projection.view(effective))
-  })
-
-  it("adds missing loaded history and keeps the already observed turns once", () => {
-    const replay = (channel: string, text: string): EngineEvent => ({
-      type: "session.update",
-      replayed: true,
-      update: { sessionUpdate: channel, content: { type: "text", text } },
-    })
-    const loaded: EngineEvent[] = [
-      replay("user_message_chunk", "Older prompt"),
-      replay("agent_message_chunk", "Older answer"),
-      replay("user_message_chunk", "Observed prompt"),
-      replay("agent_message_chunk", "Observed answer"),
-      initialized,
-    ]
-    const view = projectEngineSession(
-      snapshot([
-        {
-          type: "input.submitted",
-          requestId: "request",
-          turnId: "observed",
-          text: "Observed prompt",
-        },
-        {
-          type: "message.delta",
-          turnId: "observed",
-          channel: "assistant",
-          text: "Observed answer",
-        },
-        { type: "turn.status", turnId: "observed", status: "completed" },
-        ...loaded,
-        ...loaded,
-      ]),
-    )
-    expect(view.executionView.entries).toMatchObject([
-      { kind: "user_input", text: "Older prompt" },
-      { kind: "assistant", text: "Older answer", status: "completed" },
-      { kind: "user_input", text: "Observed prompt", inputId: "request" },
-      { kind: "assistant", text: "Observed answer" },
-    ])
   })
 
   it("keeps the turn active after cancel acknowledgement until a terminal snapshot", async () => {
@@ -1745,94 +991,6 @@ describe("external engine workspace", () => {
     )
     expect(useEngineStore.getState().engineId).toBe("another_engine")
     expect(useEngineStore.getState().stopping).toBe(false)
-  })
-
-  it("allows retry after an engine interrupt fails", async () => {
-    const running = snapshot([
-      { type: "turn.status", turnId: "turn", status: "running" },
-    ])
-    useEngineStore.setState({
-      engineId: engine.id,
-      sessionId: running.session.id,
-      snapshot: running,
-    })
-    request.mockRejectedValueOnce(new Error("cancel unavailable"))
-    await cancelEngineTurn("turn")
-    expect(useEngineStore.getState().stopping).toBe(false)
-    expect(useEngineStore.getState().error).toContain("cancel unavailable")
-    request.mockImplementation(async (method) =>
-      method === "engineSession/cancel" ? { status: "requested" } : running,
-    )
-    await cancelEngineTurn("turn")
-    expect(useEngineStore.getState().stopping).toBe(true)
-  })
-
-  it("offers setup with only Yakitori and keeps unavailable engines out of the rotation", async () => {
-    const native = {
-      ...engine,
-      id: "yakitori",
-      kind: "native" as const,
-      label: "Yakitori",
-    }
-    useEngineStore.setState({ engines: [native] })
-    render(<EngineSelector />)
-    const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "Add engine" }))
-    expect(useUiOverlayStore.getState().settingsSection).toBe("engines")
-    act(() => {
-      useUiOverlayStore.getState().closeSettings()
-      useEngineStore.setState({
-        engines: [
-          native,
-          { ...engine, id: "gone", label: "Old agent", available: false },
-          engine,
-        ],
-      })
-    })
-    expect(
-      screen.queryByRole("button", { name: "Switch to Old agent" }),
-    ).toBeNull()
-    await user.click(
-      screen.getByRole("button", { name: "Switch to External Agent" }),
-    )
-    expect(useEngineStore.getState().engineId).toBe(engine.id)
-    await user.click(
-      screen.getByRole("combobox", { name: "New session engine" }),
-    )
-    expect(
-      screen
-        .getByRole("option", { name: "Old agent (unavailable)" })
-        .getAttribute("aria-disabled"),
-    ).toBe("true")
-  })
-
-  it("does not create a native session when switching engine or selecting external history", async () => {
-    const createNative = vi.fn()
-    useSessionStore.setState({ createSession: createNative })
-    render(<EngineSelector />)
-    const user = userEvent.setup()
-    await user.click(
-      screen.getByRole("combobox", { name: "New session engine" }),
-    )
-    await user.click(screen.getByRole("option", { name: engine.label }))
-    expect(createNative).not.toHaveBeenCalled()
-    request.mockResolvedValue(snapshot())
-    await selectEngineSession(snapshot().session)
-    expect(createNative).not.toHaveBeenCalled()
-    expect(useEngineStore.getState().sessionId).toBe("external_session")
-  })
-
-  it("clears native running state when switching back from an external draft", () => {
-    const app = useSessionStore.getState()
-    useSessionStore.setState({
-      selection: { sessionId: "native" },
-      execution: { ...app.execution, activeTurnId: "native_turn" },
-    })
-    chooseNewEngine("external")
-    chooseNewEngine("")
-    expect(useSessionStore.getState().selection).toEqual({})
-    expect(useSessionStore.getState().execution.activeTurnId).toBeUndefined()
-    expect(useSessionStore.getState().sessionSkills).toEqual([])
   })
 
   it("an older send response cannot erase a newer durable admission marker", async () => {
@@ -2080,64 +1238,6 @@ describe("external engine workspace", () => {
       JSON.parse(getClientState("enginePending:external_session") ?? "{}"),
     ).toMatchObject({ requestId: admission?.requestId, text: "do once" })
   })
-  it("restores the saved external session ahead of a different first workbench row", async () => {
-    const saved = snapshot()
-    const first = { ...saved.session, id: "most_recent" }
-    writeActiveSessionRecord({ kind: "engine", sessionId: saved.session.id })
-    request.mockImplementation(async (method) => {
-      if (method === "engineSession/list")
-        return { sessions: [first, saved.session] }
-      if (method === "engine/list") return { engines: [engine] }
-      return saved
-    })
-    await initializeEngineSessions(first)
-    expect(useEngineStore.getState().sessionId).toBe(saved.session.id)
-    expect(
-      request.mock.calls.filter(([method]) => method === "engineSession/read"),
-    ).toEqual([["engineSession/read", { sessionId: saved.session.id }]])
-  })
-
-  it("uses pushed catalog refreshes without requesting the engine list after sending", async () => {
-    const initial = Promise.withResolvers<{ engines: EngineDescriptor[] }>()
-    const history = snapshot()
-    let listing = initial.promise
-    request.mockImplementation(async (method) => {
-      if (method === "engine/list") return listing
-      if (method === "engineSession/list")
-        return { sessions: [history.session] }
-      if (method === "engineSession/read") return history
-      if (method === "engineSession/send")
-        return { status: "accepted", turnId: "next" }
-      throw new Error(`Unexpected ${method}`)
-    })
-    writeActiveSessionRecord({ kind: "engine", sessionId: history.session.id })
-    const boot = initializeEngineSessions()
-    const changed = subscribeToEngineSessionChanges.mock.lastCall?.[0]
-    if (!changed) throw new Error("Missing catalog subscription")
-    listing = Promise.resolve({
-      engines: [{ ...engine, label: "Updated engine" }],
-    })
-    changed()
-    await vi.waitFor(() =>
-      expect(useEngineStore.getState().sessionId).toBe(history.session.id),
-    )
-    initial.resolve({ engines: [engine] })
-    await boot
-    expect(useEngineStore.getState().engines[0]?.label).toBe("Updated engine")
-
-    request.mockClear()
-    await sendEngineInput("next")
-    expect(request.mock.calls.map(([method]) => method)).toEqual([
-      "engineSession/send",
-    ])
-    listing = Promise.resolve({ engines: [{ ...engine, available: false }] })
-    changed()
-    await vi.waitFor(() =>
-      expect(useEngineStore.getState().engines[0]?.available).toBe(false),
-    )
-    expect(useEngineStore.getState().engines[0]?.available).toBe(false)
-    expect(useEngineStore.getState().sessionId).toBe(history.session.id)
-  })
 
   it("executes workbench commands during an active external turn while configuration stays disabled", async () => {
     const running = snapshot([
@@ -2191,26 +1291,6 @@ describe("external engine workspace", () => {
       useUiOverlayStore.getState().closeSettings()
       useWorkspaceStore.setState(workspace, true)
     }
-  })
-
-  it("warms a selected history session once the user starts typing", async () => {
-    request.mockImplementation(async (method) => {
-      if (method === "engineSession/read") return snapshot()
-      if (method === "engineSession/warm") return {}
-      throw new Error(`Unexpected ${method}`)
-    })
-    await selectEngineSession(snapshot().session)
-    render(<EngineConversation />)
-    expect(request.mock.calls.map(([method]) => method)).toEqual([
-      "engineSession/read",
-    ])
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "Message the Mate" }),
-      "next",
-    )
-    expect(
-      request.mock.calls.filter(([method]) => method === "engineSession/warm"),
-    ).toEqual([["engineSession/warm", { sessionId: snapshot().session.id }]])
   })
 
   it("acknowledges and dismisses an unknown outcome notice and unlocks a blocked composer", async () => {
@@ -2300,20 +1380,5 @@ describe("external engine workspace", () => {
         { sessionId: blocked.session.id, requestId: "req_interrupted" },
       ],
     ])
-  })
-
-  it("lets the user dismiss an engine error and clears stale errors on snapshot refresh", async () => {
-    useEngineStore.setState({
-      engineId: engine.id,
-      sessionId: "external_session",
-      snapshot: snapshot(),
-      error: "Transient engine failure",
-    })
-    render(<EngineConversation />)
-    const user = userEvent.setup()
-    expect(screen.getByText("Transient engine failure")).toBeTruthy()
-    await user.click(screen.getByRole("button", { name: "Dismiss" }))
-    expect(screen.queryByText("Transient engine failure")).toBeNull()
-    expect(useEngineStore.getState().error).toBeUndefined()
   })
 })

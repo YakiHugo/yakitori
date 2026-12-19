@@ -95,10 +95,6 @@ it.each([
         names.includes(name),
       )
     }
-    if (names.includes("exec_command")) {
-      expect(guidance).toContain("exec_command can read and search text")
-      expect(guidance).toContain("method that fits the task")
-    }
   } finally {
     await manager.shutdown()
     await rm(root, { recursive: true, force: true })

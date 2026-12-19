@@ -1,12 +1,9 @@
-import { DatabaseSync } from "node:sqlite"
-import { SqliteSessionJournal } from "../../src/core/sqlite-session-journal.ts"
-import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
 import { strict as assert } from "node:assert"
 import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { StoredRolloutItem } from "../../src/core/rollout.ts"
+import type { AgentThread } from "../../src/core/agent-thread.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import type {
   SessionEvent,
@@ -29,6 +26,10 @@ import {
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { pngImageBytes } from "../fixtures/images.ts"
 import { createFauxProvider } from "../support/faux-provider.ts"
+import {
+  openTestSqliteThreadStore,
+  readJournal,
+} from "../support/sqlite-thread-store.ts"
 
 const testHome = vi.hoisted(() => ({ path: "" }))
 vi.mock("node:os", async (importOriginal) => ({
@@ -310,21 +311,25 @@ describe("durable Turn execution contracts", () => {
     const thread = await runtime.createThread()
     await thread.startIfIdle(input("wait", "ready_turn"))
     await entered.promise
-    await thread.interrupt("stop readiness")
-    const events = await throughTerminal(thread)
-    const before = await assertDurableTerminal(
-      runtime.root,
-      thread.id,
-      "ready_turn",
-      "interrupted",
-      events,
-    )
-    await expect(
-      readFile(join(runtime.root, "unexpected-effect")),
-    ).rejects.toMatchObject({ code: "ENOENT" })
-    release.resolve()
-    await runtime.manager.shutdown()
-    expect(await readJournal(runtime.root, thread.id)).toEqual(before)
+    let before: ReturnType<typeof readJournal>
+    try {
+      await thread.interrupt("stop readiness")
+      before = await assertDurableTerminal(
+        runtime.root,
+        thread.id,
+        "ready_turn",
+        "interrupted",
+        await throughTerminal(thread),
+      )
+      await expect(
+        readFile(join(runtime.root, "unexpected-effect")),
+      ).rejects.toMatchObject({ code: "ENOENT" })
+    } finally {
+      release.resolve()
+      await runtime.manager.shutdown()
+    }
+    await expectNoLateOutput(thread)
+    expect(readJournal(runtime.root, thread.id)).toEqual(before)
     expect(provider.callCount).toBe(1)
     await expect(
       readFile(join(runtime.root, "unexpected-effect")),
@@ -490,7 +495,7 @@ describe("durable Turn execution contracts", () => {
     const flush = runtime.store.flushThread.bind(runtime.store)
     vi.spyOn(runtime.store, "flushThread").mockImplementation(async (id) => {
       await flush(id)
-      const last = (await readJournal(runtime.root, id)).at(-1)?.item
+      const last = readJournal(runtime.root, id).at(-1)?.item
       if (
         last?.type === "turn_completed" &&
         last.turnId === "late_stream_turn"
@@ -522,6 +527,7 @@ describe("durable Turn execution contracts", () => {
       // Real journal bytes alone cannot prove the caller awaited the fsync barrier.
       expect(published).toBe(false)
     } finally {
+      release.resolve()
       releaseFlush.resolve()
     }
     const events = await terminal
@@ -535,23 +541,9 @@ describe("durable Turn execution contracts", () => {
     expect(journal.at(-1)?.item).toMatchObject({
       usage: { inputTokens: 7, outputTokens: 2 },
     })
-    release.resolve()
     await runtime.manager.shutdown()
-    expect(await readJournal(runtime.root, thread.id)).toEqual(journal)
-    const trailing: SessionEvent[] = []
-    for (;;) {
-      const event = await thread.nextEvent()
-      if (event === undefined) break
-      trailing.push(event)
-    }
-    expect(
-      trailing.filter(
-        (event) =>
-          event.type === "model.stream" ||
-          event.type === "turn.completed" ||
-          event.type === "turn.interrupted",
-      ),
-    ).toEqual([])
+    await expectNoLateOutput(thread)
+    expect(readJournal(runtime.root, thread.id)).toEqual(journal)
     expect(
       (
         await (
@@ -764,27 +756,24 @@ function input(text: string, submissionId: string): SubmitTurnInput {
   }
 }
 
-async function throughTerminal(thread: {
-  nextEvent(): Promise<SessionEvent | undefined>
-}) {
+const terminalEvents = ["turn.completed", "turn.interrupted", "turn.failed"]
+
+async function throughTerminal(thread: AgentThread) {
   const events: SessionEvent[] = []
   for (;;) {
     const event = await thread.nextEvent()
     assert(event !== undefined, "Session ended before its terminal event")
     events.push(event)
-    if (
-      ["turn.completed", "turn.interrupted", "turn.failed"].includes(event.type)
-    )
-      return events
+    if (terminalEvents.includes(event.type)) return events
   }
 }
 
-async function readJournal(
-  root: string,
-  rolloutId: string,
-): Promise<StoredRolloutItem[]> {
-  using db = new DatabaseSync(join(root, "sessions.sqlite"), { readOnly: true })
-  return [...new SqliteSessionJournal(db).read(rolloutId).rollout]
+async function expectNoLateOutput(thread: AgentThread) {
+  for (;;) {
+    const event = await thread.nextEvent()
+    if (event === undefined) return
+    expect(["model.stream", ...terminalEvents]).not.toContain(event.type)
+  }
 }
 
 async function assertDurableTerminal(
@@ -803,13 +792,7 @@ async function assertDurableTerminal(
   expect(
     events
       .filter((event) =>
-        [
-          "turn.started",
-          "turn.completed",
-          "turn.interrupted",
-          "turn.failed",
-          "session.error",
-        ].includes(event.type),
+        ["turn.started", ...terminalEvents, "session.error"].includes(event.type),
       )
       .map((event) => event.type),
   ).toEqual(
@@ -832,7 +815,7 @@ async function assertDurableTerminal(
     }),
   )
   // Inspect the actual bytes at publication time, before shutdown can flush anything.
-  const journal = await readJournal(root, rolloutId)
+  const journal = readJournal(root, rolloutId)
   const terminals = journal.filter(
     ({ item }) => item.type === "turn_completed" && item.turnId === turnId,
   )

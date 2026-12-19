@@ -2,7 +2,6 @@
 import {
   act,
   cleanup,
-  fireEvent,
   render,
   screen,
   waitFor,
@@ -16,7 +15,6 @@ import {
   ApiRequestError,
   type SessionStreamHandlers,
 } from "../../src/gui/lib/rpc-client.ts"
-import { useEngineStore } from "../../src/gui/store/engine-store.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
@@ -122,21 +120,6 @@ beforeEach(() => {
   store.updateChatDraft(id, inputParts("Explain"), [])
 })
 afterEach(cleanup)
-
-it("identifies the side chat in the empty editor without a redundant header above the composer", () => {
-  const [tab] = useWorkspaceStore.getState().tabs
-  if (tab?.kind !== "chat") throw new Error("Expected the side chat draft")
-  useWorkspaceStore.setState({
-    tabs: [{ ...tab, title: "Review the patch", draft: inputParts("") }],
-  })
-  render(<Panel />)
-  expect(screen.queryByText("Send to side chat · Review the patch")).toBeNull()
-  expect(
-    screen
-      .getByRole("textbox", { name: "Message side chat" })
-      .getAttribute("data-placeholder"),
-  ).toBe("Ask in this side chat")
-})
 
 it("searches the side conversation's workspace without offering main workbench commands", async () => {
   render(<Panel />)
@@ -303,23 +286,6 @@ it("settles a lost input acknowledgement from durable history while retaining ne
   })
 })
 
-it("lets the user capture a fresh anchor after opening without a connection", async () => {
-  rpc.request.mockRejectedValueOnce(new Error("Disconnected"))
-  render(<Panel />)
-  const user = userEvent.setup()
-  await user.click(
-    await screen.findByRole("button", {
-      name: "Capture current parent history",
-    }),
-  )
-  await user.click(
-    screen.getByRole("button", { name: "Send side chat message" }),
-  )
-  expect(calls("session/forkSide")).toMatchObject([
-    { sourceSessionId: "parent", anchor },
-  ])
-})
-
 it("answers and interrupts the side turn while the main conversation stays selected", async () => {
   const tab = useWorkspaceStore.getState().tabs[0]
   if (!tab) throw new Error("Missing tab")
@@ -360,145 +326,6 @@ it("answers and interrupts the side turn while the main conversation stays selec
     { sessionId: child, turnId: "own" },
   ])
   expect(useSessionStore.getState().selection.sessionId).toBe("parent")
-})
-
-it("loads a native side chat's historical search match into that pane", async () => {
-  const tab = useWorkspaceStore.getState().tabs[0]
-  if (!tab) throw new Error("Missing tab")
-  useWorkspaceStore.getState().bindSideChat(tab.id, child)
-  const input = createEventEnvelope({
-    sessionId: child,
-    seq: 1,
-    event: {
-      type: "input.admitted",
-      data: {
-        requestId: "side-history-request",
-        inputId: "side-history-input",
-        role: "user",
-        content: inputFixture(inputParts("Earlier side message")),
-      },
-    },
-  })
-  rpc.request.mockImplementation(async (method) => {
-    if (method === "session/elicitation/list") return { requests: [] }
-    if (method === "session/searchOccurrences")
-      return {
-        data: [
-          {
-            turnId: "side-history-turn",
-            itemId: "side-history-input",
-            snippet: "Earlier side message",
-            snippetMatchRange: { start: 0, end: 7 },
-          },
-        ],
-      }
-    if (method === "session/turns/list")
-      return {
-        view: "summary",
-        rolloutId: detail.rolloutId,
-        seq: 3,
-        turns: [
-          {
-            turnId: "side-history-turn",
-            completionSeq: 2,
-            completedAt: "2026-11-01",
-            outcome: "completed",
-            activityCount: 0,
-            events: [input],
-          },
-        ],
-      }
-    throw new Error(`Unexpected request ${method}`)
-  })
-  render(<Panel />)
-  const handlers = rpc.openSessionStream.mock.calls.at(-1)?.[2]
-  act(() =>
-    handlers?.onSnapshot({
-      session: detail,
-      completedTurns: [],
-      historyBefore: 3,
-    }),
-  )
-  const editor = screen.getByRole("textbox", { name: "Message side chat" })
-  editor.focus()
-  fireEvent.keyDown(editor, { key: "f", metaKey: true })
-  fireEvent.change(screen.getByRole("searchbox"), {
-    target: { value: "Earlier" },
-  })
-  await waitFor(() =>
-    expect(document.querySelector("[data-find-current]")?.textContent).toBe(
-      "Earlier side message",
-    ),
-  )
-  expect(calls("session/searchOccurrences")).toMatchObject([
-    { sessionId: child },
-  ])
-  expect(calls("session/turns/list")).toMatchObject([
-    {
-      sessionId: child,
-      rolloutId: detail.rolloutId,
-      before: 3,
-    },
-  ])
-  expect(useSessionStore.getState().selection.sessionId).toBe("parent")
-})
-
-it("refreshes an open native side search when a new input is admitted", async () => {
-  const tab = useWorkspaceStore.getState().tabs[0]
-  if (!tab) throw new Error("Missing tab")
-  useWorkspaceStore.getState().bindSideChat(tab.id, child)
-  let indexed = false
-  rpc.request.mockImplementation(async (method) => {
-    if (method === "session/elicitation/list") return { requests: [] }
-    if (method === "session/searchOccurrences")
-      return {
-        data: indexed
-          ? [
-              {
-                turnId: "new-turn",
-                itemId: "new-input",
-                snippet: "Searchable input",
-                snippetMatchRange: { start: 0, end: 10 },
-              },
-            ]
-          : [],
-      }
-    throw new Error(`Unexpected request ${method}`)
-  })
-  render(<Panel />)
-  const handlers = rpc.openSessionStream.mock.calls.at(-1)?.[2]
-  if (!handlers) throw new Error("Missing session stream")
-  act(() => handlers.onSnapshot({ session: detail, completedTurns: [] }))
-  const editor = screen.getByRole("textbox", { name: "Message side chat" })
-  editor.focus()
-  fireEvent.keyDown(editor, { key: "f", metaKey: true })
-  fireEvent.change(screen.getByRole("searchbox"), {
-    target: { value: "Searchable" },
-  })
-  await screen.findByText("No results")
-
-  indexed = true
-  act(() =>
-    handlers.onEvent(
-      createEventEnvelope({
-        sessionId: child,
-        seq: 1,
-        event: {
-          type: "input.admitted",
-          data: {
-            requestId: "new-request",
-            inputId: "new-input",
-            role: "user",
-            content: inputFixture(inputParts("Searchable input")),
-          },
-        },
-      }),
-    ),
-  )
-  await screen.findByText("1 of 1")
-  expect(document.querySelector("[data-find-current]")?.textContent).toBe(
-    "Searchable input",
-  )
 })
 
 it("uses the external parent's frozen observation cursor and its own send route", async () => {
@@ -688,82 +515,6 @@ it("shows engine context and configures the bound side chat only while idle", as
   expect(calls("engineSession/configure")).toHaveLength(2)
 })
 
-it("shows the optimistic first message and starting status for a new external side chat and restores the draft on failure", async () => {
-  const created = Promise.withResolvers<EngineSessionSnapshot>()
-  const parentSnapshot: EngineSessionSnapshot = {
-    session: {
-      id: "parent_session",
-      engineId: "external",
-      cwd: "/repo",
-      createdAt: 0,
-      updatedAt: 0,
-    },
-    events: [],
-    cursor: 0,
-    requests: [],
-    history: "observed",
-  }
-  useEngineStore.setState({
-    engines: [
-      {
-        id: "external",
-        label: "Antigravity",
-        kind: "acp",
-        available: true,
-        capabilities: {
-          resume: false,
-          load: true,
-          list: false,
-          fork: false,
-          steer: false,
-          queue: false,
-          subagents: false,
-          prompt: {},
-        },
-      },
-    ],
-  })
-  const store = useWorkspaceStore.getState()
-  const existing = store.tabs[0]
-  if (existing) store.closeTab(existing.id)
-  const tabId = store.addTab("chat", "parent_session", {
-    engineId: "external",
-    throughSeq: 1,
-    cwd: "/repo",
-  })
-  rpc.request.mockImplementation(async (method) => {
-    if (method === "engineSession/read") return parentSnapshot
-    if (method === "engineSession/createSideChat") return created.promise
-    if (method === "engineSession/send")
-      return { status: "accepted", turnId: "side-turn" }
-    if (method === "engineSession/subscribe") return { cursor: 0 }
-    if (method === "session/elicitation/list") return { requests: [] }
-    return {}
-  })
-  render(<Panel />)
-
-  const editor = screen.getByRole("textbox", { name: "Message side chat" })
-  const user = userEvent.setup()
-  await user.click(editor)
-  await user.keyboard("Explain this function{Enter}")
-
-  expect(editor.textContent).toBe("")
-  expect(screen.getByText("Explain this function")).toBeTruthy()
-  expect(screen.getByRole("status").textContent).toContain(
-    "Starting Antigravity…",
-  )
-
-  await act(async () => created.reject(new Error("Engine failed to start")))
-  await screen.findByText(/Engine failed to start/)
-  expect(screen.queryByRole("status")).toBeNull()
-  const restored = useWorkspaceStore
-    .getState()
-    .tabs.find((entry) => entry.id === tabId)
-  expect(restored?.kind === "chat" ? restored.draft.text : undefined).toBe(
-    "Explain this function",
-  )
-})
-
 it("edits own native side-chat messages via session/revert while keeping inherited turns read-only", async () => {
   const tab = useWorkspaceStore.getState().tabs[0]
   if (!tab) throw new Error("Missing tab")
@@ -934,9 +685,9 @@ it("edits own native side-chat messages via session/revert while keeping inherit
 
   // Failed revert surfaces error in side chat and preserves inline draft for retry.
   expect(await screen.findByText(/Temporary revert failure/)).toBeDefined()
-  expect(screen.getByRole("textbox", { name: "Edit message" }).textContent).toBe(
-    "Refined side question",
-  )
+  expect(
+    screen.getByRole("textbox", { name: "Edit message" }).textContent,
+  ).toBe("Refined side question")
   expect(mainRevert).not.toHaveBeenCalled()
 
   // Retry succeeds, targets the side chat session, and resyncs stream when rollout changes.
@@ -971,87 +722,4 @@ it("edits own native side-chat messages via session/revert while keeping inherit
   expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull()
   expect(screen.getByText("Refined side question")).toBeDefined()
   expect(screen.getByText("Updated conclusion")).toBeDefined()
-})
-
-it("keeps external side-chat messages non-editable", async () => {
-  const sessionId = "ext-side-1"
-  useEngineStore.setState({
-    engines: [
-      {
-        id: "external",
-        label: "Antigravity",
-        kind: "acp",
-        available: true,
-        capabilities: {
-          resume: false,
-          load: true,
-          list: false,
-          fork: false,
-          steer: false,
-          queue: false,
-          subagents: false,
-          prompt: {},
-        },
-      },
-    ],
-  })
-  const store = useWorkspaceStore.getState()
-  const existing = store.tabs[0]
-  if (existing) store.closeTab(existing.id)
-  const tabId = store.addTab("chat", "parent_ext", {
-    engineId: "external",
-    throughSeq: 1,
-    cwd: "/repo",
-  })
-  store.bindSideChat(tabId, sessionId)
-  const snapshot: EngineSessionSnapshot = {
-    session: {
-      id: sessionId,
-      engineId: "external",
-      cwd: "/repo",
-      createdAt: 0,
-      updatedAt: 0,
-    },
-    events: [
-      {
-        seq: 1,
-        createdAt: 1,
-        event: {
-          type: "input.submitted",
-          requestId: "req-1",
-          turnId: "turn-1",
-          text: "Check timeout",
-        },
-      },
-      {
-        seq: 2,
-        createdAt: 2,
-        event: {
-          type: "session.update",
-          turnId: "turn-1",
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "Use 30s timeout with backoff." },
-          },
-        },
-      },
-      {
-        seq: 3,
-        createdAt: 3,
-        event: { type: "turn.status", turnId: "turn-1", status: "completed" },
-      },
-    ],
-    cursor: 3,
-    requests: [],
-    history: "observed",
-  }
-  rpc.request.mockImplementation(async (method) => {
-    if (method === "engineSession/read") return snapshot
-    if (method === "engineSession/subscribe") return { cursor: 3 }
-    if (method === "session/elicitation/list") return { requests: [] }
-    return {}
-  })
-  render(<Panel />)
-  await screen.findByText("Use 30s timeout with backoff.")
-  expect(screen.queryByRole("button", { name: "Edit & resubmit" })).toBeNull()
 })

@@ -5,7 +5,10 @@ import { join } from "node:path"
 import Anthropic from "@anthropic-ai/sdk"
 import { afterEach, describe, expect, it } from "vitest"
 import { ContextManager } from "../../src/core/context-manager.ts"
-import { openTestSqliteThreadStore } from "../support/sqlite-thread-store.ts"
+import {
+  openTestSqliteThreadStore,
+  readJournal,
+} from "../support/sqlite-thread-store.ts"
 import { SqliteThreadStore } from "../../src/core/sqlite-thread-store.ts"
 import type {
   ResponseItemEnvelope,
@@ -493,6 +496,7 @@ describe("SqliteThreadStore", () => {
       throughSeq: 2,
       records: [{ seq: 1, item }],
     })
+    expect(readJournal(root, id)[1]?.item).toEqual(item)
     const reopened = await openTestSqliteThreadStore(root)
     expect((await reopened.readThread(id))?.rollout[1]?.item).toEqual(item)
     await reopened.close()

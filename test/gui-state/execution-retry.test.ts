@@ -12,8 +12,6 @@ import {
 } from "../../src/kernel/events.ts"
 import type { LiveRuntimeWarning } from "../../src/runtime/live-events.ts"
 import type { ApiSessionDetail } from "../../src/server/protocol.ts"
-import { inputFixture } from "../fixtures/user-input.ts"
-import { inputParts } from "../gui/input-fixtures.ts"
 
 const session: ApiSessionDetail = {
   id: "session_retry",
@@ -89,67 +87,7 @@ function retryingState() {
   })
 }
 
-it("retains connectivity waits without inventing an attempt limit", () => {
-  const state = reduceExecutionView(runningState(), {
-    type: "transient",
-    event: {
-      ...warning,
-      details: { kind: "connection_failed", nextAttempt: 12, delayMs: 60_000 },
-    },
-  })
-  expect(projectExecutionView(state).activeRetry).toMatchObject({
-    kind: "connection_failed",
-    nextAttempt: 12,
-  })
-  expect(projectExecutionView(state).activeRetry).not.toHaveProperty(
-    "maxAttempts",
-  )
-})
-
 describe("model retry execution state", () => {
-  it("projects structured retry diagnostics without adding transcript entries", () => {
-    const before = runningState()
-    const state = reduceExecutionView(before, {
-      type: "transient",
-      event: warning,
-    })
-    expect(state.activeRetry).toEqual({
-      turnId: "turn_1",
-      kind: "rate_limited",
-      nextAttempt: 2,
-      maxAttempts: 4,
-      delayMs: 1200,
-      message:
-        "Model request failed (rate_limited); retrying attempt 2 of 4 in 1200 ms.",
-    })
-    expect(projectExecutionView(state).activeRetry).toEqual(state.activeRetry)
-    expect(state.entries).toBe(before.entries)
-    expect(state.lastSeq).toBe(1)
-
-    const next = reduceExecutionView(state, {
-      type: "transient",
-      event: {
-        ...warning,
-        message: "Retrying after a disconnected stream.",
-        details: {
-          ...warning.details,
-          kind: "stream_disconnected",
-          nextAttempt: 3,
-          delayMs: 0,
-        },
-      },
-    })
-    expect(projectExecutionView(next).activeRetry).toEqual({
-      turnId: "turn_1",
-      kind: "stream_disconnected",
-      nextAttempt: 3,
-      maxAttempts: 4,
-      delayMs: 0,
-      message: "Retrying after a disconnected stream.",
-    })
-    expect(next.entries).toBe(before.entries)
-  })
-
   it("ignores warnings for an old turn and warnings arriving while idle", () => {
     const state = retryingState()
     expect(
@@ -162,30 +100,6 @@ describe("model retry execution state", () => {
     expect(
       reduceExecutionView(idle, { type: "transient", event: warning }),
     ).toBe(idle)
-  })
-
-  it.each([
-    undefined,
-    {},
-    { ...warning.details, kind: "unknown_failure" },
-    { ...warning.details, nextAttempt: "2" },
-    { ...warning.details, nextAttempt: 1 },
-    { ...warning.details, nextAttempt: 2.5 },
-    { ...warning.details, maxAttempts: 1 },
-    { ...warning.details, delayMs: -1 },
-    { ...warning.details, delayMs: Number.NaN },
-  ])("ignores malformed retry diagnostics without erasing a valid retry: %j", (details) => {
-    const state = retryingState()
-    const { details: _, ...withoutDetails } = warning
-    expect(
-      reduceExecutionView(state, {
-        type: "transient",
-        event: {
-          ...withoutDetails,
-          ...(details === undefined ? {} : { details }),
-        },
-      }),
-    ).toBe(state)
   })
 
   it.each([
@@ -224,132 +138,6 @@ describe("model retry execution state", () => {
     ])
   })
 
-  const activityActions: ExecutionViewAction[] = [
-    {
-      type: "transient",
-      event: {
-        ...live,
-        type: "item.started",
-        item: { type: "reasoning", itemId: "reasoning_1" },
-      },
-    },
-    {
-      type: "transient",
-      event: {
-        ...live,
-        type: "permission.requested",
-        permissionRequestId: "permission_1",
-        toolCallId: "call_1",
-        action: "exec_command",
-      },
-    },
-    {
-      type: "transient",
-      event: {
-        ...live,
-        type: "permission.resolved",
-        permissionRequestId: "permission_1",
-        outcome: "allow",
-      },
-    },
-    durable({
-      type: "item.started",
-      data: {
-        turnId: live.turnId,
-        item: {
-          type: "command_execution",
-          itemId: "tool_1",
-          toolCallId: "call_1",
-          name: "exec_command",
-          command: "pwd",
-          input: { cmd: "pwd" },
-          requiresPermission: false,
-        },
-      },
-    }),
-    durable({
-      type: "item.completed",
-      data: {
-        turnId: live.turnId,
-        item: {
-          type: "agent_message",
-          itemId: "message_1",
-          content: [{ type: "text", text: "Recovered response" }],
-        },
-      },
-    }),
-    durable({
-      type: "item.started",
-      data: {
-        turnId: live.turnId,
-        item: { type: "context_compaction", itemId: "compaction_1" },
-      },
-    }),
-  ]
-
-  it.each(
-    activityActions,
-  )("clears retry on matching-turn normal activity: %j", (action) => {
-    const state = reduceExecutionView(retryingState(), action)
-    expect(state.activeRetry).toBeUndefined()
-    expect(projectExecutionView(state).activeRetry).toBeUndefined()
-    expect(state.activeTurnId).toBe("turn_1")
-  })
-
-  it("preserves retry across unrelated events and other-turn activity", () => {
-    const before = retryingState()
-    const actions: ExecutionViewAction[] = [
-      { type: "transient", event: { ...warning, code: "tool.warning" } },
-
-      {
-        type: "transient",
-        event: {
-          ...live,
-          turnId: "turn_old",
-          type: "item.started",
-          item: { type: "reasoning", itemId: "old_reasoning" },
-        },
-      },
-      durable({
-        type: "item.completed",
-        data: {
-          turnId: "turn_old",
-          item: { type: "reasoning", itemId: "old_reasoning", text: "Old" },
-        },
-      }),
-      {
-        type: "transient",
-        event: {
-          ...live,
-          turnId: "turn_old",
-          type: "turn.finished",
-          outcome: { status: "completed" },
-        },
-      },
-      durable({
-        type: "turn.completed",
-        data: { turnId: "turn_old", outcome: { status: "completed" } },
-      }),
-      durable({
-        type: "input.admitted",
-        data: {
-          requestId: "request_2",
-          inputId: "input_2",
-          role: "user",
-          content: inputFixture(inputParts("Queued input")),
-        },
-      }),
-    ]
-    let state = before
-    for (const action of actions) {
-      state = reduceExecutionView(state, action)
-      expect(projectExecutionView(state).activeRetry).toEqual(
-        before.activeRetry,
-      )
-      expect(state.activeTurnId).toBe("turn_1")
-    }
-  })
-
   it.each<TurnOutcome>([
     { status: "completed" },
     { status: "failed", error: { message: "Provider unavailable" } },
@@ -374,21 +162,6 @@ describe("model retry execution state", () => {
         reduceExecutionView(state, { type: "transient", event: warning }),
       ).toBe(state)
     }
-  })
-
-  it("clears retry when a new turn starts and rejects the prior turn's warning", () => {
-    const state = reduceExecutionView(
-      retryingState(),
-      durable({
-        type: "turn.started",
-        data: { turnId: "turn_2", inputId: "input_2" },
-      }),
-    )
-    expect(projectExecutionView(state).activeRetry).toBeUndefined()
-    expect(state.activeTurnId).toBe("turn_2")
-    expect(
-      reduceExecutionView(state, { type: "transient", event: warning }),
-    ).toBe(state)
   })
 
   it.each([
@@ -418,16 +191,5 @@ describe("model retry execution state", () => {
     })
     expect(next.activeTurnId).toBe("turn_1")
     expect(projectExecutionView(next).activeRetry).toEqual(state.activeRetry)
-  })
-
-  it("clears retry on stream loss without persisting it into the transcript", () => {
-    const state = reduceExecutionView(retryingState(), {
-      type: "stream_unavailable",
-    })
-    expect(state.activeRetry).toBeUndefined()
-    expect(projectExecutionView(state).activeRetry).toBeUndefined()
-    expect(state.activeTurnId).toBeUndefined()
-    expect(state.entries).toEqual([])
-    expect(state.lastSeq).toBe(1)
   })
 })

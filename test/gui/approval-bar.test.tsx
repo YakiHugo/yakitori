@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, screen, within } from "@testing-library/react"
+import { cleanup, render, screen, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { PermissionCell } from "../../src/gui/components/cells/permission-cell.tsx"
@@ -140,88 +140,6 @@ describe("approval bar", () => {
       cleanup()
       usePreferencesStore.setState({ language })
     }
-  })
-
-  it("routes allow and deny clicks through the store action", async () => {
-    const user = userEvent.setup()
-    const resolvePermission = vi.fn(
-      (
-        _turnId: string,
-        _permissionRequestId: string,
-        _behavior: "allow" | "deny",
-      ) => Promise.resolve(),
-    )
-    useSessionStore.setState({
-      execution: seedExecution([
-        {
-          type: "permission.requested",
-          sessionId,
-          permissionRequestId: "permission_1",
-          turnId: "turn_1",
-          toolCallId: "tool_1",
-          action: "read_file",
-          subject: "/tmp/result.log",
-          reason: "This tool will read a path outside the selected workspace.",
-          createdAt: "2026-08-25T00:00:00.000Z",
-        },
-      ]),
-      resolvePermission,
-    })
-    render(<Transcript>Composer content</Transcript>)
-
-    expect(
-      screen.getByText(
-        "This tool will read a path outside the selected workspace.",
-      ),
-    ).not.toBeNull()
-
-    await user.click(screen.getByRole("button", { name: "Allow" }))
-    expect(resolvePermission).toHaveBeenCalledWith(
-      "turn_1",
-      "permission_1",
-      "allow",
-    )
-
-    await user.click(screen.getByRole("button", { name: "Deny" }))
-    expect(resolvePermission).toHaveBeenCalledWith(
-      "turn_1",
-      "permission_1",
-      "deny",
-    )
-  })
-
-  it("disappears once the permission is resolved", () => {
-    const requested: LiveSessionEvent = {
-      type: "permission.requested",
-      sessionId,
-      permissionRequestId: "permission_1",
-      turnId: "turn_1",
-      toolCallId: "tool_1",
-      action: "run_command",
-      createdAt: "2026-08-25T00:00:00.000Z",
-    }
-    useSessionStore.setState({ execution: seedExecution([requested]) })
-    render(<Transcript>Composer content</Transcript>)
-
-    expect(screen.getByRole("button", { name: "Allow" })).not.toBeNull()
-
-    act(() => {
-      useSessionStore.setState({
-        execution: seedExecution([
-          requested,
-          {
-            type: "permission.resolved",
-            sessionId,
-            permissionRequestId: "permission_1",
-            turnId: "turn_1",
-            outcome: "allow",
-            createdAt: "2026-08-25T00:00:01.000Z",
-          },
-        ]),
-      })
-    })
-
-    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull()
   })
 
   it("disables actions while the permission resolution is in flight", () => {

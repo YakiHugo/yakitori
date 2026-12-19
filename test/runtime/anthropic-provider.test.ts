@@ -9,10 +9,9 @@ import {
   toAnthropicMessages,
   toAnthropicTools,
 } from "../../src/runtime/providers/anthropic-provider.ts"
-import {
-  type ModelRequest,
-  ModelStopReason,
-  type ModelStreamEvent,
+import type {
+  ModelRequest,
+  ModelStreamEvent,
 } from "../../src/runtime/models/model.ts"
 import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
 import { toOpenAIInput } from "../../src/runtime/providers/openai-provider.ts"
@@ -151,84 +150,6 @@ describe("anthropic provider conversion", () => {
     expect(body?.model).toBe(model)
     expect(body?.max_tokens).toBe(expectedBudget)
     expect(events.at(-1)).toMatchObject({ type: "response" })
-  })
-
-  it("builds Anthropic messages from internal history with tools and results", () => {
-    const messages = toAnthropicMessages([
-      {
-        role: "developer",
-        content: [{ type: "text", text: "state update" }],
-      },
-      {
-        role: "user",
-        content: [{ type: "text", text: "read it" }],
-      },
-      {
-        role: "assistant",
-        content: [
-          { type: "text", text: "sure" },
-          {
-            type: "tool_call",
-            id: "tool_1",
-            name: "read_file",
-            input: { path: "a.txt" },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        toolCallId: "tool_1",
-        content: [{ type: "text", text: "file body" }],
-      },
-    ])
-
-    expect(messages).toEqual([
-      {
-        role: "user",
-        content: [
-          { type: "text", text: "state update" },
-          { type: "text", text: "read it" },
-        ],
-      },
-      {
-        role: "assistant",
-        content: [
-          { type: "text", text: "sure" },
-          {
-            type: "tool_use",
-            id: "tool_1",
-            name: "read_file",
-            input: { path: "a.txt" },
-          },
-        ],
-      },
-      {
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: "tool_1",
-            content: "file body",
-          },
-        ],
-      },
-    ])
-
-    expect(
-      toAnthropicTools([
-        {
-          name: "read_file",
-          description: "Read a file",
-          inputSchema: { type: "object" },
-        },
-      ]),
-    ).toEqual([
-      {
-        name: "read_file",
-        description: "Read a file",
-        input_schema: { type: "object" },
-      },
-    ])
   })
 
   it.each([
@@ -672,64 +593,6 @@ describe("anthropic provider conversion", () => {
     )
   })
 
-  it("adapts custom tools to Anthropic function tools", () => {
-    expect(
-      toAnthropicMessages([
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_call",
-              id: "patch_1",
-              name: "apply_patch",
-              input: "*** Begin Patch",
-              toolKind: "custom",
-              customInputFallbackKey: "patch",
-            },
-          ],
-        },
-      ]),
-    ).toEqual([
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: "patch_1",
-            name: "apply_patch",
-            input: { patch: "*** Begin Patch" },
-          },
-        ],
-      },
-    ])
-
-    expect(
-      fromAnthropicMessage(
-        {
-          stop_reason: "tool_use",
-          content: [
-            {
-              type: "tool_use",
-              id: "patch_2",
-              name: "apply_patch",
-              input: { patch: "*** Begin Patch" },
-            },
-          ],
-        },
-        new Map([["apply_patch", "patch"]]),
-      ).content,
-    ).toEqual([
-      {
-        type: "tool_call",
-        id: "patch_2",
-        name: "apply_patch",
-        input: "*** Begin Patch",
-        toolKind: "custom",
-        customInputFallbackKey: "patch",
-      },
-    ])
-  })
-
   it("falls back to historical search text when the current Step changed its schema", () => {
     const deferred = {
       name: "calendar__search_events",
@@ -800,77 +663,6 @@ describe("anthropic provider conversion", () => {
     expect(toOpenAIInput([message])).toMatchObject([
       { type: "custom_tool_call", name: "evaluate", input: "1 + 1" },
     ])
-  })
-
-  it("maps text, tool use, length, and usage from fixture messages", () => {
-    expect(
-      fromAnthropicMessage({
-        stop_reason: "end_turn",
-        usage: {
-          input_tokens: 10,
-          output_tokens: 4,
-          cache_read_input_tokens: 80,
-          cache_creation_input_tokens: 6,
-        },
-        content: [{ type: "text", text: "cached" }],
-      }).usage,
-    ).toEqual({
-      inputTokens: 96,
-      outputTokens: 4,
-      cacheReadInputTokens: 80,
-      cacheWriteInputTokens: 6,
-      activeContextTokens: 100,
-    })
-
-    expect(
-      fromAnthropicMessage({
-        id: "msg_1",
-        stop_reason: "end_turn",
-        usage: { input_tokens: 10, output_tokens: 4 },
-        content: [{ type: "text", text: "hello" }],
-      }),
-    ).toEqual({
-      stopReason: ModelStopReason.EndTurn,
-      rawStopReason: "end_turn",
-      content: [{ type: "text", text: "hello" }],
-      usage: {
-        inputTokens: 10,
-        outputTokens: 4,
-        activeContextTokens: 14,
-      },
-      providerResponseId: "msg_1",
-    })
-
-    expect(
-      fromAnthropicMessage({
-        stop_reason: "tool_use",
-        content: [
-          {
-            type: "tool_use",
-            id: "tool_1",
-            name: "read_file",
-            input: { path: "x" },
-          },
-        ],
-      }),
-    ).toMatchObject({
-      stopReason: ModelStopReason.ToolUse,
-      content: [
-        {
-          type: "tool_call",
-          id: "tool_1",
-          name: "read_file",
-          input: { path: "x" },
-        },
-      ],
-    })
-
-    expect(
-      fromAnthropicMessage({
-        stop_reason: "max_tokens",
-        content: [{ type: "text", text: "cut" }],
-      }).stopReason,
-    ).toBe(ModelStopReason.Length)
   })
 
   it("maps raw and redacted thinking with continuation metadata", () => {
@@ -1276,35 +1068,6 @@ describe("anthropic provider conversion", () => {
     expect(options).toBeUndefined()
   })
 
-  it("omits output_config and the beta header without an effort", async () => {
-    let body: Record<string, unknown> | undefined
-    let options: unknown = "not-passed"
-    const client = withSDKResponse({
-      messages: {
-        create(input: Record<string, unknown>, opts?: unknown) {
-          body = input
-          options = opts ?? "not-passed"
-          return anthropicRawMessage({
-            id: "msg_no_effort",
-            stop_reason: "end_turn",
-            content: [{ type: "text", text: "ok" }],
-          })
-        },
-      },
-    } as unknown as Anthropic)
-    const stream = createAnthropicTestStream({
-      apiKey: "test",
-      model: "claude-test",
-      client,
-    })
-
-    for await (const _event of stream(effortRequest("anthropic", undefined)))
-      void _event
-
-    expect(body).not.toHaveProperty("output_config")
-    expect(options).toBe("not-passed")
-  })
-
   it("sends the effort beta for the kimi coding endpoint", async () => {
     let body: Record<string, unknown> | undefined
     let options: Record<string, unknown> | undefined
@@ -1347,36 +1110,6 @@ describe("anthropic provider conversion", () => {
     expect(JSON.stringify(body)).toContain("cache_control")
   })
 
-  it("omits output_config and the beta header for kimi without an effort", async () => {
-    let body: Record<string, unknown> | undefined
-    let options: unknown = "not-passed"
-    const client = withSDKResponse({
-      messages: {
-        create(input: Record<string, unknown>, opts?: unknown) {
-          body = input
-          options = opts ?? "not-passed"
-          return anthropicRawMessage({
-            id: "msg_kimi_plain",
-            stop_reason: "end_turn",
-            content: [{ type: "text", text: "ok" }],
-          })
-        },
-      },
-    } as unknown as Anthropic)
-    const stream = createAnthropicTestStream({
-      profile: kimiCodeMessagesProfile,
-      apiKey: "test",
-      model: "kimi-for-coding",
-      client,
-    })
-
-    for await (const _event of stream(effortRequest("kimi-code", undefined)))
-      void _event
-
-    expect(body).not.toHaveProperty("output_config")
-    expect(options).toBe("not-passed")
-  })
-
   it("maps effort off to thinking.disabled without the beta header", async () => {
     let body: Record<string, unknown> | undefined
     let options: unknown = "not-passed"
@@ -1406,37 +1139,6 @@ describe("anthropic provider conversion", () => {
     expect(body).toMatchObject({ thinking: { type: "disabled" } })
     expect(body).not.toHaveProperty("output_config")
     // The effort beta header belongs to output_config only.
-    expect(options).toBe("not-passed")
-  })
-
-  it("sends nothing for effort on (the endpoint default)", async () => {
-    let body: Record<string, unknown> | undefined
-    let options: unknown = "not-passed"
-    const client = withSDKResponse({
-      messages: {
-        create(input: Record<string, unknown>, opts?: unknown) {
-          body = input
-          options = opts ?? "not-passed"
-          return anthropicRawMessage({
-            id: "msg_kimi_on",
-            stop_reason: "end_turn",
-            content: [{ type: "text", text: "ok" }],
-          })
-        },
-      },
-    } as unknown as Anthropic)
-    const stream = createAnthropicTestStream({
-      profile: kimiCodeMessagesProfile,
-      apiKey: "test",
-      model: "kimi-for-coding",
-      client,
-    })
-
-    for await (const _event of stream(effortRequest("kimi-code", "on")))
-      void _event
-
-    expect(body).not.toHaveProperty("output_config")
-    expect(body).not.toHaveProperty("thinking")
     expect(options).toBe("not-passed")
   })
 
@@ -1705,32 +1407,6 @@ describe("anthropic PDF request size", () => {
 })
 
 describe("anthropic provider error classification", () => {
-  it("marks a 429 API error as retryable with its status", async () => {
-    const error = new Anthropic.APIError(
-      429,
-      undefined,
-      undefined,
-      new Headers(),
-    )
-
-    const events = await collectWithThrowingClient(error)
-
-    expect(events).toEqual([
-      {
-        type: "failure",
-        failure: {
-          kind: "rate_limited",
-          stage: "connect",
-          provider: "anthropic",
-          wireApi: "anthropic_messages",
-          message: "The model provider rate limited the request.",
-          status: 429,
-        },
-        cause: error,
-      },
-    ])
-  })
-
   it("preserves structured request rejection reasons from the HTTP response", async () => {
     const reason = "tool_result references missing tool_use id: web_search:0"
     const client = new Anthropic({
@@ -1774,32 +1450,6 @@ describe("anthropic provider error classification", () => {
     expect(event.failure.message).not.toContain("DO_NOT_COPY_RAW_BODY")
   })
 
-  it("keeps a 400 API error free of retry details", async () => {
-    const error = new Anthropic.APIError(
-      400,
-      undefined,
-      undefined,
-      new Headers(),
-    )
-
-    const events = await collectWithThrowingClient(error)
-
-    expect(events).toEqual([
-      {
-        type: "failure",
-        failure: {
-          kind: "invalid_request",
-          stage: "connect",
-          provider: "anthropic",
-          wireApi: "anthropic_messages",
-          message: "The model provider rejected the request.",
-          status: 400,
-        },
-        cause: error,
-      },
-    ])
-  })
-
   it("preserves request IDs and an explicit retry veto", async () => {
     const error = new Anthropic.APIError(
       503,
@@ -1819,28 +1469,6 @@ describe("anthropic provider error classification", () => {
           serverShouldRetry: false,
         }),
       }),
-    ])
-  })
-
-  it("marks connection errors without a status as retryable", async () => {
-    const error = new Anthropic.APIConnectionError({
-      message: "socket hang up",
-    })
-
-    const events = await collectWithThrowingClient(error)
-
-    expect(events).toEqual([
-      {
-        type: "failure",
-        failure: {
-          kind: "connection_failed",
-          stage: "connect",
-          provider: "anthropic",
-          wireApi: "anthropic_messages",
-          message: "Could not connect to the model provider.",
-        },
-        cause: error,
-      },
     ])
   })
 

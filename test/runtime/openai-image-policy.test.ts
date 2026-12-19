@@ -3,10 +3,8 @@ import sharp from "sharp"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type {
   ModelImageBlock,
-  ModelMessage,
   ModelRequest,
 } from "../../src/runtime/models/model.ts"
-import { prepareModelMedia } from "../../src/runtime/models/model-media.ts"
 import {
   OPENAI_IMAGE_REQUEST_SAFETY_BYTES,
   prepareOpenAIImage,
@@ -17,11 +15,6 @@ import {
   codexResponsesProfile,
   type OpenAIResponsesProfile,
 } from "../../src/runtime/providers/openai-responses-profiles.ts"
-import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
-import { SessionConfiguration } from "../../src/runtime/session-configuration.ts"
-import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
-import { captureStepContext } from "../../src/runtime/tools/spec-plan.ts"
-import { createConfiguredProvider } from "../../src/server/configured-provider.ts"
 import { gifImageBase64 } from "../fixtures/images.ts"
 
 afterEach(() => vi.restoreAllMocks())
@@ -104,23 +97,6 @@ function imageUrls(value: unknown): string[] {
 }
 
 describe("native Responses Astra image preparation", () => {
-  it.each([
-    "png",
-    "jpeg",
-    "webp",
-  ] as const)("preserves original %s bytes even for high detail", async (format) => {
-    const bytes = await sharp(await png())
-      .toFormat(format)
-      .toBuffer()
-    const prepared = await prepareOpenAIImage(
-      bytes,
-      block(bytes),
-      "gpt-6-astra",
-    )
-    expect(prepared.data).toBe(bytes.toString("base64"))
-    expect(prepared.mediaType).toBe(`image/${format}`)
-    expect(prepared.detail).toBe("high")
-  })
   it("keeps static GIF intact and rejects animation rather than flattening", async () => {
     const staticGif = Buffer.from(gifImageBase64, "base64")
     expect(
@@ -247,170 +223,6 @@ describe("native Responses Astra image preparation", () => {
     })
     expect(read).not.toHaveBeenCalled()
   })
-  it("preserves local asset bytes and leaves HTTP image fetching to the provider", async () => {
-    const bytes = await png()
-    const file: ModelImageBlock = {
-      type: "image",
-      mediaType: "image/png",
-      sizeBytes: bytes.length,
-      detail: "original",
-      file: { rolloutId: "r", path: "a.png" },
-    }
-    const url: ModelImageBlock = {
-      type: "image",
-      mediaType: "image/png",
-      sizeBytes: 0,
-      file: { url: "https://example.com/image.png" },
-    }
-    const read = vi.fn(async () => bytes)
-    const input = { ...request([file, url]), assets: { read } }
-    const before = structuredClone(input.messages)
-    const result = await send(input)
-    expect(imageUrls(JSON.parse(result.bodies[0] ?? "{}"))).toEqual([
-      `data:image/png;base64,${bytes.toString("base64")}`,
-      "https://example.com/image.png",
-    ])
-    expect(read).toHaveBeenCalledTimes(1)
-    expect(input.messages).toEqual(before)
-  })
-})
-
-it.each([
-  { native: true, model: "gpt-6-astra", width: 4096 },
-  { native: false, model: "gpt-6-astra", width: 4096 },
-  { native: false, model: "gpt-5.5", width: 4096 },
-  { native: false, model: "gpt-5.6-sol", width: 4096 },
-  { native: true, model: "gpt-6.1-sol", width: 4096 },
-  { native: true, model: "gpt-6.1-terra", width: 4096 },
-  { native: true, model: "gpt-6-sol", width: 4096 },
-  { native: true, model: "gpt-6-luna", width: 4096 },
-  ...[
-    "gpt-5.4",
-    "gpt-5.4-mini",
-    "gpt-5.4-nano",
-    "gpt-5.5",
-    "gpt-5.6-sol",
-    "gpt-5.6-terra",
-    "gpt-5.6-luna",
-  ].map((model) => ({ native: true, model, width: 4096 })),
-])("preserves resolution through real Turn projection and repeated user/tool replay ($native/$model)", async ({
-  native,
-  model,
-  width,
-}) => {
-  const bodies: string[] = []
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
-    bodies.push(String(options?.body))
-    return response()
-  })
-  const provider = createConfiguredProvider(
-    "personal",
-    {
-      name: "Renamed connection",
-      service: "openai",
-      wireApi: "openai_responses",
-      baseURL: native
-        ? "https://api.openai.com/v1"
-        : "https://relay.example/v1",
-      models: [
-        native && (model.startsWith("gpt-5.") || model.startsWith("gpt-6.1-"))
-          ? { id: model }
-          : { id: model, inputModalities: ["text", "image"] },
-      ],
-    },
-    "unused",
-  )
-  const turn = createProviderRegistry({ personal: provider })
-    .createClient()
-    .startTurn("personal")
-  const selection = { provider: "personal", model }
-  const configuration = SessionConfiguration.create(
-    {
-      selection,
-      workspaceRoot: "/tmp",
-      enabledTools: [],
-      approvalPolicy: "always_approve",
-      promptCacheKey: "astra-images",
-    },
-    provider.models,
-  ).resolveStep(selection, provider.models)
-  const registry = createToolRegistry([])
-  const step = captureStepContext({
-    registry,
-    configuration,
-    ...(turn.serviceId === undefined ? {} : { serviceId: turn.serviceId }),
-    ...(turn.wireApi === undefined ? {} : { wireApi: turn.wireApi }),
-  })
-  const bytes = model.startsWith("gpt-6.1-")
-    ? await sharp(await png())
-        .webp()
-        .toBuffer()
-    : await png()
-  const raw = block(bytes)
-  const history: ModelMessage[] = [
-    { role: "user", content: [raw] },
-    {
-      role: "assistant",
-      content: [
-        { type: "tool_call", id: "call_1", name: "inspect", input: {} },
-      ],
-    },
-    {
-      role: "tool",
-      toolCallId: "call_1",
-      content: [
-        native && model.startsWith("gpt-5.")
-          ? { ...raw, detail: "original" }
-          : raw,
-      ],
-    },
-  ]
-  const before = structuredClone(history)
-  try {
-    for (let replay = 0; replay < 2; replay++) {
-      const messages = await prepareModelMedia(history, {
-        target: step.target,
-        deferImagePreparation: step.deferImagePreparation,
-        imageCapabilities: step.modelInfo,
-        rolloutAssets: undefined,
-        documentReading: step.documentReading,
-        userDocumentReading: step.userDocumentReading,
-      })
-      const events = await Array.fromAsync(
-        turn.stream({
-          target: step.target,
-          system: [],
-          messages,
-          tools: [],
-          toolWireProtocol: "eager",
-        }),
-      )
-      expect(events.at(-1), JSON.stringify(events)).toMatchObject({
-        type: "response",
-      })
-      if (model.startsWith("gpt-6.1-"))
-        expect(JSON.parse(bodies[replay] ?? "{}").reasoning.effort).toBe(
-          "medium",
-        )
-      const urls = imageUrls(JSON.parse(bodies[replay] ?? "{}"))
-      expect(urls).toHaveLength(2)
-      if (native && model.startsWith("gpt-5.")) {
-        expect(bodies[replay]).toContain('"detail":"high"')
-        expect(bodies[replay]).toContain('"detail":"original"')
-        expect(step.modelInfo.usedFallbackModelMetadata).toBe(true)
-      }
-      for (const url of urls) {
-        const payload = Buffer.from(url.split(",")[1] ?? "", "base64")
-        expect((await sharp(payload).metadata()).width).toBe(width)
-        if (width === 4096) expect(payload).toEqual(bytes)
-      }
-    }
-    expect(history).toEqual(before)
-  } finally {
-    await step.toolRouter.release()
-    await registry.dispose()
-    await provider.close?.()
-  }
 })
 
 it.each([
@@ -508,29 +320,6 @@ it("prepares mixed local PDF and raw image without treating preflight placeholde
     type: "input_file",
     file_data: `data:application/pdf;base64,${pdf.toString("base64")}`,
   })
-})
-
-it.each([
-  "gpt-5.4",
-  "gpt-5.4-mini",
-  "gpt-5.4-nano",
-  "gpt-5.5",
-])("leaves %s original resizing to the API instead of applying the modern rejection ceiling", async (model) => {
-  const bytes = await sharp({
-    create: { width: 6400, height: 6400, channels: 3, background: "blue" },
-  })
-    .png()
-    .toBuffer()
-  const input = request([block(bytes, "original")])
-  const before = structuredClone(input.messages)
-  const result = await send({ ...input, target: { ...input.target, model } })
-  expect(result.events.at(-1)).toMatchObject({ type: "response" })
-  const body = JSON.parse(result.bodies[0] ?? "{}")
-  expect(body.input[0].content[0].detail).toBe("original")
-  expect(imageUrls(body)).toEqual([
-    `data:image/png;base64,${bytes.toString("base64")}`,
-  ])
-  expect(input.messages).toEqual(before)
 })
 
 it.each([

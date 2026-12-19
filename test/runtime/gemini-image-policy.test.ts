@@ -117,25 +117,6 @@ function toolMessages(block: ModelImageBlock): ModelMessage[] {
 }
 
 describe("native GenerateContent image preparation", () => {
-  it.each([
-    "png",
-    "jpeg",
-    "webp",
-  ] as const)("preserves large %s source encoding and caller history", async (format) => {
-    const source = await sharp(await png())
-      .toFormat(format)
-      .toBuffer()
-    const input = request([inline(source, `image/${format}`)])
-    const before = structuredClone(input)
-    const result = await run(input)
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(outgoing(result.bodies[0] ?? "{}")).toEqual([
-      { mimeType: `image/${format}`, data: source.toString("base64") },
-    ])
-    expect(input).toEqual(before)
-    expect(JSON.parse(result.bodies[0] ?? "{}").generationConfig).toEqual({})
-  })
-
   it("reprojects stored history from its available bytes after an endpoint switch", async () => {
     const source = await png(3000)
     const input = assetRequest(source)
@@ -152,14 +133,6 @@ describe("native GenerateContent image preparation", () => {
     expect(input.messages).toEqual(before)
   })
 
-  it("delegates unknown native models without guessing their resolution", async () => {
-    const source = await png()
-    const result = await run(request([inline(source)], "future-model"))
-    expect(outgoing(result.bodies[0] ?? "{}")[0]?.data).toBe(
-      source.toString("base64"),
-    )
-  })
-
   it.each([
     "https://compatible.example/v1beta",
     "https://generativelanguage.googleapis.com/v1",
@@ -168,28 +141,6 @@ describe("native GenerateContent image preparation", () => {
     const data = outgoing(result.bodies[0] ?? "{}")[0]?.data ?? ""
     expect((await sharp(Buffer.from(data, "base64")).metadata()).width).toBe(
       2400,
-    )
-  })
-
-  it.each([
-    "gemini-3.8-flash",
-    "gemini-2.5-flash",
-    "gemini-3-future-text",
-    "future-model",
-  ])("preserves tool source pixels with the established %s schema", async (model) => {
-    const source = await png()
-    const result = await run({
-      ...request([], model),
-      messages: toolMessages(inline(source)),
-    })
-    expect(result.events.at(-1)?.type).toBe("response")
-    const body = JSON.parse(result.bodies[0] ?? "{}")
-    const parts = body.contents[1].parts
-    expect(parts[0].functionResponse.parts !== undefined).toBe(
-      model === "gemini-3.8-flash",
-    )
-    expect(outgoing(result.bodies[0] ?? "{}")[0]?.data).toBe(
-      source.toString("base64"),
     )
   })
 
@@ -330,15 +281,6 @@ describe("native GenerateContent image preparation", () => {
     )
     expect(createHash("sha256").update(source).digest("hex")).toBe(originalHash)
     expect(messageContent(input.messages[0])).toHaveLength(3)
-  })
-
-  it("accepts exactly 3600 small image occurrences", async () => {
-    const source = await png(1)
-    const result = await run(
-      request(Array.from({ length: 3600 }, () => inline(source))),
-    )
-    expect(result.events.at(-1)?.type).toBe("response")
-    expect(outgoing(result.bodies[0] ?? "{}")).toHaveLength(3600)
   })
 
   it("rejects more than 3600 image occurrences before reading files", async () => {

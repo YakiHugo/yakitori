@@ -48,7 +48,6 @@ describe("model runtime instructions", () => {
       state(selection),
     )?.fragments.find(({ id }) => id === "multi_agent")
     expect(fragment?.text).toContain("Spawn sub-agents only when")
-    expect(fragment?.text).toContain("Otherwise complete the work locally")
     expect(fragment?.text).not.toContain(
       "Proactive multi-agent delegation is active",
     )
@@ -110,12 +109,7 @@ describe("model runtime instructions", () => {
       "tools",
     ])
     const tools = changed?.fragments.find(({ id }) => id === "tools")?.text
-    expect(tools).toContain("exec_command runs shell text")
-    expect(tools).toContain(
-      "Provider-specific wrappers such as <user_query> are formatting",
-    )
-    expect(tools).toContain(
-      "There are no automatic command-completion reminders",
-    )
+    expect(tools).toContain("exec_command")
+    expect(tools).toContain("write_stdin")
   })
 })

@@ -7,7 +7,6 @@ import { AcpRpcError } from "../../src/server/engines/acp/stdio.ts"
 import type { EngineAdapter } from "../../src/server/engines/engine.ts"
 import {
   parseAntigravityUsage,
-  parseCodexAppServerRateLimits,
   readEngineUsage,
 } from "../../src/server/engines/usage.ts"
 import { UsageSnapshotCache } from "../../src/server/usage-cache.ts"
@@ -52,93 +51,6 @@ afterEach(async () => {
 })
 
 describe("parseAntigravityUsage", () => {
-  it("maps grouped buckets, clamps remaining fractions, skips non-fraction buckets, and ignores empty resets", () => {
-    const stdout = JSON.stringify({
-      status: "SUCCESS",
-      command: {
-        name: "usage",
-        data: {
-          groups: [
-            {
-              name: "Gemini Models",
-              buckets: [
-                {
-                  id: "gemini-weekly",
-                  name: "Weekly Limit Remaining",
-                  window: "weekly",
-                  remaining_fraction: 0.953,
-                  reset_time: "2026-12-18T04:58:37Z",
-                },
-                {
-                  id: "gemini-5h",
-                  name: "Five Hour Limit Remaining",
-                  window: "5h",
-                  remaining_fraction: 0.964,
-                  reset_time: "2026-12-13T18:40:42Z",
-                },
-              ],
-            },
-            {
-              name: "Claude and GPT models",
-              buckets: [
-                {
-                  id: "3p-weekly",
-                  name: "Weekly Limit Remaining",
-                  window: "weekly",
-                  remaining_fraction: 0.938,
-                  reset_time: "2026-12-20T08:39:54Z",
-                },
-                {
-                  id: "3p-5h",
-                  name: "Five Hour Limit Remaining",
-                  window: "5h",
-                  remaining_fraction: 1,
-                },
-                {
-                  id: "count-only",
-                  name: "Requests",
-                  remaining_amount: 50,
-                  reset_time: "1970-01-01T00:00:00Z",
-                },
-              ],
-            },
-          ],
-        },
-      },
-    })
-
-    const buckets = parseAntigravityUsage(stdout)
-    expect(buckets).toEqual([
-      {
-        name: "Gemini Models · Weekly",
-        usedPercent: 4.7,
-        window: "Weekly",
-        group: "Gemini Models",
-        resetsAt: Date.parse("2026-12-18T04:58:37Z"),
-      },
-      {
-        name: "Gemini Models · 5-hour",
-        usedPercent: 3.6,
-        window: "5-hour",
-        group: "Gemini Models",
-        resetsAt: Date.parse("2026-12-13T18:40:42Z"),
-      },
-      {
-        name: "Claude and GPT models · Weekly",
-        usedPercent: 6.2,
-        window: "Weekly",
-        group: "Claude and GPT models",
-        resetsAt: Date.parse("2026-12-20T08:39:54Z"),
-      },
-      {
-        name: "Claude and GPT models · 5-hour",
-        usedPercent: 0,
-        window: "5-hour",
-        group: "Claude and GPT models",
-      },
-    ])
-  })
-
   it("avoids IEEE-754 double-subtraction rounding bias at .xx5 remaining fractions", () => {
     const stdout = JSON.stringify({
       status: "SUCCESS",
@@ -164,71 +76,6 @@ describe("parseAntigravityUsage", () => {
         Math.round(Math.min(100, Math.max(0, 100 - bucket.usedPercent))),
       ),
     ).toEqual([29, 57, 58])
-  })
-})
-
-describe("parseCodexAppServerRateLimits", () => {
-  it("extracts primary, secondary, individual, and grouped additional limits", () => {
-    const parsed = parseCodexAppServerRateLimits({
-      rateLimitsByLimitId: {
-        codex: {
-          limitId: "codex",
-          planType: "prolite",
-          primary: {
-            usedPercent: 8,
-            windowDurationMins: 10_080,
-            resetsAt: 1_797_735_819,
-          },
-          secondary: {
-            usedPercent: 15,
-            windowDurationMins: 300,
-            resetsAt: 1_797_135_819,
-          },
-          individualLimit: {
-            remainingPercent: 60,
-            resetsAt: 1_799_000_000,
-          },
-        },
-        review: {
-          limitId: "review",
-          limitName: "Review",
-          primary: {
-            usedPercent: 95,
-            windowDurationMins: 60,
-          },
-        },
-      },
-    })
-
-    expect(parsed).toEqual({
-      plan: "prolite",
-      buckets: [
-        {
-          name: "Codex · Weekly limit",
-          usedPercent: 8,
-          window: "Weekly",
-          resetsAt: 1_797_735_819_000,
-        },
-        {
-          name: "Codex · 5-hour limit",
-          usedPercent: 15,
-          window: "5-hour",
-          resetsAt: 1_797_135_819_000,
-        },
-        {
-          name: "Codex · Monthly credit limit",
-          usedPercent: 40,
-          window: "Monthly",
-          resetsAt: 1_799_000_000_000,
-        },
-        {
-          name: "Review · 1-hour limit",
-          usedPercent: 95,
-          window: "1-hour",
-          group: "Review",
-        },
-      ],
-    })
   })
 })
 

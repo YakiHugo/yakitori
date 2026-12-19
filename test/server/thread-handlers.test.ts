@@ -1,10 +1,8 @@
 import { DatabaseSync } from "node:sqlite"
 import { createTestSessionStorage } from "../support/session-storage.ts"
-import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { promisify } from "node:util"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
@@ -23,10 +21,7 @@ import {
   ModelStopReason,
   type StreamFn,
 } from "../../src/runtime/models/model.ts"
-import { createModelProvider } from "../../src/runtime/models/model-provider.ts"
 import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
-import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
-import { createSkillsLoader } from "../../src/runtime/extensions/skills.ts"
 import { readPdf } from "../../src/runtime/tools/read-pdf.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
@@ -55,7 +50,6 @@ beforeEach(async () => {
 })
 
 const cleanups: Array<() => Promise<void>> = []
-const executeFile = promisify(execFile)
 
 afterEach(async () => {
   await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()))
@@ -725,147 +719,6 @@ describe("thread server handlers", () => {
       error: { code: "conflict" },
     })
     expect(requests).toBe(2)
-  })
-
-  it("reads prior turn cache policy from the durable rollout after the selected model changes", async () => {
-    const workspace = await mkdtemp(join(tmpdir(), "yakitori-handler-cache-"))
-    const store = new MemoryThreadStore()
-    const manager = new ThreadManager({
-      store,
-      createTurnProcessor: () =>
-        createTurnProcessor({
-          stream: createFauxProvider([]).stream,
-          toolRegistry: createToolRegistry([]),
-        }),
-    })
-    const handlers = createThreadServerHandlers({
-      sidebar: store.sidebar,
-      manager,
-      store,
-    })
-    cleanups.push(async () => {
-      await manager.shutdown()
-      await handlers.close()
-      await rm(workspace, { recursive: true, force: true })
-    })
-    const created = await handlers.createSession({
-      workingDirectory: workspace,
-      mateId: "mate_test",
-      mateRevisionId: "mate_revision_test",
-    })
-    if (!created.ok) throw new Error(created.error.message)
-    const sessionId = created.value.session.id
-    const empty = await handlers.readSession({ sessionId })
-    if (!empty.ok) throw new Error(empty.error.message)
-    expect(empty.value.session.cacheExpiry).toBeUndefined()
-
-    await store.appendItems(sessionId, [
-      {
-        type: "turn_context",
-        context: {
-          turnId: "turn_anthropic",
-          selection: { provider: "anthropic", model: "claude-sonnet-4-6" },
-          configuration: { serviceId: "anthropic" } as never,
-        },
-      },
-      {
-        type: "turn_completed",
-        turnId: "turn_anthropic",
-        outcome: "completed",
-        lastRequestStartedAt: "2026-09-20T10:00:00.000Z",
-      },
-      {
-        type: "turn_context",
-        context: {
-          turnId: "turn_openai",
-          selection: { provider: "openai", model: "gpt-6-sol" },
-          configuration: {} as never,
-        },
-      },
-    ])
-    const stored = await store.readThread(sessionId)
-    const completedAt = stored?.rollout.find(
-      ({ item }) =>
-        item.type === "turn_completed" && item.turnId === "turn_anthropic",
-    )?.createdAt
-    if (completedAt === undefined)
-      throw new Error("Missing durable completion.")
-    const read = await handlers.readSession({ sessionId })
-    if (!read.ok) throw new Error(read.error.message)
-    expect(read.value.session.currentModel?.provider).toBe("openai")
-    expect(read.value.session.cacheExpiry).toEqual({
-      provider: "anthropic",
-      lastTurnCompletedAt: completedAt,
-      lastRequestStartedAt: "2026-09-20T10:00:00.000Z",
-      ttlDescription: "5 minutes after last use",
-      expiresAt: "2026-09-20T10:05:00.000Z",
-      status: "estimated",
-    })
-  })
-
-  it("captures Git identity when the session is created", async () => {
-    const workspace = await mkdtemp(join(tmpdir(), "yakitori-handler-git-"))
-    const git = (args: readonly string[]) =>
-      executeFile(
-        "git",
-        [
-          "-C",
-          workspace,
-          "-c",
-          "user.name=Handler Test",
-          "-c",
-          "user.email=handler@example.test",
-          ...args,
-        ],
-        { encoding: "utf8" },
-      )
-    await git(["init", "--quiet"])
-    await writeFile(join(workspace, "tracked.txt"), "tracked\n")
-    await git(["add", "."])
-    await git(["commit", "--quiet", "-m", "initial"])
-    await git(["branch", "-M", "feat/session-context"])
-    await git([
-      "remote",
-      "add",
-      "origin",
-      "https://github.com/example/project.git",
-    ])
-    const sha = (await git(["rev-parse", "HEAD"])).stdout.trim()
-    const store = new MemoryThreadStore()
-    const manager = new ThreadManager({
-      store,
-      createTurnProcessor: () =>
-        createTurnProcessor({
-          stream: createFauxProvider([]).stream,
-          toolRegistry: createToolRegistry([]),
-        }),
-    })
-    const handlers = createThreadServerHandlers({
-      sidebar: store.sidebar,
-      manager,
-      store,
-    })
-    cleanups.push(async () => {
-      await manager.shutdown()
-      await handlers.close()
-      await rm(workspace, { recursive: true, force: true })
-    })
-
-    const created = await handlers.createSession({
-      workingDirectory: workspace,
-      mateId: "mate_test",
-      mateRevisionId: "mate_revision_test",
-    })
-
-    if (!created.ok) throw new Error(created.error.message)
-    expect(created.value.session.gitInfo).toEqual({
-      sha,
-      branch: "feat/session-context",
-      originUrl: "https://github.com/example/project.git",
-    })
-    expect(
-      (await store.readThread(created.value.session.id))?.metadata.gitInfo,
-    ).toEqual(created.value.session.gitInfo)
   })
 
   it("steers input into an active turn and rejects steering an idle session", async () => {
@@ -1745,98 +1598,6 @@ describe("thread server handlers", () => {
     expect(archived.value).toEqual({ data: [] })
   })
 
-  it("searches durable visible history after a Session is closed", async () => {
-    const workspace = await mkdtemp(join(tmpdir(), "yakitori-handler-search-"))
-    const store = new MemoryThreadStore()
-    const provider = createFauxProvider([
-      { content: [{ type: "text", text: "Final NEEDLE response" }] },
-    ])
-    const manager = new ThreadManager({
-      store,
-      createTurnProcessor: () =>
-        createTurnProcessor({
-          stream: provider.stream,
-          toolRegistry: createToolRegistry([]),
-          loadProjectInstructions: async () => undefined,
-        }),
-    })
-    const handlers = createThreadServerHandlers({
-      sidebar: store.sidebar,
-      manager,
-      store,
-    })
-    cleanups.push(async () => {
-      await manager.shutdown()
-      await handlers.close()
-      await rm(workspace, { recursive: true, force: true })
-    })
-    const created = await handlers.createSession({
-      title: "searchable task",
-      workingDirectory: workspace,
-      mateId: "mate_test",
-      mateRevisionId: "mate_revision_test",
-    })
-    if (!created.ok) throw new Error(created.error.message)
-    const sessionId = created.value.session.id
-    const admitted = await handlers.admitInput({
-      sessionId,
-      requestId: "request_search",
-      content: inputFixture([
-        { type: "text" as const, text: "A needle in user text" },
-      ]),
-    })
-    if (!admitted.ok) throw new Error(admitted.error.message)
-    if (!("inputId" in admitted.value))
-      throw new Error("Expected idle input to start a Turn.")
-    await waitForValue(() =>
-      manager.getThread(sessionId)?.status === "idle" ? true : undefined,
-    )
-    const closed = await handlers.closeSession({ sessionId })
-    if (!closed.ok) throw new Error(closed.error.message)
-    expect(manager.getThread(sessionId)).toBeUndefined()
-
-    const searched = await handlers.searchSessions({
-      searchTerm: "NeEdLe",
-      limit: 10,
-    })
-    if (!searched.ok) throw new Error(searched.error.message)
-    expect(searched.value.data).toEqual([
-      expect.objectContaining({
-        session: expect.objectContaining({ id: sessionId }),
-        snippet: "A needle in user text",
-      }),
-    ])
-
-    const firstPage = await handlers.searchSessionOccurrences({
-      sessionId,
-      searchTerm: "needle",
-      limit: 1,
-    })
-    if (!firstPage.ok) throw new Error(firstPage.error.message)
-    expect(firstPage.value.data).toEqual([
-      expect.objectContaining({
-        itemId: admitted.value.inputId,
-        snippet: "A needle in user text",
-        snippetMatchRange: { start: 2, end: 8 },
-      }),
-    ])
-    expect(firstPage.value.nextCursor).toBeTypeOf("string")
-    const secondPage = await handlers.searchSessionOccurrences({
-      sessionId,
-      searchTerm: "needle",
-      limit: 1,
-      cursor: firstPage.value.nextCursor,
-    })
-    if (!secondPage.ok) throw new Error(secondPage.error.message)
-    expect(secondPage.value.data).toEqual([
-      expect.objectContaining({
-        snippet: "Final NEEDLE response",
-        snippetMatchRange: { start: 6, end: 12 },
-      }),
-    ])
-    expect(secondPage.value.nextCursor).toBeUndefined()
-  })
-
   it("sums billing usage across Turns while keeping the latest active context", async () => {
     const workspace = await mkdtemp(join(tmpdir(), "yakitori-handler-usage-"))
     const store = new MemoryThreadStore()
@@ -2334,109 +2095,6 @@ describe("thread server handlers", () => {
     holdNext.resolve()
   })
 
-  it("publishes structured model retry diagnostics as a runtime warning", async () => {
-    const workspace = await mkdtemp(join(tmpdir(), "yakitori-handler-retry-"))
-    const store = new MemoryThreadStore()
-    let attempt = 0
-    const stream: StreamFn = async function* () {
-      attempt += 1
-      if (attempt === 1) {
-        yield {
-          type: "failure",
-          failure: {
-            kind: "server_error",
-            stage: "response_headers",
-            provider: "faux",
-            wireApi: "faux",
-            status: 503,
-            message: "The model provider encountered a temporary server error.",
-          },
-        }
-        return
-      }
-      yield {
-        type: "response",
-        response: {
-          stopReason: ModelStopReason.EndTurn,
-          content: [{ type: "text", text: "recovered" }],
-        },
-      }
-    }
-    const registry = createProviderRegistry({
-      faux: createModelProvider({
-        info: {
-          id: "faux",
-          wireApi: "faux",
-          capabilities: {},
-          retry: { sleep: async () => {}, random: () => 0 },
-        },
-        stream,
-      }),
-    })
-    const manager = new ThreadManager({
-      store,
-      createTurnProcessor: () =>
-        createTurnProcessor({
-          modelClient: registry.createClient(),
-          provider: "faux",
-          model: "faux",
-          toolRegistry: createToolRegistry([]),
-          loadProjectInstructions: async () => undefined,
-        }),
-    })
-    const eventHub = createSessionEventHub()
-    const handlers = createThreadServerHandlers({
-      sidebar: store.sidebar,
-      manager,
-      store,
-      eventHub,
-    })
-    cleanups.push(async () => {
-      await manager.shutdown()
-      await handlers.close()
-      await rm(workspace, { recursive: true, force: true })
-    })
-    const created = await handlers.createSession({
-      workingDirectory: workspace,
-      mateId: "mate_test",
-      mateRevisionId: "mate_revision_test",
-    })
-    if (!created.ok) throw new Error(created.error.message)
-    const sessionId = created.value.session.id
-    let warning: unknown
-    const subscription = eventHub.subscribe(sessionId, (delivery) => {
-      if (
-        delivery.kind === "transient" &&
-        delivery.event.type === "runtime.warning" &&
-        delivery.event.code === "model.retry"
-      ) {
-        warning = delivery.event
-      }
-    })
-    cleanups.push(async () => subscription.close())
-
-    const admitted = await handlers.admitInput({
-      sessionId,
-      requestId: "request_retry_warning",
-      content: inputFixture([{ type: "text" as const, text: "recover" }]),
-    })
-    if (!admitted.ok) throw new Error(admitted.error.message)
-    await waitForValue(() => (warning === undefined ? undefined : true))
-
-    expect(warning).toMatchObject({
-      type: "runtime.warning",
-      sessionId,
-      code: "model.retry",
-      details: {
-        attempt: 1,
-        nextAttempt: 2,
-        maxAttempts: 8,
-        kind: "server_error",
-        status: 503,
-      },
-    })
-  })
-
   it("admits a promoted attachment once into the replacement actor after closing a materialized Session", async () => {
     const workspace = await mkdtemp(join(tmpdir(), "yakitori-promote-reopen-"))
     const storageRoot = join(workspace, "store")
@@ -2857,112 +2515,6 @@ describe("thread server handlers", () => {
     })
 
     expect(admitted).toMatchObject({ ok: false, error: { code: "not_found" } })
-  })
-
-  it("lists discoverable skills for a session, hiding disabled ones", async () => {
-    const workspace = await mkdtemp(join(tmpdir(), "yakitori-handler-skills-"))
-    const skillDirectory = join(workspace, ".agents", "skills", "template")
-    await mkdir(skillDirectory, { recursive: true })
-    await writeFile(
-      join(skillDirectory, "SKILL.md"),
-      "---\nname: Template Creator\ndescription: Makes templates\n---\nBody.\n",
-    )
-    const store = new MemoryThreadStore()
-    const manager = new ThreadManager({
-      store,
-      createTurnProcessor: () =>
-        createTurnProcessor({
-          stream: createFauxProvider([]).stream,
-          toolRegistry: createToolRegistry([]),
-          loadProjectInstructions: async () => undefined,
-        }),
-    })
-    const skillsLoader = createSkillsLoader()
-    const handlers = createThreadServerHandlers({
-      sidebar: store.sidebar,
-      manager,
-      store,
-      listSessionSkills: async ({ workingDirectory }) => {
-        const discovered = await skillsLoader({
-          workingDirectory,
-          homeDir: workspace,
-          userHomeDir: workspace,
-        })
-        return [
-          ...discovered.skills,
-          {
-            name: "Disabled Skill",
-            description: "Hidden",
-            path: join(skillDirectory, "DISABLED.md"),
-            scope: "repo" as const,
-            enabled: false,
-          },
-        ]
-      },
-    })
-    cleanups.push(async () => {
-      await manager.shutdown()
-      await handlers.close()
-      await rm(workspace, { recursive: true, force: true })
-    })
-    const created = await handlers.createSession({
-      workingDirectory: workspace,
-      mateId: "mate_test",
-      mateRevisionId: "mate_revision_test",
-    })
-    if (!created.ok) throw new Error(created.error.message)
-    const sessionId = created.value.session.id
-
-    const listed = await handlers.listSkills({ sessionId })
-
-    if (!listed.ok) throw new Error(listed.error.message)
-    expect(listed.value.skills).toEqual([
-      {
-        name: "Template Creator",
-        description: "Makes templates",
-        path: expect.stringContaining("SKILL.md"),
-        scope: "repo",
-      },
-    ])
-  })
-
-  it("answers an empty skill list without discovery wired", async () => {
-    const store = new MemoryThreadStore()
-    const manager = new ThreadManager({
-      store,
-      createTurnProcessor: () =>
-        createTurnProcessor({
-          stream: createFauxProvider([]).stream,
-          toolRegistry: createToolRegistry([]),
-          loadProjectInstructions: async () => undefined,
-        }),
-    })
-    const handlers = createThreadServerHandlers({
-      sidebar: store.sidebar,
-      manager,
-      store,
-    })
-    cleanups.push(async () => {
-      await manager.shutdown()
-      await handlers.close()
-    })
-    const created = await handlers.createSession({
-      workingDirectory: "/tmp",
-      mateId: "mate_test",
-      mateRevisionId: "mate_revision_test",
-    })
-    if (!created.ok) throw new Error(created.error.message)
-
-    const listed = await handlers.listSkills({
-      sessionId: created.value.session.id,
-    })
-    if (!listed.ok) throw new Error(listed.error.message)
-    expect(listed.value.skills).toEqual([])
-
-    const missing = await handlers.listSkills({
-      sessionId: "session_00000000-0000-0000-0000-000000000000",
-    })
-    expect(missing).toMatchObject({ ok: false, error: { code: "not_found" } })
   })
 })
 

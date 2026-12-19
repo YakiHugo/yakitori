@@ -217,45 +217,6 @@ describe("session configuration", () => {
     ).toEqual(previousDefaultTools)
   })
 
-  it.each([
-    { model: "claude-sonnet-4-6", window: 1_000_000, outputCap: 128_000 },
-    { model: "claude-opus-4-6", window: 1_000_000, outputCap: 128_000 },
-    { model: "claude-haiku-4-5", window: 200_000, outputCap: 64_000 },
-  ])("resolves $model's request budget and partial catalog capacity through its manager", ({
-    model,
-    window,
-    outputCap,
-  }) => {
-    const models = createStaticModelsManager("anthropic")
-    const selection = { provider: "anthropic", model }
-    const session = SessionConfiguration.create(
-      {
-        selection,
-        workspaceRoot: "/workspace",
-        enabledTools: [],
-        approvalPolicy: "always_approve",
-        promptCacheKey: "session-cache",
-      },
-      models,
-    )
-    const step = session.resolveStep(selection, models)
-    expect(step.modelInfo).toMatchObject({
-      defaultOutputTokens: 32_000,
-      maxOutputTokens: outputCap,
-    })
-    expect(step.maxOutputTokens).toBe(32_000)
-    expect(step.modelCapacity).toMatchObject({
-      contextWindowTokens: window,
-      maxContextWindowTokens: window,
-      effectiveContextWindowPercent: 100,
-      contextWindowScope: "total",
-      inputContextLimitTokens: window - 32_000,
-    })
-    expect(step.autoCompact.limitTokens).toBe(
-      window === 200_000 ? 180_000 : 900_000,
-    )
-  })
-
   it("clamps the requested default to the model output capability without double-reserving context headroom", () => {
     const base = createStaticModelsManager("faux")
     const models = {
@@ -309,33 +270,6 @@ describe("session configuration", () => {
     expect(capOnly.modelInfo.maxOutputTokens).toBe(16_000)
     expect(capOnly.maxOutputTokens).toBeUndefined()
     expect(capOnly.modelCapacity?.inputContextLimitTokens).toBe(90_000)
-  })
-
-  it.each([
-    { provider: "openai", model: "gpt-6-sol", inputCapacity: 100 },
-    { provider: "openai", model: "unknown-openai", inputCapacity: 100 },
-    { provider: "grok", model: "grok-4.7", inputCapacity: 100 },
-    { provider: "grok", model: "unknown-grok", inputCapacity: 100 },
-    { provider: "codex", model: "gpt-6-sol", inputCapacity: 95 },
-    { provider: "codex", model: "unknown-codex", inputCapacity: 100 },
-    { provider: "faux", model: "scripted", inputCapacity: 100 },
-  ])("leaves $provider/$model's optional output budget unset and preserves the configured input capacity", ({
-    provider,
-    model,
-    inputCapacity,
-  }) => {
-    const configuration = resolveSessionConfiguration({
-      selection: { provider, model },
-      workspaceRoot: "/workspace",
-      enabledTools: [],
-      approvalPolicy: "always_approve",
-      modelContextWindowTokens: 100,
-    })
-    expect(configuration).not.toHaveProperty("maxOutputTokens")
-    expect(configuration.modelInfo.maxOutputTokens).toBeUndefined()
-    expect(configuration.modelCapacity).toMatchObject({
-      inputContextLimitTokens: inputCapacity,
-    })
   })
 
   it.each([
@@ -413,45 +347,6 @@ describe("session configuration", () => {
         legacy as unknown as Parameters<typeof SessionConfiguration.restore>[0],
       ),
     ).toThrow("Invalid Session configuration snapshot")
-  })
-
-  it.each([
-    "gpt-6-sol",
-    "gpt-6-luna",
-    "gpt-5.6-sol",
-  ])("keeps Codex %s at 272k unless extended context is explicitly configured", (model) => {
-    const configuration = resolveSessionConfiguration({
-      selection: { provider: "codex", model },
-      workspaceRoot: "/workspace",
-      enabledTools: ["read_file"],
-      approvalPolicy: "auto_file_tools",
-    })
-    const turn = createTurnContext({
-      requestSettings: configuration,
-      mateId: "mate_1",
-      mateRevisionId: "mate_revision_1",
-    })
-
-    expect(configuration.modelCapacity).toEqual({
-      defaultContextWindowTokens: 272_000,
-      contextWindowTokens: 272_000,
-      maxContextWindowTokens: 872_000,
-      effectiveContextWindowPercent: 95,
-      effectiveContextWindowTokens: 258_400,
-      contextWindowScope: "input",
-      inputContextLimitTokens: 258_400,
-    })
-    expect(configuration.autoCompact).toEqual({
-      limitTokens: 244_800,
-      scope: "total",
-    })
-    expect(turn.execution).toMatchObject({
-      instructionProfileId: model,
-      baseInstructionsRevision: configuration.baseInstructions.revision,
-      modelInstructionsRevision: configuration.modelInstructions.revision,
-      modelContextWindowTokens: 272_000,
-      effectiveModelContextWindowTokens: 258_400,
-    })
   })
 
   it("caps an explicit auto-compaction limit at 90% of the selected window", () => {

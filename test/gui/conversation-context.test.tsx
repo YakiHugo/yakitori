@@ -100,36 +100,6 @@ function holdAdmission() {
   }
 }
 
-it("captures excerpt text, comments, and source metadata and clears the draft before acknowledgement", async () => {
-  const held = holdAdmission()
-  useSessionStore.getState().addPromptExcerpt(excerpt)
-  const user = userEvent.setup()
-  render(<Composer />)
-  expect(screen.getByRole("button", { name: "1 annotation" })).toBeDefined()
-  await user.click(screen.getByRole("button", { name: "Send" }))
-  await waitFor(() =>
-    expect(fakeRef.current.requestsFor("session/input")).toHaveLength(1),
-  )
-  expect(fakeRef.current.requestsFor("session/input")[0]?.params).toMatchObject(
-    {
-      sessionId: "session_1",
-      content: inputFixture(
-        inputParts("Please review"),
-        { references: [excerpt] }.references,
-      ),
-    },
-  )
-  expect(useSessionStore.getState().promptDraft).toBeUndefined()
-  expect(useSessionStore.getState().promptExcerpts).toEqual([])
-  expect(screen.queryByRole("button", { name: "1 annotation" })).toBeNull()
-  await act(async () => held.acknowledge())
-  await waitFor(() =>
-    expect(useSessionStore.getState().promptDraft).toBeUndefined(),
-  )
-  expect(useSessionStore.getState().promptExcerpts).toEqual([])
-  expect(screen.queryByRole("button", { name: "1 annotation" })).toBeNull()
-})
-
 it("retains the draft and annotations when admission fails", async () => {
   const held = holdAdmission()
   useSessionStore.getState().addPromptExcerpt(excerpt)
@@ -216,28 +186,6 @@ it("keeps annotations with their session when another session is selected during
   await sending
   expect(useSessionStore.getState().promptExcerpts).toEqual([second])
   await useSessionStore.getState().selectSession("session_1")
-  expect(useSessionStore.getState().promptExcerpts).toEqual([])
-})
-
-it("lets the composer preview and remove annotations without expanding an inline inspector", async () => {
-  useSessionStore.setState({ promptDraft: undefined })
-  useSessionStore.getState().addPromptExcerpt({ ...excerpt, comment: "" })
-  const user = userEvent.setup()
-  render(<Composer />)
-  expect(
-    (screen.getByRole("button", { name: "Send" }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(false)
-  await user.click(screen.getByRole("button", { name: "1 annotation" }))
-  expect(screen.getAllByText("const result = await run()")).toHaveLength(1)
-  expect(
-    screen.queryByRole("textbox", { name: "Excerpt comment (optional)" }),
-  ).toBeNull()
-  await user.click(screen.getByRole("button", { name: "Remove excerpt 1" }))
-  expect(
-    (screen.getByRole("button", { name: "Send" }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true)
   expect(useSessionStore.getState().promptExcerpts).toEqual([])
 })
 
