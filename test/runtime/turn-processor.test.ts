@@ -4776,9 +4776,13 @@ describe("Turn processor", () => {
             input: {},
           },
         ],
+        // Only the new tool result pushes this first exchange past the
+        // soft trigger. There is no older answer to summarize yet.
+        usage: { activeContextTokens: 29_990 },
       },
       {
         assertRequest(request) {
+          expect(request.compaction).toBeUndefined()
           const result = request.messages.find(
             (message) =>
               message.role === "tool" &&
@@ -4834,6 +4838,7 @@ describe("Turn processor", () => {
     })
     await nextLifecycleEvent(thread)
     await nextLifecycleEvent(thread)
+    expect(thread.agentStatus).toMatchObject({ completed: expect.any(String) })
     await thread.startIfIdle({
       content: inputFixture([{ type: "text" as const, text: "second" }]),
     })

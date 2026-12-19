@@ -707,7 +707,7 @@ async function executeTurnModelLoop(
     return true
   }
   let compactedAtModelCall = -1
-  let draftAppliedAtModelCall = -1
+  let preserveBatchAtModelCall = -1
   const pendingContextInputs = [input.input]
   const pendingSteering: TurnInput[] = []
   let previousDiagnostics = new Set<string>()
@@ -930,7 +930,7 @@ async function executeTurnModelLoop(
           )
           if (applied) {
             latency.backgroundCompactionsApplied += 1
-            draftAppliedAtModelCall = modelCalls
+            preserveBatchAtModelCall = modelCalls
             preparedThisCycle = false
             continuationNeedsCompaction = false
             const item: StartedExecutionItem = {
@@ -1067,14 +1067,14 @@ async function executeTurnModelLoop(
         compactedAtModelCall = modelCalls
         continue
       }
-      // A fresh tool batch can exceed the soft trigger even after applying
-      // the draft. Sample it once before summarizing again. Hard limits and
+      // A fresh tool batch can exceed the soft trigger by itself or after
+      // applying a draft. Sample it once before summarizing. Hard limits and
       // explicit provider rejections still need their own recovery path.
       const inputLimit =
         configuration.modelCapacity?.inputContextLimitTokens ?? Infinity
       if (
         due &&
-        (draftAppliedAtModelCall !== modelCalls ||
+        (preserveBatchAtModelCall !== modelCalls ||
           admission.activeTokens >= inputLimit ||
           continuationNeedsCompaction) &&
         compactedAtModelCall !== modelCalls
@@ -1871,6 +1871,22 @@ async function executeTurnModelLoop(
         throw new Error("Model response contained an incomplete tool call.")
       }
       const lengthStopped = response.stopReason === ModelStopReason.Length
+      // On a new conversation the first tool exchange is the only work we
+      // could summarize. Use the model's measurement before tool results,
+      // independent of whether a streamed tool finished before the response.
+      if (
+        calls.length > 0 &&
+        !lengthStopped &&
+        !compactionStrategy &&
+        configuration.modelCapacity?.inputContextLimitTokens !== undefined &&
+        sampledContext &&
+        sampledContext.activeContextTokens <
+          (configuration.autoCompact.limitTokens ?? 0) &&
+        !stablePrefix.some(
+          ({ item }) => item.role === "assistant" || item.role === "compaction",
+        )
+      )
+        preserveBatchAtModelCall = modelCalls
       lengthToolStreak =
         lengthStopped && calls.length > 0 ? lengthToolStreak + 1 : 0
       startCalls(
