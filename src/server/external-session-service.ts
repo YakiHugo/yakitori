@@ -380,7 +380,7 @@ export class ExternalSessionService {
             throw new EngineSessionStateError(
               "Invalid external parent history boundary.",
             )
-          const inheritedContext = await externalSideContext(
+          const { inheritedContext, canFork } = await externalSideContext(
             {
               ...snapshot,
               session: this.summary(parentSessionId),
@@ -405,6 +405,7 @@ export class ExternalSessionService {
                   parentSessionId,
                   inheritedContext,
                   forkSource: () => {
+                    if (!canFork) return undefined
                     const head = this.#database
                       .prepare(
                         "SELECT MAX(seq) AS seq FROM external_events WHERE session_id=?",

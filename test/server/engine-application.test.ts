@@ -40,6 +40,7 @@ import {
 } from "../../src/runtime/user-shell-env.ts"
 import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
 import { readAcpEngineConfiguration } from "../../src/server/engine-configuration.ts"
+import { openExternalParentHistory } from "../../src/server/external-side-context.ts"
 import { handleServerControlRequest } from "../../src/server/server-process.ts"
 import { pdfFixture } from "../runtime/tools/pdf-fixture.ts"
 import type { InputContent } from "../../src/protocol/user-input.ts"
@@ -2587,10 +2588,19 @@ it.each([
   )
   const submitted = parent.events.find(
     ({ event }) => event.type === "input.submitted",
-  )?.event
-  if (submitted?.type !== "input.submitted" || !submitted.content)
+  )
+  if (submitted?.event.type !== "input.submitted" || !submitted.event.content)
     throw new Error("Missing stored attachment references")
-  const [, , storedOversized, storedMissing] = submitted.content.attachments
+  const beforeCompletion = await rpc.call("engineSession/createSideChat", {
+    parentSessionId: session.id,
+    requestId: "before-completion",
+    throughSeq: submitted.seq,
+  })
+  expect(
+    beforeCompletion.session.inheritedContext?.attachmentIds,
+  ).toBeUndefined()
+  const [, , storedOversized, storedMissing] =
+    submitted.event.content.attachments
   if (!storedOversized || !storedMissing)
     throw new Error("Missing stored attachments")
   // Change the actual file size without changing the historical receipt.
@@ -2607,6 +2617,18 @@ it.each([
   expect(inherited?.nativeFork).toBe(nativeFork)
   expect(inherited?.attachmentIds).toHaveLength(3)
   const [imageId, pdfId, oversizedId] = inherited?.attachmentIds ?? []
+  if (!inherited || !imageId) throw new Error("Missing parent attachment ID")
+  // Older side chats could save IDs for inputs still running at the cutoff.
+  const stale = openExternalParentHistory(
+    { ...inherited, throughSeq: submitted.seq },
+    () => parent,
+    rolloutAssets.openRead,
+  )
+  if (!stale) throw new Error("Missing parent history")
+  expect(JSON.parse(stale.readItem(undefined, 0)).attachments).toEqual([])
+  await expect(stale.readAttachment(imageId, 1024)).resolves.toEqual({
+    error: "Unknown parent attachment.",
+  })
   expect(inherited?.summary).toContain(
     `Attachment [${imageId}]: screenshot.png (image/png)`,
   )

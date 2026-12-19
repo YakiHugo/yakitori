@@ -1126,7 +1126,8 @@ it("releases a reconnect completed during deletion without sending its waiting c
     await service.close()
   }
 })
-it("inherits finished turns intact and retains the family if cancellation cannot be confirmed", async () => {
+
+it("hands off finished turns within the UTF-8 budget and keeps uncertain inputs private across restart", async () => {
   const external = testEngine()
   const file = await databasePath()
   let service = createExternalSessionService({
@@ -1135,14 +1136,21 @@ it("inherits finished turns intact and retains the family if cancellation cannot
   })
   try {
     const parent = await service.create({ cwd: "/project" })
-    await service.send(parent.id, { requestId: "bad", text: "failed input" })
-    external.emit({ type: "turn.status", turnId: "turn-bad", status: "failed" })
-    await service.send(parent.id, { requestId: "completed", text: "Question" })
+    await service.send(parent.id, { requestId: "bad", text: "Run the build" })
+    external.emit({
+      type: "turn.status",
+      turnId: "turn-bad",
+      status: "failed",
+      message: "Build failed",
+    })
+    // Each item fits on its own. Together they exceed 64 KiB in UTF-8.
+    const question = "问".repeat(21_000)
+    await service.send(parent.id, { requestId: "completed", text: question })
     external.emit({
       type: "message.delta",
       turnId: "turn-completed",
       channel: "assistant",
-      text: "烧".repeat(8000),
+      text: "烧".repeat(1_000),
     })
     external.emit({
       type: "turn.status",
@@ -1155,27 +1163,31 @@ it("inherits finished turns intact and retains the family if cancellation cannot
     })
     const child = await service.createSideChat(parent.id, "child")
     const seed = child.inheritedContext?.summary ?? ""
-    expect(seed).toBe(
-      [
-        "user: failed input",
-        "failed: The engine reported an error.",
-        "user: Question",
-        `assistant: ${"烧".repeat(8000)}`,
-      ].join("\n\n"),
-    )
+    expect(seed).toContain("Run the build")
+    expect(seed).toContain("Build failed")
+    expect(seed).toContain(question)
+    expect(seed).not.toContain("烧")
+    expect(seed).not.toContain("running secret")
+    expect(Buffer.byteLength(seed)).toBeLessThanOrEqual(64 * 1024)
+    expect(child.inheritedContext?.omittedItemIds).toHaveLength(1)
     await service.close()
     service = createExternalSessionService({
       engine: testEngine().engine,
       database: file,
     })
     expect((await service.createSideChat(parent.id, "child")).id).toBe(child.id)
+    const later = await service.createSideChat(parent.id, "after-restart")
+    expect(later.inheritedContext?.summary).toBe(seed)
+    expect(later.inheritedContext?.omittedItemIds).toEqual(
+      child.inheritedContext?.omittedItemIds,
+    )
     await expect(service.delete(parent.id)).rejects.toThrow("Cannot confirm")
     expect(
       service
         .list()
         .map((session) => session.id)
         .sort(),
-    ).toEqual([parent.id, child.id].sort())
+    ).toEqual([parent.id, child.id, later.id].sort())
   } finally {
     await service.close()
   }
@@ -1299,9 +1311,18 @@ it("shows the authored prompt once in the transcript and search after a promoted
   }
 })
 
-it("inherits the answered prefix of sealed ACP history immediately after takeover", async () => {
+it.each([
+  "unanswered input",
+  "partial replay",
+])("inherits only answered ACP history when a native fork would include %s", async (tail) => {
   const external = testEngine()
-  external.engine.attachSession = (input) => external.engine.bind(input)
+  const bind = external.engine.bind
+  external.engine.attachSession = bind
+  external.engine.bind = async (input) => {
+    const source = input.forkSource?.()
+    const binding = await bind(input)
+    return source ? { ...binding, forked: true } : binding
+  }
   const service = createExternalSessionService({
     engine: external.engine,
     database: ":memory:",
@@ -1311,33 +1332,27 @@ it("inherits the answered prefix of sealed ACP history immediately after takeove
       cwd: "/project",
       engineSessionId: "history",
     })
-    for (const [channel, text] of [
-      ["user_message_chunk", "Remember the code."],
-      ["agent_message_chunk", "The code is COPPER."],
-      ["user_message_chunk", "This unanswered draft should stay private."],
-    ]) {
+    const replay = (channel: string, text: string) => {
       external.emit({
         type: "session.update",
         replayed: true,
         update: { sessionUpdate: channel, content: { type: "text", text } },
       })
     }
+    replay("user_message_chunk", "Remember the code.")
+    replay("agent_message_chunk", "The code is COPPER.")
+    if (tail === "unanswered input")
+      replay("user_message_chunk", "This unanswered draft should stay private.")
     external.emit({
       type: "session.update",
       update: { sessionUpdate: "session_initialized" },
     })
-    external.emit({
-      type: "session.update",
-      replayed: true,
-      update: {
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: "Incomplete next replay." },
-      },
-    })
+    if (tail === "partial replay")
+      replay("agent_message_chunk", "Incomplete next replay.")
     const child = await service.createSideChat(parent.id, "receipt")
     expect(child.inheritedContext).toEqual({
       sourceSessionId: parent.id,
-      throughSeq: 5,
+      throughSeq: 4,
       summary: "user: Remember the code.\n\nassistant: The code is COPPER.",
     })
   } finally {
