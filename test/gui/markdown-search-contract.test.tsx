@@ -42,6 +42,7 @@ it.each([
   ["&copy; &eacute; &#x1F600;", "© é 😀"],
   ["[foo_bar | label](https://example.com)", "foo_bar | label"],
   ["**中文。**下一句", "中文。下一句"],
+  ["~draft~ ~~removed~~", "~draft~ removed"],
   ["链接 https://example.com/a。", "链接 https://example.com/a。"],
   [
     "| First | Second |\n| --- | --- |\n| foo_bar | x\\|y |",
