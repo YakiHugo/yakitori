@@ -82,6 +82,9 @@ export const zhCNShell = {
   Archive: "归档",
   "Archive chats": "归档聊天",
   "Archive conversation": "归档会话",
+  "Archive conversation?": "归档会话？",
+  "You can restore “{0}” from the archive.":
+    "归档后可以从已归档会话中恢复「{0}」。",
   "Archive {0} chats?": "要归档 {0} 个会话吗？",
   "These chats could not be archived.": "以下会话归档失败。",
   "Could not archive this chat.": "无法归档此会话。",
@@ -125,6 +128,12 @@ export const zhCNShell = {
   Decline: "拒绝",
   "Delete conversation": "删除会话",
   "Delete conversation?": "删除会话？",
+  "Attached side chats to delete: {0}": "将同时删除 {0} 个侧聊。",
+  "Delete side chat?": "删除侧聊？",
+  "This will permanently delete the side chat and its drafts. The main conversation will be kept.":
+    "将永久删除这个侧聊和草稿，保留主会话。",
+  "The external engine may keep its own history.":
+    "外部引擎可能仍会保留自己的历史记录。",
   "Delete section": "删除分组",
   "Delete section?": "删除分组？",
   Deny: "拒绝",

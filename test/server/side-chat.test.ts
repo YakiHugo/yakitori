@@ -115,7 +115,19 @@ it("reopens a side chat after restart and preserves inherited attachments after 
         .sideChats,
     ).toEqual(sideChats)
     expect(value(await app.handlers.forkSide(draft)).sessionId).toBe(sessionId)
+    expect(
+      await app.handlers.deleteSession({
+        sessionId: parent,
+        scope: { sideChatIds: [], runningIds: [] },
+      }),
+    ).toMatchObject({ ok: false })
     value(await app.handlers.promoteSession({ sessionId }))
+    expect(
+      await app.handlers.deleteSession({
+        sessionId,
+        scope: { parentSessionId: parent, sideChatIds: [], runningIds: [] },
+      }),
+    ).toMatchObject({ ok: false })
     expect(
       value(
         await app.goals.set({

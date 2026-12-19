@@ -1,3 +1,4 @@
+import type { DeleteScope } from "../protocol/session-delete.ts"
 import {
   AntigravityLogin,
   supportsAntigravityLogin,
@@ -808,9 +809,10 @@ export class EngineRegistry {
     return this.read(id)
   }
 
-  async delete(id: string): Promise<{ deleted: boolean }> {
+  async delete(id: string, scope?: DeleteScope): Promise<{ deleted: boolean }> {
     return {
-      deleted: this.hasSession(id) && (await this.#service(id).delete(id)),
+      deleted:
+        this.hasSession(id) && (await this.#service(id).delete(id, scope)),
     }
   }
 

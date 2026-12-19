@@ -1,4 +1,5 @@
 import type { ThreadMetadata } from "../core/rollout.ts"
+import { coversDeletion, isDeleteScope } from "../protocol/session-delete.ts"
 import { sideChatsByParent } from "./session-dto.ts"
 import type { SessionEventCoordinator } from "./session-event-coordinator.ts"
 import type {
@@ -188,17 +189,40 @@ export function createSideSessionHandlers(
     async deleteSession(input) {
       try {
         const { sessionId } = requireReadSessionRequest(input)
+        const { scope } = requireRecord(input, "Invalid delete request.")
+        if (scope !== undefined && !isDeleteScope(scope))
+          throw invalidInput("Invalid delete scope.")
         await withOwner(sessionId, async (owner) => {
-          if (owner !== sessionId) {
-            await queuedItems.withLock(sessionId, () => discard(sessionId))
-            options.notifySidebarChanged?.(owner)
-            return
+          const side = owner !== sessionId
+          const sideChatIds = side
+            ? []
+            : (await options.store.listSideThreadSummaries([owner])).map(
+                (child) => child.id,
+              )
+          const targets = [...sideChatIds, sessionId]
+          // Hold the child locks as well so a newly started turn can't be
+          // discovered halfway through deleting the family.
+          const locks = side ? targets : sideChatIds
+          const remove = async (index: number): Promise<void> => {
+            const id = locks[index]
+            if (id) return queuedItems.withLock(id, () => remove(index + 1))
+            if (
+              scope &&
+              !coversDeletion(scope, {
+                ...(side ? { parentSessionId: owner } : {}),
+                sideChatIds,
+                runningIds: targets.filter(
+                  (target) => options.manager.getThread(target)?.activeTurnId,
+                ),
+              })
+            )
+              throw conflict(
+                "Conversation activity or side chats changed. Review and retry deletion.",
+              )
+            for (const target of targets) await discard(target)
           }
-          const children = await options.store.listSideThreadSummaries([owner])
-          for (const child of children) {
-            await queuedItems.withLock(child.id, () => discard(child.id))
-          }
-          await discard(owner)
+          await remove(0)
+          if (side) options.notifySidebarChanged?.(owner)
         })
         return ok({ sessionId })
       } catch (error) {

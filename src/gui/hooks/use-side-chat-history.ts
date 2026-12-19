@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react"
 import type { ApiSideChatSummary } from "../../protocol/application.ts"
 import type { EngineSessionSummary } from "../../protocol/engine.ts"
+import { hasInputDraft } from "../input-draft.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { selectEngineSession } from "../store/engine-store.ts"
+import { usePreferencesStore } from "../store/preferences-store.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { useWorkspaceStore } from "../store/workspace-store.ts"
 
@@ -14,8 +16,10 @@ export function useSideChatHistory(
   const client = getAppRpcClient(apiBase)
   const [chats, setChats] = useState<readonly ApiSideChatSummary[]>([])
   const [error, setError] = useState<string>()
+  const [pendingDeleteId, setPendingDeleteId] = useState<string>()
   useEffect(() => {
     setChats([])
+    setPendingDeleteId(undefined)
     setError(undefined)
     if (!parentId) return
     let live = true
@@ -75,21 +79,31 @@ export function useSideChatHistory(
       offSummary?.()
     }
   }, [parentId, engineId, client])
-  const manage = useCallback(
+  const perform = useCallback(
     async (id: string, action: "promote" | "delete") => {
+      if (!parentId) return
       try {
         const promoted = action === "promote"
+        const scope = {
+          parentSessionId: parentId,
+          sideChatIds: [],
+          runningIds: [],
+        }
         let promotedExternal: EngineSessionSummary | undefined
         if (engineId) {
           if (promoted)
             promotedExternal = (
               await client.request("engineSession/promote", { sessionId: id })
             ).session
-          else await client.request("engineSession/delete", { sessionId: id })
+          else
+            await client.request("engineSession/delete", {
+              sessionId: id,
+              scope,
+            })
         } else {
           if (promoted)
             await client.request("session/promote", { sessionId: id })
-          else await client.request("session/delete", { sessionId: id })
+          else await client.request("session/delete", { sessionId: id, scope })
         }
         const workspace = useWorkspaceStore.getState()
         const tab = workspace.tabs.find(
@@ -106,7 +120,35 @@ export function useSideChatHistory(
         setError(String(cause))
       }
     },
-    [client, engineId],
+    [client, engineId, parentId],
   )
-  return { chats, error, manage }
+  const manage = useCallback(
+    (id: string, action: "promote" | "delete") => {
+      if (action === "delete") {
+        const tab = useWorkspaceStore
+          .getState()
+          .tabs.find((entry) => entry.kind === "chat" && entry.sessionId === id)
+        if (tab?.kind === "chat" && tab.running) return
+        if (
+          usePreferencesStore.getState().confirmDelete ||
+          (tab?.kind === "chat" &&
+            (hasInputDraft(tab.draft) || tab.excerpts.length))
+        ) {
+          setPendingDeleteId(id)
+          return
+        }
+      }
+      void perform(id, action)
+    },
+    [perform],
+  )
+  const pendingDelete = pendingDeleteId
+    ? chats.find((chat) => chat.id === pendingDeleteId && !chat.running)
+    : undefined
+  const closeDelete = () => setPendingDeleteId(undefined)
+  const confirmDelete = () => {
+    closeDelete()
+    if (pendingDelete) void perform(pendingDelete.id, "delete")
+  }
+  return { chats, error, manage, pendingDelete, closeDelete, confirmDelete }
 }

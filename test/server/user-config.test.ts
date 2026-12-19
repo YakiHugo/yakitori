@@ -1184,12 +1184,16 @@ it("persists user preferences in config.toml and rejects project-level overrides
         keep_awake: false,
         confirm_quit: "always",
         quit_shortcut: "hold",
+        confirm_delete: false,
+        confirm_archive: true,
       },
     })
     expect(written.configuration.preferences).toEqual({
       keepAwake: false,
       confirmQuit: "always",
       quitShortcut: "hold",
+      confirmDelete: false,
+      confirmArchive: true,
       language: "zh-CN",
       dictationLanguage: "en-US",
       appearance: "dark",
@@ -1213,6 +1217,8 @@ it("persists user preferences in config.toml and rejects project-level overrides
       keep_awake: "yes",
       confirm_quit: true,
       quit_shortcut: "twice",
+      confirm_delete: 1,
+      confirm_archive: "no",
     })) {
       await expect(
         store.writeValue({ keyPath: ["preferences", name], value }),

@@ -1,3 +1,4 @@
+import type { DeleteScope } from "../../protocol/session-delete.ts"
 import { openEngineSessionStream } from "./engine-session-stream.ts"
 import { create } from "zustand"
 import type {
@@ -804,11 +805,24 @@ export function forgetEngineSession(
   useWorkspaceStore.getState().removeSession(session.id)
 }
 
+export function hasEngineSessionDraft(engineId: string, sessionId: string) {
+  const state = useEngineStore.getState()
+  const draft =
+    state.sessionId === sessionId
+      ? state.draft
+      : state.drafts[draftKey(engineId, sessionId)]
+  return Boolean(draft && (hasInputDraft(draft) || draft.references?.length))
+}
+
 export async function deleteEngineSession(
   session: Pick<EngineSessionSummary, "id" | "engineId">,
+  scope?: DeleteScope,
 ) {
   await useSidebarStore.getState().runSessionDelete(session.id, async () => {
-    await client().request("engineSession/delete", { sessionId: session.id })
+    await client().request("engineSession/delete", {
+      sessionId: session.id,
+      ...(scope && { scope }),
+    })
     forgetEngineSession(session)
   })
 }
