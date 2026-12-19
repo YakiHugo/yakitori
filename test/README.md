@@ -1,7 +1,44 @@
 # Testing contracts
 
-Choose the lowest stable boundary that can observe the failure. A directory
-named `gui` does not imply that a contract needs a rendered component.
+## Deciding what to automate
+
+Start with no new test. Ask what could go wrong for the user, how it could
+happen and which existing checks would miss it. If the cost is low or an
+existing test would fail, stop. Otherwise extend the closest test that can
+observe the failure. A new file needs a distinct responsibility.
+
+| Change | Usually leave to review | Worth automating |
+| --- | --- | --- |
+| UI | Icons, wording, date formatting, spacing, animation, routine menus and tabs | IME accidentally submits, focus traps, inaccessible actions, draft loss, stale updates, secrets exposed in previews |
+| Settings | Clicking every switch through component, RPC and browser tests | A stale write overwrites a newer edit, or switching accounts changes the wrong account |
+| Providers | A second copy of the model list, one full conversation per model or endpoint | Different wire formats, capability selection, limits, authentication, continuation ownership |
+| Prompts and tools | Exact prose, labels or private helper calls | Missing or conflicting policy, unavailable tools advertised, wrong arguments sent, unauthorized or repeated effects |
+| RPC and storage | Round trips of typed fixtures or another successful create/list flow | Invalid wire input, stale writers, recovery after a lost reply or a restart |
+| Test infrastructure | Unit tests of simple builders and scripted fake responses | A harness leaking credentials, reaching the public network or hiding a real failure |
+
+Check visual changes in the rendered UI and include a capture as described in
+`AGENTS.md`. A demo need not become a permanent browser spec. Keep meaningful
+accessibility, safety and correctness checks even when the symptom is visual.
+For example, a failed write shown as successful can cause data loss.
+
+## Choosing how much to keep
+
+- **One shared behavior, one case.** Pin the outcome in the store when both
+  panes use the same state transition. Exercise both panes together if an
+  action can accidentally target the other conversation.
+- **Vary inputs only when they distinguish failures.** For image routing,
+  use different user and tool images and check the actual request. Repeating
+  that conversation for every model adds little. Cover a different size
+  limit or serialization rule at the provider boundary.
+- **Reserve browser runs for browser risks.** Keep a small set of critical
+  journeys, including send and reload, permission before dispatch and recovery
+  after a lost acknowledgement. Check ordinary settings and visual variants
+  during review. Use real input for focus, shortcuts and editor behavior when
+  a simulated event cannot reproduce the failure.
+- **Reassess whole suites.** If you would skip every case when starting
+  today, delete the file, its private fixtures and its runner registration.
+  Check for other consumers first. Investigate failures before removing a
+  case. A failing privacy or recovery check can reveal a product decision.
 
 ## Ownership
 
@@ -16,28 +53,30 @@ named `gui` does not imply that a contract needs a rendered component.
   request ownership and rollback. Use real temporary files. Cross-layer tests
   still own their RPC/transport wiring; a store round trip cannot replace them.
 - **Provider and account boundaries:** `runtime/provider-registry.test.ts`,
-  provider-specific suites, `runtime/provider-content.test.ts` and
+  shared protocol suites, `runtime/provider-content.test.ts` and
   `server/chatgpt-*.test.ts` own routing, wire data, continuation scope,
   credential isolation and login/refresh races. Fake remote responses, not the
   registry, serializer, credential store or authorization boundary under test.
+  Extend shared cases with inputs that distinguish policies. Reserve a
+  provider-specific test for behavior that actually differs.
 - **Renderer state:** `gui-state/` owns store transitions, admission/retry,
   stale stream isolation and persisted selections in Node. Its narrow harness
   supplies Storage and a URL, with no window or document. Pure renderer helpers
   remaining under `gui/*.test.ts` also run in Node.
-- **Renderer interactions:** `gui/*.test.tsx` and browser notifications own
-  component wiring, IME, paste, selection, Undo, asynchronous attachment
-  insertion, focus and modal lifecycle. Keep these interactions where the real
-  editor/component runs; moving state tests does not make these redundant.
-- **Real browser/desktop wiring:** `smoke/` owns loaded-image layout, downloads,
-  actual browser input and packaged Electron/sidecar wiring. Keep a small set of
-  end-to-end flows rather than repeating every model/state permutation here.
+- **Renderer interactions:** use `gui/*.test.tsx` when the real editor or
+  component is necessary to reproduce a failure, such as paste racing with
+  navigation, lost Undo history or a dialog intercepting the wrong input.
+- **Real browser/desktop wiring:** keep `smoke/` for critical user journeys
+  and behavior that needs a real browser or packaged app, including actual
+  input, downloads, layout that blocks interaction and Electron/sidecar wiring.
 
 ## Running and interpreting checks
 
 - For routine local changes, run `pnpm lint`, `pnpm typecheck`, and
   `pnpm test <path>` for affected Vitest files.
-- For renderer or browser interaction changes, run only the affected spec with
-  `pnpm test:browser <spec>`. This runs headless Chromium against built bundles.
+- For renderer or browser interaction changes covered by a spec, run only the
+  affected spec with `pnpm test:browser <spec>`. Run `pnpm build:gui` first
+  for specs serving `dist/gui`.
 - Run `pnpm test:desktop-smoke`, `pnpm package`, `pnpm test:computer`,
   `pnpm test:computer:live`, or `pnpm test:computer:web` locally only when the
   user explicitly requests local acceptance. The `macos-latest` Desktop
@@ -107,8 +146,6 @@ use arbitrary sleeps, or a one-second mock polling default, as proof that a
 process or persistence operation has finished. Release blocked fixtures in
 `finally` so a useful assertion failure cannot deadlock cleanup.
 
-Delete a case only when the same boundary and failure mode have equal-or-stronger
-surviving coverage, or the requirement was removed. Record that destination in
-the PR. Consolidate repeated setup and parameterize equivalent boundaries;
-preserve distinct paths, attachment detail/order, account ownership, permissions,
-capacity limits and concurrency cases. Test count is an inventory, not the goal.
+Remove low-risk checks without a replacement. For mixed cases, keep the
+assertions that detect consequential failures. In the change summary, name
+what moves to manual review and where each significant risk remains covered.
