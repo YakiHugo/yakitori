@@ -1,5 +1,5 @@
 import { once } from "node:events"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { expect, it, onTestFinished } from "vitest"
@@ -28,11 +28,13 @@ async function openEngine({
   >
 }) {
   const rootDir = await mkdtemp(join(tmpdir(), "yakitori-collab-"))
+  const configPath = join(rootDir, "config.toml")
   const descriptors = join(rootDir, "servers.json")
   onTestFinished(() => rm(rootDir, { recursive: true, force: true }))
   const app = await createYakitoriApplication({
     rootDir,
     workspace: rootDir,
+    userConfigPath: configPath,
     provider: "faux",
     ...providers,
     acpEngines: [
@@ -61,7 +63,7 @@ async function openEngine({
     rpc.close()
     await new Promise<void>((done) => server.close(() => done()))
   })
-  return { app, rpc, descriptors }
+  return { app, rpc, descriptors, rootDir, configPath }
 }
 
 const reviewer = {
@@ -301,11 +303,16 @@ it("the MCP caller is bound to the active ACP turn and can create, retry and fol
       expect.objectContaining({
         id: "openai/gpt-6-sol",
         efforts: expect.arrayContaining(["xhigh"]),
+        defaultEffort: "medium",
       }),
     )
     const external = await call("list_models", { engine: "reviewer" })
     expect(external.engines[0].models).toContainEqual(
-      expect.objectContaining({ id: "slow", efforts: ["high", "max"] }),
+      expect.objectContaining({
+        id: "slow",
+        efforts: ["high", "max"],
+        defaultEffort: "high",
+      }),
     )
     const native = {
       ...task,
@@ -385,6 +392,203 @@ it("the MCP caller is bound to the active ACP turn and can create, retry and fol
         .map((thread: { threadId: string }) => thread.threadId)
         .sort(),
     ).toEqual([created.threadId, other.threadId].sort())
+  } finally {
+    await rpc.request("engineSession/cancel", active)
+  }
+})
+
+it("applies user and trusted project thread_defaults to list_models and create_thread while allowing explicit overrides", async () => {
+  const sampled: ModelRequest[] = []
+  const { rpc, descriptors, rootDir, configPath } = await openEngine({
+    mode: "config-bypass",
+    providers: {
+      provider: "openai",
+      model: "gpt-6-sol",
+      acpEngines: [reviewer],
+      stream: async function* (request) {
+        sampled.push(request)
+        yield {
+          type: "response",
+          response: {
+            stopReason: ModelStopReason.EndTurn,
+            content: [
+              { type: "text", text: `effort ${request.target.effort}` },
+            ],
+          },
+        }
+      },
+    },
+  })
+  await writeFile(
+    configPath,
+    [
+      `[projects."${rootDir}"]`,
+      'trust_level = "trusted"',
+      '[thread_defaults.yakitori."openai/gpt-6-sol"]',
+      'reasoning_effort = "high"',
+      "[thread_defaults.reviewer.slow]",
+      'reasoning_effort = "max"',
+      "",
+    ].join("\n"),
+  )
+  await mkdir(join(rootDir, ".yakitori"), { recursive: true })
+  const projectConfig = join(rootDir, ".yakitori", "config.toml")
+  await writeFile(
+    projectConfig,
+    [
+      '[thread_defaults.yakitori."openai/gpt-6-sol"]',
+      'reasoning_effort = "xhigh"',
+      "",
+    ].join("\n"),
+  )
+  const {
+    session: { id: sessionId },
+  } = await rpc.request("engineSession/create", {
+    engineId: "fixture",
+  })
+  expect(
+    await rpc.request("engineSession/configure", {
+      sessionId,
+      configId: "access",
+      value: "full-access",
+    }),
+  ).toBe(true)
+  const servers: AcpMcpServer[] = JSON.parse(
+    await readFile(descriptors, "utf8"),
+  )
+  const entry = servers.find(({ name }) => name === "yakitori")
+  if (!entry || "type" in entry) throw new Error("Missing session relay")
+  const client = new Client({ name: "caller", version: "1" })
+  onTestFinished(() => client.close())
+  await client.connect(
+    new StdioClientTransport({
+      command: entry.command,
+      args: [...entry.args],
+      env: Object.fromEntries(
+        entry.env.map(({ name, value }) => [name, value]),
+      ),
+      stderr: "ignore",
+    }),
+  )
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = await client.callTool({ name, arguments: args })
+    if (result.isError) throw new Error(JSON.stringify(result.content))
+    const first = Array.isArray(result.content) ? result.content[0] : undefined
+    return JSON.parse(first.text)
+  }
+  const send = await rpc.request("engineSession/send", {
+    sessionId,
+    requestId: crypto.randomUUID(),
+    text: "cancel",
+  })
+  if (send.status !== "accepted") throw new Error("Expected active turn")
+  const active = { sessionId, turnId: send.turnId }
+  try {
+    const nativeModels = await call("list_models", { engine: "yakitori" })
+    expect(nativeModels.engines[0].models).toContainEqual(
+      expect.objectContaining({
+        id: "openai/gpt-6-sol",
+        defaultEffort: "xhigh",
+      }),
+    )
+    const externalModels = await call("list_models", { engine: "reviewer" })
+    expect(externalModels.engines[0].models).toContainEqual(
+      expect.objectContaining({
+        id: "slow",
+        efforts: ["high", "max"],
+        defaultEffort: "max",
+      }),
+    )
+
+    // Omitting reasoning_effort uses the project-configured default for native.
+    const nativeDefault = await call("create_thread", {
+      engine: "yakitori",
+      model: "openai/gpt-6-sol",
+      message: "Check with project default",
+      request_id: "default-native",
+    })
+    expect(nativeDefault.reasoningEffort).toBe("xhigh")
+    expect(
+      (
+        await call("wait_threads", {
+          requests: [
+            {
+              thread_id: nativeDefault.threadId,
+              turn_id: nativeDefault.turnId,
+              request_id: nativeDefault.requestId,
+            },
+          ],
+        })
+      ).results[0].status,
+    ).toBe("completed")
+    expect(sampled.at(-1)?.target).toMatchObject({
+      model: "gpt-6-sol",
+      effort: "xhigh",
+    })
+
+    // Omitting reasoning_effort uses the global default for the ACP engine.
+    const externalDefault = await call("create_thread", {
+      engine: "reviewer",
+      model: "slow",
+      message: "Check with global default",
+      request_id: "default-external",
+    })
+    expect(externalDefault.reasoningEffort).toBe("max")
+    const externalWait = await call("wait_threads", {
+      requests: [
+        {
+          thread_id: externalDefault.threadId,
+          turn_id: externalDefault.turnId,
+          request_id: externalDefault.requestId,
+        },
+      ],
+    })
+    const externalAnswer = await call("read_thread", {
+      thread_id: externalDefault.threadId,
+      item_id: externalWait.results[0].answerItemIds[0],
+    })
+    expect(externalAnswer.items[0].text).toContain("Answered by slow/max")
+
+    // Explicit reasoning_effort overrides the configured default.
+    const nativeOverride = await call("create_thread", {
+      engine: "yakitori",
+      model: "openai/gpt-6-sol",
+      reasoning_effort: "low",
+      message: "Check with explicit override",
+      request_id: "override-native",
+    })
+    expect(nativeOverride.reasoningEffort).toBe("low")
+    await call("wait_threads", {
+      requests: [
+        {
+          thread_id: nativeOverride.threadId,
+          turn_id: nativeOverride.turnId,
+          request_id: nativeOverride.requestId,
+        },
+      ],
+    })
+    expect(sampled.at(-1)?.target).toMatchObject({
+      model: "gpt-6-sol",
+      effort: "low",
+    })
+
+    // Invalid configured default fails explicitly instead of falling back silently.
+    await writeFile(
+      projectConfig,
+      [
+        '[thread_defaults.yakitori."openai/gpt-6-sol"]',
+        'reasoning_effort = "bogus"',
+        "",
+      ].join("\n"),
+    )
+    await expect(
+      call("create_thread", {
+        engine: "yakitori",
+        model: "openai/gpt-6-sol",
+        message: "Should reject invalid configured default",
+        request_id: "invalid-default",
+      }),
+    ).rejects.toThrow("unsupported_selection")
   } finally {
     await rpc.request("engineSession/cancel", active)
   }

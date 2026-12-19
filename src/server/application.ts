@@ -480,6 +480,17 @@ export async function createYakitoriApplication(
       getHandlers: () => handlers,
       notifyCreated: (sessionId) =>
         broadcastNotification(sidebarChangedMethod, { sessionId }),
+      readThreadDefaults: async ({ cwd, projectId }) => {
+        if (cwd === undefined)
+          return (await userConfig.readConfiguration()).threadDefaults
+        const root = await resolveProjectConfigRoot(
+          projectStore,
+          cwd,
+          projectId,
+        )
+        return (await createSessionUserConfig(root).readConfiguration({ cwd }))
+          .threadDefaults
+      },
       navigation: sidebar,
       getThreadManager: () => threadManager,
       store: threadStore,

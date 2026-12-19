@@ -101,12 +101,21 @@ export class ConfigVersionConflictError extends Error {
   }
 }
 
+export type ThreadModelDefaults = Readonly<{
+  reasoningEffort?: string
+}>
+
+export type ThreadDefaultsConfiguration = Readonly<
+  Record<string, Readonly<Record<string, ThreadModelDefaults>>>
+>
+
 export type UserConfiguration = Readonly<{
   preferences?: Preferences
   agents?: AgentConfiguration
   plugins?: NonNullable<ApplicationConfiguration["plugins"]>
   usage?: NonNullable<ApplicationConfiguration["usage"]>
   engines?: Readonly<Record<string, AcpEngineSettings>>
+  threadDefaults?: ThreadDefaultsConfiguration
   models?: ModelSettingsConfiguration
   modelProviders?: Readonly<Record<string, StoredProviderConfiguration>>
   rolloutBudget?: RolloutBudgetConfig
@@ -671,6 +680,7 @@ async function configurationFromConfig(
   const plugins = pluginsFromConfig(value.plugins)
   const preferences = preferencesFromConfig(value.preferences)
   const engines = enginesFromConfig(value.engines)
+  const threadDefaults = threadDefaultsFromConfig(value.thread_defaults)
   const usage = usageFromConfig(value.usage)
   const preference = preferenceFromConfig(value)
   const baseInstructions = await baseInstructionsFromConfig(
@@ -725,6 +735,7 @@ async function configurationFromConfig(
     ...(preferences === undefined ? {} : { preferences }),
     ...(usage === undefined ? {} : { usage }),
     ...(engines === undefined ? {} : { engines }),
+    ...(threadDefaults === undefined ? {} : { threadDefaults }),
     ...(agents === undefined ? {} : { agents }),
     ...(plugins === undefined ? {} : { plugins }),
     ...(value.models === undefined
@@ -850,6 +861,74 @@ function preferencesFromConfig(
     dockBadge: value.dock_badge ?? defaultPreferences.dockBadge,
     dockBounce: value.dock_bounce ?? defaultPreferences.dockBounce,
   }
+}
+
+function threadDefaultsFromConfig(
+  value: TomlValue | undefined,
+): ThreadDefaultsConfiguration | undefined {
+  if (value === undefined) return undefined
+  if (!isTomlTable(value)) {
+    throw new ConfigurationError("thread_defaults must be a table.", {
+      keyPath: "thread_defaults",
+    })
+  }
+  const reserved = new Set(["constructor", "prototype", "__proto__"])
+  const result: Record<
+    string,
+    Readonly<Record<string, ThreadModelDefaults>>
+  > = {}
+  for (const [engineId, rawModels] of Object.entries(value)) {
+    const enginePath = `thread_defaults.${engineId}`
+    if (!engineId.trim() || reserved.has(engineId)) {
+      throw new ConfigurationError(
+        `Invalid thread_defaults engine id: ${engineId}.`,
+        { keyPath: enginePath },
+      )
+    }
+    if (!isTomlTable(rawModels)) {
+      throw new ConfigurationError(`${enginePath} must be a table.`, {
+        keyPath: enginePath,
+      })
+    }
+    const models: Record<string, ThreadModelDefaults> = {}
+    for (const [modelId, rawEntry] of Object.entries(rawModels)) {
+      const modelPath = `${enginePath}.${modelId}`
+      if (!modelId.trim() || reserved.has(modelId)) {
+        throw new ConfigurationError(
+          `Invalid thread_defaults model id: ${modelId}.`,
+          { keyPath: modelPath },
+        )
+      }
+      if (!isTomlTable(rawEntry)) {
+        throw new ConfigurationError(`${modelPath} must be a table.`, {
+          keyPath: modelPath,
+        })
+      }
+      for (const key of Object.keys(rawEntry)) {
+        if (key !== "reasoning_effort") {
+          throw new ConfigurationError(
+            `Unknown thread_defaults field: ${key}.`,
+            { code: "unknown_field", keyPath: `${modelPath}.${key}` },
+          )
+        }
+      }
+      const effort = rawEntry.reasoning_effort
+      if (
+        effort !== undefined &&
+        (typeof effort !== "string" || effort.trim() === "")
+      ) {
+        throw new ConfigurationError(
+          `${modelPath}.reasoning_effort must be a non-empty string.`,
+          { keyPath: `${modelPath}.reasoning_effort` },
+        )
+      }
+      models[modelId] = {
+        ...(effort === undefined ? {} : { reasoningEffort: effort }),
+      }
+    }
+    result[engineId] = models
+  }
+  return result
 }
 
 function usageFromConfig(
