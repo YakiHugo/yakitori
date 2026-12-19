@@ -186,6 +186,54 @@ it("reports cache reads and discarded work as subsets of cumulative turn usage e
   })
 })
 
+it("counts child payloads separately from a script's final model-visible projection", () => {
+  const items: RolloutItem[] = [
+    completed(tool("read_file", "file", {})),
+    { type: "response_item", item: projection("file", "direct") },
+  ]
+  expect(measure(items, "--scripts")).toMatchObject({
+    turns: [{ directCalls: 1, scriptCalls: 0, modelVisibleResultBytes: 6 }],
+  })
+  items.push(
+    completed(tool("run_script", "batch", { code: "private" })),
+    completed(tool("tool_search", "search", {}, "batch")),
+    completed(tool("lookup", "read", {}, "batch"), {}, true),
+    { type: "response_item", item: projection("batch", "long version") },
+    {
+      type: "tool_result_projections",
+      turnId,
+      items: [projection("batch", "图", true)],
+    },
+  )
+  expect(measure(items, "--scripts")).toMatchObject({
+    turns: [
+      {
+        directCalls: 1,
+        scriptCalls: 1,
+        nestedCalls: 2,
+        failedCalls: 1,
+        nestedResultBytes: 26,
+        scriptResultBytes: 83,
+        modelVisibleResultBytes: 89,
+      },
+    ],
+  })
+  items.push({
+    type: "item_started",
+    turnId,
+    item: tool("run_script", "unfinished", {}),
+  })
+  expect(measure(items, "--scripts")).toMatchObject({
+    turns: [
+      {
+        unfinishedCalls: 1,
+        scriptResultBytes: null,
+        modelVisibleResultBytes: null,
+      },
+    ],
+  })
+})
+
 it("counts the latest projections, with one parent result for nested desktop calls", () => {
   const act = tool("browser_act", "click", click)
   const script = tool("run_script", "script", { code: "private" })
