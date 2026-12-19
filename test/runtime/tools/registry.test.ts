@@ -205,6 +205,39 @@ describe("finalized tool router", () => {
     ).toEqual(["read_file", "calendar__list_events"])
   })
 
+  it("keeps wire definitions byte-stable across equivalent external catalog refreshes", () => {
+    const registry = createToolRegistry([])
+    const alpha = identifiedTool({ namespace: "demo", name: "alpha" })
+    const beta = identifiedTool({ namespace: "demo", name: "beta" })
+    const a = { type: "string", enum: ["z", "a"] }
+    const b = { type: "number" }
+    registry.replaceExternalSource("demo", [
+      alpha,
+      {
+        ...beta,
+        inputSchema: { type: "object", properties: { b, a } },
+      },
+    ])
+    const first = finalize(registry, new Set())
+    registry.replaceExternalSource("demo", [
+      {
+        ...beta,
+        inputSchema: {
+          properties: { a: { enum: ["z", "a"], type: "string" }, b },
+          type: "object",
+        },
+      },
+      alpha,
+    ])
+    const next = finalize(registry, new Set())
+    expect(JSON.stringify(next.definitions)).toEqual(
+      JSON.stringify(first.definitions),
+    )
+    expect(next.definitions[1]?.inputSchema).toMatchObject({
+      properties: { a },
+    })
+  })
+
   it("validates structured names at the external registration boundary", () => {
     const registry = createToolRegistry([])
     const invalid = {
