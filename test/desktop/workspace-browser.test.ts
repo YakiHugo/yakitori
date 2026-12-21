@@ -37,6 +37,7 @@ const electron = vi.hoisted(() => ({
       id: number
       url: string
       getURL(): string
+      isLoadingMainFrame(): boolean
       loadURL(url: string): Promise<void>
       stop: ReturnType<typeof vi.fn>
       reload: ReturnType<typeof vi.fn>
@@ -1541,4 +1542,46 @@ it.each([
     itemEvents.emit("done", {}, "cancelled")
     await browser.closeSession("session_owned")
   }
+})
+
+it("waits for did-stop-loading when loadURL resolves while main frame is still loading", async () => {
+  const { call, browser } = setup()
+  call("create", { tabId: "blank" })
+  const listed = await browser.request({ action: "list" })
+  const target = (listed.tabs as { target: BrowserTarget }[])[0]?.target
+  if (!target) throw new Error("Missing blank target")
+  const contents = electron.views[0]?.webContents
+  if (!contents) throw new Error("Missing blank contents")
+
+  let loading = false
+  contents.isLoadingMainFrame = () => loading
+  contents.loadURL = vi.fn(async (url: string) => {
+    contents.url = url
+    loading = true
+  })
+
+  let settled = false
+  const navigating = browser
+    .request({
+      action: "navigate",
+      target,
+      fromUrl: "",
+      url: "https://destination.test/",
+    })
+    .then((result) => {
+      settled = true
+      return result
+    })
+
+  await vi.waitFor(() => expect(contents.loadURL).toHaveBeenCalledTimes(1))
+  await Promise.resolve()
+  expect(settled).toBe(false)
+
+  loading = false
+  contents.emit("did-stop-loading")
+  expect(await navigating).toEqual({
+    target,
+    url: "https://destination.test/",
+    loaded: true,
+  })
 })

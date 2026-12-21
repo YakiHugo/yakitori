@@ -1206,6 +1206,31 @@ export function registerWorkspaceBrowser(
           // Wait for Electron's load completion/rejection, including cancellation.
           // Abandoning this promise would make a retry duplicate navigation.
           await contents.loadURL(input.url)
+          // Electron resolves loadURL on did-finish-load, which can precede
+          // did-stop-loading clearing isLoadingMainFrame() for an immediate observe.
+          if (
+            !signal.aborted &&
+            !contents.isDestroyed() &&
+            contents.isLoadingMainFrame()
+          ) {
+            await new Promise<void>((resolve) => {
+              const done = () => {
+                clearTimeout(timer)
+                contents.off("did-stop-loading", done)
+                contents.off("did-fail-load", done)
+                contents.off("destroyed", done)
+                signal.removeEventListener("abort", done)
+                resolve()
+              }
+              const timer = setTimeout(done, 1_000)
+              contents.once("did-stop-loading", done)
+              contents.once("did-fail-load", done)
+              contents.once("destroyed", done)
+              signal.addEventListener("abort", done, { once: true })
+              if (contents.isDestroyed() || !contents.isLoadingMainFrame())
+                done()
+            })
+          }
           signal.throwIfAborted()
           if (
             tabs.get(target.tabId) !== tab ||
