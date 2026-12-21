@@ -11,6 +11,7 @@ import { userEvent } from "@testing-library/user-event"
 import { StrictMode } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SideChatPanel } from "../../src/gui/components/side-chat-panel.tsx"
+import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
 import {
   ApiRequestError,
   type SessionStreamHandlers,
@@ -40,6 +41,9 @@ const rpc = vi.hoisted(() => ({
     }),
   ),
   answerPermission: vi.fn(),
+  subscribeToQueueChanges: vi.fn(
+    (_listener: (sessionId: string) => void) => () => {},
+  ),
   subscribeToEngineSessionChanges: vi.fn(() => () => {}),
   subscribeToElicitationChanges: () => () => {},
   subscribeToEngineEvents: vi.fn(
@@ -284,6 +288,86 @@ it("settles a lost input acknowledgement from durable history while retaining ne
   expect(useWorkspaceStore.getState().tabs[0]).toMatchObject({
     draft: { text: "Next question" },
   })
+})
+
+it("keeps a side steer in its own draft until recorded and routes the next-turn shortcut separately", async () => {
+  const tab = useWorkspaceStore.getState().tabs[0]
+  if (!tab) throw new Error("Missing tab")
+  useWorkspaceStore.getState().bindSideChat(tab.id, child)
+  const reply = Promise.withResolvers<unknown>()
+  rpc.request.mockImplementation(async (method, params) => {
+    if (method === "session/input/queue") return reply.promise
+    if (method === "session/queue/list")
+      return {
+        items: [
+          {
+            id: "queued",
+            sessionId: child,
+            input: {
+              submissionId: calls("session/input/queue")[0]?.requestId,
+              content: inputFixture(inputParts("Later")),
+            },
+          },
+        ],
+      }
+    return { ...params, turnId: "own" }
+  })
+  render(
+    <TooltipProvider>
+      <Panel />
+    </TooltipProvider>,
+  )
+  const stream = rpc.openSessionStream.mock.calls.at(-1)?.[2]
+  act(() =>
+    stream?.onSnapshot({
+      session: { ...detail, activeTurnId: "own" },
+      completedTurns: [],
+    }),
+  )
+  const user = userEvent.setup()
+  const editor = screen.getByRole("textbox", { name: "Message side chat" })
+  await user.click(editor)
+  await user.keyboard("{Enter}")
+  const steer = calls("session/input/steer")[0]
+  expect(steer).toMatchObject({ sessionId: child, expectedTurnId: "own" })
+  expect(editor.textContent).toBe("Explain")
+  if (typeof steer?.requestId !== "string") throw new Error("Missing request")
+  const requestId = steer.requestId
+  act(() =>
+    stream?.onEvent(
+      createEventEnvelope({
+        sessionId: child,
+        seq: 1,
+        event: {
+          type: "input.admitted",
+          data: {
+            requestId,
+            inputId: "message_side",
+            steered: true,
+            role: "user",
+            content: inputFixture(inputParts("Explain")),
+          },
+        },
+      }),
+    ),
+  )
+  await waitFor(() => expect(editor.textContent).toBe(""))
+  await pastePrompt(editor, "Later", true)
+  await user.keyboard("{Control>}{Enter}{/Control}")
+  expect(calls("session/input/queue")).toMatchObject([{ sessionId: child }])
+  expect(calls("session/input/steer")).toHaveLength(1)
+  const changed = rpc.subscribeToQueueChanges.mock.calls.at(-1)?.[0]
+  act(() => changed?.(child))
+  await waitFor(() => expect(editor.textContent).toBe(""))
+  await act(async () => reply.reject(new Error("Lost acknowledgement")))
+  expect(screen.queryByText(/Lost acknowledgement/)).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Cancel queued input" }))
+  expect(calls("session/input/cancel")).toMatchObject([
+    { sessionId: child, inputId: "queued" },
+  ])
+  expect(useSessionStore.getState().promptDraft).toEqual(
+    inputParts("main alone"),
+  )
 })
 
 it("answers and interrupts the side turn while the main conversation stays selected", async () => {
