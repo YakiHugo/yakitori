@@ -18,6 +18,10 @@ export const zhCNTranscript = {
   "Select all that apply": "可多选",
   Answered: "已回答",
   Skipped: "已跳过",
+  "{0} skipped": "已跳过 {0} 项",
+  "Waiting for confirmation": "等待确认",
+  "New input arrived before this tool started. It did not run.":
+    "工具启动前收到了新消息，已跳过执行。",
   "Choose another model": "请重新选择模型",
   "Start a conversation first.": "请先开始一段对话。",
   "Starting {0}…": "正在启动 {0}…",

@@ -133,6 +133,23 @@ export function presentTool(
   t: Translate = translators.en,
   computerContext: ComputerAppContext = EMPTY_COMPUTER_APP_CONTEXT,
 ): ToolPresentation {
+  if (tool.state === "skipped") {
+    return {
+      icon: tool.execution.type === "command_execution" ? "terminal" : "tool",
+      verb: tool.execution.name,
+      activeVerb: tool.execution.name,
+      subject:
+        tool.execution.type === "command_execution"
+          ? tool.execution.command
+          : "",
+      subjectTone: "code",
+      meta: [],
+      detail: {
+        kind: "text",
+        text: t("New input arrived before this tool started. It did not run."),
+      },
+    }
+  }
   const entry =
     tool.streamOutput === undefined
       ? tool

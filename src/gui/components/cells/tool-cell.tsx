@@ -120,7 +120,9 @@ export function ToolCell({
     ? t("Failed")
     : interrupted
       ? t("Interrupted")
-      : undefined
+      : entry.state === "skipped"
+        ? t("Skipped")
+        : undefined
   const triggerLabel =
     subject === presentation.subject
       ? undefined
@@ -215,11 +217,10 @@ export function ToolCell({
                 </span>
               )}
             </span>
-            {failed ||
-            interrupted ||
+            {statusLabel ||
             (collaboration === undefined && presentation.meta.length > 0) ? (
               <span className="tool-meta">
-                {failed || interrupted ? (
+                {statusLabel ? (
                   <span className="tool-state" title={entry.resultErrorMessage}>
                     {statusLabel}
                   </span>

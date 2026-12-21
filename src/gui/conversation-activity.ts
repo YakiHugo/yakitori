@@ -34,7 +34,12 @@ export function isComputerOnlyBatch(
 ): entries is readonly [ToolEntry, ...ToolEntry[]] {
   return (
     entries.length > 0 &&
-    entries.every((entry) => entry.kind === "tool" && isComputerEntry(entry))
+    entries.every(
+      (entry) =>
+        entry.kind === "tool" &&
+        entry.state !== "skipped" &&
+        isComputerEntry(entry),
+    )
   )
 }
 
@@ -103,6 +108,7 @@ export function groupConversationActivity(
 }
 
 type BatchActionCategory =
+  | "skipped"
   | "read"
   | "search"
   | "edit"
@@ -119,6 +125,7 @@ type BatchActionCategory =
 const batchCategoryLabels: Readonly<
   Record<BatchActionCategory, readonly [Message, Message]>
 > = {
+  skipped: ["{0} skipped", "{0} skipped"],
   read: ["{0} read", "{0} reads"],
   search: ["{0} search", "{0} searches"],
   edit: ["{0} edit", "{0} edits"],
@@ -151,6 +158,7 @@ function batchCategoryOf(entry: ActivityActionEntry): BatchActionCategory {
         return "tool"
     }
   }
+  if (entry.state === "skipped") return "skipped"
   if (isComputerToolEntry(entry)) return "computer_action"
   switch (entry.execution.type) {
     case "file_read":
