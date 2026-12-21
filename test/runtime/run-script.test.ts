@@ -3,28 +3,37 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
+import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
 import { SessionStatus } from "../../src/core/session-io.ts"
 import { TaskCleanupError } from "../../src/core/session-task.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
+import { HookEvent, type HookRunner } from "../../src/runtime/extensions/hooks.ts"
 import { ModelStopReason } from "../../src/runtime/models/model.ts"
 import { createPermissionGate } from "../../src/runtime/permission-gate.ts"
 import { createEditFileTool } from "../../src/runtime/tools/edit-file.ts"
+import { mcpResult } from "../../src/runtime/tools/mcp-result.ts"
 import { createReadFileTool } from "../../src/runtime/tools/read-file.ts"
+import { createViewImageTool } from "../../src/runtime/tools/read-media.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createRunScriptTool } from "../../src/runtime/tools/run-script.ts"
 import type { RuntimeTool } from "../../src/runtime/tools/types.ts"
 import { createTurnLoop } from "../../src/runtime/turn-loop.ts"
+import { pngImageBase64, secondPngImageBase64 } from "../fixtures/images.ts"
 import { createFauxProvider } from "../support/faux-provider.ts"
 
 async function fixture(
   code: string,
   extra: RuntimeTool[] = [],
-  sibling = false,
+  { sibling, hookRunner }: { sibling?: boolean; hookRunner?: HookRunner } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-script-")),
     gate = createPermissionGate(),
-    store = await openTestSqliteThreadStore(join(root, "store"))
+    storageRoot = join(root, "store"),
+    store = await openTestSqliteThreadStore(storageRoot),
+    rolloutAssets = createRolloutAssets(storageRoot, {
+      withMutationLease: (id, mutate) => store.withRolloutAssetMutation(id, mutate),
+    })
   const provider = createFauxProvider([
     {
       stopReason: ModelStopReason.ToolUse,
@@ -54,6 +63,8 @@ async function fixture(
     createTurnProcessor: () =>
       createTurnLoop({
         stream: provider.stream,
+        rolloutAssets,
+        ...(hookRunner ? { hookRunner } : {}),
         permissionGate: gate,
         approvalPolicy: "auto_file_tools",
         toolRegistry: createToolRegistry([
@@ -207,6 +218,135 @@ it("discovers a callable schema inside the script without advertising recursive 
   }
 })
 
+it.each(["native", "MCP"])("stops a serial %s poll before another dispatch and retains the completed child receipts", async (source) => {
+  let reads = 0
+  const f = await fixture(
+    `for (let i = 0; i < 30; i++)
+       await tools.call("status", i % 2 ? {a: 1, b: 2} : {b: 2, a: 1})`,
+    [
+      {
+        toolName: { name: "status" },
+        description: "Read a settled status",
+        inputSchema: { type: "object" },
+        effect: "observe",
+        approvalRequirement: { kind: "none" },
+        async execute(_input, context) {
+          reads++
+          // Every poll gets a distinct result.txt address for the same text.
+          const content = "finished".repeat(3000)
+          return source === "MCP"
+            ? mcpResult({ content: [{ type: "text", text: content }] }, context)
+            : { ok: true, output: "finished", content }
+        },
+      },
+    ],
+  )
+  try {
+    await f.start()
+    const messages = await f.finish()
+    expect(reads).toBe(12)
+    expect(messages?.[0]).toMatchObject({
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: expect.stringContaining("12 consecutive calls to status"),
+        },
+      ],
+    })
+    const stored = await f.store.readThread(f.thread.id)
+    expect(
+      stored?.rollout.filter(
+        ({ item }) =>
+          item.type === "item_completed" &&
+          "parentToolCallId" in item.item &&
+          item.item.parentToolCallId === "script",
+      ),
+    ).toHaveLength(12)
+  } finally {
+    await f.close()
+  }
+})
+
+it.each(["local", "MCP"])("recognizes repeated %s image bytes across snapshots without stopping on a same-size change", async (source) => {
+  const image = createViewImageTool()
+  let reads = 0
+  const f = await fixture(
+    `for (let i = 0; i < 30; i++) {
+       const result = await tools.call("capture", {path: "screen.png"})
+       if (!result.ok) throw new Error(result.message)
+     }`,
+    [
+      {
+        ...image,
+        toolName: { name: "capture" },
+        async execute(input, context) {
+          const data = ++reads <= 11 ? pngImageBase64 : secondPngImageBase64
+          if (source === "MCP")
+            return mcpResult({ content: [{ type: "image", data, mimeType: "image/png" }] }, context)
+          await writeFile(join(context.workspaceRoot, "screen.png"), Buffer.from(data, "base64"))
+          return image.execute(input, context)
+        },
+      },
+    ],
+  )
+  try {
+    await f.start()
+    const messages = await f.finish()
+    expect(reads).toBe(11 + 12)
+    expect(messages?.[0]).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: expect.stringContaining("12 consecutive calls to capture") }],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+it("keeps reading distinct pages selected by a pre-tool hook despite identical empty results", async () => {
+  let page = 0
+  const seen: unknown[] = []
+  const f = await fixture(
+    `for (let i = 0; i < 13; i++) await tools.call("status", {})
+     return "finished"`,
+    [
+      {
+        toolName: { name: "status" },
+        description: "Read a page",
+        inputSchema: { type: "object" },
+        effect: "observe",
+        approvalRequirement: { kind: "none" },
+        async execute(input) {
+          seen.push(input)
+          return { ok: true, output: null, content: "empty" }
+        },
+      },
+    ],
+    {
+      hookRunner: {
+        async run(request) {
+          return {
+            continue: true,
+            additionalContext: [],
+            ...(request.event === HookEvent.PreToolUse && request.matcher === "status"
+              ? { updatedInput: { page: ++page } }
+              : {}),
+          }
+        },
+        async dispose() {},
+      },
+    },
+  )
+  try {
+    await f.start()
+    const messages = await f.finish()
+    expect(seen).toEqual(Array.from({ length: 13 }, (_, i) => ({ page: i + 1 })))
+    expect(messages?.[0]?.content).toEqual([{ type: "text", text: '"finished"' }])
+  } finally {
+    await f.close()
+  }
+})
+
 it("retains normal approval decisions for a script's child tool", async () => {
   let effects = 0
   const f = await fixture(
@@ -298,7 +438,7 @@ it("holds the outer execution barrier until unawaited child effects drain", asyn
         return { ok: true, output: null, content: "sibling" }
       }),
     ],
-    true,
+    { sibling: true },
   )
   try {
     await f.start()

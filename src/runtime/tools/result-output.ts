@@ -1,4 +1,5 @@
 import type { ModelToolContentBlock } from "../../kernel/index.ts"
+import type { RolloutAssets } from "../../core/rollout-assets.ts"
 import { toolContentText } from "../models/model-tool-content.ts"
 import type {
   ToolExecutionContext,
@@ -9,7 +10,10 @@ import type {
 } from "./types.ts"
 
 export function fitText(text: string, budget: ToolOutputBudget): string {
+  // UTF-8 needs at least one byte per UTF-16 code unit. Bound the work
+  // before splitting lines, with one extra unit for a crossing surrogate.
   const lines = text
+    .slice(0, Math.max(0, budget.maxBytes) + 1)
     .split("\n")
     .slice(0, Math.max(0, budget.maxLines))
     .join("\n")
@@ -35,6 +39,13 @@ export function textPreview(
   return preview === "" ? notice : `${notice}\n${preview}`
 }
 
+// V8 can keep the entire tool output alive behind a tiny substring. Copy
+// only clipped fragments and preserve the original UTF-16 code units.
+function previewSlice(text: string, start: number, end = text.length): string {
+  if (start === 0 && end >= text.length) return text
+  return Buffer.from(text.slice(start, end), "utf16le").toString("utf16le")
+}
+
 // Share the head and tail across text blocks without moving any media. The
 // prefix and suffix indices below are UTF-16 offsets into the joined text.
 function boundedContent(
@@ -57,7 +68,7 @@ function boundedContent(
     if (start < head.length)
       parts.push({
         type: "text",
-        text: block.text.slice(0, head.length - start),
+        text: previewSlice(block.text, 0, head.length - start),
       })
     if (!marked && end >= head.length) {
       if (marker) parts.push({ type: "text", text: marker })
@@ -66,7 +77,7 @@ function boundedContent(
     if (end > text.length - tail.length)
       parts.push({
         type: "text",
-        text: block.text.slice(Math.max(0, text.length - tail.length - start)),
+        text: previewSlice(block.text, Math.max(0, text.length - tail.length - start)),
       })
     return parts
   })
@@ -119,50 +130,76 @@ export function recoverablePreview(
   }
 }
 
-export async function finalizeToolContent(
+type ProjectContent = (budget: ToolOutputBudget) => Promise<ToolModelContent>
+
+export function createContentProjector(
   content: readonly ModelToolContentBlock[],
-  budget: ToolOutputBudget,
-  context: ToolExecutionContext,
+  { rolloutAssets, rolloutId, toolCallId }: ToolExecutionContext,
   fileName = "result.txt",
   errorCode?: string,
-): Promise<ToolModelContent> {
+): ProjectContent {
   const text = toolContentText(content)
-  if (fitText(text, budget) === text)
-    return { content, toolContentTruncated: false }
-  // One artifact and one budget for the result, never one per text block.
-  const saved =
-    context.rolloutAssets !== undefined &&
-    context.rolloutId !== undefined &&
-    context.toolCallId !== undefined
-      ? await context.rolloutAssets.saveToolFile(
-          context.rolloutId,
-          context.toolCallId,
-          fileName,
-          Buffer.from(text),
-        )
-      : undefined
-  const fullNotice =
-    saved === undefined
-      ? "[Output truncated. Full output unavailable: no rollout asset storage.]"
-      : `[Output truncated. Full text saved to ${saved.path}. Use read_file with offset and limit, or a bounded command for long lines.]`
-  const notice = errorCode ? `${errorCode}: ${fullNotice}` : fullNotice
-  if (saved)
+  // Later siblings can shrink the same preview repeatedly. Its complete
+  // text never changes. Share one durable write for this result only.
+  let saving: ReturnType<RolloutAssets["saveToolFile"]> | undefined
+  return async (budget) => {
+    if (fitText(text, budget) === text)
+      return { content, toolContentTruncated: false }
+    if (rolloutAssets && rolloutId !== undefined && toolCallId !== undefined)
+      saving ??= rolloutAssets.saveToolFile(
+        rolloutId,
+        toolCallId,
+        fileName,
+        Buffer.from(text),
+      )
+    const saved = await saving
+    const fullNotice =
+      saved === undefined
+        ? "[Output truncated. Full output unavailable: no rollout asset storage.]"
+        : `[Output truncated. Full text saved to ${saved.path}. Use read_file with offset and limit, or a bounded command for long lines.]`
+    const notice = errorCode ? `${errorCode}: ${fullNotice}` : fullNotice
+    if (saved)
+      return {
+        ...recoverablePreview(content, budget, notice, saved.path),
+        recoveryFiles: [saved.reference],
+      }
     return {
-      ...recoverablePreview(content, budget, notice, saved.path),
-      recoveryFiles: [saved.reference],
+      content: boundedContent(content, budget, notice),
+      toolContentTruncated: true,
     }
-  return {
-    content: boundedContent(content, budget, notice),
-    toolContentTruncated: true,
   }
 }
 
-export async function finalizeToolOutput(
+export function createToolOutputProjector(
+  result: ToolExecutionResult,
+  context: ToolExecutionContext,
+  fileName = "result.txt",
+  toolName?: string,
+): ProjectContent {
+  if (!result.presentation && toolName !== "read_file" && result.content)
+    return createContentProjector(
+      [{ type: "text", text: result.content }],
+      context,
+      fileName,
+      result.ok ? undefined : result.code,
+    )
+  return (budget) => projectPresentation(result, budget, toolName)
+}
+
+export function finalizeToolOutput(
   result: ToolExecutionResult,
   budget: ToolOutputBudget,
   context: ToolExecutionContext,
   fileName = "result.txt",
   toolName?: string,
+): Promise<ToolModelContent> {
+  return createToolOutputProjector(result, context, fileName, toolName)(budget)
+}
+
+async function projectPresentation(
+  result: ToolExecutionResult,
+  budget: ToolOutputBudget,
+  toolName: string | undefined,
 ): Promise<ToolModelContent> {
   const emptyNotice =
     toolName && result.ok
@@ -208,13 +245,10 @@ export async function finalizeToolOutput(
       toolContentTruncated: preview !== text,
     }
   }
-  return finalizeToolContent(
-    [{ type: "text", text: result.content || emptyNotice }],
-    budget,
-    context,
-    fileName,
-    result.ok ? undefined : result.code,
-  )
+  return {
+    content: [{ type: "text", text: emptyNotice }],
+    toolContentTruncated: false,
+  }
 }
 
 export function headTailPreview(
@@ -243,6 +277,7 @@ function previewEnds(
   })
   if (lines === 0 || bytes === 0) return [head, ""]
   const tailLines = text
+    .slice(-bytes - 1)
     .split("\n")
     .slice(-Math.max(1, lines - headLines))
     .join("\n")

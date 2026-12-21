@@ -22,6 +22,7 @@ const noCalls: ToolExecutionContext = {
 }
 const reply = (output: JsonValue): ComposedToolResult => ({
   toolCallId: "child",
+  invocation: { name: "child", input: {}, effect: "opaque" },
   result: { ok: true, output: output ?? null, content: "result" },
   content: [{ type: "text", text: "result" }],
 })
@@ -83,6 +84,46 @@ it("counts repeated pure script results and permits scripts that keep changing h
   expect(changes).toBe(0)
   for (let i = 0; i < 13; i++) expect(await sample(true)).toBeUndefined()
   expect(changes).toBe(13)
+})
+
+it("keeps pending observations, changing structured replies, writes and parallel reads out of the polling guard", async () => {
+  let updates = 0
+  const run = await runScript(
+    `for (const name of ["wait", "progress", "write"])
+       for (let i = 0; i < 13; i++) await tools.call(name)
+     const results = await Promise.all(Array.from({length: 13}, () => tools.call("read")))
+     return results.length`,
+    null,
+    {
+      workspaceRoot: "/",
+      toolCalls: {
+        async execute(name, input) {
+          const observation = reply(null)
+          return {
+            ...observation,
+            invocation: { name, input, effect: name === "write" ? "mutate" : "observe" },
+            result: {
+              ok: true,
+              content: "same preview",
+              output: null,
+              ...(name === "wait"
+                ? { observationState: "pending" as const }
+                : {}),
+              ...(name === "progress"
+                ? {
+                    receipt: {
+                      storage: "spillable" as const,
+                      scriptOutput: ++updates,
+                    },
+                  }
+                : {}),
+            },
+          }
+        },
+      },
+    },
+  )
+  expect(run.outcome).toEqual({ ok: true, value: 13 })
 })
 
 it("delivers tool results before resuming the guest and forwards only owned media", async () => {
@@ -166,6 +207,7 @@ it("retains the child failure and guest stack for diagnostics", async () => {
     toolCalls: {
       execute: async () => ({
         toolCallId: "child",
+        invocation: { name: "large", input: {}, effect: undefined },
         result: {
           ok: false,
           code: "child_failure",

@@ -1,7 +1,7 @@
 import { isJsonValue } from "../../kernel/index.ts"
-import { finalizeToolContent } from "./result-output.ts"
+import { createContentProjector } from "./result-output.ts"
 import { plainToolName } from "./tool-name.ts"
-import type { RuntimeTool } from "./types.ts"
+import type { RuntimeTool, ToolResultPresentation } from "./types.ts"
 
 export function createRunScriptTool(): RuntimeTool {
   return {
@@ -13,7 +13,7 @@ export function createRunScriptTool(): RuntimeTool {
     composesTools: true,
     approvalRequirement: { kind: "none" },
     description:
-      "Run an isolated JavaScript async function body. await tools.search(query, limit) returns callable deferred tools with name, description and inputSchema. The limit is optional. Use await tools.call(name, input) with normal approvals and execution records. Results have ok, output and content. show(result) forwards media. Batch independent calls with Promise.all and return only needed data. Await every call. print/console.log produce text. args contains the supplied JSON arguments. No ambient filesystem, network, process or timers. The VM is fresh each run. Safety bounds include source/arguments 64KiB each, copied output 128KiB, tool replies 2MiB, 64 calls including searches, 64MiB heap, one second cumulative VM CPU, two minutes elapsed time.",
+      "Run an isolated JavaScript async function body. await tools.search(query, limit) returns callable deferred tools with name, description and inputSchema. The limit is optional. Use await tools.call(name, input) with normal approvals and execution records. Results have ok, output and content. show(result) forwards media. Batch independent calls with Promise.all and return only needed data. Await every call. Serial polling stops after 12 identical settled observations or failures. print/console.log produce text. args contains the supplied JSON arguments. No ambient filesystem, network, process or timers. The VM is fresh each run. Safety bounds include source/arguments 64KiB each, copied output 128KiB, tool replies 2MiB, 64 calls including searches, 64MiB heap, one second cumulative VM CPU, two minutes elapsed time.",
     inputSchema: {
       type: "object",
       properties: {
@@ -63,22 +63,27 @@ export function createRunScriptTool(): RuntimeTool {
         text: result.text,
         fileObservations: result.fileObservations,
       }
-      const presentation = result.shown.length
-        ? {
-            toModelContent: (
-              budget: Parameters<typeof finalizeToolContent>[1],
-            ) =>
-              finalizeToolContent(
-                [
-                  { type: "text" as const, text: content },
-                  ...result.shown.flatMap((shown) => shown.content),
-                ],
-                budget,
-                context,
-                "script-result.txt",
-              ),
-          }
-        : undefined
+      let presentation: ToolResultPresentation | undefined
+      if (result.shown.length) {
+        const project = createContentProjector(
+          [
+            { type: "text", text: content },
+            ...result.shown.flatMap((shown) => shown.content),
+          ],
+          context,
+          "script-result.txt",
+        )
+        const files = result.shown.flatMap((shown) => shown.recoveryFiles ?? [])
+        presentation = {
+          async toModelContent(budget) {
+            const projected = await project(budget)
+            return {
+              ...projected,
+              recoveryFiles: [...(projected.recoveryFiles ?? []), ...files],
+            }
+          },
+        }
+      }
       return result.outcome.ok
         ? {
             ok: true,

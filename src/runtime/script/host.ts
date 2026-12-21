@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises"
+import { isDeepStrictEqual } from "node:util"
 import { Worker } from "node:worker_threads"
 import { settleTaskResources } from "../../core/session-task.ts"
 import { utf8Prefix } from "../instruction-files.ts"
+import { RepeatedToolCalls } from "../repeated-tool-calls.ts"
 import {
   isJsonObject,
   isJsonValue,
@@ -25,11 +27,17 @@ import {
 let wasm: Promise<WebAssembly.Module> | undefined
 let active = 0
 
+type ScriptPreview = Pick<ComposedToolResult, "content" | "recoveryFiles">
+type ScriptCall =
+  | { state: "running" }
+  | { state: "sent"; preview: ScriptPreview; grants: readonly FileObservationGrant[] }
+  | { state: "received"; preview: ScriptPreview }
+
 export type ScriptRun = Readonly<{
   outcome: ScriptOutcome
   calledTools: boolean
   text: string[]
-  shown: ComposedToolResult[]
+  shown: ScriptPreview[]
   fileObservations: FileObservationGrant[]
 }>
 
@@ -75,17 +83,12 @@ export async function runScript(
     flags = new Int32Array(interrupt)
   const terminal = Promise.withResolvers<ScriptOutcome>(),
     text: string[] = [],
-    shown: ComposedToolResult[] = [],
+    shown: ScriptPreview[] = [],
     fileObservations: FileObservationGrant[] = []
-  const pending = new Map<
-    number,
-    {
-      state: "running" | "sent" | "received"
-      result?: ComposedToolResult
-      complete?: boolean
-    }
-  >()
+  const pending = new Map<number, ScriptCall>()
   const operations: Promise<void>[] = []
+  const repeats = new RepeatedToolCalls()
+  let serial: { id: number; name: string; input: JsonValue } | undefined
   let settled = false,
     outputBytes = 0
   const stop = (outcome: ScriptOutcome) => {
@@ -173,23 +176,34 @@ export async function runScript(
           const args: unknown = JSON.parse(message.argumentsJson)
           if (!isJsonValue(args))
             throw new Error("Invalid script tool arguments.")
-          const entry: {
-            state: "running" | "sent" | "received"
-            result?: ComposedToolResult
-            complete?: boolean
-          } = { state: "running" }
-          pending.set(message.id, entry)
+          // Concurrent calls cannot be responding to each other's results.
+          if ([...pending.values()].some((call) => call.state !== "received")) {
+            serial = undefined
+            repeats.reset()
+          } else {
+            // Allow consuming the last result, returning, or changing course.
+            const reason = repeats.stopReason()
+            if (
+              reason &&
+              serial?.name === message.name &&
+              isDeepStrictEqual(serial.input, args)
+            ) {
+              stop({ ok: false, code: "script_repeated_call", message: reason })
+              break
+            }
+            serial = { id: message.id, name: message.name, input: args }
+          }
+          pending.set(message.id, { state: "running" })
           const operation = calls
             .execute(message.name, args, lifetime)
             .then((result) => {
-              entry.result = result
+              const output =
+                result.result.receipt?.scriptOutput === undefined
+                  ? result.result.output
+                  : result.result.receipt.scriptOutput
               const body = {
-                callId: message.id,
                 ok: result.result.ok,
-                output:
-                  result.result.receipt?.scriptOutput === undefined
-                    ? result.result.output
-                    : result.result.receipt.scriptOutput,
+                ...(output === undefined ? {} : { output }),
                 content: result.content,
                 ...(result.result.ok
                   ? {}
@@ -198,10 +212,32 @@ export async function runScript(
                       message: result.result.message,
                     }),
               }
-              let encoded = JSON.stringify(body)
-              entry.complete =
+              let encoded = JSON.stringify({ callId: message.id, ...body })
+              const complete =
                 Buffer.byteLength(encoded) <= scriptSafety.resultBytes
-              if (!entry.complete)
+              if (serial?.id === message.id && complete) {
+                // A pre-tool hook may select a different page on each request.
+                // Compare the executed inputs without sending them to the guest.
+                const { name, input, effect } = result.invocation
+                repeats.observe(
+                  name,
+                  input,
+                  effect,
+                  result.result,
+                  {
+                    // Native and MCP text previews include a fresh child path.
+                    // Compare the source and keep structured and media changes.
+                    scriptResult: result.recoveryFiles?.length
+                      ? {
+                          ...body,
+                          content: result.result.content,
+                          media: body.content.filter((part) => part.type !== "text"),
+                        }
+                      : body,
+                  },
+                )
+              } else repeats.reset()
+              if (!complete)
                 encoded = JSON.stringify({
                   callId: message.id,
                   ok: result.result.ok,
@@ -219,7 +255,18 @@ export async function runScript(
                         ),
                       }),
                 })
-              entry.state = "sent"
+              // show() only needs the projection. Drop the raw receipt and
+              // presentation closure before waiting for guest delivery.
+              pending.set(message.id, {
+                state: "sent",
+                preview: {
+                  content: result.content,
+                  ...(result.recoveryFiles ? { recoveryFiles: result.recoveryFiles } : {}),
+                },
+                grants: complete && result.result.output !== undefined
+                  ? grantsFromToolOutput(result.result.output)
+                  : [],
+              })
               post({ type: "reply", id: message.id, resultJson: encoded })
             })
             .catch((cause: unknown) => {
@@ -232,27 +279,23 @@ export async function runScript(
         }
         case "received": {
           const entry = pending.get(message.id)
-          if (entry?.state !== "sent" || !entry.result)
+          if (entry?.state !== "sent")
             throw new Error("Invalid script delivery acknowledgement.")
-          entry.state = "received"
-          if (entry.complete && entry.result.result.output !== undefined) {
-            for (const grant of grantsFromToolOutput(
-              entry.result.result.output,
-            )) {
-              // Mutation observations are already applied at the tool boundary.
-              if (
-                grant.kind === "whole_file_read" ||
-                grant.kind === "ranged_read"
-              )
-                context.visibleFileObservations?.apply(grant)
-              fileObservations.push(grant)
-            }
+          pending.set(message.id, { state: "received", preview: entry.preview })
+          for (const grant of entry.grants) {
+            // Mutation observations are already applied at the tool boundary.
+            if (
+              grant.kind === "whole_file_read" ||
+              grant.kind === "ranged_read"
+            )
+              context.visibleFileObservations?.apply(grant)
+            fileObservations.push(grant)
           }
           break
         }
         case "show": {
           const entry = pending.get(message.id)
-          if (entry?.state !== "received" || !entry.result) {
+          if (entry?.state !== "received") {
             stop({
               ok: false,
               code: "script_invalid_result",
@@ -261,7 +304,7 @@ export async function runScript(
             })
             break
           }
-          if (!shown.includes(entry.result)) shown.push(entry.result)
+          if (!shown.includes(entry.preview)) shown.push(entry.preview)
           break
         }
         case "done": {

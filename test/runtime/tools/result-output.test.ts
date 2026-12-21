@@ -108,6 +108,21 @@ describe("tool result persistence and model projection", () => {
     ])
     expect(saves).not.toHaveBeenCalled()
     const bounded = await finalizeToolOutput(result, budget, ctx)
+    const reduced = await finalizeToolOutput(
+      result,
+      { maxBytes: 1, maxLines: 1 },
+      ctx,
+    )
+    expect(toolContentText(reduced.content)).toBe(
+      join(
+        ctx.workspaceRoot,
+        "files",
+        ctx.rolloutId,
+        "tools",
+        ctx.toolCallId,
+        "result.txt",
+      ),
+    )
     expect(saves).toHaveBeenCalledTimes(1)
     expect(saves.mock.calls[0]?.[2]).toBe("result.txt")
     expect(saves.mock.calls[0]?.[3].toString()).toBe(

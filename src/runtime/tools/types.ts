@@ -66,11 +66,16 @@ export type ToolExecutionContext = Readonly<{
   }>
 }>
 
-export type ComposedToolResult = Readonly<{
-  toolCallId: string
-  result: ToolExecutionResult
-  content: ModelToolResultMessage["content"]
-}>
+export type ComposedToolResult = Pick<ToolModelContent, "content" | "recoveryFiles"> &
+  Readonly<{
+    toolCallId: string
+    invocation: Readonly<{
+      name: string
+      input: JsonValue
+      effect: ToolEffect | undefined
+    }>
+    result: ToolExecutionResult
+  }>
 
 export type ToolReadinessContext = Readonly<{
   workspaceRoot: string
@@ -116,6 +121,9 @@ export type ToolSuccess = Readonly<{
   // A mixed-effect tool can report a read-only result. Pending observations
   // can still change externally even when several polls return the same data.
   observationState?: "pending" | "settled"
+  // Host-only equivalent of the public output and media for repeat detection.
+  // Use content identities for snapshots whose addresses change on every call.
+  stableObservation?: JsonValue
 }>
 
 export type ToolFailure = Readonly<{
