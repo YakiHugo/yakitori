@@ -670,7 +670,7 @@ it("keeps pending approvals visible alongside intent updates", () => {
   ).toBeNull()
 })
 
-it("keeps closed question history visible and accepts a later correlated answer", () => {
+it("keeps a late answer on its original question without creating a second prompt", () => {
   const question: Extract<ExecutionEntry, { kind: "tool" }> = {
     kind: "tool",
     toolCallId: "question_1",
@@ -730,15 +730,39 @@ it("keeps closed question history visible and accepts a later correlated answer"
             kind: "user_input",
             inputId: "question_answer",
             questionId: "question_1",
-            text: "Local",
-            content: inputParts("Local"),
+            text: "Which environment?\nLocal",
+            content: inputParts("Which environment?\nLocal"),
+            at,
+          },
+          {
+            kind: "assistant",
+            itemId: "continued",
+            turnId: "turn_2",
+            status: "completed",
+            text: "Local checks passed.",
             at,
           },
         ],
+        turnTimings: {
+          ...state.execution.turnTimings,
+          turn_2: {
+            inputId: "question_answer",
+            startedAt: at,
+            completedAt: at,
+          },
+        },
       },
     })),
   )
-  expect(within(card).getByText("Questions answered")).toBeDefined()
+  expect(within(card).getByText("Which environment?")).toBeDefined()
+  expect(
+    within(card).getByText("Local").closest("[data-context-message-id]"),
+  ).toHaveProperty("dataset.contextMessageId", "question_answer")
+  expect(
+    screen.getAllByRole("button", { name: "Edit & resubmit" }),
+  ).toHaveLength(1)
+  expect(screen.getByText("Local checks passed.")).toBeDefined()
+  expect(screen.getAllByText("Worked for")).toHaveLength(1)
   expect(card.closest("[hidden]")).toBeNull()
   expect(
     screen.getByText("Checking the implementation").closest("[hidden]"),
@@ -876,7 +900,9 @@ it("keeps every fragment of a failed turn as activity", () => {
         ...entries.slice(0, 2),
         {
           kind: "user_input",
-          inputId: "input_2",
+          inputId: "message_2",
+          steered: true,
+          turnId: "turn_1",
           text: "Follow-up",
           at,
           content: inputParts("Follow-up"),
@@ -893,10 +919,18 @@ it("keeps every fragment of a failed turn as activity", () => {
   })
   render(<Transcript />)
   expect(screen.queryByRole("button", { name: "Copy response" })).toBeNull()
-  for (const toggle of screen.getAllByRole("button", {
-    name: "Worked for 1m 49s",
-  }))
-    fireEvent.click(toggle)
+  expect(
+    screen.getAllByRole("button", { name: "Edit & resubmit" }),
+  ).toHaveLength(1)
+  const response = screen.getByRole("region", { name: "Response" })
+  const followUp = within(response).getByText("Follow-up", { selector: "p" })
+  expect(followUp.closest("[hidden]")).toBeNull()
+  fireEvent.click(
+    within(response).getByRole("button", { name: "Worked for 1m 49s" }),
+  )
+  expect(response.textContent).toMatch(
+    /Checking the implementation.*Follow-up.*Final answer/s,
+  )
   for (const text of ["Checking the implementation", "Final answer"])
     expect(
       screen

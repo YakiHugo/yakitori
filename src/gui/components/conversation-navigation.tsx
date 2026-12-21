@@ -3,6 +3,16 @@ import { type RefObject, useLayoutEffect, useState } from "react"
 import type { ExecutionEntry } from "../execution-view.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 
+export function isConversationRequest(
+  entry: ExecutionEntry,
+): entry is Extract<ExecutionEntry, { kind: "user_input" | "agent_input" }> {
+  return (
+    (entry.kind === "agent_input" ||
+      (entry.kind === "user_input" && !entry.questionId)) &&
+    !entry.steered
+  )
+}
+
 function previewText(text: string): string {
   return text
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -54,10 +64,7 @@ export function ConversationNavigation({
   }, [viewportRef, contentRef])
   const messages: { id: string; text: string; response: string }[] = []
   for (const entry of entries) {
-    if (
-      (entry.kind === "user_input" || entry.kind === "agent_input") &&
-      !entry.steered
-    )
+    if (isConversationRequest(entry))
       messages.push({
         id: entry.inputId,
         text:

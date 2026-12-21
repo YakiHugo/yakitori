@@ -564,7 +564,9 @@ export function NativeComposer({
       activeTurnId={view?.activeTurnId}
       historyParts={
         view?.entries.flatMap((entry) =>
-          entry.kind === "user_input" ? [entry.content] : [],
+          entry.kind === "user_input" && !entry.questionId
+            ? [entry.content]
+            : [],
         ) ?? []
       }
       modelControls={

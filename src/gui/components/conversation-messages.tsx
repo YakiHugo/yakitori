@@ -7,7 +7,6 @@ import {
   useId,
   useLayoutEffect,
   useMemo,
-  useRef,
   useState,
 } from "react"
 import type { ModelToolContentBlock } from "../../protocol/conversation.ts"
@@ -40,7 +39,11 @@ import { HostedToolCell } from "./cells/hosted-tool-cell.tsx"
 import { ImageOutputCell } from "./cells/image-output-cell.tsx"
 import { PermissionCell } from "./cells/permission-cell.tsx"
 import { ReasoningCell } from "./cells/reasoning-cell.tsx"
-import { CompactionCell, PlanCell } from "./cells/session-progress-cell.tsx"
+import {
+  CompactionCell,
+  PlanCell,
+  QuestionAnswerCell,
+} from "./cells/session-progress-cell.tsx"
 import { ToolCell } from "./cells/tool-cell.tsx"
 import { ToolResultParts } from "./cells/tool-result-parts.tsx"
 import { TurnTerminalCell } from "./cells/turn-terminal-cell.tsx"
@@ -70,57 +73,81 @@ import {
   useConversationScope,
 } from "./conversation-scope.tsx"
 
-// Keep admission order, including queued/steering inputs between turn items.
-// Only adjacent items of the same turn share a disclosure.
-type TranscriptBlock = {
-  key: string
-  turnId: string | undefined
-  entries: readonly ExecutionEntry[]
-}
+type InputEntry = Extract<
+  ExecutionEntry,
+  { kind: "user_input" | "agent_input" }
+>
+type TurnEntries = { turnId: string; entries: ExecutionEntry[] }
 
 function groupEntries(
-  entries: readonly ExecutionEntry[],
-  previous: readonly TranscriptBlock[],
-  deferred: ExecutionView["deferredTurnActivity"],
-): TranscriptBlock[] {
-  const blocks: {
-    key: string
-    turnId: string | undefined
-    entries: ExecutionEntry[]
-  }[] = []
-  const usedKeys = new Map<string, number>()
-  let anchor = ""
-  for (const entry of entries) {
-    const turnId = "turnId" in entry ? entry.turnId : undefined
-    if (turnId === undefined) anchor = executionEntryKey(entry)
-    const last = blocks.at(-1)
-    if (turnId !== undefined && last?.turnId === turnId)
-      last.entries.push(entry)
-    else {
-      // Deferred activity may insert entries before the first reply.
-      const base =
-        turnId !== undefined && deferred?.[turnId] !== undefined
-          ? JSON.stringify([turnId, anchor])
-          : executionEntryKey(entry)
-      const occurrence = usedKeys.get(base) ?? 0
-      usedKeys.set(base, occurrence + 1)
-      blocks.push({
-        key: occurrence === 0 ? base : JSON.stringify([base, occurrence]),
-        turnId,
-        entries: [entry],
-      })
+  view: ExecutionView,
+  inlineQuestions: boolean,
+  replies: ReadonlyMap<string, readonly QuestionReply[]>,
+) {
+  const blocks: (InputEntry | TurnEntries)[] = []
+  const turns = new Map<string, TurnEntries>()
+  const questions = new Set<string>()
+  const answerInputs = new Set<string>()
+  const pending: InputEntry[] = []
+  for (const entry of view.entries) {
+    if (
+      inlineQuestions &&
+      entry.kind === "tool" &&
+      entry.execution.name === "request_user_input_async" &&
+      !entry.resultError &&
+      parseUserQuestions(entry.output) !== undefined
+    )
+      questions.add(entry.toolCallId)
+    if (entry.kind === "user_input" && entry.questionId) {
+      if (questions.has(entry.questionId) && entry.steered) continue
+      answerInputs.add(entry.inputId)
     }
+    if (!("turnId" in entry)) {
+      if (
+        entry.kind === "user_input" &&
+        view.activeTurnId &&
+        view.activeTurnId !== entry.requestId &&
+        entry.inputId === `pending_${entry.requestId}`
+      )
+        pending.push(entry)
+      else blocks.push(entry)
+      continue
+    }
+    let turn = turns.get(entry.turnId)
+    if (!turn) {
+      turn = { turnId: entry.turnId, entries: [] }
+      turns.set(entry.turnId, turn)
+      blocks.push(turn)
+    }
+    turn.entries.push(entry)
   }
-  const previousByKey = new Map(previous.map((block) => [block.key, block]))
-  return blocks.map((block) => {
-    const stable = previousByKey.get(block.key)
-    return stable !== undefined &&
-      stable.turnId === block.turnId &&
-      stable.entries.length === block.entries.length &&
-      block.entries.every((entry, index) => entry === stable.entries[index])
-      ? stable
-      : block
-  })
+  // Some turns have no visible items yet, or only unloaded history.
+  const missing = new Set(replies.keys())
+  for (const [turnId, page] of Object.entries(
+    view.deferredTurnActivity ?? {},
+  )) {
+    if (page !== "loaded") missing.add(turnId)
+  }
+  if (view.activeTurnId) missing.add(view.activeTurnId)
+  for (const turnId of missing) {
+    if (turns.has(turnId)) continue
+    const inputId = view.turnTimings[turnId]?.inputId
+    const index = blocks.findIndex(
+      (block) => "inputId" in block && block.inputId === inputId,
+    )
+    if (
+      index < 0 &&
+      turnId !== view.activeTurnId &&
+      !view.deferredTurnActivity?.[turnId]
+    )
+      continue
+    blocks.splice(index < 0 ? blocks.length : index + 1, 0, {
+      turnId,
+      entries: [],
+    })
+  }
+  blocks.push(...pending)
+  return { blocks, questions, answerInputs }
 }
 
 export function ConversationMessages({
@@ -136,222 +163,73 @@ export function ConversationMessages({
 }>) {
   const scope = useConversationScope()
   const sessionId = scope.sessionId
+  const inlineQuestions =
+    scope.interactiveQuestions &&
+    (capabilities ?? scope.capabilities).historyOwnership === "canonical"
   const [replies] = useQuestionRecords(scope.threadId, sessionId)
-  const previousBlocks = useRef<readonly TranscriptBlock[]>([])
-  const previousScope = useRef({ sessionId, historyRevision })
-  const previousAnswers = useRef(new Map<string, FinalAnswer>())
-  const blocks = useMemo(() => {
-    if (
-      previousScope.current.sessionId !== sessionId ||
-      previousScope.current.historyRevision !== historyRevision
-    ) {
-      previousBlocks.current = []
-      previousAnswers.current.clear()
-      previousScope.current = { sessionId, historyRevision }
-    }
-    const next = groupEntries(
-      view.entries,
-      previousBlocks.current,
-      view.deferredTurnActivity,
-    )
-    previousBlocks.current = next
-    const blocks = [...next]
-    const responded = new Set(blocks.map(({ turnId }) => turnId))
-    // A successful ACP turn can end after the answer without emitting text.
-    const missing = new Set(replies.keys())
-    for (const [turnId, page] of Object.entries(
-      view.deferredTurnActivity ?? {},
-    )) {
-      if (page !== "loaded") missing.add(turnId)
-    }
-    for (const turnId of missing) {
-      if (responded.has(turnId)) continue
-      const inputId = view.turnTimings[turnId]?.inputId
-      const index = blocks.findIndex(
-        ({ entries: [entry] }) =>
-          (entry?.kind === "user_input" || entry?.kind === "agent_input") &&
-          entry.inputId === inputId,
-      )
-      if (index < 0 && !view.deferredTurnActivity?.[turnId]) continue
-      blocks.splice(index < 0 ? blocks.length : index + 1, 0, {
-        key: JSON.stringify([turnId, blocks[index]?.key ?? ""]),
-        turnId,
-        entries: [],
-      })
-    }
-    return blocks
-  }, [
-    sessionId,
-    historyRevision,
+  const { blocks, questions, answerInputs } = groupEntries(
+    view,
+    inlineQuestions,
     replies,
-    view.entries,
-    view.deferredTurnActivity,
-    view.turnTimings,
-  ])
-  // Steering inputs can split a turn into several blocks. Its current retry
-  // belongs only to the latest block, even when earlier activity is expanded.
-  const activeBlockIndex =
-    view.activeTurnId === undefined
-      ? -1
-      : blocks.reduce(
-          (last, block, index) =>
-            block.turnId === view.activeTurnId ? index : last,
-          -1,
-        )
-  const canPreviewUnmarkedAnswer =
-    activeBlockIndex !== -1 &&
-    blocks.every(
-      (block) =>
-        block.turnId !== view.activeTurnId ||
-        block.entries.every(
-          (entry) =>
-            entry.kind === "assistant" &&
-            !entry.refusal &&
-            entry.purpose !== "commentary",
-        ),
-    )
-  const finalAnswers = useMemo(() => {
-    const turns = new Map<
-      string,
-      { last: ExecutionEntry | undefined; failed: boolean }
-    >()
-    const assistants = new Map<
-      string,
-      Extract<ExecutionEntry, { kind: "assistant" }>[]
-    >()
-    for (const entry of view.entries) {
-      if (!("turnId" in entry)) continue
-      const turn = turns.get(entry.turnId) ?? { last: undefined, failed: false }
-      if (entry.kind === "turn_terminal") {
-        turn.failed = ["failed", "cancelled", "interrupted"].includes(
-          entry.state,
-        )
-      } else if (
-        view.finalAnswerItemIds?.[entry.turnId] === undefined &&
-        entry.kind !== "permission" &&
-        entry.kind !== "compaction" &&
-        entry.kind !== "image_output"
-      )
-        turn.last = entry
-      if (entry.kind === "assistant") {
-        const id = entry.source?.itemId ?? entry.itemId
-        assistants.set(id, [...(assistants.get(id) ?? []), entry])
-      }
-      turns.set(entry.turnId, turn)
-    }
-    const answers = new Map<string, FinalAnswer>()
-    for (const [turnId, turn] of turns) {
-      const timing = view.turnTimings[turnId]
-      if (
-        (timing?.completedAt === undefined && timing?.outcome === undefined) ||
-        view.activeTurnId === turnId ||
-        turn.failed
-      )
-        continue
-      const itemIds =
-        view.finalAnswerItemIds?.[turnId] ??
-        (timing.outcome?.status === "completed" &&
-        timing.outcome.answerItemIds !== undefined
-          ? timing.outcome.answerItemIds
-          : turn.last?.kind === "assistant"
-            ? [turn.last.source?.itemId ?? turn.last.itemId]
-            : [])
-      if (itemIds.some((id) => !assistants.has(id))) continue
-      const pieces = itemIds
-        .flatMap((id) => answerTextParts(assistants.get(id) ?? []))
-        .filter((entry) => entry.turnId === turnId && !entry.refusal)
-      if (pieces.length === 0) continue
-      const previous = previousAnswers.current.get(turnId)
-      const answer =
-        previous?.pieces.length === pieces.length &&
-        previous.pieces.every((entry, index) => entry === pieces[index])
-          ? previous
-          : composeFinalAnswer(pieces)
-      if (answer !== undefined) answers.set(turnId, answer)
-    }
-    previousAnswers.current = answers
-    return answers
-  }, [
-    view.entries,
-    view.turnTimings,
-    view.activeTurnId,
-    view.finalAnswerItemIds,
-  ])
+  )
   const queued = new Set(view.queuedInputIds)
-  const lastBlock = new Map<string, number>()
-  if (replies.size)
-    blocks.forEach(({ turnId }, index) => {
-      if (turnId && replies.has(turnId)) lastBlock.set(turnId, index)
-    })
   const messages = (
     <>
-      {blocks.map((block, index) => {
-        const first = block.entries[0]
-        if (first?.kind === "user_input" || first?.kind === "agent_input")
+      {blocks.map((block) => {
+        if ("inputId" in block) {
+          if (block.kind === "user_input" && block.questionId)
+            return questions.has(block.questionId) ? null : (
+              <QuestionAnswerCell key={block.inputId} reply={block} />
+            )
           return (
             <div
-              key={block.key}
-              ref={(node) => onInputRef?.(first.inputId, node)}
+              key={block.inputId}
+              ref={(node) => onInputRef?.(block.inputId, node)}
             >
               <TranscriptPresenterSlot
                 name="entry"
-                context={{ entry: first }}
+                context={{ entry: block }}
                 fallback={
-                  first.kind === "agent_input" ? (
-                    <AgentMessageCell entry={first} sessionId={sessionId} />
+                  block.kind === "agent_input" ? (
+                    <AgentMessageCell entry={block} sessionId={sessionId} />
                   ) : (
                     <UserMessageCell
-                      entry={first}
-                      queued={queued.has(first.inputId)}
+                      entry={block}
+                      queued={queued.has(block.inputId)}
                     />
                   )
                 }
               />
             </div>
           )
-        return block.turnId ? (
+        }
+        const { turnId, entries } = block
+        const active = turnId === view.activeTurnId
+        const timing = view.turnTimings[turnId]
+        const activityPage = view.deferredTurnActivity?.[turnId]
+        // Prepending history can replace the scroll anchor. Loading a turn's
+        // own deferred steps should instead keep its open controls mounted.
+        const anchor =
+          entries[0] && activityPage === undefined
+            ? executionEntryKey(entries[0])
+            : turnId
+        return (
           <TurnBlock
-            key={`${historyRevision}:${block.key}`}
-            blockKey={block.key}
-            turnId={block.turnId}
-            activityPage={view.deferredTurnActivity?.[block.turnId]}
-            entries={block.entries}
-            active={view.activeTurnId === block.turnId}
-            timing={view.turnTimings[block.turnId]}
-            finalAnswer={finalAnswers.get(block.turnId)}
-            presentLiveAnswer={index === activeBlockIndex}
-            canPreviewUnmarkedAnswer={
-              index === activeBlockIndex && canPreviewUnmarkedAnswer
+            key={`${historyRevision}:${turnId}:${anchor}`}
+            turnId={turnId}
+            activityPage={activityPage}
+            entries={entries}
+            followsAnswer={
+              timing?.inputId !== undefined && answerInputs.has(timing.inputId)
             }
-            retry={index === activeBlockIndex ? view.activeRetry : undefined}
-            replies={
-              lastBlock.get(block.turnId) === index
-                ? replies.get(block.turnId)
-                : undefined
-            }
+            active={active}
+            timing={timing}
+            finalAnswerItemIds={view.finalAnswerItemIds?.[turnId]}
+            retry={active ? view.activeRetry : undefined}
+            replies={replies.get(turnId)}
           />
-        ) : (
-          block.entries.map((entry) => (
-            <EntryCell key={executionEntryKey(entry)} entry={entry} />
-          ))
         )
       })}
-      {view.activeTurnId !== undefined && activeBlockIndex === -1 ? (
-        <TurnBlock
-          key={`${historyRevision}:${view.activeTurnId}`}
-          blockKey={view.activeTurnId}
-          turnId={view.activeTurnId}
-          activityPage={undefined}
-          entries={[]}
-          active
-          timing={view.turnTimings[view.activeTurnId]}
-          finalAnswer={undefined}
-          presentLiveAnswer={false}
-          canPreviewUnmarkedAnswer={false}
-          retry={view.activeRetry}
-          replies={replies.get(view.activeTurnId)}
-        />
-      ) : null}
     </>
   )
   return capabilities === undefined ? (
@@ -363,19 +241,57 @@ export function ConversationMessages({
   )
 }
 
+type AssistantEntry = Extract<ExecutionEntry, { kind: "assistant" }>
 type FinalAnswer = Readonly<{
-  pieces: readonly Extract<ExecutionEntry, { kind: "assistant" }>[]
   itemIds: readonly string[]
-  entry: Extract<ExecutionEntry, { kind: "assistant" }>
+  entry: AssistantEntry
 }>
 
+function completedAnswer(
+  entries: readonly ExecutionEntry[],
+  itemIds: readonly string[] | undefined,
+): FinalAnswer | undefined {
+  if (
+    entries.some(
+      (entry) =>
+        entry.kind === "turn_terminal" &&
+        ["failed", "cancelled", "interrupted"].includes(entry.state),
+    )
+  )
+    return undefined
+  if (itemIds === undefined) {
+    const last = entries.findLast(
+      (entry) =>
+        entry.kind !== "permission" &&
+        entry.kind !== "compaction" &&
+        entry.kind !== "image_output" &&
+        entry.kind !== "turn_terminal",
+    )
+    if (last?.kind !== "assistant") return undefined
+    itemIds = [last.source?.itemId ?? last.itemId]
+  }
+  const messages = new Map<string, AssistantEntry[]>()
+  for (const entry of entries) {
+    if (entry.kind !== "assistant") continue
+    const id = entry.source?.itemId ?? entry.itemId
+    const pieces = messages.get(id)
+    if (pieces) pieces.push(entry)
+    else messages.set(id, [entry])
+  }
+  if (itemIds.some((id) => !messages.has(id))) return undefined
+  return composeFinalAnswer(
+    itemIds
+      .flatMap((id) => answerTextParts(messages.get(id) ?? []))
+      .filter((entry) => !entry.refusal),
+  )
+}
+
 function composeFinalAnswer(
-  pieces: FinalAnswer["pieces"],
+  pieces: readonly AssistantEntry[],
 ): FinalAnswer | undefined {
   const last = pieces.at(-1)
   if (last === undefined) return undefined
-  if (pieces.length === 1)
-    return { pieces, itemIds: [last.itemId], entry: last }
+  if (pieces.length === 1) return { itemIds: [last.itemId], entry: last }
   let text = ""
   const incomplete = pieces.some((entry) => entry.incomplete)
   const sources = pieces.flatMap((piece) => {
@@ -399,7 +315,6 @@ function composeFinalAnswer(
     }))
   })
   return {
-    pieces,
     itemIds: pieces.map((piece) => piece.itemId),
     entry: { ...last, text, incomplete, sources },
   }
@@ -427,27 +342,23 @@ type TurnRun =
 
 const TurnBlock = memo(
   function TurnBlock({
-    blockKey,
     turnId,
     activityPage,
     entries,
+    followsAnswer,
     active,
     timing,
-    finalAnswer,
-    presentLiveAnswer,
-    canPreviewUnmarkedAnswer,
+    finalAnswerItemIds,
     retry,
     replies,
   }: Readonly<{
-    blockKey: string
     turnId: string
     activityPage: TurnActivityPage | undefined
     entries: readonly ExecutionEntry[]
+    followsAnswer: boolean
     active: boolean
     timing: TurnTiming | undefined
-    finalAnswer: FinalAnswer | undefined
-    presentLiveAnswer: boolean
-    canPreviewUnmarkedAnswer: boolean
+    finalAnswerItemIds: readonly string[] | undefined
     retry: ActiveModelRetry | undefined
     replies: readonly QuestionReply[] | undefined
   }>) {
@@ -462,10 +373,10 @@ const TurnBlock = memo(
           : "itemId" in entry && entry.itemId === focusItemId,
       )
     const [liveActivityCollapsed, setLiveActivityCollapsed] =
-      useThreadScopeState(threadId, `turn:${blockKey}:live-collapsed`, false)
+      useThreadScopeState(threadId, `turn:${turnId}:live-collapsed`, false)
     const [activityExpanded, setActivityExpanded] = useThreadScopeState(
       threadId,
-      `turn:${blockKey}:activity-expanded`,
+      `turn:${turnId}:activity-expanded`,
       focused,
     )
     const [sourceNavigation, setSourceNavigation] =
@@ -504,10 +415,23 @@ const TurnBlock = memo(
     const completed =
       !active &&
       (timing?.completedAt !== undefined || timing?.outcome !== undefined)
+    const finalAnswer = useMemo(
+      () =>
+        completed
+          ? completedAnswer(
+              entries,
+              finalAnswerItemIds ??
+                (timing.outcome?.status === "completed"
+                  ? timing.outcome.answerItemIds
+                  : undefined),
+            )
+          : undefined,
+      [completed, entries, finalAnswerItemIds, timing],
+    )
     const livePieces = useMemo(() => {
-      if (!presentLiveAnswer) return []
+      if (!active) return []
       const assistants = entries.filter(
-        (entry): entry is FinalAnswer["pieces"][number] =>
+        (entry): entry is AssistantEntry =>
           entry.kind === "assistant" &&
           !entry.refusal &&
           entry.purpose !== "commentary",
@@ -515,10 +439,10 @@ const TurnBlock = memo(
       const explicit = assistants.filter(
         (entry) => entry.purpose === "final_answer",
       )
-      return explicit.length > 0 || !canPreviewUnmarkedAnswer
+      return explicit.length > 0 || assistants.length !== entries.length
         ? explicit
         : assistants
-    }, [entries, presentLiveAnswer, canPreviewUnmarkedAnswer])
+    }, [entries, active])
     const firstLivePiece = livePieces[0]
     const unmarked =
       firstLivePiece !== undefined && firstLivePiece.purpose === undefined
@@ -542,16 +466,11 @@ const TurnBlock = memo(
     )
     const hasDeferredActivity =
       activityPage !== undefined && activityPage !== "loaded"
-    const { visibleAnswer, runs, reasoning } = useMemo(() => {
-      const answerInBlock = entries.some(
-        (entry) =>
-          entry.kind === "assistant" && entry.itemId === answer?.entry.itemId,
-      )
-      const visibleAnswer = answerInBlock ? answer?.entry : undefined
+    const visibleAnswer = answer?.entry
+    const { runs, reasoning } = useMemo(() => {
       const answerItemIds = new Set(answer?.itemIds)
       if (
         active &&
-        presentLiveAnswer &&
         settledUnmarked !== undefined &&
         unmarked !== settledUnmarked
       ) {
@@ -602,7 +521,7 @@ const TurnBlock = memo(
         ),
       )
       let activity: ExecutionEntry[] = []
-      let prose: FinalAnswer["pieces"][number][] = []
+      let prose: AssistantEntry[] = []
       const flushActivity = () => {
         const first = activity[0]
         if (first === undefined) return
@@ -649,10 +568,10 @@ const TurnBlock = memo(
         }
         flushAnswer()
         const finalImage =
-          entry.kind === "image_output" &&
-          (finalAnswer === undefined || answerInBlock) &&
-          index > lastActivityIndex
+          entry.kind === "image_output" && index > lastActivityIndex
         const pinned =
+          entry.kind === "user_input" ||
+          entry.kind === "agent_input" ||
           entry.kind === "turn_terminal" ||
           (entry.kind === "compaction" && standaloneCompaction) ||
           finalImage ||
@@ -690,14 +609,12 @@ const TurnBlock = memo(
         (entry): entry is Extract<ExecutionEntry, { kind: "reasoning" }> =>
           entry.kind === "reasoning",
       )
-      return { visibleAnswer, runs, reasoning }
+      return { runs, reasoning }
     }, [
       entries,
       answer,
-      finalAnswer,
       hasDeferredActivity,
       active,
-      presentLiveAnswer,
       settledUnmarked,
       unmarked,
       sessionId,
@@ -770,6 +687,8 @@ const TurnBlock = memo(
       () => buildComputerAppContext(entries),
       [entries],
     )
+    const showHeader =
+      active || hasDisclosure || (entries.length > 0 && !followsAnswer)
     const activityLabel = (
       <TurnActivityLabel
         id={labelId}
@@ -784,72 +703,90 @@ const TurnBlock = memo(
           className="conversation-response"
           aria-label={active ? t("Current response") : t("Response")}
         >
-        {entries.length > 0 || active || hasDisclosure ? (
-          <div>
-            <div className="turn-activity-header" data-completed={completed}>
-              {hasDisclosure ? (
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  aria-controls={activityIds.join(" ")}
-                  aria-labelledby={labelId}
-                  onClick={() =>
-                    completed
-                      ? setActivityExpanded(!activityExpanded)
-                      : setLiveActivityCollapsed(!liveActivityCollapsed)
-                  }
-                  className="flex shrink-0 items-center gap-1.5 text-left hover:text-foreground"
-                >
-                  {activityLabel}
-                  <ChevronRight
-                    className={cn(
-                      "size-3.5 transition-transform duration-150",
-                      expanded && "rotate-90",
-                    )}
-                  />
-                </button>
-              ) : (
-                activityLabel
-              )}
-              {currentSummary && !expanded ? (
-                <span className="min-w-0 truncate" title={currentSummary}>
-                  · {currentSummary}
-                </span>
-              ) : null}
-              {retry ? (
-                <Tooltip>
-                  <TooltipTrigger
+          {showHeader ? (
+            <div>
+              <div className="turn-activity-header" data-completed={completed}>
+                {hasDisclosure ? (
+                  <button
                     type="button"
-                    aria-label={t("Retry details")}
-                    className="inline-flex items-center hover:text-foreground"
+                    aria-expanded={expanded}
+                    aria-controls={activityIds.join(" ") || undefined}
+                    aria-labelledby={labelId}
+                    onClick={() =>
+                      completed
+                        ? setActivityExpanded(!activityExpanded)
+                        : setLiveActivityCollapsed(!liveActivityCollapsed)
+                    }
+                    className="flex shrink-0 items-center gap-1.5 text-left hover:text-foreground"
                   >
-                    <Info className="size-3.5" />
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-sm">
-                    {retry.message}
-                  </TooltipContent>
-                </Tooltip>
-              ) : null}
+                    {activityLabel}
+                    <ChevronRight
+                      className={cn(
+                        "size-3.5 transition-transform duration-150",
+                        expanded && "rotate-90",
+                      )}
+                    />
+                  </button>
+                ) : (
+                  activityLabel
+                )}
+                {currentSummary && !expanded ? (
+                  <span className="min-w-0 truncate" title={currentSummary}>
+                    · {currentSummary}
+                  </span>
+                ) : null}
+                {retry ? (
+                  <Tooltip>
+                    <TooltipTrigger
+                      type="button"
+                      aria-label={t("Retry details")}
+                      className="inline-flex items-center hover:text-foreground"
+                    >
+                      <Info className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-sm">
+                      {retry.message}
+                    </TooltipContent>
+                  </Tooltip>
+                ) : null}
+              </div>
             </div>
-          </div>
-        ) : null}
-        {rows.map((run, index) => {
-          if (run.kind === "replies")
-            return replies?.map(({ id, question, answer }) => (
-              <QuestionRecord
-                key={id}
-                status={answer === undefined ? t("Skipped") : t("Answered")}
-                preview={answer ?? question}
-              >
-                <p className="text-muted-foreground">{question}</p>
-                {answer !== undefined && <p>{answer}</p>}
-              </QuestionRecord>
-            ))
-          if (run.kind === "output") {
-            const entry = run.entry
-            return <EntryCell key={run.id} entry={entry} />
-          }
-          if (run.kind === "activity_media")
+          ) : null}
+          {rows.map((run, index) => {
+            if (run.kind === "replies")
+              return replies?.map(({ id, question, answer }) => (
+                <QuestionRecord
+                  key={id}
+                  status={answer === undefined ? t("Skipped") : t("Answered")}
+                  preview={answer ?? question}
+                >
+                  <p className="text-muted-foreground">{question}</p>
+                  {answer !== undefined && <p>{answer}</p>}
+                </QuestionRecord>
+              ))
+            if (run.kind === "output") {
+              const entry = run.entry
+              return <EntryCell key={run.id} entry={entry} />
+            }
+            if (run.kind === "activity_media")
+              return (
+                <TranscriptDisclosureContent
+                  key={run.id}
+                  id={`${contentId}-${index}`}
+                  open={expanded}
+                  className="conversation-disclosure"
+                  refreshWhenClosed={completed}
+                >
+                  <ToolResultParts
+                    label={t("Tool attachments")}
+                    parts={run.entry.parts}
+                    toolCallId={run.entry.toolCallId}
+                    apiBase={apiBase}
+                  />
+                </TranscriptDisclosureContent>
+              )
+            const activity = groupConversationActivity(run.entries)
+            const firstDisclosure = index === firstActivityIndex
             return (
               <TranscriptDisclosureContent
                 key={run.id}
@@ -858,116 +795,97 @@ const TurnBlock = memo(
                 className="conversation-disclosure"
                 refreshWhenClosed={completed}
               >
-                <ToolResultParts
-                  label={t("Tool attachments")}
-                  parts={run.entry.parts}
-                  toolCallId={run.entry.toolCallId}
-                  apiBase={apiBase}
+                {firstDisclosure && loadingActivity ? (
+                  <p role="status">{t("Loading activity…")}</p>
+                ) : null}
+                {firstDisclosure && activityError ? (
+                  <p role="alert">{activityError}</p>
+                ) : null}
+                {firstDisclosure &&
+                hasDeferredActivity &&
+                !loadingActivity &&
+                (activityPage !== "unloaded" || activityError !== undefined) ? (
+                  <button
+                    className="text-caption text-muted-foreground"
+                    type="button"
+                    onClick={() => void loadActivity()}
+                  >
+                    {activityError === undefined
+                      ? t("Load earlier activity")
+                      : t("Retry")}
+                  </button>
+                ) : null}
+                <TranscriptPresenterSlot
+                  name="turn_activity"
+                  context={{ entries: run.entries, active, turnId }}
+                  fallback={
+                    activity.length === 0 ? null : (
+                      <ol
+                        className="agent-timeline"
+                        aria-label={t("Agent activity")}
+                      >
+                        {activity.map((item) => (
+                          <li
+                            key={
+                              item.kind === "batch"
+                                ? item.id
+                                : executionEntryKey(item.entry)
+                            }
+                            className="agent-timeline-item"
+                            data-kind={
+                              item.kind === "batch" ? "batch" : item.entry.kind
+                            }
+                          >
+                            {item.kind === "batch" ? (
+                              isComputerOnlyBatch(item.entries) ? (
+                                <ComputerActivityCard entries={item.entries}>
+                                  {item.entries.map((entry) => (
+                                    <EntryCell
+                                      key={executionEntryKey(entry)}
+                                      entry={entry}
+                                      separateMedia={false}
+                                    />
+                                  ))}
+                                </ComputerActivityCard>
+                              ) : (
+                                <ActivityBatch entries={item.entries}>
+                                  {item.entries.map((entry) => (
+                                    <EntryCell
+                                      key={executionEntryKey(entry)}
+                                      entry={entry}
+                                    />
+                                  ))}
+                                </ActivityBatch>
+                              )
+                            ) : (
+                              <EntryCell entry={item.entry} />
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    )
+                  }
                 />
               </TranscriptDisclosureContent>
             )
-          const activity = groupConversationActivity(run.entries)
-          const firstDisclosure = index === firstActivityIndex
-          return (
-            <TranscriptDisclosureContent
-              key={run.id}
-              id={`${contentId}-${index}`}
-              open={expanded}
-              className="conversation-disclosure"
-              refreshWhenClosed={completed}
-            >
-              {firstDisclosure && loadingActivity ? (
-                <p role="status">{t("Loading activity…")}</p>
-              ) : null}
-              {firstDisclosure && activityError ? (
-                <p role="alert">{activityError}</p>
-              ) : null}
-              {firstDisclosure &&
-              hasDeferredActivity &&
-              !loadingActivity &&
-              (activityPage !== "unloaded" || activityError !== undefined) ? (
-                <button
-                  className="text-caption text-muted-foreground"
-                  type="button"
-                  onClick={() => void loadActivity()}
-                >
-                  {activityError === undefined
-                    ? t("Load earlier activity")
-                    : t("Retry")}
-                </button>
-              ) : null}
-              <TranscriptPresenterSlot
-                name="turn_activity"
-                context={{ entries: run.entries, active, turnId }}
-                fallback={
-                  activity.length === 0 ? null : (
-                    <ol
-                      className="agent-timeline"
-                      aria-label={t("Agent activity")}
-                    >
-                      {activity.map((item) => (
-                        <li
-                          key={
-                            item.kind === "batch"
-                              ? item.id
-                              : executionEntryKey(item.entry)
-                          }
-                          className="agent-timeline-item"
-                          data-kind={
-                            item.kind === "batch" ? "batch" : item.entry.kind
-                          }
-                        >
-                          {item.kind === "batch" ? (
-                            isComputerOnlyBatch(item.entries) ? (
-                              <ComputerActivityCard entries={item.entries}>
-                                {item.entries.map((entry) => (
-                                  <EntryCell
-                                    key={executionEntryKey(entry)}
-                                    entry={entry}
-                                    separateMedia={false}
-                                  />
-                                ))}
-                              </ComputerActivityCard>
-                            ) : (
-                              <ActivityBatch entries={item.entries}>
-                                {item.entries.map((entry) => (
-                                  <EntryCell
-                                    key={executionEntryKey(entry)}
-                                    entry={entry}
-                                  />
-                                ))}
-                              </ActivityBatch>
-                            )
-                          ) : (
-                            <EntryCell entry={item.entry} />
-                          )}
-                        </li>
-                      ))}
-                    </ol>
-                  )
-                }
-              />
-            </TranscriptDisclosureContent>
-          )
-        })}
-        {completed && visibleAnswer ? (
-          <ResponseActions
-            text={visibleAnswer.text}
-            at={timing?.completedAt ?? visibleAnswer.at}
-          />
-        ) : null}
+          })}
+          {completed && visibleAnswer ? (
+            <ResponseActions
+              text={visibleAnswer.text}
+              at={timing?.completedAt ?? visibleAnswer.at}
+            />
+          ) : null}
         </section>
       </ComputerActivityContext.Provider>
     )
   },
   (previous, next) =>
     previous.activityPage === next.activityPage &&
-    previous.blockKey === next.blockKey &&
+    previous.turnId === next.turnId &&
+    previous.followsAnswer === next.followsAnswer &&
     previous.active === next.active &&
     previous.timing === next.timing &&
-    previous.finalAnswer === next.finalAnswer &&
-    previous.presentLiveAnswer === next.presentLiveAnswer &&
-    previous.canPreviewUnmarkedAnswer === next.canPreviewUnmarkedAnswer &&
+    previous.finalAnswerItemIds === next.finalAnswerItemIds &&
     previous.retry === next.retry &&
     previous.replies === next.replies &&
     // Grouping creates new arrays on each delta; the reducer preserves entries
@@ -1053,6 +971,10 @@ function DefaultEntryCell({
     case "turn_terminal":
       return <TurnTerminalCell entry={entry} />
     case "user_input":
-      return <UserMessageCell entry={entry} queued={false} />
+      return entry.questionId ? (
+        <QuestionAnswerCell reply={entry} />
+      ) : (
+        <UserMessageCell entry={entry} queued={false} />
+      )
   }
 }

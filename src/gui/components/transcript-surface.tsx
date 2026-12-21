@@ -14,7 +14,10 @@ import type { usePinnedScroll } from "../hooks/use-pinned-scroll.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { cn } from "../lib/utils.ts"
 import { ConversationMessages } from "./conversation-messages.tsx"
-import { ConversationNavigation } from "./conversation-navigation.tsx"
+import {
+  ConversationNavigation,
+  isConversationRequest,
+} from "./conversation-navigation.tsx"
 import { ScrollArea } from "./ui/scroll-area.tsx"
 
 export function TranscriptSurface({
@@ -63,12 +66,7 @@ export function TranscriptSurface({
   )
   const entries = view?.entries
   const inputIds = (hasNavigation ? entries : undefined)
-    ?.flatMap((entry) =>
-      (entry.kind === "user_input" || entry.kind === "agent_input") &&
-      !entry.steered
-        ? [entry.inputId]
-        : [],
-    )
+    ?.flatMap((entry) => (isConversationRequest(entry) ? [entry.inputId] : []))
     .join("\0")
   const updateVisibleInputs = useCallback(() => {
     const viewport = scroll.viewportRef.current
