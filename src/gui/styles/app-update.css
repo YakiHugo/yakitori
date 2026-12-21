@@ -8,10 +8,6 @@
 .app-update-trigger:disabled {
   opacity: 0.5;
 }
-.app-update-spinner {
-  display: flex;
-  animation: app-update-spin 1.2s linear infinite;
-}
 .app-update-popover {
   position: fixed;
   position-anchor: --app-update;
@@ -84,19 +80,13 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.app-update-progress progress {
-  display: block;
-  width: 100%;
+.app-update-track {
   height: 5px;
-  accent-color: var(--primary);
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--muted);
 }
-@keyframes app-update-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .app-update-spinner {
-    animation: none;
-  }
+.app-update-track .activity-bar {
+  background: var(--primary);
+  border-radius: inherit;
 }

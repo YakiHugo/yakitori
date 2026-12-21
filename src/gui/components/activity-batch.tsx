@@ -11,7 +11,7 @@ import {
   SingleActivityToggle,
   useActivityBatchDisclosure,
 } from "./activity-disclosure.ts"
-import { spinActivityIcon, sweepActivityLabel } from "./activity-motion.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 import { TranscriptDisclosureContent } from "./transcript-disclosure.tsx"
 import { Collapsible, CollapsibleTrigger } from "./ui/collapsible.tsx"
 
@@ -34,10 +34,11 @@ export function ActivityBatch({
     !open && !explicitlyClosed && streamingReasoning
       ? rawReasoningPreview(streamingReasoning)
       : undefined
-  const active =
-    streamingReasoning !== undefined ||
-    tools.some((entry) => entry.state === "requested") ||
-    hosted.some(({ tool }) => tool.status === "running")
+  const showSpinner =
+    !open &&
+    (streamingReasoning !== undefined ||
+      tools.some((entry) => entry.state === "requested") ||
+      hosted.some(({ tool }) => tool.status === "running"))
   const failed =
     tools.some(
       (entry) => entry.state === "failed" || entry.resultError === true,
@@ -57,7 +58,7 @@ export function ActivityBatch({
       .join(", ") || "Reasoning"
   const computerOnly =
     hosted.length === 0 && tools.length > 0 && tools.every(isComputerToolEntry)
-  const Icon = active
+  const Icon = showSpinner
     ? LoaderCircle
     : computerOnly
       ? Monitor
@@ -82,15 +83,13 @@ export function ActivityBatch({
         >
           <Icon
             aria-hidden="true"
-            ref={active ? spinActivityIcon : undefined}
+            ref={showSpinner ? spinActivityIcon : undefined}
             className="size-4 shrink-0"
           />
           <span
-            ref={active ? sweepActivityLabel : undefined}
             className={cn(
               "min-w-0 truncate",
               preview && "max-w-1/2 shrink-0",
-              active && "tool-running-label",
             )}
           >
             {summary}

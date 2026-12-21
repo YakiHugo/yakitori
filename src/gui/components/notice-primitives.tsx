@@ -2,6 +2,7 @@ import { AlertCircle, CircleX, Info, LoaderCircle, X } from "lucide-react"
 import { useEffect, useRef } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
 import type { NoticeTone } from "../store/notice-store.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 
 export type NoticeAction = Readonly<{
   label: string
@@ -34,7 +35,8 @@ function NoticeIcon({
     return (
       <LoaderCircle
         aria-hidden="true"
-        className="size-3.5 animate-spin motion-reduce:animate-none"
+        ref={spinActivityIcon}
+        className="size-3.5"
       />
     )
   }

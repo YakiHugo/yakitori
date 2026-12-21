@@ -7,6 +7,7 @@ import type {
 import { useTranslation } from "../i18n/use-translation.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 import { EngineIcon } from "./engine-icon.tsx"
 import { EnginePackages } from "./engine-packages.tsx"
 import { Button } from "./ui/button.tsx"
@@ -114,7 +115,7 @@ export function LocalEngines({
         >
           <RefreshCw
             aria-hidden="true"
-            className={scanning ? "motion-safe:animate-spin" : ""}
+            ref={scanning ? spinActivityIcon : undefined}
           />
           {scanning ? t("Scanning…") : t("Rescan")}
         </Button>

@@ -24,6 +24,7 @@ import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
 import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 import { ConfigFileButton } from "./config-file-button.tsx"
 import { type McpEdit, McpEditor } from "./mcp-editor.tsx"
 import {
@@ -700,10 +701,10 @@ function McpServerList({
                         onClick={() => void perform(name, "reconnect")}
                       >
                         <RefreshCw
-                          className={
+                          ref={
                             pending === `reconnect:${name}`
-                              ? "animate-spin"
-                              : ""
+                              ? spinActivityIcon
+                              : undefined
                           }
                         />
                       </Button>

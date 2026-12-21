@@ -53,6 +53,7 @@ import {
   registerThreadScopeDisposer,
   useThreadScopeState,
 } from "../store/thread-scope-store.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 import {
   type ComposerCommand,
   type ComposerSuggestion,
@@ -1375,7 +1376,7 @@ export function ComposerSurface({
                   }}
                 >
                   {readingAttachments ? (
-                    <LoaderCircle className="animate-spin" />
+                    <LoaderCircle ref={spinActivityIcon} />
                   ) : (
                     <Plus
                       className={`transition-transform duration-150 ${addMenuOpen ? "rotate-45" : ""}`}
@@ -1410,7 +1411,7 @@ export function ComposerSurface({
                   onClick={onResume}
                 >
                   {sending ? (
-                    <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                    <LoaderCircle ref={spinActivityIcon} className="size-3.5" />
                   ) : (
                     <Play className="size-3.5 translate-x-[0.5px] fill-current" />
                   )}
@@ -1438,7 +1439,7 @@ export function ComposerSurface({
                   }
                 >
                   {sending ? (
-                    <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                    <LoaderCircle ref={spinActivityIcon} className="size-3.5" />
                   ) : (
                     <ArrowUp />
                   )}
@@ -1467,7 +1468,7 @@ export function ComposerSurface({
                   onClick={onCancel}
                 >
                   {stopping ? (
-                    <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                    <LoaderCircle ref={spinActivityIcon} className="size-3.5" />
                   ) : (
                     <span
                       aria-hidden="true"

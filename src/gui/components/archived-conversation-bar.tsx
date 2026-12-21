@@ -1,5 +1,6 @@
 import { LoaderCircle, Square } from "lucide-react"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 
 export function ArchivedConversationBar({
   restoring,
@@ -26,7 +27,7 @@ export function ArchivedConversationBar({
             onClick={onInterrupt}
           >
             {stopping ? (
-              <LoaderCircle className="size-4 animate-spin" />
+              <LoaderCircle ref={spinActivityIcon} className="size-4" />
             ) : (
               <Square className="size-4" />
             )}

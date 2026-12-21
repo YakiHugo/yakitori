@@ -30,7 +30,7 @@ import {
 import { cn } from "../../lib/utils.ts"
 import { useSessionStore } from "../../store/renderer-stores.ts"
 import { useActivityDetail } from "../activity-disclosure.ts"
-import { spinActivityIcon, sweepActivityLabel } from "../activity-motion.ts"
+import { spinActivityIcon } from "../activity-motion.ts"
 import { presentTool, type ToolTarget } from "../../tool-presentation.ts"
 import { useComputerActivityContext } from "../computer-activity-context.ts"
 import { useConversationScope } from "../conversation-scope.tsx"
@@ -176,10 +176,7 @@ export function ToolCell({
           />
           <span className="tool-summary">
             <span className="tool-title">
-              <span
-                ref={active ? sweepActivityLabel : undefined}
-                className={cn("tool-verb", active && "tool-running-label")}
-              >
+              <span className="tool-verb">
                 {active ? presentation.activeVerb : presentation.verb}
               </span>
               {presentation.subject === "" ? null : (

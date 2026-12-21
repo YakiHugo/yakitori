@@ -9,6 +9,7 @@ import { executionEntries } from "../execution-view.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 import { ComputerLivePreview } from "./computer-live-preview.tsx"
 import { ImageLightbox } from "./image-lightbox.tsx"
 import { Button } from "./ui/button.tsx"
@@ -139,10 +140,7 @@ export function ComputerPanel({
           disabled={pending}
           onClick={() => void run("computer/status")}
         >
-          <RefreshCw
-            size={14}
-            className={pending ? "animate-spin" : undefined}
-          />
+          <RefreshCw size={14} />
         </button>
       </div>
       <div className="flex flex-col gap-5 p-5">
@@ -185,7 +183,7 @@ export function ComputerPanel({
           className="flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium hover:bg-accent disabled:opacity-50"
         >
           {pending ? (
-            <LoaderCircle size={14} className="animate-spin" />
+            <LoaderCircle ref={spinActivityIcon} size={14} />
           ) : status?.connected ? (
             <Unplug size={14} />
           ) : (

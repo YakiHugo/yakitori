@@ -15,6 +15,7 @@ import {
   useWorkspaceStore,
   type WorkspaceTab,
 } from "../store/workspace-store.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 import { DiffView } from "./cells/diff-view.tsx"
 import { type ChangeFileItem, ChangeFileTree } from "./change-file-tree.tsx"
 import { Select } from "./ui/select.tsx"
@@ -123,10 +124,7 @@ function ChangesBrowser({ cwd, apiBase, active = true, target }: ChangesProps) {
             title={t("Refresh changes")}
             onClick={refresh}
           >
-            <RefreshCw
-              size={14}
-              className={loading ? "animate-spin" : undefined}
-            />
+            <RefreshCw ref={loading ? spinActivityIcon : undefined} size={14} />
           </button>
         </div>
         <div className="changes-scope-row">

@@ -77,6 +77,7 @@ export function ComputerActivityCard({
   }
 
   const summary = presentComputerBatch(entries, t, computerContext)
+  const animateHeadline = summary.active && !stepsOpen
   const latestImage = latestComputerImage(entries, apiBase, t)
   const variant = summary.active ? "preview" : "summary"
   const status = summary.failed
@@ -146,10 +147,10 @@ export function ComputerActivityCard({
 
               <span className="computer-card-copy">
                 <span
-                  ref={summary.active ? sweepActivityLabel : undefined}
+                  ref={animateHeadline ? sweepActivityLabel : undefined}
                   className={cn(
                     "computer-card-headline",
-                    summary.active && "tool-running-label",
+                    animateHeadline && "tool-running-label",
                   )}
                 >
                   {summary.headline}

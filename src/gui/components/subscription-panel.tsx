@@ -19,6 +19,7 @@ import {
 } from "../lib/subscription-usage.ts"
 import { Button } from "./ui/button.tsx"
 import { AccountFinancials } from "./account-financials.tsx"
+import { sweepActivityBar } from "./activity-motion.ts"
 
 export function SubscriptionsSection() {
   const { t } = useTranslation()
@@ -226,8 +227,12 @@ function SubscriptionSkeleton() {
   return (
     <div className="subscription-skeleton" role="status">
       <span className="sr-only">{t("Loading usage")}</span>
-      <span className="subscription-skeleton-label" />
-      <span className="subscription-skeleton-progress" />
+      <span className="subscription-skeleton-label">
+        <span ref={sweepActivityBar} className="activity-bar" />
+      </span>
+      <span className="subscription-skeleton-progress">
+        <span ref={sweepActivityBar} className="activity-bar" />
+      </span>
     </div>
   )
 }

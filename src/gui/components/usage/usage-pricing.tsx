@@ -12,6 +12,7 @@ import {
 } from "../../store/renderer-stores.ts"
 import { usageFormat } from "../../usage-format.ts"
 import { totalTokens, type UsageView } from "../../usage-view.ts"
+import { spinActivityIcon } from "../activity-motion.ts"
 
 export function UsagePricing({
   pricing,
@@ -93,7 +94,7 @@ export function UsagePricing({
         >
           <RefreshCw
             size={13}
-            className={refreshing ? "animate-spin" : undefined}
+            ref={refreshing ? spinActivityIcon : undefined}
             aria-hidden="true"
           />
           {refreshing ? t("Refreshing prices…") : t("Refresh prices")}

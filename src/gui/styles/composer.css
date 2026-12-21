@@ -201,7 +201,7 @@
   background: rgb(255 255 255 / 90%);
   box-shadow: 0 0 4px rgb(255 255 255 / 55%);
   pointer-events: none;
-  animation: effort-particle-drift ease-in-out infinite alternate;
+  animation: effort-particle-drift ease-in-out forwards;
 }
 .effort-peak-label {
   color: rgb(124 58 217);
