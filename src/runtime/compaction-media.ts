@@ -105,7 +105,7 @@ export function mediaAsReferences(
 export function mediaBudgetCheckpoint(
   history: readonly ResponseItemEnvelope[],
   sampledThrough: string | undefined,
-  turnId: string,
+  priorItemIds: ReadonlySet<string>,
   assets: RolloutAssets | undefined,
   olderOnly: boolean,
 ) {
@@ -116,8 +116,8 @@ export function mediaBudgetCheckpoint(
   if (
     olderOnly &&
     !history.some(
-      ({ turnId: owner, item }, index) =>
-        owner === turnId &&
+      ({ id, item }, index) =>
+        !priorItemIds.has(id) &&
         index > lastSampled &&
         (item.role === "user" || item.role === "tool") &&
         item.content.some((block) => block.type !== "text"),
@@ -128,7 +128,7 @@ export function mediaBudgetCheckpoint(
     if (!older && olderOnly) return undefined
     let changed = false
     const replacement = history.map((entry, index) => {
-      const previousTurn = entry.turnId !== turnId
+      const previousTurn = priorItemIds.has(entry.id)
       if (older !== (previousTurn || index <= lastSampled)) return entry
       if (entry.item.role === "user" && !previousTurn) return entry
       if (entry.item.role !== "user" && entry.item.role !== "tool") return entry

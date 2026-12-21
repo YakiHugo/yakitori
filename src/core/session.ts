@@ -1305,6 +1305,11 @@ export class Session {
     return this.#contextManager.lastItemId
   }
 
+  executionHistoryIds(execution: ExecutionContext): ReadonlySet<string> {
+    this.#requireExecution(execution)
+    return this.#contextManager.historyItemIds()
+  }
+
   // This checkpoint resolves only after the writer flush; failure propagates.
   async checkpointUsage(
     execution: ExecutionContext,

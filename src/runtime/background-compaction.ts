@@ -4,8 +4,6 @@ import { estimateHistoryTokens } from "./models/model-request-budget.ts"
 import type { ModelUsage } from "./models/model.ts"
 
 export type BackgroundCompaction = Readonly<{
-  epoch: string
-  prefix: readonly ResponseItemEnvelope[]
   replacement: readonly ResponseItemEnvelope[]
   summary: string
 }>
@@ -63,7 +61,8 @@ export function canCompactPrefix(
 ): boolean {
   const pending = new Set<string>()
   let hasWork = false
-  for (const { item } of prefix) {
+  for (const { item, frozenParent } of prefix) {
+    if (purpose === "foreground" && frozenParent) hasWork = true
     if (item.role === "compaction" && item.mode === "opaque") return false
     if (item.role === "assistant") {
       for (const block of item.content) {
@@ -86,7 +85,6 @@ export function canCompactPrefix(
 
 export function createBackgroundCompaction(
   input: Readonly<{
-    epoch: string
     prefix: readonly ResponseItemEnvelope[]
     checkpoint: ResponseItemEnvelope
     summary: string
@@ -98,7 +96,8 @@ export function createBackgroundCompaction(
     input.prefix,
     [
       ...input.prefix.filter(
-        ({ item }) => item.role === "user" || item.role === "developer",
+        ({ item, frozenParent }) =>
+          !frozenParent && (item.role === "user" || item.role === "developer"),
       ),
       input.checkpoint,
     ],
@@ -110,8 +109,6 @@ export function createBackgroundCompaction(
   )
     return undefined
   return {
-    epoch: input.epoch,
-    prefix: input.prefix,
     replacement,
     summary: input.summary,
   }

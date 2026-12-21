@@ -489,6 +489,7 @@ function isResponseItem(value: unknown): value is ResponseItemEnvelope {
       "turnId",
       "createdAt",
       "item",
+      "frozenParent",
       "checkpointResources",
       "providerMetadata",
       "submissionMetadata",
@@ -500,6 +501,8 @@ function isResponseItem(value: unknown): value is ResponseItemEnvelope {
     typeof value.turnId === "string" &&
     typeof value.createdAt === "string" &&
     isModelMessage(value.item) &&
+    (value.frozenParent === undefined ||
+      (value.frozenParent === true && value.item.role === "user")) &&
     (value.checkpointResources === undefined ||
       ((value.item.role === "tool" ||
         value.item.role === "user" ||

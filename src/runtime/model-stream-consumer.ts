@@ -267,7 +267,13 @@ export async function consumeModelStream(
       throw new Error("Model stream ended without a terminal response.")
     await attempt?.end({ type: "response", response: terminal })
   } catch (error) {
-    await attempt?.fail(error, input.request.signal?.aborted === true)
+    // A late close can fail after usage has already been checkpointed.
+    // Keep it on the attempt without billing the Turn a second time.
+    await attempt?.fail(
+      error,
+      input.request.signal?.aborted === true,
+      terminal?.usage,
+    )
     if (error instanceof ModelStreamCleanupError)
       throw new TaskCleanupError(error)
     if (error instanceof TaskCleanupError) throw error

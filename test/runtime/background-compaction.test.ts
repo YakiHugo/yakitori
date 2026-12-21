@@ -64,7 +64,6 @@ describe("background checkpoint boundary", () => {
       prefix,
       checkpoint,
       summary: "summary",
-      epoch: "one",
     })
     expect(candidate?.replacement).toEqual([user, developer, checkpoint])
     expect(prefix).toEqual([user, developer, call, result])
@@ -73,7 +72,6 @@ describe("background checkpoint boundary", () => {
         prefix: [user, developer],
         checkpoint,
         summary: "summary",
-        epoch: "one",
       }),
     ).toBeUndefined()
   })
