@@ -1,18 +1,25 @@
 import {
+  ArrowRightLeft,
   ArrowUpRight,
   Check,
   ChevronRight,
   CircleAlert,
+  Code2,
   Copy,
   ExternalLink,
   FilePenLine,
   FileText,
+  Folder,
   Globe,
+  Image,
   LoaderCircle,
+  type LucideIcon,
+  MessageSquare,
   Monitor,
-  Plug,
+  Package,
   Search,
   Terminal,
+  Trash2,
   Users,
   Wrench,
 } from "lucide-react"
@@ -29,9 +36,13 @@ import {
 } from "../../lib/open-resource.ts"
 import { cn } from "../../lib/utils.ts"
 import { useSessionStore } from "../../store/renderer-stores.ts"
+import {
+  presentTool,
+  type ToolIconName,
+  type ToolTarget,
+} from "../../tool-presentation.ts"
 import { useActivityDetail } from "../activity-disclosure.ts"
-import { spinActivityIcon } from "../activity-motion.ts"
-import { presentTool, type ToolTarget } from "../../tool-presentation.ts"
+import { spinActivityIcon, sweepActivityLabel } from "../activity-motion.ts"
 import { useComputerActivityContext } from "../computer-activity-context.ts"
 import { useConversationScope } from "../conversation-scope.tsx"
 import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
@@ -43,6 +54,24 @@ import { ToolResultParts } from "./tool-result-parts.tsx"
 import "../activity-timeline.css"
 
 type ToolEntry = Extract<ExecutionEntry, { readonly kind: "tool" }>
+
+const toolIcons: Readonly<Record<ToolIconName, LucideIcon>> = {
+  terminal: Terminal,
+  code: Code2,
+  file_read: FileText,
+  folder: Folder,
+  image: Image,
+  file_edit: FilePenLine,
+  file_delete: Trash2,
+  file_move: ArrowRightLeft,
+  search: Search,
+  globe: Globe,
+  skill: Package,
+  users: Users,
+  thread: MessageSquare,
+  monitor: Monitor,
+  tool: Wrench,
+}
 
 export function ToolCell({
   entry,
@@ -110,19 +139,14 @@ export function ToolCell({
     ? LoaderCircle
     : failed
       ? CircleAlert
-      : isComputer
-        ? Monitor
-        : {
-            command_execution: Terminal,
-            file_change: FilePenLine,
-            file_read: FileText,
-            file_search: Search,
-            web_fetch: Globe,
-            web_search: Globe,
-            collaboration_tool_call: Users,
-            mcp_tool_call: Plug,
-            dynamic_tool_call: Wrench,
-          }[entry.execution.type]
+      : toolIcons[presentation.icon]
+
+  const hasResourceAction =
+    presentation.target !== undefined &&
+    (presentation.target.kind !== "session" || onOpenSession !== undefined)
+  const hasIconAction =
+    hasResourceAction &&
+    (presentation.target.kind === "file" || presentation.target.kind === "url")
 
   if (!entry.resultError && entry.output !== undefined) {
     if (
@@ -157,16 +181,13 @@ export function ToolCell({
       }
       data-origin={entry.origin ?? "local"}
       data-computer={isComputer ? "true" : undefined}
-      data-notice={
-        presentation.meta.some(
-          (part) => part === "partial" || part === "timed out",
-        ) || undefined
-      }
+      data-notice={presentation.hasNotice || undefined}
     >
       <div className="tool-header">
         <CollapsibleTrigger
           aria-controls={contentId}
           aria-label={triggerLabel}
+          data-has-icon-action={hasIconAction || undefined}
           className="tool-trigger"
         >
           <Icon
@@ -176,7 +197,10 @@ export function ToolCell({
           />
           <span className="tool-summary">
             <span className="tool-title">
-              <span className="tool-verb">
+              <span
+                ref={active ? sweepActivityLabel : undefined}
+                className={cn("tool-verb", active && "tool-running-label")}
+              >
                 {active ? presentation.activeVerb : presentation.verb}
               </span>
               {presentation.subject === "" ? null : (
@@ -210,9 +234,7 @@ export function ToolCell({
           </span>
           <ChevronRight aria-hidden="true" className="tool-chevron" />
         </CollapsibleTrigger>
-        {presentation.target === undefined ||
-        (presentation.target.kind === "file" && entry.locations?.length) ||
-        (collaboration !== undefined && onOpenSession === undefined) ? null : (
+        {!hasResourceAction ? null : (
           <ResourceAction
             target={presentation.target}
             recipient={collaboration?.receivers[0]?.path}
@@ -313,17 +335,22 @@ function ResourceAction({
   const [copiedPath, setCopiedPath] = useState<string>()
   const fileKey =
     target.kind === "file" ? `${target.path}:${target.line ?? ""}` : undefined
+  const rawFileLabel = target.kind === "file" ? fileActionLabel() : undefined
+  const isCopyPath = rawFileLabel === "Copy path"
   const label =
-    target.kind === "file"
-      ? fileActionLabel()
+    rawFileLabel !== undefined
+      ? t(rawFileLabel)
       : target.kind === "url"
         ? t("Open in browser")
         : recipient === undefined
           ? t("View trace")
           : t("View trace for {0}", recipient)
-  const copied = label === "Copy path" && copiedPath === fileKey
-  const iconOnly = target.kind === "file" && !copied && error === undefined
-  const Icon = copied ? Check : label === "Copy path" ? Copy : ExternalLink
+  const copied = isCopyPath && copiedPath === fileKey
+  const iconOnly =
+    (target.kind === "file" || target.kind === "url") &&
+    !copied &&
+    error === undefined
+  const Icon = copied ? Check : isCopyPath ? Copy : ExternalLink
   return (
     <button
       type="button"
@@ -351,7 +378,7 @@ function ResourceAction({
         }
         await action
           .then(() => {
-            if (label === "Copy path") setCopiedPath(fileKey)
+            if (isCopyPath) setCopiedPath(fileKey)
           })
           .catch((reason: unknown) => {
             setError(

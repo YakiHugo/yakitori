@@ -212,10 +212,13 @@ function FileLink({
   readonly label?: string
   readonly workspaceRoot?: string | undefined
 }) {
+  const { t } = useTranslation()
+  const rawAction = fileActionLabel()
   return (
     <ActionButton
       label={label}
-      title={fileActionLabel()}
+      title={t(rawAction)}
+      copyIcon={rawAction === "Copy path"}
       mono
       action={() => openFileTarget(target, workspaceRoot)}
     />
@@ -233,10 +236,13 @@ function FileMatchRow({
   readonly text?: string | undefined
   readonly workspaceRoot?: string | undefined
 }) {
+  const { t } = useTranslation()
+  const rawAction = fileActionLabel()
   return (
     <ActionButton
       label={text ?? ""}
-      title={fileActionLabel()}
+      title={t(rawAction)}
+      copyIcon={rawAction === "Copy path"}
       mono
       mutedPrefix={line === undefined ? undefined : String(line)}
       action={() =>
@@ -271,6 +277,7 @@ function ActionButton({
   label,
   secondary,
   title,
+  copyIcon = false,
   mono = false,
   mutedPrefix,
   action,
@@ -278,13 +285,14 @@ function ActionButton({
   readonly label: string
   readonly secondary?: string | undefined
   readonly title?: string | undefined
+  readonly copyIcon?: boolean | undefined
   readonly mono?: boolean | undefined
   readonly mutedPrefix?: string | undefined
   readonly action: () => Promise<void>
 }) {
   const { t } = useTranslation()
   const [error, setError] = useState<string>()
-  const Icon = title === "Copy path" ? Copy : ExternalLink
+  const Icon = copyIcon ? Copy : ExternalLink
   return (
     <button
       type="button"
