@@ -1,12 +1,18 @@
-import { Plus } from "lucide-react"
+import { Plus, Settings2 } from "lucide-react"
 import {
+  type CSSProperties,
   type PointerEvent,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react"
 import { flushSync } from "react-dom"
 import type { EngineDescriptor } from "../../protocol/engine.ts"
+import {
+  maxWelcomeEngines,
+  useWelcomeEngines,
+} from "../hooks/use-welcome-engines.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { chooseNewEngine, useEngineStore } from "../store/engine-store.ts"
 import { useSessionStore, useUiOverlayStore } from "../store/renderer-stores.ts"
@@ -64,6 +70,21 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
     ),
   )
   const stage = useRef<HTMLDivElement>(null)
+  const [radius, setRadius] = useState(1)
+  useLayoutEffect(() => {
+    const element = stage.current
+    if (!element) return
+    const measure = () => {
+      // A pair of captions needs about 180px. Grow both sides together so
+      // the spotlight stays aligned with the heading as the pane resizes.
+      const pairs = Math.floor((element.clientWidth / 90 - 1) / 2)
+      setRadius(Math.max(1, pairs))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
   const reducedMotion = useSyncExternalStore(
     subscribeToMotion,
     prefersReducedMotion,
@@ -77,22 +98,41 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
     offset: number
   } | null>(null)
   const moved = useRef(false)
-  const available = engines.filter((engine) => engine.available)
-  const index = available.findIndex((engine) => engine.id === selected)
-  const current = available[index]
+  const { available, favorites } = useWelcomeEngines(engines)
+  const current = available.find((engine) => engine.id === selected)
+  // A non-favorite selection temporarily takes the last slot.
+  const shown =
+    current && !favorites.includes(current)
+      ? [...favorites.slice(0, maxWelcomeEngines - 1), current]
+      : favorites
+  const index = current ? shown.indexOf(current) : -1
   const brand = current && engineBrand(current)
-  const previous =
-    available[index - 1] ??
-    (available.length > 2 ? available.at(-1) : undefined)
-  const next =
-    available[index + 1] ?? (available.length > 2 ? available[0] : undefined)
+  const showAdd =
+    !locked &&
+    !!current &&
+    available.length <= maxWelcomeEngines &&
+    shown.length < maxWelcomeEngines
+  // Keep both neighbors on narrow panes by moving setup to a separate row.
+  const count = locked || !current ? 1 : Math.min(shown.length, radius * 2 + 1)
+  const compact = showAdd && count > radius * 2
+  const columnsPerSide =
+    showAdd && !compact ? Math.ceil(count / 2) : Math.floor(count / 2)
+  // With only two engines, keep their order instead of wrapping a duplicate.
+  const before = count === 2 ? index : Math.floor(count / 2)
+  const after = count - before - 1
   const disabled = locked || sending || creating
-  const draggable = !disabled && current !== undefined && available.length > 1
-  const addEngine = () => useUiOverlayStore.getState().openSettings("engines")
+  const draggable = !disabled && count > 1
+  const manageEngines = () =>
+    useUiOverlayStore.getState().openSettings("engines")
+  const others = engines.filter((engine) => !favorites.includes(engine))
 
-  function switchEngine(direction: -1 | 1, offset = 0) {
-    const target = direction < 0 ? previous : next
-    if (!target || !draggable) {
+  function engineAt(distance: number) {
+    return shown[(index + distance + shown.length) % shown.length]
+  }
+
+  function switchEngine(distance: number, offset = 0) {
+    const target = engineAt(distance)
+    if (!target || !draggable || distance < -before || distance > after) {
       settle(stage.current, offset)
       return
     }
@@ -100,7 +140,7 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
     // replacement stage without delaying the actual draft selection.
     const main = stage.current?.closest("main")
     flushSync(() => chooseNewEngine(target.id))
-    settle(main?.querySelector(".engine-stage"), offset + direction)
+    settle(main?.querySelector(".engine-stage"), offset + distance)
   }
 
   function finishDrag(event: PointerEvent<HTMLDivElement>) {
@@ -109,33 +149,29 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
     drag.current = null
     event.currentTarget.style.removeProperty("--engine-offset")
     const { offset } = start
-    if (event.type === "pointerup" && Math.abs(offset) >= 0.3)
-      switchEngine(offset > 0 ? -1 : 1, offset)
-    else settle(event.currentTarget, offset)
+    const distance = Math.abs(offset)
+    if (event.type === "pointerup" && distance >= 0.3) {
+      const steps = Math.max(1, Math.round(distance))
+      switchEngine(offset > 0 ? -steps : steps, offset)
+    } else settle(event.currentTarget, offset)
   }
 
-  function neighbor(direction: -1 | 1) {
-    if (!current || locked || available.length < 2) return null
-    const engine = direction < 0 ? previous : next
-    const label = engine?.label ?? t("Add engine")
+  function neighbor(distance: number) {
+    const engine = engineAt(distance)
+    if (!engine) return null
     return (
       <button
+        key={engine.id}
         type="button"
         className="engine-slot"
-        data-side={direction}
-        aria-label={engine ? t("Switch to {0}", label) : label}
-        title={label}
+        style={{ "--side": distance } as CSSProperties}
+        aria-label={t("Switch to {0}", engine.label)}
+        title={engine.label}
         disabled={disabled}
-        onClick={() => (engine ? switchEngine(direction) : addEngine())}
+        onClick={() => switchEngine(distance)}
       >
-        {engine ? (
-          <EngineMark engine={engine} />
-        ) : (
-          <span className="engine-mark">
-            <Plus aria-hidden="true" />
-          </span>
-        )}
-        <span className="engine-caption">{label}</span>
+        <EngineMark engine={engine} />
+        <span className="engine-caption">{engine.label}</span>
       </button>
     )
   }
@@ -144,7 +180,15 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
     <div
       ref={stage}
       className="engine-stage"
+      style={
+        {
+          "--before": before,
+          "--after": after,
+          "--radius": columnsPerSide,
+        } as CSSProperties
+      }
       data-interactive={draggable || undefined}
+      data-compact={compact || undefined}
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0 || drag.current) return
         moved.current = false
@@ -153,10 +197,12 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
           !draggable ||
           !(event.target instanceof Element) ||
           !event.currentTarget.contains(event.target) ||
-          event.target.closest('[role="combobox"]')
+          event.target.closest('[role="combobox"], .engine-add')
         )
           return
-        const stride = event.currentTarget.getBoundingClientRect().width / 3
+        const stride = event.currentTarget
+          .querySelector(".engine-current")
+          ?.getBoundingClientRect().width
         if (!stride) return
         for (const animation of event.currentTarget.getAnimations())
           animation.cancel()
@@ -177,10 +223,7 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
         if (!moved.current && Math.hypot(delta, event.clientY - start.y) < 5)
           return
         moved.current = true
-        start.offset = Math.max(
-          next ? -1 : 0,
-          Math.min(previous ? 1 : 0, delta / start.stride),
-        )
+        start.offset = Math.max(-after, Math.min(before, delta / start.stride))
         event.currentTarget.style.setProperty(
           "--engine-offset",
           String(start.offset),
@@ -205,10 +248,9 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
           }
         />
       )}
-      {neighbor(-1)}
+      {Array.from({ length: before }, (_, i) => neighbor(i - before))}
       <div
-        className="engine-slot"
-        data-side="0"
+        className="engine-slot engine-current"
         title={draggable ? t("Drag to switch engines") : undefined}
       >
         {current &&
@@ -224,9 +266,9 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
               <EngineMark key={`${current.id}:${replay}`} engine={current} />
             </button>
           ))}
-        {locked ? (
+        {locked || !current ? (
           <span className="engine-caption">{current?.label}</span>
-        ) : engines.some((engine) => engine.kind === "acp") ? (
+        ) : (
           // Retire the old trigger so menu dismissal cannot refocus it
           // after the new engine has focused the shared draft.
           <Select
@@ -239,7 +281,13 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
             disabled={disabled}
             value={selected}
             onValueChange={(id) => chooseNewEngine(id)}
-            options={engines.map((engine) => ({
+            maxVisibleOptions={maxWelcomeEngines}
+            action={{
+              label: t("Manage engines"),
+              icon: <Settings2 size={14} aria-hidden="true" />,
+              onSelect: manageEngines,
+            }}
+            options={[...favorites, ...others].map((engine) => ({
               value: engine.id,
               label: engine.available
                 ? engine.label
@@ -247,23 +295,28 @@ export function EngineSelector({ locked = false }: { locked?: boolean }) {
               disabled: !engine.available,
             }))}
           />
-        ) : (
-          current && (
-            <button
-              type="button"
-              className="engine-caption"
-              aria-label={t("Add engine")}
-              title={t("Add engine")}
-              disabled={disabled}
-              onClick={addEngine}
-            >
-              {current.label}
-              <Plus size={14} aria-hidden="true" />
-            </button>
-          )
         )}
       </div>
-      {neighbor(1)}
+      {Array.from({ length: after }, (_, i) => neighbor(i + 1))}
+      {showAdd && (
+        <button
+          type="button"
+          className="engine-slot engine-add"
+          data-leading={after > before || undefined}
+          title={t("Add engine")}
+          disabled={disabled}
+          onClick={manageEngines}
+        >
+          {compact ? (
+            <Plus size={14} aria-hidden="true" />
+          ) : (
+            <span className="engine-mark">
+              <Plus aria-hidden="true" />
+            </span>
+          )}
+          <span className="engine-caption">{t("Add engine")}</span>
+        </button>
+      )}
     </div>
   )
 }

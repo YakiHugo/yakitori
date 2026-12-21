@@ -6,19 +6,26 @@
 
 .engine-stage {
   container-type: size;
-  --hero: calc((100cqh - 28px) / 1.55);
+  --setup-row: 0px;
+  --hero: calc((100cqh - 28px - var(--setup-row)) / 1.55);
   --light: 245 163 57;
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(calc(2 * var(--radius) + 1), minmax(0, 144px));
+  grid-template-rows: 1fr var(--setup-row);
+  justify-content: center;
   align-items: end;
-  width: min(100%, 432px);
+  width: 100%;
   height: calc(min(26cqi, clamp(54px, 14dvh - 8px, 104px)) * 1.55 + 28px);
-  min-height: 32px;
+  min-height: calc(32px + var(--setup-row));
   margin-bottom: clamp(6px, 3dvh - 6px, 22px);
   overflow: clip;
   user-select: none;
+}
+
+.engine-stage[data-compact] {
+  --setup-row: 32px;
 }
 
 .dark .engine-stage {
@@ -47,7 +54,7 @@
 .engine-light {
   position: absolute;
   z-index: -1;
-  inset: 0 0 28px;
+  inset: 0 0 calc(28px + var(--setup-row));
   width: calc(var(--hero) * 2);
   margin-inline: auto;
   pointer-events: none;
@@ -85,9 +92,11 @@
 }
 
 .engine-slot {
-  --distance: abs(var(--side) + var(--engine-offset));
-  --shade: min(var(--distance), 1);
+  --side: 0;
+  --position: calc(var(--side) + var(--engine-offset));
+  --shade: min(abs(var(--position)), 1);
   display: flex;
+  grid-column: calc(var(--radius) + 1 + var(--side));
   grid-row: 1;
   flex-direction: column;
   align-items: center;
@@ -96,22 +105,34 @@
   padding-bottom: 2px;
   border-radius: 14px;
   translate: calc(var(--engine-offset) * 100%) 0;
-  opacity: calc(2 - var(--distance));
+  --left: calc(var(--before) + var(--position));
+  --right: calc(var(--after) - var(--position));
+  opacity: calc(1 + min(var(--left), var(--right)));
 }
 
-.engine-slot[data-side="-1"] {
-  --side: -1;
+.engine-add {
+  --shade: 1;
+  grid-column: -2;
+  translate: none;
+  opacity: 1;
+}
+
+.engine-add[data-leading] {
   grid-column: 1;
 }
 
-.engine-slot[data-side="0"] {
-  --side: 0;
-  grid-column: 2;
+.engine-stage[data-compact] .engine-add {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  justify-self: center;
+  flex-direction: row;
+  padding: 0 4px 0 10px;
+  color: var(--muted-foreground);
 }
 
-.engine-slot[data-side="1"] {
-  --side: 1;
-  grid-column: 3;
+.engine-stage[data-compact] .engine-add:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--foreground);
 }
 
 button.engine-slot:not(:disabled),
@@ -200,9 +221,10 @@ button.engine-caption:not(:disabled) {
   line-height: 28px;
 }
 
-.engine-slot[data-side="0"] .engine-caption {
+.engine-current .engine-caption {
   display: inline-flex;
-  gap: 4px;
+  gap: 2px;
+  padding-inline: 2px;
   align-items: center;
   border-radius: 8px;
   font-size: var(--text-detail);

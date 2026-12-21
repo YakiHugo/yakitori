@@ -2,8 +2,8 @@ import { readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { expect, test } from "@playwright/test"
 import {
-  spawnServerProcess,
   type ServerProcess,
+  spawnServerProcess,
 } from "../../src/desktop/server-process.ts"
 import { createAppRpcClient } from "../../src/gui/lib/rpc-client.ts"
 import { createSmokeEnvironment } from "./fixtures.ts"
@@ -34,6 +34,9 @@ test("keeps one editable draft across engine drags, clicks and menu selections",
           [
             { id: "codex", label: "Codex" },
             { id: "claude-code", label: "Claude Code" },
+            { id: "gemini", label: "Gemini CLI" },
+            { id: "cursor", label: "Cursor" },
+            { id: "opencode", label: "OpenCode" },
           ].map((entry) => ({
             ...entry,
             command: process.execPath,
@@ -108,10 +111,25 @@ test("keeps one editable draft across engine drags, clicks and menu selections",
     await page.getByRole("option", { name: "Codex", exact: true }).click()
     await expect(editor).toHaveText("第一段，第二段，第三段")
     await picker.click()
-    await page.getByRole("option", { name: "Claude Code", exact: true }).click()
-    await expect(picker).toHaveText("Claude Code")
+    await page.keyboard.press("End")
+    await expect(
+      page.getByRole("option", { name: "Manage engines" }),
+    ).toBeFocused()
+    await page.keyboard.press("ArrowUp")
+    await expect(page.getByRole("option", { name: "OpenCode" })).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(picker).toHaveText("OpenCode")
     await expect(editor).toBeFocused()
     await page.keyboard.insertText("。")
+    await expect(editor).toHaveText("第一段，第二段，第三段。")
+    await picker.click()
+    await page.getByRole("option", { name: "Manage engines" }).click()
+    const favorites = page.getByRole("region", { name: "Favorite engines" })
+    await expect(
+      favorites.getByRole("button", { name: "OpenCode" }),
+    ).toBeDisabled()
+    await page.getByRole("button", { name: "Back to app" }).click()
+    await expect(picker).toHaveText("OpenCode")
     await expect(editor).toHaveText("第一段，第二段，第三段。")
   } finally {
     await server?.stop()
@@ -401,7 +419,8 @@ createInterface({input: process.stdin}).on("line", line => {
     await picker.click()
     await page.getByRole("option", { name: "Antigravity", exact: true }).click()
     await expect(picker).toHaveText("Antigravity")
-    await openSettings()
+    // Setup must stay reachable once both sides of the picker are occupied.
+    await page.getByRole("button", { name: "Add engine", exact: true }).click()
     await page
       .getByRole("button", { name: "Edit Antigravity", exact: true })
       .click()

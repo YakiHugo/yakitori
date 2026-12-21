@@ -17,6 +17,7 @@ import {
 import { Check, ChevronDown, ChevronUp } from "lucide-react"
 import { type ComponentProps, type ReactNode, useState } from "react"
 import { cn } from "../../lib/utils.ts"
+import { ScrollArea } from "./scroll-area.tsx"
 import "./select.css"
 
 type SelectOption<T extends string | number> = Readonly<{
@@ -38,6 +39,8 @@ type SelectProps<T extends string | number> = Omit<
   size?: "default" | "sm"
   variant?: "outline" | "ghost"
   triggerContent?: ReactNode
+  maxVisibleOptions?: number
+  action?: Readonly<{ label: string; icon: ReactNode; onSelect(): void }>
   optionDetails?: (option: SelectOption<T>) => Readonly<{
     icon: ReactNode
     description?: string
@@ -56,6 +59,8 @@ export function Select<T extends string | number>({
   size = "default",
   variant = "outline",
   triggerContent,
+  maxVisibleOptions,
+  action,
   optionDetails,
   ...props
 }: SelectProps<T>) {
@@ -83,6 +88,7 @@ export function Select<T extends string | number>({
         key={option.value}
         value={`value:${option.value}`}
         disabled={option.disabled}
+        title={maxVisibleOptions ? option.label : undefined}
         aria-description={details?.description}
         data-detailed={details ? "" : undefined}
         className="ui-select-item"
@@ -108,10 +114,29 @@ export function Select<T extends string | number>({
       </Item>
     )
   }
+  const scrollOptions = !!action || maxVisibleOptions !== undefined
+  const items = options.map((option) => {
+    if (option.group === undefined) return renderOption(option)
+    const group = grouped.get(option.group.id)
+    return group?.options[0] === option ? (
+      <Group key={`group:${option.group.id}`}>
+        <Label className="px-2 py-1 text-xs text-muted-foreground">
+          {group.label}
+        </Label>
+        {group.options.map(renderOption)}
+      </Group>
+    ) : null
+  })
   return (
     <Root
       value={selected ? `value:${selected.value}` : ""}
       onValueChange={(next) => {
+        // Radix also runs typeahead on a closed trigger. Only navigate from
+        // the open menu, never when typing an engine name on the trigger.
+        if (next === "action") {
+          if (trigger?.ariaExpanded === "true") action?.onSelect()
+          return
+        }
         const option = options.find((entry) => `value:${entry.value}` === next)
         if (option) onValueChange(option.value)
       }}
@@ -145,28 +170,51 @@ export function Select<T extends string | number>({
         <Content
           className="ui-select-content"
           data-detailed={optionDetails ? "" : undefined}
+          data-action={action ? "" : undefined}
           position="popper"
           align={optionDetails ? "start" : undefined}
           sideOffset={6}
           collisionPadding={8}
           onEscapeKeyDown={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            // An option can synchronously focus the composer. Don't let the
+            // same Enter insert a paragraph and submit the draft there.
+            if (event.key === "Enter") event.preventDefault()
+          }}
         >
           <ScrollUpButton className="ui-select-scroll">
             <ChevronUp size={14} />
           </ScrollUpButton>
-          <Viewport className="ui-select-viewport">
-            {options.map((option) => {
-              if (option.group === undefined) return renderOption(option)
-              const group = grouped.get(option.group.id)
-              return group?.options[0] === option ? (
-                <Group key={`group:${option.group.id}`}>
-                  <Label className="px-2 py-1 text-xs text-muted-foreground">
-                    {group.label}
-                  </Label>
-                  {group.options.map(renderOption)}
-                </Group>
-              ) : null
-            })}
+          <Viewport
+            className={cn(
+              "ui-select-viewport",
+              scrollOptions && "flex flex-col",
+            )}
+          >
+            {scrollOptions ? (
+              <ScrollArea
+                type="auto"
+                className="flex min-h-0 flex-col"
+                viewportClassName="overscroll-contain"
+                style={{
+                  maxHeight:
+                    maxVisibleOptions &&
+                    `calc(${maxVisibleOptions} * var(--ui-select-row-height))`,
+                }}
+              >
+                {items}
+              </ScrollArea>
+            ) : (
+              items
+            )}
+            {action && (
+              <div className="ui-select-action">
+                <Item value="action" className="ui-select-item gap-2">
+                  {action.icon}
+                  <ItemText>{action.label}</ItemText>
+                </Item>
+              </div>
+            )}
           </Viewport>
           <ScrollDownButton className="ui-select-scroll">
             <ChevronDown size={14} />

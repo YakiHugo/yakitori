@@ -252,6 +252,11 @@ export const zhCNSettings = {
   "Add manually": "手动添加",
   "Loading engines…": "正在加载引擎…",
   "Add engine": "添加引擎",
+  "Favorite engines": "常用引擎",
+  "Deselect a favorite to replace it. All engines are in the new session dropdown.":
+    "常用引擎已满，先取消勾选一项即可替换。在新会话页点击引擎名称，仍可选择全部引擎。",
+  "Show up to {0} favorites on the new session page. Choose any other engine from the dropdown.":
+    "新会话页最多展示 {0} 个常用引擎。点击当前引擎名称，可从下拉菜单选择其他引擎。",
   "Sign in with Google": "使用 Google 登录",
   "Antigravity sign-in": "Antigravity 登录",
   "Open Google sign-in": "打开 Google 登录页",
