@@ -13,7 +13,7 @@ export function createRunScriptTool(): RuntimeTool {
     composesTools: true,
     approvalRequirement: { kind: "none" },
     description:
-      "Run an isolated JavaScript async function body. Use await tools.call(name, input) to invoke enabled tools with normal approvals and execution records. Results have ok, output and content; show(result) forwards its media to the model. print/console.log produce text. args contains the supplied JSON arguments. No ambient filesystem, network, process or timers. Await every call. The VM is fresh each run; source/arguments 64KiB each, copied output 128KiB, tool replies 2MiB, 64 calls, 64MiB heap, one second cumulative VM CPU, two minutes elapsed time (host safety boundaries).",
+      "Run an isolated JavaScript async function body. await tools.search(query, limit) returns callable deferred tools with name, description and inputSchema. The limit is optional. Use await tools.call(name, input) with normal approvals and execution records. Results have ok, output and content. show(result) forwards media. Batch independent calls with Promise.all and return only needed data. Await every call. print/console.log produce text. args contains the supplied JSON arguments. No ambient filesystem, network, process or timers. The VM is fresh each run. Safety bounds include source/arguments 64KiB each, copied output 128KiB, tool replies 2MiB, 64 calls including searches, 64MiB heap, one second cumulative VM CPU, two minutes elapsed time.",
     inputSchema: {
       type: "object",
       properties: {
