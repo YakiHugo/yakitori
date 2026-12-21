@@ -22,8 +22,8 @@ Propose updates when repeated work establishes a durable convention. Edit
   when only one stage of a larger plan is complete.
 - Check the branch, worktree and existing diff before editing. Preserve
   concurrent work and keep unrelated changes out of commits. When asked to
-  merge, follow required checks, resolve issues in scope and confirm the
-  merge on the target branch.
+  merge, isolate only the in-scope changes into a PR off `main` and enable
+  auto-merge; wait for CI or confirm landing only when asked.
 
 ## Design and review
 
@@ -195,6 +195,10 @@ shallow clone.
   combining unrelated changes.
 - **PR body and merge.** Follow `.github/PULL_REQUEST_TEMPLATE.md` with the
   single goal, explicit out-of-scope items, exact verification commands and
-  results (plus screenshots for UI changes) and any high-risk surface impact.
-  Default to squash merge so each merged PR lands as one clean unit on
-  `main`.
+  results and any high-risk surface impact. Keep UI demo screenshots in the
+  conversation; do not script extra captures or push image blobs during merge
+  just to embed them in the PR body. If local checks already passed in the
+  workspace and no code changed during packaging, do not reinstall
+  dependencies or rerun local checks before opening the PR — let CI verify
+  the branch. Enable `gh pr merge --auto --squash --delete-branch` and report
+  the PR URL immediately unless the user explicitly asks to wait for CI.
