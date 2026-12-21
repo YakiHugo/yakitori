@@ -1,7 +1,11 @@
 import { isUserSession } from "./session-navigation.ts"
 import type { AgentThread } from "../core/agent-thread.ts"
 import type { RolloutItem, StoredRolloutItem } from "../core/rollout.ts"
-import type { TurnInput, TurnInputSubmission } from "../core/session-io.ts"
+import type {
+  QuestionOrigin,
+  TurnInput,
+  TurnInputSubmission,
+} from "../core/session-io.ts"
 import {
   inputContentAttachments,
   replaceInputAttachments,
@@ -564,6 +568,7 @@ export function createSessionEventCoordinator(
   async function startOrSteerInput(
     sessionId: string,
     input: TurnInput,
+    questionOrigin?: QuestionOrigin,
   ): Promise<TurnInputSubmission> {
     // Completion briefly owns the Session after steering closes. This safety
     // boundary prevents a stuck persistence barrier from retaining an RPC;
@@ -572,7 +577,7 @@ export function createSessionEventCoordinator(
     for (;;) {
       // Attachment promotion or a previous handoff can outlive an actor.
       const current = await resumeRequired(sessionId)
-      const submitted = await current.startOrSteer(input)
+      const submitted = await current.startOrSteer(input, questionOrigin)
       if (
         submitted.type !== "not_submitted" ||
         submitted.reason !== "turn_finishing"

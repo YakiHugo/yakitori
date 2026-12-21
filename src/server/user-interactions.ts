@@ -125,7 +125,8 @@ export function createSessionInteractions(
     > {
       const stored = await store.readThread(request.sessionId)
       const completed = stored?.rollout.find(
-        ({ item }) =>
+        ({ threadId, item }) =>
+          threadId === request.sessionId &&
           item.type === "item_completed" &&
           "toolCallId" in item.item &&
           item.item.toolCallId === request.toolCallId &&
@@ -136,7 +137,11 @@ export function createSessionInteractions(
         completed?.type === "item_completed" && "output" in completed.item
           ? parseUserQuestions(completed.item.output)
           : undefined
-      if (questions === undefined)
+      if (
+        stored === undefined ||
+        completed?.type !== "item_completed" ||
+        questions === undefined
+      )
         throw new UserInteractionError(
           "The question request was not found in this conversation.",
         )
@@ -153,6 +158,10 @@ export function createSessionInteractions(
       // and restart; ordinary composer sends remain separate human inputs.
       return handlers.admitQuestionAnswer({
         sessionId: request.sessionId,
+        questionOrigin: {
+          rolloutId: stored.metadata.rolloutId,
+          turnId: completed.turnId,
+        },
         requestId: `question_${createHash("sha256").update(request.toolCallId).digest("hex")}`,
         role: "user",
         content: createUserInput(

@@ -30,39 +30,21 @@ const done = {
 
 it.each([
   "boundary",
-  "preempt",
-  "preempt_reordered",
-] as const)("accepts and deduplicates an answer during %s sampling and replays it after restart", async (mode) => {
+  "reordered",
+] as const)("delivers a %s answer once without interrupting sampling and replays it after restart", async (mode) => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-question-active-"))
   const entered = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   const consumed = Promise.withResolvers<void>()
   let calls = 0
-  let aborted = false
+  let sampling: AbortSignal | undefined
   const observed: string[] = []
   const stream: StreamFn = async function* (request) {
     calls++
     if (calls === 2) {
       entered.resolve()
-      if (mode !== "boundary") {
-        const signal = request.signal
-        if (!signal) throw new Error("Missing model cancellation signal")
-        const cancelled = Promise.withResolvers<void>()
-        const onAbort = () => {
-          aborted = true
-          cancelled.resolve()
-        }
-        signal.addEventListener("abort", onAbort, { once: true })
-        if (signal.aborted) onAbort()
-        await Promise.race([release.promise, cancelled.promise])
-        signal.removeEventListener("abort", onAbort)
-        if (aborted) {
-          yield { type: "cancelled" }
-          return
-        }
-      } else {
-        await release.promise
-      }
+      sampling = request.signal
+      await release.promise
     }
     if (calls === 3) {
       consumed.resolve()
@@ -122,10 +104,13 @@ it.each([
       toolCallId: "ask_location",
       answers: ["Workspace"],
     }
-    const [first, retry] = await Promise.all([
-      (mode === "preempt_reordered" ? delayedService : service).answer(params),
-      service.answer(params),
-    ])
+    const pending = (mode === "reordered" ? delayedService : service).answer(
+      params,
+    )
+    const retry = await service.answer(params)
+    expect(sampling?.aborted).toBe(false)
+    if (mode === "reordered") release.resolve()
+    const first = await pending
     expect(first.ok).toBe(true)
     if (!first.ok) throw new Error(first.error.message)
     const identity = {
@@ -140,7 +125,7 @@ it.each([
       expect(first.value).not.toHaveProperty("inputId")
       if (retry.ok) expect(retry.value).not.toHaveProperty("inputId")
     }
-    if (mode === "preempt_reordered") {
+    if (mode === "reordered") {
       expect(first.value).toHaveProperty("inputId", expect.any(String))
       if (retry.ok) expect(retry.value).not.toHaveProperty("inputId")
     }
@@ -148,16 +133,7 @@ it.each([
     expect(
       await service.answer({ ...params, answers: ["Downloads"] }),
     ).toMatchObject({ ok: false })
-    if (mode !== "boundary") {
-      // Do not release the old response: the answer itself must cancel it and
-      // enter another model request containing the new direction.
-      await vi.waitFor(() => {
-        expect(aborted).toBe(true)
-        expect(calls).toBe(3)
-      })
-    } else {
-      release.resolve()
-    }
+    release.resolve()
     await vi.waitFor(() =>
       expect(app.threadManager.getThread(sessionId)?.status).toBe("idle"),
     )
@@ -197,6 +173,86 @@ it.each([
         broker,
       ).answer(params),
     ).toEqual(recorded)
+    expect(calls).toBe(3)
+  } finally {
+    release.resolve()
+    broker.close()
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it("rejects a late answer when a different task wins admission, even once idle", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-question-late-"))
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let calls = 0
+  let sampling: AbortSignal | undefined
+  const stream: StreamFn = async function* (request) {
+    if (++calls === 3) {
+      sampling = request.signal
+      entered.resolve()
+      await release.promise
+    }
+    yield { type: "response", response: calls === 1 ? ask : done }
+  }
+  const app = await createYakitoriApplication({
+    rootDir: join(root, "state"),
+    workspace: root,
+    userConfigPath: join(root, "config.toml"),
+    provider: "faux",
+    model: "scripted",
+    stream,
+  })
+  const broker = createElicitationBroker()
+  try {
+    const created = await app.handlers.createSession({})
+    if (!created.ok) throw new Error(created.error.message)
+    const sessionId = created.value.session.id
+    const send = (text: string) =>
+      app.handlers.admitInput({
+        sessionId,
+        requestId: text,
+        content: inputFixture([{ type: "text", text }]),
+      })
+    await send("initial")
+    const idle = () =>
+      vi.waitFor(() =>
+        expect(app.threadManager.getThread(sessionId)?.status).toBe("idle"),
+      )
+    await idle()
+    const delayed = createSessionInteractions(
+      app.threadStore,
+      {
+        async admitQuestionAnswer(input) {
+          await send("unrelated")
+          await entered.promise
+          return app.handlers.admitQuestionAnswer(input)
+        },
+      },
+      broker,
+    )
+    const params = {
+      sessionId,
+      toolCallId: "ask_location",
+      answers: ["Workspace"],
+    }
+    expect(await delayed.answer(params)).toMatchObject({
+      ok: false,
+      error: { code: "conflict" },
+    })
+    expect(sampling?.aborted).toBe(false)
+    release.resolve()
+    await idle()
+    const service = createSessionInteractions(
+      app.threadStore,
+      app.handlers,
+      broker,
+    )
+    expect(await service.answer(params)).toMatchObject({
+      ok: false,
+      error: { code: "conflict" },
+    })
     expect(calls).toBe(3)
   } finally {
     release.resolve()

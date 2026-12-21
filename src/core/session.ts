@@ -69,6 +69,12 @@ export type { TurnCompletion } from "../kernel/events.ts"
 const submissionCapacity = 512
 const gracefulInterruptionTimeoutMs = 100
 
+// Async replies join the next model request without cancelling this step
+// or suppressing unstarted tools. Both kinds drain at the completion barrier.
+function preemptsStep(input: TurnInput): boolean {
+  return inputPurpose(input) !== "question_answer"
+}
+
 export type SessionSnapshot = Readonly<{
   metadata: ThreadMetadata
   context: ContextSnapshot
@@ -204,6 +210,7 @@ export class Session {
   #status: SessionStatus = SessionStatus.Idle
   #agentStatus: AgentStatus
   #activeTurn: ActiveTurn | undefined
+  #latestTurnId: string | undefined
   #closing = false
   readonly #submissionLoop: Promise<void>
 
@@ -251,6 +258,7 @@ export class Session {
           record.threadId,
         )
       if (record.item.type === "turn_started") {
+        if (record.threadId === this.id) this.#latestTurnId = record.item.turnId
         this.#submittedInputs.set(record.item.turnId, {
           threadId: record.threadId,
           fingerprint: record.item.requestFingerprint,
@@ -627,6 +635,15 @@ export class Session {
       }
     }
     const active = this.#activeTurn
+    // An answer can follow its just-finished turn, even across a restart.
+    // Check here, after replay and inside the same decision as starting/steering.
+    if (
+      mode.type === "start_or_steer" &&
+      mode.questionOrigin !== undefined &&
+      (mode.questionOrigin.rolloutId !== this.#metadata.rolloutId ||
+        mode.questionOrigin.turnId !== this.#latestTurnId)
+    )
+      return notSubmitted(Reason.TurnMismatch)
     if (mode.type === "start_if_idle") {
       return active === undefined
         ? this.#startTurn(input)
@@ -660,7 +677,8 @@ export class Session {
     }
     await this.#acceptSteering(active, input)
     active.steeringFingerprints.set(input.submissionId, fingerprint)
-    for (const listener of active.steeringListeners) listener()
+    if (preemptsStep(input))
+      for (const listener of active.steeringListeners) listener()
     return { type: "steered", turnId: active.input.submissionId }
   }
 
@@ -775,6 +793,7 @@ export class Session {
       interruptReason: undefined,
     }
     this.#activeTurn = active
+    this.#latestTurnId = input.submissionId
     this.#setStatus(SessionStatus.Active)
     this.#setAgentStatus("running")
     this.#events.send({ type: "turn.started", threadId: this.id, input })
@@ -1181,7 +1200,7 @@ export class Session {
   ): () => void {
     const active = this.#requireExecution(execution)
     active.steeringListeners.add(listener)
-    if (active.steering.length > 0) listener()
+    if (active.steering.some(preemptsStep)) listener()
     return () => active.steeringListeners.delete(listener)
   }
 
