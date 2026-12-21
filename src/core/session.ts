@@ -69,6 +69,12 @@ export type { TurnCompletion } from "../kernel/events.ts"
 const submissionCapacity = 512
 const gracefulInterruptionTimeoutMs = 100
 
+// Async replies join the next model request without cancelling this step
+// or suppressing unstarted tools. Both kinds drain at the completion barrier.
+function preemptsStep(input: TurnInput): boolean {
+  return inputPurpose(input) !== "question_answer"
+}
+
 export type SessionSnapshot = Readonly<{
   metadata: ThreadMetadata
   context: ContextSnapshot
@@ -660,7 +666,8 @@ export class Session {
     }
     await this.#acceptSteering(active, input)
     active.steeringFingerprints.set(input.submissionId, fingerprint)
-    for (const listener of active.steeringListeners) listener()
+    if (preemptsStep(input))
+      for (const listener of active.steeringListeners) listener()
     return { type: "steered", turnId: active.input.submissionId }
   }
 
@@ -1181,7 +1188,7 @@ export class Session {
   ): () => void {
     const active = this.#requireExecution(execution)
     active.steeringListeners.add(listener)
-    if (active.steering.length > 0) listener()
+    if (active.steering.some(preemptsStep)) listener()
     return () => active.steeringListeners.delete(listener)
   }
 

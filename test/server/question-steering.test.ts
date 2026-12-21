@@ -30,39 +30,21 @@ const done = {
 
 it.each([
   "boundary",
-  "preempt",
-  "preempt_reordered",
-] as const)("accepts and deduplicates an answer during %s sampling and replays it after restart", async (mode) => {
+  "reordered",
+] as const)("delivers a %s answer once without interrupting sampling and replays it after restart", async (mode) => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-question-active-"))
   const entered = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   const consumed = Promise.withResolvers<void>()
   let calls = 0
-  let aborted = false
+  let sampling: AbortSignal | undefined
   const observed: string[] = []
   const stream: StreamFn = async function* (request) {
     calls++
     if (calls === 2) {
       entered.resolve()
-      if (mode !== "boundary") {
-        const signal = request.signal
-        if (!signal) throw new Error("Missing model cancellation signal")
-        const cancelled = Promise.withResolvers<void>()
-        const onAbort = () => {
-          aborted = true
-          cancelled.resolve()
-        }
-        signal.addEventListener("abort", onAbort, { once: true })
-        if (signal.aborted) onAbort()
-        await Promise.race([release.promise, cancelled.promise])
-        signal.removeEventListener("abort", onAbort)
-        if (aborted) {
-          yield { type: "cancelled" }
-          return
-        }
-      } else {
-        await release.promise
-      }
+      sampling = request.signal
+      await release.promise
     }
     if (calls === 3) {
       consumed.resolve()
@@ -122,10 +104,13 @@ it.each([
       toolCallId: "ask_location",
       answers: ["Workspace"],
     }
-    const [first, retry] = await Promise.all([
-      (mode === "preempt_reordered" ? delayedService : service).answer(params),
-      service.answer(params),
-    ])
+    const pending = (mode === "reordered" ? delayedService : service).answer(
+      params,
+    )
+    const retry = await service.answer(params)
+    expect(sampling?.aborted).toBe(false)
+    if (mode === "reordered") release.resolve()
+    const first = await pending
     expect(first.ok).toBe(true)
     if (!first.ok) throw new Error(first.error.message)
     const identity = {
@@ -140,7 +125,7 @@ it.each([
       expect(first.value).not.toHaveProperty("inputId")
       if (retry.ok) expect(retry.value).not.toHaveProperty("inputId")
     }
-    if (mode === "preempt_reordered") {
+    if (mode === "reordered") {
       expect(first.value).toHaveProperty("inputId", expect.any(String))
       if (retry.ok) expect(retry.value).not.toHaveProperty("inputId")
     }
@@ -148,16 +133,7 @@ it.each([
     expect(
       await service.answer({ ...params, answers: ["Downloads"] }),
     ).toMatchObject({ ok: false })
-    if (mode !== "boundary") {
-      // Do not release the old response: the answer itself must cancel it and
-      // enter another model request containing the new direction.
-      await vi.waitFor(() => {
-        expect(aborted).toBe(true)
-        expect(calls).toBe(3)
-      })
-    } else {
-      release.resolve()
-    }
+    release.resolve()
     await vi.waitFor(() =>
       expect(app.threadManager.getThread(sessionId)?.status).toBe("idle"),
     )
