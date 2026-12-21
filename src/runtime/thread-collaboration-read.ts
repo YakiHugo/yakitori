@@ -4,6 +4,7 @@ import type {
   ThreadSummary,
 } from "../core/rollout.ts"
 import type { ThreadManager } from "../core/thread-manager.ts"
+import { transcriptRecords } from "../core/thread-status.ts"
 import type { ThreadStore, TranscriptItemRead } from "../core/thread-store.ts"
 
 export class ThreadCollaborationError extends Error {
@@ -186,7 +187,7 @@ export function createThreadReader(input: {
             if (
               !relayed &&
               (request.turnId === undefined ||
-                request.turnId === item.item.turnId)
+                request.turnId === indexed.turnId)
             )
               return readTranscriptPage(
                 { metadata: indexed.metadata, rollout: [indexed.record] },
@@ -214,25 +215,12 @@ export function createThreadReader(input: {
         const matches = (version: StoredThread) => {
           if (selectedRolloutId !== undefined)
             return version.metadata.rolloutId === selectedRolloutId
-          const targetTurns = new Map(
-            version.rollout.flatMap(({ item }) =>
-              item.type === "thread_message_admitted"
-                ? [[item.inputItemId, item.targetTurnId] as const]
-                : [],
-            ),
-          )
-          return version.rollout.some(({ item }) => {
-            if (item.type !== "response_item" && item.type !== "agent_message")
-              return false
-            const envelope = item.item
-            return (
+          return transcriptRecords(version.rollout).some(
+            ({ envelope, turnId }) =>
               (request.itemId === undefined ||
                 envelope.id === request.itemId) &&
-              (request.turnId === undefined ||
-                (targetTurns.get(envelope.id) ?? envelope.turnId) ===
-                  request.turnId)
-            )
-          })
+              (request.turnId === undefined || turnId === request.turnId),
+          )
         }
         if (!matches(stored)) {
           const versions = await input.store.readThreadVersions(
@@ -254,18 +242,7 @@ function readTranscriptPage(
   limit: number,
   indexed?: TranscriptItemRead,
 ) {
-  const records = stored.rollout.flatMap((record) =>
-    record.item.type === "response_item" || record.item.type === "agent_message"
-      ? [{ record, envelope: record.item.item }]
-      : [],
-  )
-  const targetTurns = new Map(
-    stored.rollout.flatMap(({ item }) =>
-      item.type === "thread_message_admitted"
-        ? [[item.inputItemId, item.targetTurnId] as const]
-        : [],
-    ),
-  )
+  const records = [...transcriptRecords(stored.rollout)]
   const isSideChat = stored.metadata.placement === "side"
   const inheritedThroughSeq = stored.metadata.inheritedThroughSeq ?? 0
   return paginateTranscript(request, {
@@ -278,10 +255,10 @@ function readTranscriptPage(
       return JSON.stringify(record ? [record.rolloutId, record.seq] : null)
     },
     entries: (through) =>
-      records.slice(0, through).map(({ record, envelope }) => ({
+      records.slice(0, through).map(({ record, envelope, turnId }) => ({
         itemId: envelope.id,
         originThreadId: record.threadId,
-        turnId: targetTurns.get(envelope.id) ?? envelope.turnId,
+        turnId: indexed?.turnId ?? turnId,
         role: envelope.item.role,
         text: () => transcriptText(envelope),
       })),

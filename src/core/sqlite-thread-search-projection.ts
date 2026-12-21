@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { answerTextParts } from "../protocol/model-output.ts"
 import { markdownVisibleText } from "../shared/markdown-visible-text.ts"
 import type { StoredRolloutItem, ThreadStatusProjection } from "./rollout.ts"
+import { advanceActiveTurn } from "./thread-status.ts"
 import {
   projectedThreadSummary,
   type ProjectedThreadRow,
@@ -322,12 +323,7 @@ function applySearchEntries(
   activeTurnId: string | undefined,
 ): void {
   for (const record of entries) {
-    if (record.item.type === "turn_started") activeTurnId = record.item.turnId
-    if (
-      record.item.type === "turn_completed" &&
-      record.item.turnId === activeTurnId
-    )
-      activeTurnId = undefined
+    activeTurnId = advanceActiveTurn(activeTurnId, record.item)
     if (
       record.item.type === "item_completed" &&
       record.item.item.type === "hosted_tool"

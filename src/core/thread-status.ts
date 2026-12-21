@@ -1,4 +1,40 @@
-import type { StoredRolloutItem, ThreadStatusProjection } from "./rollout.ts"
+import type {
+  RolloutItem,
+  StoredRolloutItem,
+  ThreadStatusProjection,
+} from "./rollout.ts"
+
+export function advanceActiveTurn(
+  active: string | undefined,
+  item: RolloutItem,
+): string | undefined {
+  if (item.type === "turn_started") return item.turnId
+  if (item.type === "turn_completed" && item.turnId === active) return undefined
+  return active
+}
+
+// A steered input's envelope carries its submission ID for request replay.
+// Resolve ownership before filtering or paging the journal.
+export function* transcriptRecords(records: readonly StoredRolloutItem[]) {
+  let active: string | undefined
+  const receipts = new Map<string, string>()
+  for (const record of records) {
+    const { item } = record
+    active = advanceActiveTurn(active, item)
+    if (item.type === "thread_message_admitted")
+      receipts.set(item.inputItemId, item.targetTurnId)
+    if (item.type !== "response_item" && item.type !== "agent_message") continue
+    const envelope = item.item
+    const message = envelope.item
+    const turnId =
+      item.type === "response_item" &&
+      message.role === "user" &&
+      message.context === undefined
+        ? (active ?? envelope.turnId)
+        : (receipts.get(envelope.id) ?? envelope.turnId)
+    yield { record, envelope, turnId }
+  }
+}
 
 export function advanceThreadStatus(
   previous: ThreadStatusProjection,
@@ -11,12 +47,11 @@ export function advanceThreadStatus(
     ...(previous.displayCounts ?? { inputs: 0, turns: 0, items: 0, tools: 0 }),
   }
   for (const { item, seq } of records) {
+    activeTurnId = advanceActiveTurn(activeTurnId, item)
     if (item.type === "turn_started") {
-      activeTurnId = item.turnId
       latestTurnOutcome = undefined
       displayCounts.turns++
     } else if (item.type === "turn_completed") {
-      if (activeTurnId === item.turnId) activeTurnId = undefined
       latestTurnOutcome = item.outcome
       if (item.outcome === "completed") latestCompletionSeq = seq + 1
     } else if (item.type === "item_completed") {

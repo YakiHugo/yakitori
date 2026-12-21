@@ -145,7 +145,7 @@ export abstract class SqliteThreadReads {
       record.item.item.id !== itemId
     )
       throw new Error("Indexed transcript item does not match its record.")
-    return { metadata, record, itemCount, anchor }
+    return { metadata, record, turnId: location.turnId, itemCount, anchor }
   }
   async readDisplayLocation(
     id: string,

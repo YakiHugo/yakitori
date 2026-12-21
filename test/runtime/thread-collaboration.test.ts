@@ -2,6 +2,7 @@ import { createTestSessionStorage } from "../support/session-storage.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { describe, expect, it, vi } from "vitest"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { PersistContext } from "../../src/core/thread-store.ts"
@@ -853,6 +854,87 @@ describe("independent session collaboration", () => {
         }),
       ).rejects.toMatchObject({ code: "self_target" })
     } finally {
+      await f.cleanup()
+    }
+  })
+
+  it("reads every in-turn input by its search hit and owning turn after restart", async () => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const f = await fixture([
+      {
+        assertRequest: async () => {
+          entered.resolve()
+          await release.promise
+        },
+        content: [{ type: "text", text: "first sample" }],
+      },
+      { content: [{ type: "text", text: "done" }] },
+    ])
+    const threadId = f.target.id
+    try {
+      const started = await f.target.startIfIdle({
+        content: createUserInput("Start"),
+      })
+      if (started.type !== "started") throw new Error("Expected start")
+      const { turnId } = started
+      await entered.promise
+      const messages = ["Consult neon", "Where?\nWorkspace"]
+      for (const [index, text] of messages.entries()) {
+        expect(
+          await f.target.steer(
+            {
+              content: createUserInput(text),
+              purpose: index === 0 ? "message" : "question_answer",
+            },
+            turnId,
+          ),
+        ).toMatchObject({ type: "steered", turnId })
+      }
+      release.resolve()
+      await vi.waitFor(() => expect(f.target.status).toBe("idle"))
+      await f.store.flushThread(threadId)
+      expect(
+        await f.service
+          .bind(f.source.id)
+          .read({ threadId, searchTerm: "Consult neon" }),
+      ).toMatchObject({ occurrences: [{ turnId }] })
+      await f.manager.shutdown()
+      await f.store.close()
+      {
+        using db = new DatabaseSync(join(f.root, "sessions.sqlite"))
+        db.exec("UPDATE projection_version SET version=0")
+      }
+      const reopened = await f.start()
+      try {
+        const reader = reopened.service.bind(f.source.id)
+        const inputIds = [started.inputItemId]
+        for (const text of messages) {
+          const hits = await reader.read({ threadId, searchTerm: text })
+          const hit = "occurrences" in hits && hits.occurrences[0]
+          if (!hit) throw new Error("Missing search hit")
+          expect(hit.turnId).toBe(turnId)
+          inputIds.push(hit.itemId)
+          for (const filter of [{}, { turnId }]) {
+            expect(
+              await reader.read({ threadId, itemId: hit.itemId, ...filter }),
+            ).toMatchObject({
+              items: [{ itemId: hit.itemId, turnId }],
+            })
+          }
+        }
+        const page = await reader.read({ threadId, turnId })
+        if (!("items" in page)) throw new Error("Missing transcript")
+        expect(
+          page.items
+            .map((item) => item.itemId)
+            .filter((id) => inputIds.includes(id)),
+        ).toEqual(inputIds)
+      } finally {
+        await reopened.manager.shutdown()
+      }
+    } finally {
+      release.resolve()
       await f.cleanup()
     }
   })
