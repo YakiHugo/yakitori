@@ -182,6 +182,86 @@ it.each([
   }
 })
 
+it("rejects a late answer when a different task wins admission, even once idle", async () => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-question-late-"))
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let calls = 0
+  let sampling: AbortSignal | undefined
+  const stream: StreamFn = async function* (request) {
+    if (++calls === 3) {
+      sampling = request.signal
+      entered.resolve()
+      await release.promise
+    }
+    yield { type: "response", response: calls === 1 ? ask : done }
+  }
+  const app = await createYakitoriApplication({
+    rootDir: join(root, "state"),
+    workspace: root,
+    userConfigPath: join(root, "config.toml"),
+    provider: "faux",
+    model: "scripted",
+    stream,
+  })
+  const broker = createElicitationBroker()
+  try {
+    const created = await app.handlers.createSession({})
+    if (!created.ok) throw new Error(created.error.message)
+    const sessionId = created.value.session.id
+    const send = (text: string) =>
+      app.handlers.admitInput({
+        sessionId,
+        requestId: text,
+        content: inputFixture([{ type: "text", text }]),
+      })
+    await send("initial")
+    const idle = () =>
+      vi.waitFor(() =>
+        expect(app.threadManager.getThread(sessionId)?.status).toBe("idle"),
+      )
+    await idle()
+    const delayed = createSessionInteractions(
+      app.threadStore,
+      {
+        async admitQuestionAnswer(input) {
+          await send("unrelated")
+          await entered.promise
+          return app.handlers.admitQuestionAnswer(input)
+        },
+      },
+      broker,
+    )
+    const params = {
+      sessionId,
+      toolCallId: "ask_location",
+      answers: ["Workspace"],
+    }
+    expect(await delayed.answer(params)).toMatchObject({
+      ok: false,
+      error: { code: "conflict" },
+    })
+    expect(sampling?.aborted).toBe(false)
+    release.resolve()
+    await idle()
+    const service = createSessionInteractions(
+      app.threadStore,
+      app.handlers,
+      broker,
+    )
+    expect(await service.answer(params)).toMatchObject({
+      ok: false,
+      error: { code: "conflict" },
+    })
+    expect(calls).toBe(3)
+  } finally {
+    release.resolve()
+    broker.close()
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it("hands an answer across a finishing turn without a busy rejection", async () => {
   const root = await mkdtemp(join(tmpdir(), "yakitori-question-finishing-"))
   const finishing = Promise.withResolvers<void>()

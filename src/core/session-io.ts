@@ -72,9 +72,11 @@ export type TurnInputSubmission =
       reason: NotSubmittedReason
     }>
 
+export type QuestionOrigin = Readonly<{ rolloutId: string; turnId: string }>
+
 export type TurnInputMode =
   | { readonly type: "start_if_idle" }
-  | { readonly type: "start_or_steer" }
+  | Readonly<{ type: "start_or_steer"; questionOrigin?: QuestionOrigin }>
   | { readonly type: "steer"; readonly expectedTurnId: string }
 
 type TurnInputReply = Readonly<{

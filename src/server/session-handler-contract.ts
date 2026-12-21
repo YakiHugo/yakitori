@@ -4,6 +4,7 @@ import type {
   WorkbenchSearchResponse,
 } from "../protocol/workbench.ts"
 import type { StoredThread } from "../core/rollout.ts"
+import type { QuestionOrigin } from "../core/session-io.ts"
 import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type { ThreadManager } from "../core/thread-manager.ts"
 import type { ThreadStore } from "../core/thread-store.ts"
@@ -27,6 +28,7 @@ import type { ApplicationResult } from "./application-result.ts"
 import type { InputQueue, QueuedInput } from "./input-queue.ts"
 import type { OperationalFailureReporter } from "./operational-errors.ts"
 import type {
+  ApiAdmitInputRequest,
   ApiAdmitInputResponse,
   ApiCancelInputResponse,
   ApiCancelTurnResponse,
@@ -176,7 +178,7 @@ export type ServerHandlers = {
     input: unknown,
   ): Promise<ApplicationResult<ApiAdmitInputResponse | ApiSteerInputResponse>>
   admitQuestionAnswer(
-    input: unknown,
+    input: ApiAdmitInputRequest & { readonly questionOrigin: QuestionOrigin },
   ): Promise<ApplicationResult<ApiAdmitInputResponse | ApiSteerInputResponse>>
   queueInput(input: unknown): Promise<ApplicationResult<ApiAdmitInputResponse>>
   listQueuedInputs(

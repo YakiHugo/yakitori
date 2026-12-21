@@ -680,17 +680,21 @@ export function createThreadServerHandlers(
           options.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES,
         )
         return await admitTurnInput(request, (thread, content) =>
-          startOrSteerInput(thread.id, {
-            submissionId: request.requestId,
-            purpose: "question_answer",
-            content,
-            ...(request.modelSelection === undefined
-              ? {}
-              : { modelSelection: request.modelSelection }),
-            ...(request.metadata === undefined
-              ? {}
-              : { metadata: request.metadata }),
-          }),
+          startOrSteerInput(
+            thread.id,
+            {
+              submissionId: request.requestId,
+              purpose: "question_answer",
+              content,
+              ...(request.modelSelection === undefined
+                ? {}
+                : { modelSelection: request.modelSelection }),
+              ...(request.metadata === undefined
+                ? {}
+                : { metadata: request.metadata }),
+            },
+            input.questionOrigin,
+          ),
         )
       } catch (error) {
         return fail(error, reporter, "admit-question-answer")
