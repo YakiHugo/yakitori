@@ -235,11 +235,22 @@ for (const mode of ["config", "steering"] as const) {
         await expect(
           page.getByRole("button", { name: "Allow this" }),
         ).toBeVisible()
-        await editor.fill("Queued from the browser")
+        await editor.fill("Initial queued text")
         await editor.press("Enter")
         await expect(
           page.getByRole("button", { name: "Cancel queued input" }),
         ).toBeVisible()
+        // Saving the embedded editor must not submit the surrounding composer.
+        await editor.fill("Keep this draft")
+        await page.getByRole("button", { name: "Edit queued input" }).click()
+        await page
+          .getByRole("textbox", { name: "Edit queued input" })
+          .fill("Queued from the browser")
+        await page.getByRole("button", { name: "Save", exact: true }).click()
+        await expect(
+          page.getByText("Queued from the browser", { exact: true }),
+        ).toBeVisible()
+        await expect(editor).toHaveText("Keep this draft")
         await page.setViewportSize({ width: 960, height: 600 })
         for (let i = 1; i <= 13; i++) {
           await editor.fill(`Follow-up ${i}`)

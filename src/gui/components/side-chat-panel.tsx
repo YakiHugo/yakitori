@@ -22,6 +22,7 @@ import {
   NativeConversationPane,
 } from "./native-conversation-pane.tsx"
 import type { NoticeItem } from "./notice-primitives.tsx"
+import { QueuedInputsView } from "./queued-inputs.tsx"
 
 type ChatTab = Extract<WorkspaceTab, { kind: "chat" }>
 type ReadingPosition = ScrollPosition & { expanded: boolean }
@@ -320,8 +321,19 @@ export function SideChatPanel({
             sessionSkills={pane.sessionSkills}
             apiBase={apiBase}
             sending={pending}
-            busy={!!activeTurnId}
+            busy={isStopping}
             stopping={isStopping}
+            queuedTray={
+              pane.queue && (
+                <QueuedInputsView
+                  key={sessionId}
+                  apiBase={apiBase}
+                  embedded
+                  startDisabled={pending || submissionBlocked || !!activeTurnId}
+                  {...pane.queue}
+                />
+              )
+            }
             notices={sideNotices}
             onSubmit={onSubmit}
             onCancel={onCancel}

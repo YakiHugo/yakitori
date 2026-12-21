@@ -8,7 +8,12 @@ import {
 import type { EngineConfigChoice } from "../../protocol/engine.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
-import type { InputContent, InputDraft } from "../../protocol/user-input.ts"
+import { createRequestId } from "../../protocol/request-id.ts"
+import {
+  type InputContent,
+  type InputDraft,
+  inputContent,
+} from "../../protocol/user-input.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
@@ -187,6 +192,7 @@ export function useSideChatConversation({
     activeTurnId,
     routeError: nativeRouteError(preview, t),
     view,
+    queued: session.queued,
     external,
     config: sourceSessionId
       ? config
@@ -236,6 +242,16 @@ export function useSideChatConversation({
     }
   }
 
+  const queueAction = async (operation: Promise<unknown>) => {
+    setError(undefined)
+    try {
+      await operation
+      return true
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+      return false
+    }
+  }
   const pane = engineId
     ? {
         kind: "engine" as const,
@@ -312,6 +328,54 @@ export function useSideChatConversation({
       }
     : {
         kind: "native" as const,
+        queue:
+          sessionId && session.queued[0]?.sessionId === sessionId
+            ? {
+                queued: session.queued,
+                cancelQueuedInput: (inputId: string) =>
+                  queueAction(
+                    client.request("session/input/cancel", {
+                      sessionId,
+                      inputId,
+                      reason: "user_cancel",
+                    }),
+                  ),
+                startQueuedInput: (inputId: string) =>
+                  queueAction(
+                    client.request("session/queue/start", {
+                      sessionId,
+                      inputId,
+                    }),
+                  ),
+                reorderQueuedInputs: (inputIds: readonly string[]) =>
+                  queueAction(
+                    client.request("session/queue/reorder", {
+                      sessionId,
+                      inputIds,
+                    }),
+                  ),
+                updateQueuedInput: async (
+                  inputId: string,
+                  draft: InputDraft,
+                ) => {
+                  const item = session.queued.find(
+                    (entry) => entry.id === inputId,
+                  )
+                  if (!item) return false
+                  return queueAction(
+                    client.request("session/queue/update", {
+                      sessionId,
+                      inputId,
+                      requestId: createRequestId(),
+                      content: inputContent(
+                        draft,
+                        item.input.content.references,
+                      ),
+                    }),
+                  )
+                },
+              }
+            : undefined,
         historyRevision: session.historyRevision,
         history: session.history,
         loadTurnActivity: session.loadTurnActivity,

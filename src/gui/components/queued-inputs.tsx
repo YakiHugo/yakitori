@@ -150,13 +150,7 @@ export function QueuedInputsView({
               {paused ? t("Queue paused") : t("queued")}
             </Badge>
             {editingId === item.id ? (
-              <form
-                className="flex min-w-0 flex-1 flex-wrap items-center gap-1"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  saveEdit(item.id)
-                }}
-              >
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                 <PromptEditor
                   label={t("Edit queued input")}
                   apiBase={apiBase}
@@ -191,7 +185,12 @@ export function QueuedInputsView({
                     return false
                   }}
                 />
-                <Button type="submit" size="sm" disabled={saving}>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={saving}
+                  onClick={() => saveEdit(item.id)}
+                >
                   {t("Save")}
                 </Button>
                 <Button
@@ -202,7 +201,7 @@ export function QueuedInputsView({
                 >
                   {t("Cancel")}
                 </Button>
-              </form>
+              </div>
             ) : (
               <>
                 <span className="queued-input-preview min-w-0 flex-1 truncate">

@@ -44,6 +44,7 @@ const browserSelections = vi.hoisted(
 const rpc = vi.hoisted(() => ({
   request: vi.fn(),
   subscribeToSessionActivity: () => () => {},
+  subscribeToQueueChanges: () => () => {},
   subscribeToSidebarChanges: () => () => {},
   subscribeToEngineSessionChanges: () => () => {},
   subscribeToElicitationChanges: () => () => {},

@@ -5,6 +5,7 @@ import type {
 } from "../../protocol/engine.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
 import type { ExecutionView } from "../../protocol/execution-view.ts"
+import type { QueuedInput } from "../../protocol/input-queue.ts"
 import {
   type InputContent,
   type InputDraft,
@@ -48,6 +49,7 @@ export function useSideChatSubmission({
   activeTurnId,
   routeError,
   view,
+  queued,
   external,
   config,
   onRejectedConfig,
@@ -60,11 +62,13 @@ export function useSideChatSubmission({
   activeTurnId: string | undefined
   routeError: string | undefined
   view: ExecutionView | undefined
+  queued: readonly QueuedInput[]
   external: EngineSessionSnapshot | undefined
   config?: readonly EngineConfigChoice[]
   onRejectedConfig?: (error: unknown) => void
 }) {
   const [pending, setPending] = useState(false)
+  const [awaitingTurn, setAwaitingTurn] = useState<string>()
   const [error, setError] = useState<string>()
   const [startingInput, setStartingInput] = useState<
     Readonly<{ content: InputContent; startedAt: string }> | undefined
@@ -124,6 +128,7 @@ export function useSideChatSubmission({
   }, [captureAnchor])
   const finish = (request: PendingAdmission) => {
     if (attempt.current !== request) return
+    if (mounted.current) setAwaitingTurn(undefined)
     inputRecoveryMemory.acknowledgeAdmission(request)
     attempt.current = undefined
     const original = captured.current
@@ -148,35 +153,45 @@ export function useSideChatSubmission({
   }
   // A durable input can precede a lost RPC response. The pane keeps the same
   // request for an explicit retry until either confirmation arrives.
-  const reconcile = useEffectEvent(() => {
+  const reconcile = useEffectEvent((waitingFor: string | undefined) => {
     const request = attempt.current
     if (!request) return
     const accepted = view?.entries.find(
       (entry) =>
         entry.kind === "user_input" && entry.requestId === request.requestId,
     )
+    const recorded =
+      accepted?.kind === "user_input"
+        ? accepted.content
+        : queued.find((item) => item.input.submissionId === request.requestId)
+            ?.input.content
     const receipt = external?.requests.find(
       (entry) => entry.requestId === request.requestId,
     )
     if (
-      accepted?.kind === "user_input" ||
+      recorded !== undefined ||
       receipt?.status === "accepted" ||
       receipt?.status === "terminal" ||
       receipt?.status === "queued"
     ) {
-      if (!engineId && accepted?.kind === "user_input")
-        inputAttachmentOwnership.promote(
-          apiBase,
-          request.content,
-          accepted.content,
-        )
+      if (!engineId && recorded)
+        inputAttachmentOwnership.promote(apiBase, request.content, recorded)
       finish(request)
       setError(undefined)
+    } else if (waitingFor && view && view.activeTurnId !== waitingFor) {
+      // An interrupted turn may never record a steer. Keep the original
+      // draft available for an explicit retry, never forward it automatically.
+      setAwaitingTurn(undefined)
+      setError(
+        translate(
+          "Input acknowledgement is pending. It will not be sent again automatically.",
+        ),
+      )
     }
   })
   useEffect(() => {
-    if (view || external) reconcile()
-  }, [view, external])
+    if (view || external || queued.length) reconcile(awaitingTurn)
+  }, [view, queued, external, awaitingTurn])
   useEffect(() => {
     if (
       startingInput &&
@@ -187,7 +202,7 @@ export function useSideChatSubmission({
   const submit = async (parts: InputDraft, mode?: "auto" | "queue") => {
     if (
       submitting.current ||
-      (!engineId && activeTurnId) ||
+      awaitingTurn ||
       routeError ||
       (!hasInputDraft(parts) && !tab.excerpts.length)
     )
@@ -296,14 +311,28 @@ export function useSideChatSubmission({
           return
         }
       } else {
-        const accepted = await client.request("session/input", {
+        const params = {
           sessionId: id,
           requestId: request.requestId,
           content,
           ...(selectedModel ? { modelSelection: selectedModel } : {}),
-        })
+        }
+        const accepted = activeTurnId
+          ? mode === "queue"
+            ? await client.request("session/input/queue", params)
+            : await client.request("session/input/steer", {
+                ...params,
+                expectedTurnId: activeTurnId,
+              })
+          : await client.request("session/input", params)
         if (accepted.requestId !== request.requestId)
           throw new Error("Side chat input acknowledgement did not match.")
+        if (!("inputId" in accepted)) {
+          // Routing alone does not transfer ownership of draft attachments.
+          if (attempt.current === request && mounted.current)
+            setAwaitingTurn(accepted.turnId)
+          return
+        }
         inputAttachmentOwnership.promote(apiBase, content, accepted.content)
       }
       finish(request)
@@ -362,7 +391,7 @@ export function useSideChatSubmission({
   }, [sessionId, tab.origin?.question])
   return {
     submit,
-    pending,
+    pending: pending || awaitingTurn !== undefined,
     startingInput,
     error,
     clearError: useCallback(() => setError(undefined), []),

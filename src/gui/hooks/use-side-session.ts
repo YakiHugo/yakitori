@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ApiSessionDetail } from "../../protocol/application.ts"
 import type { EngineSessionSnapshot } from "../../protocol/engine.ts"
+import type { QueuedInput } from "../../protocol/input-queue.ts"
 import type { createEngineSessionProjection } from "../../shared/acp-execution-view.ts"
 import {
   appendTurnActivityPage,
@@ -37,6 +38,7 @@ export function useSideSession(
   revealInherited: () => void,
 ) {
   const [native, setNative] = useState<NativeSideView>()
+  const [queued, setQueued] = useState<readonly QueuedInput[]>([])
   const [externalView, setExternalView] = useState<{
     external: EngineSessionSnapshot
     engine: ReturnType<ReturnType<typeof createEngineSessionProjection>["view"]>
@@ -57,6 +59,7 @@ export function useSideSession(
     streamTarget.current = { id, engineId, streamGeneration }
     if (targetChanged) {
       setNative(undefined)
+      setQueued([])
       setExternalView(undefined)
       setError(undefined)
       setHistoryRevision(0)
@@ -89,6 +92,23 @@ export function useSideSession(
         stream.close()
       }
     }
+    // Queue changes are separate from the transcript stream. A reconnect
+    // or a later dispatch can supersede an in-flight list response.
+    let queueRevision = 0
+    const refreshQueue = async () => {
+      const revision = ++queueRevision
+      try {
+        const { items } = await client.request("session/queue/list", {
+          sessionId: id,
+        })
+        if (current && revision === queueRevision) setQueued(items)
+      } catch (cause) {
+        if (revision === queueRevision) fail(cause)
+      }
+    }
+    const unsubscribe = client.subscribeToQueueChanges((changed) => {
+      if (changed === id) void refreshQueue()
+    })
     const stream = client.openSessionStream(id, 0, {
       onSnapshot(snapshot) {
         if (!current) return
@@ -147,17 +167,22 @@ export function useSideSession(
       },
       onHistoryReset() {
         if (!current) return
+        queueRevision++
+        setQueued([])
         setNative(undefined)
         setHistoryRevision((value) => value + 1)
       },
       onReady() {
-        if (current) setError(undefined)
+        if (!current) return
+        setError(undefined)
+        void refreshQueue()
       },
       onDisconnected: fail,
       onError: fail,
     })
     return () => {
       current = false
+      unsubscribe()
       stream.close()
     }
   }, [client, id, engineId, streamGeneration])
@@ -305,6 +330,7 @@ export function useSideSession(
       : latestCompletionSeq
   return {
     native: native?.session,
+    queued,
     external,
     engine,
     view,
