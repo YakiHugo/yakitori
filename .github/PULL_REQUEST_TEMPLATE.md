@@ -10,7 +10,7 @@
 ## Verification
 
 <!-- Exact commands and observed results, plus anything skipped or left for CI.
-For UI changes, attach before/after or rendered screenshots directly in the PR. -->
+For UI changes, note the demo already shown in review; do not script extra captures or push image blobs during merge. -->
 
 -
 
