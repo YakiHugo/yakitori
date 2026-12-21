@@ -4,6 +4,7 @@ import {
   summarizeToolBatch,
 } from "../../src/gui/conversation-activity.ts"
 import type { ExecutionEntry } from "../../src/gui/execution-view.ts"
+import { translators } from "../../src/gui/i18n/messages.ts"
 import type { ToolExecutionDescriptor } from "../../src/protocol/events.ts"
 import { inputParts } from "../gui/input-fixtures.ts"
 
@@ -256,6 +257,7 @@ describe("conversation activity", () => {
       }),
       tool("web_search", { type: "web_search", query: "documentation" }),
       tool("fetch", { type: "web_fetch", url: "https://example.com/" }),
+      tool("skill", { type: "dynamic_tool_call" }, "skill"),
       tool("mcp", {
         type: "mcp_tool_call",
         server: "files",
@@ -265,14 +267,17 @@ describe("conversation activity", () => {
       tool("dynamic", { type: "dynamic_tool_call" }),
     ]
     expect(summarizeToolBatch(calls)).toBe(
-      "1 command · 2 reads · 2 searches · 1 edit · 1 web search · 1 page fetch · 1 MCP call · 1 tool call",
+      "1 command · 2 reads · 2 searches · 1 edit · 1 web search · 1 page fetch · 1 skill · 2 tool calls",
+    )
+    expect(summarizeToolBatch(calls, translators["zh-CN"])).toBe(
+      "1 条命令 · 2 次读取 · 2 次搜索 · 1 次修改 · 1 次网页搜索 · 1 次网页获取 · 1 个技能 · 2 次工具调用",
     )
     expect(groupConversationActivity(calls)).toEqual([
       { kind: "batch", id: expect.any(String), entries: calls },
     ])
   })
 
-  it("summarizes computer MCP calls separately from generic MCP calls and commands", () => {
+  it("summarizes computer MCP calls separately from generic tools and merges hosted calls semantically", () => {
     const calls = [
       tool("computer_observe", {
         type: "mcp_tool_call",
@@ -292,8 +297,22 @@ describe("conversation activity", () => {
         tool: "search",
         arguments: {},
       }),
+      {
+        kind: "hosted_tool" as const,
+        itemId: "hosted_search",
+        turnId: "turn_1",
+        provider: "anthropic",
+        tool: {
+          type: "hosted_tool" as const,
+          kind: "web_search" as const,
+          id: "hs_1",
+          status: "completed" as const,
+        },
+      },
     ]
-    expect(summarizeToolBatch(calls)).toBe("2 computer actions · 1 MCP call")
+    expect(summarizeToolBatch(calls)).toBe(
+      "2 computer actions · 1 tool call · 1 web search",
+    )
   })
 
   it("isolates contiguous computer calls into their own batch with stable identity", () => {

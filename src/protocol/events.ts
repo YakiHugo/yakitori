@@ -324,7 +324,7 @@ export type ToolExecutionDescriptor =
   | Readonly<{
       type: "file_change"
       request: Readonly<{
-        operation: "edit" | "write" | "apply_patch"
+        operation: "edit" | "write" | "apply_patch" | "delete" | "move"
         paths: ReadonlyArray<string>
       }>
       changes: ReadonlyArray<FileChange>

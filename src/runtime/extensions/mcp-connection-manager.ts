@@ -708,6 +708,17 @@ function runtimeTool(
     inputSchema: asJsonObject(tool.inputSchema),
     effect: tool.annotations?.readOnlyHint === true ? "observe" : "opaque",
     supportsParallelToolCalls: tool.annotations?.readOnlyHint === true,
+    describeExecution(input) {
+      return {
+        type: "mcp_tool_call",
+        server: serverName,
+        tool: tool.name,
+        arguments: input,
+        ...(tool.annotations?.readOnlyHint === undefined
+          ? {}
+          : { readOnlyHint: tool.annotations.readOnlyHint }),
+      }
+    },
     approvalRequirement:
       tool.annotations?.readOnlyHint === true
         ? { kind: "none" }

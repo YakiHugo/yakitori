@@ -110,6 +110,7 @@ export type ExecutionEntry =
       readonly toolCallId: string
       readonly turnId: string
       readonly execution: ToolExecutionItem
+      readonly title?: string
       readonly state: string
       readonly output?: unknown
       readonly locations?: readonly Readonly<{ path: string; line?: number }>[]

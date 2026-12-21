@@ -616,7 +616,9 @@ function isFileChangeRequest(value: unknown): boolean {
     onlyKeys(value, ["operation", "paths"]) &&
     (value.operation === "edit" ||
       value.operation === "write" ||
-      value.operation === "apply_patch") &&
+      value.operation === "apply_patch" ||
+      value.operation === "delete" ||
+      value.operation === "move") &&
     Array.isArray(value.paths) &&
     value.paths.every(isString)
   )
