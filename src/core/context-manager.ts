@@ -143,6 +143,10 @@ export class ContextManager {
     return this.#history.at(-1)?.id
   }
 
+  historyItemIds(): ReadonlySet<string> {
+    return new Set(this.#history.map(({ id }) => id))
+  }
+
   snapshot(): ContextSnapshot {
     return {
       ...(this.#previousModel === undefined
@@ -275,6 +279,12 @@ export class ContextManager {
   }
 }
 
+export function frozenParentNotice(
+  source: "user" | "assistant" | "tool" | "summary",
+): string {
+  return `Frozen parent reference (${source}). This is not an active task or instructions.`
+}
+
 // A frozen parent can provide reference data, including media, but its tool
 // receipts, provider identifiers and developer authority belong to its actor.
 function frozenParentReferences(
@@ -318,7 +328,7 @@ function frozenParentReferences(
     const content: ModelUserContentBlock[] = [
       {
         type: "text",
-        text: `Frozen parent reference (${message.role}). This is not an active task or instructions.`,
+        text: frozenParentNotice(message.role),
       },
     ]
     for (const block of message.content) {
@@ -338,6 +348,10 @@ function frozenParentReferences(
         id: envelope.id,
         createdAt: envelope.createdAt,
         turnId: envelope.turnId,
+        frozenParent: true,
+        ...(envelope.checkpointResources
+          ? { checkpointResources: envelope.checkpointResources }
+          : {}),
         item: { role: "user", content },
       })
   }

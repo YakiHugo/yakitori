@@ -1,4 +1,7 @@
-import { retainDesktopFailuresInCheckpoint } from "../core/context-manager.ts"
+import {
+  frozenParentNotice,
+  retainDesktopFailuresInCheckpoint,
+} from "../core/context-manager.ts"
 import type {
   ModelContextSettings,
   ResponseItemEnvelope,
@@ -269,14 +272,20 @@ export type CompactionRunInput = Readonly<{
 // attachments stay outside the checkpoint. Never guess a native window boundary.
 export function rejectedInputPrefix(
   history: readonly ResponseItemEnvelope[],
-  turnId: string,
+  priorItemIds: ReadonlySet<string>,
   sampledThrough: string | undefined,
   strategy: CompactionRunInput["strategy"],
 ) {
-  const start = history.findIndex((entry) => entry.turnId === turnId)
+  const start = history.findIndex((entry) => !priorItemIds.has(entry.id))
   if (start > 0) {
     const previous = history.slice(0, start)
-    if (previous.some(({ item }) => item.role === "assistant")) return previous
+    if (
+      previous.some(
+        ({ item, frozenParent }) =>
+          item.role === "assistant" || (!strategy && frozenParent),
+      )
+    )
+      return previous
   }
   if (strategy || !sampledThrough) return
   const anchor = history.findIndex(({ id }) => id === sampledThrough)
@@ -450,10 +459,13 @@ export async function compactLiveHistory(
         .trim()
       if (summary.length === 0)
         throw new Error("Compaction produced an empty checkpoint.")
+      const notices = []
+      if (prefix.every((entry) => entry.frozenParent))
+        notices.push(frozenParentNotice("summary"))
+      if (groupsToSkip > 1)
+        notices.push("Earlier messages were omitted from the summary request after a context limit rejection. Verify earlier effects before repeating them.")
       return withCheckpointResources(
-        groupsToSkip === 1
-          ? summary
-          : `Earlier messages were omitted from the summary request after a context limit rejection. Verify earlier effects before repeating them.\n\n${summary}`,
+        [...notices, summary].join("\n\n"),
         prefix,
         input.rolloutAssets,
         input.session.executionMetadata(input.execution).rolloutId,

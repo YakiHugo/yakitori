@@ -81,6 +81,8 @@ export type ResponseItemEnvelope = Readonly<{
   turnId: string
   createdAt: string
   item: ModelMessage
+  // The side-chat projection uses the user role to quote parent data.
+  frozenParent?: true
   // Local checkpoint provenance, never inferred from model-authored text.
   checkpointResources?: readonly RolloutAssetReference[]
   desktopFailureCodes?: readonly string[]

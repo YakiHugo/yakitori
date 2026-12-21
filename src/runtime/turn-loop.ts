@@ -32,6 +32,7 @@ import { answerTextParts } from "../protocol/model-output.ts"
 import type { AgentModelOverrides } from "./agent-model-selection.ts"
 import { readAssetSource } from "./models/asset-media.ts"
 import {
+  type BackgroundCompaction,
   CompactionPreparation,
   canCompactPrefix,
   createBackgroundCompaction,
@@ -556,7 +557,11 @@ async function executeTurnModelLoop(
     backgroundCompactionsDiscarded: 0,
   }
   const elapsed = () => Math.max(0, Date.now() - timing.startedAt)
-  const usages: ModelUsage[] = []
+  let totalUsage: TokenUsage = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheWriteInputTokens: 0,
+  }
   let serverToolPauses = 0
   let modelCalls = 0
   let compactionModelCalls = 0
@@ -588,10 +593,23 @@ async function executeTurnModelLoop(
   const backgroundUsage: ModelUsage[] = []
   const discardedUsage: ModelUsage[] = []
   let firstRequestUsage: TokenUsage | undefined
-  let firstRequestAfterLoad = false
-  let firstRequestIndex = 1
+  let firstRequestAfterLoad: boolean | undefined
   let preparedThisCycle = false
   const background: { current?: CompactionPreparation } = {}
+  // A no-op handoff check runs before every request. Only charge a real
+  // checkpoint or a failed attempt, including the time to make it durable.
+  const waitForCheckpoint = async (compact: () => Promise<boolean>) => {
+    const start = Date.now()
+    let attempted = true
+    try {
+      attempted = await compact()
+      return attempted
+    } finally {
+      if (attempted)
+        latency.compactionWaitMs =
+          (latency.compactionWaitMs ?? 0) + Math.max(0, Date.now() - start)
+    }
+  }
   const settlePreparation = async (discard: boolean) => {
     const job = background.current
     if (!job) return
@@ -602,8 +620,12 @@ async function executeTurnModelLoop(
           job.controller.abort(),
         )
     const startedAt = Date.now()
+    let candidate: BackgroundCompaction | undefined
     try {
-      const candidate = await job.settle(discard)
+      candidate = await job.settle(discard)
+      return candidate
+    } finally {
+      stop?.()
       const end = job.finishedAt ?? Date.now()
       latency.backgroundCompactionMs += Math.max(0, end - job.startedAt)
       latency.backgroundCompactionOverlapMs += Math.max(
@@ -617,9 +639,6 @@ async function executeTurnModelLoop(
         latency.backgroundCompactionsDiscarded++
         discardedUsage.push(...job.usage)
       }
-      return candidate
-    } finally {
-      stop?.()
     }
   }
   const finish = (reason?: TurnCompletion["reason"]): TurnCompletion => ({
@@ -629,14 +648,16 @@ async function executeTurnModelLoop(
   // Failed and interrupted Turns can still have measured usage, including
   // a discarded draft. Settle all producers before taking the final snapshot.
   loop.finalize = async () => {
-    await settlePreparation(true)
+    await settlePreparation(true).finally(recordMetrics)
+  }
+  function recordMetrics() {
     if (modelCalls + compactionModelCalls + warmupModelCalls === 0) return
-    const prepared = aggregateTokenUsage(backgroundUsage)
-    const discarded = aggregateTokenUsage(discardedUsage)
+    const prepared = backgroundUsage.reduce<TokenUsage | undefined>(addUsage, undefined)
+    const discarded = discardedUsage.reduce<TokenUsage | undefined>(addUsage, undefined)
     input.session.recordTurnMetrics(input.execution, {
       modelCalls: modelCalls + compactionModelCalls + warmupModelCalls,
       ...(firstRequestUsage ? { firstRequestUsage } : {}),
-      ...(modelCalls === 0 ? {} : { firstRequestAfterLoad }),
+      ...(firstRequestAfterLoad === undefined ? {} : { firstRequestAfterLoad }),
       ...(prepared ? { backgroundCompactionUsage: prepared } : {}),
       ...(discarded ? { discardedCompactionUsage: discarded } : {}),
       toolCalls,
@@ -670,6 +691,9 @@ async function executeTurnModelLoop(
       timeToFirstTokenSamples += 1
     }
   }
+  // A fork can inherit a matching turn ID, while steering adds other turn
+  // IDs during this same execution. Item identity survives both and replays.
+  const priorItemIds = input.session.executionHistoryIds(input.execution)
   let sampledThrough: string | undefined
   async function checkpointMedia(
     history: readonly ResponseItemEnvelope[],
@@ -678,21 +702,27 @@ async function executeTurnModelLoop(
     const checkpoint = mediaBudgetCheckpoint(
       history,
       sampledThrough,
-      input.input.submissionId,
+      priorItemIds,
       input.options.rolloutAssets,
       olderOnly,
     )
     if (!checkpoint) return false
     await settlePreparation(true)
-    const startedAt = Date.now()
-    throwIfAborted(input.signal)
-    if (
-      !(await input.session.checkpointHistory(input.execution, {
-        ...checkpoint,
-        worldState: "preserve",
-      }))
-    )
-      return false
+    return waitForCheckpoint(async () => {
+      throwIfAborted(input.signal)
+      if (
+        !(await input.session.checkpointHistory(input.execution, {
+          ...checkpoint,
+          worldState: "preserve",
+        }))
+      )
+        return false
+      await recordCheckpoint()
+      preparedThisCycle = false
+      return true
+    })
+  }
+  async function recordCheckpoint() {
     const item: StartedExecutionItem = {
       type: "context_compaction",
       itemId: createCompactionId(),
@@ -701,10 +731,6 @@ async function executeTurnModelLoop(
     await input.session.recordItemCompletions(input.execution, [
       completeCompactionItem(item, "completed"),
     ])
-    latency.compactionWaitMs =
-      (latency.compactionWaitMs ?? 0) + Math.max(0, Date.now() - startedAt)
-    preparedThisCycle = false
-    return true
   }
   let compactedAtModelCall = -1
   let preserveBatchAtModelCall = -1
@@ -712,7 +738,7 @@ async function executeTurnModelLoop(
   const pendingSteering: TurnInput[] = []
   let previousDiagnostics = new Set<string>()
   for (;;) {
-    let step: StepContext | undefined
+    let activeStep: StepContext | undefined
     let pendingRequest: CompactionRunInput | undefined
     const pendingTools: Promise<PromiseSettledResult<void>>[] = []
     let resultBatch = new ToolResultBatch()
@@ -728,6 +754,13 @@ async function executeTurnModelLoop(
       if (!continuingAnswer) answerItemIds.length = 0
       const budget = input.options.agentControl?.rolloutBudget
       budget?.assertAvailable()
+      const recordUsage = async (usage: ModelUsage) => {
+        // Foreground and draft streams can report concurrently. Advance the
+        // immutable cumulative snapshot before yielding to the journal writer.
+        totalUsage = addUsage(totalUsage, usage)
+        await input.session.checkpointUsage(input.execution, totalUsage)
+        budget?.recordUsage(usage)
+      }
       const reminder = budget?.pendingReminder(metadata.id)
       if (reminder !== undefined) {
         await input.session.recordConversationItems(input.execution, [
@@ -792,7 +825,7 @@ async function executeTurnModelLoop(
         input.toolRegistry.trustedToolNames().includes("spawn_agent")
           ? await readModelCatalog(settings.target)
           : undefined
-      step = captureStepContext({
+      const step = captureStepContext({
         ...(preparedContext.skillTool ? { skillTool: preparedContext.skillTool } : {}),
         ...(modelCatalog === undefined
           ? {}
@@ -808,6 +841,7 @@ async function executeTurnModelLoop(
           ? {}
           : { toolCapabilities: modelSession.toolCapabilities }),
       })
+      activeStep = step
       const configuration = step.configuration
       const toolPlan = step.toolRouter
       const workspaceRoot = await resolveWorkspaceRoot(
@@ -838,11 +872,10 @@ async function executeTurnModelLoop(
           : { now: input.options.now() }),
       })
       const beforeStep = input.session.executionSnapshot(input.execution)
-      const currentInputIndex = beforeStep.context.history.findIndex(
-        (entry) => entry.turnId === input.input.submissionId,
-      )
+      const currentInputIndex = modelCalls === 0 || input.input.manualCompact
+        ? beforeStep.context.history.findIndex(({ id }) => !priorItemIds.has(id))
+        : -1
       const compactionHistory =
-        (modelCalls === 0 || input.input.manualCompact) &&
         currentInputIndex >= 0
           ? beforeStep.context.history.slice(0, currentInputIndex)
           : beforeStep.context.history
@@ -896,20 +929,23 @@ async function executeTurnModelLoop(
           : { extensionSections: preparedContext.sections }),
         ...(multiAgent === undefined ? {} : { multiAgent }),
       })
-      const compactionEpoch = JSON.stringify([
-        configuration,
-        step.toolRouter.modelDefinitions,
-        step.toolWireProtocol,
-        preparedContext.compactionKey,
-        input.options.additionalInstructions,
-      ])
+      // Serializing every tool schema is only useful when a draft exists
+      // or we are actually starting one.
+      const compactionEpoch = () =>
+        JSON.stringify([
+          configuration,
+          step.toolRouter.modelDefinitions,
+          step.toolWireProtocol,
+          preparedContext.compactionKey,
+          input.options.additionalInstructions,
+        ])
       const job = background.current
       const due = admission.shouldCompact || continuationNeedsCompaction
       const stale =
         job &&
-        (job.epoch !== compactionEpoch ||
-          pendingSteering.length > 0 ||
+        (pendingSteering.length > 0 ||
           job.controller.signal.aborted ||
+          job.epoch !== compactionEpoch() ||
           !isDeepStrictEqual(
             compactionHistory.slice(0, job.prefix.length),
             job.prefix,
@@ -918,29 +954,17 @@ async function executeTurnModelLoop(
         const candidate = await settlePreparation(Boolean(stale))
         throwIfAborted(input.signal)
         if (candidate && due) {
-          const applied = await input.session.checkpointHistory(
-            input.execution,
-            {
+          const applied = await waitForCheckpoint(async () => {
+            const committed = await input.session.checkpointHistory(input.execution, {
               replacement: candidate.replacement,
               summary: candidate.summary,
-              baseHistoryLength: candidate.prefix.length,
-              expectedPrefix: candidate.prefix,
+              baseHistoryLength: job.prefix.length,
+              expectedPrefix: job.prefix,
               worldState: "preserve",
-            },
-          )
-          if (applied) {
+            })
+            if (!committed) return false
             latency.backgroundCompactionsApplied += 1
-            preserveBatchAtModelCall = modelCalls
-            preparedThisCycle = false
-            continuationNeedsCompaction = false
-            const item: StartedExecutionItem = {
-              type: "context_compaction",
-              itemId: createCompactionId(),
-            }
-            input.session.emitItemStarted(input.execution, item)
-            await input.session.recordItemCompletions(input.execution, [
-              completeCompactionItem(item, "completed"),
-            ])
+            await recordCheckpoint()
             const history = input.session.executionSnapshot(input.execution)
               .context.history
             const tokens = await estimateCheckpointTokens(
@@ -958,6 +982,12 @@ async function executeTurnModelLoop(
               provider: step.target.provider,
               model: step.target.model,
             })
+            return true
+          })
+          if (applied) {
+            preserveBatchAtModelCall = modelCalls
+            preparedThisCycle = false
+            continuationNeedsCompaction = false
             continuationReminderNeeded = true
             budget?.rearm(metadata.id)
             continue
@@ -1009,13 +1039,7 @@ async function executeTurnModelLoop(
             onFirstToken() {
               firstTokenAt ??= Date.now()
             },
-            async onUsage(usage) {
-              usages.push(usage)
-              const aggregate = aggregateTokenUsage(usages)
-              if (aggregate !== undefined)
-                await input.session.checkpointUsage(input.execution, aggregate)
-              budget?.recordUsage(usage)
-            },
+            onUsage: recordUsage,
             setStreamCleanup: input.setStreamCleanup,
           }).finally(() => {
             onCompactionModelTiming(
@@ -1028,28 +1052,27 @@ async function executeTurnModelLoop(
         },
       }
       if (input.input.manualCompact) {
-        const startedAt = Date.now()
-        await input.session.recordModelContext(input.execution, {
-          provider: step.target.provider,
-          model: step.target.model,
-          ...(step.modelInfo.compactionHash === undefined
-            ? {}
-            : { compactionHash: step.modelInfo.compactionHash }),
-        })
-        const compacted = await compactLiveHistory({
-          ...compactionRun,
-          injectWorldState: true,
-          baseHistoryLength: beforeStep.context.history.length,
-          trigger: "manual",
+        const compacted = await waitForCheckpoint(async () => {
+          await input.session.recordModelContext(input.execution, {
+            provider: step.target.provider,
+            model: step.target.model,
+            ...(step.modelInfo.compactionHash === undefined
+              ? {}
+              : { compactionHash: step.modelInfo.compactionHash }),
+          })
+          return compactLiveHistory({
+            ...compactionRun,
+            injectWorldState: true,
+            baseHistoryLength: beforeStep.context.history.length,
+            trigger: "manual",
+          })
         })
         if (!compacted)
           throw new Error("There is no conversation history to compact.")
-        latency.compactionWaitMs = Math.max(0, Date.now() - startedAt)
         return
       }
-      const handoffStartedAt = Date.now()
-      if (
-        await compactModelHandoff({
+      const handedOff = await waitForCheckpoint(() =>
+        compactModelHandoff({
           ...compactionRun,
           client: input.options.modelClient,
           selectedSession: modelSession,
@@ -1059,11 +1082,9 @@ async function executeTurnModelLoop(
             modelCalls === 0 && compactedAtModelCall !== modelCalls,
           activeTokens: admission.activeTokens,
           registry: input.toolRegistry,
-        })
-      ) {
-        latency.compactionWaitMs =
-          (latency.compactionWaitMs ?? 0) +
-          Math.max(0, Date.now() - handoffStartedAt)
+        }),
+      )
+      if (handedOff) {
         compactedAtModelCall = modelCalls
         continue
       }
@@ -1079,10 +1100,9 @@ async function executeTurnModelLoop(
           continuationNeedsCompaction) &&
         compactedAtModelCall !== modelCalls
       ) {
-        const startedAt = Date.now()
-        const compacted = await compactLiveHistory(compactionRun)
-        latency.compactionWaitMs =
-          (latency.compactionWaitMs ?? 0) + Math.max(0, Date.now() - startedAt)
+        const compacted = await waitForCheckpoint(() =>
+          compactLiveHistory(compactionRun),
+        )
         if (compacted) {
           preparedThisCycle = false
           compactedAtModelCall = modelCalls
@@ -1309,7 +1329,19 @@ async function executeTurnModelLoop(
       const executionStep = step
       const callIndex = modelCalls + 1
       const attempt = createModelAttemptTracker(
-        (attempt) => input.session.recordModelAttempt(input.execution, attempt),
+        (record) => {
+          // Local rejection has no provider cache observation, even if this
+          // Turn ends here. Don't attribute a later retry to the first attempt.
+          if (
+            firstRequestAfterLoad === undefined &&
+            record.error?.details?.stage !== "request_build"
+          ) {
+            firstRequestAfterLoad = input.beginSampling()
+            if (record.usage?.inputTokens !== undefined)
+              firstRequestUsage = addUsage(undefined, record.usage)
+          }
+          return input.session.recordModelAttempt(input.execution, record)
+        },
         executionStep.target,
         wireApi,
       )
@@ -1649,7 +1681,6 @@ async function executeTurnModelLoop(
       ])
       throwIfAborted(samplingSignal)
       modelCalls += 1
-      if (modelCalls === 1) firstRequestAfterLoad = input.beginSampling()
       pendingRequest = { ...compactionRun, history: stablePrefix }
       const response = await consumeModelStream({
         request: { ...request, signal: samplingSignal },
@@ -1725,25 +1756,7 @@ async function executeTurnModelLoop(
         },
         async onUsage(usage) {
           if (usage.outputTokens) pendingRequest = undefined
-          usages.push(usage)
-          const aggregate = aggregateTokenUsage(usages)
-          if (aggregate !== undefined)
-            await input.session.checkpointUsage(input.execution, aggregate)
-          if (
-            modelCalls === firstRequestIndex &&
-            usage.inputTokens !== undefined
-          ) {
-            firstRequestUsage ??= {
-              inputTokens: usage.inputTokens,
-              outputTokens: usage.outputTokens ?? 0,
-              ...(usage.cacheReadInputTokens === undefined
-                ? {}
-                : { cacheReadInputTokens: usage.cacheReadInputTokens }),
-              ...(usage.cacheWriteInputTokens === undefined
-                ? {}
-                : { cacheWriteInputTokens: usage.cacheWriteInputTokens }),
-            }
-          }
+          await recordUsage(usage)
           const contextTokens =
             usage.activeContextTokens ??
             (usage.inputTokens === undefined
@@ -1756,7 +1769,6 @@ async function executeTurnModelLoop(
               estimatedPrefill: usage.inputTokens === undefined,
             }
           }
-          budget?.recordUsage(usage)
         },
         setStreamCleanup: input.setStreamCleanup,
       }).finally(() => {
@@ -1937,7 +1949,7 @@ async function executeTurnModelLoop(
         const prefix = stablePrefix
         preparedThisCycle = true
         background.current = new CompactionPreparation(
-          compactionEpoch,
+          compactionEpoch(),
           prefix,
           async (preparation) => {
             const signal = AbortSignal.any([
@@ -2020,16 +2032,9 @@ async function executeTurnModelLoop(
                 onFirstToken() {
                   firstTokenAt ??= Date.now()
                 },
-                async onUsage(usage) {
+                onUsage(usage) {
                   preparation.usage.push(usage)
-                  usages.push(usage)
-                  const aggregate = aggregateTokenUsage(usages)
-                  if (aggregate !== undefined)
-                    await input.session.checkpointUsage(
-                      input.execution,
-                      aggregate,
-                    )
-                  budget?.recordUsage(usage)
+                  return recordUsage(usage)
                 },
                 setStreamCleanup(close) {
                   closeStream = close
@@ -2062,7 +2067,6 @@ async function executeTurnModelLoop(
               if (checkpoint === undefined) return
               return createBackgroundCompaction({
                 prefix,
-                epoch: compactionEpoch,
                 summary,
                 checkpoint: {
                   ...envelope(input.input.submissionId, checkpoint),
@@ -2126,13 +2130,7 @@ async function executeTurnModelLoop(
             ...request,
             signal: AbortSignal.any([input.signal, warmupController.signal]),
           },
-          async onUsage(usage) {
-            usages.push(usage)
-            const aggregate = aggregateTokenUsage(usages)
-            if (aggregate !== undefined)
-              await input.session.checkpointUsage(input.execution, aggregate)
-            budget?.recordUsage(usage)
-          },
+          onUsage: recordUsage,
         })
           .finally(() => {
             warmupEndedAt = Date.now()
@@ -2280,12 +2278,7 @@ async function executeTurnModelLoop(
         pendingTools.length === 0
       ) {
         if (isMediaBudgetFailure(error)) {
-          if (await checkpointMedia(pendingRequest.history, false)) {
-            // Request construction failed locally. The provider has not seen
-            // a first request whose cache reads we could measure yet.
-            if (modelCalls === firstRequestIndex) firstRequestIndex++
-            continue
-          }
+          if (await checkpointMedia(pendingRequest.history, false)) continue
         } else if (
           !continuingAnswer &&
           compactedAtModelCall !== modelCalls - 1 &&
@@ -2293,22 +2286,22 @@ async function executeTurnModelLoop(
         ) {
           const history = rejectedInputPrefix(
             pendingRequest.history,
-            pendingRequest.turnId,
+            priorItemIds,
             sampledThrough,
             pendingRequest.strategy,
           )
           if (history) {
             await settlePreparation(true)
             throwIfAborted(input.signal)
-            const startedAt = Date.now()
-            const compacted = await compactLiveHistory({
+            const recovery = {
               ...pendingRequest,
               history,
               baseHistoryLength: history.length,
               injectWorldState: true,
-            })
-            latency.compactionWaitMs =
-              (latency.compactionWaitMs ?? 0) + Math.max(0, Date.now() - startedAt)
+            }
+            const compacted = await waitForCheckpoint(() =>
+              compactLiveHistory(recovery),
+            )
             if (compacted) {
               preparedThisCycle = false
               compactedAtModelCall = modelCalls
@@ -2339,16 +2332,16 @@ async function executeTurnModelLoop(
         await admitInitialInput()
       if (!input.signal.aborted && isContextOverflowError(error)) {
         const capacity =
-          step?.configuration.modelCapacity?.effectiveContextWindowTokens
-        if (capacity !== undefined && step !== undefined)
+          activeStep?.configuration.modelCapacity?.effectiveContextWindowTokens
+        if (capacity !== undefined && activeStep !== undefined)
           await input.session.recordContextTokens(input.execution, {
             activeContextTokens: capacity,
             capacityTokens: capacity,
             historyAnchorItemId:
               input.session.executionHistoryTailId(input.execution) ??
               input.input.submissionId,
-            provider: step.target.provider,
-            model: step.target.model,
+            provider: activeStep.target.provider,
+            model: activeStep.target.model,
           })
       }
       throw error
@@ -2358,7 +2351,7 @@ async function executeTurnModelLoop(
       await warmupWork
       const stoppedTools = await Promise.all(pendingTools)
       await settleTaskResources(async () => {
-        await step?.toolRouter.release()
+        await activeStep?.toolRouter.release()
         const failedStop = stoppedTools.find(
           (result) =>
             result.status === "rejected" &&
@@ -2420,32 +2413,21 @@ function inputEnvelope(input: TurnInput, turnId: string): ResponseItemEnvelope {
   }
 }
 
-function aggregateTokenUsage(
-  usages: readonly ModelUsage[],
-): TokenUsage | undefined {
-  if (usages.length === 0) return undefined
-  return usages.reduce<TokenUsage>(
-    (total, usage) => ({
-      inputTokens: total.inputTokens + (usage.inputTokens ?? 0),
-      outputTokens: total.outputTokens + (usage.outputTokens ?? 0),
-      ...(total.cacheReadInputTokens === undefined &&
-      usage.cacheReadInputTokens === undefined
-        ? {}
-        : {
-            cacheReadInputTokens:
-              (total.cacheReadInputTokens ?? 0) +
-              (usage.cacheReadInputTokens ?? 0),
-          }),
-      cacheWriteInputTokens:
-        (total.cacheWriteInputTokens ?? 0) + (usage.cacheWriteInputTokens ?? 0),
-      ...(usage.activeContextTokens === undefined
-        ? total.activeContextTokens === undefined
-          ? {}
-          : { activeContextTokens: total.activeContextTokens }
-        : { activeContextTokens: usage.activeContextTokens }),
-    }),
-    { inputTokens: 0, outputTokens: 0 },
-  )
+function addUsage(total: TokenUsage | undefined, usage: ModelUsage): TokenUsage {
+  const reads = total?.cacheReadInputTokens
+  const writes = total?.cacheWriteInputTokens
+  const activeContextTokens = usage.activeContextTokens ?? total?.activeContextTokens
+  return {
+    inputTokens: (total?.inputTokens ?? 0) + (usage.inputTokens ?? 0),
+    outputTokens: (total?.outputTokens ?? 0) + (usage.outputTokens ?? 0),
+    ...(reads === undefined && usage.cacheReadInputTokens === undefined
+      ? {}
+      : { cacheReadInputTokens: (reads ?? 0) + (usage.cacheReadInputTokens ?? 0) }),
+    ...(writes === undefined && usage.cacheWriteInputTokens === undefined
+      ? {}
+      : { cacheWriteInputTokens: (writes ?? 0) + (usage.cacheWriteInputTokens ?? 0) }),
+    ...(activeContextTokens === undefined ? {} : { activeContextTokens }),
+  }
 }
 
 function previousModelId(

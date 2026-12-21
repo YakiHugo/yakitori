@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert"
+import { execFileSync } from "node:child_process"
 import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -11,12 +12,14 @@ import type {
 } from "../../src/core/session-io.ts"
 import { ThreadManager } from "../../src/core/thread-manager.ts"
 import { createUserInput } from "../../src/core/user-input.ts"
+import { createSessionId } from "../../src/kernel/ids.ts"
 import {
   type ModelContentBlock,
   ModelStopReason,
   type StreamFn,
 } from "../../src/runtime/models/model.ts"
 import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
+import { toOpenAIInput } from "../../src/runtime/providers/openai-provider.ts"
 import { createViewImageTool } from "../../src/runtime/tools/read-media.ts"
 import { createRunScriptTool } from "../../src/runtime/tools/run-script.ts"
 import { mediaPresentation } from "../../src/runtime/tools/result-output.ts"
@@ -27,6 +30,7 @@ import {
 } from "../../src/runtime/tools/registry.ts"
 import { createTurnProcessor } from "../../src/runtime/turn-processor.ts"
 import { pngImageBytes } from "../fixtures/images.ts"
+import { inputFixture } from "../fixtures/user-input.ts"
 import { createFauxProvider } from "../support/faux-provider.ts"
 import {
   openTestSqliteThreadStore,
@@ -240,7 +244,219 @@ describe("durable Turn execution contracts", () => {
     }
   })
 
-  it("preserves the script's own text and only displayed child files across compaction", async () => {
+  it("attributes cache reads to the first retained fork request across a later revert", async () => {
+    const provider = createFauxProvider(
+      [10, 20, 30, 40, 50].map((cacheReadInputTokens) => ({
+        content: [{ type: "text" as const, text: "done" }],
+        usage: { inputTokens: 100, outputTokens: 1, cacheReadInputTokens },
+      })),
+    )
+    const runtime = await createRuntime(provider.stream)
+    async function sample(thread: AgentThread, id: string) {
+      await thread.startIfIdle(input("Continue.", id))
+      expect((await throughTerminal(thread)).at(-1)?.type).toBe("turn.completed")
+    }
+    const parent = await runtime.createThread()
+    await sample(parent, "base")
+    await sample(parent, "original")
+    const { thread: fork } = await runtime.manager.forkThread({
+      sourceThreadId: parent.id,
+      beforeTurnId: "original",
+    })
+    await sample(fork, "first")
+    await sample(fork, "removed")
+    const { thread: edited } = await runtime.manager.revertThread({
+      threadId: fork.id,
+      beforeTurnId: "removed",
+    })
+    await sample(edited, "replacement")
+    // Identical follow-ups at the same boundary should keep their wire prefix
+    // even when the turn ID, writer segment and active thread change.
+    const requests = provider.requests.map((request) =>
+      JSON.stringify({
+        system: request.system,
+        tools: request.tools,
+        cacheKey: request.cacheKey,
+        input: toOpenAIInput(request.messages),
+      }),
+    )
+    expect(requests[2]).toBe(requests[1])
+    expect(requests[4]).toBe(requests[3])
+    expect(contextReport(runtime.root, edited.id)).toMatchObject({
+      turns: [
+        { turnId: "base", inherited: true, firstRequestOnFork: false },
+        {
+          turnId: "first",
+          inherited: false,
+          firstRequestOnFork: true,
+          firstRequest: { cacheReadFraction: 0.3 },
+        },
+        { turnId: "replacement", firstRequestOnFork: false },
+      ],
+    })
+  })
+
+  it("measures the first foreground fork request after a manual checkpoint and a local build failure", async () => {
+    const provider = createFauxProvider([
+      { content: [{ type: "text", text: "past result ".repeat(200) }] },
+      { content: [{ type: "text", text: "omitted" }] },
+      {
+        content: [{ type: "text", text: "summary" }],
+        usage: { inputTokens: 100, outputTokens: 1, cacheReadInputTokens: 10 },
+      },
+      {
+        failure: {
+          kind: "invalid_request",
+          stage: "request_build",
+          message: "Unsupported attachment",
+          wireApi: "unknown",
+          provider: "faux",
+        },
+      },
+      {
+        content: [{ type: "text", text: "accepted" }],
+        usage: { inputTokens: 100, outputTokens: 1, cacheReadInputTokens: 70 },
+      },
+    ])
+    const runtime = await createRuntime(provider.stream)
+    const parent = await runtime.createThread()
+    for (const id of ["base", "later"]) {
+      await parent.startIfIdle(input("Go", id))
+      await throughTerminal(parent)
+    }
+    const { thread } = await runtime.manager.forkThread({
+      sourceThreadId: parent.id,
+      beforeTurnId: "later",
+    })
+    await thread.compact("manual")
+    await throughTerminal(thread)
+    await thread.startIfIdle(input("Inspect", "local"))
+    await throughTerminal(thread)
+    await thread.startIfIdle(input("Continue", "accepted"))
+    await throughTerminal(thread)
+    expect(contextReport(runtime.root, thread.id)).toMatchObject({
+      turns: [
+        { turnId: "base", inherited: true },
+        { turnId: "manual", firstRequestOnFork: false, firstRequest: null },
+        { turnId: "local", firstRequestOnFork: false, firstRequestAfterLoad: null },
+        {
+          turnId: "accepted",
+          firstRequestOnFork: true,
+          firstRequestAfterLoad: true,
+          firstRequest: { cacheReadFraction: 0.7, cacheWriteInputTokens: null },
+        },
+      ],
+    })
+  })
+
+  it("separates parent history and usage when a side chat reuses a turn ID", async () => {
+    const provider = createFauxProvider([
+      {
+        content: [{ type: "text", text: "past context ".repeat(1000) }],
+        usage: { inputTokens: 100, outputTokens: 1 },
+      },
+      {
+        failure: {
+          kind: "invalid_request",
+          stage: "response_headers",
+          status: 400,
+          providerCode: "context_length_exceeded",
+          message: "Request rejected",
+          provider: "faux",
+          wireApi: "openai_responses",
+        },
+      },
+      {
+        assertRequest(request) {
+          expect(request.compaction).toBe("local")
+          const messages = JSON.stringify(request.messages)
+          expect(messages).toContain("past context")
+          expect(messages).not.toContain("Side request")
+        },
+        content: [{ type: "text", text: "parent checkpoint" }],
+      },
+      {
+        content: [{ type: "text", text: "done" }],
+        usage: { inputTokens: 400, outputTokens: 1 },
+      },
+    ])
+    const runtime = await createRuntime(provider.stream)
+    const parent = await runtime.createThread()
+    await parent.startIfIdle(input("Parent request", "same"))
+    expect((await throughTerminal(parent)).at(-1)?.type).toBe("turn.completed")
+    const side = await runtime.createSideThread(parent)
+    await side.startIfIdle(input("Side request", "same"))
+    const terminal = (await throughTerminal(side)).at(-1)
+    expect(terminal?.type, JSON.stringify(terminal)).toBe("turn.completed")
+    const retry = JSON.stringify(provider.requests.at(-1)?.messages)
+    expect(retry).toContain("parent checkpoint")
+    expect(retry).toContain("Frozen parent reference")
+    expect(retry).not.toContain("past context")
+    expect(retry.split("Side request")).toHaveLength(2)
+    expect(contextReport(runtime.root, side.id)).toMatchObject({
+      turns: [
+        { turnId: "same", inherited: true, total: { inputTokens: 100 } },
+        { turnId: "same", inherited: false, total: { inputTokens: 400 } },
+      ],
+    })
+  })
+
+  it("keeps the side chat attachment visible and its parent's image recoverable across restart", async () => {
+    const provider = createFauxProvider([
+      { content: [{ type: "text", text: "Parent response" }] },
+      {
+        failure: {
+          stage: "request_build",
+          kind: "invalid_request",
+          providerCode: "media_budget_exceeded",
+          message: "only one image fits",
+          wireApi: "openai_chat_completions",
+          provider: "faux",
+        },
+      },
+      { content: [{ type: "text", text: "Side response" }] },
+      { content: [{ type: "text", text: "Resumed" }] },
+    ])
+    const runtime = await createRuntime(provider.stream)
+    async function submit(thread: AgentThread, name: string) {
+      const id = thread.snapshot().metadata.rolloutId
+      const draft = await runtime.assets.importAttachmentBytes(id, "draft", [
+        { name, data: pngImageBytes() },
+      ])
+      const { attachments } = await runtime.assets.promoteAttachments(id, "same", draft)
+      const image = attachments[0]
+      assert(image)
+      await thread.startIfIdle({
+        submissionId: "same",
+        content: inputFixture([{ type: "image", ...image }]),
+      })
+      expect((await throughTerminal(thread)).at(-1)?.type).toBe("turn.completed")
+      return image.file
+    }
+    const parent = await runtime.createThread()
+    const oldImage = await submit(parent, "old.png")
+    const side = await runtime.createSideThread(parent)
+    const newImage = await submit(side, "new.png")
+    await runtime.manager.shutdown()
+    const reopened = await createRuntime(provider.stream)
+    const resumed = await reopened.manager.resumeThread(side.id)
+    assert(resumed)
+    await resumed.startIfIdle(input("Continue", "next"))
+    expect((await throughTerminal(resumed)).at(-1)?.type).toBe("turn.completed")
+    const imageFiles = provider.requests.map(({ messages }) =>
+      messages.flatMap((message) =>
+        message.role === "user"
+          ? message.content.flatMap((block) => block.type === "image" ? [block.file] : [])
+          : [],
+      ),
+    )
+    expect(imageFiles).toEqual([[oldImage], [oldImage, newImage], [newImage], [newImage]])
+    const path = reopened.assets.resolve(oldImage)
+    expect(JSON.stringify(provider.requests.at(-1)?.messages)).toContain(path)
+    expect(await readFile(path)).toEqual(pngImageBytes())
+  })
+
+  it.each(["fork", "side chat"])("keeps the script's own text and only displayed child files when compacting a %s", async (mode) => {
     const children: string[] = []
     const provider = createFauxProvider([
       {
@@ -260,6 +476,7 @@ describe("durable Turn execution contracts", () => {
         ],
       },
       { content: [{ type: "text", text: "done" }] },
+      { content: [{ type: "text", text: "parent only" }] },
       { content: [{ type: "text", text: "Report produced" }] },
     ])
     const runtime = await createRuntime(provider.stream, [
@@ -302,9 +519,17 @@ describe("durable Turn execution contracts", () => {
     expect(await readFile(hidden, "utf8")).toBe("detail 2 ".repeat(3000))
     expect(await readFile(photo)).toEqual(image)
     expect(await readFile(report, "utf8")).toContain("x".repeat(96000))
-    await thread.compact("save_report")
+    await thread.startIfIdle(input("Continue in parent", "parent_only"))
     expect((await throughTerminal(thread)).at(-1)?.type).toBe("turn.completed")
-    const summary = thread.snapshot().context.history.at(-1)?.item
+    const child = mode === "side chat"
+      ? await runtime.createSideThread(thread)
+      : (await runtime.manager.forkThread({
+          sourceThreadId: thread.id,
+          beforeTurnId: "parent_only",
+        })).thread
+    await child.compact("save_report")
+    expect((await throughTerminal(child)).at(-1)?.type).toBe("turn.completed")
+    const summary = child.snapshot().context.history.at(-1)?.item
     assert(summary?.role === "compaction" && summary.mode === "summary")
     expect(summary.text).toContain(photo)
     expect(summary.text).toContain(report)
@@ -864,17 +1089,16 @@ describe("durable Turn execution contracts", () => {
     )
     expect(journal.at(-1)?.item).toMatchObject({
       usage: { inputTokens: 7, outputTokens: 2 },
+      metrics: { firstRequestUsage: { inputTokens: 7, outputTokens: 2 } },
     })
     await runtime.manager.shutdown()
     await expectNoLateOutput(thread)
     expect(readJournal(runtime.root, thread.id)).toEqual(journal)
-    expect(
-      (
-        await (
-          await openTestSqliteThreadStore(runtime.root)
-        ).readThread(thread.id)
-      )?.rollout,
-    ).toEqual(journal)
+    const reopened = await openTestSqliteThreadStore(runtime.root)
+    expect((await reopened.readThread(thread.id))?.rollout).toEqual(journal)
+    expect((await reopened.readRawUsageRecords()).turns).toMatchObject([
+      { inputTokens: 7, outputTokens: 2 },
+    ])
   })
 
   it("rebuilds a disconnected attempt from completed filesystem effects and reopens that history without replaying the tool", async () => {
@@ -1032,6 +1256,22 @@ describe("durable Turn execution contracts", () => {
   })
 })
 
+function contextReport(root: string, threadId: string): unknown {
+  const journal = execFileSync(process.execPath, [
+    "scripts/export-session.ts",
+    "--database",
+    join(root, "sessions.sqlite"),
+    "--session",
+    threadId,
+  ])
+  const report = execFileSync(
+    process.execPath,
+    ["scripts/measure-desktop.ts", "--context", "-"],
+    { input: journal, encoding: "utf8" },
+  )
+  return JSON.parse(report)
+}
+
 async function createRuntime(
   stream: StreamFn,
   tools: RuntimeTool[] = [],
@@ -1059,6 +1299,19 @@ async function createRuntime(
     root,
     store,
     manager,
+    assets,
+    async createSideThread(parent: AgentThread) {
+      const source = await store.readThreadSummary(parent.id)
+      assert(source?.latestCompletionSeq)
+      return manager.createSideThread({
+        threadId: createSessionId(),
+        source: {
+          threadId: parent.id,
+          rolloutId: parent.snapshot().metadata.rolloutId,
+          throughSeq: source.latestCompletionSeq,
+        },
+      })
+    },
     createThread: () =>
       manager.createThread({
         workingDirectory: root,

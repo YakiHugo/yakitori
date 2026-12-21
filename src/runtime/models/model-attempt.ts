@@ -88,13 +88,18 @@ export function createModelAttemptTracker(
       }
       ended = false
     },
-    async fail(error: unknown, cancelled: boolean) {
+    async fail(
+      error: unknown,
+      cancelled: boolean,
+      usage?: ModelAttemptRecord["usage"],
+    ) {
       if (ended) return
       ended = true
       await record({
         origin,
         wireApi,
         outcome: cancelled ? "cancelled" : "failed",
+        ...(usage === undefined ? {} : { usage }),
         ...(cancelled ? {} : { error: kernelErrorFromUnknown(error) }),
       })
     },

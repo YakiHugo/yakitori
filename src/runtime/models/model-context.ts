@@ -43,6 +43,7 @@ export function retainCompactionUserMessages(
   const retained: ResponseItemEnvelope[] = []
   let remaining = 20_000
   for (const envelope of [...history].reverse()) {
+    if (envelope.frozenParent) continue
     const message = envelope.item
     if (message.role !== "user" || message.context !== undefined) continue
     const text = message.content
@@ -79,6 +80,7 @@ export function retainRemoteCompactionMessages(
   let remaining = 64_000
   for (const envelope of [...history].reverse()) {
     if (remaining === 0) break
+    if (envelope.frozenParent) continue
     const message = envelope.item
     if (message.role !== "user" || message.context !== undefined) continue
     const text = message.content

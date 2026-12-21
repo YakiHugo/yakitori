@@ -20,6 +20,7 @@ import {
   type AgentControl,
   createAgentControl,
 } from "../../src/runtime/agent-control.ts"
+import { CompactionPreparation } from "../../src/runtime/background-compaction.ts"
 import { createConfiguredModelsManager } from "../../src/runtime/models/configured-models-manager.ts"
 import {
   HookEvent,
@@ -1487,7 +1488,7 @@ describe("Turn processor", () => {
         expect(messages.includes(freshResult)).toBe(true)
       }
       if (applied) {
-        expect(Date.now() - 1000).toBe(mode === "slower-summary" ? 500 : 400)
+        expect(Date.now() - 1000).toBe(mode === "slower-summary" ? 550 : 450)
         expect(request.messages.filter((item) => item.role === "tool")).toEqual(
           [
             {
@@ -1563,6 +1564,12 @@ describe("Turn processor", () => {
             : undefined,
       },
     )
+    // The next request also waits for the chosen checkpoint to be durable.
+    const append = runtime.store.appendItems.bind(runtime.store)
+    vi.spyOn(runtime.store, "appendItems").mockImplementation((id, items) => {
+      if (items.some((item) => item.type === "compacted")) now += 50
+      return append(id, items)
+    })
     const thread = await runtime.createThread()
     await thread.startIfIdle({
       content: inputFixture([
@@ -1588,11 +1595,17 @@ describe("Turn processor", () => {
       releaseTool.resolve()
     } else if (mode === "slower-summary") {
       now = 1400
-      releaseTool.resolve()
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      expect(normalCalls).toBe(2)
-      now = 1500
-      releaseSummary.resolve()
+      // Advance only once preflight is over and the model loop is waiting.
+      const settling = vi.spyOn(CompactionPreparation.prototype, "settle")
+      try {
+        releaseTool.resolve()
+        await vi.waitFor(() => expect(settling).toHaveBeenCalled())
+        expect(normalCalls).toBe(2)
+        now = 1500
+        releaseSummary.resolve()
+      } finally {
+        settling.mockRestore()
+      }
     } else {
       // Tool completion can cancel speculative compaction. Let the cancellation
       // case account its usage first so ordinary cleanup cannot win this gate.
@@ -1651,6 +1664,7 @@ describe("Turn processor", () => {
           backgroundCompactionsDiscarded: applied ? 0 : 1,
           ...(applied
             ? {
+                compactionWaitMs: mode === "slower-summary" ? 150 : 50,
                 backgroundCompactionMs: mode === "slower-summary" ? 500 : 300,
                 backgroundCompactionOverlapMs:
                   mode === "slower-summary" ? 400 : 300,
@@ -1665,6 +1679,7 @@ describe("Turn processor", () => {
     "due",
     "unused",
     "blocked",
+    "steered",
   ])("keeps sampling on the original prefix while a draft is pending and accounts for a %s draft", async (mode) => {
     const started = deferred<void>()
     const release = deferred<void>()
@@ -1696,7 +1711,7 @@ describe("Turn processor", () => {
           },
         }
         ready.resolve()
-        if (mode === "blocked") await channelClosed.promise
+        if (mode === "blocked" || mode === "steered") await channelClosed.promise
         return
       }
       steps++
@@ -1707,6 +1722,19 @@ describe("Turn processor", () => {
         expect(payload).not.toContain("checkpoint draft")
         release.resolve()
         await ready.promise
+        if (mode === "steered") {
+          await channelClosed.promise
+          yield { type: "cancelled" }
+          return
+        }
+      }
+      if (steps === 4 && mode === "steered") {
+        expect(payload).toContain("old result")
+        expect(payload).toContain("new result 2")
+        expect(payload).not.toContain("checkpoint draft")
+        expect(payload.split("apply the correction")).toHaveLength(2)
+        yield responseEvent("Done")
+        return
       }
       if (steps === 4) {
         expect(payload).toContain("checkpoint draft")
@@ -1813,9 +1841,17 @@ describe("Turn processor", () => {
     )
     cleanups.push(async () => channelClosed.resolve())
     const thread = await runtime.createThread()
-    await thread.startIfIdle({
+    const turn = await thread.startIfIdle({
       content: inputFixture([{ type: "text", text: "Continue work" }]),
     })
+    if (mode === "steered") {
+      if (turn.type !== "started") throw new Error("Turn did not start.")
+      await ready.promise
+      await thread.steer(
+        { content: inputFixture([{ type: "text", text: "apply the correction" }]) },
+        turn.turnId,
+      )
+    }
     await expect.poll(() => thread.status).toBe("idle")
     expect(thread.agentStatus).toEqual({ completed: "Done" })
     expect(draftCloses).toBe(1)
@@ -1918,6 +1954,7 @@ describe("Turn processor", () => {
           modelDurationMs: 600,
           toolDurationMs: 0,
           averageTimeToFirstTokenMs: 75,
+          latency: { compactionWaitMs: 3400 },
         },
       })
     } finally {
