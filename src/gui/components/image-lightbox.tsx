@@ -278,6 +278,8 @@ export function ImageLightbox({
     undefined,
   )
   const mountedRef = useRef(true)
+  const copyingRef = useRef(false)
+  const downloadingRef = useRef(false)
   const timersRef = useRef(new Set<ReturnType<typeof setTimeout>>())
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
@@ -535,7 +537,8 @@ export function ImageLightbox({
   )
 
   const handleCopy = useCallback(async () => {
-    if (copyState === "copying") return
+    if (copyingRef.current) return
+    copyingRef.current = true
     clearScheduledTimer(copyTimerRef.current)
     copyTimerRef.current = undefined
     setCopyState("copying")
@@ -552,11 +555,14 @@ export function ImageLightbox({
       if (!mountedRef.current) return
       setCopyState("idle")
       showError(t("Could not copy image."))
+    } finally {
+      copyingRef.current = false
     }
-  }, [clearScheduledTimer, copyState, rotation, scheduleTimer, showError, src, t])
+  }, [clearScheduledTimer, rotation, scheduleTimer, showError, src, t])
 
   const handleDownload = useCallback(async () => {
-    if (downloading) return
+    if (downloadingRef.current) return
+    downloadingRef.current = true
     setDownloading(true)
     setFeedback(undefined)
     try {
@@ -577,9 +583,10 @@ export function ImageLightbox({
     } catch {
       if (mountedRef.current) showError(t("Could not save image."))
     } finally {
+      downloadingRef.current = false
       if (mountedRef.current) setDownloading(false)
     }
-  }, [downloading, name, rotation, scheduleTimer, showError, src, t])
+  }, [name, rotation, scheduleTimer, showError, src, t])
 
   const zoomIn = useCallback(() => {
     setZoom((current) => {
@@ -613,6 +620,25 @@ export function ImageLightbox({
     setPan(ZERO_PAN)
   }, [])
 
+  const keydownActionsRef = useRef({
+    handleCopy,
+    handleDownload,
+    zoomIn,
+    zoomOut,
+    resetZoom,
+    setActualSize,
+    rotateBy,
+  })
+  keydownActionsRef.current = {
+    handleCopy,
+    handleDownload,
+    zoomIn,
+    zoomOut,
+    resetZoom,
+    setActualSize,
+    rotateBy,
+  }
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
@@ -627,54 +653,47 @@ export function ImageLightbox({
 
       const mod = event.metaKey || event.ctrlKey
       const key = event.key.toLowerCase()
+      const actions = keydownActionsRef.current
 
       if (mod && !event.altKey && key === "c") {
         if (window.getSelection()?.toString()) return
         event.preventDefault()
-        void handleCopy()
+        void actions.handleCopy()
         return
       }
       if (mod && !event.altKey && key === "s") {
         event.preventDefault()
-        void handleDownload()
+        void actions.handleDownload()
         return
       }
       if (!event.altKey && (event.key === "+" || event.key === "=")) {
         event.preventDefault()
-        zoomIn()
+        actions.zoomIn()
         return
       }
       if (!event.altKey && (event.key === "-" || event.key === "_")) {
         event.preventDefault()
-        zoomOut()
+        actions.zoomOut()
         return
       }
       if (!event.altKey && event.key === "0") {
         event.preventDefault()
-        resetZoom()
+        actions.resetZoom()
         return
       }
       if (!mod && !event.altKey && event.key === "1") {
         event.preventDefault()
-        setActualSize()
+        actions.setActualSize()
         return
       }
       if (!mod && !event.altKey && key === "r") {
         event.preventDefault()
-        rotateBy(event.shiftKey ? -90 : 90)
+        actions.rotateBy(event.shiftKey ? -90 : 90)
       }
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [
-    handleCopy,
-    handleDownload,
-    resetZoom,
-    rotateBy,
-    setActualSize,
-    zoomIn,
-    zoomOut,
-  ])
+  }, [])
 
   const handleDoubleClick = (event: ReactMouseEvent<HTMLImageElement>) => {
     if (fittedWidth === undefined) return
