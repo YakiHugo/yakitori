@@ -4,18 +4,26 @@ import { createInterface } from "node:readline"
 import { isStoredRolloutItem } from "../src/core/rollout-schema.ts"
 import type { ResponseItemEnvelope } from "../src/core/rollout.ts"
 import type {
+  CompletedExecutionItem,
   TokenUsage,
   ToolExecutionItem,
+  ToolResultContent,
   TurnMetrics,
 } from "../src/protocol/events.ts"
 import { isJsonObject, type JsonValue } from "../src/protocol/json.ts"
 import { PricingStore } from "../src/server/usage/pricing-store.ts"
 
-const usage = "node scripts/measure-desktop.ts [--context] <session.jsonl|->"
+const usage =
+  "node scripts/measure-desktop.ts [--context|--scripts] <session.jsonl|->"
 
 // Target equality here means the same tab or addressed app/window. It cannot
 // establish that a reread was unnecessary or that the requested effect occurred.
-function describe(call: ToolExecutionItem, snapshots: Map<string, string>) {
+function describe(
+  call:
+    | ToolExecutionItem
+    | Extract<CompletedExecutionItem, { toolCallId: string }>,
+  snapshots: Map<string, string>,
+) {
   const { name, modelCallId, parentToolCallId, toolCallId } = call
   const browser = ["browser_act", "browser_inspect", "browser_wait"].includes(
     name,
@@ -71,6 +79,14 @@ function describe(call: ToolExecutionItem, snapshots: Map<string, string>) {
   return {
     browser,
     computer,
+    script: name === "run_script" && !parentToolCallId,
+    nestedBytes:
+      scripts &&
+      parentToolCallId &&
+      "content" in call &&
+      call.content.kind === "tool_result"
+        ? payloadBytes(call.content.parts)
+        : undefined,
     modelCallId,
     parentToolCallId,
     toolCallId,
@@ -87,6 +103,8 @@ function describe(call: ToolExecutionItem, snapshots: Map<string, string>) {
 
 type Call = ReturnType<typeof describe>
 type Turn = {
+  turnId: string
+  inherited: boolean
   start?: number
   end?: number
   outcome?: string
@@ -100,23 +118,37 @@ type Turn = {
   snapshots: Map<string, string>
   calls: Map<string, Call>
   bytes: Map<string, number>
+  initialBytes: Map<string, number>
 }
 
 // Measure the final projected content once. Count UTF-8 text and media payload
 // sizes, excluding JSON framing, raw receipts and later provider replays.
+function payloadBytes(parts: ToolResultContent["parts"]) {
+  return parts.reduce(
+    (sum, part) =>
+      sum +
+      (part.type === "text"
+        ? Buffer.byteLength(part.text)
+        : (part.sizeBytes ?? Buffer.byteLength(part.data, "base64"))),
+    0,
+  )
+}
+
 function recordProjection(turn: Turn, { id, item }: ResponseItemEnvelope) {
   if (item.role !== "tool") return
-  turn.bytes.set(
-    id,
-    item.content.reduce(
-      (sum, part) =>
-        sum +
-        (part.type === "text"
-          ? Buffer.byteLength(part.text)
-          : (part.sizeBytes ?? Buffer.byteLength(part.data, "base64"))),
-      0,
-    ),
-  )
+  const prior = turn.bytes.get(id)
+  if (scripts && prior !== undefined && !turn.initialBytes.has(id))
+    turn.initialBytes.set(id, prior)
+  turn.bytes.set(id, payloadBytes(item.content))
+}
+
+function totalBytes(sizes: readonly (number | undefined)[]) {
+  let total = 0
+  for (const bytes of sizes) {
+    if (bytes === undefined) return null
+    total += bytes
+  }
+  return total
 }
 
 const prices = PricingStore.bundled()
@@ -160,10 +192,11 @@ function contextUsage(usage: TokenUsage | undefined, turn: Turn) {
   }
 }
 
-function report(turnId: string, turn: Turn) {
+function report(turn: Turn) {
   const elapsed = (turn.end ?? NaN) - (turn.start ?? NaN)
   const timing = {
-    turnId,
+    turnId: turn.turnId,
+    inherited: turn.inherited,
     turnOutcome: turn.outcome ?? null,
     taskSuccess: null,
     turnElapsedMs: elapsed >= 0 ? elapsed : null,
@@ -197,6 +230,41 @@ function report(turnId: string, turn: Turn) {
     ]
   }
   const calls = [...turn.calls.values()]
+  if (scripts) {
+    if (!calls.length) return []
+    const roots = calls.filter((call) => !call.parentToolCallId)
+    const batches = roots.filter((call) => call.script)
+    const nested = calls.filter((call) => call.parentToolCallId)
+    const resultBytes = (call: Call) =>
+      call.resultId ? turn.bytes.get(call.resultId) : undefined
+    // The journal shows reductions to earlier siblings, but a result can
+    // already be clipped at first publication. Count only observed shrinkage.
+    const reductions = roots.flatMap(({ resultId }) => {
+      if (!resultId) return []
+      const first = turn.initialBytes.get(resultId)
+      const last = turn.bytes.get(resultId)
+      return first !== undefined && last !== undefined && first > last
+        ? [first - last]
+        : []
+    })
+    // Include direct-only turns for comparison. The model sees the parent's
+    // projection once, even when that script invokes many child tools.
+    return [
+      {
+        ...timing,
+        scriptCalls: batches.length,
+        directCalls: roots.length - batches.length,
+        nestedCalls: nested.length,
+        failedCalls: calls.filter((call) => call.failed).length,
+        unfinishedCalls: calls.filter((call) => !call.resultId).length,
+        nestedResultBytes: totalBytes(nested.map((call) => call.nestedBytes)),
+        scriptResultBytes: totalBytes(batches.map(resultBytes)),
+        modelVisibleResultBytes: totalBytes(roots.map(resultBytes)),
+        reducedPriorResults: reductions.length,
+        removedPriorResultBytes: totalBytes(reductions),
+      },
+    ]
+  }
   const desktop = calls.filter((call) => call.browser || call.computer)
   if (!desktop.length) return []
   // Nested tools contribute real calls and failures. Only the parent result
@@ -215,15 +283,9 @@ function report(turnId: string, turn: Turn) {
         : call.resultId,
     ),
   )
-  let visibleBytes: number | null = 0
-  for (const id of results) {
-    const bytes = id ? turn.bytes.get(id) : undefined
-    if (bytes === undefined) {
-      visibleBytes = null
-      break
-    }
-    visibleBytes += bytes
-  }
+  const visibleBytes = totalBytes(
+    [...results].map((id) => (id ? turn.bytes.get(id) : undefined)),
+  )
   let immediateSameTargetReads = 0,
     unknownTargetReads = 0
   for (const [index, current] of calls.entries()) {
@@ -262,7 +324,8 @@ function report(turnId: string, turn: Turn) {
 
 async function measure(path: string) {
   const turns = new Map<string, Turn>()
-  let forkBoundary: number | undefined
+  let sessionId: string | undefined
+  let pendingForkId: string | undefined
   const lines = createInterface({
     input: path === "-" ? process.stdin : createReadStream(path),
   })
@@ -284,8 +347,9 @@ async function measure(path: string) {
     seq++
     const { item, createdAt } = record
     if (item.type === "session_meta") {
+      sessionId = item.metadata.id
       if (item.metadata.forkedFromTurnId !== undefined)
-        forkBoundary = item.metadata.historyBase?.endSeqExclusive ?? 0
+        pendingForkId = item.metadata.id
       continue
     }
     const id =
@@ -295,29 +359,40 @@ async function measure(path: string) {
           ? item.turnId
           : undefined
     if (!id) continue
-    const turn: Turn = turns.get(id) ?? {
+    // Side chats have independent submission IDs even when their exported
+    // transcript includes a frozen parent prefix.
+    const key = JSON.stringify([record.threadId, id])
+    const turn: Turn = turns.get(key) ?? {
+      turnId: id,
+      inherited: record.threadId !== sessionId,
       attempts: 0,
       checkpoints: 0,
       calls: new Map(),
       bytes: new Map(),
+      initialBytes: new Map(),
       snapshots: new Map(),
     }
-    turns.set(id, turn)
+    turns.set(key, turn)
     if (item.type === "turn_started") turn.start = Date.parse(createdAt)
     if (item.type === "turn_completed") {
       turn.end = Date.parse(createdAt)
       turn.outcome = item.outcome
       if (item.metrics) turn.metrics = item.metrics
       if (item.usage) turn.usage = item.usage
+      // A revert can move the writer segment. Use the original actor and
+      // the foreground sampling marker, excluding manual or local-only work.
+      if (
+        record.threadId === pendingForkId &&
+        item.metrics?.firstRequestAfterLoad !== undefined
+      ) {
+        turn.forkStart = true
+        pendingForkId = undefined
+      }
     }
     if (item.type === "turn_usage") turn.usage = item.usage
     if (item.type === "compacted") turn.checkpoints++
     if (item.type === "model_attempt") {
       turn.attempts++
-      if (forkBoundary !== undefined && record.seq >= forkBoundary) {
-        turn.forkStart = true
-        forkBoundary = undefined
-      }
       const { provider, model } = item.attempt.origin
       if (
         turn.target &&
@@ -337,19 +412,24 @@ async function measure(path: string) {
       turn.calls.set(item.item.itemId, describe(item.item, turn.snapshots))
   }
   if (!seq) throw new Error("Empty session export.")
-  return [...turns].flatMap<ReturnType<typeof report>[number]>(([id, turn]) =>
-    report(id, turn),
-  )
+  return [...turns.values()].flatMap<ReturnType<typeof report>[number]>(report)
 }
 
 const context = process.argv[2] === "--context"
-const file = process.argv[context ? 3 : 2]
-if (!file || process.argv.length !== (context ? 4 : 3)) throw new Error(usage)
+const scripts = process.argv[2] === "--scripts"
+const fileIndex = context || scripts ? 3 : 2
+const file = process.argv[fileIndex]
+if (!file || process.argv.length !== fileIndex + 1) throw new Error(usage)
 if (file === "--help")
   console.log(`${usage}
 Reads session:export JSONL. Reports turns with computer or browser calls.
+Exclude inherited turns when totaling only the exported session's own work.
 Repeated reads are adjacent successful action/read calls on one tab or app/window.
 Result bytes count final tool projections including any outer script result once.
+--scripts reports all tool turns, separating direct calls, scripts and child
+projections. Payload sizes describe the recorded data and exclude billing estimates.
+reducedPriorResults and removedPriorResultBytes measure the net shrinkage of
+previously recorded results in a batch. Initial truncation is not observable.
 --context reports cache reads as a fraction of all input tokens, compaction
 waits and estimates using bundled USD rates. First request, background and
 discarded usage are subsets of total. Discarded is also included in background.
