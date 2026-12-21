@@ -73,9 +73,10 @@ describe("ImageLightbox interactions", () => {
           new Response(pngBytes, { headers: { "content-type": "image/png" } }),
       ),
     )
+    const copied = Promise.withResolvers<void>()
     const writeClipboardImage = vi
       .fn<(_data: Uint8Array) => Promise<void>>()
-      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async () => copied.resolve())
       .mockRejectedValueOnce(new Error("clipboard busy"))
     Object.defineProperty(window, "yakitoriDesktop", {
       configurable: true,
@@ -86,10 +87,13 @@ describe("ImageLightbox interactions", () => {
     })
 
     const { unmount } = setupLoadedLightbox()
-    fireEvent.click(screen.getByRole("button", { name: "Copy image" }))
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Copied image" })).toBeDefined()
+    // The button can change before the window shortcut effect has replaced
+    // its busy handler. Flush the completed clipboard operation and effects.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy image" }))
+      await copied.promise
     })
+    expect(screen.getByRole("button", { name: "Copied image" })).toBeDefined()
     expect(writeClipboardImage).toHaveBeenCalledWith(pngBytes)
 
     // Cmd+C triggers copy too; second call rejects and shows status feedback.
