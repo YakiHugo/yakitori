@@ -262,6 +262,20 @@ function durableEntryIdentity(event: EventEnvelope): string | undefined {
   }
 }
 
+function discardPendingInput(
+  state: ExecutionViewState,
+  requestId: string,
+): ExecutionViewState {
+  const inputId = `pending_${requestId}`
+  const entries = state.entries.filter(
+    (entry) => entry.kind !== "user_input" || entry.inputId !== inputId,
+  )
+  if (entries.length === state.entries.length) return state
+  const entryPositions = { ...state.entryPositions }
+  delete entryPositions[`input:${inputId}`]
+  return { ...state, entries, entryPositions, ...indexEntries(entries) }
+}
+
 function applyExecutionViewAction(
   state: ExecutionViewState,
   action: ExecutionViewAction,
@@ -285,16 +299,8 @@ function applyExecutionViewAction(
       ],
     }
   }
-  if (action.type === "input_pending_discarded") {
-    const entries = state.entries.filter(
-      (entry) =>
-        entry.kind !== "user_input" ||
-        entry.inputId !== `pending_${action.requestId}`,
-    )
-    return entries.length === state.entries.length
-      ? state
-      : { ...state, entries, ...indexEntries(entries) }
-  }
+  if (action.type === "input_pending_discarded")
+    return discardPendingInput(state, action.requestId)
   if (action.type === "questions_dismissed") {
     return {
       ...state,
@@ -1125,6 +1131,12 @@ function applyDurable(
     case "session.created":
       return next
     case "input.admitted": {
+      const steering = event.data.steered
+        ? {
+            steered: true,
+            ...(state.activeTurnId && { turnId: state.activeTurnId }),
+          }
+        : {}
       if (
         event.data.source === "agent" ||
         event.data.provenance !== undefined
@@ -1136,7 +1148,7 @@ function applyDurable(
           ...(event.data.provenance === undefined
             ? {}
             : { sourceSessionId: event.data.provenance.sourceThreadId }),
-          ...(event.data.steered === true ? { steered: true } : {}),
+          ...steering,
           text: inputContentText(event.data.content),
           at: event.createdAt,
         }
@@ -1156,7 +1168,11 @@ function applyDurable(
               : replaceAt(next.entries, existing, input),
         }
       }
-      const pendingIndex = next.entries.findIndex(
+      // Tools may settle between send and steering admission. An opener,
+      // however, must stay ahead of any early live output from its own turn.
+      if (event.data.steered)
+        next = discardPendingInput(next, event.data.requestId)
+      const existing = next.entries.findIndex(
         (entry) =>
           entry.kind === "user_input" &&
           (entry.inputId === event.data.inputId ||
@@ -1166,7 +1182,7 @@ function applyDurable(
         kind: "user_input",
         inputId: event.data.inputId,
         requestId: event.data.requestId,
-        ...(event.data.steered === true ? { steered: true } : {}),
+        ...steering,
         ...(typeof event.data.metadata?.userQuestionId === "string"
           ? { questionId: event.data.metadata.userQuestionId }
           : {}),
@@ -1195,9 +1211,9 @@ function applyDurable(
         entries:
           event.data.role !== "user"
             ? next.entries
-            : pendingIndex === -1
+            : existing === -1
               ? [...next.entries, input]
-              : replaceAt(next.entries, pendingIndex, input),
+              : replaceAt(next.entries, existing, input),
       }
     }
     case "turn.started":
@@ -1379,12 +1395,17 @@ function applyDurable(
           pendingQuestionIds: [...next.pendingQuestionIds, item.toolCallId],
         }
       }
+      const skipped = item.error?.code === "steered_before_start"
       return replaceItemEntry(next, item.itemId, {
         kind: "tool",
         toolCallId: item.toolCallId,
         turnId: event.data.turnId,
         execution: item,
-        state: item.error === undefined ? "completed" : "failed",
+        state: skipped
+          ? "skipped"
+          : item.error === undefined
+            ? "completed"
+            : "failed",
         ...(item.output === undefined ? {} : { output: item.output }),
         ...(item.content.kind === "tool_result"
           ? { resultContent: item.content.parts }
@@ -1408,7 +1429,7 @@ function applyDurable(
             : item.content.kind === "text"
               ? item.content.text
               : JSON.stringify(item.content.value),
-        ...(item.error === undefined
+        ...(item.error === undefined || skipped
           ? {}
           : { resultError: true, resultErrorMessage: item.error.message }),
       })
