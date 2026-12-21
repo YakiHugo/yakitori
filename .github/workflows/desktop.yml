@@ -30,6 +30,37 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Cache native Swift builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/computer
+            build/speech
+          key: swift-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/computer/Package.swift', 'native/computer/Sources/**', 'native/speech/Package.swift', 'native/speech/Sources/**', 'native/application-proxy/**') }}
+          restore-keys: |
+            swift-native-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache Electron runtime and rebuilt addons
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            build/local-cache/electron-addons
+            build/local-cache/electron-addons.json
+          key: desktop-electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/package-desktop-runtime.ts', 'scripts/rebuild-electron-addons.ts', 'scripts/lib/**') }}
+          restore-keys: |
+            desktop-electron-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Read Playwright version
+        id: playwright-version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
+
       - name: Verify macOS shell and sidecar behavior
         run: pnpm test test/runtime/user-shell-env.test.ts test/runtime/tools/unified-exec.test.ts test/desktop/server-process.test.ts test/desktop/chatgpt-sidecar.test.ts test/desktop/update-local.test.ts test/desktop/build-cache.test.ts
 

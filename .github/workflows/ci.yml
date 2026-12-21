@@ -9,16 +9,51 @@ permissions:
   contents: read
 
 concurrency:
-  # Supersede older PR checks; every main commit keeps its own full validation.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Supersede older PR checks and queued main validations so rapid merges do
+  # not starve the hosted macOS runner pool.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect desktop changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      desktop: ${{ steps.filter.outputs.desktop }}
+    steps:
+      - name: Checkout PR merge commit
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Decide whether desktop validation is required
+        id: filter
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          printf 'Changed files:\n%s\n' "$changed"
+          if printf '%s\n' "$changed" | grep -Eq '^(\.github/workflows/|electron-builder\.yml$|package\.json$|pnpm-lock\.yaml$|tsconfig\.json$|vite\.config\.ts$|playwright\.config\.ts$|src/desktop/|native/|scripts/|test/desktop/|test/smoke/(desktop|browser-native|app-update-desktop|computer-panel)\.spec\.ts$|src/runtime/(user-shell-env|tools/unified-exec|tools/computer)|test/runtime/(user-shell-env|tools/unified-exec)\.test\.ts$|src/server/(engines/acp/computer|computer|desktop|browser-)|src/gui/(components/(app-update|computer-panel)|browser-view-requests)|src/protocol/(browser|computer|desktop|update))'; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "desktop=false" >> "$GITHUB_OUTPUT"
+          fi
+
   quality-build:
     runs-on: ubuntu-latest
-    # Implementation safety bound: ordinary CI took about two minutes; leave
-    # room for cold dependency/browser downloads without allowing a stuck job.
-    timeout-minutes: 10
+    # Implementation safety bound: 144+ Chromium smoke tests take ~4-5.5 min on
+    # hosted runners; leave headroom for cold apt/browser installs without hanging.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +77,16 @@ jobs:
 
       - name: Build renderer and desktop bundles
         run: pnpm build
+
+      - name: Read Playwright version
+        id: playwright-version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
 
       - name: Install Chromium
         run: |
@@ -102,23 +147,34 @@ jobs:
           retention-days: 7
 
   desktop:
+    needs: [changes]
+    if: needs.changes.outputs.desktop == 'true'
     uses: ./.github/workflows/desktop.yml
 
   required:
     name: CI required
     if: always()
-    needs: [quality-build, tests, desktop]
+    needs: [changes, quality-build, tests, desktop]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require every validation job to succeed
         env:
+          CHANGES: ${{ needs.changes.result }}
+          RUN_DESKTOP: ${{ needs.changes.outputs.desktop }}
           QUALITY_BUILD: ${{ needs.quality-build.result }}
           TESTS: ${{ needs.tests.result }}
           DESKTOP: ${{ needs.desktop.result }}
         run: |
-          echo "quality-build=$QUALITY_BUILD tests=$TESTS desktop=$DESKTOP"
-          if [[ "$QUALITY_BUILD" != success || "$TESTS" != success || "$DESKTOP" != success ]]; then
+          echo "changes=$CHANGES run_desktop=$RUN_DESKTOP quality-build=$QUALITY_BUILD tests=$TESTS desktop=$DESKTOP"
+          if [[ "$CHANGES" != success || "$QUALITY_BUILD" != success || "$TESTS" != success ]]; then
+            exit 1
+          fi
+          if [[ "$RUN_DESKTOP" == "true" ]]; then
+            if [[ "$DESKTOP" != success ]]; then
+              exit 1
+            fi
+          elif [[ "$DESKTOP" != skipped && "$DESKTOP" != success ]]; then
             exit 1
           fi
 
