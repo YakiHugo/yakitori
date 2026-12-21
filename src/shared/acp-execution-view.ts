@@ -806,7 +806,7 @@ function createObservedProjection(replay = false) {
           requestId: event.requestId,
           text: event.text,
           content: event.content ?? createUserInput(event.text),
-          ...(event.steered ? { steered: true } : {}),
+          ...(event.steered ? { steered: true, turnId: turn.id } : {}),
           ...(event.content?.references === undefined
             ? {}
             : { contextAttachments: event.content.references }),

@@ -251,8 +251,12 @@ export function UserMessageCell({
   const { sessionId, threadId, apiBase, capabilities } = scope
   const storeBusy = useSessionStore((state) => state.busy)
   const busy = scope.editBusy ?? storeBusy
+  const pending = entry.inputId === `pending_${entry.requestId}`
   const editable =
-    capabilities.editable && (scope.canEditInput?.(entry.inputId) ?? true)
+    capabilities.editable &&
+    !pending &&
+    !entry.steered &&
+    (scope.canEditInput?.(entry.inputId) ?? true)
   const goalInputId = useSessionStore((state) =>
     state.selectedSession?.id === sessionId
       ? state.selectedSession?.goal?.inputId
@@ -375,6 +379,11 @@ export function UserMessageCell({
           ) : null}
           <div className="flex min-h-5 items-center gap-1">
             {queued ? <Badge variant="secondary">queued</Badge> : null}
+            {pending ? (
+              <span className="text-caption text-muted-foreground">
+                {t("Waiting for confirmation")}
+              </span>
+            ) : null}
             <div className="message-actions opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
               <MessageTimestamp at={entry.at} />
               <CopyIconButton text={entry.text} label="message" />

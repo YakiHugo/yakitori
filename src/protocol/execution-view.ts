@@ -58,6 +58,7 @@ export type ExecutionEntry =
       requestId: string
       sourceSessionId?: string
       steered?: boolean
+      turnId?: string
       text: string
       at: string
     }>
@@ -69,6 +70,9 @@ export type ExecutionEntry =
       readonly requestId?: string
       readonly questionId?: string
       readonly steered?: boolean
+      // An input admitted during a turn belongs among its items. The request
+      // ID still identifies the submission, not the turn that consumed it.
+      readonly turnId?: string
       readonly text: string
       readonly content: InputDraft
       readonly at: string

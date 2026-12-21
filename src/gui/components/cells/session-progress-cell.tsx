@@ -22,11 +22,51 @@ import { questionAnswerMemory } from "../../question-answer-memory.ts"
 import { useSessionStore } from "../../store/renderer-stores.ts"
 import { selectCurrentThreadId } from "../../store/session-state.ts"
 import { useThreadScopeState } from "../../store/thread-scope-store.ts"
+import { useConversationScope } from "../conversation-scope.tsx"
 import { QuestionChoices, QuestionRecord } from "../question-choices.tsx"
 import { TranscriptDisclosureContent } from "../transcript-disclosure.tsx"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleTrigger } from "../ui/collapsible.tsx"
 import { FieldGroup, Input } from "../ui/field.tsx"
+
+export function QuestionAnswerCell({
+  reply,
+  request,
+}: Readonly<{
+  reply: Extract<ExecutionEntry, { kind: "user_input" }>
+  request?: UserQuestions
+}>) {
+  const { t } = useTranslation()
+  const { sessionId } = useConversationScope()
+  const title =
+    request?.questions.length === 1 ? request.questions[0]?.title : undefined
+  const answer =
+    title && reply.text.startsWith(`${title}\n`)
+      ? reply.text.slice(title.length + 1)
+      : reply.text
+  return (
+    <div className="flex min-w-0 items-start gap-1.5 text-detail text-muted-foreground">
+      <Check className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+      <span className="sr-only">{t("Questions answered")}</span>
+      <p
+        {...contextSourceAttributes(
+          sessionId === undefined
+            ? undefined
+            : {
+                kind: "message",
+                sessionId,
+                messageId: reply.inputId,
+                label: t("User message"),
+              },
+        )}
+        className="min-w-0 whitespace-pre-wrap wrap-anywhere"
+      >
+        {title && <span>{title} </span>}
+        <span className="text-foreground">{answer}</span>
+      </p>
+    </div>
+  )
+}
 
 export function UserQuestionsCell({
   request,
@@ -81,13 +121,6 @@ export function UserQuestionsCell({
     request.questions.length === 1
       ? t("Question closed")
       : t("Questions closed")
-  const firstQuestion = request.questions[0]?.title ?? ""
-  const summary =
-    answered && request.questions.length === 1
-      ? reply.text.startsWith(`${firstQuestion}\n`)
-        ? reply.text.slice(firstQuestion.length + 1)
-        : reply.text
-      : firstQuestion
   return (
     <form
       {...contextSourceAttributes(
@@ -148,22 +181,20 @@ export function UserQuestionsCell({
           .finally(() => setSubmitting(false))
       }}
     >
-      {done && !canSubmit ? (
+      {answered ? (
+        <QuestionAnswerCell reply={reply} request={request} />
+      ) : !canSubmit ? (
         <QuestionRecord
-          status={answered ? t("Questions answered") : closedLabel}
-          preview={summary}
+          status={closedLabel}
+          preview={request.questions[0]?.title ?? ""}
         >
-          {answered ? (
-            <p>{reply.text}</p>
-          ) : (
-            request.questions.map((question, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: The tool call fixes question order.
-              <div key={index}>
-                <p>{question.title}</p>
-                <QuestionOptionsHistory question={question} />
-              </div>
-            ))
-          )}
+          {request.questions.map((question, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: The tool call fixes question order.
+            <div key={index}>
+              <p>{question.title}</p>
+              <QuestionOptionsHistory question={question} />
+            </div>
+          ))}
         </QuestionRecord>
       ) : (
         <FieldGroup>

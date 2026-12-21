@@ -63,6 +63,7 @@ import {
   turnInputSubmissionMetadata,
 } from "./turn-input-metadata.ts"
 import { createUserInput, inputContentToModelMessage } from "./user-input.ts"
+import { advanceActiveTurn } from "./thread-status.ts"
 
 export type { TurnCompletion } from "../kernel/events.ts"
 
@@ -249,8 +250,7 @@ export class Session {
       if (record.item.type === "agent_message") {
         this.#receivedAgentMessageIds.add(record.item.messageId)
       }
-      if (record.item.type === "turn_started")
-        recordedTurnId = record.item.turnId
+      recordedTurnId = advanceActiveTurn(recordedTurnId, record.item)
       if (record.item.type === "response_item")
         this.#rememberRecordedInput(
           record.item.item,

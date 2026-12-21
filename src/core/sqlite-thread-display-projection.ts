@@ -9,6 +9,7 @@ import {
 } from "./display-window.ts"
 import type { SessionTurnOutline } from "../protocol/session-turns.ts"
 import type { StoredRolloutItem } from "./rollout.ts"
+import { advanceActiveTurn } from "./thread-status.ts"
 import type { CompletedTurnsQuery, CompletedTurnsRead } from "./thread-store.ts"
 
 type DisplayRow = Readonly<{ record_json: string; byte_size: number }>
@@ -118,7 +119,7 @@ export function applyDisplayEntries(
     const record = displayRecord(entry)
     if (record === undefined) continue
     const { item } = record
-    if (item.type === "turn_started") activeTurnId = item.turnId
+    activeTurnId = advanceActiveTurn(activeTurnId, item)
     const turnId =
       item.type === "response_item"
         ? (activeTurnId ?? item.item.turnId)
@@ -151,7 +152,6 @@ export function applyDisplayEntries(
       Buffer.byteLength(json),
     )
     if (item.type === "turn_completed") {
-      if (activeTurnId === item.turnId) activeTurnId = undefined
       // Older completions inferred the final answer from entry order.
       // Remember when hidden activity would change that inference.
       completeTurn.run(

@@ -1,7 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { StoredRolloutItem } from "./rollout.ts"
 
-type IndexedLocation = Readonly<{ rolloutId: string; seq: number }>
+type IndexedLocation = Readonly<{
+  rolloutId: string
+  seq: number
+  turnId: string
+}>
 
 export function createTranscriptLocationTable(database: DatabaseSync): void {
   database.exec(`
@@ -67,7 +71,7 @@ export function findTranscriptLocation(
   if (anchor === undefined) return undefined
   const matches = database
     .prepare(`
-    SELECT rollout_id AS rolloutId, seq FROM transcript_locations
+    SELECT rollout_id AS rolloutId, seq, turn_id AS turnId FROM transcript_locations
     WHERE thread_id = ? AND item_id = ? AND seq <= ? LIMIT 2
   `)
     .all(threadId, itemId, anchor.seq) as IndexedLocation[]

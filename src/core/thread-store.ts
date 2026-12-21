@@ -124,6 +124,7 @@ export type RolloutAppend = Readonly<{
 export type TranscriptItemRead = Readonly<{
   metadata: ThreadMetadata
   record: StoredRolloutItem
+  turnId: string
   itemCount: number
   anchor: Readonly<{ rolloutId: string; seq: number }>
 }>
