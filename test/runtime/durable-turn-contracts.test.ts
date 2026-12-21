@@ -17,6 +17,8 @@ import {
   type StreamFn,
 } from "../../src/runtime/models/model.ts"
 import { createModelRequestStream } from "../../src/runtime/models/model-request.ts"
+import { createViewImageTool } from "../../src/runtime/tools/read-media.ts"
+import { createRunScriptTool } from "../../src/runtime/tools/run-script.ts"
 import { mediaPresentation } from "../../src/runtime/tools/result-output.ts"
 import {
   createToolRegistry,
@@ -62,12 +64,29 @@ describe("durable Turn execution contracts", () => {
           { type: "tool_call", id, name: "browser_capture", input: {} },
         ] satisfies ModelContentBlock[],
       })),
-      { content: [{ type: "text", text: "done" }] },
+      {
+        content: [
+          { type: "text", text: "done" },
+          {
+            type: "image_output",
+            image: {
+              type: "image",
+              mediaType: "image/png",
+              data: pngImageBytes().toString("base64"),
+            },
+          },
+        ],
+      },
       {
         assertRequest(request) {
           expect(request.compaction).toBe("local")
         },
-        content: [{ type: "text", text: "User asked for screenshots." }],
+        content: [
+          {
+            type: "text",
+            text: `User asked for screenshots. See ${join(testHome.path, "files", "unrelated", "fake.png")}`,
+          },
+        ],
       },
     ])
     const image = pngImageBytes()
@@ -163,6 +182,15 @@ describe("durable Turn execution contracts", () => {
           : [],
       ),
     ).toEqual(screenshotCalls)
+    const generated = thread.snapshot().context.history.flatMap(({ item }) =>
+      item.role === "assistant"
+        ? item.content.flatMap((block) =>
+            block.type === "image_output" ? [block.image.file] : [],
+          )
+        : [],
+    )[0]
+    assert(generated && "rolloutId" in generated)
+    const generatedPath = join(runtime.root, "files", thread.id, generated.path)
     await thread.compact("checkpoint")
     await throughTerminal(thread)
     const summaryRequest = provider.requests.at(-1)
@@ -177,26 +205,113 @@ describe("durable Turn execution contracts", () => {
       expect(checkpoint.text).toContain(
         join(runtime.root, "files", thread.id, "tools", id, "capture.png"),
       )
+
+    await runtime.manager.shutdown()
+    const next = createFauxProvider([
+      { content: [{ type: "text", text: "Checkpoint without paths" }] },
+      { content: [{ type: "text", text: "ready" }] },
+    ])
+    const reopened = await createRuntime(next.stream)
+    const resumed = await reopened.manager.resumeThread(thread.id)
+    assert(resumed)
+    await resumed.compact("second_checkpoint")
+    expect((await throughTerminal(resumed)).at(-1)?.type).toBe("turn.completed")
+    await resumed.startIfIdle(input("Which files?", "recover_images"))
+    expect((await throughTerminal(resumed)).at(-1)?.type).toBe("turn.completed")
+    const latest = next.requests
+      .at(-1)
+      ?.messages.find((message) => message.role === "compaction")
+    assert(latest?.role === "compaction" && latest.mode === "summary")
+    expect(latest.text).toContain("Checkpoint without paths")
+    expect(latest.text).not.toContain("fake.png")
+    expect(latest.text.split(generatedPath)).toHaveLength(2)
+    expect(await readFile(generatedPath)).toEqual(image)
+    for (const id of screenshotCalls) {
+      const path = join(
+        runtime.root,
+        "files",
+        thread.id,
+        "tools",
+        id,
+        "capture.png",
+      )
+      expect(latest.text.split(path)).toHaveLength(2)
+      expect(await readFile(path)).toEqual(image)
+    }
+  })
+
+  it("preserves a script's saved text alongside a displayed child image across compaction", async () => {
+    const provider = createFauxProvider([
+      {
+        stopReason: ModelStopReason.ToolUse,
+        content: [
+          {
+            type: "tool_call",
+            id: "report",
+            name: "run_script",
+            input: {
+              code: `show(await tools.call("view_image", {path:"photo.png"})); return "x".repeat(96000)`,
+            },
+          },
+        ],
+      },
+      { content: [{ type: "text", text: "done" }] },
+      { content: [{ type: "text", text: "Report produced" }] },
+    ])
+    const runtime = await createRuntime(provider.stream, [
+      createRunScriptTool(),
+      createViewImageTool(),
+    ])
+    const image = pngImageBytes()
+    await appendFile(join(runtime.root, "photo.png"), image)
+    const thread = await runtime.createThread()
+    await thread.startIfIdle(input("Prepare report", "report_turn"))
+    expect((await throughTerminal(thread)).at(-1)?.type).toBe("turn.completed")
+    const shown = thread
+      .snapshot()
+      .context.history.flatMap(({ item }) =>
+        item.role === "tool"
+          ? item.content.filter((part) => part.type === "image")
+          : [],
+      )[0]
+    assert(shown?.file && "rolloutId" in shown.file)
+    const root = join(runtime.root, "files", thread.id)
+    const photo = join(root, shown.file.path)
+    const report = join(root, "tools", "report", "script-result.txt")
+    expect(await readFile(photo)).toEqual(image)
+    expect(await readFile(report, "utf8")).toContain("x".repeat(96000))
+    await thread.compact("save_report")
+    expect((await throughTerminal(thread)).at(-1)?.type).toBe("turn.completed")
+    const summary = thread.snapshot().context.history.at(-1)?.item
+    assert(summary?.role === "compaction" && summary.mode === "summary")
+    expect(summary.text).toContain(photo)
+    expect(summary.text).toContain(report)
   })
 
   it("checkpoints old media first and gives the model paths for an unsendable new batch without rerunning tools", async () => {
     const calls: string[] = []
     const provider = createFauxProvider([
-      ...["old", "new", "large"].map((id) => ({
+      ...["old", "new", "large", "tail"].map((id) => ({
         stopReason: ModelStopReason.ToolUse,
         content: [
           { type: "tool_call", name: "capture", id, input: {} },
         ] satisfies ModelContentBlock[],
       })),
       { content: [{ type: "text", text: "done" }] },
+      {
+        content: [{ type: "text", text: "resumed" }],
+        usage: { inputTokens: 400, cacheReadInputTokens: 200 },
+      },
+      { content: [{ type: "text", text: "Screenshots taken." }] },
     ])
+    let imageLimit = 3
     const limited: StreamFn = async function* (request) {
       const images = request.messages.flatMap((item) =>
         item.role === "tool"
           ? item.content.filter((block) => block.type === "image")
           : [],
       )
-      if (images.length > 3) {
+      if (images.length > imageLimit) {
         yield {
           type: "failure",
           failure: {
@@ -254,7 +369,7 @@ describe("durable Turn execution contracts", () => {
       "completed",
       await throughTerminal(thread),
     )
-    expect(calls).toEqual(["old", "new", "large"])
+    expect(calls).toEqual(["old", "new", "large", "tail"])
     const after = provider.requests[2]?.messages.filter(
       (item) => item.role === "tool",
     )
@@ -278,7 +393,187 @@ describe("durable Turn execution contracts", () => {
           ? item.item.item.content.filter((part) => part.type === "image")
           : [],
       ),
-    ).toHaveLength(8)
+    ).toHaveLength(10)
+    await runtime.manager.shutdown()
+    imageLimit = 1
+    const reopened = await createRuntime(limited, [], "Updated constraint")
+    const resumed = await reopened.manager.resumeThread(thread.id)
+    assert(resumed)
+    await resumed.startIfIdle(input("Resume work", "resume_media"))
+    const recovered = await assertDurableTerminal(
+      runtime.root,
+      thread.id,
+      "resume_media",
+      "completed",
+      await throughTerminal(resumed),
+    )
+    expect(recovered.at(-1)?.item).toMatchObject({
+      metrics: {
+        firstRequestAfterLoad: true,
+        firstRequestUsage: { inputTokens: 400, cacheReadInputTokens: 200 },
+      },
+    })
+    const messages = provider.requests.at(-1)?.messages
+    expect(JSON.stringify(messages)).toContain("tail/page.png")
+    expect(
+      messages?.filter(
+        (message) =>
+          message.role === "developer" &&
+          message.context?.type === "world_state" &&
+          message.context.sectionId === "permissions",
+      ),
+    ).toHaveLength(1)
+    expect(JSON.stringify(messages)).toContain("Updated constraint")
+    await resumed.compact("after_media_limit")
+    expect((await throughTerminal(resumed)).at(-1)?.type).toBe("turn.completed")
+    const latest = resumed.snapshot().context.history.at(-1)?.item
+    assert(latest?.role === "compaction" && latest.mode === "summary")
+    for (const id of calls)
+      expect(latest.text.split(`${id}/page.png`)).toHaveLength(2)
+  })
+
+  it.each([
+    "recovered",
+    "streamed",
+    "rejected",
+    "partial",
+  ])("handles a %s input overflow without replaying completed effects", async (outcome) => {
+    const rejection = {
+      failure: {
+        kind: "invalid_request",
+        ...(outcome === "streamed"
+          ? { stage: "model_event" as const }
+          : { stage: "connect" as const, status: 400 }),
+        providerCode: "context_length_exceeded",
+        message: "Request rejected",
+        provider: "faux",
+        wireApi: "openai_responses",
+      },
+    } as const
+    const provider = createFauxProvider([
+      { content: [{ type: "text", text: "past context ".repeat(1000) }] },
+      {
+        stopReason: ModelStopReason.ToolUse,
+        content: [{ type: "tool_call", id: "saved", name: "save", input: {} }],
+      },
+      {
+        ...rejection,
+        ...(outcome === "partial" ? { snapshots: ["already started"] } : {}),
+      },
+      {
+        assertRequest(request) {
+          expect(request.compaction).toBe("local")
+          expect(JSON.stringify(request.messages)).not.toContain(
+            "save exactly once",
+          )
+        },
+        content: [{ type: "text", text: "older work" }],
+      },
+      outcome === "rejected"
+        ? rejection
+        : { content: [{ type: "text", text: "confirmed" }] },
+    ])
+    const log = join(testHome.path, "effects")
+    const stream =
+      outcome === "streamed"
+        ? createModelRequestStream(provider.stream, {
+            wireApi: "openai_responses",
+            maxAttempts: 1,
+          })
+        : provider.stream
+    const runtime = await createRuntime(stream, [
+      {
+        ...tool("save"),
+        async execute() {
+          await appendFile(log, "saved\n")
+          return { ok: true, output: {}, content: "write succeeded" }
+        },
+      },
+    ])
+    const thread = await runtime.createThread()
+    await thread.startIfIdle(input("Prepare", "past_turn"))
+    await throughTerminal(thread)
+    await thread.startIfIdle(input("save exactly once", "save_turn"))
+    const journal = await assertDurableTerminal(
+      runtime.root,
+      thread.id,
+      "save_turn",
+      outcome === "recovered" || outcome === "streamed"
+        ? "completed"
+        : "failed",
+      await throughTerminal(thread),
+    )
+    expect(await readFile(log, "utf8")).toEqual("saved\n")
+    expect(
+      journal.filter(({ item }) => item.type === "compacted"),
+    ).toHaveLength(outcome === "partial" ? 0 : 1)
+    expect(provider.callCount).toBe(outcome === "partial" ? 3 : 5)
+    if (outcome === "partial") return
+    const retry = provider.requests.at(-1)?.messages ?? []
+    expect(JSON.stringify(retry)).toContain("older work")
+    expect(JSON.stringify(retry)).not.toContain("past context")
+    expect(JSON.stringify(retry).split("save exactly once")).toHaveLength(2)
+    expect(retry.slice(-2)).toEqual(provider.requests[2]?.messages.slice(-2))
+  })
+
+  it("bounds rejected summary requests and retains the latest complete tool exchange", async () => {
+    const ids = Array.from({ length: 16 }, (_, index) => `probe_${index}`)
+    const provider = createFauxProvider([
+      ...ids.map((id) => ({
+        stopReason: ModelStopReason.ToolUse,
+        content: [
+          { type: "tool_call", id, name: "probe", input: { id } },
+        ] satisfies ModelContentBlock[],
+      })),
+      { content: [{ type: "text", text: "finished" }] },
+      { content: [{ type: "text", text: "partial checkpoint" }] },
+    ])
+    let requests = 0
+    const limited: StreamFn = async function* (request) {
+      if (request.compaction) {
+        requests++
+        const results = request.messages.filter(
+          (message) => message.role === "tool",
+        )
+        if (results.some((message) => message.toolCallId === "probe_7"))
+          throw new Error("context length exceeded")
+        expect(results.at(-1)?.toolCallId).toBe("probe_15")
+      }
+      yield* provider.stream(request)
+    }
+    const runtime = await createRuntime(limited, [
+      {
+        ...tool("probe"),
+        async execute(_input, context) {
+          return {
+            ok: true,
+            output: {},
+            content: `observed ${context.toolCallId}`,
+          }
+        },
+      },
+    ])
+    const thread = await runtime.createThread()
+    await thread.startIfIdle(input("Keep all files intact", "probe_turn"))
+    expect((await throughTerminal(thread)).at(-1)?.type).toBe("turn.completed")
+    await thread.compact("shrink_turn")
+    const journal = await assertDurableTerminal(
+      runtime.root,
+      thread.id,
+      "shrink_turn",
+      "completed",
+      await throughTerminal(thread),
+    )
+    expect(requests).toBeLessThanOrEqual(6)
+    expect(
+      journal.findLast(({ item }) => item.type === "turn_completed")?.item,
+    ).toMatchObject({ metrics: { modelCalls: requests } })
+    expect(JSON.stringify(thread.snapshot().context.history)).toContain(
+      "Keep all files intact",
+    )
+    expect(
+      journal.filter(({ item }) => item.type === "compacted"),
+    ).toHaveLength(1)
   })
 
   it("interrupts uncooperative readiness without executing the tool or publishing a second terminal", async () => {
@@ -376,6 +671,10 @@ describe("durable Turn execution contracts", () => {
     )
     expect(interrupted.at(-1)?.item).toMatchObject({
       usage: { inputTokens: 9, outputTokens: 2 },
+      metrics: {
+        firstRequestUsage: { inputTokens: 9, outputTokens: 2 },
+        toolCalls: 1,
+      },
     })
     await runtime.manager.shutdown()
 
@@ -441,6 +740,7 @@ describe("durable Turn execution contracts", () => {
     )
     expect(failed.at(-1)?.item).toMatchObject({
       usage: { inputTokens: 4, outputTokens: 1 },
+      metrics: { firstRequestUsage: { inputTokens: 4, outputTokens: 1 } },
       error: {
         code: "model.provider_error",
         details: {
@@ -708,7 +1008,11 @@ describe("durable Turn execution contracts", () => {
   })
 })
 
-async function createRuntime(stream: StreamFn, tools: RuntimeTool[] = []) {
+async function createRuntime(
+  stream: StreamFn,
+  tools: RuntimeTool[] = [],
+  instructions?: string,
+) {
   const root = testHome.path
   const store = await openTestSqliteThreadStore(root)
   const assets = createRolloutAssets(root, {
@@ -722,7 +1026,8 @@ async function createRuntime(stream: StreamFn, tools: RuntimeTool[] = []) {
         stream,
         toolRegistry: createToolRegistry(tools),
         rolloutAssets: assets,
-        loadProjectInstructions: async () => undefined,
+        loadProjectInstructions: async () =>
+          instructions ? { directory: root, text: instructions } : undefined,
       }),
   })
   cleanups.push(() => manager.shutdown())
@@ -792,7 +1097,9 @@ async function assertDurableTerminal(
   expect(
     events
       .filter((event) =>
-        ["turn.started", ...terminalEvents, "session.error"].includes(event.type),
+        ["turn.started", ...terminalEvents, "session.error"].includes(
+          event.type,
+        ),
       )
       .map((event) => event.type),
   ).toEqual(

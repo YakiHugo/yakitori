@@ -146,7 +146,11 @@ export async function finalizeToolContent(
       ? "[Output truncated. Full output unavailable: no rollout asset storage.]"
       : `[Output truncated. Full text saved to ${saved.path}. Use read_file with offset and limit, or a bounded command for long lines.]`
   const notice = errorCode ? `${errorCode}: ${fullNotice}` : fullNotice
-  if (saved) return recoverablePreview(content, budget, notice, saved.path)
+  if (saved)
+    return {
+      ...recoverablePreview(content, budget, notice, saved.path),
+      recoveryFiles: [saved.reference],
+    }
   return {
     content: boundedContent(content, budget, notice),
     toolContentTruncated: true,

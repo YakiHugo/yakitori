@@ -3,6 +3,10 @@ import {
   toolFileReference,
 } from "../core/rollout-assets.ts"
 import type { ResponseItemEnvelope } from "../core/rollout.ts"
+import {
+  assetSourceKey,
+  type RolloutAssetReference,
+} from "../protocol/asset-types.ts"
 import { ModelFailureError } from "./errors.ts"
 import { MediaBudgetError } from "./models/asset-media.ts"
 import type { ModelMessage, ModelToolContentBlock } from "./models/model.ts"
@@ -15,12 +19,9 @@ export function isMediaBudgetFailure(error: unknown): boolean {
   )
 }
 
-function resourcePath(
-  block: ModelToolContentBlock,
-  assets: RolloutAssets | undefined,
-) {
+function resourceFile(block: ModelToolContentBlock) {
   if (block.type === "text" || !block.file || "url" in block.file) return
-  return assets?.resolve(block.file) ?? block.file.path
+  return block.file
 }
 
 // Collect only owned files, never arbitrary paths from tool text, signed
@@ -31,36 +32,53 @@ export function withCheckpointResources(
   assets: RolloutAssets | undefined,
   rolloutId: string,
   maxBytes: number,
-): string {
-  if (!assets) return summary
-  const paths = new Set<string>()
+): { summary: string; resources?: readonly RolloutAssetReference[] } {
+  if (!assets) return { summary }
+  const files = new Map<string, RolloutAssetReference>()
   let remaining = maxBytes
-  function add(path: string) {
-    if (paths.has(path) || summary.includes(path)) return
+  function add(file: RolloutAssetReference, path: string) {
+    if (files.has(path)) return
     const bytes = Buffer.byteLength(JSON.stringify(path)) + 1
     if (bytes > remaining) return
-    paths.add(path)
+    files.set(path, file)
     remaining -= bytes
   }
   for (let i = history.length - 1; i >= 0 && remaining > 0; i--) {
-    const item = history[i]?.item
+    const entry = history[i]
+    for (const file of entry?.checkpointResources ?? [])
+      add(file, assets.resolve(file))
+    const item = entry?.item
+    if (item?.role === "assistant") {
+      for (const block of item.content) {
+        if (block.type !== "image_output") continue
+        const file = resourceFile(block.image)
+        if (file) add(file, assets.resolve(file))
+      }
+      continue
+    }
     if (item?.role !== "tool" && item?.role !== "user") continue
     for (const block of item.content) {
-      const path = resourcePath(block, assets)
-      if (path) add(path)
+      const file = resourceFile(block)
+      if (file) add(file, assets.resolve(file))
       if (item.role !== "tool" || block.type !== "text") continue
       for (const name of ["result.txt", "output.log", "page.txt"]) {
         if (!block.text.includes(name)) continue
-        const owned = assets.resolve(
-          toolFileReference(rolloutId, item.toolCallId, name),
-        )
-        if (block.text.includes(owned)) add(owned)
+        const reference = toolFileReference(rolloutId, item.toolCallId, name)
+        const owned = assets.resolve(reference)
+        if (block.text.includes(owned)) add(reference, owned)
       }
     }
   }
-  return paths.size === 0
-    ? summary
-    : `${summary}\n\nSaved resources (paths only, re-read as needed)\n${JSON.stringify([...paths])}`
+  if (!files.size) return { summary }
+  // A path quoted by this summary can still be omitted by the next one.
+  const paths = [...files.keys()].filter((path) => !summary.includes(path))
+  return {
+    summary:
+      paths.length === 0
+        ? summary
+        : `${summary}\n\nSaved resources (paths only, re-read as needed)\n${JSON.stringify(paths)}`,
+    resources: [...files.values()],
+  }
 }
 
 export function mediaAsReferences(
@@ -71,7 +89,8 @@ export function mediaAsReferences(
   if (!message.content.some((block) => block.type !== "text")) return message
   const content = message.content.map((block) => {
     if (block.type === "text") return block
-    const path = resourcePath(block, assets)
+    const file = resourceFile(block)
+    const path = file && (assets?.resolve(file) ?? file.path)
     return {
       type: "text" as const,
       text: `[${block.type} not sent because the request exceeded its media limit. Read in smaller batches${path ? ` using ${block.type === "image" ? "view_image" : "read_document"} with path ${JSON.stringify(path)}` : " from the original source"}.]`,
@@ -112,10 +131,20 @@ export function mediaBudgetCheckpoint(
       const previousTurn = entry.turnId !== turnId
       if (older !== (previousTurn || index <= lastSampled)) return entry
       if (entry.item.role === "user" && !previousTurn) return entry
+      if (entry.item.role !== "user" && entry.item.role !== "tool") return entry
       const item = mediaAsReferences(entry.item, assets)
       if (item === entry.item) return entry
       changed = true
-      return { ...entry, item }
+      const files = new Map<string, RolloutAssetReference>()
+      for (const file of entry.checkpointResources ?? [])
+        files.set(assetSourceKey(file), file)
+      for (const block of entry.item.content) {
+        const file = resourceFile(block)
+        if (file) files.set(assetSourceKey(file), file)
+      }
+      return files.size
+        ? { ...entry, item, checkpointResources: [...files.values()] }
+        : { ...entry, item }
     })
     if (changed)
       return {

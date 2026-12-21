@@ -594,7 +594,7 @@ describe("unified exec tools", () => {
           tty: false,
           yieldTimeMs: 250,
           maxOutputTokens: 100,
-          outputPath: log,
+          logFile: { path: log },
           signal: controller.signal,
           onOutput: () => started.resolve(),
         })

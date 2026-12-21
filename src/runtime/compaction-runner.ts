@@ -264,6 +264,27 @@ export type CompactionRunInput = Readonly<{
   ) => Promise<ModelResponse>
 }>
 
+// Keep everything admitted since the last successful request intact, including
+// steering and the latest tools. Prefer earlier Turns so even the active user's
+// attachments stay outside the checkpoint. Never guess a native window boundary.
+export function rejectedInputPrefix(
+  history: readonly ResponseItemEnvelope[],
+  turnId: string,
+  sampledThrough: string | undefined,
+  strategy: CompactionRunInput["strategy"],
+) {
+  const start = history.findIndex((entry) => entry.turnId === turnId)
+  if (start > 0) {
+    const previous = history.slice(0, start)
+    if (previous.some(({ item }) => item.role === "assistant")) return previous
+  }
+  if (strategy || !sampledThrough) return
+  const anchor = history.findIndex(({ id }) => id === sampledThrough)
+  if (anchor < 0) return
+  const sampled = history.slice(0, anchor + 1)
+  if (canCompactPrefix(sampled, "foreground")) return sampled
+}
+
 // Keep the latest complete exchange verbatim when there is earlier work to
 // summarize. Never split interleaved outputs from one sampling attempt.
 function localCheckpointPrefix(input: CompactionRunInput) {
@@ -287,17 +308,52 @@ function localCheckpointPrefix(input: CompactionRunInput) {
   }
   const tail = history.slice(start)
   const prefix = history.slice(0, start)
-  if (!canCompactPrefix(tail) || !canCompactPrefix(prefix)) return history
+  if (!canCompactPrefix(tail) || !canCompactPrefix(prefix, "foreground"))
+    return history
   const tokens = estimateHistoryTokens(
     tail.map(({ item }) => item),
     input.step.imageTokenEstimator,
   )
-  const limit = Math.min(
-    input.step.configuration.autoCompact.limitTokens ?? Infinity,
-    input.step.configuration.modelCapacity?.inputContextLimitTokens ?? Infinity,
-  )
-  // Leave at least as much space for the checkpoint and continuation.
+  // The soft trigger decides when to summarize, not how much room the model
+  // has. Reserve at least half the input window for the checkpoint and
+  // continuation, using the trigger as a fallback only for unknown windows.
+  const limit =
+    input.step.configuration.modelCapacity?.inputContextLimitTokens ??
+    input.step.configuration.autoCompact.limitTokens ??
+    Infinity
   return tokens < limit / 2 ? prefix : history
+}
+
+// A provider can interleave results and assistant items from the same attempt.
+// Cut only between whole exchanges, even when a retry skips multiple groups.
+function shorterSummarySource(source: readonly ModelMessage[], groups: number) {
+  const attemptEnds = new Map<string, number>()
+  const resultEnds = new Map<string, number>()
+  for (const [index, item] of source.entries()) {
+    if (item.role === "assistant" && item.response)
+      attemptEnds.set(item.response.attemptId, index)
+    if (item.role === "tool") resultEnds.set(item.toolCallId, index)
+  }
+  let through = 0
+  let cut = 0
+  for (const [index, item] of source.entries()) {
+    if (index > through && item.role !== "tool") {
+      cut = index
+      if (--groups === 0) break
+    }
+    // Only the owning model can translate an opaque checkpoint.
+    if (item.role === "compaction" && item.mode === "opaque") break
+    if (item.role !== "assistant") continue
+    if (item.response)
+      through = Math.max(
+        through,
+        attemptEnds.get(item.response.attemptId) ?? index,
+      )
+    for (const block of item.content)
+      if (block.type === "tool_call")
+        through = Math.max(through, resultEnds.get(block.id) ?? index)
+  }
+  return cut > 0 ? source.slice(cut) : undefined
 }
 
 export async function compactLiveHistory(
@@ -309,6 +365,7 @@ export async function compactLiveHistory(
   let scope = input.scope
   let usedFallback = false
   let fallbackSourceError: unknown
+  let groupsToSkip = 1
   const prefix = localCheckpointPrefix(input)
   let source = prefix.map((item) => item.item)
   if (source.length === 0) return false
@@ -317,7 +374,7 @@ export async function compactLiveHistory(
     event: HookEvent.PreCompact,
     matcher: input.strategy ? "remote" : "local",
     payload: {
-      session_id: input.session.executionSnapshot(input.execution).metadata.id,
+      session_id: input.session.executionMetadata(input.execution).id,
       turn_id: input.turnId,
       trigger: input.trigger ?? "auto",
       custom_instructions: null,
@@ -393,15 +450,15 @@ export async function compactLiveHistory(
         .trim()
       if (summary.length === 0)
         throw new Error("Compaction produced an empty checkpoint.")
-      return {
-        summary: withCheckpointResources(
-          summary,
-          prefix,
-          input.rolloutAssets,
-          input.session.executionSnapshot(input.execution).metadata.rolloutId,
-          toolHistoryOutputBudget(compactionStep.configuration).maxBytes,
-        ),
-      }
+      return withCheckpointResources(
+        groupsToSkip === 1
+          ? summary
+          : `Earlier messages were omitted from the summary request after a context limit rejection. Verify earlier effects before repeating them.\n\n${summary}`,
+        prefix,
+        input.rolloutAssets,
+        input.session.executionMetadata(input.execution).rolloutId,
+        toolHistoryOutputBudget(compactionStep.configuration).maxBytes,
+      )
     }
     let result: Awaited<ReturnType<typeof compact>> | undefined
     while (result === undefined) {
@@ -474,6 +531,7 @@ export async function compactLiveHistory(
           canRetryCompactionWithCurrentModel(error)
         ) {
           usedFallback = true
+          groupsToSkip = 1
           fallbackSourceError = error
           compactionStep = input.fallback.step
           compactionStream = input.fallback.stream
@@ -501,9 +559,12 @@ export async function compactLiveHistory(
           source.length <= 1
         )
           throw error
-        // Codex retries local compaction by dropping the oldest input item.
-        // The live history stays intact until a complete checkpoint is ready.
-        source = source.slice(1)
+        // Start with the smallest cut. Double it only after further rejections
+        // so a long history costs logarithmic requests, not one per message.
+        const shorter = shorterSummarySource(source, groupsToSkip)
+        if (!shorter) throw error
+        source = shorter
+        groupsToSkip *= 2
       }
     }
     const fullWorldState = diffWorldState(undefined, input.worldState)
@@ -526,12 +587,14 @@ export async function compactLiveHistory(
           : retainCompactionUserMessages(prefix)
     // Codex keeps its checkpoint last. The public compact API instead supplies
     // an entire canonical window, followed by fresh harness context.
-    const summaryItem =
-      result.checkpoint === undefined
-        ? generated.at(-1)
-        : envelope(input.turnId, result.checkpoint)
+    let summaryItem =
+      "checkpoint" in result && result.checkpoint
+        ? envelope(input.turnId, result.checkpoint)
+        : generated.at(-1)
     if (summaryItem === undefined)
       throw new Error("Missing compaction checkpoint.")
+    if ("resources" in result && result.resources)
+      summaryItem = { ...summaryItem, checkpointResources: result.resources }
     const replacement = [
       ...(input.strategy?.replacement === "native_window"
         ? [summaryItem, ...generated.slice(0, -1)]
@@ -561,12 +624,7 @@ export async function compactLiveHistory(
       baseHistoryLength: input.baseHistoryLength ?? prefix.length,
       ...(input.injectWorldState === false
         ? {}
-        : {
-            worldState: {
-              state: fullWorldState.state,
-              snapshot: fullWorldState.snapshot,
-            },
-          }),
+        : { worldState: fullWorldState.snapshot }),
     })
     const checkpointHistory = input.session.executionSnapshot(input.execution)
       .context.history
@@ -600,8 +658,7 @@ export async function compactLiveHistory(
       event: HookEvent.PostCompact,
       matcher: input.strategy ? "remote" : "local",
       payload: {
-        session_id: input.session.executionSnapshot(input.execution).metadata
-          .id,
+        session_id: input.session.executionMetadata(input.execution).id,
         turn_id: input.turnId,
         trigger: input.trigger ?? "auto",
       },
@@ -612,9 +669,7 @@ export async function compactLiveHistory(
       throw new Error(postHook.reason ?? "PostCompact hook blocked the Turn.")
     }
     await input.onHookContext(postHook?.additionalContext ?? [])
-    input.rolloutBudget?.rearm(
-      input.session.executionSnapshot(input.execution).metadata.id,
-    )
+    input.rolloutBudget?.rearm(input.session.id)
     return true
   } catch (error) {
     if (error instanceof TaskCleanupError) throw error

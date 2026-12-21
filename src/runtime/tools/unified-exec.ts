@@ -6,6 +6,7 @@ import { basename } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { type IPty, spawn as spawnPty } from "node-pty"
 import type { JsonValue } from "../../kernel/index.ts"
+import type { RolloutAssetReference } from "../../protocol/asset-types.ts"
 import { ToolLimitDefaults } from "../limits.ts"
 import { signalProcessGroup } from "../process-signal.ts"
 import {
@@ -63,6 +64,10 @@ type WriteInput = Readonly<{
 
 type ProcessExit = Readonly<{ exitCode: number }>
 
+type CommandLog = Readonly<{ path: string; reference?: RolloutAssetReference }>
+type ProcessResult = UnifiedExecOutput &
+  Readonly<{ logReference?: RolloutAssetReference }>
+
 type ProcessHandle = Readonly<{
   write(chars: string): void
   terminate(signal: NodeJS.Signals): void
@@ -91,15 +96,15 @@ export type UnifiedExecProcessManager = Readonly<{
     readonly tty: boolean
     readonly yieldTimeMs: number
     readonly maxOutputTokens: number
-    readonly outputPath?: string
+    readonly logFile?: CommandLog
     readonly signal?: AbortSignal
     readonly onOutput?: (delta: string) => void
-  }): Promise<UnifiedExecOutput>
+  }): Promise<ProcessResult>
   write(
     input: WriteInput,
     signal?: AbortSignal,
     onOutput?: (delta: string) => void,
-  ): Promise<UnifiedExecOutput>
+  ): Promise<ProcessResult>
   close(): Promise<void>
 }>
 
@@ -228,7 +233,7 @@ export function createUnifiedExecTools(
               )
             : undefined
         const output = await manager.exec({
-          ...(logFile === undefined ? {} : { outputPath: logFile.path }),
+          ...(logFile === undefined ? {} : { logFile }),
           command: prepared.command,
           cwd: cwd.absolutePath,
           shell: environment.shell,
@@ -375,7 +380,7 @@ export function createUnifiedExecProcessManager(
       const id = allocateId()
       const output = new IntervalOutputBuffer(
         MAX_OUTPUT_BYTES,
-        input.outputPath,
+        input.logFile,
         () => {
           const entry = entries.get(id)
           if (entry !== undefined) terminateEntry(entry, "SIGTERM")
@@ -644,7 +649,7 @@ async function observe(
   maxOutputTokens: number,
   entries: Map<number, ProcessEntry>,
   foregroundSignal?: AbortSignal,
-): Promise<UnifiedExecOutput> {
+): Promise<ProcessResult> {
   const maxBytes = Math.min(MAX_OUTPUT_BYTES, maxOutputTokens * 4)
   let exit = entry.exited
   let captured = entry.output.drain(maxBytes, exit !== undefined)
@@ -670,9 +675,12 @@ async function observe(
     chunk_id: globalThis.crypto.randomUUID().slice(0, 6),
     wall_time_seconds: (Date.now() - startedAt) / 1_000,
     output: captured.text,
-    ...(entry.output.path === undefined
+    ...(entry.output.logFile === undefined
       ? {}
-      : { output_file: entry.output.path }),
+      : { output_file: entry.output.logFile.path }),
+    ...(entry.output.logFile?.reference
+      ? { logReference: entry.output.logFile.reference }
+      : {}),
     ...(entry.output.error === undefined
       ? {}
       : { output_error: entry.output.error }),
@@ -692,18 +700,18 @@ class IntervalOutputBuffer {
   readonly #decoder = new StringDecoder("utf8")
   readonly #observers = new Set<(text: string) => void>()
 
-  readonly path: string | undefined
+  readonly logFile: CommandLog | undefined
   error: string | undefined
   readonly #log: WriteStream | undefined
   readonly #logClosed: Promise<void> | undefined
   #loggedBytes = 0
   readonly #onLogFailure: (() => void) | undefined
 
-  constructor(maxBytes: number, path?: string, onLogFailure?: () => void) {
-    this.path = path
+  constructor(maxBytes: number, logFile?: CommandLog, onLogFailure?: () => void) {
+    this.logFile = logFile
     this.#onLogFailure = onLogFailure
-    if (path !== undefined) {
-      this.#log = createWriteStream(path, { flags: "a", flush: true })
+    if (logFile !== undefined) {
+      this.#log = createWriteStream(logFile.path, { flags: "a", flush: true })
       this.#logClosed = finished(this.#log).catch((error: Error) => {
         this.error = `Command log incomplete: ${error.message}`
         this.#onLogFailure?.()
@@ -983,7 +991,10 @@ function invalid(
   return { ok: false, result: failure(code, message) }
 }
 
-function success(output: UnifiedExecOutput): ToolExecutionResult {
+function success({ logReference, ...output }: ProcessResult): ToolExecutionResult {
+  // Polls have their own call IDs. Keep the original command's log identity
+  // available for checkpoints without adding it to the script-visible output.
+  const recoveryFiles = logReference ? [logReference] : []
   return {
     ok: true,
     output,
@@ -1010,6 +1021,7 @@ function success(output: UnifiedExecOutput): ToolExecutionResult {
                 : `session_id=${output.session_id}`
             const compact = `${status} ${output.output_file}`
             return {
+              recoveryFiles,
               content: [{ type: "text", text: compact }],
               toolContentTruncated: true,
               ...(fitText(compact, budget) === compact
@@ -1032,6 +1044,7 @@ function success(output: UnifiedExecOutput): ToolExecutionResult {
           maxLines: budget.maxLines - header.split("\n").length,
         })
         return {
+          recoveryFiles,
           content: [
             { type: "text", text: body === "" ? header : `${header}\n${body}` },
           ],

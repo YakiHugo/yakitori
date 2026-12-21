@@ -10,6 +10,7 @@ import {
   isTurnMetrics,
 } from "../kernel/events.ts"
 import { isStorageKey } from "../kernel/ids.ts"
+import { isAssetSource } from "../protocol/asset-types.ts"
 import { isThreadMessageProvenance } from "../protocol/input-queue.ts"
 import {
   isDesktopFailureCode,
@@ -488,6 +489,7 @@ function isResponseItem(value: unknown): value is ResponseItemEnvelope {
       "turnId",
       "createdAt",
       "item",
+      "checkpointResources",
       "providerMetadata",
       "submissionMetadata",
       "historyOutputBudget",
@@ -498,6 +500,15 @@ function isResponseItem(value: unknown): value is ResponseItemEnvelope {
     typeof value.turnId === "string" &&
     typeof value.createdAt === "string" &&
     isModelMessage(value.item) &&
+    (value.checkpointResources === undefined ||
+      ((value.item.role === "tool" ||
+        value.item.role === "user" ||
+        (value.item.role === "compaction" && value.item.mode === "summary")) &&
+        Array.isArray(value.checkpointResources) &&
+        value.checkpointResources.length > 0 &&
+        value.checkpointResources.every(
+          (file) => isAssetSource(file) && "rolloutId" in file,
+        ))) &&
     (value.desktopFailureCodes === undefined ||
       ((value.item.role === "tool" || value.item.role === "developer") &&
         Array.isArray(value.desktopFailureCodes) &&

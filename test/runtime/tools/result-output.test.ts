@@ -288,14 +288,19 @@ describe("tool result persistence and model projection", () => {
       expect(toolContentText(tiny.content)).toBe(
         `session_id=${output.session_id} ${output.output_file}`,
       )
-      const finished = await stdin.execute(
-        { session_id: output.session_id },
-        ctx,
-      )
+      const poll = { ...ctx, toolCallId: "poll" }
+      const finished = await stdin.execute({ session_id: output.session_id }, poll)
       expect(finished.output).toMatchObject({
         exit_code: 0,
         output_file: output.output_file,
       })
+      expect(finished.output).not.toHaveProperty("logReference")
+      const last = await finalizeToolOutput(finished, budget, poll)
+      for (const preview of [projected, tiny, last]) {
+        expect(preview.recoveryFiles?.map(ctx.rolloutAssets.resolve)).toEqual([
+          output.output_file,
+        ])
+      }
     } finally {
       await exec.dispose?.()
     }
@@ -468,6 +473,10 @@ describe("tool result persistence and model projection", () => {
         ctx,
       )
       expect(toolContentText(tiny.content)).toBe(path)
+      for (const preview of [projected, tiny])
+        expect(preview.recoveryFiles?.map(ctx.rolloutAssets.resolve)).toEqual([
+          path,
+        ])
       expect(await readFile(path, "utf8")).toContain("UNIQUE_PAGE_END")
       expect(toolContentText(projected.content)).not.toContain(
         "UNIQUE_PAGE_END",

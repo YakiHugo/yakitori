@@ -61,6 +61,7 @@ import {
   type TurnProcessorOptions,
 } from "../../src/runtime/turn-processor.ts"
 import { MemoryThreadStore } from "../core/memory-thread-store.ts"
+import { pngImageBytes } from "../fixtures/images.ts"
 import { messageContent } from "../fixtures/model-history.ts"
 import { inputFixture } from "../fixtures/user-input.ts"
 import {
@@ -1366,6 +1367,11 @@ describe("Turn processor", () => {
     "invalid-summary",
     "cancelled",
   ])("prepares during tools and safely handles %s checkpoints", async (mode) => {
+    // This fits a single tool preview and the input window, even though
+    // it consumes more than half of the automatic compaction trigger.
+    const freshResult = "exact fresh result".repeat(
+      mode === "invalid-summary" ? 600 : 1,
+    )
     const applied =
       mode === "unchanged" ||
       mode === "slower-summary" ||
@@ -1478,7 +1484,7 @@ describe("Turn processor", () => {
         // A foreground fallback must preserve the same fresh exchange as
         // successful speculation, even if the summary omitted its result.
         expect(messages).toContain("call_2")
-        expect(messages).toContain("exact fresh result")
+        expect(messages.includes(freshResult)).toBe(true)
       }
       if (applied) {
         expect(Date.now() - 1000).toBe(mode === "slower-summary" ? 500 : 400)
@@ -1519,7 +1525,7 @@ describe("Turn processor", () => {
             if (tools === 2) {
               await releaseTool.promise
               secondToolFinished = true
-              return { ok: true, output: null, content: "exact fresh result" }
+              return { ok: true, output: null, content: freshResult }
             }
             firstToolFinished.resolve()
             return {
@@ -1608,13 +1614,19 @@ describe("Turn processor", () => {
       ).toMatchObject({
         outcome: "interrupted",
         usage: { inputTokens: 300, outputTokens: 40 },
+        metrics: {
+          backgroundCompactionUsage: { inputTokens: 100, outputTokens: 20 },
+          discardedCompactionUsage: { inputTokens: 100, outputTokens: 20 },
+          latency: { backgroundCompactionsDiscarded: 1 },
+        },
       })
       expect(JSON.stringify(thread.snapshot().context.history)).toContain(
         "large old output",
       )
       return
     }
-    await expect.poll(() => thread.agentStatus).toEqual({ completed: "Done" })
+    await expect.poll(() => thread.status).toBe("idle")
+    expect(thread.agentStatus).toEqual({ completed: "Done" })
     expect(tools).toBe(2)
     expect(warmups).toBe(0)
     expect(compactions).toBe(applied ? 1 : 2)
@@ -1652,10 +1664,14 @@ describe("Turn processor", () => {
   it.each([
     "due",
     "unused",
+    "blocked",
   ])("keeps sampling on the original prefix while a draft is pending and accounts for a %s draft", async (mode) => {
     const started = deferred<void>()
     const release = deferred<void>()
     const ready = deferred<void>()
+    const channelClosed = deferred<void>()
+    let channels = 0
+    let draftCloses = 0
     cleanups.push(async () => {
       release.resolve()
       started.resolve()
@@ -1680,6 +1696,7 @@ describe("Turn processor", () => {
           },
         }
         ready.resolve()
+        if (mode === "blocked") await channelClosed.promise
         return
       }
       steps++
@@ -1695,7 +1712,21 @@ describe("Turn processor", () => {
         expect(payload).toContain("checkpoint draft")
         expect(payload).not.toContain("old result")
         expect(payload).toContain("new result 2")
-        expect(payload).toContain("new result 3")
+        expect(
+          request.messages.flatMap((message) =>
+            message.role === "tool" && message.toolCallId === "call_3"
+              ? message.content.filter((block) => block.type === "image")
+              : [],
+          ),
+        ).toHaveLength(3)
+        expect(
+          request.messages.filter(
+            (message) =>
+              message.role === "developer" &&
+              message.context?.type === "world_state" &&
+              message.context.sectionId === "permissions",
+          ),
+        ).toHaveLength(1)
       }
       if (steps === (mode === "due" ? 4 : 3)) {
         yield responseEvent("Done")
@@ -1729,6 +1760,23 @@ describe("Turn processor", () => {
           async execute() {
             effects++
             if (effects === 2) await started.promise
+            // Three fresh images alone exceed the 5k trigger, but fit
+            // comfortably inside the 60k window after applying the draft.
+            if (effects === 3)
+              return {
+                ok: true,
+                output: null,
+                content: "screenshots",
+                presentation: {
+                  toModelContent: () => ({
+                    content: Array.from({ length: 3 }, () => ({
+                      type: "image" as const,
+                      mediaType: "image/png" as const,
+                      data: pngImageBytes().toString("base64"),
+                    })),
+                  }),
+                },
+              }
             return {
               ok: true,
               output: null,
@@ -1740,13 +1788,37 @@ describe("Turn processor", () => {
           },
         },
       ]),
-      { modelContextWindowTokens: 60_000, modelAutoCompactTokenLimit: 5000 },
+      {
+        modelContextWindowTokens: 60_000,
+        modelAutoCompactTokenLimit: 5000,
+        modelClient: {
+          hasProvider: () => true,
+          models: () => createStaticModelsManager("faux"),
+          startTurn() {
+            const draft = ++channels === 2
+            return {
+              models: createStaticModelsManager("faux"),
+              stream,
+              close() {
+                if (draft) {
+                  draftCloses++
+                  channelClosed.resolve()
+                }
+              },
+            }
+          },
+          close() {},
+        },
+      },
     )
+    cleanups.push(async () => channelClosed.resolve())
     const thread = await runtime.createThread()
     await thread.startIfIdle({
       content: inputFixture([{ type: "text", text: "Continue work" }]),
     })
-    await expect.poll(() => thread.agentStatus).toEqual({ completed: "Done" })
+    await expect.poll(() => thread.status).toBe("idle")
+    expect(thread.agentStatus).toEqual({ completed: "Done" })
+    expect(draftCloses).toBe(1)
     const applied = mode === "due"
     expect(effects).toBe(applied ? 3 : 2)
     const stored = await runtime.store.readThread(thread.id)
@@ -4690,6 +4762,54 @@ describe("Turn processor", () => {
     }
   })
 
+  it("summarizes earlier text without consuming the first file read", async () => {
+    const provider = createFauxProvider([
+      {
+        content: [{ type: "text", text: "old answer ".repeat(3000) }],
+        usage: { activeContextTokens: 20_000 },
+      },
+      {
+        stopReason: ModelStopReason.ToolUse,
+        content: [
+          {
+            type: "tool_call",
+            id: "first_read",
+            name: "read_file",
+            input: { path: "result.txt" },
+          },
+        ],
+        usage: { activeContextTokens: 30_001 },
+      },
+      {
+        assertRequest(request) {
+          expect(request.compaction).toBe("local")
+        },
+        content: [{ type: "text", text: "earlier answer summarized" }],
+      },
+      { content: [{ type: "text", text: "done" }] },
+    ])
+    const runtime = await createRuntime(provider.stream, createToolRegistry(), {
+      approvalPolicy: "auto_file_tools",
+      modelContextWindowTokens: 60_000,
+      modelAutoCompactTokenLimit: 30_000,
+    })
+    await writeFile(join(runtime.root, "result.txt"), "fresh observation")
+    const thread = await runtime.createThread()
+    for (const text of ["Explain the design.", "Read the result."]) {
+      await thread.startIfIdle({
+        content: inputFixture([{ type: "text", text }]),
+      })
+      await expect.poll(() => thread.status).toBe("idle")
+      expect(thread.agentStatus).toMatchObject({ completed: expect.any(String) })
+    }
+    expect(
+      provider.requests[2]?.messages.some((message) => message.role === "tool"),
+    ).toBe(false)
+    const next = JSON.stringify(provider.requests[3]?.messages)
+    expect(next).toContain("earlier answer summarized")
+    expect(next).toContain("fresh observation")
+  })
+
   it("applies tool-result visibility limits to compaction sources", async () => {
     const hiddenTail = "hidden tool output ".repeat(2_000)
     const oldText = "old context ".repeat(3_000)
@@ -4704,9 +4824,13 @@ describe("Turn processor", () => {
             input: {},
           },
         ],
+        // Only the new tool result pushes this first exchange past the
+        // soft trigger. There is no older answer to summarize yet.
+        usage: { activeContextTokens: 29_990 },
       },
       {
         assertRequest(request) {
+          expect(request.compaction).toBeUndefined()
           const result = request.messages.find(
             (message) =>
               message.role === "tool" &&
@@ -4762,6 +4886,7 @@ describe("Turn processor", () => {
     })
     await nextLifecycleEvent(thread)
     await nextLifecycleEvent(thread)
+    expect(thread.agentStatus).toMatchObject({ completed: expect.any(String) })
     await thread.startIfIdle({
       content: inputFixture([{ type: "text" as const, text: "second" }]),
     })

@@ -1,4 +1,5 @@
 import type { RolloutAssets } from "../../core/rollout-assets.ts"
+import type { RolloutAssetReference } from "../../protocol/asset-types.ts"
 import type {
   JsonObject,
   JsonValue,
@@ -94,6 +95,8 @@ export type ToolModelContent = Pick<ModelToolResultMessage, "content"> &
     // Whole recovery addresses are indivisible when a preview budget is smaller
     // than the address itself. These exact text blocks may exceed that budget.
     recoveryControls?: readonly string[]
+    // Owned files referenced by this preview, independent of its formatting.
+    recoveryFiles?: readonly RolloutAssetReference[]
     retainedReadText?: boolean
     toolContentTruncated?: boolean
     toolContentBlockCount?: number
