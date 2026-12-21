@@ -291,6 +291,7 @@ it("counts the latest projections, with one parent result for nested desktop cal
     turns: [
       {
         turnId,
+        inherited: false,
         turnOutcome: "completed",
         taskSuccess: null,
         turnElapsedMs: 2000,

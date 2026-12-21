@@ -103,6 +103,8 @@ function describe(
 
 type Call = ReturnType<typeof describe>
 type Turn = {
+  turnId: string
+  inherited: boolean
   start?: number
   end?: number
   outcome?: string
@@ -190,10 +192,11 @@ function contextUsage(usage: TokenUsage | undefined, turn: Turn) {
   }
 }
 
-function report(turnId: string, turn: Turn) {
+function report(turn: Turn) {
   const elapsed = (turn.end ?? NaN) - (turn.start ?? NaN)
   const timing = {
-    turnId,
+    turnId: turn.turnId,
+    inherited: turn.inherited,
     turnOutcome: turn.outcome ?? null,
     taskSuccess: null,
     turnElapsedMs: elapsed >= 0 ? elapsed : null,
@@ -321,7 +324,8 @@ function report(turnId: string, turn: Turn) {
 
 async function measure(path: string) {
   const turns = new Map<string, Turn>()
-  let forkBoundary: number | undefined
+  let sessionId: string | undefined
+  let pendingForkId: string | undefined
   const lines = createInterface({
     input: path === "-" ? process.stdin : createReadStream(path),
   })
@@ -343,8 +347,9 @@ async function measure(path: string) {
     seq++
     const { item, createdAt } = record
     if (item.type === "session_meta") {
+      sessionId = item.metadata.id
       if (item.metadata.forkedFromTurnId !== undefined)
-        forkBoundary = item.metadata.historyBase?.endSeqExclusive ?? 0
+        pendingForkId = item.metadata.id
       continue
     }
     const id =
@@ -354,7 +359,12 @@ async function measure(path: string) {
           ? item.turnId
           : undefined
     if (!id) continue
-    const turn: Turn = turns.get(id) ?? {
+    // Side chats have independent submission IDs even when their exported
+    // transcript includes a frozen parent prefix.
+    const key = JSON.stringify([record.threadId, id])
+    const turn: Turn = turns.get(key) ?? {
+      turnId: id,
+      inherited: record.threadId !== sessionId,
       attempts: 0,
       checkpoints: 0,
       calls: new Map(),
@@ -362,22 +372,27 @@ async function measure(path: string) {
       initialBytes: new Map(),
       snapshots: new Map(),
     }
-    turns.set(id, turn)
+    turns.set(key, turn)
     if (item.type === "turn_started") turn.start = Date.parse(createdAt)
     if (item.type === "turn_completed") {
       turn.end = Date.parse(createdAt)
       turn.outcome = item.outcome
       if (item.metrics) turn.metrics = item.metrics
       if (item.usage) turn.usage = item.usage
+      // A revert can move the writer segment. Use the original actor and
+      // the foreground sampling marker, excluding manual or local-only work.
+      if (
+        record.threadId === pendingForkId &&
+        item.metrics?.firstRequestAfterLoad !== undefined
+      ) {
+        turn.forkStart = true
+        pendingForkId = undefined
+      }
     }
     if (item.type === "turn_usage") turn.usage = item.usage
     if (item.type === "compacted") turn.checkpoints++
     if (item.type === "model_attempt") {
       turn.attempts++
-      if (forkBoundary !== undefined && record.seq >= forkBoundary) {
-        turn.forkStart = true
-        forkBoundary = undefined
-      }
       const { provider, model } = item.attempt.origin
       if (
         turn.target &&
@@ -397,9 +412,7 @@ async function measure(path: string) {
       turn.calls.set(item.item.itemId, describe(item.item, turn.snapshots))
   }
   if (!seq) throw new Error("Empty session export.")
-  return [...turns].flatMap<ReturnType<typeof report>[number]>(([id, turn]) =>
-    report(id, turn),
-  )
+  return [...turns.values()].flatMap<ReturnType<typeof report>[number]>(report)
 }
 
 const context = process.argv[2] === "--context"
@@ -410,6 +423,7 @@ if (!file || process.argv.length !== fileIndex + 1) throw new Error(usage)
 if (file === "--help")
   console.log(`${usage}
 Reads session:export JSONL. Reports turns with computer or browser calls.
+Exclude inherited turns when totaling only the exported session's own work.
 Repeated reads are adjacent successful action/read calls on one tab or app/window.
 Result bytes count final tool projections including any outer script result once.
 --scripts reports all tool turns, separating direct calls, scripts and child
