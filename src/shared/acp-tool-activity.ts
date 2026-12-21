@@ -9,6 +9,41 @@ export type AcpToolEntry = Extract<ExecutionEntry, { kind: "tool" }>
 // Bound the work of rendering a diff supplied by an external process.
 const diffEditSafetyLimit = 2_000
 
+const genericCommandTitles = new Set([
+  "bash",
+  "shell",
+  "terminal",
+  "command",
+  "run",
+  "run command",
+  "execute",
+  "execute command",
+])
+
+function acpCommand(value: unknown): string | undefined {
+  const direct = acpString(value)
+  if (direct !== undefined) return direct
+  if (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((part): part is string => typeof part === "string")
+  ) {
+    const joined = value.join(" ").trim()
+    return joined.length > 0 ? joined : undefined
+  }
+  return undefined
+}
+
+function acpToolIdentifier(wire: Record<string, unknown>): string | undefined {
+  const meta = acpRecord(wire._meta)
+  const claudeCode = acpRecord(meta.claudeCode)
+  return (
+    acpString(wire.name) ??
+    acpString(claudeCode.toolName) ??
+    acpString(meta.toolName)
+  )
+}
+
 function parseMcpArguments(value: unknown): JsonValue {
   if (typeof value === "string") {
     const trimmed = value.trim()
@@ -31,7 +66,7 @@ function parseAcpMcpCall(
 ):
   | Readonly<{ server: string; tool: string; arguments: JsonValue }>
   | undefined {
-  const name = acpString(wire.name)
+  const name = acpToolIdentifier(wire)
   const wrapper =
     Object.keys(rawInput).length > 0 ? rawInput : acpRecord(wire.args)
   const wrappedServer =
@@ -47,15 +82,86 @@ function parseAcpMcpCall(
       arguments: parseMcpArguments(wrapper.Arguments ?? wrapper.arguments),
     }
   }
-  const prefixed = name ? /^mcp__([^/\s]+?)__(.+)$/.exec(name) : null
-  if (prefixed?.[1] && prefixed[2]) {
-    return {
-      server: prefixed[1],
-      tool: prefixed[2],
-      arguments: parseMcpArguments(wire.rawInput ?? wire.args),
+  const candidates = [name, acpString(wire.title)]
+  for (const candidate of candidates) {
+    const prefixed = candidate ? /^mcp__([^/\s]+?)__(.+)$/.exec(candidate) : null
+    if (prefixed?.[1] && prefixed[2]) {
+      return {
+        server: prefixed[1],
+        tool: prefixed[2],
+        arguments: parseMcpArguments(wire.rawInput ?? wire.args),
+      }
     }
   }
   return undefined
+}
+
+function isWebSearchCall(
+  identifier: string | undefined,
+  title: string | undefined,
+  input: Record<string, unknown>,
+  path: string | undefined,
+): boolean {
+  if (path !== undefined) return false
+  if (
+    identifier !== undefined &&
+    /^(web[_-]?search|google[_-]?web[_-]?search|x[_-]?search)$/iu.test(
+      identifier,
+    )
+  ) {
+    return true
+  }
+  if (
+    title !== undefined &&
+    /^(web\s*search|search\s+web)\b/iu.test(title.trim())
+  ) {
+    return true
+  }
+  return (
+    acpString(input.query ?? input.q) !== undefined &&
+    acpString(input.pattern) === undefined &&
+    acpString(input.glob) === undefined &&
+    acpString(input.glob_pattern) === undefined &&
+    acpString(input.regex) === undefined
+  )
+}
+
+function isGlobSearchCall(
+  identifier: string | undefined,
+  title: string | undefined,
+  input: Record<string, unknown>,
+): boolean {
+  if (
+    identifier !== undefined &&
+    /^(glob|find[_-]?by[_-]?name|find[_-]?files|list[_-]?files)$/iu.test(
+      identifier,
+    )
+  ) {
+    return true
+  }
+  if (
+    acpString(input.glob) !== undefined ||
+    acpString(input.glob_pattern) !== undefined
+  ) {
+    return true
+  }
+  return title !== undefined && /^(glob|find\s+files?)\b/iu.test(title.trim())
+}
+
+function commandDescription(
+  title: string | undefined,
+  commandLine: string,
+): string | undefined {
+  if (title === undefined) return undefined
+  const trimmed = title.trim()
+  if (
+    trimmed.length === 0 ||
+    trimmed === commandLine.trim() ||
+    genericCommandTitles.has(trimmed.toLowerCase())
+  ) {
+    return undefined
+  }
+  return title
 }
 
 export function projectAcpTool(
@@ -66,6 +172,7 @@ export function projectAcpTool(
 ): AcpToolEntry {
   const input = acpRecord(wire.rawInput)
   const title = acpString(wire.title)
+  const identifier = acpToolIdentifier(wire)
   const locations = new Map<string, { path: string; line?: number }>()
   for (const entry of Array.isArray(wire.locations) ? wire.locations : []) {
     const { path, line } = acpRecord(entry)
@@ -80,12 +187,24 @@ export function projectAcpTool(
         : { path }
     locations.set(JSON.stringify(target), target)
   }
-  const location = locations.values().next().value
-  const path = location?.path ?? acpString(input.path) ?? acpString(input.Path)
+  const locationList = [...locations.values()]
+  const location = locationList[0]
+  const path =
+    location?.path ??
+    acpString(input.path) ??
+    acpString(input.Path) ??
+    acpString(input.file_path) ??
+    acpString(input.filePath)
+  const movePath =
+    acpString(input.new_path) ??
+    acpString(input.newPath) ??
+    acpString(input.destination) ??
+    acpString(input.to) ??
+    locationList[1]?.path
   const command =
-    acpString(input.command) ??
-    acpString(input.cmd) ??
-    acpString(input.CommandLine)
+    acpCommand(input.command) ??
+    acpCommand(input.cmd) ??
+    acpCommand(input.CommandLine)
   const line = location?.line
   const parts = Array.isArray(wire.content) ? wire.content.map(acpRecord) : []
   const images = parts.flatMap((part) => {
@@ -113,7 +232,7 @@ export function projectAcpTool(
       .join("\n") ||
     acpString(wire.rawOutput) ||
     acpString(acpRecord(wire.rawOutput).output)
-  const changes = parts.flatMap((part): FileChange[] => {
+  const diffChanges = parts.flatMap((part): FileChange[] => {
     if (
       part.type !== "diff" ||
       typeof part.path !== "string" ||
@@ -153,23 +272,39 @@ export function projectAcpTool(
       arguments: mcp.arguments,
     }
   } else if (
-    changes.length > 0 ||
+    diffChanges.length > 0 ||
     ((wire.kind === "edit" || wire.kind === "delete" || wire.kind === "move") &&
       path !== undefined)
   ) {
+    const operation =
+      wire.kind === "delete"
+        ? "delete"
+        : wire.kind === "move"
+          ? "move"
+          : "edit"
+    const changes: FileChange[] =
+      diffChanges.length > 0
+        ? diffChanges
+        : path === undefined
+          ? []
+          : operation === "delete"
+            ? [{ kind: "delete", path }]
+            : operation === "move" && movePath !== undefined
+              ? [{ kind: "update", path, movePath }]
+              : []
     descriptor = {
       type: "file_change",
       request: {
-        operation: "edit",
+        operation,
         paths:
-          changes.length > 0
-            ? changes.map((change) => change.path)
+          diffChanges.length > 0
+            ? diffChanges.map((change) => change.path)
             : path === undefined
               ? []
               : [path],
       },
       changes,
-      ...(changes.some((change) => change.diff === undefined)
+      ...(diffChanges.some((change) => change.diff === undefined)
         ? { exact: false }
         : {}),
     }
@@ -181,27 +316,45 @@ export function projectAcpTool(
         ? { offset: line }
         : {}),
     }
-  } else if (wire.kind === "execute" || command !== undefined) {
+  } else if (
+    wire.kind === "execute" ||
+    (wire.kind === undefined && command !== undefined)
+  ) {
     // An approval title can arrive before the actual command.
     const commandLine = command ?? (requiresPermission ? undefined : title)
-    if (commandLine !== undefined)
+    if (commandLine !== undefined) {
+      const description = commandDescription(title, commandLine)
       descriptor = {
         type: "command_execution",
         command: commandLine,
-        ...(title === undefined || title === commandLine
-          ? {}
-          : { description: title }),
+        ...(description === undefined ? {} : { description }),
       }
+    }
   } else if (wire.kind === "search") {
-    descriptor = {
-      type: "file_search",
-      operation: "grep",
-      pattern: acpString(input.pattern ?? input.query) ?? title ?? "",
-      ...(path === undefined ? {} : { path }),
-      lineNumbers: false,
+    if (isWebSearchCall(identifier, title, input, path)) {
+      descriptor = {
+        type: "web_search",
+        query: acpString(input.query ?? input.q ?? input.pattern) ?? title ?? "",
+      }
+    } else {
+      const glob = isGlobSearchCall(identifier, title, input)
+      descriptor = {
+        type: "file_search",
+        operation: glob ? "glob" : "grep",
+        pattern:
+          acpString(
+            glob
+              ? (input.pattern ?? input.glob ?? input.glob_pattern ?? input.query)
+              : (input.pattern ?? input.query ?? input.regex),
+          ) ??
+          title ??
+          "",
+        ...(path === undefined ? {} : { path }),
+        lineNumbers: false,
+      }
     }
   } else if (wire.kind === "fetch") {
-    const url = acpString(input.url)
+    const url = acpString(input.url) ?? acpString(input.uri) ?? acpString(input.Url)
     if (url !== undefined) descriptor = { type: "web_fetch", url }
   }
   const state =
@@ -209,7 +362,9 @@ export function projectAcpTool(
       ? "failed"
       : wire.status === "completed"
         ? "completed"
-        : "requested"
+        : wire.status === "cancelled"
+          ? "interrupted"
+          : "requested"
   return {
     kind: "tool",
     origin: "engine",
@@ -222,7 +377,7 @@ export function projectAcpTool(
       name:
         mcp !== undefined
           ? `${mcp.server}__${mcp.tool}`
-          : (acpString(wire.name) ?? title ?? "External tool"),
+          : (identifier ?? title ?? "External tool"),
       input:
         mcp !== undefined
           ? mcp.arguments
@@ -231,8 +386,9 @@ export function projectAcpTool(
             : {},
       requiresPermission,
     },
+    ...(title === undefined ? {} : { title }),
     state,
-    ...(locations.size === 0 ? {} : { locations: [...locations.values()] }),
+    ...(locationList.length === 0 ? {} : { locations: locationList }),
     ...(images.length === 0 ? {} : { resultContent: images }),
     ...(resultText === undefined
       ? {}
