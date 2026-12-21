@@ -19,6 +19,7 @@ import {
 } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { writeClipboardImage } from "../lib/clipboard.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 
 const ZOOM_STEP = 0.25
 const ZOOM_MIN = 0.25
@@ -993,7 +994,7 @@ export function ImageLightbox({
             className="grid size-8 place-items-center rounded-full transition-colors hover:bg-black/10 disabled:opacity-40"
           >
             {copyState === "copying" ? (
-              <LoaderCircle className="size-4 animate-spin" />
+              <LoaderCircle ref={spinActivityIcon} className="size-4" />
             ) : copyState === "copied" ? (
               <Check className="size-4 text-emerald-700" />
             ) : (

@@ -266,11 +266,23 @@
 }
 .session-activity-spinner {
   width: 14px;
+  height: 1em;
+  overflow: clip;
   flex-shrink: 0;
   text-align: center;
   font-size: 12px;
   line-height: 1;
   color: var(--muted-foreground);
+}
+.session-activity-spinner > span {
+  display: block;
+  white-space: pre;
+  user-select: none;
+  will-change: transform;
+}
+/* visibility:hidden alone leaves the strip intersecting the viewport. */
+.sidebar-frame[data-open="false"] .session-activity-spinner {
+  display: none;
 }
 .sidebar-session .sidebar-row,
 .sidebar-list-more {
@@ -474,19 +486,13 @@
   width: 100%;
   height: 6px;
 }
-.subscription-skeleton-label::after,
-.subscription-skeleton-progress::after {
-  display: block;
-  width: 45%;
-  height: 100%;
+.subscription-skeleton .activity-bar {
   background: linear-gradient(
     90deg,
     transparent,
     color-mix(in oklab, var(--foreground) 9%, transparent),
     transparent
   );
-  animation: subscription-shimmer 1.1s ease-in-out infinite;
-  content: "";
 }
 .subscription-buckets {
   display: flex;
@@ -626,14 +632,6 @@
     opacity: 1;
   }
 }
-@keyframes subscription-shimmer {
-  from {
-    transform: translateX(-110%);
-  }
-  to {
-    transform: translateX(245%);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .sidebar-frame,
   .sidebar-inner,
@@ -647,10 +645,6 @@
   .sidebar-menu,
   .sidebar-dialog,
   .sidebar-dialog::backdrop {
-    animation: none;
-  }
-  .subscription-skeleton-label::after,
-  .subscription-skeleton-progress::after {
     animation: none;
   }
 }

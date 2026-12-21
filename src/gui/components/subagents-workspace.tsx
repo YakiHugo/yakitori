@@ -5,6 +5,7 @@ import {
   agentStatusLabel,
   useSessionAgents,
 } from "../hooks/use-session-agents.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 import { SubagentPanel } from "./subagent-panel.tsx"
 import "./subagents-workspace.css"
 
@@ -56,10 +57,7 @@ export function SubagentsWorkspace({
           disabled={loading || !sourceSessionId}
           onClick={refresh}
         >
-          <RefreshCw
-            size={14}
-            className={loading ? "animate-spin" : undefined}
-          />
+          <RefreshCw ref={loading ? spinActivityIcon : undefined} size={14} />
         </button>
       </header>
       {!sourceSessionId ? (

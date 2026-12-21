@@ -1,4 +1,3 @@
-import { translate, useTranslation } from "../i18n/use-translation.ts"
 import {
   ArrowDownToLine,
   LoaderCircle,
@@ -8,7 +7,9 @@ import {
 import { useEffect, useId, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import type { DesktopUpdateState } from "../../protocol/desktop-update.ts"
+import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
+import { spinActivityIcon, sweepActivityBar } from "./activity-motion.ts"
 import "../styles/app-update.css"
 
 type UpdateAction = "getState" | "check" | "build" | "install"
@@ -166,9 +167,7 @@ export function AppUpdate({
       {failed ? (
         <TriangleAlert size={17} />
       ) : busy ? (
-        <span className="app-update-spinner">
-          <LoaderCircle size={17} />
-        </span>
+        <LoaderCircle ref={spinActivityIcon} size={17} />
       ) : ready ? (
         <RotateCw size={17} />
       ) : (
@@ -254,7 +253,13 @@ export function AppUpdate({
                     ? t("Restarting Yakitori…")
                     : t("Building update…")}
                 </p>
-                <progress aria-label={title} />
+                <div
+                  className="app-update-track"
+                  role="progressbar"
+                  aria-label={title}
+                >
+                  <span ref={sweepActivityBar} className="activity-bar" />
+                </div>
               </div>
             ) : (
               <button

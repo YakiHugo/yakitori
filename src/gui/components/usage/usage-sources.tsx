@@ -11,6 +11,7 @@ import {
   useProvidersStore,
   useSessionStore,
 } from "../../store/renderer-stores.ts"
+import { spinActivityIcon } from "../activity-motion.ts"
 
 const statuses = {
   ready: "Detected",
@@ -150,7 +151,7 @@ export function UsageSources({
         >
           <RefreshCw
             size={13}
-            className={busy ? "animate-spin" : undefined}
+            ref={busy ? spinActivityIcon : undefined}
             aria-hidden="true"
           />
           {t("Rescan sources")}

@@ -17,6 +17,7 @@ import {
   useUiOverlayStore,
 } from "../store/renderer-stores.ts"
 import { AccountFinancials } from "./account-financials.tsx"
+import { spinActivityIcon } from "./activity-motion.ts"
 import { ChatGPTUsageLink } from "./chatgpt-usage-link.tsx"
 import {
   formatPlan,
@@ -504,6 +505,7 @@ function SubscriptionQuotaRing({
       />
       {state === "loading" && (
         <circle
+          ref={spinActivityIcon}
           cx="12"
           cy="12"
           r={radius}

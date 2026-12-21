@@ -28,6 +28,7 @@ import { useSessionStore, useSidebarStore } from "../../store/renderer-stores.ts
 import { useNoticeStore } from "../../store/notice-store.ts"
 import { useThreadScopeState } from "../../store/thread-scope-store.ts"
 import { useWorkspaceStore } from "../../store/workspace-store.ts"
+import { spinActivityIcon } from "../activity-motion.ts"
 import { ContextExcerpts } from "../context-excerpts.tsx"
 import { useConversationScope } from "../conversation-scope.tsx"
 import { messageExcerptOwner } from "../excerpt-source.tsx"
@@ -550,10 +551,7 @@ function MessageImage({
           role="status"
           aria-label={t("Loading {0}", name)}
         >
-          <LoaderCircle
-            size={16}
-            className="animate-spin motion-reduce:animate-none"
-          />
+          <LoaderCircle ref={spinActivityIcon} size={16} />
         </span>
       )}
       {status === "error" && (

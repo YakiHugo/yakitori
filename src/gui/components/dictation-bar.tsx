@@ -6,6 +6,7 @@ import {
   useRef,
 } from "react"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 import { Button } from "./ui/button.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 
@@ -189,7 +190,7 @@ export function DictationBar({
           {phase === "recording" ? (
             <span className="size-[9px] rounded-[2px] bg-current" />
           ) : (
-            <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+            <LoaderCircle ref={spinActivityIcon} className="size-3.5" />
           )}
         </Button>
       </DictationTooltip>

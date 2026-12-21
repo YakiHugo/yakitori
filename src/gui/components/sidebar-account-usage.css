@@ -51,7 +51,7 @@
 .account-usage-ring-spinner {
   stroke: color-mix(in oklab, var(--foreground) 84%, transparent);
   transform-origin: 12px 12px;
-  animation: account-usage-spin 0.95s linear infinite;
+  transform: rotate(-90deg);
 }
 
 .account-usage-ring[data-level="low"] .account-usage-ring-arc {
@@ -81,15 +81,6 @@
 
 .account-usage-ring[data-state="loading"] .account-usage-ring-diamond {
   opacity: 0.48;
-}
-
-@keyframes account-usage-spin {
-  from {
-    transform: rotate(-90deg);
-  }
-  to {
-    transform: rotate(270deg);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

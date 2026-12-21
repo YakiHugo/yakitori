@@ -524,6 +524,13 @@
   border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
 }
 
+.activity-bar {
+  display: block;
+  width: 45%;
+  height: 100%;
+  translate: -110%;
+}
+
 .tool-running-label {
   color: transparent;
   background-image: linear-gradient(

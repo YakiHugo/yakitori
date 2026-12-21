@@ -17,6 +17,7 @@ import { normalizeBrowserUrl } from "../../protocol/workspace-browser-url.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
+import { spinActivityIcon } from "./activity-motion.ts"
 
 export type BrowserPanelProps = Readonly<{
   tabId: string
@@ -290,7 +291,7 @@ export function BrowserPanel({
           disabled={!address.trim()}
         >
           {state.loading ? (
-            <LoaderCircle size={14} className="animate-spin" />
+            <LoaderCircle ref={spinActivityIcon} size={14} />
           ) : (
             <ArrowRight size={14} />
           )}
