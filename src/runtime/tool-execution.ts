@@ -545,6 +545,14 @@ async function executePreparedTool(
         timeoutMs: input.permissionTimeoutMs,
         publish: input.publishPermissionEvent,
       })
+      // The permission gate settles cancellation as an outcome. Route a
+      // pre-start steer through the same path as a cancelled reservation.
+      if (
+        outcome.kind === "aborted" &&
+        input.startSignal?.aborted &&
+        !input.signal.aborted
+      )
+        throw abortError()
       if (outcome.kind !== "allow") {
         reservation.cancel()
         const message =

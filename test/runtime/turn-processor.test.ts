@@ -4088,6 +4088,16 @@ describe("Turn processor", () => {
       .toEqual({ completed: "new direction" })
     expect(effects).toBe(0)
     expect(permissionGate.list(thread.id)).toHaveLength(0)
+    const stored = await runtime.store.readThread(thread.id)
+    const command = stored?.rollout.find(
+      ({ item }) =>
+        item.type === "item_completed" &&
+        "toolCallId" in item.item &&
+        item.item.toolCallId === "old_command",
+    )
+    expect(command?.item).toMatchObject({
+      item: { error: { code: "steered_before_start" } },
+    })
     expect(JSON.stringify(thread.snapshot().context.history)).toContain(
       "Do not run that command",
     )
