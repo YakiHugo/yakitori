@@ -15,6 +15,23 @@ type ExecutionOf<Type extends ToolExecutionItem["type"]> = Extract<
   { readonly type: Type }
 >
 
+export type ToolIconName =
+  | "terminal"
+  | "code"
+  | "file_read"
+  | "folder"
+  | "image"
+  | "file_edit"
+  | "file_delete"
+  | "file_move"
+  | "search"
+  | "globe"
+  | "skill"
+  | "users"
+  | "thread"
+  | "monitor"
+  | "tool"
+
 export type FileTarget = {
   readonly kind: "file"
   readonly path: string
@@ -100,11 +117,13 @@ export type ToolDetail =
   | { readonly kind: "text"; readonly text: string }
 
 export type ToolPresentation = {
+  readonly icon: ToolIconName
   readonly verb: string
   readonly activeVerb: string
   readonly subject: string
   readonly subjectTone: "code" | "text"
   readonly meta: readonly string[]
+  readonly hasNotice?: boolean
   readonly target?: ToolTarget
   readonly detail?: ToolDetail
 }
@@ -138,7 +157,7 @@ export function presentTool(
     case "mcp_tool_call":
       return presentMcpToolCall(entry, entry.execution, t, computerContext)
     case "dynamic_tool_call":
-      return presentUnknown(entry, entry.execution)
+      return presentDynamicToolCall(entry, entry.execution, t)
   }
 }
 
@@ -171,11 +190,13 @@ function presentReadFile(
     result?.truncated === true ? t("partial") : undefined,
   ].filter(isString)
   return {
+    icon: isDirectory ? "folder" : "file_read",
     verb: t(isDirectory ? "List" : "Read"),
     activeVerb: t(isDirectory ? "Listing" : "Reading"),
     subject: path,
     subjectTone: "code",
     meta,
+    ...(result?.truncated === true ? { hasNotice: true } : {}),
     target: {
       kind: "file",
       path,
@@ -232,11 +253,15 @@ function presentGrep(
   ].filter(isString)
 
   return {
+    icon: "search",
     verb: t("Search"),
     activeVerb: t("Searching"),
     subject: t("“{0}” in {1}", truncateLine(pattern, 96), path),
     subjectTone: "code",
     meta,
+    ...(result?.timedOut === true || result?.truncated === true
+      ? { hasNotice: true }
+      : {}),
     ...grepDetail(entry, parsed, result?.truncated === true),
   }
 }
@@ -252,6 +277,7 @@ function presentGlob(
   const count = result?.count
   const paths = result?.paths ?? []
   return {
+    icon: "search",
     verb: t("Find"),
     activeVerb: t("Finding"),
     subject:
@@ -265,6 +291,7 @@ function presentGlob(
         : t(count === 1 ? "{0} file" : "{0} files", count),
       result?.truncated === true ? t("partial") : undefined,
     ].filter(isString),
+    ...(result?.truncated === true ? { hasNotice: true } : {}),
     ...(entry.resultText === undefined
       ? {}
       : entry.resultError === true || paths.length === 0
@@ -289,8 +316,6 @@ function presentDiff(
   const movePath = change?.kind === "update" ? change.movePath : undefined
   const targetPath = movePath ?? sourcePath
   const operation = execution.request.operation
-  const verb = operation === "write" ? "Write" : "Edit"
-  const activeVerb = operation === "write" ? "Writing" : "Editing"
   const diff = change?.diff
   const counts = execution.changes.reduce(
     (total, current) => {
@@ -309,14 +334,35 @@ function presentDiff(
     (current) => current.diff !== undefined,
   )
   const created = change?.kind === "add"
+  const deleted =
+    change?.kind === "delete" ||
+    (execution.changes.length === 0 && operation === "delete")
+  const moved =
+    movePath !== undefined ||
+    (execution.changes.length === 0 && operation === "move")
   const fileCount = execution.changes.length || execution.request.paths.length
   const multiple = fileCount > 1
   const errorText = entry.resultError ? entry.resultText : undefined
   const showChanges =
     execution.changes.length > 0 && (multiple || errorText !== undefined)
+  const isPartial =
+    execution.exact === false ||
+    execution.changes.some((current) => current.diff?.truncated === true)
+  const [verbKey, activeVerbKey, icon] = multiple
+    ? (["Change", "Changing", "file_edit"] as const)
+    : deleted
+      ? (["Delete", "Deleting", "file_delete"] as const)
+      : moved
+        ? (["Move", "Moving", "file_move"] as const)
+        : created
+          ? (["Create", "Creating", "file_edit"] as const)
+          : operation === "write"
+            ? (["Write", "Writing", "file_edit"] as const)
+            : (["Edit", "Editing", "file_edit"] as const)
   return {
-    verb: t(multiple ? "Change" : created ? "Create" : verb),
-    activeVerb: t(multiple ? "Changing" : created ? "Creating" : activeVerb),
+    icon,
+    verb: t(verbKey),
+    activeVerb: t(activeVerbKey),
     subject: multiple
       ? t("{0} files", fileCount)
       : movePath === undefined
@@ -325,18 +371,16 @@ function presentDiff(
     subjectTone: "code",
     meta: [
       hasDiff ? `+${counts.added} −${counts.deleted}` : undefined,
-      execution.exact === false ||
-      execution.changes.some((current) => current.diff?.truncated === true)
-        ? t("partial")
-        : undefined,
+      isPartial ? t("partial") : undefined,
     ].filter(isString),
-    ...(multiple
+    ...(isPartial ? { hasNotice: true } : {}),
+    ...(multiple || deleted
       ? {}
-      : { target: { kind: "file" as const, path: targetPath } }),
+      : { target: { kind: "file", path: targetPath } }),
     ...(showChanges
       ? {
           detail: {
-            kind: "file_changes" as const,
+            kind: "file_changes",
             changes: execution.changes,
             ...(errorText === undefined ? {} : { errorText }),
           },
@@ -359,6 +403,7 @@ function presentRunCommand(
   const intent =
     description === undefined ? commandIntent(command, t) : undefined
   return {
+    icon: "terminal",
     verb: intent?.verb ?? t("Run"),
     activeVerb: intent?.activeVerb ?? t("Running"),
     subject: truncateLine(description ?? intent?.subject ?? command, 120),
@@ -449,6 +494,7 @@ function presentWebFetch(
   const result = execution.result
   const url = result?.url ?? execution.url
   return {
+    icon: "globe",
     verb: t("Fetch"),
     activeVerb: t("Fetching"),
     subject: displayUrl(url),
@@ -457,6 +503,7 @@ function presentWebFetch(
       result?.status.toString(),
       result?.truncated === true ? t("partial") : undefined,
     ].filter(isString),
+    ...(result?.truncated === true ? { hasNotice: true } : {}),
     ...(isHttpUrl(url) ? { target: { kind: "url" as const, url } } : {}),
     ...(entry.resultText === undefined
       ? {}
@@ -474,6 +521,7 @@ function presentWebSearch(
   const xSearch = execution.name === "x_search"
   const summary = xSearch ? stringOf(recordOf(entry.output)?.summary) : undefined
   return {
+    icon: "globe",
     verb: xSearch ? t("Search X") : t("Search web"),
     activeVerb: xSearch ? t("Searching X") : t("Searching web"),
     subject: `“${truncateLine(query, 110)}”`,
@@ -524,6 +572,7 @@ function presentCollaboration(
       ? undefined
       : execution.description)
   return {
+    icon: "users",
     verb: t(verb),
     activeVerb: t(activeVerb),
     subject:
@@ -567,12 +616,58 @@ function presentMcpToolCall(
 ): ToolPresentation {
   if (execution.server === computerUseServerName)
     return presentComputerToolCall(entry, execution, t, computerContext)
+
+  if (execution.server === "yakitori") {
+    const known = presentKnownNamedTool(
+      entry,
+      execution.tool,
+      execution.arguments,
+      t,
+    )
+    if (known !== undefined) return known
+  }
+
+  const args = recordOf(execution.arguments)
+  if (execution.tool === "read_resource") {
+    const uri = nonEmptyString(args?.uri)
+    return {
+      icon: "file_read",
+      verb: t("Read resource"),
+      activeVerb: t("Reading resource"),
+      subject: truncateLine(uri ?? execution.server, 120),
+      subjectTone: "code",
+      meta: uri === undefined ? [] : [execution.server],
+      ...(entry.resultText === undefined
+        ? {}
+        : { detail: { kind: "text" as const, text: entry.resultText } }),
+    }
+  }
+  if (
+    execution.tool === "list_resources" ||
+    execution.tool === "list_resource_templates"
+  ) {
+    return {
+      icon: "folder",
+      verb: t("List resources"),
+      activeVerb: t("Listing resources"),
+      subject: execution.server,
+      subjectTone: "text",
+      meta: [],
+      ...(entry.resultText === undefined
+        ? {}
+        : { detail: { kind: "text" as const, text: entry.resultText } }),
+    }
+  }
+
+  const summary = summarizeDynamicInput(execution.arguments)
+  const verb = humanize(execution.tool)
   return {
-    verb: humanize(execution.tool),
-    activeVerb: `${humanize(execution.tool)}…`,
-    subject: execution.server,
-    subjectTone: "code",
-    meta: ["MCP"],
+    icon: "tool",
+    verb,
+    activeVerb: `${verb}…`,
+    subject: summary || execution.server,
+    subjectTone: summary ? "text" : "code",
+    meta: summary ? [execution.server] : [],
     ...(entry.resultText === undefined
       ? {}
       : { detail: { kind: "text" as const, text: entry.resultText } }),
@@ -840,6 +935,7 @@ function presentComputerToolCall(
   }
 
   return {
+    icon: "monitor",
     verb,
     activeVerb,
     subject,
@@ -849,14 +945,270 @@ function presentComputerToolCall(
   }
 }
 
+function presentDynamicToolCall(
+  entry: ToolEntry,
+  execution: ExecutionOf<"dynamic_tool_call">,
+  t: Translate,
+): ToolPresentation {
+  const known = presentKnownNamedTool(entry, execution.name, execution.input, t)
+  if (known !== undefined) return known
+  return presentUnknown(entry, execution)
+}
+
+function presentKnownNamedTool(
+  entry: ToolEntry,
+  rawName: string,
+  rawInput: unknown,
+  t: Translate,
+): ToolPresentation | undefined {
+  const name = rawName.trim().toLowerCase()
+  const input = recordOf(rawInput)
+  const output = recordOf(entry.output)
+  const textDetail =
+    entry.resultText === undefined
+      ? {}
+      : { detail: { kind: "text" as const, text: entry.resultText } }
+
+  switch (name) {
+    case "skill": {
+      const skillName =
+        nonEmptyString(input?.name) ??
+        nonEmptyString(input?.skill) ??
+        nonEmptyString(output?.name)
+      const path = nonEmptyString(output?.path) ?? nonEmptyString(input?.path)
+      const subject =
+        skillName ??
+        (path === undefined
+          ? ""
+          : (path.split(/[\\/]/).filter(Boolean).at(-1) ?? path))
+      const truncated = output?.truncated === true
+      return {
+        icon: "skill",
+        verb: t("Load skill"),
+        activeVerb: t("Loading skill"),
+        subject: truncateLine(subject, 100),
+        subjectTone: "code",
+        meta: truncated ? [t("partial")] : [],
+        ...(truncated ? { hasNotice: true } : {}),
+        ...(path !== undefined && !/^[a-z][a-z0-9+.-]*:\/\//iu.test(path)
+          ? { target: { kind: "file" as const, path } }
+          : {}),
+        ...textDetail,
+      }
+    }
+    case "view_image": {
+      const path =
+        nonEmptyString(output?.path) ??
+        nonEmptyString(input?.path) ??
+        nonEmptyString(input?.file_path) ??
+        ""
+      const detailMode = nonEmptyString(input?.detail)
+      return {
+        icon: "image",
+        verb: t("View image"),
+        activeVerb: t("Viewing image"),
+        subject: path,
+        subjectTone: "code",
+        meta: detailMode === "original" ? [t("original")] : [],
+        ...(path ? { target: { kind: "file" as const, path } } : {}),
+        ...textDetail,
+      }
+    }
+    case "read_document": {
+      const path =
+        nonEmptyString(output?.path) ??
+        nonEmptyString(input?.path) ??
+        nonEmptyString(input?.file_path) ??
+        ""
+      const pages = nonEmptyString(input?.pages)
+      return {
+        icon: "file_read",
+        verb: t("Read document"),
+        activeVerb: t("Reading document"),
+        subject: path,
+        subjectTone: "code",
+        meta: pages === undefined ? [] : [t("pages {0}", pages)],
+        ...(path ? { target: { kind: "file" as const, path } } : {}),
+        ...textDetail,
+      }
+    }
+    case "write_stdin": {
+      const chars = stringOf(input?.chars)
+      const trimmedChars = chars?.trim()
+      const sessionId = numberOf(input?.session_id)
+      const sending = trimmedChars !== undefined && trimmedChars.length > 0
+      return {
+        icon: "terminal",
+        verb: t(sending ? "Send input" : "Wait for command"),
+        activeVerb: t(sending ? "Sending input" : "Waiting for command"),
+        subject: sending
+          ? truncateLine(trimmedChars, 96)
+          : sessionId === undefined
+            ? ""
+            : t("session #{0}", sessionId),
+        subjectTone: sending ? "code" : "text",
+        meta:
+          sending && sessionId !== undefined
+            ? [t("session #{0}", sessionId)]
+            : [],
+        ...textDetail,
+      }
+    }
+    case "run_script": {
+      const code = stringOf(input?.code)
+      const preview = code === undefined ? "" : firstCodeLine(code)
+      return {
+        icon: "code",
+        verb: t("Run script"),
+        activeVerb: t("Running script"),
+        subject: preview,
+        subjectTone: "code",
+        meta: [],
+        ...textDetail,
+      }
+    }
+    case "tool_search": {
+      const query = nonEmptyString(input?.query)
+      const tools = Array.isArray(output?.tools) ? output.tools : undefined
+      return {
+        icon: "search",
+        verb: t("Search tools"),
+        activeVerb: t("Searching tools"),
+        subject: query === undefined ? "" : `“${truncateLine(query, 96)}”`,
+        subjectTone: "text",
+        meta:
+          tools === undefined
+            ? []
+            : [t(tools.length === 1 ? "{0} tool" : "{0} tools", tools.length)],
+        ...textDetail,
+      }
+    }
+    case "list_models": {
+      const engine = nonEmptyString(input?.engine)
+      return {
+        icon: "thread",
+        verb: t("List models"),
+        activeVerb: t("Listing models"),
+        subject: engine ?? "",
+        subjectTone: "code",
+        meta: [],
+        ...textDetail,
+      }
+    }
+    case "create_thread": {
+      const title = nonEmptyString(input?.title)
+      const message = nonEmptyString(input?.message)
+      const model = nonEmptyString(input?.model)
+      const engine = nonEmptyString(input?.engine)
+      const threadId = nonEmptyString(output?.threadId)
+      return {
+        icon: "thread",
+        verb: t("Create thread"),
+        activeVerb: t("Creating thread"),
+        subject: truncateLine(title ?? message ?? "", 96),
+        subjectTone: "text",
+        meta: [model ?? engine].filter(isString),
+        ...(threadId === undefined
+          ? {}
+          : { target: { kind: "session" as const, sessionId: threadId } }),
+        ...textDetail,
+      }
+    }
+    case "list_threads": {
+      const searchTerm = nonEmptyString(input?.search_term)
+      return {
+        icon: "thread",
+        verb: t("List threads"),
+        activeVerb: t("Listing threads"),
+        subject:
+          searchTerm === undefined ? "" : `“${truncateLine(searchTerm, 96)}”`,
+        subjectTone: "text",
+        meta: [],
+        ...textDetail,
+      }
+    }
+    case "read_thread": {
+      const searchTerm = nonEmptyString(input?.search_term)
+      const threadId = nonEmptyString(input?.thread_id)
+      return {
+        icon: "thread",
+        verb: t("Read thread"),
+        activeVerb: t("Reading thread"),
+        subject:
+          searchTerm !== undefined
+            ? `“${truncateLine(searchTerm, 96)}”`
+            : (threadId ?? ""),
+        subjectTone: searchTerm !== undefined ? "text" : "code",
+        meta:
+          searchTerm !== undefined && threadId !== undefined ? [threadId] : [],
+        ...textDetail,
+      }
+    }
+    case "send_message_to_thread": {
+      const message = nonEmptyString(input?.message)
+      const threadId = nonEmptyString(input?.thread_id)
+      return {
+        icon: "thread",
+        verb: t("Message thread"),
+        activeVerb: t("Messaging thread"),
+        subject: truncateLine(message ?? threadId ?? "", 96),
+        subjectTone: message === undefined ? "code" : "text",
+        meta: [],
+        ...(threadId === undefined
+          ? {}
+          : { target: { kind: "session" as const, sessionId: threadId } }),
+        ...textDetail,
+      }
+    }
+    case "wait_threads": {
+      const count = Array.isArray(input?.requests) ? input.requests.length : 0
+      return {
+        icon: "thread",
+        verb: t("Wait for threads"),
+        activeVerb: t("Waiting for threads"),
+        subject:
+          count > 0
+            ? t(count === 1 ? "{0} thread" : "{0} threads", count)
+            : "",
+        subjectTone: "text",
+        meta: [],
+        ...textDetail,
+      }
+    }
+    case "request_user_input_async": {
+      const questions = Array.isArray(input?.questions) ? input.questions : []
+      const firstTitle = nonEmptyString(recordOf(questions[0])?.title)
+      return {
+        icon: "thread",
+        verb: t("Ask user"),
+        activeVerb: t("Asking user"),
+        subject: firstTitle === undefined ? "" : truncateLine(firstTitle, 96),
+        subjectTone: "text",
+        meta: [],
+        ...textDetail,
+      }
+    }
+    default:
+      return undefined
+  }
+}
+
 function presentUnknown(
   entry: ToolEntry,
   execution: ExecutionOf<"dynamic_tool_call">,
 ): ToolPresentation {
-  const subject = summarizeDynamicInput(execution.input)
+  const title = nonEmptyString(entry.title)
+  const rawName = execution.name
+  const useTitleAsSubject =
+    title !== undefined && title.trim() !== rawName.trim()
+  const verb = formatToolVerb(rawName)
+  const subject = useTitleAsSubject
+    ? truncateLine(title, 120)
+    : summarizeDynamicInput(execution.input)
   return {
-    verb: humanize(execution.name),
-    activeVerb: `${humanize(execution.name)}…`,
+    icon: "tool",
+    verb,
+    activeVerb: `${verb}…`,
     subject,
     subjectTone: "text",
     meta: [],
@@ -869,11 +1221,27 @@ function presentUnknown(
 function summarizeDynamicInput(input: unknown): string {
   const value = recordOf(input)
   const subject =
-    stringOf(value?.description) ??
-    stringOf(value?.path) ??
-    stringOf(value?.query) ??
-    stringOf(value?.message)
+    nonEmptyString(value?.description) ??
+    nonEmptyString(value?.title) ??
+    nonEmptyString(value?.name) ??
+    nonEmptyString(value?.path) ??
+    nonEmptyString(value?.file_path) ??
+    nonEmptyString(value?.filePath) ??
+    nonEmptyString(value?.url) ??
+    nonEmptyString(value?.uri) ??
+    nonEmptyString(value?.query) ??
+    nonEmptyString(value?.q) ??
+    nonEmptyString(value?.pattern) ??
+    nonEmptyString(value?.message)
   return subject === undefined ? "" : truncateLine(subject, 120)
+}
+
+function firstCodeLine(code: string): string {
+  const line = code
+    .split("\n")
+    .map((part) => part.trim())
+    .find((part) => part.length > 0 && !part.startsWith("//"))
+  return line === undefined ? "" : truncateLine(line, 96)
 }
 
 function fileSearchPresentation(
@@ -993,8 +1361,15 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
+function formatToolVerb(value: string): string {
+  // Preserve human-readable ACP titles verbatim; only humanize identifier names.
+  if (!/^[A-Za-z0-9_-]+$/u.test(value)) return value
+  return humanize(value)
+}
+
 function humanize(value: string): string {
-  const words = value.replaceAll("_", " ")
+  const words = value.replace(/[_-]+/g, " ").trim()
+  if (words.length === 0) return value
   return `${words.slice(0, 1).toUpperCase()}${words.slice(1)}`
 }
 
@@ -1013,6 +1388,16 @@ function recordOf(value: unknown): Record<string, unknown> | undefined {
 
 function stringOf(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : undefined
+}
+
+function numberOf(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
 }
 
 function isString(value: string | undefined): value is string {

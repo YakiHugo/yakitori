@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import type { ExecutionEntry } from "../../src/gui/execution-view.ts"
+import { translators } from "../../src/gui/i18n/messages.ts"
 import { presentTool } from "../../src/gui/tool-presentation.ts"
+import { projectAcpTool } from "../../src/shared/acp-tool-activity.ts"
 import type {
   JsonValue,
   ToolExecutionDescriptor,
@@ -211,6 +213,175 @@ describe("tool presentation", () => {
         kind: "collaboration",
         receivers: [{ sessionId: "session_child", path: "/root/inspect_auth" }],
       },
+    })
+  })
+
+  it("presents native skills, media, scripts, and thread collaboration consistently without MCP plumbing tags", () => {
+    expect(
+      presentTool(
+        entry("skill", {
+          input: { name: "frontend-design" },
+          output: { name: "frontend-design", path: "/skills/frontend/SKILL.md" },
+        }),
+        translators["zh-CN"],
+      ),
+    ).toMatchObject({
+      icon: "skill",
+      verb: "加载技能",
+      subject: "frontend-design",
+      target: { kind: "file", path: "/skills/frontend/SKILL.md" },
+    })
+
+    expect(
+      presentTool(
+        entry("run_script", {
+          input: { code: "// batch\nreturn await tools.call('grep', {})" },
+        }),
+        translators["zh-CN"],
+      ),
+    ).toMatchObject({
+      icon: "code",
+      verb: "运行脚本",
+      subject: "return await tools.call('grep', {})",
+    })
+
+    const mcpThread = projectAcpTool(
+      {
+        name: "mcp__yakitori__create_thread",
+        rawInput: {
+          engine: "codex",
+          model: "gpt-5.4",
+          title: "Security audit",
+          message: "Audit auth",
+        },
+        status: "completed",
+      },
+      "call_1",
+      "turn_1",
+      false,
+    )
+    expect(presentTool(mcpThread, translators["zh-CN"])).toMatchObject({
+      icon: "thread",
+      verb: "创建会话",
+      subject: "Security audit",
+      meta: ["gpt-5.4"],
+    })
+
+    const thirdPartyMcp = projectAcpTool(
+      {
+        name: "mcp__github__get_issue",
+        rawInput: { title: "Fix layout", number: 42 },
+        status: "completed",
+      },
+      "call_2",
+      "turn_1",
+      false,
+    )
+    expect(presentTool(thirdPartyMcp)).toMatchObject({
+      icon: "tool",
+      verb: "Get issue",
+      subject: "Fix layout",
+      meta: ["github"],
+    })
+  })
+
+  it("projects ACP file_path, array commands, web/glob search, delete/move, cancelled status, and titles accurately", () => {
+    const readWithFilePath = projectAcpTool(
+      {
+        kind: "read",
+        title: "Read",
+        rawInput: { file_path: "src/app.ts" },
+        status: "completed",
+      },
+      "acp_read",
+      "turn_1",
+      false,
+    )
+    expect(readWithFilePath.execution).toMatchObject({
+      type: "file_read",
+      path: "src/app.ts",
+    })
+
+    const webSearch = projectAcpTool(
+      {
+        kind: "search",
+        name: "WebSearch",
+        title: "WebSearch",
+        rawInput: { query: "ACP protocol" },
+        status: "completed",
+      },
+      "acp_web",
+      "turn_1",
+      false,
+    )
+    expect(webSearch.execution).toMatchObject({
+      type: "web_search",
+      query: "ACP protocol",
+    })
+
+    const deleted = projectAcpTool(
+      {
+        kind: "delete",
+        rawInput: { filePath: "old.ts" },
+        status: "completed",
+      },
+      "acp_del",
+      "turn_1",
+      false,
+    )
+    expect(presentTool(deleted, translators["zh-CN"])).toMatchObject({
+      icon: "file_delete",
+      verb: "删除",
+      subject: "old.ts",
+    })
+
+    const moved = projectAcpTool(
+      {
+        kind: "move",
+        rawInput: { path: "a.ts", new_path: "b.ts" },
+        status: "completed",
+      },
+      "acp_move",
+      "turn_1",
+      false,
+    )
+    expect(presentTool(moved, translators["zh-CN"])).toMatchObject({
+      icon: "file_move",
+      verb: "移动",
+      subject: "a.ts → b.ts",
+    })
+
+    const cancelledCmd = projectAcpTool(
+      {
+        kind: "execute",
+        title: "Bash",
+        rawInput: { command: ["git", "status"] },
+        status: "cancelled",
+      },
+      "acp_cmd",
+      "turn_1",
+      false,
+    )
+    expect(cancelledCmd.state).toBe("interrupted")
+    expect(presentTool(cancelledCmd)).toMatchObject({
+      verb: "View",
+      subject: "Git status",
+    })
+
+    const namedWithTitle = projectAcpTool(
+      {
+        kind: "other",
+        name: "subagent",
+        title: "Explore auth_flow",
+        status: "completed",
+      },
+      "acp_other",
+      "turn_1",
+      false,
+    )
+    expect(presentTool(namedWithTitle)).toMatchObject({
+      verb: "Subagent",
+      subject: "Explore auth_flow",
     })
   })
 })
