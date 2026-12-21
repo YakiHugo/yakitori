@@ -1,3 +1,4 @@
+import { Check, Plus } from "lucide-react"
 import { useEffect, useState } from "react"
 import type { ConfigurationSnapshot } from "../../protocol/configuration.ts"
 import type {
@@ -5,6 +6,11 @@ import type {
   EngineDescriptor,
   LocalEngineCandidate,
 } from "../../protocol/engine.ts"
+import {
+  maxWelcomeEngines,
+  saveWelcomeEngines,
+  useWelcomeEngines,
+} from "../hooks/use-welcome-engines.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import {
@@ -26,6 +32,72 @@ function userLayer(snapshot: ConfigurationSnapshot) {
 export function EngineSettings() {
   const apiBase = useSessionStore((state) => state.apiBase)
   return <EngineList key={apiBase} apiBase={apiBase} />
+}
+
+function WelcomeEngineSettings({
+  engines,
+}: Readonly<{ engines: readonly EngineDescriptor[] }>) {
+  const { t } = useTranslation()
+  const { available, favorites, customized } = useWelcomeEngines(engines)
+  if (available.length < 2 && !customized) return null
+  const full = favorites.length === maxWelcomeEngines
+  return (
+    <section className="mb-6" aria-label={t("Favorite engines")}>
+      <div className="mb-2 flex items-center gap-2">
+        <h3 className="text-sm font-medium">{t("Favorite engines")}</h3>
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {favorites.length} / {maxWelcomeEngines}
+        </span>
+        {customized && (
+          <button
+            type="button"
+            className="ml-auto text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => saveWelcomeEngines(undefined)}
+          >
+            {t("Restore defaults")}
+          </button>
+        )}
+      </div>
+      <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
+        {full && available.length > maxWelcomeEngines
+          ? t(
+              "Deselect a favorite to replace it. All engines are in the new session dropdown.",
+            )
+          : t(
+              "Show up to {0} favorites on the new session page. Choose any other engine from the dropdown.",
+              maxWelcomeEngines,
+            )}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {available.map((engine) => {
+          const active = favorites.includes(engine)
+          const Icon = active ? Check : Plus
+          return (
+            <button
+              key={engine.id}
+              type="button"
+              aria-pressed={active}
+              disabled={!active && full}
+              title={engine.label}
+              className="flex min-w-0 max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-xs hover:bg-accent aria-pressed:border-foreground/30 aria-pressed:bg-muted disabled:opacity-50"
+              onClick={() => {
+                const ids = favorites.map((item) => item.id)
+                saveWelcomeEngines(
+                  active
+                    ? ids.filter((id) => id !== engine.id)
+                    : [...ids, engine.id],
+                )
+              }}
+            >
+              <EngineIcon engine={engine} />
+              <span className="truncate">{engine.label}</span>
+              <Icon size={14} className="shrink-0" aria-hidden="true" />
+            </button>
+          )
+        })}
+      </div>
+    </section>
+  )
 }
 
 function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
@@ -189,6 +261,7 @@ function EngineList({ apiBase }: Readonly<{ apiBase: string }>) {
   }
   return (
     <>
+      <WelcomeEngineSettings engines={catalog} />
       {error && (
         <div className="mb-3 flex items-center gap-2">
           <p role="alert" className="text-sm text-destructive">

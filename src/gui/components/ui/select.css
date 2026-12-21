@@ -91,6 +91,7 @@
   }
 
   .ui-select-content {
+    --ui-select-row-height: 32px;
     z-index: 100;
     min-width: var(--radix-select-trigger-width);
     max-width: calc(100vw - 16px);
@@ -101,8 +102,21 @@
     width: 24rem;
   }
 
+  .ui-select-content[data-action] {
+    --ui-select-row-height: 28px;
+    width: 11rem;
+  }
+
   .ui-select-viewport {
     padding: 4px;
+  }
+
+  .ui-select-action {
+    flex: none;
+    margin-top: 4px;
+    border-top: 1px solid var(--border);
+    padding-top: 4px;
+    background: var(--popover);
   }
 
   .ui-select-item,
@@ -110,7 +124,7 @@
     position: relative;
     display: flex;
     align-items: center;
-    min-height: 32px;
+    min-height: var(--ui-select-row-height, 32px);
     border-radius: 6px;
     padding: 6px 30px 6px 10px;
     font-size: 12px;
@@ -119,6 +133,18 @@
     outline: none;
     cursor: pointer;
     user-select: none;
+  }
+
+  .ui-select-content[data-action] .ui-select-item {
+    padding-block: 4px;
+  }
+
+  .ui-select-content[data-action] .ui-select-item > span:first-child {
+    width: 0;
+    flex-grow: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .ui-select-item[data-highlighted],
