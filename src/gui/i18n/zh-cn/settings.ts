@@ -32,6 +32,7 @@ export const zhCNSettings = {
   "Archived conversations can be restored. We always ask before archiving in bulk.":
     "归档的会话可以恢复。批量归档时始终确认。",
   "Add server": "添加服务器",
+  "No active instance": "当前没有运行中的实例",
   "Service marketplace": "服务市场",
   "My servers": "已添加",
   "Custom server": "自定义添加",

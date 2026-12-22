@@ -36,7 +36,13 @@ export type McpServerSummary = Readonly<{
   name: string
   transport: "stdio" | "http"
   enabled: boolean
-  state: "ready" | "stopped" | "failed" | "unconnected" | "connecting"
+  state: "ready" | "stopped" | "failed" | "idle" | "connecting"
+  runningInstances: number
+  startupMs?: number
+  residentBytes?: number
+  protocolVersion?: string
+  lastCheck?: Readonly<{ at: number; error?: string; protocolVersion?: string }>
+  needsLogin?: boolean
   toolCount: number
   catalog?: readonly McpToolSummary[]
   required: boolean

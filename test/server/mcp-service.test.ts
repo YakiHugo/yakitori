@@ -348,6 +348,7 @@ it("uses current per-session configuration and OAuth identity when login complet
       .poll(async () => await oauth.hasCredentials("remote", config))
       .toBe(true)
     await expect.poll(() => managers.get("session_two")?.status()).toEqual([])
+    await managers.get("session_one")?.settleConnecting(5_000)
     expect(
       (await invoke("mcp/status", { sessionId: "session_one" })).servers,
     ).toMatchObject([{ state: "failed", authenticated: false, toolCount: 0 }])

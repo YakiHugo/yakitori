@@ -41,7 +41,7 @@ import { Button } from "./ui/button.tsx"
 import "./mcp-settings.css"
 
 type Scope = McpRpcParams["mcp/status"]
-type Action = "login" | "logout" | "reconnect"
+type Action = "login" | "logout" | "reconnect" | "check"
 
 function useMcpStatus(apiBase: string, { sessionId, projectId, root }: Scope) {
   const [servers, setServers] = useState<readonly McpServerSummary[]>()
@@ -301,9 +301,14 @@ function McpServerList({
           setSignIn({ name, url: response.authorizationUrl })
           await openUrlTarget({ kind: "url", url: response.authorizationUrl })
         }
-      } else
+      } else if (action === "reconnect" && scope.sessionId)
+        await client.request("mcp/reconnect", {
+          name,
+          sessionId: scope.sessionId,
+        })
+      else
         await client.request(
-          action === "logout" ? "mcp/logout" : "mcp/reconnect",
+          action === "logout" ? "mcp/logout" : "mcp/check",
           params,
         )
     } catch (cause) {

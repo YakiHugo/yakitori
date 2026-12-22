@@ -53,7 +53,7 @@ const docsServer = {
   name: "docs",
   transport: "http" as const,
   enabled: true,
-  state: "unconnected" as const,
+  state: "idle" as const,
   toolCount: 0,
   authenticated: false,
 }

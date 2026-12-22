@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import {
   computerUseServerName,
   type McpServerSummary,
@@ -11,14 +13,36 @@ import type {
   McpServerConfig,
 } from "../runtime/extensions/mcp-connection-manager.ts"
 import { toolCatalog } from "../runtime/extensions/mcp-connection-manager.ts"
+import { catalogFingerprint } from "../runtime/extensions/mcp-catalog.ts"
+import { isMcpToolEnabled } from "../runtime/extensions/mcp-config.ts"
 import {
   McpClient,
   McpConnectionError,
 } from "../runtime/extensions/mcp-client.ts"
 import type { McpOAuth } from "../runtime/extensions/mcp-oauth.ts"
-import { computerModelTools } from "./computer-use.ts"
+import {
+  computerModelTools,
+  isNativeComputerUseConfig,
+} from "./computer-use.ts"
 
 export class McpServiceError extends Error {}
+
+async function residentMemory(pids: number[]) {
+  const bytes = new Map<number, number>()
+  if (!pids.length || process.platform === "win32") return bytes
+  // Only sample owned stdio children. A process may exit during the sample.
+  const sample = await promisify(execFile)("/bin/ps", [
+    "-o",
+    "pid=,rss=",
+    "-p",
+    pids.join(","),
+  ]).catch(() => undefined)
+  for (const row of sample?.stdout.trim().split("\n") ?? []) {
+    const [pid, rss] = row.trim().split(/\s+/).map(Number)
+    if (pid && rss) bytes.set(pid, rss * 1024)
+  }
+  return bytes
+}
 
 // Computer's private control channel is never an installable model tool.
 function configurableTools(name: string, tools: readonly McpToolSummary[]) {
@@ -45,11 +69,26 @@ export function createMcpService(options: {
       name,
       "url" in config ? [config.url, config.oauth] : config.command,
     ])
-  const refresh = async (name: string) => {
+  const checks = new Map<string, NonNullable<McpServerSummary["lastCheck"]>>()
+  const checkKey = (name: string, config: McpServerConfig) =>
+    JSON.stringify([name, catalogFingerprint(config)])
+  const refresh = async (name: string, key: string) => {
     await Promise.all(
       [...options.managers].map(async ([sessionId, manager]) => {
-        await manager.update(await options.readServers(sessionId))
-        await manager.reconnect(name)
+        const previous = manager.configured(name)
+        const current = (await options.readServers(sessionId))[name]
+        if (current && identity(name, current) === key)
+          await manager.reconnect(name, current)
+        else if (previous && identity(name, previous) === key) {
+          // Re-evaluate scopes on the original endpoint. An OAuth callback
+          // cannot authorize starting a replacement command or another URL.
+          const sameEndpoint =
+            current &&
+            "url" in current &&
+            "url" in previous &&
+            current.url === previous.url
+          await manager.reconnect(name, sameEndpoint ? current : null)
+        }
       }),
     )
   }
@@ -64,50 +103,104 @@ export function createMcpService(options: {
       throw new McpServiceError(`MCP server ${name} is not configured.`)
     return server
   }
-  return {
-    async discover(name: string, sessionId?: string, root?: string) {
-      const config = await configured(name, sessionId, root)
-      if (config.enabled === false)
-        throw new McpServiceError("MCP server is disabled.")
-      const live = options.managers.get(sessionId ?? "")?.catalog(name, config)
-      if (live) return { tools: configurableTools(name, live) }
-      const authProvider =
-        "url" in config ? options.oauth.provider(name, config) : undefined
-      const client = new McpClient(
-        name,
-        config,
-        () => {},
-        () => {},
-        () => {},
-        authProvider ? { authProvider } : {},
-      )
-      try {
-        const tools = toolCatalog(await client.start(), client)
-        return { tools: configurableTools(name, tools) }
-      } catch (cause) {
-        if (cause instanceof McpConnectionError)
-          throw new McpServiceError(cause.message, { cause })
-        throw cause
-      } finally {
-        await client.close()
+  const probe = async (name: string, sessionId?: string, root?: string) => {
+    const config = await configured(name, sessionId, root)
+    if (config.enabled === false)
+      throw new McpServiceError("MCP server is disabled.")
+    const key = checkKey(name, config)
+    const authProvider =
+      "url" in config ? options.oauth.provider(name, config) : undefined
+    const client = new McpClient(
+      name,
+      config,
+      () => {},
+      () => {},
+      () => {},
+      authProvider ? { authProvider } : {},
+    )
+    try {
+      const descriptions = await client.start()
+      const tools = toolCatalog(descriptions, client)
+      const { protocolVersion } = client.diagnostics
+      checks.set(key, {
+        at: Date.now(),
+        ...(protocolVersion ? { protocolVersion } : {}),
+      })
+      return { tools: configurableTools(name, tools) }
+    } catch (cause) {
+      if (cause instanceof McpConnectionError) {
+        checks.set(key, { at: Date.now(), error: cause.message })
+        throw new McpServiceError(cause.message, { cause })
       }
+      throw cause
+    } finally {
+      await client.close()
+    }
+  }
+  return {
+    discover: probe,
+    async check(name: string, sessionId?: string, root?: string) {
+      await probe(name, sessionId, root)
+      return {}
     },
     async status(
       sessionId?: string,
       root?: string,
     ): Promise<{ servers: readonly McpServerSummary[] }> {
       const servers = await options.readServers(sessionId, root)
-      const manager = options.managers.get(sessionId ?? "")
-      const status = manager?.status() ?? []
+      const managers =
+        sessionId === undefined
+          ? [...options.managers.values()]
+          : [options.managers.get(sessionId)].filter((m) => m !== undefined)
+      const snapshots = managers.map((manager) => ({
+        manager,
+        status: manager.status(),
+      }))
+      const memory = await residentMemory(
+        snapshots.flatMap(({ manager, status }) =>
+          status.flatMap(({ name }) => {
+            const config = servers[name]
+            const pid = manager.diagnostics(name)?.pid
+            // The macOS proxy is not the process that owns desktop resources.
+            return pid && config && !isNativeComputerUseConfig(config)
+              ? [pid]
+              : []
+          }),
+        ),
+      )
       return {
         servers: await Promise.all(
           Object.entries(servers).map(async ([name, config]) => {
-            const catalog = manager?.catalog(name, config)
-            const current = status.find(
-              (entry) =>
-                entry.name === name &&
-                (entry.state !== "ready" || catalog !== undefined),
-            )
+            const matches = snapshots.flatMap(({ manager, status }) => {
+              const known = manager.configured(name)
+              const entry = status.find((s) => s.name === name)
+              if (
+                !known ||
+                !entry ||
+                catalogFingerprint(known) !== catalogFingerprint(config)
+              )
+                return []
+              return [
+                {
+                  ...entry,
+                  catalog: manager.catalog(name, config),
+                  diagnostics: manager.diagnostics(name),
+                },
+              ]
+            })
+            const running = matches.filter((m) => m.state === "ready")
+            const current =
+              running[0] ??
+              matches.find((m) => m.state === "failed") ??
+              matches[0]
+            const raw = current?.catalog
+            const catalog = raw && configurableTools(name, raw)
+            const lastCheck = checks.get(checkKey(name, config))
+            const diagnostics =
+              running.length === 1 ? running[0]?.diagnostics : undefined
+            const residentBytes = diagnostics?.pid
+              ? memory.get(diagnostics.pid)
+              : undefined
             const login = logins.get(identity(name, config))
             const error = login?.error ?? current?.error
             return {
@@ -118,9 +211,21 @@ export function createMcpService(options: {
               state:
                 config.enabled === false
                   ? ("stopped" as const)
-                  : (current?.state ?? ("unconnected" as const)),
-              toolCount: current?.toolCount ?? 0,
-              ...(catalog ? { catalog: configurableTools(name, catalog) } : {}),
+                  : (current?.state ?? ("idle" as const)),
+              runningInstances: running.length,
+              ...(diagnostics ? { startupMs: diagnostics.startupMs } : {}),
+              ...(diagnostics?.protocolVersion
+                ? { protocolVersion: diagnostics.protocolVersion }
+                : {}),
+              ...(residentBytes ? { residentBytes } : {}),
+              ...(lastCheck ? { lastCheck } : {}),
+              ...(current?.errorCode === "authentication_required"
+                ? { needsLogin: true }
+                : {}),
+              toolCount:
+                catalog?.filter((tool) => isMcpToolEnabled(config, tool.name))
+                  .length ?? 0,
+              ...(catalog ? { catalog } : {}),
               required: config.required === true,
               authenticated:
                 "url" in config &&
@@ -169,7 +274,7 @@ export function createMcpService(options: {
           if (logins.get(key) !== state) return
           if (sessionId !== undefined)
             await options.activateSession?.(sessionId)
-          await refresh(name)
+          await refresh(name, key)
           if (logins.get(key) === state) logins.delete(key)
         })
         .catch((error: unknown) => {
@@ -189,24 +294,24 @@ export function createMcpService(options: {
       const config = await configured(name, sessionId, root)
       logins.delete(identity(name, config))
       await options.oauth.logout(name, config)
-      await refresh(name)
+      await refresh(name, identity(name, config))
       return {}
     },
     async reconnect(
       name: string,
-      sessionId?: string,
+      sessionId: string,
     ): Promise<Record<string, never>> {
-      await configured(name, sessionId)
-      if (sessionId === undefined) {
-        await refresh(name)
-        return {}
-      }
-      await options.activateSession?.(sessionId)
+      const config = await configured(name, sessionId)
+      const active = options.managers.has(sessionId)
+      if (!active) await options.activateSession?.(sessionId)
       const manager = options.managers.get(sessionId)
       if (manager === undefined)
         throw new McpServiceError("The session connection is unavailable.")
-      await manager.update(await options.readServers(sessionId))
-      await manager.reconnect(name)
+      if (
+        active ||
+        manager.status().find((s) => s.name === name)?.state !== "ready"
+      )
+        await manager.reconnect(name, config)
       return {}
     },
   }
