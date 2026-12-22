@@ -1,15 +1,11 @@
 import {
-  Blocks,
-  ChevronDown,
-  Folder,
-  Globe,
   Info,
   Pencil,
   Plus,
   RefreshCw,
   ShieldCheck,
-  Store,
-  Terminal,
+  Search,
+  Settings2,
   Undo2,
 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
@@ -31,7 +27,6 @@ import {
   McpMarketplace,
   type McpMarketSearch,
   type McpPreset,
-  McpServiceIcon,
   presetForUrl,
 } from "./mcp-marketplace.tsx"
 import { mcpStatusLabel, mcpToolCount } from "./mcp-presentation.ts"
@@ -190,6 +185,7 @@ function McpServerList({
   const [pending, setPending] = useState<string>()
   const [edit, setEdit] = useState<McpEdit>()
   const [expanded, setExpanded] = useState<string>()
+  const [query, setQuery] = useState("")
   const [signIn, setSignIn] = useState<{ name: string; url: string }>()
   const [revision, setRevision] = useState(0)
   const mounted = useRef(true)
@@ -241,6 +237,16 @@ function McpServerList({
       name,
       { ...inherited.get(name), ...entries.get(name) },
     ]),
+  )
+  const byName = new Map(status.servers?.map((server) => [server.name, server]))
+  const groups = Map.groupBy(
+    (list ?? []).filter((name) =>
+      name.toLowerCase().includes(query.trim().toLowerCase()),
+    ),
+    (name) =>
+      configured.get(name)?.url || byName.get(name)?.transport === "http"
+        ? "http"
+        : "stdio",
   )
   const client = getAppRpcClient(apiBase)
   const clear = () => {
@@ -341,7 +347,10 @@ function McpServerList({
       })
       setLayers(result.layers)
       if (edit) {
-        if (!edit.name || !entry) setExpanded(undefined)
+        if (!edit.name || !entry) {
+          setQuery("")
+          setExpanded(entry ? name : undefined)
+        }
         setMarket(false)
       }
       setEdit(undefined)
@@ -394,48 +403,31 @@ function McpServerList({
   return (
     <>
       <div className="mcp-line mb-6">
-        <h2 className="settings-title">{t("MCP servers")}</h2>
+        <div>
+          <h2 className="settings-title">{t("MCP servers")}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("Manage global and project tools")}
+          </p>
+        </div>
         <div className="mcp-actions">
-          {!browsing && (
-            <ConfigFileButton
-              path={layer?.path}
-              root={local ? root : undefined}
-              disabled={!layer}
-            />
-          )}
           <Button
             size="sm"
             variant="outline"
-            disabled={!writable || busy}
-            onClick={custom}
+            disabled={busy}
+            onClick={() => {
+              setMarket(!browsing)
+              setQuery("")
+            }}
           >
+            {browsing ? t("My servers") : t("Service marketplace")}
+          </Button>
+          <Button size="sm" disabled={!writable || busy} onClick={custom}>
             <Plus />
             {t("Custom server")}
           </Button>
         </div>
       </div>
-      <div className="mcp-line mcp-switcher">
-        <div className="mcp-views">
-          <button
-            type="button"
-            disabled={busy}
-            aria-pressed={browsing}
-            onClick={() => setMarket(true)}
-          >
-            <Store size={16} />
-            {t("Service marketplace")}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            aria-pressed={!browsing}
-            onClick={() => setMarket(false)}
-          >
-            <Blocks size={16} />
-            {t("My servers")}
-            <span>{list?.length}</span>
-          </button>
-        </div>
+      <div className="mcp-line mb-4">
         <div className="mcp-tabs">
           <button
             type="button"
@@ -443,8 +435,10 @@ function McpServerList({
             aria-pressed={!local}
             onClick={() => changeScope(false)}
           >
-            <Globe />
             {t("Global")}
+            <span aria-hidden>
+              {user?.mcpServers && Object.keys(user.mcpServers).length}
+            </span>
           </button>
           {(project || sessionId) && (
             <button
@@ -453,14 +447,25 @@ function McpServerList({
               aria-pressed={local}
               onClick={() => changeScope(true)}
             >
-              <Folder />
               {project?.name ?? t("Project")}
+              {local && <span aria-hidden>{list?.length}</span>}
             </button>
           )}
         </div>
+        {!browsing && (
+          <label className="mcp-market-search mcp-list-search">
+            <Search size={15} />
+            <input
+              type="search"
+              value={query}
+              placeholder={t("Search MCP servers")}
+              aria-label={t("Search MCP servers")}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+        )}
       </div>
       <div className="mcp-line">
-        {!browsing && <code className="mcp-path">{layer?.path}</code>}
         {local && root && project && layer && user ? (
           <button
             type="button"
@@ -474,15 +479,9 @@ function McpServerList({
             {writable ? t("Trusted project") : t("Trust this project…")}
           </button>
         ) : (
-          (!browsing || local) && (
-            <small>
-              {local
-                ? t("Project settings are read-only.")
-                : t("Tool connections from your global configuration.")}
-            </small>
-          )
+          local && <small>{t("Project settings are read-only.")}</small>
         )}
-        {(!browsing || error) && (
+        {error && (
           <Button
             variant="ghost"
             size="icon-sm"
@@ -541,24 +540,6 @@ function McpServerList({
           )}
         </p>
       )}
-      {!browsing && (
-        <details className="mb-4 text-xs text-muted-foreground">
-          <summary className="cursor-pointer">
-            {t("View configuration sources")}
-          </summary>
-          {layers?.map((item) => (
-            <p key={item.path}>
-              {t(
-                item.source === "user"
-                  ? "User configuration"
-                  : "Project configuration",
-              )}{" "}
-              {item.disabledReason && t("Disabled")}{" "}
-              <code className="select-text">{item.path}</code>
-            </p>
-          ))}
-        </details>
-      )}
       {status.error && (
         <p role="alert">
           {status.error} {status.servers && t("Showing the previous status.")}
@@ -604,211 +585,321 @@ function McpServerList({
       {!browsing && list?.length === 0 && (
         <p className="settings-hint">{t("No MCP servers configured.")}</p>
       )}
-      {!browsing && (
-        <ul aria-label={t("Configured MCP servers")}>
-          {list?.map((name) => {
-            const current = status.servers?.find(
-              (server) => server.name === name,
-            )
-            const base = inherited.get(name)
-            const own = entries.get(name)
-            const entry = configured.get(name) ?? {}
-            const preset = presetForUrl(entry.url)
-            const enabled = layer?.mcpServers
-              ? entry.enabled !== false
-              : current?.enabled !== false
-            const http =
-              entry.url !== undefined || current?.transport === "http"
-            const Icon = http ? Globe : Terminal
-            const show = expanded === name
-            const override = !!(base && own)
-            const loginPending = current?.loginState === "pending"
-            const authenticated = current?.authenticated === true
-            return (
-              <li className="mcp-server" key={name}>
-                <div className="mcp-line mcp-header">
-                  <button
-                    type="button"
-                    className="mcp-name"
-                    aria-expanded={show}
-                    onClick={() => setExpanded(show ? undefined : name)}
-                  >
-                    <span className="mcp-logo">
-                      {preset ? (
-                        <McpServiceIcon preset={preset} />
-                      ) : (
-                        <Icon size={20} />
-                      )}
-                    </span>
-                    <span className="min-w-0">
-                      <span className="flex flex-wrap gap-2 items-center">
-                        <strong title={name}>
-                          {preset?.id === name ? preset.title : name}
-                        </strong>
-                        {local && layer?.mcpServers && (
-                          <Badge variant={override ? "outline" : "secondary"}>
-                            {override
-                              ? t("Project override")
-                              : base
-                                ? t("Inherited")
-                                : t("Project only")}
-                          </Badge>
-                        )}
-                        {entry.required && (
-                          <Badge variant="outline">{t("Required")}</Badge>
-                        )}
-                      </span>
-                      <span className="mcp-caption">
-                        <span
-                          data-ready={enabled && current?.state === "ready"}
+      {!browsing && query && !groups.size && (
+        <p className="settings-hint">{t("No matching servers")}</p>
+      )}
+      {!browsing &&
+        (["stdio", "http"] as const).map((transport) => {
+          const group = groups.get(transport)
+          if (!group) return null
+          const title =
+            transport === "stdio" ? t("Local servers") : t("Remote servers")
+          return (
+            <section key={transport}>
+              <h3 className="mcp-group">{title}</h3>
+              <ul aria-label={title}>
+                {group.map((name) => {
+                  const current = byName.get(name)
+                  const base = inherited.get(name)
+                  const own = entries.get(name)
+                  const entry = configured.get(name) ?? {}
+                  const preset = presetForUrl(entry.url)
+                  const enabled = layer?.mcpServers
+                    ? entry.enabled !== false
+                    : current?.enabled !== false
+                  const http = transport === "http"
+                  const allowed =
+                    entry.enabled_tools &&
+                    new Set(
+                      entry.enabled_tools.filter(
+                        (tool) => !entry.disabled_tools?.includes(tool),
+                      ),
+                    )
+                  const check = current?.lastCheck
+                  const details = [
+                    current?.runningInstances && current.runningInstances > 1
+                      ? t("{0} running instances", current.runningInstances)
+                      : undefined,
+                    current?.startupMs === undefined
+                      ? undefined
+                      : t("Started in {0} ms", current.startupMs),
+                    current?.residentBytes
+                      ? t(
+                          "{0} MiB memory",
+                          (current.residentBytes / 1048576).toFixed(1),
+                        )
+                      : undefined,
+                    current?.catalog || current?.state === "ready"
+                      ? mcpToolCount(current.toolCount, t)
+                      : allowed
+                        ? t("{0} tools allowed", allowed.size)
+                        : undefined,
+                    current?.authenticated ? t("Signed in") : undefined,
+                  ].filter(Boolean)
+                  const show = expanded === name
+                  const showDetails =
+                    details.length > 0 &&
+                    (current?.state === "idle" || current?.state === "ready")
+                  const override = !!(base && own)
+                  const loginPending = current?.loginState === "pending"
+                  const authenticated = current?.authenticated === true
+                  return (
+                    <li className="mcp-server" key={name}>
+                      <div className="mcp-line mcp-header">
+                        <button
+                          type="button"
+                          className="mcp-name"
+                          aria-expanded={show}
+                          onClick={() => setExpanded(show ? undefined : name)}
                         >
-                          {!enabled
-                            ? t("Disabled")
-                            : current
-                              ? mcpStatusLabel({ ...current, enabled }, t)
-                              : t("Not connected")}
-                        </span>
-                        {" · "}
-                        {http ? "HTTP" : t("Local process")}
-                        {enabled &&
-                          current?.state === "ready" &&
-                          ` · ${mcpToolCount(current.toolCount, t)}`}
-                        {authenticated && ` ${t("· Signed in")}`}
-                      </span>
-                    </span>
-                  </button>
-                  <div className="mcp-actions">
-                    {http && preset?.signIn !== false && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label={t(
-                          authenticated ? "Log out of {0}" : "Log in to {0}",
-                          name,
-                        )}
-                        disabled={
-                          busy || (!authenticated && (!enabled || loginPending))
-                        }
-                        onClick={() =>
-                          void perform(name, authenticated ? "logout" : "login")
-                        }
-                      >
-                        {authenticated ? t("Log out") : t("Log in")}
-                      </Button>
-                    )}
-                    {!scope.projectId && (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("Reconnect {0}", name)}
-                        title={t("Reconnect")}
-                        disabled={busy || !enabled}
-                        onClick={() => void perform(name, "reconnect")}
-                      >
-                        <RefreshCw
-                          ref={
-                            pending === `reconnect:${name}`
-                              ? spinActivityIcon
-                              : undefined
-                          }
-                        />
-                      </Button>
-                    )}
-                    {writable && !base && own && (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        disabled={busy}
-                        aria-label={t("Edit {0}", name)}
-                        onClick={() => {
-                          clear()
-                          setEdit({ name, entry: own })
-                        }}
-                      >
-                        <Pencil />
-                      </Button>
-                    )}
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      aria-checked={enabled}
-                      aria-label={t("Enable {0}", name)}
-                      disabled={busy || !writable}
-                      className="settings-switch"
-                      checked={enabled}
-                      onChange={() => {
-                        const next = { ...own }
-                        if (base && !enabled === (base.enabled !== false))
-                          delete next.enabled
-                        else next.enabled = !enabled
-                        void save(name, next)
-                      }}
-                    />
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-expanded={show}
-                      aria-label={t("Tools for {0}", name)}
-                      onClick={() => setExpanded(show ? undefined : name)}
-                    >
-                      <ChevronDown className={show ? "rotate-180" : ""} />
-                    </Button>
-                  </div>
-                </div>
-                {loginPending && (
-                  <p role="status">
-                    {t("Waiting for sign-in in your browser…")}
-                  </p>
-                )}
-                {current?.loginState === "failed" && (
-                  <p role="alert">
-                    {t("Sign-in failed. Try logging in again.")}
-                  </p>
-                )}
-                {current?.error && <p role="alert">{current.error}</p>}
-                {show && (
-                  <>
-                    <McpTools
-                      key={JSON.stringify([
-                        entry.command,
-                        entry.args,
-                        entry.url,
-                        entry.cwd,
-                      ])}
-                      entry={entry}
-                      base={base}
-                      own={own ?? {}}
-                      catalog={current?.catalog}
-                      saving={!writable || busy}
-                      save={(next) => void save(name, next)}
-                      discover={async () =>
-                        (
-                          await client.request("mcp/discover", {
-                            name,
-                            ...scope,
-                          })
-                        ).tools
-                      }
-                    />
-                    {override && writable && (
-                      <div className="mcp-inherit">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => void save(name, undefined)}
-                        >
-                          <Undo2 />
-                          {t("Restore inheritance")}
-                        </Button>
+                          <span className="min-w-0">
+                            <span className="flex flex-wrap gap-2 items-center">
+                              <strong title={name}>
+                                {preset?.id === name ? preset.title : name}
+                              </strong>
+                              {local && layer?.mcpServers && (
+                                <Badge
+                                  variant={override ? "outline" : "secondary"}
+                                >
+                                  {override
+                                    ? t("Project override")
+                                    : base
+                                      ? t("Inherited")
+                                      : t("Project only")}
+                                </Badge>
+                              )}
+                              {entry.required && (
+                                <Badge variant="outline">{t("Required")}</Badge>
+                              )}
+                            </span>
+                            {enabled && current && (showDetails || !show) && (
+                              <span className="mcp-caption">
+                                {showDetails
+                                  ? details.join(" · ")
+                                  : mcpStatusLabel(current, t)}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                        <div className="mcp-actions">
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-expanded={show}
+                            aria-label={t("Tools for {0}", name)}
+                            onClick={() => setExpanded(show ? undefined : name)}
+                          >
+                            <Settings2 />
+                          </Button>
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            aria-checked={enabled}
+                            aria-label={t("Enable {0}", name)}
+                            disabled={busy || !writable}
+                            className="settings-switch"
+                            checked={enabled}
+                            onChange={() => {
+                              const next = { ...own }
+                              if (base && !enabled === (base.enabled !== false))
+                                delete next.enabled
+                              else next.enabled = !enabled
+                              void save(name, next)
+                            }}
+                          />
+                        </div>
                       </div>
-                    )}
-                  </>
-                )}
-              </li>
-            )
-          })}
-        </ul>
+                      {show && (
+                        <div className="mcp-line mcp-details">
+                          <span className="mcp-caption">
+                            {current && (
+                              <span>{mcpStatusLabel(current, t)}</span>
+                            )}
+                            {current?.protocolVersion &&
+                              ` · MCP ${current.protocolVersion}`}
+                            {check && (
+                              <small>
+                                {check.error ?? t("Check passed")} ·{" "}
+                                {new Date(check.at).toLocaleString()}
+                                {check.protocolVersion &&
+                                  ` · MCP ${check.protocolVersion}`}
+                              </small>
+                            )}
+                          </span>
+                          <div className="mcp-actions">
+                            {http && preset?.signIn !== false && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                aria-label={t(
+                                  authenticated
+                                    ? "Log out of {0}"
+                                    : "Log in to {0}",
+                                  name,
+                                )}
+                                disabled={
+                                  busy ||
+                                  (!authenticated && (!enabled || loginPending))
+                                }
+                                onClick={() =>
+                                  void perform(
+                                    name,
+                                    authenticated ? "logout" : "login",
+                                  )
+                                }
+                              >
+                                {authenticated ? t("Log out") : t("Log in")}
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={
+                                busy || !enabled || !!layer?.disabledReason
+                              }
+                              onClick={() => void perform(name, "check")}
+                            >
+                              {pending === `check:${name}`
+                                ? t("Connecting…")
+                                : t("Check connection")}
+                            </Button>
+                            {scope.sessionId && (
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={t("Reconnect {0}", name)}
+                                title={t("Reconnect")}
+                                disabled={busy || !enabled}
+                                onClick={() => void perform(name, "reconnect")}
+                              >
+                                <RefreshCw
+                                  ref={
+                                    pending === `reconnect:${name}`
+                                      ? spinActivityIcon
+                                      : undefined
+                                  }
+                                />
+                              </Button>
+                            )}
+                            {writable && !base && own && (
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                disabled={busy}
+                                aria-label={t("Edit {0}", name)}
+                                onClick={() => {
+                                  clear()
+                                  setEdit({ name, entry: own })
+                                }}
+                              >
+                                <Pencil />
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      {loginPending && (
+                        <p role="status">
+                          {t("Waiting for sign-in in your browser…")}
+                        </p>
+                      )}
+                      {current?.loginState === "failed" && (
+                        <p role="alert">
+                          {t("Sign-in failed. Try logging in again.")}
+                        </p>
+                      )}
+                      {show && current?.error && (
+                        <p role="alert">{current.error}</p>
+                      )}
+                      {show && (
+                        <>
+                          <McpTools
+                            key={JSON.stringify([
+                              entry.command,
+                              entry.args,
+                              entry.url,
+                              entry.cwd,
+                            ])}
+                            entry={entry}
+                            base={base}
+                            own={own ?? {}}
+                            catalog={current?.catalog}
+                            saving={!writable || busy}
+                            save={(next) => void save(name, next)}
+                            discover={async () => {
+                              try {
+                                return (
+                                  await client.request("mcp/discover", {
+                                    name,
+                                    ...scope,
+                                  })
+                                ).tools
+                              } finally {
+                                status.refresh()
+                              }
+                            }}
+                          />
+                          {override && writable && (
+                            <div className="mcp-inherit">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => void save(name, undefined)}
+                              >
+                                <Undo2 />
+                                {t("Restore inheritance")}
+                              </Button>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          )
+        })}
+      {!browsing && (
+        <section>
+          <h3 className="mcp-group">{t("Configuration file")}</h3>
+          <div className="mcp-line py-3">
+            <code className="mcp-path">{layer?.path}</code>
+            <ConfigFileButton
+              path={layer?.path}
+              root={local ? root : undefined}
+              disabled={!layer}
+            />
+            {!error && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("Reload settings")}
+                disabled={busy}
+                onClick={reload}
+              >
+                <RefreshCw />
+              </Button>
+            )}
+          </div>
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer">
+              {t("View configuration sources")}
+            </summary>
+            {layers?.map((item) => (
+              <p key={item.path}>
+                {t(
+                  item.source === "user"
+                    ? "User configuration"
+                    : "Project configuration",
+                )}{" "}
+                {item.disabledReason && t("Disabled")}{" "}
+                <code className="select-text">{item.path}</code>
+              </p>
+            ))}
+          </details>
+        </section>
       )}
       {!browsing && (
         <p className="mcp-note">
