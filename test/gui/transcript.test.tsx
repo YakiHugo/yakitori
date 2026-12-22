@@ -386,6 +386,41 @@ it.each([
   ).toBe(true)
 })
 
+it("keeps the opening prompt above its response when compaction finishes before input admission", () => {
+  const earlyActivity: ExecutionEntry = {
+    kind: "compaction",
+    itemId: "preflight",
+    turnId: "turn_1",
+    status: "completed",
+  }
+  const execution = {
+    ...useSessionStore.getState().execution,
+    activeTurnId: "turn_1",
+    turnTimings: { turn_1: { inputId: "input_1", startedAt: at } },
+    entries: [earlyActivity, ...entries.slice(0, 1)],
+  }
+  useSessionStore.setState({ execution })
+  const { container } = render(<Transcript />)
+  expect(container.textContent).toMatch(/First request.*Context compacted/s)
+
+  act(() =>
+    useSessionStore.setState({
+      execution: {
+        ...execution,
+        activeTurnId: undefined,
+        entries: [earlyActivity, ...entries],
+        turnTimings: {
+          turn_1: { ...execution.turnTimings.turn_1, completedAt: at },
+        },
+      },
+    }),
+  )
+  fireEvent.click(screen.getByRole("button", { name: /^Worked for/ }))
+  expect(container.textContent).toMatch(
+    /First request.*Context compacted.*Checking the implementation.*Final answer/s,
+  )
+})
+
 it("hides mid-turn compaction, tool media and earlier images when process activity is collapsed", () => {
   const inlineImage = {
     type: "image",
