@@ -349,6 +349,38 @@ describe("durable Turn execution contracts", () => {
     })
   })
 
+  it("starts a side chat from the parent's checkpoint and subsequent messages without replaying discarded output", async () => {
+    const provider = createFauxProvider([
+      { content: [{ type: "text", text: "discarded output ".repeat(1000) }] },
+      { content: [{ type: "text", text: "parent checkpoint" }] },
+      {
+        content: [{ type: "text", text: "newer answer" }],
+        usage: { inputTokens: 400, outputTokens: 10 },
+      },
+      { content: [{ type: "text", text: "side answer" }] },
+    ])
+    const runtime = await createRuntime(provider.stream)
+    const parent = await runtime.createThread()
+    await parent.startIfIdle(input("Prior request", "prior"))
+    expect((await throughTerminal(parent)).at(-1)?.type).toBe("turn.completed")
+    await parent.compact("checkpoint")
+    expect((await throughTerminal(parent)).at(-1)?.type).toBe("turn.completed")
+    await parent.startIfIdle(input("Continue", "later"))
+    expect((await throughTerminal(parent)).at(-1)?.type).toBe("turn.completed")
+
+    const side = await runtime.createSideThread(parent)
+    expect(side.snapshot().context.activeContextTokens).toBe(
+      parent.snapshot().context.activeContextTokens,
+    )
+    await side.startIfIdle(input("Side request", "side"))
+    expect((await throughTerminal(side)).at(-1)?.type).toBe("turn.completed")
+    const request = JSON.stringify(provider.requests.at(-1)?.messages)
+    expect(request).toContain("parent checkpoint")
+    expect(request).toContain("newer answer")
+    expect(request).toContain("Side request")
+    expect(request).not.toContain("discarded output")
+  })
+
   it("separates parent history and usage when a side chat reuses a turn ID", async () => {
     const provider = createFauxProvider([
       {

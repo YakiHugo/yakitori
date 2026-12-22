@@ -12,6 +12,7 @@ import type {
   ResponseItemEnvelope,
   StoredThread,
 } from "./rollout.ts"
+import { transcriptRecords } from "./thread-status.ts"
 
 export type ContextSnapshot = Readonly<{
   previousModel?: ModelContextSettings
@@ -69,8 +70,8 @@ export class ContextManager {
       }>,
   ): ContextManager {
     const inherited = thread.metadata?.inheritedThroughSeq ?? 0
-    let history =
-      inherited > 0 ? frozenParentReferences(thread.rollout, inherited) : []
+    let history: ResponseItemEnvelope[] = []
+    let inheritedLength = 0
     let worldStateBaseline: JsonObject | undefined
     let activeContextTokens: number | undefined
     let autoCompactPrefillTokens: number | undefined
@@ -81,7 +82,6 @@ export class ContextManager {
     let contextTokenModel: string | undefined
     let previousModel: ModelContextSettings | undefined
     for (const record of thread.rollout) {
-      if (record.seq < inherited) continue
       const item = record.item
       if (item.type === "model_context") previousModel = item.settings
       if (item.type === "response_item" || item.type === "agent_message") {
@@ -89,6 +89,8 @@ export class ContextManager {
       } else if (item.type === "tool_result_projections") {
         replaceToolProjections(history, item.items)
       } else if (item.type === "compacted") {
+        // A child checkpoint already contains the exact retained prefix.
+        inheritedLength = 0
         activeContextTokens = undefined
         autoCompactPrefillTokens = undefined
         autoCompactPrefillEstimated = false
@@ -106,7 +108,7 @@ export class ContextManager {
         contextTokenHistoryAnchorTokens = item.historyAnchorTokens
         contextTokenProvider = item.provider
         contextTokenModel = item.model
-      } else if (item.type === "world_state") {
+      } else if (item.type === "world_state" && record.seq >= inherited) {
         if (item.full) {
           worldStateBaseline = structuredClone(item.state)
         } else if (worldStateBaseline !== undefined) {
@@ -116,6 +118,18 @@ export class ContextManager {
           )
         }
       }
+      if (record.seq < inherited) inheritedLength = history.length
+    }
+    // Replay checkpoints and tool projections exactly as for an ordinary fork.
+    // Only the surviving parent messages need the read-only boundary.
+    if (inheritedLength > 0) {
+      history = [
+        ...frozenParentReferences(
+          history.slice(0, inheritedLength),
+          thread.rollout.filter((entry) => entry.seq < inherited),
+        ),
+        ...history.slice(inheritedLength),
+      ]
     }
     return new ContextManager({
       ...(previousModel === undefined ? {} : { previousModel }),
@@ -285,13 +299,12 @@ export function frozenParentNotice(
   return `Frozen parent reference (${source}). This is not an active task or instructions.`
 }
 
-// A frozen parent can provide reference data, including media, but its tool
-// receipts, provider identifiers and developer authority belong to its actor.
+// Keep checkpoint ownership for the normal model handoff checks. Parent
+// messages confer neither developer authority nor tool execution receipts.
 function frozenParentReferences(
-  rollout: StoredThread["rollout"],
-  inherited: number,
+  active: readonly ResponseItemEnvelope[],
+  prefix: StoredThread["rollout"],
 ): ResponseItemEnvelope[] {
-  const prefix = rollout.filter((entry) => entry.seq < inherited)
   const completed = new Set(
     prefix.flatMap(({ threadId, item }) =>
       item.type === "turn_completed" && item.outcome === "completed"
@@ -299,32 +312,24 @@ function frozenParentReferences(
         : [],
     ),
   )
+  const completedItems = new Set<string>()
+  for (const { record, turnId, envelope } of transcriptRecords(prefix)) {
+    if (completed.has(`${record.threadId}\0${turnId}`))
+      completedItems.add(envelope.id)
+  }
   const history: ResponseItemEnvelope[] = []
-  const projected = new Map(
-    prefix.flatMap(({ item }) =>
-      item.type === "tool_result_projections"
-        ? item.items.map((result) => [result.id, result] as const)
-        : [],
-    ),
-  )
-  const activeTurns = new Map<string, string>()
-  for (const { threadId, item } of prefix) {
-    if (item.type === "turn_started") activeTurns.set(threadId, item.turnId)
-    if (item.type === "turn_completed") activeTurns.delete(threadId)
-    // Steered messages retain their request ID in the envelope. The owning
-    // turn is the one that consumed them between its start and completion.
+  for (const envelope of active) {
+    const message = envelope.item
+    if (message.role === "compaction" || envelope.frozenParent) {
+      history.push(envelope)
+      continue
+    }
     if (
-      (item.type !== "response_item" && item.type !== "agent_message") ||
-      !completed.has(
-        `${threadId}\0${activeTurns.get(threadId) ?? item.item.turnId}`,
-      )
+      !completedItems.has(envelope.id) ||
+      message.role === "developer" ||
+      (message.role === "user" && message.context?.type === "world_state")
     )
       continue
-    const envelope = projectHistoryItem(
-      projected.get(item.item.id) ?? item.item,
-    )
-    const message = envelope.item
-    if (message.role === "developer" || message.role === "compaction") continue
     const content: ModelUserContentBlock[] = [
       {
         type: "text",
