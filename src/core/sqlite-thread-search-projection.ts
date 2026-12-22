@@ -137,13 +137,17 @@ export class SqliteThreadSearchProjection {
   searchThreadOccurrences(
     input: ThreadStoreOccurrenceSearchInput,
   ): ThreadStoreOccurrenceSearchResult | undefined {
-    if (
-      this.database
-        .prepare("SELECT 1 FROM projection_threads WHERE thread_id = ?")
-        .get(input.threadId) === undefined
-    ) {
-      return undefined
-    }
+    // Pane search follows placement. The transcript reader can still search
+    // the frozen prefix, and promotion exposes it without changing the index.
+    const thread = this.database
+      .prepare(`
+        SELECT CASE WHEN json_extract(metadata_json, '$.placement') = 'side'
+          THEN json_extract(metadata_json, '$.inheritedThroughSeq') END AS boundary
+        FROM projection_threads WHERE thread_id = ?
+      `)
+      .get(input.threadId)
+    if (!thread) return undefined
+    const fromSeq = input.visibleOnly ? Number(thread.boundary ?? 0) : 0
     let cursor =
       input.cursor === undefined
         ? undefined
@@ -153,11 +157,12 @@ export class SqliteThreadSearchProjection {
             input.searchTerm,
             input.toolActivity,
           )
+    if (cursor && cursor.seq < fromSeq) cursor = undefined
     let after: Readonly<{ seq: number; itemId: string }> | undefined
     const occurrences: ThreadSearchOccurrence[] = []
 
     for (;;) {
-      const row = this.#nextMatchingMessage(input, cursor, after)
+      const row = this.#nextMatchingMessage(input, cursor, after, fromSeq)
       if (row === undefined) return { occurrences }
       const firstOccurrence =
         cursor?.seq === row.seq && cursor.itemId === row.item_id
@@ -203,6 +208,7 @@ export class SqliteThreadSearchProjection {
     input: ThreadStoreOccurrenceSearchInput,
     cursor: OccurrenceCursor | undefined,
     after: Readonly<{ seq: number; itemId: string }> | undefined,
+    fromSeq: number,
   ): MessageRow | undefined {
     const kind = searchedKind(input.toolActivity)
     if (cursor !== undefined) {
@@ -245,11 +251,11 @@ export class SqliteThreadSearchProjection {
       .prepare(`
         SELECT seq, item_id, turn_id, text, result_item_id
         FROM search_messages
-        WHERE thread_id = ? AND ${kind} AND literal_match(text, ?) = 1
+        WHERE thread_id = ? AND seq >= ? AND ${kind} AND literal_match(text, ?) = 1
         ORDER BY seq ASC, item_id ASC
         LIMIT 1
       `)
-      .get(input.threadId, input.searchTerm) as MessageRow | undefined
+      .get(input.threadId, fromSeq, input.searchTerm) as MessageRow | undefined
   }
 
   #firstMatch(

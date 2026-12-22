@@ -105,6 +105,7 @@ export type ThreadStoreSearchResult = Readonly<{
 export type ThreadStoreOccurrenceSearchInput = Readonly<{
   threadId: string
   searchTerm: string
+  visibleOnly?: boolean
   toolActivity?: boolean
   cursor?: string
   limit: number
