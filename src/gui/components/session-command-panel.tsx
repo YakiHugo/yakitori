@@ -205,8 +205,8 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  {server.transport === "http" ? "HTTP" : t("Local process")} ·{" "}
-                  {mcpToolCount(server.toolCount, t)}
+                  {server.transport === "http" ? "HTTP" : t("Local process")}
+                  {server.catalog && ` · ${mcpToolCount(server.toolCount, t)}`}
                   {server.authenticated ? ` ${t("· Signed in")}` : ""}
                   {server.loginState === "pending"
                     ? ` ${t("· Sign-in pending")}`

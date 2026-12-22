@@ -61,6 +61,7 @@ test("edits server definitions and overrides only tool policy in the selected pr
       animations: "disabled",
     })
     await button("Global").click()
+    await button("Tools for witness").click()
     await button("Edit witness").click()
     await button("Delete").click()
     await button("Delete").click()
@@ -120,6 +121,7 @@ test("edits server definitions and overrides only tool policy in the selected pr
     expect(await readFile(userFile, "utf8")).toBe(external)
     await button("Cancel").click()
     await button("Reload settings").click()
+    await button("Tools for tasks").click()
     await button("Edit tasks").click()
     await page.getByLabel("Server URL").fill("https://tasks.example.org/v2")
     await button("Save").click()

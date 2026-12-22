@@ -34,7 +34,7 @@ export function McpTools({
   const [loaded, setLoaded] = useState<readonly McpToolSummary[]>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
-  const tools = catalog ?? loaded
+  const tools = loaded ?? catalog
   const names = new Map(tools?.map((tool) => [tool.name, tool.description]))
   for (const name of [
     ...(entry.enabled_tools ?? []),
@@ -122,30 +122,28 @@ export function McpTools({
           )}
         </p>
       )}
-      {!catalog && (
-        <div className="mcp-line">
-          <p>
-            {entry.enabled === false
-              ? t("Enable the server to discover tools.")
-              : entry.command
-                ? t("Discovery starts the configured local process.")
-                : t("Discovery connects to the saved server.")}
-          </p>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={pending || saving || entry.enabled === false}
-            onClick={() => void load()}
-          >
-            {pending
-              ? t("Connecting…")
-              : loaded
-                ? t("Refresh tools")
-                : t("Discover tools")}
-          </Button>
-        </div>
-      )}
+      <div className="mcp-line">
+        <p>
+          {entry.enabled === false
+            ? t("Enable the server to discover tools.")
+            : entry.command
+              ? t("Discovery starts the configured local process.")
+              : t("Discovery connects to the saved server.")}
+        </p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={pending || saving || entry.enabled === false}
+          onClick={() => void load()}
+        >
+          {pending
+            ? t("Connecting…")
+            : tools
+              ? t("Refresh tools")
+              : t("Discover tools")}
+        </Button>
+      </div>
       {error && <p role="alert">{error}</p>}
       {tools?.length === 0 && (
         <p>{t("This server did not report any tools.")}</p>

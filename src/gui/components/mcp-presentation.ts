@@ -7,12 +7,15 @@ const stateLabels = {
   ready: "Connected",
   stopped: "Stopped",
   failed: "Connection failed",
-  unconnected: "Not connected",
+  idle: "No active instance",
   connecting: "Connecting…",
 } as const
 
 export function mcpStatusLabel(server: McpServer, t: Translate) {
-  return t(server.enabled ? stateLabels[server.state] : "Disabled")
+  if (!server.enabled) return t("Disabled")
+  return server.needsLogin
+    ? t("Sign-in required")
+    : t(stateLabels[server.state])
 }
 
 export function mcpToolCount(count: number, t: Translate) {

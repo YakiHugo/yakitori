@@ -1,37 +1,8 @@
-.mcp-switcher {
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--border);
-}
-.mcp-views,
-.mcp-views button,
 .mcp-filters,
 .mcp-market-search,
 .mcp-service-line {
   display: flex;
   align-items: center;
-}
-.mcp-views {
-  gap: 22px;
-}
-.mcp-views button {
-  gap: 7px;
-  padding: 12px 0;
-  margin-bottom: -1px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--muted-foreground);
-  border-bottom: 2px solid transparent;
-}
-.mcp-views span {
-  border-radius: 6px;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  padding: 1px 6px;
-  background: var(--muted);
-}
-.mcp-views button[aria-pressed="true"] {
-  border-color: currentColor;
-  color: var(--foreground);
 }
 .mcp-market-search {
   color: var(--muted-foreground);
@@ -129,11 +100,6 @@
   text-align: center;
 }
 @container settings (width < 540px) {
-  .mcp-line.mcp-switcher {
-    flex-direction: column-reverse;
-    align-items: flex-start;
-    gap: 4px;
-  }
   .mcp-service {
     padding: 14px;
   }

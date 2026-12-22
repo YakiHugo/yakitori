@@ -23,9 +23,6 @@
   margin: 0 4px;
 }
 .mcp-tabs {
-  border-radius: 10px;
-  background: var(--muted);
-  padding: 3px;
   gap: 3px;
   max-width: 100%;
   flex-wrap: wrap;
@@ -41,14 +38,12 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.mcp-tabs svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
+.mcp-tabs span {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
 }
 .mcp-tabs button[aria-pressed="true"] {
-  background: var(--background);
-  box-shadow: 0 1px 4px #0002;
+  background: var(--muted);
   color: var(--foreground);
   font-weight: 500;
 }
@@ -84,26 +79,38 @@
 .mcp-trust:hover {
   text-decoration: underline;
 }
-.mcp-trust[data-trusted="true"],
-.mcp-caption [data-ready="true"] {
+.mcp-trust[data-trusted="true"] {
   color: light-dark(#15704e, #77daac);
   font-size: 12px;
 }
-.mcp-server {
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  margin-bottom: 12px;
-  overflow: hidden;
-  background: color-mix(in oklab, var(--foreground) 2.5%, var(--background));
+.mcp-group {
+  margin-top: 32px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 13px;
+  font-size: 14px;
+  font-weight: 500;
 }
-.mcp-server:has([aria-expanded="true"]) {
-  background: var(--background);
+.mcp-market-search.mcp-list-search {
+  margin: 0;
+  width: min(260px, 100%);
+  background: var(--muted);
+}
+.mcp-server {
+  border-bottom: 1px solid var(--border);
 }
 .mcp-header {
-  padding: 16px 12px 16px 18px;
+  padding: 12px 0;
+  flex-wrap: nowrap;
+}
+.mcp-header .mcp-actions {
+  flex-wrap: nowrap;
+  color: var(--muted-foreground);
+}
+.mcp-details {
+  padding: 0 0 12px;
 }
 .mcp-name {
-  min-width: min(210px, 100%);
+  min-width: 0;
   gap: 13px;
   text-align: left;
   flex: 1;
@@ -124,16 +131,6 @@
 }
 .mcp-caption {
   margin-top: 4px;
-}
-.mcp-caption span:before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  display: inline-block;
-  vertical-align: middle;
-  margin-right: 5px;
-  border-radius: 50%;
-  background: currentColor;
 }
 .mcp-note {
   align-items: flex-start;

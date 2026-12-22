@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { catalogFingerprint } from "./mcp-catalog.ts"
 import type { OAuthClientProvider } from "@modelcontextprotocol/client"
 import type { JsonObject, JsonValue } from "../../kernel/index.ts"
 import { destructiveMcpToolReason } from "../../protocol/permissions.ts"
@@ -46,8 +47,9 @@ export type McpConnectionManager = Readonly<{
   // optional_mcp_startup_grace). Required servers are already awaited by
   // update(); a required server reconnecting mid-session is awaited here.
   settleConnecting(timeoutMs: number, signal?: AbortSignal): Promise<void>
+  configured(name: string): McpServerConfig | undefined
   diagnostics(name: string): McpClient["diagnostics"] | undefined
-  reconnect(name: string): Promise<void>
+  reconnect(name: string, replacement?: McpServerConfig | null): Promise<void>
   subscribe(
     listener: (serverName: string, tools: readonly RuntimeTool[]) => void,
   ): () => void
@@ -525,12 +527,13 @@ export function createMcpConnectionManager(
       updateQueue = pending.catch(() => {})
       return pending
     },
+    configured: (name) => configuredServers.get(name),
     diagnostics: (name) => connections.get(name)?.client.diagnostics,
-    reconnect(name) {
+    reconnect(name, replacement) {
       const pending = updateQueue.then(async () => {
         if (closed) throw new Error("MCP connection manager is closed.")
-        const config = configuredServers.get(name)
-        if (config === undefined) return
+        const config =
+          replacement === undefined ? configuredServers.get(name) : replacement
         const timer = restartTimers.get(name)
         if (timer) clearTimeout(timer)
         restartTimers.delete(name)
@@ -548,6 +551,13 @@ export function createMcpConnectionManager(
           connections.delete(name)
           publish(name, [])
         }
+        failures.delete(name)
+        if (!config || config.enabled === false) {
+          configuredServers.delete(name)
+          notifyStatus()
+          return
+        }
+        configuredServers.set(name, config)
         await connect(name, config, fingerprint(config), generation)
       })
       updateQueue = pending.catch(() => {})
@@ -776,15 +786,6 @@ export function toolCatalog(
     for (const name of resourceOperations)
       if (!tools.has(name)) tools.set(name, { name })
   return [...tools.values()]
-}
-
-// The raw catalog remains valid while a changed filter awaits the next step.
-function catalogFingerprint(config: McpServerConfig) {
-  return fingerprint({
-    ...config,
-    enabledTools: undefined,
-    disabledTools: undefined,
-  })
 }
 
 function fingerprint(value: unknown): string {

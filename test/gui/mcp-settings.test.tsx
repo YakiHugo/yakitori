@@ -53,7 +53,7 @@ const docsServer = {
   name: "docs",
   transport: "http" as const,
   enabled: true,
-  state: "unconnected" as const,
+  state: "idle" as const,
   toolCount: 0,
   authenticated: false,
 }
@@ -284,6 +284,9 @@ it("opens OAuth in the existing URL handler and follows pending login to complet
   render(<McpSettings />)
   await act(async () => {})
   await act(async () =>
+    fireEvent.click(screen.getByRole("button", { name: "Tools for docs" })),
+  )
+  await act(async () =>
     fireEvent.click(screen.getByRole("button", { name: "Log in to docs" })),
   )
   expect(request).toHaveBeenCalledWith("mcp/login", {
@@ -333,9 +336,12 @@ it("refreshes after logout and reconnect without sending credentials", async () 
   })
   render(<McpSettings />)
   await user.click(
+    await screen.findByRole("button", { name: "Tools for docs" }),
+  )
+  await user.click(
     await screen.findByRole("button", { name: "Log out of docs" }),
   )
-  expect(await screen.findByText("Stopped")).toBeDefined()
+  expect((await screen.findAllByText("Stopped")).length).toBeGreaterThan(0)
   expect(request).toHaveBeenCalledWith("mcp/logout", {
     name: "docs",
     sessionId: "work",
@@ -368,11 +374,16 @@ it("reports failed browser opening and offers no login action for local processe
   openUrlTarget.mockRejectedValueOnce(new Error("Browser could not open"))
   render(<McpSettings />)
   await user.click(
+    await screen.findByRole("button", { name: "Tools for docs" }),
+  )
+  await user.click(
     await screen.findByRole("button", { name: "Log in to docs" }),
   )
   expect(await screen.findByText("docs: Browser could not open")).toBeDefined()
   expect(screen.queryByRole("button", { name: "Log in to local" })).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Tools for local" }))
+  expect(screen.queryByRole("button", { name: "Reconnect local" })).toBeNull()
   expect(
-    screen.getByRole("button", { name: "Reconnect local" }),
+    screen.getByRole("button", { name: "Check connection" }),
   ).toHaveProperty("disabled", true)
 })
