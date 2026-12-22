@@ -1,11 +1,14 @@
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
+import type { ObjectToolResult } from "../runtime/extensions/mcp-client.ts"
 import type {
   ComputerPreviewCatalog,
   ComputerPreviewFrame,
   ComputerPreviewTarget,
 } from "../protocol/computer-preview.ts"
 import { computerUseServerName } from "../protocol/connections.ts"
-import { McpClient, McpConnectionError } from "../runtime/extensions/mcp-client.ts"
+import {
+  McpClient,
+  McpConnectionError,
+} from "../runtime/extensions/mcp-client.ts"
 import {
   type ComputerUseDiscoveryOptions,
   computerInternalTool,
@@ -31,7 +34,10 @@ type PreviewConnection = {
   connectionId: number
   cancellation: AbortController
   client?: McpClient
-  calls?: Record<"observe" | "internal", ReturnType<McpClient["bindTool"]>>
+  calls?: Record<
+    "observe" | "internal",
+    ReturnType<McpClient["bindObjectTool"]>
+  >
   busy: boolean
   idle?: ReturnType<typeof setTimeout>
 }
@@ -44,7 +50,7 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-function structured(result: CallToolResult): Record<string, unknown> {
+function structured(result: ObjectToolResult): Record<string, unknown> {
   if (result.isError)
     throw new ComputerPreviewError(
       String(result.structuredContent?.message ?? "Native preview failed."),
@@ -74,7 +80,7 @@ export class ComputerPreviewService {
     owner: ComputerPreviewOwner,
     tool: "observe" | "internal",
     operation: (
-      call: ReturnType<McpClient["bindTool"]>,
+      call: ReturnType<McpClient["bindObjectTool"]>,
       signal: AbortSignal,
     ) => Promise<T>,
   ): Promise<T> {
@@ -144,8 +150,8 @@ export class ComputerPreviewService {
             "The native preview tools are unavailable.",
           )
         current.calls = {
-          internal: client.bindTool(internal),
-          observe: client.bindTool(observe),
+          internal: client.bindObjectTool(internal),
+          observe: client.bindObjectTool(observe),
         }
       }
       if (!current.calls)

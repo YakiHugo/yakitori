@@ -12,9 +12,9 @@ import { createHash, randomUUID } from "node:crypto"
 import type {
   ElicitRequest,
   ElicitResult,
-} from "@modelcontextprotocol/sdk/types.js"
-import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation"
-import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv"
+  JsonSchemaType,
+} from "@modelcontextprotocol/client"
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv"
 import type { ThreadStore } from "../core/thread-store.ts"
 import { createUserInput } from "../core/user-input.ts"
 import { parseUserQuestions } from "../protocol/user-interaction.ts"

@@ -89,7 +89,7 @@ function boundaryViolation(
   if (
     owner === "protocol" &&
     !target &&
-    !(name === "@modelcontextprotocol/sdk/types.js" && typeOnly)
+    !(name === "@modelcontextprotocol/client" && typeOnly)
   )
     return "Keep protocol definitions self-contained. The external MCP schema is a type-only import."
   if (

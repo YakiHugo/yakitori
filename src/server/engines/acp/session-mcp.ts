@@ -8,18 +8,13 @@ import {
 import { createServer, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Server } from "@modelcontextprotocol/sdk/server/index.js"
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import {
-  CallToolRequestSchema,
-  ErrorCode,
-  ListResourcesRequestSchema,
-  ListResourceTemplatesRequestSchema,
-  ListToolsRequestSchema,
-  McpError,
-  ReadResourceRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js"
+  ProtocolErrorCode,
+  ProtocolError,
+  Server,
+} from "@modelcontextprotocol/server"
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio"
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node"
 import { computerUseServerName } from "../../../protocol/connections.ts"
 import { parentHistoryTool } from "../../../protocol/engine.ts"
 import {
@@ -166,7 +161,7 @@ export async function openAcpSessionMcp(
           }
           const sessions = new Map<
             string,
-            { server: Server; transport: StreamableHTTPServerTransport }
+            { server: Server; transport: NodeStreamableHTTPServerTransport }
           >()
           return {
             name,
@@ -232,7 +227,7 @@ export async function openAcpSessionMcp(
           return
         }
         let initializedId: string | undefined
-        const transport = new StreamableHTTPServerTransport({
+        const transport = new NodeStreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
           onsessioninitialized: (id) => {
             initializedId = id
@@ -243,7 +238,7 @@ export async function openAcpSessionMcp(
           if (initializedId) endpoint.sessions.delete(initializedId)
           void server.close().catch(() => {})
         }
-        // SDK StreamableHTTPServerTransport and Transport disagree under exactOptionalPropertyTypes.
+        // SDK NodeStreamableHTTPServerTransport and Transport disagree under exactOptionalPropertyTypes.
         await server.connect(transport as Parameters<Server["connect"]>[0])
         try {
           await transport.handleRequest(req, res)
@@ -405,7 +400,7 @@ function createParentHistoryPeer(
       { name: parentHistoryTool, version: "1" },
       { capabilities: { tools: {} } },
     )
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    server.setRequestHandler("tools/list", async () => ({
       tools: [
         {
           name: parentHistoryTool,
@@ -434,72 +429,67 @@ function createParentHistoryPeer(
         },
       ],
     }))
-    server.setRequestHandler(
-      CallToolRequestSchema,
-      async ({ params }, extra) => {
-        signal.throwIfAborted()
-        const { itemId, attachmentId, offset, ...unexpected } =
-          params.arguments ?? {}
-        if (
-          params.name !== parentHistoryTool ||
-          Object.keys(unexpected).length > 0 ||
-          (itemId !== undefined && typeof itemId !== "string") ||
-          (attachmentId !== undefined &&
-            (typeof attachmentId !== "string" ||
-              itemId !== undefined ||
-              offset !== undefined)) ||
-          (offset !== undefined &&
-            (typeof offset !== "number" ||
-              !Number.isSafeInteger(offset) ||
-              offset < 0))
+    server.setRequestHandler("tools/call", async ({ params }, extra) => {
+      signal.throwIfAborted()
+      const { itemId, attachmentId, offset, ...unexpected } =
+        params.arguments ?? {}
+      if (
+        params.name !== parentHistoryTool ||
+        Object.keys(unexpected).length > 0 ||
+        (itemId !== undefined && typeof itemId !== "string") ||
+        (attachmentId !== undefined &&
+          (typeof attachmentId !== "string" ||
+            itemId !== undefined ||
+            offset !== undefined)) ||
+        (offset !== undefined &&
+          (typeof offset !== "number" ||
+            !Number.isSafeInteger(offset) ||
+            offset < 0))
+      )
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
+          "Invalid parent history request",
         )
-          throw new McpError(
-            ErrorCode.InvalidParams,
-            "Invalid parent history request",
-          )
-        if (attachmentId === undefined)
-          return {
-            content: [
-              { type: "text", text: read.readItem(itemId, offset ?? 0) },
-            ],
-          }
-        // Reserve room for the JSON-RPC envelope (including the caller's ID) and
-        // account for base64 expansion before reading any attachment bytes.
-        const envelopeBytes =
-          Buffer.byteLength(JSON.stringify(extra.requestId)) + 1024
-        const maxBytes = Math.max(
-          0,
-          Math.floor((MAX_MCP_STDIO_BUFFER_BYTES - envelopeBytes) / 4) * 3,
-        )
-        const attachment = await read.readAttachment(attachmentId, maxBytes)
-        signal.throwIfAborted()
-        extra.signal.throwIfAborted()
-        if ("error" in attachment)
-          return {
-            isError: true,
-            content: [{ type: "text", text: attachment.error }],
-          }
-        const base64 = attachment.bytes.toString("base64")
+      if (attachmentId === undefined)
         return {
-          content: [
-            attachment.mediaType === "application/pdf"
-              ? {
-                  type: "resource",
-                  resource: {
-                    uri: `yakitori://parent-attachment/${encodeURIComponent(attachmentId)}`,
-                    mimeType: attachment.mediaType,
-                    blob: base64,
-                  },
-                }
-              : {
-                  type: "image",
-                  mimeType: attachment.mediaType,
-                  data: base64,
-                },
-          ],
+          content: [{ type: "text", text: read.readItem(itemId, offset ?? 0) }],
         }
-      },
-    )
+      // Reserve room for the JSON-RPC envelope (including the caller's ID) and
+      // account for base64 expansion before reading any attachment bytes.
+      const envelopeBytes =
+        Buffer.byteLength(JSON.stringify(extra.mcpReq.id)) + 1024
+      const maxBytes = Math.max(
+        0,
+        Math.floor((MAX_MCP_STDIO_BUFFER_BYTES - envelopeBytes) / 4) * 3,
+      )
+      const attachment = await read.readAttachment(attachmentId, maxBytes)
+      signal.throwIfAborted()
+      extra.mcpReq.signal.throwIfAborted()
+      if ("error" in attachment)
+        return {
+          isError: true,
+          content: [{ type: "text", text: attachment.error }],
+        }
+      const base64 = attachment.bytes.toString("base64")
+      return {
+        content: [
+          attachment.mediaType === "application/pdf"
+            ? {
+                type: "resource",
+                resource: {
+                  uri: `yakitori://parent-attachment/${encodeURIComponent(attachmentId)}`,
+                  mimeType: attachment.mediaType,
+                  blob: base64,
+                },
+              }
+            : {
+                type: "image",
+                mimeType: attachment.mediaType,
+                data: base64,
+              },
+        ],
+      }
+    })
     return server
   }
   return createHostPeer(openServer, signal)
@@ -592,40 +582,47 @@ function createPeer(
         },
       },
     )
-    downstream.setRequestHandler(ListToolsRequestSchema, async (_, extra) => {
-      tools = (await client.listTools(extra.signal)).filter((tool) =>
+    downstream.setRequestHandler("tools/list", async (_, extra) => {
+      tools = (await client.listTools(extra.mcpReq.signal)).filter((tool) =>
         isMcpToolEnabled(config, tool.name),
       )
       return { tools }
     })
-    downstream.setRequestHandler(CallToolRequestSchema, ({ params }, extra) => {
+    downstream.setRequestHandler("tools/call", ({ params }, extra) => {
       const tool = tools.find((tool) => tool.name === params.name)
-      if (!tool) throw new McpError(ErrorCode.InvalidParams, "Unknown MCP tool")
+      if (!tool)
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
+          "Unknown MCP tool",
+        )
       const turnId = interaction?.currentTurn()
-      return client.bindTool(tool)(params.arguments ?? {}, extra.signal, {
-        workspaceRoot: cwd,
-        ...(turnId && { turnId }),
-        signal: extra.signal,
-      })
+      return client.bindTool(tool)(
+        params.arguments ?? {},
+        extra.mcpReq.signal,
+        {
+          workspaceRoot: cwd,
+          ...(turnId && { turnId }),
+          signal: extra.mcpReq.signal,
+        },
+      )
     })
     if (state.resources) {
-      downstream.setRequestHandler(
-        ListResourcesRequestSchema,
-        (request, extra) =>
-          client.listResources(request.params?.cursor, extra.signal),
+      downstream.setRequestHandler("resources/list", (request, extra) =>
+        client.listResources(request.params?.cursor, extra.mcpReq.signal),
       )
       downstream.setRequestHandler(
-        ListResourceTemplatesRequestSchema,
+        "resources/templates/list",
         (request, extra) =>
-          client.listResourceTemplates(request.params?.cursor, extra.signal),
+          client.listResourceTemplates(
+            request.params?.cursor,
+            extra.mcpReq.signal,
+          ),
       )
-      downstream.setRequestHandler(
-        ReadResourceRequestSchema,
-        (request, extra) =>
-          client.readResource(request.params.uri, {
-            workspaceRoot: cwd,
-            signal: extra.signal,
-          }),
+      downstream.setRequestHandler("resources/read", (request, extra) =>
+        client.readResource(request.params.uri, {
+          workspaceRoot: cwd,
+          signal: extra.mcpReq.signal,
+        }),
       )
     }
     servers.add(downstream)

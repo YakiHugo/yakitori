@@ -2,11 +2,11 @@ import { createHash } from "node:crypto"
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
+import type { OAuthClientProvider } from "@modelcontextprotocol/client"
 import { afterEach, expect, it, vi } from "vitest"
 
 const sdk = vi.hoisted(() => ({ auth: vi.fn() }))
-vi.mock("@modelcontextprotocol/sdk/client/auth.js", async (original) => ({
+vi.mock("@modelcontextprotocol/client", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   auth: sdk.auth,
 }))
