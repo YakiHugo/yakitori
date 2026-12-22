@@ -69,7 +69,6 @@ export function NativeConversationPane({
   active = true,
   side = false,
   scrollPosition,
-  beforeMessages,
   footerNotice,
   children,
   emptyState,
@@ -99,7 +98,6 @@ export function NativeConversationPane({
     NonNullable<Parameters<typeof usePinnedScroll>[2]>,
     "active"
   >
-  beforeMessages?: ReactNode
   footerNotice?: ReactNode
   children?: ReactNode
   emptyState?: ReactNode
@@ -433,19 +431,17 @@ export function NativeConversationPane({
           )
         }
         beforeMessages={
-          <>
-            {beforeMessages}
-            {side && historyBefore !== undefined && (
-              <button
-                type="button"
-                className="side-chat-history-toggle"
-                disabled={historyLoading}
-                onClick={() => requestEarlierHistory(true)}
-              >
-                {t("Load earlier messages")}
-              </button>
-            )}
-          </>
+          side &&
+          historyBefore !== undefined && (
+            <button
+              type="button"
+              className="side-chat-history-toggle"
+              disabled={historyLoading}
+              onClick={() => requestEarlierHistory(true)}
+            >
+              {t("Load earlier messages")}
+            </button>
+          )
         }
         overlay={
           sessionId && !loading ? (

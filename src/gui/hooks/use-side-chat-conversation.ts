@@ -42,15 +42,11 @@ export function useSideChatConversation({
   cwd,
   apiBase,
   active,
-  expanded,
-  revealInherited,
 }: Readonly<{
   tab: Extract<WorkspaceTab, { kind: "chat" }>
   cwd: string | undefined
   apiBase: string
   active: boolean
-  expanded: boolean
-  revealInherited(): void
 }>) {
   const { t } = useTranslation()
   const client = getAppRpcClient(apiBase)
@@ -61,8 +57,6 @@ export function useSideChatConversation({
     client,
     sourceSessionId ? sessionId : undefined,
     engineId,
-    expanded,
-    revealInherited,
   )
   const { native, external, engine, view, completionSeq } = session
   const [error, setError] = useState<string>()
@@ -379,7 +373,6 @@ export function useSideChatConversation({
         historyRevision: session.historyRevision,
         history: session.history,
         loadTurnActivity: session.loadTurnActivity,
-        canEditInput: (inputId: string) => session.ownInputIds.has(inputId),
         editBusy: submission.pending || reverting,
         onEditInput,
         model: selectedModel,
@@ -407,7 +400,6 @@ export function useSideChatConversation({
           }
         },
       }
-  const inheritedSummary = external?.session.inheritedContext?.summary
   return {
     pane,
     view,
@@ -416,8 +408,6 @@ export function useSideChatConversation({
       external?.session.cwd ??
       tab.origin?.cwd ??
       cwd,
-    inheritedSummary,
-    hasInheritedHistory: session.hasInheritedHistory || !!inheritedSummary,
     issue: error ?? submission.error ?? session.error,
     dismissIssue: () => {
       setError(undefined)

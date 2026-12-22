@@ -110,7 +110,10 @@ export function EngineConversation() {
     sessionId === undefined
       ? newSessionExcerpts
       : (state.draft.references ?? [])
-  const inheritedSummary = summary?.inheritedContext?.summary
+  const inheritedSummary =
+    summary?.placement === "side"
+      ? undefined
+      : summary?.inheritedContext?.summary
   const currentThread = () => {
     const current = useEngineStore.getState()
     if (
@@ -359,10 +362,14 @@ export function EngineConversation() {
         emptyState={sessionId === undefined ? <NewSessionWelcome /> : undefined}
         beforeMessages={
           inheritedSummary && (
-            <details>
-              <summary>{t("Show inherited conversation")}</summary>
-              <p className="whitespace-pre-wrap">{inheritedSummary}</p>
-            </details>
+            <section className="space-y-2 border-b pb-4 text-sm text-muted-foreground">
+              <h3 className="font-medium">
+                {t("Parent conversation summary")}
+              </h3>
+              <p className="whitespace-pre-wrap wrap-anywhere">
+                {inheritedSummary}
+              </p>
+            </section>
           )
         }
         footerNotice={

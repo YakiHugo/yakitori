@@ -94,6 +94,14 @@ it("reopens a side chat after restart and preserves inherited attachments after 
       expect(app.threadManager.getThread(sessionId)?.status).toBe("idle"),
     )
     expect(calls.at(-1)).not.toContain("spawn_agent")
+    const findAnswers = async () =>
+      value(
+        await app.handlers.searchSessionOccurrences({
+          sessionId,
+          searchTerm: "answer",
+        }),
+      ).data
+    expect((await findAnswers()).map((hit) => hit.turnId)).toEqual(["question"])
     expect(
       value(
         await app.handlers.searchSessions({ searchTerm: "sidechatuniqueterm" }),
@@ -122,6 +130,10 @@ it("reopens a side chat after restart and preserves inherited attachments after 
       }),
     ).toMatchObject({ ok: false })
     value(await app.handlers.promoteSession({ sessionId }))
+    expect((await findAnswers()).map((hit) => hit.turnId)).toEqual([
+      "parent",
+      "question",
+    ])
     expect(
       await app.handlers.deleteSession({
         sessionId,

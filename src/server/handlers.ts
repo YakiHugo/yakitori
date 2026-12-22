@@ -376,6 +376,7 @@ export function createThreadServerHandlers(
         const result = await options.store.searchThreadOccurrences({
           threadId: request.sessionId,
           searchTerm: request.searchTerm,
+          visibleOnly: true,
           ...(request.toolActivity ? { toolActivity: true } : {}),
           limit: request.limit,
           ...(storeCursor === undefined ? {} : { cursor: storeCursor }),

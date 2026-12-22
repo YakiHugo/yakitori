@@ -252,11 +252,7 @@ export function UserMessageCell({
   const storeBusy = useSessionStore((state) => state.busy)
   const busy = scope.editBusy ?? storeBusy
   const pending = entry.inputId === `pending_${entry.requestId}`
-  const editable =
-    capabilities.editable &&
-    !pending &&
-    !entry.steered &&
-    (scope.canEditInput?.(entry.inputId) ?? true)
+  const editable = capabilities.editable && !pending && !entry.steered
   const goalInputId = useSessionStore((state) =>
     state.selectedSession?.id === sessionId
       ? state.selectedSession?.goal?.inputId

@@ -20,7 +20,6 @@ export type ConversationScope = {
   workspaceRoot: string | undefined
   capabilities: ConversationCapabilities
   interactiveQuestions: boolean
-  canEditInput?(inputId: string): boolean
   editBusy?: boolean
   onEditInput?(inputId: string, content: InputContent): Promise<void>
   renderApproval?(
