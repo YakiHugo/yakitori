@@ -86,6 +86,7 @@ function groupEntries(
 ) {
   const blocks: (InputEntry | TurnEntries)[] = []
   const turns = new Map<string, TurnEntries>()
+  const turnsByInput = new Map<string, TurnEntries>()
   const questions = new Set<string>()
   const answerInputs = new Set<string>()
   const pending: InputEntry[] = []
@@ -103,13 +104,24 @@ function groupEntries(
       answerInputs.add(entry.inputId)
     }
     if (!("turnId" in entry)) {
-      if (
+      const optimistic =
         entry.kind === "user_input" &&
-        view.activeTurnId &&
-        view.activeTurnId !== entry.requestId &&
         entry.inputId === `pending_${entry.requestId}`
-      )
+      if (
+        optimistic &&
+        view.activeTurnId &&
+        view.activeTurnId !== entry.requestId
+      ) {
         pending.push(entry)
+        continue
+      }
+      // Preflight activity can precede admission of the prompt that opened
+      // this turn. Keep that prompt in front even when replaying older pages.
+      const started =
+        optimistic && entry.requestId
+          ? turns.get(entry.requestId)
+          : turnsByInput.get(entry.inputId)
+      if (started) blocks.splice(blocks.lastIndexOf(started), 0, entry)
       else blocks.push(entry)
       continue
     }
@@ -117,6 +129,8 @@ function groupEntries(
     if (!turn) {
       turn = { turnId: entry.turnId, entries: [] }
       turns.set(entry.turnId, turn)
+      const inputId = view.turnTimings[entry.turnId]?.inputId
+      if (inputId !== undefined) turnsByInput.set(inputId, turn)
       blocks.push(turn)
     }
     turn.entries.push(entry)
