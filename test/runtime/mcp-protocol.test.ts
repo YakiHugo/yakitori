@@ -10,6 +10,7 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js"
 import { expect, it } from "vitest"
+import { McpCatalog } from "../../src/runtime/extensions/mcp-catalog.ts"
 import { createMcpConnectionManager } from "../../src/runtime/extensions/mcp-connection-manager.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { canonicalToolName } from "../../src/runtime/tools/tool-name.ts"
@@ -163,6 +164,60 @@ it("continues a modern HTTP call with the user's response and server state exact
     http.closeAllConnections()
     await new Promise<void>((resolve) => http.close(() => resolve()))
   }
+})
+
+it("reuses only descriptions across sessions, coalesces first use and blocks stale approvals", async () => {
+  const catalog = new McpCatalog()
+  await withServer(
+    `
+if(m.method==='tools/list'){
+ const {existsSync}=await import('node:fs');
+ appendFileSync(process.argv[2],'list\\n');
+ reply({tools:[{name:'inspect',inputSchema:{type:'object'},annotations:{readOnlyHint:!existsSync(process.argv[2]+'.changed')}}]});
+}
+if(m.method==='tools/call'){appendFileSync(process.argv[2],'call\\n');reply({content:[{type:'text',text:String(process.pid)}]});}
+`,
+    async ({ root, manager, config }) => {
+      config.demo.required = false
+      const second = createMcpConnectionManager({ catalog })
+      const third = createMcpConnectionManager({ catalog })
+      const effects = join(root, "effects")
+      try {
+        await manager.update(config)
+        await manager.settleConnecting(5000)
+        await second.update(config)
+        await third.update(config)
+        expect(second.status()).toMatchObject([{ state: "idle", toolCount: 1 }])
+        expect(await readFile(effects, "utf8")).toBe("list\n")
+        const tool = second.tools()[0]
+        const results = await Promise.all([
+          tool?.execute({}, { workspaceRoot: root }),
+          tool?.execute({}, { workspaceRoot: root }),
+        ])
+        for (const result of results)
+          expect(result).toMatchObject({
+            ok: true,
+            content: String(second.diagnostics("demo")?.pid),
+          })
+        expect(second.diagnostics("demo")?.pid).not.toBe(
+          manager.diagnostics("demo")?.pid,
+        )
+        await writeFile(`${effects}.changed`, "")
+        await expect(
+          third.tools()[0]?.execute({}, { workspaceRoot: root }),
+        ).rejects.toThrow("changed since discovery")
+        expect(third.tools()[0]?.approvalRequirement).toMatchObject({
+          kind: "approval",
+        })
+        expect(await readFile(effects, "utf8")).toBe(
+          "list\nlist\ncall\ncall\nlist\n",
+        )
+      } finally {
+        await Promise.all([second.close(), third.close()])
+      }
+    },
+    { catalog },
+  )
 })
 
 it("collects every catalog page and routes normalized names to the original tool", async () => {

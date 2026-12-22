@@ -2,26 +2,36 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
+import { McpCatalog } from "../../src/runtime/extensions/mcp-catalog.ts"
 import { createMcpConnectionManager } from "../../src/runtime/extensions/mcp-connection-manager.ts"
 
 describe("MCP connection manager", () => {
-  it("cleans up the used connection once at turn end even after it is disabled", async () => {
+  it("starts a bundled tool once on first use and cleans up the original process even after it is disabled", async () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-mcp-cleanup-"))
     const script = join(root, "server.mjs")
     const calls = join(root, "calls.txt")
+    const descriptions = ["js", "turn_ended"].map((name) => ({
+      name,
+      inputSchema: { type: "object" as const },
+    }))
+    await writeFile(calls, "")
     await writeFile(
       script,
       [
         "import {appendFileSync} from 'node:fs';",
         "import readline from 'node:readline';",
+        `appendFileSync(${JSON.stringify(calls)},'start\\n');`,
         "readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);if(m.id===undefined)return;",
-        "let result={protocolVersion:m.params?.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}};",
-        "if(m.method==='tools/list')result={tools:['js','turn_ended'].map(name=>({name,inputSchema:{type:'object'}}))};",
+        "if(m.params?._meta?.['io.modelcontextprotocol/protocolVersion']!=='2026-07-28')process.exit(1);",
+        "let result={supportedVersions:['2026-07-28'],capabilities:{tools:{}},ttlMs:0,cacheScope:'private'};",
+        `if(m.method==='tools/list')result={tools:${JSON.stringify(descriptions)},ttlMs:0,cacheScope:'private'};`,
         `if(m.method==='tools/call'){appendFileSync(${JSON.stringify(calls)},m.params.name+'\\n');result={content:[{type:'text',text:'ok'}]};}`,
+        "result.resultType='complete';",
         "process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});",
       ].join("\n"),
     )
     const manager = createMcpConnectionManager({
+      catalog: new McpCatalog(async () => descriptions),
       turnEndTools: {
         computer: {
           name: "turn_ended",
@@ -39,19 +49,20 @@ describe("MCP connection manager", () => {
           command: process.execPath,
           args: [script],
           enabledTools: ["js"],
-          required: true,
         },
       })
       expect(manager.tools().map((tool) => tool.toolName.name)).toEqual(["js"])
       await manager.finishTurn()
+      expect(await readFile(calls, "utf8")).toBe("")
       const tool = manager.tools()[0]
       await tool?.execute({}, { workspaceRoot: root })
       await tool?.execute({}, { workspaceRoot: root })
+      const [live] = manager.tools()
       await manager.update({})
-      await tool?.dispose?.()
+      await live?.dispose?.()
       await manager.finishTurn()
       await manager.finishTurn()
-      expect(await readFile(calls, "utf8")).toBe("js\njs\nturn_ended\n")
+      expect(await readFile(calls, "utf8")).toBe("start\njs\njs\nturn_ended\n")
     } finally {
       await manager.close()
       await rm(root, { recursive: true, force: true })
