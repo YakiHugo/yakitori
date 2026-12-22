@@ -43,6 +43,7 @@ import {
   type ProviderRegistry,
 } from "../runtime/index.ts"
 import { modelRoutingRequirements } from "../runtime/models/model-routing-requirements.ts"
+import { McpCatalog } from "../runtime/extensions/mcp-catalog.ts"
 import { bundledComputerTools, enabledNativeComputer } from "./computer-use.ts"
 import type { AcpComputerOptions } from "./engines/acp/computer.ts"
 import { createSessionCollaboration } from "./session-collaboration.ts"
@@ -470,6 +471,7 @@ export async function createYakitoriApplication(
     engines = engineRegistry
     await engineRegistry.reload()
     const mcpManagers = new Map<string, McpConnectionManager>()
+    const mcpCatalog = new McpCatalog(bundledComputerTools)
     const desktopBrowser = options.desktopBrowser
       ? new BrowserControl(options.desktopBrowser, (change) =>
           broadcastNotification(browserOwnerChangedMethod, change),
@@ -639,6 +641,7 @@ export async function createYakitoriApplication(
       assetBaseUrl,
       approvalPolicy,
       mcpManagers,
+      mcpCatalog,
       sessionConfigurationPublishers,
       sessionTitle,
     })
@@ -776,6 +779,7 @@ export async function createYakitoriApplication(
     const mcp = createMcpService({
       oauth: mcpOAuth,
       managers: mcpManagers,
+      catalog: mcpCatalog,
       async activateSession(sessionId) {
         if ((await threadManager.resumeThread(sessionId)) !== undefined) return
         if (engineRegistry.sessionSummary(sessionId) !== undefined) return
