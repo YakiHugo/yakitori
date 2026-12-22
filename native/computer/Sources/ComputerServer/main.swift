@@ -46,9 +46,28 @@ DispatchQueue.global(qos: .userInitiated).async {
 }
 application.run()
 
+enum ComputerProtocol {
+    static let legacy = "2025-11-25"
+    static let modern = "2026-07-28"
+    static let info = ["name": "yakitori-computer", "version": "0.1.0"]
+    static let capabilities = ["tools": [String: Bool]()]
+    static let catalog: [String: Any] = ["tools": computerTools.map(\.data)]
+
+    static func complete(_ body: [String: Any], cacheable: Bool = false) -> [String: Any] {
+        var result = body
+        result["resultType"] = "complete"
+        if cacheable {
+            result["ttlMs"] = 0
+            result["cacheScope"] = "private"
+        }
+        return result
+    }
+}
+
 @MainActor final class Server {
     let computer = Computer()
-    var pending: [[String: Any]] = []
+    var pending: [(request: [String: Any], modern: Bool)] = []
+    var legacyInitialized = false
     var active: (id: String, task: Task<Void, Never>)?
     var closing = false
     var finishingShutdown = false
@@ -63,26 +82,53 @@ application.run()
             if method == "notifications/cancelled" {
                 let id = (request["params"] as? [String: Any])?["requestId"]
                 if let id, active?.id == requestID(id) { active?.task.cancel() }
-                pending.removeAll { requestID($0["id"]) == requestID(id) }
+                pending.removeAll { requestID($0.request["id"]) == requestID(id) }
                 return
             }
-            guard request["id"] != nil, !closing else { return }
-            if method != "tools/call" {
-                let result: [String: Any]
-                switch method {
-                case "initialize":
-                    result = ["protocolVersion": (request["params"] as? [String: Any])?["protocolVersion"] as? String ?? "2025-11-25", "capabilities": ["tools": [:]], "serverInfo": ["name": "yakitori-computer", "version": "0.1.0"]]
-                case "ping": result = [:]
-                case "tools/list": result = ["tools": computerTools.map(\.data)]
-                default:
-                    reply(["id": request["id"]!, "error": ["code": -32601, "message": "Unknown method."]])
+            guard let id = request["id"], !closing else { return }
+            if method == "initialize" {
+                legacyInitialized = true
+                reply(["id": id, "result": ["protocolVersion": ComputerProtocol.legacy,
+                    "capabilities": ComputerProtocol.capabilities, "serverInfo": ComputerProtocol.info]])
+                return
+            }
+            if method == "server/discover" {
+                reply(["id": id, "result": ComputerProtocol.complete([
+                    "supportedVersions": [ComputerProtocol.modern], "capabilities": ComputerProtocol.capabilities,
+                    "_meta": ["io.modelcontextprotocol/serverInfo": ComputerProtocol.info],
+                ], cacheable: true)])
+                return
+            }
+            let meta = (request["params"] as? [String: Any])?["_meta"] as? [String: Any]
+            let version = meta?["io.modelcontextprotocol/protocolVersion"] as? String
+            if let version, version != ComputerProtocol.modern {
+                reply(["id": id, "error": ["code": -32022, "message": "Unsupported protocol version.",
+                    "data": ["requested": version, "supported": [ComputerProtocol.modern]]]])
+                return
+            }
+            let modern = version != nil
+            if modern {
+                guard meta?["io.modelcontextprotocol/clientCapabilities"] is [String: Any],
+                      meta?["io.modelcontextprotocol/clientInfo"] is [String: Any] else {
+                    reply(["id": id, "error": ["code": -32602, "message": "Missing MCP client metadata."]])
                     return
                 }
-                reply(["id": request["id"]!, "result": result])
+            } else if !legacyInitialized && method != "ping" {
+                reply(["id": id, "error": ["code": -32600, "message": "Missing MCP protocol version or initialize."]])
                 return
             }
-            pending.append(request)
-            drain()
+            switch method {
+            case "ping":
+                reply(["id": id, "result": modern ? ComputerProtocol.complete([:]) : [:]])
+            case "tools/list":
+                let catalog = ComputerProtocol.catalog
+                reply(["id": id, "result": modern ? ComputerProtocol.complete(catalog, cacheable: true) : catalog])
+            case "tools/call":
+                pending.append((request, modern))
+                drain()
+            default:
+                reply(["id": id, "error": ["code": -32601, "message": "Unknown method."]])
+            }
         } catch {
             reply(["id": NSNull(), "error": ["code": -32700, "message": "Invalid JSON."]])
         }
@@ -90,7 +136,7 @@ application.run()
 
     func drain() {
         guard active == nil, !pending.isEmpty, !closing else { return }
-        let request = pending.removeFirst()
+        let (request, modern) = pending.removeFirst()
         let id = request["id"]!
         active = (requestID(id), Task { @MainActor in
             defer {
@@ -98,7 +144,9 @@ application.run()
                 if closing { finishShutdown() }
                 drain()
             }
+            var result: [String: Any]
             do {
+                try Task.checkCancellation()
                 let params = request["params"] as? [String: Any] ?? [:]
                 let name = params["name"] as? String
                 guard let tool = computerTools.first(where: { $0.name == name }) else {
@@ -109,21 +157,21 @@ application.run()
                       args.keys.allSatisfy({ $0 == "action" || tool.fields.contains($0) }) else {
                     throw ComputerFailure("invalid_arguments", "Action or fields do not belong to the selected computer tool.")
                 }
-                let result: [String: Any]
                 if action == "turn_ended" {
                     try await computer.reset()
                     result = ["content": [["type": "text", "text": "Computer state released."]]]
                 } else {
                     result = try await computer.execute(args)
                 }
-                reply(["id": id, "result": result])
             } catch {
                 let failure = error as? ComputerFailure
                 let code = error is CancellationError ? "cancelled" : failure?.code ?? "native_error"
                 let message = error is CancellationError ? "Computer operation stopped. An input may have partly completed; observe before continuing." : failure?.message ?? error.localizedDescription
                 let evidence = (failure?.evidence ?? [:]).merging(["code": code, "message": message]) { _, value in value }
-                reply(["id": id, "result": ["isError": true, "content": [["type": "text", "text": "\(code): \(message)"]], "structuredContent": evidence]])
+                result = ["isError": true, "content": [["type": "text", "text": "\(code): \(message)"]], "structuredContent": evidence]
             }
+            guard !Task.isCancelled else { return }
+            reply(["id": id, "result": modern ? ComputerProtocol.complete(result) : result])
         })
     }
 

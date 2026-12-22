@@ -109,6 +109,7 @@ async function waitForLaunchState(
 }
 try {
   const tools = await client.start()
+  assert.equal(client.diagnostics.protocolVersion, "2026-07-28")
   assert.deepEqual(
     tools.map((tool) => tool.name),
     ["observe", "input", "app", "internal"],
