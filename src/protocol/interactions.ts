@@ -1,4 +1,4 @@
-import type { ElicitRequest } from "@modelcontextprotocol/sdk/types.js"
+import type { ElicitRequest } from "@modelcontextprotocol/client"
 
 export type PendingElicitation = Readonly<{
   requestId: string

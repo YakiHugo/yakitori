@@ -1,4 +1,4 @@
-import type { ElicitResult } from "@modelcontextprotocol/sdk/types.js"
+import type { ElicitResult } from "@modelcontextprotocol/client"
 import { ExternalLink, MessageCircleQuestion } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import type { PendingElicitation } from "../../protocol/interactions.ts"

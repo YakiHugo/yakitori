@@ -64,7 +64,7 @@ async function readPermissions(applicationPath: string) {
       throw new Error("Computer helper is missing its internal tool")
     // Status reads existing grants. It never asks for permissions, captures a
     // screen, or performs computer input.
-    const status = await client.bindTool(internal)({ action: "status" })
+    const status = await client.bindObjectTool(internal)({ action: "status" })
     const value = status.structuredContent
     if (
       status.isError ||

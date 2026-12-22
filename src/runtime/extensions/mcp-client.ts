@@ -1,41 +1,37 @@
 import {
   type OAuthClientProvider,
   UnauthorizedError,
-} from "@modelcontextprotocol/sdk/client/auth.js"
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
-import {
+  Client,
   StreamableHTTPClientTransport,
-  StreamableHTTPError,
-} from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js"
-import {
+  SdkHttpError,
+  SdkError,
+  SdkErrorCode,
+  type Transport,
   type CallToolResult,
-  CallToolResultSchema,
   type ElicitRequest,
-  ElicitRequestSchema,
   type ElicitResult,
-  ErrorCode,
+  ProtocolErrorCode,
   type ListResourcesResult,
-  ListResourcesResultSchema,
   type ListResourceTemplatesResult,
-  ListResourceTemplatesResultSchema,
-  ListToolsResultSchema,
-  McpError,
+  ProtocolError,
   type ReadResourceResult,
-  ReadResourceResultSchema,
   type Tool,
-  ToolListChangedNotificationSchema,
-} from "@modelcontextprotocol/sdk/types.js"
-import type {
-  JsonSchemaType,
-  JsonSchemaValidator,
-} from "@modelcontextprotocol/sdk/validation"
-import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv"
+  type JsonSchemaType,
+  type JsonSchemaValidator,
+} from "@modelcontextprotocol/client"
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv"
 import { MAX_MCP_TIMEOUT_MS, type McpServerConfig } from "./mcp-config.ts"
 import type { ToolExecutionContext } from "../tools/types.ts"
 
 export type McpToolDescription = Tool
+export type ObjectToolResult = CallToolResult & {
+  structuredContent?: Record<string, unknown>
+}
+
+// The SDK probes subclasses in place. Spawning a disposable sibling would
+// run the configured command twice and consume its first-start side effects.
+class ManagedStdioTransport extends StdioClientTransport {}
 
 export type McpElicitationHandler = (
   request: Readonly<{
@@ -47,7 +43,7 @@ export type McpElicitationHandler = (
 ) => Promise<ElicitResult>
 
 // A response can satisfy the wire envelope and still violate the captured tool schema.
-export class McpOutputSchemaError extends McpError {}
+export class McpOutputSchemaError extends ProtocolError {}
 
 export class McpConnectionError extends Error {
   readonly code:
@@ -83,6 +79,21 @@ export class McpClient {
   readonly #config: McpServerConfig
   readonly #environment: NodeJS.ProcessEnv
   #running = false
+  #stdio?: StdioClientTransport
+  #startupMs = 0
+  #catalogExpiresAt = 0
+
+  get catalogExpiresAt() {
+    return this.#catalogExpiresAt
+  }
+
+  get diagnostics() {
+    return {
+      startupMs: this.#startupMs,
+      pid: this.#stdio?.pid,
+      protocolVersion: this.#client.getNegotiatedProtocolVersion(),
+    }
+  }
   #closing = false
   #close: Promise<void> | undefined
   #lastError: Error | undefined
@@ -118,13 +129,31 @@ export class McpClient {
     this.#environment = options.environment ?? process.env
     this.#client = new Client(
       { name: "yakitori", version: "0.0.0" },
-      options.onElicitation
-        ? { capabilities: { elicitation: { form: {}, url: {} } } }
-        : {},
+      {
+        // Leave legacy servers that ignore discovery half the startup
+        // budget to initialize and list their tools.
+        versionNegotiation: {
+          mode: "auto",
+          probe: {
+            timeoutMs: Math.ceil((config.startupTimeoutMs ?? 10_000) / 2),
+          },
+        },
+        inputRequired: { autoFulfill: true },
+        listChanged: {
+          tools: {
+            autoRefresh: false,
+            debounceMs: 0,
+            onChanged: onToolsChanged,
+          },
+        },
+        ...(options.onElicitation
+          ? { capabilities: { elicitation: { form: {}, url: {} } } }
+          : {}),
+      },
     )
     if (options.onElicitation) {
       this.#client.setRequestHandler(
-        ElicitRequestSchema,
+        "elicitation/create",
         async (request, extra) => {
           const params = request.params
           if (!options.onElicitation) return { action: "decline" }
@@ -147,7 +176,7 @@ export class McpClient {
             } = first
             context = shared
           }
-          const signals = [extra.signal, this.#lifetime.signal]
+          const signals = [extra.mcpReq.signal, this.#lifetime.signal]
           if (context?.signal) signals.push(context.signal)
           const signal = AbortSignal.any(signals)
           signal.throwIfAborted()
@@ -166,8 +195,8 @@ export class McpClient {
             )
             const validation = validate(result.content ?? {})
             if (!validation.valid)
-              throw new McpError(
-                ErrorCode.InvalidParams,
+              throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
                 `Invalid elicitation response: ${validation.errorMessage}`,
               )
           }
@@ -193,10 +222,6 @@ export class McpClient {
           }),
         )
     }
-    this.#client.setNotificationHandler(
-      ToolListChangedNotificationSchema,
-      onToolsChanged,
-    )
   }
 
   isRunning(): boolean {
@@ -217,7 +242,6 @@ export class McpClient {
           method: "resources/list",
           params: cursor === undefined ? {} : { cursor },
         },
-        ListResourcesResultSchema,
         {
           timeout: this.#config.toolTimeoutMs ?? 60_000,
           ...(signal === undefined ? {} : { signal }),
@@ -239,7 +263,6 @@ export class McpClient {
           method: "resources/templates/list",
           params: cursor === undefined ? {} : { cursor },
         },
-        ListResourceTemplatesResultSchema,
         {
           timeout: this.#config.toolTimeoutMs ?? 60_000,
           ...(signal === undefined ? {} : { signal }),
@@ -266,7 +289,6 @@ export class McpClient {
     try {
       return await this.#client.request(
         { method: "resources/read", params: { uri } },
-        ReadResourceResultSchema,
         {
           timeout: this.#config.toolTimeoutMs ?? 60_000,
           ...(context.signal === undefined ? {} : { signal: context.signal }),
@@ -282,6 +304,7 @@ export class McpClient {
   }
 
   async start(cancellation?: AbortSignal): Promise<readonly Tool[]> {
+    const started = performance.now()
     cancellation?.throwIfAborted()
     const config = this.#config
     for (const value of [config.startupTimeoutMs, config.toolTimeoutMs]) {
@@ -295,27 +318,56 @@ export class McpClient {
     }
     const timeout = config.startupTimeoutMs ?? 10_000
     const deadline = AbortSignal.timeout(timeout)
-    const signal =
-      cancellation === undefined
-        ? deadline
-        : AbortSignal.any([deadline, cancellation])
+    const signal = AbortSignal.any([
+      deadline,
+      this.#lifetime.signal,
+      ...(cancellation ? [cancellation] : []),
+    ])
     try {
       if ("command" in config) {
-        const transport = new StdioClientTransport({
-          command: config.command,
-          args: [...(config.args ?? [])],
-          ...(config.cwd === undefined ? {} : { cwd: config.cwd }),
-          env: Object.fromEntries(
-            Object.entries({ ...this.#environment, ...config.env }).filter(
-              (entry): entry is [string, string] => entry[1] !== undefined,
+        const createTransport = () =>
+          new ManagedStdioTransport({
+            command: config.command,
+            args: [...(config.args ?? [])],
+            ...(config.cwd === undefined ? {} : { cwd: config.cwd }),
+            env: Object.fromEntries(
+              Object.entries({ ...this.#environment, ...config.env }).filter(
+                (entry): entry is [string, string] => entry[1] !== undefined,
+              ),
             ),
-          ),
-          stderr: "pipe",
-          maxBufferSize: MAX_MCP_STDIO_BUFFER_BYTES,
-        })
-        // Drain stderr without exposing arbitrary server output as a protocol error.
-        transport.stderr?.on("data", () => {})
-        await this.#client.connect(transport, { signal, timeout })
+            stderr: "ignore",
+            maxBufferSize: MAX_MCP_STDIO_BUFFER_BYTES,
+          })
+        const transport = createTransport()
+        this.#stdio = transport
+        // During negotiation the transport hasn't been handed to Client yet.
+        const abort = () => void transport.close()
+        signal.addEventListener("abort", abort, { once: true })
+        try {
+          await this.#client.connect(transport, { signal, timeout })
+        } catch (error) {
+          signal.throwIfAborted()
+          // Some legacy servers exit on any pre-initialize message. Only this
+          // precise probe outcome allows a second spawn, never a tool failure.
+          if (
+            !(
+              error instanceof SdkError &&
+              error.code === SdkErrorCode.EraNegotiationFailed &&
+              error.message.includes(
+                "connection closed during the server/discover probe",
+              )
+            )
+          )
+            throw error
+          this.#stdio = createTransport()
+          await this.#client.connect(this.#stdio, {
+            signal,
+            timeout,
+            prior: { kind: "legacy" },
+          })
+        } finally {
+          signal.removeEventListener("abort", abort)
+        }
       } else {
         const headers = new Headers(config.httpHeaders)
         for (const [header, variable] of Object.entries(
@@ -345,8 +397,16 @@ export class McpClient {
               : { authProvider: this.#authProvider }),
             // Do not forward credentials or tool bodies to redirect destinations.
             fetch: async (input, init) => {
+              const initializing = isInitializationBody(init?.body)
               const response = await fetch(input, {
                 ...init,
+                ...(initializing
+                  ? {
+                      signal: init?.signal
+                        ? AbortSignal.any([init.signal, signal])
+                        : signal,
+                    }
+                  : {}),
                 redirect: "error",
               })
               // The SDK retries authenticated requests. Only initialization may
@@ -354,7 +414,7 @@ export class McpClient {
               // Inspect this request, not connection state: another parallel call
               // may already have retired the connection when this response arrives.
               if (response.status === 401 || response.status === 403) {
-                if (!this.#authProvider || !isInitializationBody(init?.body))
+                if (!this.#authProvider || !initializing)
                   throw new UnauthorizedError("MCP authentication is required.")
               }
               return response
@@ -366,13 +426,24 @@ export class McpClient {
         await this.#client.connect(transport as Transport, { signal, timeout })
       }
       this.#running = true
-      return await this.listTools(signal)
+      const tools = await this.listTools(signal)
+      this.#startupMs = Math.round(performance.now() - started)
+      return tools
     } catch (cause) {
       if (cause instanceof McpConnectionError) throw cause
       if (
+        (cause instanceof SdkError &&
+          cause.code === SdkErrorCode.EraNegotiationFailed) ||
+        (cause instanceof ProtocolError &&
+          cause.code === ProtocolErrorCode.UnsupportedProtocolVersion)
+      )
+        throw new McpConnectionError("MCP protocol negotiation failed.", {
+          cause,
+        })
+      if (
         cause instanceof UnauthorizedError ||
-        (cause instanceof StreamableHTTPError &&
-          (cause.code === 401 || cause.code === 403))
+        (cause instanceof SdkHttpError &&
+          (cause.status === 401 || cause.status === 403))
       )
         throw new McpConnectionError("MCP authentication is required.", {
           cause,
@@ -380,7 +451,8 @@ export class McpClient {
         })
       if (
         signal.aborted ||
-        (cause instanceof McpError && cause.code === ErrorCode.RequestTimeout)
+        (cause instanceof SdkError &&
+          cause.code === SdkErrorCode.RequestTimeout)
       )
         throw new McpConnectionError("MCP initialization timed out.", {
           cause,
@@ -401,6 +473,10 @@ export class McpClient {
   ): Promise<readonly Tool[]> {
     if (!this.#client.getServerCapabilities()?.tools) return []
     const tools: Tool[] = []
+    // Legacy catalogs are hints for this application lifetime. A modern
+    // server must opt into reuse. The least cacheable page wins.
+    const legacy = this.#client.getProtocolEra() === "legacy"
+    let expiresAt = Infinity
     const cursors = new Set<string>()
     let cursor: string | undefined
     for (let page = 0; page < MAX_CATALOG_PAGES; page++) {
@@ -410,7 +486,6 @@ export class McpClient {
           method: "tools/list",
           params: cursor === undefined ? {} : { cursor },
         },
-        ListToolsResultSchema,
         { signal },
       )
       if (result.tools.length > MAX_CATALOG_TOOLS - tools.length)
@@ -419,8 +494,16 @@ export class McpClient {
           { code: "catalog_invalid" },
         )
       tools.push(...result.tools)
+      if (!legacy)
+        expiresAt = Math.min(
+          expiresAt,
+          Date.now() + (typeof result.ttlMs === "number" ? result.ttlMs : 0),
+        )
       cursor = result.nextCursor
-      if (cursor === undefined) return tools
+      if (cursor === undefined) {
+        this.#catalogExpiresAt = expiresAt
+        return tools
+      }
       if (Buffer.byteLength(cursor) > MAX_CURSOR_BYTES || cursors.has(cursor))
         throw new McpConnectionError(
           "MCP catalog returned an oversized or repeated cursor.",
@@ -432,6 +515,27 @@ export class McpClient {
       "MCP catalog exceeds the host pagination safety boundary.",
       { code: "catalog_invalid" },
     )
+  }
+
+  // The native computer contract only permits objects. Generic MCP 2026 tools
+  // may also return arrays and primitives, so validate at this boundary.
+  bindObjectTool(tool: Tool) {
+    const call = this.bindTool(tool)
+    return async (
+      ...args: Parameters<typeof call>
+    ): Promise<ObjectToolResult> => {
+      const result = await call(...args)
+      const value = result.structuredContent
+      if (
+        value !== undefined &&
+        (!value || typeof value !== "object" || Array.isArray(value))
+      )
+        throw new McpOutputSchemaError(
+          ProtocolErrorCode.InvalidParams,
+          "Expected an MCP result object.",
+        )
+      return result as ObjectToolResult
+    }
   }
 
   // Like Codex PreparedMcpCall, each RuntimeTool owns its invocation metadata.
@@ -464,13 +568,13 @@ export class McpClient {
     return async (input, signal, context) => {
       signal?.throwIfAborted()
       if (requiresTask)
-        throw new McpError(
-          ErrorCode.InvalidRequest,
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidRequest,
           `MCP tool ${name} requires task-based execution, which is not supported.`,
         )
       if (typeof input !== "object" || input === null || Array.isArray(input))
-        throw new McpError(
-          ErrorCode.InvalidParams,
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
           "MCP tool arguments must be an object.",
         )
       // A failed side-effecting call is never automatically replayed.
@@ -492,7 +596,6 @@ export class McpClient {
             method: "tools/call",
             params: { name, arguments: input as Record<string, unknown> },
           },
-          CallToolResultSchema,
           {
             timeout: this.#config.toolTimeoutMs ?? 60_000,
             ...(signal === undefined ? {} : { signal }),
@@ -508,14 +611,14 @@ export class McpClient {
       if (validate !== undefined) {
         if (result.structuredContent === undefined && !result.isError)
           throw new McpOutputSchemaError(
-            ErrorCode.InvalidRequest,
+            ProtocolErrorCode.InvalidRequest,
             `MCP tool ${name} did not return its declared structured output.`,
           )
         if (result.structuredContent !== undefined) {
           const validation = validate(result.structuredContent)
           if (!validation.valid)
             throw new McpOutputSchemaError(
-              ErrorCode.InvalidParams,
+              ProtocolErrorCode.InvalidParams,
               `MCP tool ${name} returned invalid structured output: ${validation.errorMessage}`,
             )
         }
@@ -535,8 +638,8 @@ export class McpClient {
   handleRequestFailure(cause: unknown): void {
     const authentication =
       cause instanceof UnauthorizedError ||
-      (cause instanceof StreamableHTTPError &&
-        (cause.code === 401 || cause.code === 403))
+      (cause instanceof SdkHttpError &&
+        (cause.status === 401 || cause.status === 403))
     if (!this.#running || (!authentication && !isDisconnected(cause))) return
     this.#running = false
     this.#onExit(
@@ -563,7 +666,7 @@ function isInitializationBody(body: unknown): boolean {
       typeof message === "object" &&
       message !== null &&
       "method" in message &&
-      message.method === "initialize"
+      (message.method === "initialize" || message.method === "server/discover")
     )
   } catch (error) {
     if (error instanceof SyntaxError) return false
@@ -572,15 +675,15 @@ function isInitializationBody(body: unknown): boolean {
 }
 
 function isDisconnected(error: unknown): boolean {
-  if (error instanceof McpError)
-    return error.code === ErrorCode.ConnectionClosed
-  if (error instanceof StreamableHTTPError)
+  if (error instanceof SdkHttpError)
     return (
-      error.code === 404 ||
-      error.code === 408 ||
-      error.code === 429 ||
-      (error.code !== undefined && error.code >= 500)
+      error.status === 404 ||
+      error.status === 408 ||
+      error.status === 429 ||
+      error.status >= 500
     )
+  if (error instanceof SdkError)
+    return error.code === SdkErrorCode.ConnectionClosed
   if (error instanceof TypeError && error.message === "fetch failed")
     return true
   if (error instanceof Error && "code" in error)

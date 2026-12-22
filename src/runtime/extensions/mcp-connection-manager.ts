@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
+import type { OAuthClientProvider } from "@modelcontextprotocol/client"
 import type { JsonObject, JsonValue } from "../../kernel/index.ts"
 import { destructiveMcpToolReason } from "../../protocol/permissions.ts"
 import {
@@ -46,6 +46,7 @@ export type McpConnectionManager = Readonly<{
   // optional_mcp_startup_grace). Required servers are already awaited by
   // update(); a required server reconnecting mid-session is awaited here.
   settleConnecting(timeoutMs: number, signal?: AbortSignal): Promise<void>
+  diagnostics(name: string): McpClient["diagnostics"] | undefined
   reconnect(name: string): Promise<void>
   subscribe(
     listener: (serverName: string, tools: readonly RuntimeTool[]) => void,
@@ -524,6 +525,7 @@ export function createMcpConnectionManager(
       updateQueue = pending.catch(() => {})
       return pending
     },
+    diagnostics: (name) => connections.get(name)?.client.diagnostics,
     reconnect(name) {
       const pending = updateQueue.then(async () => {
         if (closed) throw new Error("MCP connection manager is closed.")

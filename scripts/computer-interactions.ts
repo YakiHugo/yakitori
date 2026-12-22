@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import type { McpClient } from "../src/runtime/extensions/mcp-client.ts"
 
-type Control = ReturnType<McpClient["bindTool"]>
+type Control = ReturnType<McpClient["bindObjectTool"]>
 type Result = Awaited<ReturnType<Control>>
 type Element = {
   element: number

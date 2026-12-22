@@ -11,12 +11,12 @@ const run = promisify(execFile)
 export function bindComputerFixture(
   client: McpClient,
   tools: Awaited<ReturnType<McpClient["start"]>>,
-): ReturnType<McpClient["bindTool"]> {
-  const routes = new Map<string, ReturnType<McpClient["bindTool"]>>()
+): ReturnType<McpClient["bindObjectTool"]> {
+  const routes = new Map<string, ReturnType<McpClient["bindObjectTool"]>>()
   for (const tool of tools) {
     const schema = tool.inputSchema.properties?.action as { enum?: string[] }
     assert(Array.isArray(schema?.enum), `Missing action list for ${tool.name}`)
-    const call = client.bindTool(tool)
+    const call = client.bindObjectTool(tool)
     for (const action of schema.enum) {
       assert(!routes.has(action), `Duplicate fixture action: ${action}`)
       routes.set(action, call)

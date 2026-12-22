@@ -121,7 +121,7 @@ try {
   )
   const observe = tools.find((tool) => tool.name === "observe")
   assert(observe)
-  const refused = await client.bindTool(observe)({
+  const refused = await client.bindObjectTool(observe)({
     action: "clipboard",
     clipboard_action: "clear",
   })

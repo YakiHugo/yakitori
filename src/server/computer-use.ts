@@ -399,7 +399,7 @@ async function probeComputerUse(
         "The computer service did not advertise its desktop tools and internal control.",
         { code: "catalog_invalid" },
       )
-    const result = await client.bindTool(internal)({
+    const result = await client.bindObjectTool(internal)({
       action: requestPermissions ? "permissions" : "status",
     })
     const permissions = result.structuredContent

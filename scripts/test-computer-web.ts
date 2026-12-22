@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { isDeepStrictEqual, parseArgs } from "node:util"
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
+import type { ObjectToolResult } from "../src/runtime/extensions/mcp-client.ts"
 import { McpClient } from "../src/runtime/extensions/mcp-client.ts"
 import {
   bindComputerFixture,
@@ -652,7 +652,7 @@ try {
               })
             try {
               for (let step = 0; step < 4; step++) {
-                const [moved, frame]: [CallToolResult, CallToolResult] =
+                const [moved, frame]: [ObjectToolResult, ObjectToolResult] =
                   await Promise.all([
                     move(
                       identity.frame.x + (step % 2) * 8,
@@ -753,7 +753,10 @@ try {
                 "Foreground text input must retain the complete text",
               )
               if (readback === "unavailable") {
-                assert.equal(typed.structuredContent?.readback_matched, undefined)
+                assert.equal(
+                  typed.structuredContent?.readback_matched,
+                  undefined,
+                )
                 assert.equal(typed.structuredContent?.observed_value, undefined)
               } else {
                 assert.equal(readback, "mismatch")
