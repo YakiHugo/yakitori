@@ -599,7 +599,7 @@ it("shows engine context and configures the bound side chat only while idle", as
   expect(calls("engineSession/configure")).toHaveLength(2)
 })
 
-it("edits own native side-chat messages via session/revert while keeping inherited turns read-only", async () => {
+it("keeps inherited turns out of the side pane across edits and history resets", async () => {
   const tab = useWorkspaceStore.getState().tabs[0]
   if (!tab) throw new Error("Missing tab")
   useWorkspaceStore.getState().bindSideChat(tab.id, child)
@@ -748,12 +748,8 @@ it("edits own native side-chat messages via session/revert while keeping inherit
   )
 
   const user = userEvent.setup()
-  // Expand inherited turns to verify inherited messages stay read-only.
-  await user.click(
-    screen.getByRole("button", { name: "Show inherited conversation" }),
-  )
-  expect(screen.getByText("Parent question")).toBeDefined()
-  expect(screen.getByText("Parent conclusion")).toBeDefined()
+  expect(screen.queryByText("Parent question")).toBeNull()
+  expect(screen.queryByText("Parent conclusion")).toBeNull()
 
   // Main session busy state must not disable side-chat message editing.
   const editButtons = screen.getAllByRole("button", {
@@ -806,4 +802,6 @@ it("edits own native side-chat messages via session/revert while keeping inherit
   expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull()
   expect(screen.getByText("Refined side question")).toBeDefined()
   expect(screen.getByText("Updated conclusion")).toBeDefined()
+  expect(screen.queryByText("Parent question")).toBeNull()
+  expect(screen.queryByText("Parent conclusion")).toBeNull()
 })

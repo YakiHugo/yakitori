@@ -1305,10 +1305,8 @@ test("an ACP side command sends to its own conversation and reopens from its par
     await expect(
       side.getByRole("region", { name: "Response", exact: true }),
     ).toContainText("opaque:allow/once")
-    await side
-      .getByRole("button", { name: "Show inherited conversation" })
-      .click()
-    await expect(side.getByText(/Parent question/)).toBeVisible()
+    await expect(side.getByText("Show inherited conversation")).toHaveCount(0)
+    await expect(side.getByText(/Parent question/)).toHaveCount(0)
     await page
       .getByRole("button", { name: /^Close (Side chat|permission)$/i })
       .click()
@@ -1325,6 +1323,22 @@ test("an ACP side command sends to its own conversation and reopens from its par
     await expect(
       side.getByRole("region", { name: "Response", exact: true }),
     ).toContainText("opaque:allow/once")
+    await page
+      .getByRole("tablist", { name: "Workspace views" })
+      .getByRole("tab", { selected: true })
+      .click({ button: "right" })
+    await page
+      .getByRole("menuitem", { name: "Move to main conversations" })
+      .click()
+    const promoted = page.getByRole("main")
+    await expect(promoted.getByText(/user: Parent question/)).toBeVisible()
+    await expect(
+      promoted.getByRole("region", { name: "Response", exact: true }),
+    ).toContainText("opaque:allow/once")
+    await page.screenshot({
+      path: testInfo.outputPath("promoted-acp.png"),
+      animations: "disabled",
+    })
   } finally {
     await server?.stop()
     await environment.cleanup()
@@ -1442,15 +1456,7 @@ test("side chat history survives closing, reopening and promotion", async ({
     expect(sideSession).not.toBe(
       await mainSource.getAttribute("data-context-session-id"),
     )
-    await side
-      .getByRole("button", { name: "Show inherited conversation" })
-      .click()
-    await expect(
-      side.getByText("Hello from faux.", { exact: true }),
-    ).toHaveCount(2)
-    await expect(
-      side.getByRole("button", { name: "Edit & resubmit" }),
-    ).toHaveCount(1)
+    await expect(side.getByText("Show inherited conversation")).toHaveCount(0)
     await page
       .getByRole("button", { name: "Close Side chat", exact: true })
       .click()
@@ -1465,15 +1471,23 @@ test("side chat history survives closing, reopening and promotion", async ({
     await history
       .getByRole("button", { name: "Side chat", exact: true })
       .click()
-    await expect(
-      side.getByText("Hello from faux.", { exact: true }),
-    ).toHaveCount(2)
+    await expect(sideResponse).toHaveCount(1)
     await side
-      .getByRole("button", { name: "Hide inherited conversation" })
+      .getByRole("textbox", { name: "Message side chat" })
+      .fill("Follow up")
+    await side.getByRole("button", { name: "Send side chat message" }).click()
+    await expect(sideResponse).toHaveCount(2)
+    await side.getByRole("button", { name: "Edit & resubmit" }).nth(1).click()
+    await replaceInlineEditText(page, "Revised follow-up")
+    await side
+      .locator(".conversation-inline-edit")
+      .getByRole("button", { name: "Send", exact: true })
       .click()
-    await expect(
-      side.getByText("Hello from faux.", { exact: true }),
-    ).toHaveCount(1)
+    await expect(side.locator(".message-bubble")).toHaveText([
+      "Explain the response",
+      "Revised follow-up",
+    ])
+    await expect(sideResponse).toHaveCount(2)
     await page
       .getByRole("tablist", { name: "Workspace views" })
       .getByRole("tab", { selected: true })
@@ -1484,12 +1498,11 @@ test("side chat history survives closing, reopening and promotion", async ({
     await expect(
       page.getByRole("complementary", { name: "Workspace", exact: true }),
     ).toBeHidden()
-    await expect(
-      page
-        .getByRole("main")
-        .getByRole("paragraph")
-        .filter({ hasText: "Explain the response" }),
-    ).toBeVisible()
+    await expect(page.getByRole("main").locator(".message-bubble")).toHaveText([
+      "Check the CI smoke flow.",
+      "Explain the response",
+      "Revised follow-up",
+    ])
     expect(errors).toEqual([])
   } finally {
     try {
