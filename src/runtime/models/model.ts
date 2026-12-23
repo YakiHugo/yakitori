@@ -86,6 +86,7 @@ export type ModelWireApi =
 
 export type ToolWireProtocol =
   | "anthropic_deferred"
+  | "gemini_deferred"
   | "eager"
   | "meta_dispatch"
   | "openai_deferred"

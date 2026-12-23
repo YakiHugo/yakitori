@@ -64,6 +64,11 @@ export function resolveProviderBackend(
       tools: {
         supportsCustomTools: false,
         ...protocol?.capabilities?.tools,
+        // Tool retrieval is a v1beta-only Interactions feature.
+        ...(id === "gemini/gemini_interactions" &&
+        new URL(configuration.baseURL).pathname.replace(/\/$/, "") === "/v1beta"
+          ? { nativeDeferredProtocol: "gemini_deferred" }
+          : {}),
       },
     },
     responseProfile: protocol?.responseProfile ?? openAIResponsesProfile,
