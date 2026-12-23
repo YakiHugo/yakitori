@@ -21,6 +21,7 @@ export type ConversationScope = {
   capabilities: ConversationCapabilities
   interactiveQuestions: boolean
   editBusy?: boolean
+  renderTurnActions?(turnId: string): ReactNode
   onEditInput?(inputId: string, content: InputContent): Promise<void>
   renderApproval?(
     entry: Extract<ExecutionEntry, { kind: "permission" }>,

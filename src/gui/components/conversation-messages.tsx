@@ -377,8 +377,14 @@ const TurnBlock = memo(
     replies: readonly QuestionReply[] | undefined
   }>) {
     const { t } = useTranslation()
-    const { threadId, sessionId, apiBase, loadTurnActivity, focusItemId } =
-      useConversationScope()
+    const {
+      threadId,
+      sessionId,
+      apiBase,
+      loadTurnActivity,
+      focusItemId,
+      renderTurnActions,
+    } = useConversationScope()
     const focused =
       focusItemId !== undefined &&
       entries.some((entry) =>
@@ -887,7 +893,9 @@ const TurnBlock = memo(
             <ResponseActions
               text={visibleAnswer.text}
               at={timing?.completedAt ?? visibleAnswer.at}
-            />
+            >
+              {renderTurnActions?.(turnId)}
+            </ResponseActions>
           ) : null}
         </section>
       </ComputerActivityContext.Provider>

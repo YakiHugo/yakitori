@@ -81,7 +81,7 @@ function AccountUsagePopover({
   const id = useId()
 
   const externalEngines = engines.filter(
-    (engine) => engine.kind === "acp" && engine.available,
+    (engine) => engine.kind !== "native" && engine.available,
   )
 
   const currentTarget = resolveExistingTarget(target, accounts, externalEngines)

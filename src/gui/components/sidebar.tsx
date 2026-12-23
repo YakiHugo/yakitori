@@ -321,7 +321,7 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
             {
               label: t("New session"),
               icon: <SquarePen size={15} />,
-              ...(engines.some((engine) => engine.kind === "acp")
+              ...(engines.some((engine) => engine.kind !== "native")
                 ? {
                     items: engines.map((engine) => ({
                       id: engine.id,
