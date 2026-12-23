@@ -230,13 +230,16 @@ export const zhCNSettings = {
   "Sign-in required": "需要登录",
   "Scanning…": "正在检测…",
   Rescan: "重新检测",
-  "Only known commands on PATH are checked. Connect runs the shown command and saves it if the ACP check passes.":
-    "只在 PATH 中查找支持的命令。点击「接入」才会运行下方命令，ACP 验证通过后自动保存。",
+  "Scanning only checks PATH. Connect tries the direct connection first, then ACP if needed. Only a verified connection is saved.":
+    "检测时只查找 PATH。点击「接入」后优先直连，必要时自动尝试 ACP，只保存验证通过的连接。",
+  Direct: "直连",
+  "Fallback: {0}": "备用命令：{0}",
+  "Previous connections": "原有连接",
+  "Previous connections · Used by existing sessions":
+    "原有连接 · 已有会话继续使用",
+  "Update connection": "更新连接",
   "Could not read the login shell. Only the app’s PATH was checked.":
     "无法读取登录 Shell 的环境，仅检查了应用的 PATH。",
-  "CLI found. The {0} adapter is required.":
-    "已找到命令行工具，还需安装 {0} 适配器。",
-  "Adapter guide": "适配器安装指南",
   "Could not connect to {0}: {1}": "无法接入 {0}：{1}",
   "Connect {0}": "接入 {0}",
   Connect: "接入",
@@ -245,7 +248,6 @@ export const zhCNSettings = {
   "Installation guides": "安装指南",
   "ACP Registry": "ACP 引擎目录",
   "Browse ACP Registry": "浏览 ACP 引擎目录",
-  "Find adapter": "查找适配器",
   "Search engines and adapters": "搜索引擎和适配器",
   "Checking the registry…": "正在查询引擎目录…",
   "Check for updates": "检查更新",

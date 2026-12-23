@@ -169,8 +169,34 @@ known names on PATH without running candidates, installing packages or saving
 settings. Use **Rescan** after installing an engine or changing your login
 shell's PATH.
 
+Each product has one **Connect** action. Yakitori checks the direct interface
+first and tries an installed ACP fallback only if the direct handshake fails.
+Only the verified command is saved. A failed turn, login or configuration
+write never sends your message through a second engine.
+
+| Engine | Preferred connection | ACP fallback |
+| --- | --- | --- |
+| Codex | `codex app-server` | `codex-acp` |
+| OpenCode | `opencode serve` on authenticated loopback | `opencode acp` |
+| Claude Code | `claude` with bidirectional stream JSON | `claude-agent-acp` |
+| Pi | `pi --mode rpc` | `pi-acp` |
+
+Use **Update connection** on an existing standard ACP entry to verify the
+direct CLI. New conversations and favorites then use the direct connection.
+Existing sessions keep their original engine and remain accessible under
+**Previous connections**. Custom arguments and environments can select
+different accounts or policies and remain independent.
+
+The external CLI owns the tools and its permission policy. Yakitori forwards
+supported approvals for one-time decisions. Pi only asks for confirmation
+when a Pi extension requests it. These direct connections support text,
+streaming, model selection, interruption and continuing local conversations.
+OpenCode also imports session history. Its HTTP adapter checks the 1.x API
+and requires password authentication. Tested locally with OpenCode 1.15.10,
+Claude Code 2.1.318 and Pi 1.11.0.
+
 **Codex** connects directly to `codex app-server` over stdio.
-Sign in using the Codex CLI first. The CLI
+Sign in using the Codex CLI first. Connect verifies the protocol only. The CLI
 owns its configuration, sandbox, tools and threads. Use **Session history** to
 open an existing thread. On a completed reply, **Fork from here** starts a new
 conversation through that turn. **Start a side chat from here** uses the same
@@ -191,12 +217,11 @@ command = "codex"
 args = ["app-server"]
 ```
 
-Other supported direct connections include `opencode-http` (`opencode`), `claude-stream-json` (`claude`), `pi-rpc` (`pi`).
-Omit `args` to use the default command arguments.
-
-For ACP connections, `agy acp`, `cursor-agent acp`, `gemini --acp` and `opencode acp`
-run directly. Claude Code, Codex and Pi need `claude-agent-acp`, `codex-acp` and `pi-acp`
-respectively. Use **Add manually** for other commands or additional accounts.
+The other direct protocol values are `opencode-http`, `claude-stream-json`
+and `pi-rpc`. Omit `args` to use the default command arguments.
+Entries without `protocol` use ACP. Antigravity, Cursor, Gemini CLI and Grok
+Build expose ACP directly through `agy acp`, `cursor-agent acp`, `gemini --acp`
+and `grok agent stdio`. Use **Add manually** for additional ACP commands.
 
 **Browse ACP Registry** fetches the public index on demand. For these seven
 engines, **Install and verify** installs a private copy under `acp-engines/`

@@ -32,8 +32,9 @@ export type AcpEngineSettings = Readonly<{
   enabled?: boolean
 }>
 
-// Neither a launch entry nor a CLI proves ACP support.
+// Discovery never runs a command. Only Connect probes these in order.
 export type LocalEngineCandidate = Readonly<{
+  protocol?: DirectEngineProtocol
   templateId: string
   suggestedId: string
   label: string
@@ -41,7 +42,8 @@ export type LocalEngineCandidate = Readonly<{
   args: readonly string[]
   guideUrl: string
   executable?: string
-  cliPath?: string
+  fallback?: Readonly<{ executable: string; args: readonly string[] }>
+  upgradeFrom?: string
 }>
 
 export type EngineDiscovery = Readonly<{

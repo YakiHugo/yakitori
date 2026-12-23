@@ -458,7 +458,7 @@ createInterface({input: process.stdin}).on("line", line => {
   }
 })
 
-test("distinguishes a CLI from its adapter, rejects a failed handshake and retries after installation", async ({
+test("offers one product, verifies fallback, and moves new conversations to the verified direct connection", async ({
   page,
 }) => {
   const environment = await createSmokeEnvironment()
@@ -480,11 +480,16 @@ test("distinguishes a CLI from its adapter, rejects a failed handshake and retri
     await page.goto(server.url)
     await page.getByRole("button", { name: "Settings", exact: true }).click()
     await page.getByRole("button", { name: "Engines", exact: true }).click()
-    const connect = page.getByRole("button", { name: "Connect Codex" })
+    const connect = page.getByRole("button", {
+      name: "Connect Codex",
+      exact: true,
+    })
+    await expect(connect).toBeEnabled()
     await expect(
-      page.getByText("CLI found. The codex-acp adapter is required."),
-    ).toBeVisible()
-    await expect(connect).toHaveCount(0)
+      page.getByRole("button", { name: /^Connect Codex/ }),
+    ).toHaveCount(1)
+    const cli = join(bin, "codex")
+    await writeFile(cli, "#!/bin/sh\necho 'unsupported CLI' >&2\nexit 1\n")
     const adapter = join(bin, "codex-acp")
     await writeFile(adapter, "#!/bin/sh\necho 'adapter failed' >&2\nexit 1\n", {
       mode: 0o700,
@@ -492,6 +497,7 @@ test("distinguishes a CLI from its adapter, rejects a failed handshake and retri
     await page.getByRole("button", { name: "Rescan" }).click()
     await expect(page.getByText(adapter)).toBeVisible()
     await connect.click()
+    await expect(page.getByRole("alert")).toContainText("unsupported CLI")
     await expect(page.getByRole("alert")).toContainText("adapter failed")
     const enable = page.getByRole("switch", { name: "Enable Codex" })
     await expect(enable).toHaveCount(0)
@@ -506,6 +512,21 @@ test("distinguishes a CLI from its adapter, rejects a failed handshake and retri
       .getByRole("button", { name: "Refresh models and settings" })
       .click()
     await expect(page.getByText("Models ready")).toBeVisible()
+    await writeFile(
+      cli,
+      `#!/bin/sh\nexec "${process.execPath}" "${resolve("test/fixtures/codex-app-server.mjs")}"\n`,
+    )
+    await page.getByRole("button", { name: "Update connection" }).click()
+    await expect(
+      page.getByText("Previous connections · Used by existing sessions"),
+    ).toBeVisible()
+    await expect(
+      page.getByRole("button", { name: "Codex", exact: true }),
+    ).toHaveCount(1)
+    await expect(connect).toHaveCount(0)
+    expect(
+      await readFile(join(environment.root, "home", "config.toml"), "utf8"),
+    ).toContain("codex-app-server")
   } finally {
     await server?.stop()
     await environment.cleanup()
@@ -571,10 +592,10 @@ fs.writeFileSync("node_modules/.bin/codex-acp",${JSON.stringify(`#!/bin/sh\nexec
     await page.goto(server.url)
     await page.getByRole("button", { name: "Settings", exact: true }).click()
     await page.getByRole("button", { name: "Engines", exact: true }).click()
-    await page.getByRole("button", { name: "Find adapter" }).click()
+    await page.getByRole("button", { name: "Browse ACP Registry" }).click()
     const dialog = page.getByRole("dialog", { name: "ACP Registry" })
     const search = dialog.getByRole("searchbox")
-    await expect(search).toHaveValue("Codex")
+    await search.fill("Codex")
     const install = dialog.getByRole("button", {
       name: "Install Codex and verify ACP",
     })
@@ -594,7 +615,10 @@ fs.writeFileSync("node_modules/.bin/codex-acp",${JSON.stringify(`#!/bin/sh\nexec
       .click()
     await expect(dialog.getByText("Managed by Yakitori · 1.3.0")).toBeVisible()
     await page.keyboard.press("Escape")
-    const connect = page.getByRole("button", { name: "Connect Codex" })
+    const connect = page.getByRole("button", {
+      name: "Connect Codex",
+      exact: true,
+    })
     await expect(connect).toBeEnabled()
     await expect(
       page.getByRole("switch", { name: "Enable Codex" }),
@@ -608,9 +632,8 @@ fs.writeFileSync("node_modules/.bin/codex-acp",${JSON.stringify(`#!/bin/sh\nexec
     await uninstall.click()
     await expect(dialog.getByText("Uninstalled Codex.")).toBeVisible()
     await page.keyboard.press("Escape")
-    await expect(
-      page.getByRole("button", { name: "Find adapter" }),
-    ).toBeVisible()
+    await expect(connect).toBeEnabled()
+    await expect(page.getByText(/Fallback: .*codex-acp/)).toHaveCount(0)
     expect(await readFile(join(bin, "codex"), "utf8")).toBe(original)
   } finally {
     await server?.stop()

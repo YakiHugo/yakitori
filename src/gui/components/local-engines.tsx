@@ -12,25 +12,16 @@ import { EngineIcon } from "./engine-icon.tsx"
 import { EnginePackages } from "./engine-packages.tsx"
 import { Button } from "./ui/button.tsx"
 
-export function LocalEngines({
-  apiBase,
-  revision,
-  disabled,
-  onConnect,
-  onManual,
-}: Readonly<{
-  apiBase: string
-  revision: number
-  disabled: boolean
-  onConnect(candidate: LocalEngineCandidate): Promise<void>
-  onManual(): void
-}>) {
+export function useLocalEngines(
+  apiBase: string,
+  revision: number,
+  onConnect: (candidate: LocalEngineCandidate) => Promise<void>,
+) {
   const { t } = useTranslation()
   const client = getAppRpcClient(apiBase)
   const [discovery, setDiscovery] = useState<EngineDiscovery>()
   const [scanning, setScanning] = useState(false)
   const [connecting, setConnecting] = useState<string>()
-  const [registry, setRegistry] = useState<string>()
   const [error, setError] = useState<string>()
   const request = useRef(0)
   const scan = useCallback(
@@ -81,12 +72,51 @@ export function LocalEngines({
     }
   }
 
-  const found = discovery?.candidates
-    .filter((item) => item.executable || item.cliPath)
-    .sort((a, b) => Number(!!b.executable) - Number(!!a.executable))
-  const missing = discovery?.candidates.filter(
-    (item) => !item.executable && !item.cliPath,
+  function update(result: EngineDiscovery) {
+    request.current++
+    setDiscovery(result)
+    setScanning(false)
+    setError(undefined)
+  }
+  return {
+    apiBase,
+    discovery,
+    scanning,
+    connecting,
+    connect,
+    scan,
+    error,
+    setError,
+    update,
+  }
+}
+
+export function LocalEngines({
+  local,
+  disabled,
+  onManual,
+}: Readonly<{
+  local: ReturnType<typeof useLocalEngines>
+  disabled: boolean
+  onManual(): void
+}>) {
+  const { t } = useTranslation()
+  const {
+    apiBase,
+    discovery,
+    scanning,
+    connecting,
+    connect,
+    scan,
+    error,
+    setError,
+    update,
+  } = local
+  const [registry, setRegistry] = useState<string>()
+  const found = discovery?.candidates.filter(
+    (item) => item.executable && !item.upgradeFrom,
   )
+  const missing = discovery?.candidates.filter((item) => !item.executable)
   const guide = (url: string, label: string) => (
     <Button
       type="button"
@@ -122,7 +152,7 @@ export function LocalEngines({
       </div>
       <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
         {t(
-          "Only known commands on PATH are checked. Connect runs the shown command and saves it if the ACP check passes.",
+          "Scanning only checks PATH. Connect tries the direct connection first, then ACP if needed. Only a verified connection is saved.",
         )}
       </p>
       {error && (
@@ -149,50 +179,48 @@ export function LocalEngines({
                   engine={{
                     id: candidate.templateId,
                     label: candidate.label,
-                    kind: "acp",
+                    kind: candidate.protocol ?? "acp",
                   }}
                   className="[--engine-icon-size:24px]"
                 />
                 <div className="min-w-0">
                   <h4>{candidate.label}</h4>
-                  <p className="break-all">
+                  <p
+                    className="break-all"
+                    title={[candidate.executable, ...candidate.args].join(" ")}
+                  >
+                    {candidate.protocol ? t("Direct") : "ACP"} ·{" "}
                     <code>
-                      {candidate.executable
-                        ? [candidate.executable, ...candidate.args].join(" ")
-                        : candidate.cliPath}
+                      {[
+                        candidate.executable,
+                        ...(candidate.protocol ? [] : candidate.args),
+                      ].join(" ")}
                     </code>
                   </p>
-                  {!candidate.executable && (
-                    <p>
+                  {candidate.fallback && (
+                    <p className="break-all">
                       {t(
-                        "CLI found. The {0} adapter is required.",
-                        candidate.command,
+                        "Fallback: {0}",
+                        [
+                          candidate.fallback.executable,
+                          ...candidate.fallback.args,
+                        ].join(" "),
                       )}
                     </p>
                   )}
                 </div>
               </div>
-              {candidate.executable ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  aria-label={t("Connect {0}", candidate.label)}
-                  disabled={disabled || scanning || !!connecting}
-                  onClick={() => void connect(candidate)}
-                >
-                  {connecting === candidate.templateId
-                    ? t("Connecting…")
-                    : t("Connect")}
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setRegistry(candidate.label)}
-                >
-                  {t("Find adapter")}
-                </Button>
-              )}
+              <Button
+                type="button"
+                size="sm"
+                aria-label={t("Connect {0}", candidate.label)}
+                disabled={disabled || scanning || !!connecting}
+                onClick={() => void connect(candidate)}
+              >
+                {connecting === candidate.templateId
+                  ? t("Connecting…")
+                  : t("Connect")}
+              </Button>
             </li>
           ))}
         </ul>
@@ -218,16 +246,6 @@ export function LocalEngines({
                 {guide(item.guideUrl, item.label)}
               </span>
             ))}
-            {found
-              ?.filter((item) => !item.executable)
-              .map((item) => (
-                <span key={item.templateId}>
-                  {guide(
-                    item.guideUrl,
-                    `${item.label} · ${t("Adapter guide")}`,
-                  )}
-                </span>
-              ))}
           </div>
         </details>
         <Button
@@ -247,12 +265,7 @@ export function LocalEngines({
           query={registry}
           installed={discovery?.installed ?? []}
           disabled={disabled || scanning || !!connecting}
-          onChange={(result) => {
-            request.current++
-            setDiscovery(result)
-            setScanning(false)
-            setError(undefined)
-          }}
+          onChange={update}
           onClose={() => setRegistry(undefined)}
         />
       )}
