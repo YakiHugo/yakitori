@@ -18,11 +18,12 @@ import { refreshExternalSearch } from "../../src/server/external-session-search.
 import { EngineHistory } from "../../src/server/engine-history.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
 import { afterEach, describe, expect, it } from "vitest"
-import type {
-  EngineAdapter,
-  EngineBinding,
-  EngineEvent,
-  EngineInput,
+import {
+  type EngineAdapter,
+  type EngineBinding,
+  type EngineEvent,
+  type EngineInput,
+  EngineTimeoutError,
 } from "../../src/server/engines/engine.ts"
 import {
   createExternalSessionService,
@@ -1455,5 +1456,75 @@ it("acknowledges unknown receipts explicitly and auto-acknowledges interrupted t
     ).toBe(true)
   } finally {
     await verified.close()
+  }
+})
+
+it("clears uncommitted creation intent so a timed-out bind or initial configure can be retried with the same requestId", async () => {
+  const database = await databasePath()
+  const fixture = testEngine()
+  let bindAttempts = 0
+  let configureAttempts = 0
+  const released: Array<{ appSessionId: string; destroy: boolean }> = []
+  fixture.engine.bind = async (input) => {
+    bindAttempts += 1
+    if (!input.engineSessionId) input.recordIntent?.()
+    if (bindAttempts === 1)
+      throw new EngineTimeoutError(
+        "ACP session/new timed out. Its outcome is unknown.",
+      )
+    return {
+      appSessionId: input.appSessionId,
+      cwd: input.cwd,
+      engineId: fixture.engine.id,
+      engineSessionId: `external-${bindAttempts}`,
+    }
+  }
+  fixture.engine.configure = async () => {
+    configureAttempts += 1
+    if (configureAttempts === 1)
+      throw new EngineTimeoutError(
+        "ACP session/set_config_option timed out. Its outcome is unknown.",
+      )
+    return true
+  }
+  fixture.engine.releaseBinding = async (binding, destroy = false) => {
+    released.push({ appSessionId: binding.appSessionId, destroy })
+  }
+  const service = createExternalSessionService({
+    database,
+    engine: fixture.engine,
+  })
+  try {
+    await expect(
+      service.create({ cwd: "/project", requestId: "req-bind-timeout" }),
+    ).rejects.toThrow(EngineTimeoutError)
+    expect(service.list()).toEqual([])
+
+    const afterBindRetry = await service.create({
+      cwd: "/project",
+      requestId: "req-bind-timeout",
+    })
+    expect(afterBindRetry.binding.engineSessionId).toBe("external-2")
+
+    await expect(
+      service.create({
+        cwd: "/project",
+        requestId: "req-config-timeout",
+        config: [{ configId: "thought_level", value: "deep", explicit: true }],
+      }),
+    ).rejects.toThrow(EngineTimeoutError)
+    expect(released).toEqual([
+      expect.objectContaining({ destroy: false }),
+    ])
+    expect(service.list().map((entry) => entry.id)).toEqual([afterBindRetry.id])
+
+    const afterConfigRetry = await service.create({
+      cwd: "/project",
+      requestId: "req-config-timeout",
+      config: [{ configId: "thought_level", value: "deep", explicit: true }],
+    })
+    expect(afterConfigRetry.binding.engineSessionId).toBe("external-4")
+  } finally {
+    await service.close()
   }
 })

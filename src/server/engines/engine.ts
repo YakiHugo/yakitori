@@ -146,6 +146,7 @@ export type EnginePermissionResponse = Readonly<{
 
 export class EngineSessionStateError extends Error {}
 export class EngineNotReadyError extends EngineSessionStateError {}
+export class EngineTimeoutError extends EngineSessionStateError {}
 export class EngineConfigUnavailableError extends EngineSessionStateError {
   readonly configId: string
   readonly value: string
