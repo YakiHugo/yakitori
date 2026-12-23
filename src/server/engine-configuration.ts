@@ -43,6 +43,7 @@ export function parseAcpEngineSettings(
   if (
     protocol !== undefined &&
     protocol !== "codex-app-server" &&
+    protocol !== "claude-stream-json" &&
     protocol !== "opencode-http"
   )
     throw new ConfigurationError(`Unsupported engine protocol at ${keyPath}.`, {

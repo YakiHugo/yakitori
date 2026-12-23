@@ -56,6 +56,7 @@ import {
 } from "./engines/acp/stdio.ts"
 import { probeAcpConnection } from "./engines/acp/probe.ts"
 import { createCodexEngine } from "./engines/codex/adapter.ts"
+import { createCliEngine } from "./engines/cli/adapter.ts"
 import { createOpenCodeEngine } from "./engines/opencode/adapter.ts"
 import type { Launch } from "./engines/direct.ts"
 import { probeCodexConnection } from "./engines/codex/protocol.ts"
@@ -97,7 +98,9 @@ function directAdapter(
   launch: Launch,
 ) {
   if (protocol === "opencode-http") return createOpenCodeEngine(id, launch)
-  return createCodexEngine(id, () => launch())
+  if (protocol === "codex-app-server")
+    return createCodexEngine(id, () => launch())
+  return createCliEngine(id, protocol, launch)
 }
 
 const unavailableCapabilities = {

@@ -75,6 +75,21 @@ export const engineTemplates: readonly EngineTemplate[] = [
   },
   {
     templateId: "claude-code",
+    direct: {
+      protocol: "claude-stream-json",
+      command: "claude",
+      args: [
+        "-p",
+        "--verbose",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--include-partial-messages",
+        "--permission-prompt-tool",
+        "stdio",
+      ],
+    },
     registryId: "claude-acp",
     npm: "@agentclientprotocol/claude-agent-acp",
     label: "Claude Code",
