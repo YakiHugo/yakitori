@@ -243,13 +243,8 @@ export function applyChunks(
       }
       replacement.push({ text, ending: preferredEnding })
     }
-    if (oldLines.length === 0) {
-      const previous =
-        index > writtenThrough ? lines.at(-1) : parts.at(-1)?.at(-1)
-      if (previous !== undefined && previous.ending === "") {
-        previous.ending = preferredEnding
-      }
-    } else if (
+    if (
+      oldLines.length > 0 &&
       index + oldLines.length === lines.length &&
       replacement.length > 0 &&
       patchLines.at(-1)?.startsWith("+") === true
@@ -264,8 +259,14 @@ export function applyChunks(
     writtenThrough = cursor
   }
   parts.push(lines.slice(writtenThrough))
+  // A retained EOF line may precede an addition in this or a later hunk.
   return parts
-    .map((part) => part.map((line) => `${line.text}${line.ending}`).join(""))
+    .flat()
+    .map(
+      (line, index, result) =>
+        line.text +
+        (line.ending || (index === result.length - 1 ? "" : preferredEnding)),
+    )
     .join("")
 }
 

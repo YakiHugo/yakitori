@@ -419,6 +419,28 @@ EOF`,
     )
   })
 
+  it.each([
+    "\n",
+    "\r\n",
+  ])("separates additions from unterminated context with %j", async (ending) => {
+    const workspaceRoot = await temporaryDirectory()
+    const file = join(workspaceRoot, "demo.js")
+    await writeFile(file, `start()${ending}// comment`)
+    const result = await createApplyPatchTool().execute(
+      `*** Begin Patch
+*** Update File: demo.js
+@@
+ // comment
++run()
+*** End Patch`,
+      { workspaceRoot },
+    )
+    expect(result.ok).toBe(true)
+    expect(await readFile(file, "utf8")).toBe(
+      `start()${ending}// comment${ending}run()`,
+    )
+  })
+
   it("preserves mixed line endings and accepts padded markers", async () => {
     const root = await temporaryDirectory()
     await writeFile(join(root, "mixed.txt"), "one\r\ntwo\rthree\nfour\r\n")
