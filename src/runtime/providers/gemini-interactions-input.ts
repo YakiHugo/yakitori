@@ -2,6 +2,7 @@ import { isJsonObject, type JsonObject } from "../../kernel/index.ts"
 import { supportsGeminiToolImages } from "./gemini-models.ts"
 import {
   type ModelMessage,
+  type ModelToolDefinition,
   type ModelUserContentBlock,
   requireModelDocumentData,
   requireModelImageData,
@@ -9,6 +10,19 @@ import {
 import { groupModelResponses } from "../models/model-history.ts"
 import { portableModelContent, replayModelNativeItems } from "../models/model-native.ts"
 import { ModelRequestControlsError } from "../models/model-request-controls.ts"
+
+export function interactionFunction(tool: ModelToolDefinition): JsonObject {
+  if (tool.kind === "custom" && tool.customInputFallbackKey === undefined)
+    throw new ModelRequestControlsError(
+      "Interactions custom tools require a JSON fallback.",
+    )
+  return {
+    type: "function",
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.inputSchema,
+  }
+}
 
 // Interactions accepts a chronological Step list in stateless mode. Thought
 // signatures belong to that list, not to a server-side conversation handle.
@@ -18,6 +32,7 @@ export function toGeminiInteractionInput(
   provider: string,
   scope: string | undefined,
   model: string,
+  clientSearch = false,
 ): JsonObject[] {
   const input: JsonObject[] = []
   const calls = new Map<string, string>()
@@ -58,19 +73,27 @@ export function toGeminiInteractionInput(
         type: "function_result",
         call_id: message.toolCallId,
         name,
-        result: message.content.map((block, index) => {
-          if (block.type !== "image" || nativeToolImages)
-            return interactionContent(block)
-          const label = `Image from tool ${name}, call ${message.toolCallId}, content part ${index + 1}`
-          pendingToolImages.push(
-            { type: "text", text: `[${label}]` },
-            interactionContent(block),
-          )
-          return {
-            type: "text",
-            text: `[${label}; image follows the function-result batch.]`,
-          }
-        }),
+        // Replay the captured declarations at the original search result.
+        // Re-running discovery here would change earlier input after an MCP update.
+        result:
+          clientSearch &&
+          name === "tool_search" &&
+          message.toolSearch &&
+          !message.isError
+            ? message.toolSearch.tools.map(interactionFunction)
+            : message.content.map((block, index) => {
+                if (block.type !== "image" || nativeToolImages)
+                  return interactionContent(block)
+                const label = `Image from tool ${name}, call ${message.toolCallId}, content part ${index + 1}`
+                pendingToolImages.push(
+                  { type: "text", text: `[${label}]` },
+                  interactionContent(block),
+                )
+                return {
+                  type: "text",
+                  text: `[${label}; image follows the function-result batch.]`,
+                }
+              }),
         ...(message.isError === undefined ? {} : { is_error: message.isError }),
       })
       if (calls.size === 0 && pendingToolImages.length > 0) {

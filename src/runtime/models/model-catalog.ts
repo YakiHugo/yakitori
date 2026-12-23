@@ -199,6 +199,10 @@ export function resolveModel(input: {
       applyPatchToolType: "custom",
       fileEditingToolType: "none",
       supportsCustomTools: true,
+      // Public API model facts do not override the subscription directory.
+      // https://developers.openai.com/api/docs/models/gpt-6.2-astra
+      // https://developers.openai.com/api/docs/models/gpt-6.2-sol
+      supportsNativeToolSearch: provider === "openai",
     }
   }
   // Kimi Code binds one shared agent profile independently of its model alias.

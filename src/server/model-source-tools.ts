@@ -1,5 +1,9 @@
 import type { JsonValue } from "../kernel/index.ts"
-import { providerServiceForEndpoint } from "../runtime/models/provider-services.ts"
+import {
+  deepseekMessagesEndpoint,
+  kimiCodeResponsesEndpoint,
+  providerServiceForEndpoint,
+} from "../runtime/models/provider-services.ts"
 import { providerPresets } from "../runtime/models/provider-presets.ts"
 import { plainToolName } from "../runtime/tools/tool-name.ts"
 import { waitForTurnReadiness } from "../runtime/turn-readiness.ts"
@@ -63,6 +67,8 @@ export function createModelSourceTool(service: ProviderService): RuntimeTool {
         base_url: { type: "string" },
         api_backend: {
           type: "string",
+          description:
+            "New DeepSeek Flash-only connections prefer messages. For Kimi Code, discover messages and responses separately and use the matching catalog. Gemini interactions supports native discovery on selected Flash models; generate_content supports PDF tool results.",
           enum: [
             "responses",
             "chat_completions",
@@ -268,7 +274,30 @@ async function parseDraft(input: unknown, service: ProviderService) {
         : undefined
     if (record.preset !== undefined && preset === undefined)
       throw new ConfigurationError("Unknown preset. Use list first.")
-    const baseURL = record.base_url ?? previous?.baseURL ?? preset?.baseURL
+    // Resolve the endpoint before permission is requested. Explicit addresses
+    // and saved connections are never moved to a different protocol implicitly.
+    const specifiedModels = record.model_settings ?? record.model_ids
+    const flashOnly =
+      Array.isArray(specifiedModels) &&
+      specifiedModels.length === 1 &&
+      (record.model_settings === undefined
+        ? specifiedModels[0]
+        : specifiedModels[0]?.id) === "deepseek-flash"
+    const endpointDefault =
+      previous || record.base_url !== undefined
+        ? undefined
+        : preset?.id === "deepseek" &&
+            (record.api_backend === "messages" ||
+              (record.api_backend === undefined && flashOnly))
+          ? deepseekMessagesEndpoint
+          : preset?.id === "kimi-code" && record.api_backend === "responses"
+            ? kimiCodeResponsesEndpoint
+            : undefined
+    const baseURL =
+      record.base_url ??
+      previous?.baseURL ??
+      endpointDefault?.baseURL ??
+      preset?.baseURL
     let host = "Custom provider"
     if (typeof baseURL === "string") {
       try {
@@ -321,6 +350,7 @@ async function parseDraft(input: unknown, service: ProviderService) {
                   : backend === "bedrock_converse"
                     ? "bedrock_converse"
                     : (previous?.wireApi ??
+                      endpointDefault?.wireApi ??
                       preset?.wireApi ??
                       "openai_chat_completions"),
       preset: preset?.id ?? previous?.preset,

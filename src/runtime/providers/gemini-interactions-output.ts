@@ -6,6 +6,7 @@ import {
 } from "../../kernel/index.ts"
 import type { HostedToolBlock } from "../../protocol/hosted-tool.ts"
 import { geminiInteractionCitations } from "./gemini-citations.ts"
+import { nativeDeferredToolProtocol } from "../deferred-tool-loading.ts"
 import {
   GeminiIncompleteStreamError,
   GeminiProtocolError,
@@ -446,6 +447,10 @@ export function createGeminiInteractionOutput(
             id: value.id,
             name: value.name,
             input: key === undefined ? args : (args[key] as string),
+            ...(value.name === "tool_search" &&
+            nativeDeferredToolProtocol(request) === "gemini"
+              ? { toolKind: "tool_search" as const }
+              : {}),
             ...(key === undefined
               ? {}
               : { toolKind: "custom", customInputFallbackKey: key }),

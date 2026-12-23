@@ -17,7 +17,6 @@ const profiles: Readonly<
   openai: { wireApi: "openai_responses", model: hasOpenAIImagePreparation },
   xai: { wireApi: "openai_responses", model: "grok-4.7" },
   anthropic: { wireApi: "anthropic_messages" },
-  "kimi-code": { wireApi: "anthropic_messages" },
   gemini: { wireApi: "gemini_generate_content" },
   moonshot: { wireApi: "openai_responses" },
 }
@@ -30,6 +29,11 @@ function deferImagePreparation(input: {
   // Bedrock's Converse adapter owns image admission regardless of the AWS
   // account's label. This is deliberately a wire-level rule, unlike the rest.
   if (input.wireApi === "bedrock_converse") return true
+  if (input.serviceId === "kimi-code")
+    return (
+      input.wireApi === "anthropic_messages" ||
+      input.wireApi === "openai_responses"
+    )
   if (input.wireApi === "openai_chat_completions")
     return chatDialectMedia(input.serviceId, input.model) !== undefined
   if (

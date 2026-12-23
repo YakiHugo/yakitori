@@ -138,6 +138,9 @@ export function prepareModelRequestPlan(
         nativeProtocol === "openai" &&
         input.wireApi !== "openai_responses") ||
       (knownWireApi &&
+        nativeProtocol === "gemini" &&
+        input.wireApi !== "gemini_interactions") ||
+      (knownWireApi &&
         nativeProtocol === "anthropic" &&
         input.wireApi !== "anthropic_messages"))
   )

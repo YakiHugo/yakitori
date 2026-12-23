@@ -8,6 +8,7 @@ import { createUserInput } from "../../src/core/user-input.ts"
 import { resolveCodexAccountIdentity } from "../../src/runtime/providers/codex-credentials.ts"
 import type { ModelProvider } from "../../src/runtime/models/model-provider.ts"
 import { createProviderRegistry } from "../../src/runtime/models/provider-registry.ts"
+import { createReadFileTool } from "../../src/runtime/tools/read-file.ts"
 import { createToolRegistry } from "../../src/runtime/tools/registry.ts"
 import { createTurnLoop } from "../../src/runtime/turn-loop.ts"
 import { createChatGPTModelConnections } from "../../src/server/chatgpt-model-connections.ts"
@@ -18,6 +19,186 @@ import { MemoryThreadStore } from "../core/memory-thread-store.ts"
 const models = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"]
 const openAI = "https://api.openai.com/v1"
 const codex = "https://chatgpt.com/backend-api/codex"
+
+it.each([
+  {
+    model: "deepseek-flash",
+    service: "deepseek",
+    wireApi: "anthropic_messages",
+    baseURL: "https://api.deepseek.com/anthropic",
+  },
+  {
+    model: "gemini-3.8-flash",
+    service: "gemini",
+    wireApi: "gemini_interactions",
+    baseURL: "https://generativelanguage.googleapis.com/v1beta",
+  },
+] as const)("keeps $model discovery and ordered results across a failed parallel read and retry", async ({
+  model,
+  ...connection
+}) => {
+  const root = await mkdtemp(join(tmpdir(), "yakitori-discovery-"))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  await writeFile(join(root, "a.txt"), "first file")
+  await writeFile(join(root, "b.txt"), "second file")
+  const messages = connection.wireApi === "anthropic_messages"
+  const rounds = [
+    [{ id: "find", name: "tool_search", input: { query: "read_file" } }],
+    [
+      { id: "first", name: "read_file", input: { path: "a.txt" } },
+      { id: "missing", name: "read_file", input: { path: "missing.txt" } },
+    ],
+    [{ id: "retry", name: "read_file", input: { path: "b.txt" } }],
+  ]
+  const bodies: {
+    tools: unknown[]
+    input: unknown[]
+    messages: { content: unknown[] }[]
+  }[] = []
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    const calls = rounds[bodies.length]
+    bodies.push(await new Request(url, init).json())
+    const id = `response_${bodies.length}`
+    const blocks = calls
+      ? [
+          ...(messages ? [{ type: "thinking", thinking: "check files" }] : []),
+          ...calls.map(({ id, name, input }) =>
+            messages
+              ? { type: "tool_use", id, name, input }
+              : {
+                  type: "function_call",
+                  id,
+                  name,
+                  arguments: input,
+                  signature: `sig-${id}`,
+                },
+          ),
+        ]
+      : [
+          messages
+            ? { type: "text", text: "done" }
+            : {
+                type: "model_output",
+                content: [{ type: "text", text: "done" }],
+              },
+        ]
+    const events = messages
+      ? [
+          {
+            type: "message_start",
+            message: {
+              id,
+              content: [],
+              usage: { input_tokens: 1, output_tokens: 0 },
+            },
+          },
+          ...blocks.flatMap((content_block, index) => [
+            { type: "content_block_start", index, content_block },
+            { type: "content_block_stop", index },
+          ]),
+          {
+            type: "message_delta",
+            delta: { stop_reason: calls ? "tool_use" : "end_turn" },
+            usage: { output_tokens: 1 },
+          },
+          { type: "message_stop" },
+        ]
+      : [
+          {
+            event_type: "interaction.created",
+            interaction: { id, status: "in_progress" },
+          },
+          ...blocks.flatMap((step, index) => [
+            { event_type: "step.start", index, step },
+            { event_type: "step.stop", index },
+          ]),
+          {
+            event_type: "interaction.completed",
+            interaction: {
+              id,
+              status: calls ? "requires_action" : "completed",
+            },
+          },
+        ]
+    return new Response(
+      events
+        .map(
+          (event) =>
+            `${"type" in event ? `event: ${event.type}\n` : ""}data: ${JSON.stringify(event)}\n\n`,
+        )
+        .join(""),
+      { headers: { "content-type": "text/event-stream" } },
+    )
+  })
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  const registry = createProviderRegistry({
+    selected: createConfiguredProvider(
+      "selected",
+      { ...connection, name: "Fixture", models: [{ id: model }] },
+      "fixture-key",
+    ),
+  })
+  const manager = new ThreadManager({
+    store: new MemoryThreadStore(),
+    createTurnProcessor: () =>
+      createTurnLoop({
+        provider: "selected",
+        model,
+        modelClient: registry.createClient(),
+        toolRegistry: createToolRegistry([
+          { ...createReadFileTool(), exposure: "deferred" },
+        ]),
+      }),
+  })
+  onTestFinished(async () => {
+    await manager.shutdown()
+    await registry.close()
+  })
+  const thread = await manager.createThread({
+    workingDirectory: root,
+    mateId: "mate",
+    mateRevisionId: "revision",
+  })
+  await thread.startIfIdle({ content: createUserInput("Read two files.") })
+  await expect.poll(() => thread.agentStatus).toEqual({ completed: "done" })
+  expect(bodies).toHaveLength(4)
+  for (const body of bodies) expect(body.tools).toEqual(bodies[0]?.tools)
+  const last = bodies.at(-1)
+  if (!last) throw new Error("No continuation request")
+  const history = messages
+    ? last.messages.flatMap((item) => item.content)
+    : last.input
+  expect(history).toContainEqual(
+    expect.objectContaining(
+      messages
+        ? { type: "thinking", thinking: "check files" }
+        : { type: "function_call", signature: "sig-first" },
+    ),
+  )
+  const results = history.filter(
+    (block) =>
+      typeof block === "object" &&
+      block &&
+      "type" in block &&
+      block.type === (messages ? "tool_result" : "function_result"),
+  )
+  const key = messages ? "tool_use_id" : "call_id"
+  expect(results).toMatchObject([
+    {
+      [key]: "find",
+      ...(messages
+        ? { content: [{ type: "tool_reference", tool_name: "read_file" }] }
+        : { result: [{ type: "function", name: "read_file" }] }),
+    },
+    { [key]: "first" },
+    { [key]: "missing", is_error: true },
+    { [key]: "retry" },
+  ])
+  expect(JSON.stringify(results[1])).toContain("first file")
+  expect(JSON.stringify(results[3])).toContain("second file")
+})
 
 it.each([
   ...models.flatMap((model) =>

@@ -5,6 +5,7 @@ import type {
 import {
   type AnthropicMessagesProfile,
   anthropicMessagesProfile,
+  deepseekMessagesProfile,
   genericMessagesProfile,
   kimiCodeMessagesProfile,
 } from "../providers/anthropic-messages-profiles.ts"
@@ -17,6 +18,7 @@ import type { ModelProviderCapabilities } from "./model-provider.ts"
 import {
   codexResponsesProfile,
   grokResponsesProfile,
+  kimiCodeResponsesProfile,
   kimiResponsesProfile,
   type OpenAIResponsesProfile,
   openAIResponsesProfile,
@@ -63,6 +65,11 @@ export function resolveProviderBackend(
       tools: {
         supportsCustomTools: false,
         ...protocol?.capabilities?.tools,
+        // Tool retrieval is a v1beta-only Interactions feature.
+        ...(id === "gemini/gemini_interactions" &&
+        new URL(configuration.baseURL).pathname.replace(/\/$/, "") === "/v1beta"
+          ? { nativeDeferredProtocol: "gemini_deferred" }
+          : {}),
       },
     },
     responseProfile: protocol?.responseProfile ?? openAIResponsesProfile,
@@ -123,6 +130,15 @@ const providerProtocols: Readonly<
     },
     anthropicProfile: anthropicMessagesProfile,
   },
+  "deepseek/anthropic_messages": {
+    capabilities: {
+      tools: {
+        supportsCustomTools: false,
+        nativeDeferredProtocol: "anthropic_deferred",
+      },
+    },
+    anthropicProfile: deepseekMessagesProfile,
+  },
   "gemini/gemini_generate_content": {
     capabilities: { nativePdf: true },
   },
@@ -132,5 +148,6 @@ const providerProtocols: Readonly<
   "xai/openai_responses": { responseProfile: grokResponsesProfile },
   "xai/openai_chat_completions": { responseProfile: grokResponsesProfile },
   "moonshot/openai_responses": { responseProfile: kimiResponsesProfile },
+  "kimi-code/openai_responses": { responseProfile: kimiCodeResponsesProfile },
   "kimi-code/anthropic_messages": { anthropicProfile: kimiCodeMessagesProfile },
 }

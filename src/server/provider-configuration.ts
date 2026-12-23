@@ -362,6 +362,9 @@ export function requireConfiguredModels(
               ConfiguredModel["inputModalities"]
             >,
           }),
+      ...(model.toolSupport === "none" || model.toolSupport === "functions"
+        ? { toolSupport: model.toolSupport }
+        : {}),
       ...(efforts === undefined ? {} : { efforts: efforts as string[] }),
       ...(defaultEffort === undefined ? {} : { defaultEffort }),
       ...(instructionProfileId === undefined ? {} : { instructionProfileId }),

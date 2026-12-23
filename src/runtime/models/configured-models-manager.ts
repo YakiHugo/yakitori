@@ -1,4 +1,5 @@
 import { geminiModelMetadata } from "../providers/gemini-models.ts"
+import { anthropicToolSearchModels } from "../providers/anthropic-models.ts"
 import { isMetaContributorModel } from "../providers/meta-models.ts"
 import { openAIVisionPolicy } from "../providers/openai-vision-models.ts"
 import { restrictLongCatVision } from "../providers/longcat-vision.ts"
@@ -11,6 +12,7 @@ import {
   mergeEffectiveModel,
   validateEffectiveModel,
 } from "./effective-model.ts"
+import { restrictChatOnlyModel } from "./chat-only-model-policy.ts"
 import { DEFAULT_MESSAGES_MAX_OUTPUT_TOKENS } from "./model.ts"
 import {
   catalogModelCapacity,
@@ -108,10 +110,18 @@ export function createConfiguredModelsManager(input: {
         input.wireApi === "openai_responses" &&
         (input.catalogProvider === "openai" ||
           input.catalogProvider === "chatgpt-plan")
+      // https://api-docs.deepseek.com/guides/tool_calls/
       const nativeMessages =
         input.wireApi === "anthropic_messages" &&
-        input.catalogProvider === "anthropic" &&
-        known !== undefined
+        ((input.catalogProvider === "anthropic" &&
+          anthropicToolSearchModels.has(configured.id)) ||
+          (input.serviceId === "deepseek" &&
+            configured.id === "deepseek-flash"))
+      // https://aistudio.google.com/docs/tool-retrieval
+      const nativeInteractions =
+        input.wireApi === "gemini_interactions" &&
+        input.serviceId === "gemini" &&
+        ["gemini-3.8-flash", "gemini-3.6-flash"].includes(configured.id)
       const { applyPatchToolType, ...protocolModel } = resolved
       resolved = {
         ...protocolModel,
@@ -124,8 +134,10 @@ export function createConfiguredModelsManager(input: {
             ? "edit_write"
             : resolved.fileEditingToolType,
         supportsNativeToolSearch:
-          (nativeResponses || nativeMessages) &&
-          resolved.supportsNativeToolSearch,
+          configured.toolSupport === undefined &&
+          ((nativeResponses && resolved.supportsNativeToolSearch) ||
+            nativeMessages ||
+            nativeInteractions),
         supportsCustomTools: nativeResponses && resolved.supportsCustomTools,
       }
     }
@@ -179,6 +191,13 @@ export function createConfiguredModelsManager(input: {
       },
       configured,
     )
+    if (configured.toolSupport === "none") {
+      models.set(
+        configured.id,
+        restrictChatOnlyModel(effective, effective.inputModalities),
+      )
+      continue
+    }
     models.set(
       configured.id,
       input.serviceId === "sensenova"

@@ -1,6 +1,6 @@
 import type { ModelRequest } from "./models/model.ts"
 
-export type NativeDeferredToolProtocol = "anthropic" | "openai"
+export type NativeDeferredToolProtocol = "anthropic" | "openai" | "gemini"
 
 export function nativeDeferredToolProtocol(
   request: Pick<ModelRequest, "tools" | "toolWireProtocol">,
@@ -12,6 +12,7 @@ export function nativeDeferredToolProtocol(
     return undefined
   }
   if (request.toolWireProtocol === "anthropic_deferred") return "anthropic"
+  if (request.toolWireProtocol === "gemini_deferred") return "gemini"
   if (request.toolWireProtocol === "openai_deferred") return "openai"
   return undefined
 }
