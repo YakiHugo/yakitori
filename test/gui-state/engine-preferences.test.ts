@@ -89,7 +89,7 @@ const snapshot: EngineSessionSnapshot = {
   requests: [],
 }
 function reopen() {
-  clearEngineSelection()
+  clearEngineSelection({ retainStream: false })
   useEngineStore.setState(
     {
       ...initialEngineState,
@@ -140,7 +140,7 @@ beforeEach(() => {
   reopen()
 })
 afterEach(() => {
-  clearEngineSelection()
+  clearEngineSelection({ retainStream: false })
   useNoticeStore.getState().reset()
   vi.unstubAllGlobals()
 })
@@ -884,4 +884,100 @@ it("allows a follow-up send as soon as the stream confirms receipt before the pr
   expect(useEngineStore.getState().sending).toBe(false)
   expect(useEngineStore.getState().pendingRequestId).toBeUndefined()
   expect(useEngineStore.getState().draft.text).toBe("")
+})
+
+it("parks and reuses an ACP session stream across switches without re-reading full history", async () => {
+  const firstSession = { ...session, id: "ext_first" }
+  const secondSession = { ...session, id: "ext_second" }
+  const firstSnapshot: EngineSessionSnapshot = {
+    session: firstSession,
+    cursor: 1,
+    history: "observed",
+    events: [
+      {
+        seq: 1,
+        createdAt: 1,
+        event: {
+          type: "input.submitted",
+          requestId: "req_1",
+          turnId: "turn_1",
+          text: "First cached message",
+        },
+      },
+    ],
+    requests: [],
+  }
+  const secondSnapshot: EngineSessionSnapshot = {
+    session: secondSession,
+    cursor: 0,
+    history: "observed",
+    events: [],
+    requests: [],
+  }
+  const respond = rpc.respond
+  let firstWatermark = 1
+  rpc.respond = (method, params) => {
+    if (method === "engineSession/read") {
+      const id = (params as { sessionId: string }).sessionId
+      return id === firstSession.id ? firstSnapshot : secondSnapshot
+    }
+    if (method === "engineSession/subscribe") {
+      const id = (params as { sessionId: string }).sessionId
+      return { cursor: id === firstSession.id ? firstWatermark : 0 }
+    }
+    if (method === "engineSession/changes") {
+      const { sessionId, afterSeq } = params as {
+        sessionId: string
+        afterSeq: number
+      }
+      if (sessionId === firstSession.id && afterSeq < firstWatermark) {
+        return {
+          watermark: firstWatermark,
+          changes: [
+            {
+              sessionId: firstSession.id,
+              seq: 2,
+              event: {
+                seq: 2,
+                createdAt: 2,
+                event: {
+                  type: "message.delta",
+                  turnId: "turn_1",
+                  channel: "assistant",
+                  text: "Incremental reply",
+                },
+              },
+            },
+          ],
+        }
+      }
+      return { changes: [], watermark: afterSeq }
+    }
+    return respond(method, params)
+  }
+
+  await selectEngineSession(firstSession)
+  expect(rpc.requestsFor("engineSession/read")).toHaveLength(1)
+  expect(useEngineStore.getState().snapshot?.session.id).toBe(firstSession.id)
+
+  await selectEngineSession(secondSession)
+  expect(rpc.requestsFor("engineSession/unsubscribe")).toHaveLength(0)
+
+  firstWatermark = 2
+  const returning = selectEngineSession(firstSession)
+  // Switching back renders the cached view immediately without loading flash.
+  expect(useEngineStore.getState().loading).toBe(false)
+  expect(useEngineStore.getState().snapshot?.session.id).toBe(firstSession.id)
+  await returning
+
+  // Reused parked stream caught up incrementally via engineSession/changes, not engineSession/read.
+  expect(
+    rpc
+      .requestsFor("engineSession/read")
+      .filter(
+        ({ params }) =>
+          (params as { sessionId: string }).sessionId === firstSession.id,
+      ),
+  ).toHaveLength(1)
+  expect(useEngineStore.getState().snapshot?.cursor).toBe(2)
 })

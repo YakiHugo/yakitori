@@ -1,5 +1,9 @@
 import type { DeleteScope } from "../../protocol/session-delete.ts"
-import { openEngineSessionStream } from "./engine-session-stream.ts"
+import {
+  type EngineSessionStream,
+  type EngineSessionView,
+  openEngineSessionStream,
+} from "./engine-session-stream.ts"
 import { create } from "zustand"
 import type {
   EngineCatalog,
@@ -195,7 +199,117 @@ export const useEngineStore = create<EngineState>(() => initialEngineState)
 const client = () => getAppRpcClient(useSessionStore.getState().apiBase)
 let revision = 0
 let catalogRevision = 0
-let stream: ReturnType<typeof openEngineSessionStream> | undefined
+let stream: EngineSessionStream | undefined
+let streamApiBase: string | undefined
+
+// Mirror native BackgroundSessionStreams retention bounds: keep up to 10 idle
+// ACP session streams warm for 3 hours and keep active turns subscribed until
+// completion so switching back renders immediately and catches up incrementally.
+const maxIdleEngineStreams = 10
+const idleEngineStreamLifetimeMs = 3 * 60 * 60 * 1000
+
+const parkedEngineStreams = new Map<
+  string,
+  {
+    stream: EngineSessionStream
+    apiBase: string
+    sessionId: string
+    idleSince: number | undefined
+  }
+>()
+let parkedEngineStreamTimer: ReturnType<typeof setTimeout> | undefined
+
+function engineStreamKey(apiBase: string, sessionId: string) {
+  return `${apiBase}:${sessionId}`
+}
+
+function expireParkedEngineStreams() {
+  clearTimeout(parkedEngineStreamTimer)
+  parkedEngineStreamTimer = undefined
+  const now = Date.now()
+  const idle = [...parkedEngineStreams]
+    .flatMap(([key, entry]) =>
+      entry.idleSince === undefined ? [] : [{ key, since: entry.idleSince }],
+    )
+    .sort((left, right) => left.since - right.since)
+  const overage = Math.max(0, idle.length - maxIdleEngineStreams)
+  for (const [index, { key, since }] of idle.entries()) {
+    const remaining = since + idleEngineStreamLifetimeMs - now
+    if (index >= overage && remaining > 0) {
+      parkedEngineStreamTimer = setTimeout(
+        () => expireParkedEngineStreams(),
+        remaining,
+      )
+      break
+    }
+    const entry = parkedEngineStreams.get(key)
+    parkedEngineStreams.delete(key)
+    entry?.stream.close()
+  }
+}
+
+function updateParkedEngineActivity(key: string, active: boolean) {
+  const entry = parkedEngineStreams.get(key)
+  if (entry === undefined || active === (entry.idleSince === undefined)) return
+  entry.idleSince = active ? undefined : Date.now()
+  parkedEngineStreams.delete(key)
+  parkedEngineStreams.set(key, entry)
+  expireParkedEngineStreams()
+}
+
+function parkActiveEngineStream() {
+  if (!stream || !streamApiBase) return
+  const active = stream
+  const apiBase = streamApiBase
+  stream = undefined
+  streamApiBase = undefined
+  const cached = active.current()
+  if (!cached || !active.subscribed()) {
+    active.close()
+    return
+  }
+  const key = engineStreamKey(apiBase, active.id)
+  const existing = parkedEngineStreams.get(key)
+  if (existing && existing.stream !== active) existing.stream.close()
+  active.setListeners(
+    (_snapshot, view) =>
+      updateParkedEngineActivity(key, view.activeTurnId !== undefined),
+    () => {},
+  )
+  parkedEngineStreams.set(key, {
+    stream: active,
+    apiBase,
+    sessionId: active.id,
+    idleSince: cached.view.activeTurnId === undefined ? Date.now() : undefined,
+  })
+  expireParkedEngineStreams()
+}
+
+function takeParkedEngineStream(apiBase: string, sessionId: string) {
+  const key = engineStreamKey(apiBase, sessionId)
+  const entry = parkedEngineStreams.get(key)
+  if (!entry) return undefined
+  parkedEngineStreams.delete(key)
+  expireParkedEngineStreams()
+  return entry.stream
+}
+
+function dropParkedEngineStream(apiBase: string, sessionId: string) {
+  const key = engineStreamKey(apiBase, sessionId)
+  const entry = parkedEngineStreams.get(key)
+  if (!entry) return
+  parkedEngineStreams.delete(key)
+  entry.stream.close()
+  expireParkedEngineStreams()
+}
+
+export function clearParkedEngineStreams() {
+  const entries = [...parkedEngineStreams.values()]
+  parkedEngineStreams.clear()
+  clearTimeout(parkedEngineStreamTimer)
+  parkedEngineStreamTimer = undefined
+  for (const entry of entries) entry.stream.close()
+}
 
 function draftKey(
   engineId: string,
@@ -573,7 +687,9 @@ export function discardFirstInput(input: EngineFirstInput) {
   })
 }
 
-export function clearEngineSelection() {
+export function clearEngineSelection(
+  options?: Readonly<{ retainStream?: boolean }>,
+) {
   const state = useEngineStore.getState()
   const drafts = { ...state.drafts }
   const draftOverrides = { ...state.draftOverrides }
@@ -603,8 +719,14 @@ export function clearEngineSelection() {
   }
   revision += 1
   activeSendSequence = undefined
-  stream?.close()
-  stream = undefined
+  if (options?.retainStream === false) {
+    stream?.close()
+    stream = undefined
+    streamApiBase = undefined
+    clearParkedEngineStreams()
+  } else {
+    parkActiveEngineStream()
+  }
   if (readActiveSessionRecord()?.kind === "engine") {
     writeActiveSessionRecord(undefined)
   }
@@ -767,17 +889,35 @@ export function startNewEngineSession(
 export async function selectEngineSession(
   session: Pick<EngineSessionSummary, "id" | "engineId" | "projectId">,
 ) {
+  const reselecting = useEngineStore.getState().sessionId === session.id
+  if (reselecting) {
+    stream?.close()
+    stream = undefined
+    streamApiBase = undefined
+  }
   clearEngineSelection()
   useSessionStore
     .getState()
     .clearSessionSelection({ projectId: session.projectId })
+  const apiBase = useSessionStore.getState().apiBase
+  const parked = reselecting
+    ? undefined
+    : takeParkedEngineStream(apiBase, session.id)
+  const cached = parked?.current()
+  if (parked && cached) {
+    stream = parked
+    streamApiBase = apiBase
+  } else {
+    parked?.close()
+  }
   useEngineStore.setState((state) => ({
     engineId: session.engineId,
     sessionId: session.id,
     threadId: state.sessionThreadIds[session.id] ?? session.id,
     composerFocusRevision: state.composerFocusRevision + 1,
     pendingRequestId: pendingInput(session.id)?.requestId,
-    loading: true,
+    loading: cached === undefined,
+    ...(cached ? { snapshot: cached.snapshot, view: cached.view } : {}),
     draft:
       state.drafts[draftKey(session.engineId, session.id)] ??
       textInputDraft(""),
@@ -789,7 +929,14 @@ export async function selectEngineSession(
 export function forgetEngineSession(
   session: Pick<EngineSessionSummary, "id" | "engineId">,
 ) {
-  if (useEngineStore.getState().sessionId === session.id) clearEngineSelection()
+  const apiBase = useSessionStore.getState().apiBase
+  if (useEngineStore.getState().sessionId === session.id) {
+    stream?.close()
+    stream = undefined
+    streamApiBase = undefined
+    clearEngineSelection()
+  }
+  dropParkedEngineStream(apiBase, session.id)
   removeClientState(pendingKey(session.id))
   useEngineStore.setState((state) => {
     const drafts = { ...state.drafts }
@@ -836,79 +983,96 @@ async function refreshEngineSelection(
 ) {
   const id = useEngineStore.getState().sessionId
   if (!id) return
-  if (!stream || stream.id !== id) {
-    stream?.close()
-    const captured = revision
-    stream = openEngineSessionStream(
-      client(),
-      id,
-      (snapshot, view) => {
-        if (revision !== captured || useEngineStore.getState().sessionId !== id)
-          return
-        useEngineStore.setState((current) => {
-          const receipt = snapshot.requests.find(
-            (request) => request.requestId === current.pendingRequestId,
-          )
-          const resolved =
-            receipt !== undefined &&
-            !engineInputAwaitingAcknowledgement(receipt)
-          if (
-            resolved &&
-            pendingInput(id)?.requestId === current.pendingRequestId
-          )
-            removeClientState(pendingKey(id))
-          const stopping =
-            current.stopping && current.stoppingTurnId === view.activeTurnId
-          // A read can confirm admission even when the send response was
-          // lost while this session's draft was parked by navigation.
-          const accepted = resolved && receipt.status !== "rejected"
-          const sending = receipt && sendingRequests.get(receipt.requestId)
-          if (accepted && sending) sending.confirmed = true
-          // Once the stream confirms receipt and clears the draft, allow an
-          // immediate follow-up submit even before the send HTTP response settles.
-          const releaseSending =
-            accepted &&
-            sending !== undefined &&
-            activeSendSequence === sending.sequence
-          if (releaseSending) activeSendSequence = undefined
-          return {
-            snapshot,
-            view,
-            loading: false,
-            error: undefined,
-            ...(releaseSending ? { sending: false } : {}),
-            startingSubmission:
-              view.executionView.entries.length > 0 ||
-              view.activeTurnId !== undefined
-                ? undefined
-                : current.startingSubmission,
-            pendingRequestId: resolved ? undefined : current.pendingRequestId,
-            draft:
-              accepted &&
-              !sending?.first &&
-              (receipt.input.content === undefined
-                ? !current.draft.attachments.length &&
-                  !current.draft.references?.length &&
-                  current.draft.text.trim() === receipt.input.text
-                : sameEngineDraft(current.draft, receipt.input.content))
-                ? textInputDraft("")
-                : current.draft,
-            stopping,
-            stoppingTurnId: stopping ? current.stoppingTurnId : undefined,
-            ...resolveMissingReceipt(current, snapshot),
-          }
-        })
-      },
-      (error) => {
-        if (revision === captured)
-          useEngineStore.setState({
-            error: String(error),
-            loading: false,
-            startingSubmission: undefined,
-          })
-      },
-      initialSnapshot,
-    )
+  const apiBase = useSessionStore.getState().apiBase
+  const captured = revision
+  const onRender = (
+    snapshot: EngineSessionSnapshot,
+    view: EngineSessionView,
+  ) => {
+    if (revision !== captured || useEngineStore.getState().sessionId !== id)
+      return
+    useEngineStore.setState((current) => {
+      const receipt = snapshot.requests.find(
+        (request) => request.requestId === current.pendingRequestId,
+      )
+      const resolved =
+        receipt !== undefined && !engineInputAwaitingAcknowledgement(receipt)
+      if (resolved && pendingInput(id)?.requestId === current.pendingRequestId)
+        removeClientState(pendingKey(id))
+      const stopping =
+        current.stopping && current.stoppingTurnId === view.activeTurnId
+      // A read can confirm admission even when the send response was
+      // lost while this session's draft was parked by navigation.
+      const accepted = resolved && receipt.status !== "rejected"
+      const sending = receipt && sendingRequests.get(receipt.requestId)
+      if (accepted && sending) sending.confirmed = true
+      // Once the stream confirms receipt and clears the draft, allow an
+      // immediate follow-up submit even before the send HTTP response settles.
+      const releaseSending =
+        accepted &&
+        sending !== undefined &&
+        activeSendSequence === sending.sequence
+      if (releaseSending) activeSendSequence = undefined
+      return {
+        snapshot,
+        view,
+        loading: false,
+        error: undefined,
+        ...(releaseSending ? { sending: false } : {}),
+        startingSubmission:
+          view.executionView.entries.length > 0 ||
+          view.activeTurnId !== undefined
+            ? undefined
+            : current.startingSubmission,
+        pendingRequestId: resolved ? undefined : current.pendingRequestId,
+        draft:
+          accepted &&
+          !sending?.first &&
+          (receipt.input.content === undefined
+            ? !current.draft.attachments.length &&
+              !current.draft.references?.length &&
+              current.draft.text.trim() === receipt.input.text
+            : sameEngineDraft(current.draft, receipt.input.content))
+            ? textInputDraft("")
+            : current.draft,
+        stopping,
+        stoppingTurnId: stopping ? current.stoppingTurnId : undefined,
+        ...resolveMissingReceipt(current, snapshot),
+      }
+    })
+  }
+  const onFail = (error: unknown) => {
+    if (revision === captured)
+      useEngineStore.setState({
+        error: String(error),
+        loading: false,
+        startingSubmission: undefined,
+      })
+  }
+  if (!stream || stream.id !== id || streamApiBase !== apiBase) {
+    parkActiveEngineStream()
+    const parked = initialSnapshot
+      ? undefined
+      : takeParkedEngineStream(apiBase, id)
+    if (parked) {
+      stream = parked
+      streamApiBase = apiBase
+      stream.setListeners(onRender, onFail)
+      const cached = parked.current()
+      if (cached) onRender(cached.snapshot, cached.view)
+    } else {
+      dropParkedEngineStream(apiBase, id)
+      stream = openEngineSessionStream(
+        client(),
+        id,
+        onRender,
+        onFail,
+        initialSnapshot,
+      )
+      streamApiBase = apiBase
+    }
+  } else {
+    stream.setListeners(onRender, onFail)
   }
   await stream.refresh(reconnect)
   useEngineStore.setState((current) =>
@@ -1008,6 +1172,15 @@ export async function initializeEngineSessions(
       sessionId === useEngineStore.getState().sessionId
     )
       void refreshEngineSelection(sessionId === undefined)
+    if (sessionId === undefined) {
+      for (const parked of parkedEngineStreams.values())
+        void parked.stream.refresh(true)
+    } else {
+      const parked = parkedEngineStreams.get(
+        engineStreamKey(useSessionStore.getState().apiBase, sessionId),
+      )
+      if (parked) void parked.stream.refresh(false)
+    }
   })
   useSessionStore.subscribe((state, previous) => {
     if (
@@ -1427,11 +1600,13 @@ export async function sendEngineInput(
       })
       await refreshEngineSelection()
     } else if (sameApiBase()) {
-      if (
-        sessionId !== undefined &&
-        getClientState(pendingKey(sessionId)) === undefined
-      )
-        parkFailedDraft()
+      if (sessionId !== undefined) {
+        // Uncertain delivery invalidates any parked stream so returning runs an
+        // authoritative read to reconcile whether the server admitted the input.
+        dropParkedEngineStream(useSessionStore.getState().apiBase, sessionId)
+        if (getClientState(pendingKey(sessionId)) === undefined)
+          parkFailedDraft()
+      }
       useNoticeStore.getState().push({
         message,
         tone: "error",

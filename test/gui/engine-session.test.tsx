@@ -137,7 +137,7 @@ const permission: EngineEvent = {
   ],
 }
 beforeEach(() => {
-  clearEngineSelection()
+  clearEngineSelection({ retainStream: false })
   request.mockReset()
   readEngineChanges.mockReset()
   localStorage.clear()
