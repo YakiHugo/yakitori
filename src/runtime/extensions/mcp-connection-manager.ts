@@ -18,6 +18,7 @@ import {
 import { isMcpToolEnabled, type McpServerConfig } from "./mcp-config.ts"
 import { mcpResourceTools, resourceOperations } from "./mcp-resources.ts"
 import { mcpResponseFailure, mcpResult } from "../tools/mcp-result.ts"
+import { waitForTurnReadiness } from "../turn-readiness.ts"
 import type { ToolName } from "../tools/tool-name.ts"
 import type { RuntimeTool, ToolExecutionContext } from "../tools/types.ts"
 
@@ -287,7 +288,9 @@ export function createMcpConnectionManager(
             )
           // One startup for concurrent first calls. A cancelled waiter must
           // not abort another caller's discovery or dispatch its own input.
-          await connect(name, config, identity, generation)
+          const startup = connect(name, config, identity, generation)
+          if (signal) await waitForTurnReadiness(startup, signal)
+          else await startup
         }
         signal?.throwIfAborted()
         const live = connections.get(name)

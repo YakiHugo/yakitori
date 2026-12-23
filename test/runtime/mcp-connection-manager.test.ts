@@ -10,6 +10,7 @@ describe("MCP connection manager", () => {
     const root = await mkdtemp(join(tmpdir(), "yakitori-mcp-cleanup-"))
     const script = join(root, "server.mjs")
     const calls = join(root, "calls.txt")
+    const release = join(root, "release")
     const descriptions = ["js", "turn_ended"].map((name) => ({
       name,
       inputSchema: { type: "object" as const },
@@ -18,10 +19,12 @@ describe("MCP connection manager", () => {
     await writeFile(
       script,
       [
-        "import {appendFileSync} from 'node:fs';",
+        "import {appendFileSync,existsSync} from 'node:fs';",
+        "import {setTimeout as delay} from 'node:timers/promises';",
         "import readline from 'node:readline';",
         `appendFileSync(${JSON.stringify(calls)},'start\\n');`,
-        "readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);if(m.id===undefined)return;",
+        "readline.createInterface({input:process.stdin}).on('line',async line=>{const m=JSON.parse(line);if(m.id===undefined)return;",
+        `while(m.method==='tools/list'&&!existsSync(${JSON.stringify(release)}))await delay(10);`,
         "if(m.params?._meta?.['io.modelcontextprotocol/protocolVersion']!=='2026-07-28')process.exit(1);",
         "let result={supportedVersions:['2026-07-28'],capabilities:{tools:{}},ttlMs:0,cacheScope:'private'};",
         `if(m.method==='tools/list')result={tools:${JSON.stringify(descriptions)},ttlMs:0,cacheScope:'private'};`,
@@ -55,8 +58,16 @@ describe("MCP connection manager", () => {
       await manager.finishTurn()
       expect(await readFile(calls, "utf8")).toBe("")
       const tool = manager.tools()[0]
-      await tool?.execute({}, { workspaceRoot: root })
-      await tool?.execute({}, { workspaceRoot: root })
+      if (!tool) throw new Error("Missing cached tool")
+      const controller = new AbortController()
+      const cancelled = tool.execute({}, { workspaceRoot: root, signal: controller.signal })
+      const active = tool.execute({}, { workspaceRoot: root })
+      await expect.poll(() => readFile(calls, "utf8")).toBe("start\n")
+      controller.abort()
+      await expect(cancelled).rejects.toMatchObject({ name: "AbortError" })
+      await writeFile(release, "")
+      await expect(active).resolves.toMatchObject({ ok: true })
+      await tool.execute({}, { workspaceRoot: root })
       const [live] = manager.tools()
       await manager.update({})
       await live?.dispose?.()
@@ -64,6 +75,7 @@ describe("MCP connection manager", () => {
       await manager.finishTurn()
       expect(await readFile(calls, "utf8")).toBe("start\njs\njs\nturn_ended\n")
     } finally {
+      await writeFile(release, "")
       await manager.close()
       await rm(root, { recursive: true, force: true })
     }
