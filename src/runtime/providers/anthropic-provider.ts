@@ -1041,6 +1041,33 @@ function appendAnthropicContent(
   messages.push({ role, content })
 }
 
+// Messages rejects object unions at the root. Preserve the property schemas
+// (including nested unions and $refs) on the wire. The original tool still
+// validates combinations at execution. Never weaken a requested strict schema.
+function messagesInputSchema(tool: ModelRequest["tools"][number]) {
+  const schema = tool.inputSchema
+  if (tool.strict || !(schema.oneOf || schema.anyOf || schema.allOf))
+    return schema
+  const { oneOf, anyOf, allOf, ...root } = schema
+  const properties = new Map(
+    Object.entries(isJsonObject(root.properties) ? root.properties : {}),
+  )
+  for (const alternatives of [oneOf, anyOf, allOf]) {
+    if (!Array.isArray(alternatives)) continue
+    for (const variant of alternatives) {
+      if (!isJsonObject(variant) || !isJsonObject(variant.properties)) continue
+      for (const [name, field] of Object.entries(variant.properties)) {
+        const previous = properties.get(name)
+        properties.set(
+          name,
+          previous === undefined ? field : { anyOf: [previous, field] },
+        )
+      }
+    }
+  }
+  return { ...root, type: "object", properties: Object.fromEntries(properties) }
+}
+
 export function toAnthropicTools(
   tools: ModelRequest["tools"],
   cacheBreakpoint = false,
@@ -1060,7 +1087,7 @@ export function toAnthropicTools(
     name: tool.name,
     description: tool.description,
     ...(tool.strict === undefined ? {} : { strict: tool.strict }),
-    input_schema: tool.inputSchema as Tool["input_schema"],
+    input_schema: messagesInputSchema(tool) as Tool["input_schema"],
     ...(nativeDeferredLoading && tool.deferLoading === true
       ? { defer_loading: true }
       : {}),

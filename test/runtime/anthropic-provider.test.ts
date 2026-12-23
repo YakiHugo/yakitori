@@ -19,6 +19,33 @@ import { withSDKResponse } from "../support/sdk-response.ts"
 import { createAnthropicTestStream } from "./anthropic-test-stream.ts"
 
 describe("anthropic provider conversion", () => {
+  it("projects non-strict root unions without losing nested fields or changing the dispatch schema", () => {
+    const selector = { anyOf: [{ type: "string" }, { type: "integer" }] }
+    const inputSchema = {
+      type: "object",
+      properties: { selector },
+      required: ["selector"],
+      oneOf: [
+        { properties: { path: { type: "string" } }, required: ["path"] },
+        { properties: { url: { type: "string" } }, required: ["url"] },
+      ],
+    }
+    const tool = { name: "inspect", description: "Inspect", inputSchema }
+    expect(toAnthropicTools([tool])?.[0]?.input_schema).toEqual({
+      type: "object",
+      required: ["selector"],
+      properties: {
+        selector,
+        path: { type: "string" },
+        url: { type: "string" },
+      },
+    })
+    expect(inputSchema.oneOf).toHaveLength(2)
+    expect(
+      toAnthropicTools([{ ...tool, strict: true }])?.[0]?.input_schema,
+    ).toEqual(inputSchema)
+  })
+
   it.each([
     false,
     true,
