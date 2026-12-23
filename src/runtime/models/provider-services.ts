@@ -487,6 +487,7 @@ export const kimiCodeResponsesEndpoint = {
 const serviceEndpointVariants: Readonly<
   Record<string, readonly Pick<ProviderConfiguration, "baseURL" | "wireApi">[]>
 > = {
+  deepseek: [deepseekMessagesEndpoint],
   stepfun: [
     {
       baseURL: "https://api.stepfun.ai/v1",

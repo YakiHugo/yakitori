@@ -30,9 +30,19 @@ export async function discoverProviderModels(
     return officialPreset.models
   if (configuration.wireApi === "bedrock_converse")
     throw new ConfigurationError("No static catalog for this Bedrock endpoint.")
-  const path = messages ? "v1/models" : "models"
+  // Both DeepSeek APIs share the official account catalog and Bearer auth.
+  // https://api-docs.deepseek.com/api/list-models/
+  const deepSeekMessages = messages && officialPreset?.id === "deepseek"
+  const messagesCatalog = messages && !deepSeekMessages
   const base = `${configuration.baseURL.replace(/\/+$/, "")}/`
-  const url = new URL(messages && /\/v1\/$/.test(base) ? "models" : path, base)
+  const url = new URL(
+    deepSeekMessages
+      ? "/models"
+      : messagesCatalog && !/\/v1\/$/.test(base)
+        ? "v1/models"
+        : "models",
+    base,
+  )
   for (const [key, value] of Object.entries(policy.query ?? {}))
     url.searchParams.set(key, value)
   const headers: Record<string, string> = { accept: "application/json" }
@@ -40,11 +50,11 @@ export async function discoverProviderModels(
     apiKey &&
     !(configuration.authentication === "none" && apiKey === "local-no-key")
   ) {
-    if (messages) headers["x-api-key"] = apiKey
+    if (messagesCatalog) headers["x-api-key"] = apiKey
     else if (gemini) headers["x-goog-api-key"] = apiKey
     else headers.Authorization = `Bearer ${apiKey}`
   }
-  if (messages) headers["anthropic-version"] = "2023-06-01"
+  if (messagesCatalog) headers["anthropic-version"] = "2023-06-01"
   const models = new Map<string, ConfiguredModel>()
   const pages = new Set<string>()
   const timeout = AbortSignal.timeout(15_000)
@@ -275,6 +285,10 @@ export async function discoverProviderModels(
       const cacheRead = price(prices?.input_cache_read),
         cacheWrite = price(prices?.input_cache_write)
       const nativeProvider = officialPreset?.catalogProvider
+      const messagesFacts =
+        deepSeekMessages && isRecord(entry.api_capabilities)
+          ? entry.api_capabilities.anthropic_messages
+          : undefined
       const nativeFacts =
         nativeProvider === "grok" || nativeProvider === "kimi-code"
           ? parseOpenAiCompatibleModel(nativeProvider, {
@@ -318,6 +332,10 @@ export async function discoverProviderModels(
             }
           : {}),
         ...nativeFacts,
+        ...(isRecord(messagesFacts) &&
+        messagesFacts.tool_update !== "addition-only"
+          ? { toolSupport: "functions" as const }
+          : {}),
         ...(officialPreset?.id === "stepfun"
           ? stepfunDiscoveredMetadata({ ...entry, id: entry.id })
           : {}),

@@ -8,6 +8,115 @@ import { createConfiguredProvider } from "../../src/server/configured-provider.t
 import { requireProviderConfiguration } from "../../src/server/provider-configuration.ts"
 
 describe("configured provider protocol adaptation", () => {
+  it("replays Flash Messages search as a tool reference without changing the tool prefix", async () => {
+    const reply = [
+      {
+        type: "message_start",
+        message: {
+          id: "m1",
+          content: [],
+          usage: { input_tokens: 12, output_tokens: 0 },
+        },
+      },
+      {
+        type: "message_delta",
+        delta: { stop_reason: "end_turn" },
+        usage: { output_tokens: 1 },
+      },
+      { type: "message_stop" },
+    ]
+    await withEndpoint([reply, reply], async ({ requests, remoteURLs }) => {
+      const provider = configured("ds", {
+        name: "DeepSeek",
+        service: "deepseek",
+        wireApi: "anthropic_messages",
+        baseURL: "https://api.deepseek.com/anthropic",
+        models: [{ id: "deepseek-flash" }, { id: "deepseek-v4-pro" }],
+      })
+      expect(
+        provider.models.resolve({ provider: "ds", model: "deepseek-v4-pro" })
+          .supportsNativeToolSearch,
+      ).toBe(false)
+      const turn = provider.startTurn({ maxAttempts: 1 })
+      try {
+        const initial = request("ds", "deepseek-flash")
+        const [read] = initial.tools
+        if (!read) throw new Error("Expected a read tool")
+        const deferred = { ...read, deferLoading: true }
+        const input: ModelRequest = {
+          ...initial,
+          tools: [
+            {
+              kind: "tool_search",
+              name: "tool_search",
+              description: "Find tools",
+              inputSchema: { type: "object" },
+            },
+            deferred,
+          ],
+          toolWireProtocol: "anthropic_deferred",
+        }
+        const first = await collect(turn.stream(input))
+        expect(first.at(-1)?.type).toBe("response")
+        const second = await collect(
+          turn.stream({
+            ...input,
+            messages: [
+              ...input.messages,
+              {
+                role: "assistant",
+                content: [
+                  {
+                    type: "tool_call",
+                    id: "find",
+                    name: "tool_search",
+                    toolKind: "tool_search",
+                    input: { query: "read_file" },
+                  },
+                ],
+              },
+              {
+                role: "tool",
+                toolCallId: "find",
+                content: [{ type: "text", text: "found" }],
+                toolSearch: { tools: [deferred] },
+              },
+            ],
+          }),
+        )
+        expect(second.at(-1)?.type).toBe("response")
+        expect(remoteURLs).toEqual(
+          Array(2).fill("https://api.deepseek.com/anthropic/v1/messages"),
+        )
+        expect(requests[0]?.body).toMatchObject({
+          thinking: { type: "enabled" },
+          output_config: { effort: "high" },
+          tools: [
+            { name: "tool_search" },
+            { name: "read_file", defer_loading: true },
+          ],
+        })
+        expect(requests[1]?.body.tools).toEqual(requests[0]?.body.tools)
+        expect(requests[1]?.body.messages).toMatchObject([
+          { role: "user" },
+          { role: "assistant" },
+          {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "find",
+                content: [{ type: "tool_reference", tool_name: "read_file" }],
+              },
+            ],
+          },
+        ])
+      } finally {
+        await turn.close()
+      }
+    })
+  })
+
   it("uses the Kimi Responses contract only for a confirmed official service endpoint", async () => {
     await withEndpoint(
       [[responsesCompletion()]],

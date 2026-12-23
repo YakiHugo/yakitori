@@ -5,6 +5,7 @@ import type {
 import {
   type AnthropicMessagesProfile,
   anthropicMessagesProfile,
+  deepseekMessagesProfile,
   genericMessagesProfile,
   kimiCodeMessagesProfile,
 } from "../providers/anthropic-messages-profiles.ts"
@@ -128,6 +129,15 @@ const providerProtocols: Readonly<
       },
     },
     anthropicProfile: anthropicMessagesProfile,
+  },
+  "deepseek/anthropic_messages": {
+    capabilities: {
+      tools: {
+        supportsCustomTools: false,
+        nativeDeferredProtocol: "anthropic_deferred",
+      },
+    },
+    anthropicProfile: deepseekMessagesProfile,
   },
   "gemini/gemini_generate_content": {
     capabilities: { nativePdf: true },

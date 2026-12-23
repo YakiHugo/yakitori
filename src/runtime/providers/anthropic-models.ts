@@ -9,6 +9,31 @@ import type { ConfiguredModel } from "../../protocol/providers.ts"
 const levels = ["low", "medium", "high", "xhigh", "max"]
 const standardLevels = ["low", "medium", "high", "max"]
 
+// Client tool references are independent of our prompt and thinking profiles.
+// https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool
+export const anthropicToolSearchModels: ReadonlySet<string> = new Set([
+  "claude-opus-5-6",
+  "claude-opus-5-5",
+  "claude-opus-5",
+  "claude-sonnet-5-6",
+  "claude-sonnet-5-5",
+  "claude-sonnet-5",
+  "claude-haiku-5-5",
+  "claude-haiku-4-5-20251001",
+  "claude-opus-4-8",
+  "claude-opus-4-7",
+  "claude-opus-4-6",
+  "claude-sonnet-4-6",
+  "claude-opus-4-5-20251101",
+  "claude-fable-5-2",
+  "claude-fable-5-1",
+  "claude-fable-5",
+  "claude-mythos-5-2",
+  "claude-mythos-5-1",
+  "claude-mythos-5",
+  "claude-mythos-preview",
+])
+
 type ClaudeModel = Readonly<{
   configuration: ConfiguredModel
   visionTier: "standard" | "high"

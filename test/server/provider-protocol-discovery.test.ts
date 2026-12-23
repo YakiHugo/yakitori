@@ -8,6 +8,92 @@ import { discoverProviderModels } from "../../src/server/provider-model-discover
 
 afterEach(() => vi.unstubAllGlobals())
 
+it("keeps Kimi Code account capabilities bound to the selected wire API", async () => {
+  await catalogEndpoint({
+    data: [
+      {
+        id: "account-responses",
+        protocol: "response",
+        limit: { context: 640_000 },
+        modalities: { input: ["text", "image"] },
+        reasoning: { effort: { valid: ["high", "max"], default: "high" } },
+        tools: { dynamic_load: true },
+      },
+      { id: "account-chat", protocol: "anthropic", supports_tool_use: false },
+    ],
+  })
+  const config = {
+    service: "kimi-code",
+    name: "Kimi Code",
+    wireApi: "openai_responses",
+    baseURL: "https://api.kimi.com/coding/v1",
+    models: [],
+  } as const
+  const models = await discoverProviderModels(config, "fixture")
+  expect(models.map(({ id }) => id)).toEqual(["account-responses"])
+  const provider = createConfiguredProvider(
+    "kimi",
+    { ...config, models },
+    "fixture",
+  )
+  expect(
+    provider.models.resolve({ provider: "kimi", model: "account-responses" }),
+  ).toMatchObject({
+    instructionProfileId: "kimi-code",
+    inputModalities: ["text", "image"],
+    defaultEffort: "high",
+    supportsNativeToolSearch: false,
+  })
+  const messages = { ...config, wireApi: "anthropic_messages" } as const
+  const catalog = requireConfiguredModels(
+    await discoverProviderModels(messages, "fixture"),
+  )
+  expect(catalog.map(({ id }) => id)).toEqual(["account-chat"])
+  const chat = createConfiguredProvider(
+    "kimi",
+    { ...messages, models: catalog },
+    "fixture",
+  )
+  expect(
+    chat.models.resolve({ provider: "kimi", model: "account-chat" }).toolPolicy,
+  ).toBe("chat_only")
+})
+
+it("honors a DeepSeek account restriction even for a known Messages model", async () => {
+  const requests = await catalogEndpoint({
+    data: [
+      {
+        id: "deepseek-flash",
+        api_capabilities: {
+          anthropic_messages: { tool_update: "leading-only" },
+        },
+      },
+    ],
+  })
+  const config = {
+    service: "deepseek",
+    name: "DeepSeek",
+    wireApi: "anthropic_messages",
+    baseURL: "https://api.deepseek.com/anthropic",
+    models: [],
+  } as const
+  const models = requireConfiguredModels(
+    await discoverProviderModels(config, "fixture"),
+  )
+  expect(requests).toEqual([
+    { path: "/models", authorization: "Bearer fixture", apiKey: undefined },
+  ])
+  const provider = createConfiguredProvider(
+    "ds",
+    { ...config, models },
+    "fixture",
+  )
+  expect(
+    provider.models.resolve({ provider: "ds", model: "deepseek-flash" })
+      .supportsNativeToolSearch,
+  ).toBe(false)
+})
+
 it.each([
   {
     service: "glm",

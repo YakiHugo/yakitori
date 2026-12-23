@@ -315,6 +315,7 @@ async function* streamAnthropic(
           request.continuationScope,
           media.uploadedFiles,
           request.target.model || defaultModel,
+          profile.replayUnsignedThinking,
         ),
         ...(tools === undefined ? {} : { tools }),
         ...(request.toolChoice === undefined &&
@@ -370,6 +371,7 @@ async function* streamAnthropic(
           request.continuationScope,
           fallback.uploadedFiles,
           request.target.model || defaultModel,
+          profile.replayUnsignedThinking,
         )
       }
       const requestBytes = Buffer.byteLength(JSON.stringify(body), "utf8")
@@ -708,6 +710,7 @@ async function* streamAnthropic(
                 "anthropic_messages",
                 canReplayAnthropicNativeBlock(
                   completed.block,
+                  profile.replayUnsignedThinking,
                   completed.completed,
                   completed.invalidInput,
                 )
@@ -780,6 +783,7 @@ async function* streamAnthropic(
         const nativeBlocks = orderedBlocks.flatMap(([, pending]) =>
           canReplayAnthropicNativeBlock(
             pending.block,
+            profile.replayUnsignedThinking,
             pending.completed,
             pending.invalidInput,
           )
@@ -853,14 +857,17 @@ async function* streamAnthropic(
 // already crossed this boundary, but replay rechecks signatures and inputs.
 function canReplayAnthropicNativeBlock(
   block: Record<string, unknown>,
+  replayUnsignedThinking = false,
   completed = true,
   invalidInput = false,
 ): boolean {
   if (block.type === "thinking")
     return (
       completed &&
-      typeof block.signature === "string" &&
-      block.signature.length > 0
+      ((typeof block.signature === "string" && block.signature.length > 0) ||
+        (replayUnsignedThinking &&
+          typeof block.thinking === "string" &&
+          block.thinking.length > 0))
     )
   if (block.type === "tool_use" || block.type === "server_tool_use")
     return completed && !invalidInput && isJsonValue(block.input)
@@ -878,6 +885,7 @@ export function toAnthropicMessages(
     string
   > = new Map(),
   model?: string,
+  replayUnsignedThinking = false,
 ): BetaMessageParam[] {
   const converted: BetaMessageParam[] = []
   for (const message of groupModelResponses(messages)) {
@@ -946,7 +954,7 @@ export function toAnthropicMessages(
               return converted === undefined ? [] : [converted]
             })
           : native.flatMap((block) =>
-              canReplayAnthropicNativeBlock(block)
+              canReplayAnthropicNativeBlock(block, replayUnsignedThinking)
                 ? [block as unknown as BetaContentBlockParam]
                 : [],
             )
@@ -1098,6 +1106,7 @@ function toAnthropicRequestMessages(
     string
   > = new Map(),
   model?: string,
+  replayUnsignedThinking = false,
 ): BetaMessageParam[] {
   const dynamic = toAnthropicMessages(
     messages,
@@ -1107,6 +1116,7 @@ function toAnthropicRequestMessages(
     continuationScope,
     uploadedFiles,
     model,
+    replayUnsignedThinking,
   )
   if (cacheBreakpoint) markLastModelContentBlockCacheable(dynamic)
   return dynamic
