@@ -43,7 +43,14 @@ export function parseOpenAiCompatibleModel(
   provider: "grok" | "kimi-code",
   entry: Readonly<Record<string, unknown>> & { id: string },
 ): DiscoveredModel {
-  const contextWindowTokens = positiveInteger(entry.context_length)
+  // Kimi Code account catalog, packages/account/src/managed-kimi-code.ts.
+  const kimi = provider === "kimi-code"
+  const limit = kimi && isRecord(entry.limit) ? entry.limit : undefined
+  const reasoning =
+    kimi && isRecord(entry.reasoning) ? entry.reasoning : undefined
+  const effort = isRecord(reasoning?.effort) ? reasoning.effort : undefined
+  const contextWindowTokens =
+    positiveInteger(limit?.context) ?? positiveInteger(entry.context_length)
   const architecture = isRecord(entry.architecture)
     ? entry.architecture
     : undefined
@@ -57,7 +64,7 @@ export function parseOpenAiCompatibleModel(
     stringValue(entry.display_name) ??
     stringValue(entry.name) ??
     grokDisplayName(entry.id)
-  const reportedEfforts = entry.supported_reasoning_efforts
+  const reportedEfforts = effort?.valid ?? entry.supported_reasoning_efforts
   const efforts =
     discoverOpenAiCompatibleEfforts(provider, entry) ??
     (Array.isArray(reportedEfforts) &&
@@ -66,12 +73,14 @@ export function parseOpenAiCompatibleModel(
     )
       ? (reportedEfforts as string[])
       : undefined)
-  const defaultEffort = discoverOpenAiCompatibleDefaultEffort(
-    provider,
-    entry,
-    efforts,
-  )
-  const modalities = architecture?.input_modalities ?? entry.input_modalities
+  const defaultEffort =
+    typeof effort?.default === "string" && efforts?.includes(effort.default)
+      ? effort.default
+      : discoverOpenAiCompatibleDefaultEffort(provider, entry, efforts)
+  const nativeInput =
+    kimi && isRecord(entry.modalities) ? entry.modalities.input : undefined
+  const modalities =
+    nativeInput ?? architecture?.input_modalities ?? entry.input_modalities
   let inputModalities = Array.isArray(modalities)
     ? modalities.filter((value): value is "text" | "image" | "video" =>
         ["text", "image", "video"].includes(String(value)),
@@ -79,7 +88,8 @@ export function parseOpenAiCompatibleModel(
     : undefined
   const kind = discoveredModelKind(entry, provider)
   if (
-    provider === "kimi-code" &&
+    kimi &&
+    nativeInput === undefined &&
     typeof entry.supports_image_in === "boolean" &&
     typeof entry.supports_video_in === "boolean"
   ) {
@@ -89,6 +99,11 @@ export function parseOpenAiCompatibleModel(
   }
   return {
     id: entry.id,
+    ...(kimi && entry.supports_tool_use === false
+      ? { toolSupport: "none" as const }
+      : kimi && isRecord(entry.tools) && entry.tools.dynamic_load === false
+        ? { toolSupport: "functions" as const }
+        : {}),
     ...(kind === undefined ? {} : { kind }),
     ...(displayName === undefined ? {} : { displayName }),
     ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),

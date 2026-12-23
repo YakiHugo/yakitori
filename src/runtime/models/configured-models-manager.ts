@@ -11,6 +11,7 @@ import {
   mergeEffectiveModel,
   validateEffectiveModel,
 } from "./effective-model.ts"
+import { restrictChatOnlyModel } from "./chat-only-model-policy.ts"
 import { DEFAULT_MESSAGES_MAX_OUTPUT_TOKENS } from "./model.ts"
 import {
   catalogModelCapacity,
@@ -179,6 +180,13 @@ export function createConfiguredModelsManager(input: {
       },
       configured,
     )
+    if (configured.toolSupport === "none") {
+      models.set(
+        configured.id,
+        restrictChatOnlyModel(effective, effective.inputModalities),
+      )
+      continue
+    }
     models.set(
       configured.id,
       input.serviceId === "sensenova"

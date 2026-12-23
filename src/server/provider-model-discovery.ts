@@ -165,6 +165,12 @@ export async function discoverProviderModels(
         throw new ConfigurationError("A model catalog entry has no model ID.")
       if (policy.allowedModels && !policy.allowedModels.includes(entry.id))
         continue
+      // Kimi Code returns the account's models across APIs. Select matching
+      // entries for this connection without changing its transport mid-turn.
+      if (officialPreset?.id === "kimi-code") {
+        if (messages && entry.protocol === "response") continue
+        if (!messages && entry.protocol !== "response") continue
+      }
       // Match Step Code's typed catalog: search, audio and generation entries
       // cannot enter the coding-model picker. Untyped catalogs stay usable.
       if (

@@ -473,6 +473,15 @@ export function providerServiceForEndpoint(
     : undefined
 }
 
+export const deepseekMessagesEndpoint = {
+  baseURL: "https://api.deepseek.com/anthropic",
+  wireApi: "anthropic_messages",
+} as const
+export const kimiCodeResponsesEndpoint = {
+  baseURL: "https://api.kimi.com/coding/v1",
+  wireApi: "openai_responses",
+} as const
+
 // API variants are explicit contracts. A different protocol or path on the
 // same origin must not inherit native features from the creation template.
 const serviceEndpointVariants: Readonly<
@@ -549,5 +558,6 @@ const serviceEndpointVariants: Readonly<
       baseURL: "https://api.kimi.com/coding/v1",
       wireApi: "anthropic_messages",
     },
+    kimiCodeResponsesEndpoint,
   ],
 }

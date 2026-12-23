@@ -17,6 +17,7 @@ import type { ModelProviderCapabilities } from "./model-provider.ts"
 import {
   codexResponsesProfile,
   grokResponsesProfile,
+  kimiCodeResponsesProfile,
   kimiResponsesProfile,
   type OpenAIResponsesProfile,
   openAIResponsesProfile,
@@ -132,5 +133,6 @@ const providerProtocols: Readonly<
   "xai/openai_responses": { responseProfile: grokResponsesProfile },
   "xai/openai_chat_completions": { responseProfile: grokResponsesProfile },
   "moonshot/openai_responses": { responseProfile: kimiResponsesProfile },
+  "kimi-code/openai_responses": { responseProfile: kimiCodeResponsesProfile },
   "kimi-code/anthropic_messages": { anthropicProfile: kimiCodeMessagesProfile },
 }

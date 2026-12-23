@@ -80,6 +80,13 @@ describe("configured provider protocol adaptation", () => {
       lengthReason: "unknown",
     },
     {
+      service: "kimi-code",
+      model: "account-responses",
+      baseURL: "https://api.kimi.com/coding/v1",
+      reason: "max_output_tokens",
+      lengthReason: "unknown",
+    },
+    {
       service: "xai",
       model: "grok-build-0.1",
       baseURL: "https://api.x.ai/v1",
