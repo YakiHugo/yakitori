@@ -1,6 +1,6 @@
 import { createServer, type Server, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { createDefaultTools } from "../../../src/runtime/tools/registry.ts"
 import {
   createExaMcpSearchProvider,
@@ -171,6 +171,43 @@ describe("web_search contract", () => {
       code: "search_error",
       message: expect.stringContaining("Invalid params"),
     })
+  })
+
+  it("shares the retry window across sessions for the same endpoint and credential only", async () => {
+    let calls = 0
+    const { endpoint } = await serveMcp(({ response }) => {
+      calls++
+      if (calls > 1)
+        return respondJson(response, {
+          result: { content: [{ type: "text", text: "ready" }] },
+        })
+      response.setHeader("Retry-After", "45")
+      respondJson(response, { error: "private diagnostic" }, 429)
+    })
+    const account = { endpoint, apiKey: "fixture" }
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const result = await search("anything", account)
+      expect(result).toMatchObject({
+        ok: false,
+        code: "search_rate_limited",
+        message: expect.stringContaining("45 seconds"),
+      })
+      expect(JSON.stringify(result)).not.toContain("private diagnostic")
+      vi.setSystemTime(Date.now() + 44_000)
+      expect(await search("another session", account)).toMatchObject({
+        code: "search_rate_limited",
+      })
+      expect(calls).toBe(1)
+      expect(
+        await search("another key", { endpoint, apiKey: "other" }),
+      ).toMatchObject({ ok: true })
+      vi.setSystemTime(Date.now() + 1000)
+      expect(await search("retry", account)).toMatchObject({ ok: true })
+      expect(calls).toBe(3)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("treats non-2xx responses as errors", async () => {
