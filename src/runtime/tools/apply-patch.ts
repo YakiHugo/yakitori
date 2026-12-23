@@ -66,7 +66,7 @@ export function createApplyPatchTool(
   return {
     toolName: plainToolName("apply_patch"),
     description:
-      "Apply a Codex patch to one or more text files. This is a freeform tool on providers that support custom grammar tools; other providers pass the same patch as a {patch} string.",
+      "Apply a Codex patch to one or more text files. Use unique context for each hunk. If a file changed, read it again before retrying. Use freeform patch text when supported, otherwise pass the patch in the patch field.",
     customInputFormat: {
       type: "grammar",
       syntax: "lark",
