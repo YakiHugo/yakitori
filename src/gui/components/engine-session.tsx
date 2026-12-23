@@ -317,7 +317,7 @@ export function EngineConversation({
         onConfigure={configureEngineSession}
         onOpenSideChat={
           state.engineId
-            ? () => {
+            ? (throughSeq) => {
                 const currentEngineId = state.engineId
                 if (!currentEngineId) return
                 const parent =
@@ -328,7 +328,7 @@ export function EngineConversation({
                 useWorkspaceStore.getState().addTab("chat", sessionId, {
                   engineId: currentEngineId,
                   ...(parent
-                    ? { throughSeq: parent.events.at(-1)?.seq ?? 0 }
+                    ? { throughSeq: throughSeq ?? parent.events.at(-1)?.seq ?? 0 }
                     : {}),
                   ...(sideCwd ? { cwd: sideCwd } : {}),
                   ...(sideProjectId ? { projectId: sideProjectId } : {}),

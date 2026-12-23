@@ -162,12 +162,38 @@ The model picker lists model identities across connected accounts. The host
 chooses an eligible account before creating a Turn and retains that account for
 its requests and retries. Account-local deployment aliases are equivalent only
 when their model configuration explicitly declares the same identity. External
-ACP engines remain separate execution owners.
+engines own their execution loop and context.
 
-Open **Settings → Engines** to find local ACP entry points. Yakitori checks
+Open **Settings → Engines** to find local engines. Yakitori checks
 known names on PATH without running candidates, installing packages or saving
 settings. Use **Rescan** after installing an engine or changing your login
-shell's PATH. `agy acp`, `cursor-agent acp`, `gemini --acp` and `opencode acp`
+shell's PATH.
+
+**Codex** connects directly to `codex app-server` over stdio.
+Sign in using the Codex CLI first. The CLI
+owns its configuration, sandbox, tools and threads. Use **Session history** to
+open an existing thread. On a completed reply, **Fork from here** starts a new
+conversation through that turn. **Start a side chat from here** uses the same
+cutoff when you send the first side message. Both leave the original thread
+and the workspace files intact. This requires `thread/turns/list` and bounded
+`thread/fork` support (tested with Codex CLI 0.163.0). Yakitori verifies the
+new history before binding it. An unverified fork can remain in Codex history.
+
+Keep existing ACP entries under their original IDs. Direct connections
+use a separate ID. For a custom executable, add a user configuration entry
+like the following in `~/.yakitori/config.toml`.
+
+```toml
+[engines.codex-app-server]
+protocol = "codex-app-server"
+label = "Codex"
+command = "codex"
+args = ["app-server"]
+```
+
+Omit `args` to use the default command arguments.
+
+For ACP connections, `agy acp`, `cursor-agent acp`, `gemini --acp` and `opencode acp`
 run directly. Claude Code, Codex and Pi need `claude-agent-acp`, `codex-acp` and `pi-acp`
 respectively. Use **Add manually** for other commands or additional accounts.
 

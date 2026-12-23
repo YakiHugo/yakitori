@@ -32,6 +32,8 @@ export const zhCNWorkspace = {
   "Parent conversation summary": "父会话摘要",
   "Load earlier messages": "加载更早的消息",
   "Start a side chat": "开始侧聊",
+  "Fork from here": "从此处分叉",
+  "Start a side chat from here": "从此处开始侧聊",
   ". A text diff is unavailable.": "，无法显示文本差异。",
   "· Sign-in pending": "· 等待登录",
   "{0} · attempt {1}/{2}": "{0} · 第 {1}/{2} 次尝试",

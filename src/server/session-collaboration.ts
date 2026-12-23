@@ -366,7 +366,7 @@ export function createSessionCollaboration(
                   describeEngine(
                     id &&
                       engine.available &&
-                      engine.kind === "acp" &&
+                      engine.kind !== "native" &&
                       !engine.requiresSignIn
                       ? await engines.refreshCatalog(id, false, {
                           inspectEfforts: true,

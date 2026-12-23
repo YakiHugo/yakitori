@@ -195,6 +195,8 @@ export type ActiveModelRetry = Readonly<{
 
 export type TurnTiming = Readonly<{
   inputId?: string
+  /** Completion event in the external session's observed history. */
+  completionSeq?: number
   startedAt?: string
   completedAt?: string
   outcome?: TurnOutcome

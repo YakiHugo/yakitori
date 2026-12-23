@@ -24,6 +24,9 @@ import {
   inputContentText,
 } from "../../protocol/user-input.ts"
 import type { projectEngineSession } from "../../shared/acp-execution-view.ts"
+import { GitFork, MessageSquarePlus } from "lucide-react"
+import { selectEngineSession, useEngineStore } from "../store/engine-store.ts"
+import { useSidebarStore } from "../store/renderer-stores.ts"
 import { discardDraftAttachments } from "../composer-attachments.ts"
 import {
   createExecutionViewState,
@@ -194,7 +197,7 @@ export function EngineConversationPane({
   emptyTranscript?: ReactNode
   beforeMessages?: ReactNode
   extraCommands?: readonly ComposerCommand[]
-  onOpenSideChat?: (() => void) | undefined
+  onOpenSideChat?: ((throughSeq?: number) => void) | undefined
   composerReplacement?: ReactNode
   footerNotice?: ReactNode
   scrollPosition?: Omit<
@@ -243,6 +246,36 @@ export function EngineConversationPane({
       warmForExcerpt()
   }, [sessionId, composer.excerpts])
   const activeTurnId = view?.activeTurnId
+  const [forking, setForking] = useState(false)
+  const [forkError, setForkError] = useState<{
+    sessionId: string
+    message: string
+  }>()
+  async function fork(parentSessionId: string, throughSeq: number) {
+    setForking(true)
+    setForkError(undefined)
+    const selected = useEngineStore.getState().sessionId
+    try {
+      const child = await getAppRpcClient(apiBase).request(
+        "engineSession/fork",
+        {
+          parentSessionId,
+          throughSeq,
+          requestId: crypto.randomUUID(),
+        },
+      )
+      useSidebarStore.getState().applyEngineSummary(child.session)
+      if (useEngineStore.getState().sessionId === selected)
+        await selectEngineSession(child.session)
+    } catch (cause) {
+      setForkError({
+        sessionId: parentSessionId,
+        message: cause instanceof Error ? cause.message : String(cause),
+      })
+    } finally {
+      setForking(false)
+    }
+  }
   // Normal sends publish a pending receipt before the engine starts the turn.
   // Keep that progress on the send button even if the RPC and stream race.
   const unresolved = view?.uncertain ?? []
@@ -391,6 +424,17 @@ export function EngineConversationPane({
           },
         ]
       : []),
+    ...(forkError && forkError.sessionId === sessionId
+      ? [
+          {
+            id: "engine:fork-error",
+            tone: "error" as const,
+            role: "alert" as const,
+            message: forkError.message,
+            onDismiss: () => setForkError(undefined),
+          },
+        ]
+      : []),
     ...(queue?.failure?.reason || queueError
       ? [
           {
@@ -434,6 +478,49 @@ export function EngineConversationPane({
             historyOwnership: "observed",
           },
           interactiveQuestions: false,
+          renderTurnActions: (turnId) => {
+            if (
+              !sessionId ||
+              !descriptor?.available ||
+              !descriptor.capabilities.forkAtTurn
+            )
+              return null
+            const seq = view?.executionView.turnTimings[turnId]?.completionSeq
+            if (!seq) return null
+            const disabled =
+              forking ||
+              configurationDisabled ||
+              !!unresolved.length ||
+              !!queue?.items.length
+            const style =
+              "rounded-md p-1 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            return (
+              <>
+                <button
+                  type="button"
+                  className={style}
+                  disabled={disabled}
+                  aria-label={t("Fork from here")}
+                  title={t("Fork from here")}
+                  onClick={() => void fork(sessionId, seq)}
+                >
+                  <GitFork className="size-4" />
+                </button>
+                {!side && onOpenSideChat && (
+                  <button
+                    type="button"
+                    className={style}
+                    disabled={disabled}
+                    aria-label={t("Start a side chat from here")}
+                    title={t("Start a side chat from here")}
+                    onClick={() => onOpenSideChat(seq)}
+                  >
+                    <MessageSquarePlus className="size-4" />
+                  </button>
+                )}
+              </>
+            )
+          },
           renderApproval: (entry) => {
             const permission = view?.permissions.find(
               (pending) =>

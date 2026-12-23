@@ -1,5 +1,6 @@
 import type { EventMetadata, ModelSelection } from "../../protocol/events.ts"
 import type {
+  DirectEngineProtocol,
   EngineCatalog,
   EngineHistoryAccess,
   EnginePromptCapabilities,
@@ -27,6 +28,7 @@ export type EngineCatalogObservation = Omit<
 // An engine owns the complete agent loop and its context. Model providers are
 // internal to an engine; changing a provider does not change this binding.
 export type EngineBinding = Readonly<{
+  protocol?: DirectEngineProtocol
   engineId: string
   appSessionId: string
   engineSessionId: string
@@ -63,6 +65,7 @@ export type EngineCapabilities = Readonly<{
   load: boolean
   list: boolean
   fork: boolean
+  forkAtTurn?: true
   steer: boolean
   steeringAdvertised?: true
   queue: boolean
@@ -94,6 +97,14 @@ export type EngineSendResult =
 
 export type EngineEvent =
   | EngineTurnUsageEvent
+  | Readonly<{
+      type: "input.submitted"
+      turnId: string
+      requestId: string
+      text: string
+      content?: InputContent
+      steered?: true
+    }>
   | Readonly<{ type: "observation.ended" }>
   | Readonly<{ type: "interaction.settled" }>
   | Readonly<{ type: "turn.background"; turnId: string }>
@@ -162,6 +173,7 @@ export class EngineConfigUnavailableError extends EngineSessionStateError {
 
 export interface EngineAdapter {
   readonly id: string
+  readonly protocol?: DirectEngineProtocol
   readonly capabilities: EngineCapabilities
   connect(): Promise<void>
   probeCatalog?(
@@ -178,6 +190,15 @@ export interface EngineAdapter {
       appSessionId: string
       engineSessionId: string
       cwd: string
+    }>,
+  ): Promise<EngineBinding>
+  forkAtTurn?(
+    input: Readonly<{
+      parent: EngineBinding
+      throughTurnId: string
+      appSessionId: string
+      side: boolean
+      recordIntent: () => void
     }>,
   ): Promise<EngineBinding>
   bind(

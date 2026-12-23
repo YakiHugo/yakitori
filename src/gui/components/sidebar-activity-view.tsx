@@ -203,7 +203,7 @@ export function SidebarActivityView() {
 
   const externalEngines = new Map<string, string>()
   for (const engine of engines) {
-    if (engine.kind === "acp") externalEngines.set(engine.id, engine.label)
+    if (engine.kind !== "native") externalEngines.set(engine.id, engine.label)
   }
   for (const session of sessions) {
     if ("engineId" in session && !externalEngines.has(session.engineId)) {

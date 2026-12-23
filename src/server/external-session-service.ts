@@ -79,16 +79,7 @@ export type ExternalAppSession = Readonly<{
 export type ObservedEngineEvent = Readonly<{
   seq: number
   createdAt: number
-  event:
-    | EngineEvent
-    | Readonly<{
-        type: "input.submitted"
-        requestId: string
-        turnId: string
-        text: string
-        content?: InputContent
-        steered?: true
-      }>
+  event: EngineEvent
 }>
 export type ExternalRequest = Readonly<{
   requestId: string
@@ -354,6 +345,101 @@ export class ExternalSessionService {
     )
   }
 
+  forkAtTurn(parentSessionId: string, requestId: string, throughSeq: number) {
+    return this.#run(
+      () =>
+        this.#creations.create(
+          parentSessionId,
+          requestId,
+          JSON.stringify(["fork", throughSeq]),
+          (id) => this.#session(id),
+          (id, recordIntent) =>
+            this.#forkAtTurn(
+              id,
+              this.#require(parentSessionId),
+              throughSeq,
+              recordIntent,
+            ),
+        ),
+      parentSessionId,
+    )
+  }
+
+  async #forkAtTurn(
+    id: string,
+    parent: ExternalAppSession,
+    throughSeq: number,
+    recordIntent: () => void,
+    side?: { config?: readonly EngineConfigChoice[] },
+  ) {
+    const fork = this.#engine.forkAtTurn
+    const parentId = parent.id
+    if (!fork || !this.#engine.capabilities.forkAtTurn)
+      throw new EngineSessionStateError(
+        "This engine cannot fork from a historical turn.",
+      )
+    const row = this.#database
+      .prepare("SELECT data FROM external_events WHERE session_id=? AND seq=?")
+      .get(parentId, throughSeq)
+    const event =
+      row && (JSON.parse(String(row.data)) as ObservedEngineEvent).event
+    if (event?.type !== "turn.status" || event.status !== "completed")
+      throw new EngineSessionStateError("Choose a completed turn to fork.")
+    if (
+      this.#forkingParents.has(parentId) ||
+      externalSessionActivity(this.#database, parentId).status !== "idle" ||
+      this.#requests(parentId).some(
+        (request) =>
+          request.status === "pending" ||
+          request.status === "accepted" ||
+          request.status === "queued" ||
+          (request.status === "unknown" && !request.acknowledged),
+      )
+    )
+      throw new EngineSessionStateError(
+        "Wait for the parent conversation to settle before forking.",
+      )
+    this.#forkingParents.add(parentId)
+    try {
+      return await this.#create(
+        id,
+        {
+          cwd: parent.binding.cwd,
+          ...(parent.projectId && { projectId: parent.projectId }),
+          ...side,
+        },
+        {
+          fork: () =>
+            fork.call(this.#engine, {
+              appSessionId: id,
+              parent: parent.binding,
+              throughTurnId: event.turnId,
+              side: !!side,
+              recordIntent: () => {
+                this.#checkAccepting(parentId)
+                recordIntent()
+              },
+            }),
+          ...(side && {
+            side: {
+              parentSessionId: parentId,
+              inheritedContext: {
+                sourceSessionId: parentId,
+                throughSeq,
+                summary: "",
+                nativeFork: true,
+              },
+              forkSource: () => undefined,
+            },
+          }),
+        },
+      )
+    } finally {
+      this.#forkingParents.delete(parentId)
+      this.#scheduleQueue(parentId)
+    }
+  }
+
   createSideChat(
     parentSessionId: string,
     requestId: string,
@@ -381,6 +467,25 @@ export class ExternalSessionService {
             throw new EngineSessionStateError(
               "Invalid external parent history boundary.",
             )
+          if (this.#engine.capabilities.forkAtTurn) {
+            // A draft may have captured a config update after the last turn.
+            // Never move its cutoff forward to the current head on submit.
+            const boundary = snapshot.events.findLast(
+              ({ event, seq }) =>
+                (throughSeq === undefined || seq <= throughSeq) &&
+                (event.type === "turn.status" ||
+                  event.type === "input.submitted" ||
+                  event.type === "message.delta"),
+            )
+            if (boundary)
+              return this.#forkAtTurn(
+                id,
+                parent,
+                boundary.seq,
+                recordIntent,
+                config ? { config } : {},
+              )
+          }
           const { inheritedContext, canFork } = await externalSideContext(
             {
               ...snapshot,
@@ -509,6 +614,7 @@ export class ExternalSessionService {
     input: ExternalSessionCreate,
     options: {
       engineSessionId?: string
+      fork?: () => Promise<EngineBinding>
       recordIntent?: () => void
       side?: ExternalSideChat
     },
@@ -521,8 +627,9 @@ export class ExternalSessionService {
     }
     let binding: EngineBinding | undefined
     try {
-      binding =
-        engineSessionId === undefined
+      binding = options.fork
+        ? await options.fork()
+        : engineSessionId === undefined
           ? await this.#engine.bind({
               ...target,
               ...(input.config?.length || input.selection
@@ -572,6 +679,8 @@ export class ExternalSessionService {
           : side.inheritedContext)
       if (
         binding.engineId !== this.#engine.id ||
+        binding.protocol !== this.#engine.protocol ||
+        (options.fork && !binding.forked) ||
         binding.appSessionId !== id ||
         binding.cwd !== input.cwd ||
         (engineSessionId !== undefined &&
@@ -660,6 +769,13 @@ export class ExternalSessionService {
       try {
         // Recheck ownership after loading. Another database connection may
         // have committed this remote id while the engine was answering.
+        if (
+          options.fork &&
+          this.historyBindings(binding.engineSessionId).length > 0
+        )
+          throw new EngineSessionStateError(
+            "The fork did not create an independent session.",
+          )
         if (engineSessionId !== undefined) {
           const local = this.#existingHistory(engineSessionId, input.cwd)
           if (local) return local
@@ -1938,7 +2054,10 @@ export class ExternalSessionService {
     const previousTitle = session?.title
     const side = session?.sideActivity
     const authoredTitle =
-      side && !side.title && event.type === "input.submitted"
+      (side
+        ? !side.title
+        : session?.binding.protocol && !previousTitle) &&
+      event.type === "input.submitted"
         ? normalizeSessionTitle(
             event.text ||
               event.content?.references?.[0]?.text ||
@@ -1950,7 +2069,9 @@ export class ExternalSessionService {
         ? side
           ? (normalizeSessionTitle(reportedTitle) ?? null)
           : reportedTitle
-        : authoredTitle
+        : authoredTitle && session?.binding.forked && !side
+          ? `⑂ ${authoredTitle}`
+          : authoredTitle
     const receipts: ExternalRequest[] = []
     const head = this.#database
       .prepare(

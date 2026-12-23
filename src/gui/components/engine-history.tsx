@@ -12,9 +12,7 @@ import { useSessionStore, useSidebarStore } from "../store/renderer-stores.ts"
 import { SidebarDialog } from "./sidebar-surfaces.tsx"
 import { Button } from "./ui/button.tsx"
 
-export function EngineHistory({
-  engineId,
-}: Readonly<{ engineId: string }>) {
+export function EngineHistory({ engineId }: Readonly<{ engineId: string }>) {
   const { t } = useTranslation()
   const apiBase = useSessionStore((state) => state.apiBase)
   const engine = useEngineStore((state) =>
@@ -22,10 +20,11 @@ export function EngineHistory({
   )
   const [open, setOpen] = useState(false)
   const supportsHistory =
-    engine?.catalog === undefined || engine.catalog.capabilities.list
+    engine?.catalog?.capabilities.list ??
+    (engine?.kind === "acp" || engine?.capabilities.list)
   const available =
     engine !== undefined &&
-    engine.kind === "acp" &&
+    engine.kind !== "native" &&
     engine.available &&
     supportsHistory
   if (!available && !open) return null

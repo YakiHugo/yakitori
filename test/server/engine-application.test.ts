@@ -189,6 +189,178 @@ async function start(
   }
 }
 
+async function startCodex() {
+  root = await realpath(await mkdtemp(join(tmpdir(), "yakitori-codex-")))
+  await writeFile(
+    join(root, "config.toml"),
+    `[engines.direct]
+protocol = "codex-app-server"
+label = "Codex App Server"
+command = ${JSON.stringify(process.execPath)}
+args = [${JSON.stringify(resolve("test/fixtures/codex-app-server.mjs"))}]
+`,
+  )
+  return start()
+}
+
+it("forks only the chosen completed Codex prefix after restart, rejecting ignored cutoffs and cross-protocol reuse", async () => {
+  const rpc = await startCodex()
+  const page = await rpc.call("engineHistory/list", { engineId: "direct" })
+  const entry = page.sessions[0]
+  if (!entry) throw new Error("Missing Codex history.")
+  const original = await rpc.call("engineHistory/open", {
+    engineId: "direct",
+    historyId: entry.historyId,
+  })
+  const parentSessionId = original.id
+  const read = await rpc.call("engineSession/read", {
+    sessionId: parentSessionId,
+  })
+  expect(JSON.stringify([page, read])).not.toContain("private-")
+  const completed = read.events.filter(
+    ({ event }) => event.type === "turn.status" && event.status === "completed",
+  )
+  expect(completed).toHaveLength(2)
+  if (!completed[0]) throw new Error("Missing completed Codex turn.")
+  const fork = {
+    parentSessionId,
+    requestId: "branch",
+    throughSeq: completed[0].seq,
+  }
+  await expect(
+    rpc.call("engineSession/fork", {
+      ...fork,
+      throughSeq: fork.throughSeq - 1,
+    }),
+  ).rejects.toThrow("completed turn")
+  socket?.terminate()
+  await stopServer?.()
+  await app?.close()
+  const restarted = await start()
+  const branch = await restarted.call("engineSession/fork", fork)
+  expect(branch.session.id).not.toBe(parentSessionId)
+  expect((await restarted.call("engineSession/fork", fork)).session.id).toBe(
+    branch.session.id,
+  )
+  const messages = (snapshot: EngineSessionSnapshot) =>
+    snapshot.events.flatMap(({ event }) =>
+      event.type === "message.delta" || event.type === "input.submitted"
+        ? [event.text]
+        : [],
+    )
+  expect(messages(branch)).toEqual(["first", "one"])
+  const side = await restarted.call("engineSession/createSideChat", {
+    ...fork,
+    requestId: "side",
+  })
+  expect(side.session.inheritedContext).toMatchObject({
+    throughSeq: fork.throughSeq,
+    nativeFork: true,
+  })
+  expect(messages(side)).toEqual([])
+  await writeFile(join(original.cwd, "ignore-cutoff"), "")
+  await expect(
+    restarted.call("engineSession/fork", { ...fork, requestId: "ignored" }),
+  ).rejects.toThrow("boundary")
+  expect(
+    messages(
+      await restarted.call("engineSession/read", {
+        sessionId: parentSessionId,
+      }),
+    ),
+  ).toEqual(["first", "one", "second", "two"])
+  expect(
+    (await restarted.call("engineSession/list", {})).sessions,
+  ).toHaveLength(2)
+  const acp = await restarted.call("engineSession/create", {
+    engineId: "fixture",
+  })
+  await expect(
+    restarted.call("engineSession/fork", {
+      ...fork,
+      parentSessionId: acp.session.id,
+    }),
+  ).rejects.toThrow("cannot fork")
+  await writeFile(
+    restarted.configPath,
+    (await readFile(restarted.configPath, "utf8")).replace(
+      'protocol = "codex-app-server"',
+      "",
+    ),
+  )
+  await expect
+    .poll(
+      async () =>
+        (await restarted.call("engine/list", {})).engines.find(
+          (e) => e.id === "direct",
+        )?.available,
+    )
+    .toBe(false)
+  expect(
+    messages(
+      await restarted.call("engineSession/read", {
+        sessionId: parentSessionId,
+      }),
+    ),
+  ).toEqual(messages(read))
+})
+
+it("limits Codex approval to the pending turn, observes interruption, and never resends an uncertain input", async () => {
+  const rpc = await startCodex()
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "direct",
+  })
+  const sessionId = session.id
+  const read = () => rpc.call("engineSession/read", { sessionId })
+  const send = (text: string) =>
+    rpc.call("engineSession/send", { sessionId, requestId: text, text })
+  await send("approve once")
+  const view = async () => projectEngineSession(await read())
+  await expect.poll(async () => (await view()).permissions.length).toBe(1)
+  const permission = (await view()).permissions[0]
+  if (!permission) throw new Error("Missing command approval.")
+  const { requestId, turnId } = permission
+  const approve = (optionId: string, target = turnId) =>
+    rpc.call("engineSession/respondPermission", {
+      sessionId,
+      requestId,
+      turnId: target,
+      optionId,
+    })
+  expect(await approve("acceptForSession")).toBe(false)
+  expect(await approve("accept", "unrelated")).toBe(false)
+  expect(await approve("accept")).toBe(true)
+  await expect
+    .poll(async () => (await read()).requests[0]?.status)
+    .toBe("terminal")
+  expect(
+    (await view()).executionView.entries.filter(
+      (row) => row.kind === "assistant",
+    ),
+  ).toMatchObject([{ text: "decision accept" }])
+  expect(
+    (await view()).executionView.entries.find((row) => row.kind === "tool"),
+  ).toMatchObject({ state: "completed" })
+  await send("interrupt")
+  await expect.poll(async () => (await view()).permissions.length).toBe(1)
+  const running = (await view()).activeTurnId
+  if (!running) throw new Error("Missing running turn.")
+  await rpc.call("engineSession/cancel", { sessionId, turnId: running })
+  await expect.poll(async () => (await view()).permissions.length).toBe(0)
+  await send("disconnect")
+  await expect
+    .poll(
+      async () =>
+        (await read()).requests.find((row) => row.requestId === "disconnect")
+          ?.status,
+    )
+    .toBe("unknown")
+  await send("disconnect")
+  expect(await readFile(join(session.cwd, "dispatches"), "utf8")).toBe(
+    "approve once\ninterrupt\ndisconnect\n",
+  )
+})
+
 it("refreshes and persists a catalog, and allows the same create receipt after explicit config rejection", async () => {
   const rpc = await start(true, false, undefined, "config")
   const { catalog } = await rpc.call("engine/refreshCatalog", {

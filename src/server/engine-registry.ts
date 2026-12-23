@@ -5,7 +5,7 @@ import {
 } from "./engines/acp/antigravity-login.ts"
 import { EngineSessionStateError } from "./engines/engine.ts"
 import type { ExternalSessionCreate } from "./external-session-creation.ts"
-import { scanLocalEngines } from "./engines/discovery.ts"
+import { engineTemplates, scanLocalEngines } from "./engines/discovery.ts"
 import { readRegistry } from "./engines/acp-registry.ts"
 import {
   changePackage,
@@ -40,6 +40,8 @@ import {
 import type { ApiReadSubscriptionResponse } from "../protocol/application.ts"
 import type {
   AcpEngineSettings,
+  AcpProbeResult,
+  DirectEngineProtocol,
   EngineSessionChange,
   EngineDescriptor,
   EngineRpcParams,
@@ -53,6 +55,9 @@ import {
   AcpStdioConnection,
 } from "./engines/acp/stdio.ts"
 import { probeAcpConnection } from "./engines/acp/probe.ts"
+import { createCodexEngine } from "./engines/codex/adapter.ts"
+import { probeCodexConnection } from "./engines/codex/protocol.ts"
+import { EngineStdioConnection } from "./engines/stdio.ts"
 import { ConfigurationError } from "./config-errors.ts"
 import type { AcpEngineConfiguration } from "./engine-configuration.ts"
 import {
@@ -70,6 +75,14 @@ import type { SessionCompletedNotification } from "../protocol/rpc-methods.ts"
 export class EngineRegistryError extends Error {}
 
 function engineLaunchArgs(settings: AcpEngineSettings): string[] {
+  if (settings.protocol)
+    return [
+      ...(settings.args ??
+        engineTemplates.find(
+          (item) => item.direct?.protocol === settings.protocol,
+        )?.direct?.args ??
+        []),
+    ]
   const args = [...(settings.args ?? [])]
   return supportsAntigravityLogin(settings)
     ? args.filter((arg) => !/^--dangerously-skip-permissions(?:=|$)/.test(arg))
@@ -130,7 +143,7 @@ export class EngineRegistry {
   readonly #options: RegistryOptions
   readonly #catalogs: EngineCatalogStore
   readonly #overrides: ReadonlyMap<string, AcpEngineSettings>
-  readonly #probes = new Set<AcpStdioConnection>()
+  readonly #probes = new Set<{ close(): Promise<void> }>()
   // External engine probes spawn heavyweight CLIs (e.g. `agy` unpacks ~1 GB per launch),
   // so reuse cached snapshots for 5 minutes unless explicitly refreshed.
   readonly #usageCache = new UsageSnapshotCache({
@@ -206,6 +219,7 @@ export class EngineRegistry {
         if (
           entry?.settings &&
           config &&
+          entry.settings.protocol === config.protocol &&
           entry.settings.command === config.command &&
           (entry.settings.enabled !== false) === (config.enabled !== false) &&
           isDeepStrictEqual(entry.settings.args ?? [], config.args ?? []) &&
@@ -264,64 +278,79 @@ export class EngineRegistry {
   ): RegisteredEngine {
     const options = this.#options
     const assets = options.rolloutAssets
-    const available = settings !== undefined && settings.enabled !== false
+    // A reused settings key cannot transfer ownership of stored ACP sessions
+    // to another protocol (or vice versa), even after removal and restart.
+    const mismatch = options.database
+      .prepare(
+        "SELECT 1 FROM external_sessions WHERE engine_id=? AND json_extract(data,'$.binding.protocol') IS NOT ? LIMIT 1",
+      )
+      .get(id, settings?.protocol ?? null)
+    const available =
+      settings !== undefined && settings.enabled !== false && !mismatch
     const unavailable = async (): Promise<never> => {
       throw new EngineRegistryError(
         `Engine ${id} is not configured or enabled. Its observed history is still available.`,
       )
     }
     const adapter: EngineAdapter = available
-      ? createAcpEngine({
-          id,
-          elicit: (sessionId, params, signal, turn, serverName) =>
-            options.elicitations.request(
-              sessionId,
-              serverName ?? settings.label,
-              params,
-              signal,
-              turn,
-            ),
-          command: settings.command,
-          ...(supportsAntigravityLogin(settings)
-            ? {
-                authenticationRequiredHint:
-                  "Open Settings → Engines and choose Sign in with Google for this Antigravity engine.",
+      ? settings.protocol
+        ? createCodexEngine(id, async () => ({
+            command: settings.command,
+            cwd: options.workspace,
+            args: engineLaunchArgs(settings),
+            env: await this.#environment(options.workspace, settings),
+          }))
+        : createAcpEngine({
+            id,
+            elicit: (sessionId, params, signal, turn, serverName) =>
+              options.elicitations.request(
+                sessionId,
+                serverName ?? settings.label,
+                params,
+                signal,
+                turn,
+              ),
+            command: settings.command,
+            ...(supportsAntigravityLogin(settings)
+              ? {
+                  authenticationRequiredHint:
+                    "Open Settings → Engines and choose Sign in with Google for this Antigravity engine.",
+                }
+              : {}),
+            cwd: options.workspace,
+            args: engineLaunchArgs(settings),
+            resolveEnvironment: (cwd) => this.#environment(cwd, settings),
+            observeCatalog: (cwd, environment) => {
+              const fingerprint = () =>
+                computeFingerprint(id, settings, cwd, environment)
+              const before = fingerprint()
+              this.#catalogs.checkFingerprint(id, before)
+              const generation = this.#catalogs.generation(id)
+              return (result) => {
+                if (
+                  !this.#closed &&
+                  this.#catalogs.generation(id) === generation &&
+                  fingerprint() === before
+                )
+                  this.#catalogs.observe(id, before, result)
               }
-            : {}),
-          cwd: options.workspace,
-          args: engineLaunchArgs(settings),
-          resolveEnvironment: (cwd) => this.#environment(cwd, settings),
-          observeCatalog: (cwd, environment) => {
-            const fingerprint = () =>
-              computeFingerprint(id, settings, cwd, environment)
-            const before = fingerprint()
-            this.#catalogs.checkFingerprint(id, before)
-            const generation = this.#catalogs.generation(id)
-            return (result) => {
+            },
+            onAuthenticationRequired: () => {
+              const current = this.#entries.get(id)
               if (
-                !this.#closed &&
-                this.#catalogs.generation(id) === generation &&
-                fingerprint() === before
-              )
-                this.#catalogs.observe(id, before, result)
-            }
-          },
-          onAuthenticationRequired: () => {
-            const current = this.#entries.get(id)
-            if (
-              current?.available &&
-              current.adapter === adapter &&
-              !this.#closed
-            ) {
-              this.#catalogs.invalidate(id, "auth")
-              this.#usageCache.invalidate(id)
-            }
-          },
-          openSessionMcp: options.openSessionMcp,
-          ...(assets
-            ? { readAttachment: (source) => assets().read(source) }
-            : {}),
-        })
+                current?.available &&
+                current.adapter === adapter &&
+                !this.#closed
+              ) {
+                this.#catalogs.invalidate(id, "auth")
+                this.#usageCache.invalidate(id)
+              }
+            },
+            openSessionMcp: options.openSessionMcp,
+            ...(assets
+              ? { readAttachment: (source) => assets().read(source) }
+              : {}),
+          })
       : {
           id,
           capabilities: unavailableCapabilities,
@@ -397,7 +426,7 @@ export class EngineRegistry {
   ): Promise<AcpCommand> {
     const entry = this.#availableEngine(engineId)
     const { settings } = entry
-    if (!settings || this.#closed)
+    if (!settings || settings.protocol || this.#closed)
       throw new EngineRegistryError("Goal review engine is unavailable.")
     const env = await this.#environment(cwd, settings)
     if (
@@ -512,14 +541,19 @@ export class EngineRegistry {
     return this.#probeCommand(
       { command: settings.command, args: engineLaunchArgs(settings), cwd, env },
       signal,
+      settings.protocol,
     )
   }
 
-  async #probeCommand(command: AcpCommand, signal?: AbortSignal) {
+  async #probeCommand(
+    command: AcpCommand,
+    signal?: AbortSignal,
+    protocol?: DirectEngineProtocol,
+  ): Promise<AcpProbeResult> {
     if (this.#closed)
       throw new EngineRegistryError("Engine registry is closed.")
     signal?.throwIfAborted()
-    const connection = new AcpStdioConnection(command, {
+    const handlers = {
       notification: () => {},
       request: async () => {
         throw new AcpRpcError(
@@ -528,14 +562,19 @@ export class EngineRegistry {
         )
       },
       disconnected: () => {},
-    })
+    }
+    const connection = protocol
+      ? new EngineStdioConnection(command, handlers, protocol)
+      : new AcpStdioConnection(command, handlers)
     const abort = () => {
       void connection.close()
     }
     signal?.addEventListener("abort", abort, { once: true })
     this.#probes.add(connection)
     try {
-      return await probeAcpConnection(connection)
+      return connection instanceof AcpStdioConnection
+        ? await probeAcpConnection(connection)
+        : await probeCodexConnection(connection)
     } finally {
       signal?.removeEventListener("abort", abort)
       this.#probes.delete(connection)
@@ -564,6 +603,7 @@ export class EngineRegistry {
         const probe = await this.probe(settings, signal)
         if (
           !probe.ok ||
+          !("authMethods" in probe) ||
           probe.agentInfo?.name !== "Antigravity ACP Server" ||
           !probe.authMethods.some((method) => method.id === "oauth-personal")
         )
@@ -663,7 +703,7 @@ export class EngineRegistry {
       id,
       label: entry.settings?.label ?? id,
       ...(this.#overrides.has(id) ? { source: "environment" as const } : {}),
-      kind: "acp" as const,
+      kind: entry.settings?.protocol ?? "acp",
       available: entry.available,
       ...(entry.available && this.#catalogs.requiresSignIn(id)
         ? { requiresSignIn: true as const }
@@ -782,6 +822,19 @@ export class EngineRegistry {
         sweepModels,
       )
     return this.#descriptor(engineId, this.#availableEngine(engineId))
+  }
+
+  async fork({
+    parentSessionId,
+    requestId,
+    throughSeq,
+  }: EngineRpcParams["engineSession/fork"]) {
+    const child = await this.#service(parentSessionId, true).forkAtTurn(
+      parentSessionId,
+      requestId,
+      throughSeq,
+    )
+    return this.read(child.id)
   }
 
   async createSideChat({

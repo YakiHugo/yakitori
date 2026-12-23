@@ -167,7 +167,7 @@ export function WorkspaceFrame({
         ? engines.some(
             (engine) =>
               engine.id === usageTarget.id &&
-              engine.kind === "acp" &&
+              engine.kind !== "native" &&
               engine.available,
           )
           ? usageTarget
