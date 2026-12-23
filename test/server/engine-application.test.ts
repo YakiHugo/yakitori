@@ -362,6 +362,7 @@ it("limits Codex approval to the pending turn, observes interruption, and never 
 })
 
 it.each([
+  ["claude-stream-json", "answer allow echo approved"],
   ["opencode-http", "answer once"],
 ] as const)("scopes %s approval to the active turn and records the streamed reply once", async (protocol, reply) => {
   root = await realpath(await mkdtemp(join(tmpdir(), "yakitori-direct-")))
