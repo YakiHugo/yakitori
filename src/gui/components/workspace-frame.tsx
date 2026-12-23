@@ -386,13 +386,6 @@ export function WorkspaceFrame({
   )
   const draftProjectId = useEngineStore((state) => state.draftProjectId)
   const draftCwd = useEngineStore((state) => state.draftCwd)
-  const acceptsMainExcerpts = useEngineStore(
-    (state) =>
-      !state.engineId ||
-      (state.view?.chrome.prompt?.embeddedContext ??
-        state.engines.find((engine) => engine.id === state.engineId)
-          ?.capabilities.prompt?.embeddedContext) === true,
-  )
   const external = externalEngine !== undefined
   const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
@@ -1114,13 +1107,7 @@ export function WorkspaceFrame({
                           undefined,
                           sideOrigin(),
                         )
-                      else if (acceptsMainExcerpts) addToMain(excerpt)
-                      else
-                        useEngineStore.setState({
-                          error: t(
-                            "This engine accepts selected text in side chats.",
-                          ),
-                        })
+                      else addToMain(excerpt)
                     }}
                   />
                 ) : tab.kind === "skill" ? (
@@ -1297,12 +1284,8 @@ export function WorkspaceFrame({
         ) : null}
         <ExcerptSourceLayer
           items={[
-            ...(external
-              ? acceptsMainExcerpts
-                ? (externalDraftExcerpts ?? [])
-                : []
-              : excerpts
-            ).map((excerpt, index) => ({
+            ...(external ? (externalDraftExcerpts ?? []) : excerpts).map(
+              (excerpt, index) => ({
               excerpt,
               number: index + 1,
               ownerId: external
@@ -1332,7 +1315,6 @@ export function WorkspaceFrame({
           ]}
         />
         <SelectionActions
-          canAddToMain={acceptsMainExcerpts}
           key={`${apiBase}:${selectionRevision}:${open}:${activeId}`}
           onAddToConversation={(excerpt, sideChatId) => {
             const app = useSessionStore.getState()

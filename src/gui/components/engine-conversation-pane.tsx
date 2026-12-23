@@ -470,7 +470,7 @@ export function EngineConversationPane({
           workspaceRoot: cwd,
           capabilities: {
             editable: false,
-            supportsContextExcerpts: prompt?.embeddedContext === true,
+            supportsContextExcerpts: true,
             historyOwnership: "observed",
           },
           interactiveQuestions: false,
