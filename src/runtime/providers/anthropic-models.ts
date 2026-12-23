@@ -1,6 +1,6 @@
 import type { ConfiguredModel } from "../../protocol/providers.ts"
 
-// Exact Claude Code choices, verified 2026-11-03. Aliases below are API aliases,
+// Claude API model profiles, updated 2026-12-24. Aliases below are API aliases,
 // not Claude Code's account/provider-dependent `opus`, `best`, or `opusplan`.
 // https://support.claude.com/en/articles/11940350-claude-code-model-configuration
 // https://platform.claude.com/docs/en/models/overview (including legacy pages)
@@ -74,6 +74,39 @@ const definitions: readonly [
     false,
     levels,
     "medium",
+  ],
+  [
+    "claude-sonnet-5-6",
+    "Claude Sonnet 5.6",
+    1_000_000,
+    128_000,
+    "high",
+    "adaptive",
+    false,
+    levels,
+    "medium",
+  ],
+  [
+    "claude-opus-5-6",
+    "Claude Opus 5.6",
+    1_000_000,
+    128_000,
+    "high",
+    "adaptive",
+    false,
+    levels,
+    "medium",
+  ],
+  [
+    "claude-fable-5-2",
+    "Claude Fable 5.2",
+    1_000_000,
+    128_000,
+    "high",
+    "adaptive",
+    false,
+    levels,
+    "high",
   ],
   [
     "claude-haiku-5-5",
@@ -238,7 +271,10 @@ const models = new Map<string, ClaudeModel>(
         thinking,
         off,
         forcedTools: ![
+          "claude-fable-5-2",
           "claude-fable-5-1",
+          "claude-opus-5-6",
+          "claude-sonnet-5-6",
           "claude-opus-5-5",
           "claude-sonnet-5-5",
         ].includes(id),
