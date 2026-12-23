@@ -191,6 +191,7 @@ command = "codex"
 args = ["app-server"]
 ```
 
+Other supported direct connections include `opencode-http` (`opencode`).
 Omit `args` to use the default command arguments.
 
 For ACP connections, `agy acp`, `cursor-agent acp`, `gemini --acp` and `opencode acp`

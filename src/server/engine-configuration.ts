@@ -40,7 +40,11 @@ export function parseAcpEngineSettings(
     }
   }
   const { label, command, args, env, enabled, protocol } = value
-  if (protocol !== undefined && protocol !== "codex-app-server")
+  if (
+    protocol !== undefined &&
+    protocol !== "codex-app-server" &&
+    protocol !== "opencode-http"
+  )
     throw new ConfigurationError(`Unsupported engine protocol at ${keyPath}.`, {
       keyPath: `${keyPath}.protocol`,
     })

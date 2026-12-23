@@ -15,7 +15,7 @@ export type EngineCapabilities = Readonly<{
   prompt?: EnginePromptCapabilities
 }>
 
-export type DirectEngineProtocol = "codex-app-server"
+export type DirectEngineProtocol = "codex-app-server" | "opencode-http"
 
 export type AcpEngineSettings = Readonly<{
   // Existing entries without an explicit protocol always use ACP.

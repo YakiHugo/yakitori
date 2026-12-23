@@ -56,6 +56,8 @@ import {
 } from "./engines/acp/stdio.ts"
 import { probeAcpConnection } from "./engines/acp/probe.ts"
 import { createCodexEngine } from "./engines/codex/adapter.ts"
+import { createOpenCodeEngine } from "./engines/opencode/adapter.ts"
+import type { Launch } from "./engines/direct.ts"
 import { probeCodexConnection } from "./engines/codex/protocol.ts"
 import { EngineStdioConnection } from "./engines/stdio.ts"
 import { ConfigurationError } from "./config-errors.ts"
@@ -87,6 +89,15 @@ function engineLaunchArgs(settings: AcpEngineSettings): string[] {
   return supportsAntigravityLogin(settings)
     ? args.filter((arg) => !/^--dangerously-skip-permissions(?:=|$)/.test(arg))
     : args
+}
+
+function directAdapter(
+  id: string,
+  protocol: DirectEngineProtocol,
+  launch: Launch,
+) {
+  if (protocol === "opencode-http") return createOpenCodeEngine(id, launch)
+  return createCodexEngine(id, () => launch())
 }
 
 const unavailableCapabilities = {
@@ -294,12 +305,16 @@ export class EngineRegistry {
     }
     const adapter: EngineAdapter = available
       ? settings.protocol
-        ? createCodexEngine(id, async () => ({
-            command: settings.command,
-            cwd: options.workspace,
-            args: engineLaunchArgs(settings),
-            env: await this.#environment(options.workspace, settings),
-          }))
+        ? directAdapter(
+            id,
+            settings.protocol,
+            async (cwd = options.workspace) => ({
+              command: settings.command,
+              cwd,
+              args: engineLaunchArgs(settings),
+              env: await this.#environment(cwd, settings),
+            }),
+          )
         : createAcpEngine({
             id,
             elicit: (sessionId, params, signal, turn, serverName) =>
@@ -553,6 +568,37 @@ export class EngineRegistry {
     if (this.#closed)
       throw new EngineRegistryError("Engine registry is closed.")
     signal?.throwIfAborted()
+    if (protocol && protocol !== "codex-app-server") {
+      const adapter = directAdapter("probe", protocol, async () => command)
+      this.#probes.add(adapter)
+      const abort = () => void adapter.close()
+      signal?.addEventListener("abort", abort, { once: true })
+      try {
+        const catalog = await adapter.probeCatalog?.()
+        const name = engineTemplates.find(
+          (item) => item.direct?.protocol === protocol,
+        )?.label
+        return {
+          ok: true,
+          protocol,
+          stderr: "",
+          agentInfo: {
+            name: name ?? protocol,
+            ...(catalog?.agentVersion && { version: catalog.agentVersion }),
+          },
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+          stderr: "",
+        }
+      } finally {
+        signal?.removeEventListener("abort", abort)
+        await adapter.close()
+        this.#probes.delete(adapter)
+      }
+    }
     const handlers = {
       notification: () => {},
       request: async () => {
