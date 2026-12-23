@@ -361,6 +361,60 @@ it("limits Codex approval to the pending turn, observes interruption, and never 
   )
 })
 
+it.each([
+  ["opencode-http", "answer once"],
+] as const)("scopes %s approval to the active turn and records the streamed reply once", async (protocol, reply) => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "yakitori-direct-")))
+  await writeFile(
+    join(root, "config.toml"),
+    `[engines.direct]
+protocol = "${protocol}"
+label = "Fixture"
+command = ${JSON.stringify(process.execPath)}
+args = [${JSON.stringify(resolve("test/fixtures/direct-engine.mjs"))}, "${protocol}"]
+`,
+  )
+  const rpc = await start(false)
+  const { session } = await rpc.call("engineSession/create", {
+    engineId: "direct",
+  })
+  const sessionId = session.id
+  const read = () => rpc.call("engineSession/read", { sessionId })
+  const view = async () => projectEngineSession(await read())
+  await rpc.call("engineSession/send", {
+    sessionId,
+    requestId: "first",
+    text: "run",
+  })
+  await expect.poll(async () => (await view()).permissions.length).toBe(1)
+  const permission = (await view()).permissions[0]
+  if (!permission) throw new Error("Missing approval.")
+  const approve = (turnId: string) =>
+    rpc.call("engineSession/respondPermission", {
+      sessionId,
+      turnId,
+      requestId: permission.requestId,
+      optionId: "accept",
+    })
+  expect(await approve("another-turn")).toBe(false)
+  expect(await approve(permission.turnId)).toBe(true)
+  await expect
+    .poll(async () => (await read()).requests[0]?.status)
+    .toBe("terminal")
+  expect(await approve(permission.turnId)).toBe(false)
+  const snapshot = await read()
+  expect(JSON.stringify(snapshot)).not.toMatch(
+    /ses_private|private-permission|unrelated/,
+  )
+  expect(
+    snapshot.events
+      .flatMap(({ event }) =>
+        event.type === "message.delta" ? [event.text] : [],
+      )
+      .join(""),
+  ).toBe(reply)
+})
+
 it("refreshes and persists a catalog, and allows the same create receipt after explicit config rejection", async () => {
   const rpc = await start(true, false, undefined, "config")
   const { catalog } = await rpc.call("engine/refreshCatalog", {

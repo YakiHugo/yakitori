@@ -62,6 +62,11 @@ export const engineTemplates: readonly EngineTemplate[] = [
   },
   {
     templateId: "opencode",
+    direct: {
+      protocol: "opencode-http",
+      command: "opencode",
+      args: ["serve", "--hostname", "127.0.0.1", "--port", "0", "--mdns=false"],
+    },
     registryId: "opencode",
     label: "OpenCode",
     command: "opencode",
