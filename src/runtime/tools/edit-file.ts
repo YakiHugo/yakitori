@@ -62,7 +62,7 @@ export function createEditFileTool(
   return {
     toolName: plainToolName("edit_file"),
     description:
-      "Replace matching UTF-8 text or create a new file with an empty oldString. For one change, pass path, oldString, and newString directly. For multiple changes, pass an edits array with those fields on each entry. Entries are checked before writing any file and run in order, including edits to the same file. Read the relevant text when possible. Omit read_file’s display prefixes. Use a unique anchor of a few lines, or set replaceAll for an intentional global replacement. Line-ending differences are allowed. Other normalization requires a complete current observation. A stale revision permits only a unique exact or line-ending-equivalent anchor.",
+      "Replace matching UTF-8 text in one or more files. Put every change in edits, even a single replacement. Changes are checked before writing and applied in order, including to the same file. Read relevant text first and omit read_file display prefixes. Use a unique anchor or replaceAll for every match. A stale revision permits only a unique exact or line-ending-equivalent anchor.",
     approvalRequirement(input) {
       const parsed = parseEdits(input, maxBytes)
       return {
@@ -94,12 +94,12 @@ export function createEditFileTool(
     inputSchema: {
       type: "object",
       additionalProperties: false,
+      required: ["edits"],
       properties: {
-        ...editProperties,
         edits: {
           type: "array",
           description:
-            "Ordered changes across one or more files. Use only this field for a batch.",
+            "Ordered changes. Each entry uses the result of prior edits.",
           minItems: 1,
           maxItems: MAX_BATCH_EDITS,
           items: {
@@ -422,7 +422,7 @@ function parseEdits(
       input.edits.length > MAX_BATCH_EDITS
     ) {
       return editInputFailure(
-        `Use either a single edit or an edits array of 1 to ${MAX_BATCH_EDITS} edits.`,
+        `Pass only edits, an array of 1 to ${MAX_BATCH_EDITS} changes. Put path, oldString, newString and optional replaceAll inside each entry.`,
       )
     }
     entries = input.edits

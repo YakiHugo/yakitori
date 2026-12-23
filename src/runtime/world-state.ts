@@ -153,12 +153,12 @@ function toolInstructionsSection(
       ? "Use run_script for multi-step tool calls, batch searches and filtering results in JavaScript. Discover it with tool_search when deferred."
       : "",
     names.has("glob") ? "glob finds files by path pattern using ripgrep." : "",
-    names.has("grep") ? "grep searches file contents using ripgrep." : "",
+    names.has("grep") ? 'grep searches file contents using ripgrep. Use context for surrounding lines and "-i" for case-insensitive matches.' : "",
     names.has("apply_patch")
       ? "Use apply_patch for source patches, following its schema."
       : "",
     names.has("edit_file")
-      ? "edit_file replaces matching text. Pass an edits array for changes across files. To create a new file, pass an empty oldString and its contents as newString."
+      ? "Call edit_file with an edits array, even for one change. To create a file, use an empty oldString."
       : "",
     names.has("write_file")
       ? "write_file creates files and can intentionally replace whole files."
