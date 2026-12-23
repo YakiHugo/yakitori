@@ -400,6 +400,14 @@ export type CompletedExecutionItem =
       Readonly<{
         resultItemId: string
         content: ItemContent
+        // Durations for one invocation. Overlapping calls and composed
+        // children are not additive. Delivery ends at journal handoff.
+        timing?: Readonly<{
+          approvalMs: number
+          queueMs: number
+          executionMs: number
+          deliveryMs: number
+        }>
         output?: JsonValue
         receiptFile?: RolloutAssetReference
         error?: KernelError

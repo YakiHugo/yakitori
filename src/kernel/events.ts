@@ -476,6 +476,18 @@ function isCompletedExecutionItem(
     isToolExecutionItemWithLifecycle(value, true) &&
     isString(value.resultItemId) &&
     isItemContent(value.content) &&
+    (value.timing === undefined ||
+      (isRecord(value.timing) &&
+        onlyKeys(value.timing, [
+          "approvalMs",
+          "queueMs",
+          "executionMs",
+          "deliveryMs",
+        ]) &&
+        isNonNegativeInteger(value.timing.approvalMs) &&
+        isNonNegativeInteger(value.timing.queueMs) &&
+        isNonNegativeInteger(value.timing.executionMs) &&
+        isNonNegativeInteger(value.timing.deliveryMs))) &&
     (value.output === undefined || isJsonValue(value.output)) &&
     (value.receiptFile === undefined ||
       (isAssetSource(value.receiptFile) && "rolloutId" in value.receiptFile)) &&
@@ -492,7 +504,7 @@ function isToolExecutionItemWithLifecycle(
   completed: boolean,
 ): value is ToolExecutionItem & Record<string, unknown> {
   const lifecycleKeys = completed
-    ? ["resultItemId", "content", "output", "receiptFile", "error"]
+    ? ["resultItemId", "content", "output", "receiptFile", "error", "timing"]
     : []
   const commonKeys = [
     "type",
