@@ -1444,7 +1444,7 @@ async function executeTurnModelLoop(
                   }),
             })
             toolCalls += calls.length
-            for await (const { call, item, result } of results) {
+            for await (const { call, item, result, timing } of results) {
               await previousResults
               const projectionContext = {
                 workspaceRoot,
@@ -1545,6 +1545,7 @@ async function executeTurnModelLoop(
                         rolloutAssets: input.options.rolloutAssets,
                         rolloutId: metadata.rolloutId,
                       },
+                      timing,
                     ),
                     previous,
                   ),
