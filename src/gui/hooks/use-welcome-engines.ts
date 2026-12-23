@@ -28,9 +28,19 @@ function parseIds(raw: string | undefined): string[] | undefined {
 export function useWelcomeEngines(engines: readonly EngineDescriptor[]) {
   const raw = useSyncExternalStore(subscribeClientState, readWelcomeEngines)
   const ids = parseIds(raw)
-  const available = engines.filter((engine) => engine.available)
+  const available = engines.filter(
+    (engine) => engine.available && !engine.preferredEngineId,
+  )
+  const selected =
+    ids &&
+    new Set(
+      ids.map(
+        (id) =>
+          engines.find((engine) => engine.id === id)?.preferredEngineId ?? id,
+      ),
+    )
   const favorites = (
-    ids ? available.filter((engine) => ids.includes(engine.id)) : available
+    selected ? available.filter((engine) => selected.has(engine.id)) : available
   ).slice(0, maxWelcomeEngines)
   return { available, favorites, customized: ids !== undefined }
 }

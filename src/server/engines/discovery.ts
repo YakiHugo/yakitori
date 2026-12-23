@@ -126,6 +126,24 @@ export const engineTemplates: readonly EngineTemplate[] = [
   },
 ]
 
+// Only pair stock launchers. Extra arguments or an environment can select a
+// different account, profile or tool policy and must stay independently usable.
+export function standardTemplate(settings: AcpEngineSettings) {
+  if (Object.keys(settings.env ?? {}).length) return
+  return engineTemplates.find((template) => {
+    if (!template.direct) return false
+    if (settings.protocol && settings.protocol !== template.direct.protocol)
+      return false
+    const { command, args } = settings.protocol ? template.direct : template
+    const actual = settings.args ?? (settings.protocol ? args : [])
+    return (
+      basename(settings.command) === command &&
+      actual.length === args.length &&
+      args.every((arg, index) => actual[index] === arg)
+    )
+  })
+}
+
 export async function findExecutable(
   directories: readonly string[],
   command: string,

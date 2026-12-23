@@ -360,7 +360,12 @@ export function createProvidersStore(readApiBase: () => string) {
             {},
           )
           engineIds = response.engines
-            .filter((engine) => engine.kind !== "native" && engine.available)
+            .filter(
+              (engine) =>
+                engine.kind !== "native" &&
+                engine.available &&
+                !engine.preferredEngineId,
+            )
             .map((engine) => engine.id)
         } catch (error) {
           if (

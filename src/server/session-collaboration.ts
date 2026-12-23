@@ -412,7 +412,9 @@ export function createSessionCollaboration(
       return {
         models: (id) =>
           engineOperation(async () => {
-            const entries = engines.engines().filter((e) => !id || id === e.id)
+            const entries = engines
+              .engines()
+              .filter((e) => (id ? id === e.id : !e.preferredEngineId))
             if (!entries.length)
               throw new ThreadCollaborationError(
                 "unknown_engine",

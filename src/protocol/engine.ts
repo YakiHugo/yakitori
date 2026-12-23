@@ -98,6 +98,8 @@ export type EngineDescriptor = Readonly<{
   id: string
   label: string
   kind: "native" | "acp" | DirectEngineProtocol
+  // Only affects new conversations. History uses the original engine ID.
+  preferredEngineId?: string
   source?: "environment"
   googleSignIn?: true
   requiresSignIn?: true

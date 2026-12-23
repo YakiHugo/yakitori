@@ -257,7 +257,7 @@ function ProjectItem({ project }: { readonly project: ApiProject }) {
     (state) => state.toggleProjectPinned,
   )
   const engines = useEngineStore((state) => state.engines).filter(
-    (engine) => engine.available,
+    (engine) => engine.available && !engine.preferredEngineId,
   )
   const loadSessions = useSidebarStore((state) => state.loadSessions)
   const [editing, setEditing] = useState(false)
