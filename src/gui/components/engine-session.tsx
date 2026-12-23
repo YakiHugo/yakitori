@@ -69,7 +69,9 @@ export function EngineSessionHeading() {
   )
 }
 
-export function EngineConversation() {
+export function EngineConversation({
+  active = true,
+}: Readonly<{ active?: boolean }> = {}) {
   const { t } = useTranslation()
   const state = useEngineStore()
   const { sessionId, snapshot } = state
@@ -143,6 +145,7 @@ export function EngineConversation() {
   return (
     <>
       <EngineConversationPane
+        active={active}
         apiBase={apiBase}
         engineId={state.engineId}
         sessionId={sessionId}

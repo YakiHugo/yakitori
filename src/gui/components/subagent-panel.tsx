@@ -11,6 +11,7 @@ import {
 import type { ApiSessionDetail } from "../../protocol/application.ts"
 import { answerTextParts } from "../../protocol/model-output.ts"
 import { attachmentUrl } from "../composer-attachments.ts"
+import { contextSourceAttributes } from "../conversation-context.ts"
 import {
   appendTurnActivityPage,
   createExecutionViewState,
@@ -30,6 +31,7 @@ import {
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { type AppRpcClient, createAppRpcClient } from "../lib/rpc-client.ts"
 import { ApprovalRequests } from "./approval-bar.tsx"
+import { ConversationFind } from "./conversation-find.tsx"
 import { AgentMessageCell } from "./cells/agent-message-cell.tsx"
 import { AssistantMessageCell } from "./cells/assistant-message-cell.tsx"
 import { HostedToolCell } from "./cells/hosted-tool-cell.tsx"
@@ -88,7 +90,8 @@ function ChildTrace({
   // A snapshot watermark can precede undelivered history. Only received
   // durable events advance the cursor used when replacing the connection.
   const lastReceivedEventSeq = useRef(0)
-  const scroll = usePinnedScroll(sessionId, historyRevision)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const scroll = usePinnedScroll(sessionId, historyRevision, { active })
   const view = useMemo(() => projectExecutionView(execution), [execution])
   const dispatch = useCallback((action: ExecutionViewAction) => {
     executionRef.current = reduceSessionExecution(executionRef.current, action)
@@ -451,7 +454,36 @@ function ChildTrace({
           {t(statusLabel[status])}
         </span>
       </header>
-      <div className="subagent-trace-surface">
+      <div
+        ref={containerRef}
+        className="subagent-trace-surface"
+        data-conversation-pane=""
+      >
+        {!loading ? (
+          <ConversationFind
+            key={sessionId}
+            sessionId={sessionId}
+            apiBase={apiBase}
+            scopeId={`subagent:${apiBase}:${sessionId}`}
+            side
+            enabled={active}
+            containerRef={containerRef}
+            contentRef={scroll.contentRef}
+            onJump={scroll.jumpToFindMatch}
+            entries={view.entries}
+            history={{
+              rolloutId: session?.rolloutId,
+              inputCount: session?.counts.inputs,
+              activeTurnId: view.activeTurnId,
+              completionSeq: session?.latestCompletionSeq,
+              before: historyBefore,
+              loading: loadingEarlier,
+              onHistoricalMatch: () => {
+                if (historyBefore !== undefined) void loadEarlier()
+              },
+            }}
+          />
+        ) : null}
         <ScrollArea
           className="min-h-0 min-w-0 flex-1"
           viewportRef={scroll.viewportRef}
@@ -640,8 +672,16 @@ function TraceEntry({
       return <AgentMessageCell entry={entry} sessionId={sessionId} />
     case "user_input":
       return (
-        <article className="subagent-task">
-          <h3>{t("Task")}</h3>
+        <article
+          className="subagent-task"
+          {...contextSourceAttributes({
+            kind: "message",
+            label: t("Task"),
+            sessionId,
+            messageId: entry.inputId,
+          })}
+        >
+          <h3 data-find-ignore="">{t("Task")}</h3>
           {inputDisplayParts(entry.content).map((part, index) =>
             part.type === "text" ? (
               <p // biome-ignore lint/suspicious/noArrayIndexKey: Admitted user parts are immutable within this input ID.
@@ -686,9 +726,13 @@ function TraceEntry({
               </a>
             ),
           )}
-          {openError === undefined ? null : <p role="alert">{openError}</p>}
+          {openError === undefined ? null : (
+            <p role="alert" data-find-ignore="">
+              {openError}
+            </p>
+          )}
           {entry.contextAttachments?.map((excerpt) => (
-            <blockquote key={excerpt.id}>
+            <blockquote key={excerpt.id} data-find-ignore="">
               <cite>{excerpt.source.label}</cite>
               <p>{excerpt.text}</p>
               {excerpt.comment ? <p>{excerpt.comment}</p> : null}

@@ -10,7 +10,8 @@
   box-shadow: 0 4px 18px #00000012;
   font-size: 12px;
 }
-.conversation-surface:has(.conversation-find) .conversation-content {
+.conversation-surface:has(.conversation-find) .conversation-content,
+.subagent-trace-surface:has(.conversation-find) .subagent-trace {
   padding-top: 72px;
 }
 .conversation-find-row {

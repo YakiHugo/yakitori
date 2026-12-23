@@ -14,6 +14,7 @@ import { ConversationFind } from "../../src/gui/components/conversation-find.tsx
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
 import { createInitialSessionState } from "../../src/gui/store/session-state.ts"
 import { clearThreadScopes } from "../../src/gui/store/thread-scope-store.ts"
+import { useWorkspaceStore } from "../../src/gui/store/workspace-store.ts"
 import type { ApiSearchSessionOccurrencesResponse } from "../../src/server/protocol.ts"
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }))
@@ -107,6 +108,13 @@ beforeEach(() => {
   jump.mockReset()
   highlights.clear()
   useSessionStore.setState(createInitialSessionState())
+  useWorkspaceStore.setState({
+    sessionId: undefined,
+    tabs: [],
+    presentationBySession: {
+      "": { open: false, expanded: false, activeId: undefined },
+    },
+  })
   vi.stubGlobal("CSS", { highlights, escape: (value: string) => value })
   vi.stubGlobal("Highlight", class extends Set<Range> {})
 })
@@ -130,30 +138,73 @@ it.each([
   expect(document.activeElement).toBe(composer)
 })
 
-it("routes find by focused pane and keeps each pane's matches when the other is hidden", async () => {
+it("routes find to the active conversation across transcript clicks, tab switches, and expanded workspace", async () => {
   request.mockImplementation(async (_method, { sessionId }) => ({
     data: sessionId === "side" ? hits.slice(2) : hits.slice(0, 2),
   }))
-  function Workbench({ sideVisible }: { sideVisible: boolean }) {
+  function Workbench({
+    sideVisible,
+    mainHidden = false,
+  }: {
+    sideVisible: boolean
+    mainHidden?: boolean
+  }) {
     return (
       <>
         <button type="button">Workbench control</button>
-        <Fixture />
-        <Fixture sessionId="side" side enabled={sideVisible} />
+        <div className="workspace-header">
+          <button
+            type="button"
+            role="tab"
+            aria-controls="workspace-content-side"
+          >
+            Side chat tab
+          </button>
+          <button type="button">Expand workspace</button>
+        </div>
+        <div style={mainHidden ? { display: "none" } : undefined}>
+          <Fixture />
+        </div>
+        <div
+          id="workspace-content-side"
+          className="workspace-frame"
+          data-kind="chat"
+        >
+          <Fixture sessionId="side" side enabled={sideVisible} />
+        </div>
       </>
     )
   }
   const { rerender } = render(<Workbench sideVisible />)
   const main = within(screen.getByRole("region", { name: "Main pane" }))
   const side = within(screen.getByRole("region", { name: "Side pane" }))
-  side.getByRole("textbox", { name: "Composer" }).focus()
+
+  // Clicking non-focusable transcript text leaves activeElement on body; find
+  // and Escape must still target the side conversation the user interacted with.
+  main.getByRole("textbox", { name: "Composer" }).focus()
+  fireEvent.pointerDown(side.getByText("Historical needle"))
+  document.body.focus()
   openFind()
   expect(main.queryByRole("searchbox")).toBeNull()
   const sideFind = side.getByRole("searchbox")
   expect(document.activeElement).toBe(sideFind)
   fireEvent.change(sideFind, { target: { value: "needle" } })
   await side.findByText("1 of 1")
+  fireEvent.pointerDown(side.getByText("Historical needle"))
+  document.body.focus()
+  fireEvent.keyDown(document, { key: "Escape" })
+  expect(side.queryByRole("searchbox")).toBeNull()
 
+  // Activating the side chat tab keeps focus in the workspace header, yet
+  // Cmd/Ctrl+F must open the active side chat's search box.
+  const sideTab = screen.getByRole("tab", { name: "Side chat tab" })
+  fireEvent.pointerDown(sideTab)
+  sideTab.focus()
+  openFind()
+  const reopenedSideFind = side.getByRole("searchbox")
+  expect(document.activeElement).toBe(reopenedSideFind)
+
+  // Clicking a non-side workbench control returns find routing to main.
   screen.getByRole("button", { name: "Workbench control" }).focus()
   openFind()
   const mainFind = main.getByRole("searchbox")
@@ -168,6 +219,14 @@ it("routes find by focused pane and keeps each pane's matches when the other is 
   rerender(<Workbench sideVisible />)
   expect(side.getByRole("searchbox")).toHaveProperty("value", "needle")
   expect(document.activeElement).toBe(mainFind)
+
+  // When the workspace is expanded and hides the main pane via CSS display:none,
+  // Cmd/Ctrl+F from workspace chrome must target the visible side conversation.
+  fireEvent.click(side.getByRole("button", { name: "Close find" }))
+  rerender(<Workbench sideVisible mainHidden />)
+  screen.getByRole("button", { name: "Expand workspace" }).focus()
+  openFind()
+  expect(document.activeElement).toBe(side.getByRole("searchbox"))
 })
 
 it("loads every persisted occurrence page and navigates individual matches in both directions", async () => {

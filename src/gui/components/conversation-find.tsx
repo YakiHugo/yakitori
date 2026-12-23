@@ -19,6 +19,7 @@ import { useTranslation } from "../i18n/use-translation.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useThreadScopeState } from "../store/thread-scope-store.ts"
+import { useWorkspaceStore } from "../store/workspace-store.ts"
 import { conversationFindRanges } from "./conversation-find-text.ts"
 import "./conversation-find.css"
 
@@ -40,18 +41,214 @@ type FindShortcutScope = Readonly<{
   dismiss(): boolean
 }>
 const shortcutScopes = new Set<FindShortcutScope>()
+let activeContainer: HTMLElement | null = null
+let activeSidePane = false
+let trackedWorkspaceSessionId: string | undefined
+let trackedSideConversationKey: string | undefined
+let unsubscribeWorkspace: (() => void) | undefined
 
-function focusedFindScope(): FindShortcutScope | undefined {
-  const focused = document.activeElement
-  const pane = focused?.closest("[data-conversation-pane]")
-  let main: FindShortcutScope | undefined
+function isVisiblePane(
+  element: Element | null | undefined,
+): element is HTMLElement {
+  return (
+    element instanceof HTMLElement &&
+    element.isConnected &&
+    !element.closest("[hidden]") &&
+    element.checkVisibility()
+  )
+}
+
+function workspaceSideConversationKey(
+  state = useWorkspaceStore.getState(),
+): string | undefined {
+  const presentation = state.presentationBySession[state.sessionId ?? ""]
+  if (!presentation?.open || !presentation.activeId) return undefined
+  const activeTab = state.tabs.find(
+    (tab) =>
+      tab.id === presentation.activeId &&
+      tab.workspaceSessionId === state.sessionId,
+  )
+  if (activeTab?.kind === "chat")
+    return `chat:${activeTab.id}:${activeTab.sessionId ?? ""}`
+  if (activeTab?.kind === "agents" && activeTab.selectedAgentId)
+    return `agent:${activeTab.id}:${activeTab.selectedAgentId}`
+  return undefined
+}
+
+function trackPaneInteraction(event: Event) {
+  const target = event.target instanceof Element ? event.target : null
+  if (
+    !target ||
+    target === document.body ||
+    target === document.documentElement
+  )
+    return
   for (const scope of shortcutScopes) {
     const container = scope.containerRef.current
-    if (!container || container.closest("[hidden]")) continue
-    if (container.contains(focused)) return scope
-    if (!scope.side) main = scope
+    if (isVisiblePane(container) && container.contains(target)) {
+      activeContainer = container
+      activeSidePane = scope.side
+      return
+    }
   }
-  if (!pane) return main
+  const pane = target.closest("[data-conversation-pane]")
+  if (isVisiblePane(pane)) {
+    activeContainer = pane
+    activeSidePane = Boolean(
+      pane.closest(".workspace-frame, [data-side-chat-id], .subagent-panel"),
+    )
+    return
+  }
+  if (event.type !== "pointerdown" && event.type !== "focusin") return
+  if (target.closest("[data-side-chat-id], .subagent-panel")) {
+    activeContainer = null
+    activeSidePane = true
+    return
+  }
+  const tab = target.closest('[role="tab"][aria-controls]')
+  if (tab) {
+    const panel = document.getElementById(
+      tab.getAttribute("aria-controls") ?? "",
+    )
+    const kind = panel?.getAttribute("data-kind")
+    if (kind) {
+      activeContainer = null
+      activeSidePane = kind === "chat" || kind === "agents"
+      return
+    }
+  }
+  if (target.closest(".workspace-header, .workspace-frame")) return
+  activeContainer = null
+  activeSidePane = false
+}
+
+function attachShortcutListeners() {
+  const workspace = useWorkspaceStore.getState()
+  trackedWorkspaceSessionId = workspace.sessionId
+  trackedSideConversationKey = workspaceSideConversationKey(workspace)
+  activeContainer = null
+  const presentation =
+    workspace.presentationBySession[workspace.sessionId ?? ""]
+  activeSidePane = Boolean(
+    trackedSideConversationKey && presentation?.open && presentation.expanded,
+  )
+  unsubscribeWorkspace = useWorkspaceStore.subscribe((state) => {
+    const nextSessionId = state.sessionId
+    const nextSideKey = workspaceSideConversationKey(state)
+    if (nextSessionId !== trackedWorkspaceSessionId) {
+      trackedWorkspaceSessionId = nextSessionId
+      trackedSideConversationKey = nextSideKey
+      activeContainer = null
+      const nextPresentation =
+        state.presentationBySession[state.sessionId ?? ""]
+      activeSidePane = Boolean(
+        nextSideKey && nextPresentation?.open && nextPresentation.expanded,
+      )
+      return
+    }
+    if (nextSideKey === trackedSideConversationKey) return
+    trackedSideConversationKey = nextSideKey
+    activeContainer = null
+    activeSidePane = nextSideKey !== undefined
+  })
+  document.addEventListener("pointerdown", trackPaneInteraction, true)
+  document.addEventListener("focusin", trackPaneInteraction, true)
+  document.addEventListener("touchstart", trackPaneInteraction, {
+    capture: true,
+    passive: true,
+  })
+  document.addEventListener("wheel", trackPaneInteraction, {
+    capture: true,
+    passive: true,
+  })
+  window.addEventListener("keydown", findShortcut)
+  document.addEventListener("keydown", dismissFind)
+}
+
+function detachShortcutListeners() {
+  unsubscribeWorkspace?.()
+  unsubscribeWorkspace = undefined
+  activeContainer = null
+  activeSidePane = false
+  trackedWorkspaceSessionId = undefined
+  trackedSideConversationKey = undefined
+  document.removeEventListener("pointerdown", trackPaneInteraction, true)
+  document.removeEventListener("focusin", trackPaneInteraction, true)
+  document.removeEventListener("touchstart", trackPaneInteraction, true)
+  document.removeEventListener("wheel", trackPaneInteraction, true)
+  window.removeEventListener("keydown", findShortcut)
+  document.removeEventListener("keydown", dismissFind)
+}
+
+function activeFindScope(): FindShortcutScope | undefined {
+  let main: FindShortcutScope | undefined
+  let side: FindShortcutScope | undefined
+  let exact: FindShortcutScope | undefined
+  for (const scope of shortcutScopes) {
+    const container = scope.containerRef.current
+    if (!isVisiblePane(container)) continue
+    if (container === activeContainer) exact = scope
+    if (scope.side) side = scope
+    else main = scope
+  }
+
+  const selection = window.getSelection()
+  if (selection && !selection.isCollapsed && selection.anchorNode) {
+    const anchor =
+      selection.anchorNode instanceof Element
+        ? selection.anchorNode
+        : selection.anchorNode.parentElement
+    const selectedPane = anchor?.closest("[data-conversation-pane]")
+    if (isVisiblePane(selectedPane)) {
+      for (const scope of shortcutScopes) {
+        if (scope.containerRef.current === selectedPane) return scope
+      }
+      return undefined
+    }
+  }
+
+  if (isVisiblePane(activeContainer)) return exact
+
+  const focused =
+    document.activeElement instanceof Element ? document.activeElement : null
+  const focusedPane = focused?.closest("[data-conversation-pane]") ?? null
+  if (isVisiblePane(focusedPane)) {
+    for (const scope of shortcutScopes) {
+      if (scope.containerRef.current === focusedPane) return scope
+    }
+    return undefined
+  }
+
+  const overlaySide = side?.containerRef.current?.closest(
+    '.workspace-frame[data-open="true"][data-overlay="true"]',
+  )
+    ? side
+    : undefined
+  if (overlaySide) return overlaySide
+
+  if (activeSidePane) {
+    if (side) return side
+    const unsentSide = document.querySelector(
+      ".workspace-frame [data-conversation-pane]",
+    )
+    if (isVisiblePane(unsentSide)) return undefined
+    return main
+  }
+  return main ?? side
+}
+
+function inVisibleCodeEditor(target: EventTarget | null): boolean {
+  const editor =
+    (target instanceof Element ? target.closest(".cm-editor") : null) ??
+    document.activeElement?.closest(".cm-editor")
+  return isVisiblePane(editor)
+}
+
+function isFindKey(event: KeyboardEvent): boolean {
+  return (
+    event.key.toLowerCase() === "f" ||
+    (event.code === "KeyF" && !/^[a-z]$/i.test(event.key))
+  )
 }
 
 function findShortcut(event: KeyboardEvent) {
@@ -59,15 +256,14 @@ function findShortcut(event: KeyboardEvent) {
     event.defaultPrevented ||
     event.isComposing ||
     document.querySelector("dialog[open]") ||
-    (event.target instanceof Element && event.target.closest(".cm-editor")) ||
-    document.activeElement?.closest(".cm-editor") ||
+    inVisibleCodeEditor(event.target) ||
     !(event.metaKey || event.ctrlKey) ||
     event.altKey ||
     event.shiftKey ||
-    event.key.toLowerCase() !== "f"
+    !isFindKey(event)
   )
     return
-  const scope = focusedFindScope()
+  const scope = activeFindScope()
   if (!scope) return
   event.preventDefault()
   scope.show()
@@ -77,8 +273,8 @@ function dismissFind(event: KeyboardEvent) {
   if (
     !isUnmodifiedEscape(event) ||
     document.querySelector("dialog[open]") ||
-    (event.target instanceof Element && event.target.closest(".cm-editor")) ||
-    !focusedFindScope()?.dismiss()
+    inVisibleCodeEditor(event.target) ||
+    !activeFindScope()?.dismiss()
   )
     return
   event.preventDefault()
@@ -176,6 +372,7 @@ export function ConversationFind({
   )
   const inputRef = useRef<HTMLInputElement>(null)
   const restoreFocus = useRef<HTMLElement | null>(null)
+  const focusRequested = useRef(false)
   const lastJump = useRef<string | undefined>(undefined)
   const completedRequest = useRef<string | undefined>(undefined)
   const historyRequest = useRef<string | undefined>(undefined)
@@ -230,14 +427,19 @@ export function ConversationFind({
 
   const close = useCallback(() => {
     setOpen(false)
-    if (restoreFocus.current?.isConnected) restoreFocus.current.focus()
+    const previous = restoreFocus.current
+    restoreFocus.current = null
+    if (previous && isVisiblePane(previous)) previous.focus()
   }, [setOpen])
   const show = useEffectEvent(() => {
     if (!open)
       restoreFocus.current =
-        document.activeElement instanceof HTMLElement
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body &&
+        document.activeElement !== document.documentElement
           ? document.activeElement
           : null
+    focusRequested.current = true
     setOpen(true)
     inputRef.current?.focus()
     inputRef.current?.select()
@@ -255,34 +457,33 @@ export function ConversationFind({
       show: () => show(),
       dismiss: () => dismiss(),
     }
-    if (shortcutScopes.size === 0) {
-      window.addEventListener("keydown", findShortcut)
-      document.addEventListener("keydown", dismissFind)
-    }
+    if (shortcutScopes.size === 0) attachShortcutListeners()
     shortcutScopes.add(scope)
+    if (
+      document.activeElement instanceof Element &&
+      isVisiblePane(containerRef.current) &&
+      containerRef.current.contains(document.activeElement)
+    ) {
+      activeContainer = containerRef.current
+      activeSidePane = side
+    }
     return () => {
       shortcutScopes.delete(scope)
-      if (shortcutScopes.size === 0) {
-        window.removeEventListener("keydown", findShortcut)
-        document.removeEventListener("keydown", dismissFind)
-      }
+      if (shortcutScopes.size === 0) detachShortcutListeners()
     }
   }, [containerRef, enabled, side])
   useLayoutEffect(() => {
     if (!enabled) {
       restoreFocus.current = null
+      focusRequested.current = false
       return
     }
-    if (
-      open &&
-      (!side ||
-        containerRef.current?.contains(document.activeElement) ||
-        restoreFocus.current)
-    ) {
+    if (open && focusRequested.current) {
+      focusRequested.current = false
       inputRef.current?.focus()
       inputRef.current?.select()
     }
-  }, [open, side, enabled, containerRef])
+  }, [open, enabled])
 
   // Server search follows the complete persisted conversation, including
   // history outside the viewport. Its logical scope is prompts and final answers.

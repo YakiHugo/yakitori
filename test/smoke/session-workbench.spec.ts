@@ -621,9 +621,8 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
     await expect(
       side.getByRole("navigation", { name: "Conversation messages" }),
     ).toHaveCount(0)
-    await side
-      .getByRole("textbox", { name: "Message side chat" })
-      .press("ControlOrMeta+f")
+    await side.getByText("The ACP fixture is ready.").click()
+    await page.keyboard.press("ControlOrMeta+f")
     const sideFind = side.getByRole("searchbox", {
       name: "Find in conversation",
     })
