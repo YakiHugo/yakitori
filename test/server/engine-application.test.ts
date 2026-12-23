@@ -2854,3 +2854,30 @@ it.each([
     expect((await rpc.call("engineSession/list", {})).sessions).toEqual([])
   }
 })
+
+it("resolves session/skills and mcp/status for external ACP sessions", async () => {
+  const rpc = await start()
+  const projectDir = await mkdtemp(join(tmpdir(), "yakitori-acp-skills-mcp-"))
+  const skillDir = join(projectDir, ".agents", "skills", "demo-skill")
+  await mkdir(skillDir, { recursive: true })
+  await writeFile(
+    join(skillDir, "SKILL.md"),
+    "---\nname: demo-skill\ndescription: Demo ACP skill\n---\nUse this skill.\n",
+  )
+  const created = await rpc.call("engineSession/create", {
+    engineId: "fixture",
+    cwd: projectDir,
+  })
+  const sessionId = created.session.id
+  const skills = await rpc.callRaw("session/skills", { sessionId })
+  expect(skills).toMatchObject({
+    skills: [
+      expect.objectContaining({
+        name: "demo-skill",
+        description: "Demo ACP skill",
+      }),
+    ],
+  })
+  const mcpStatus = await rpc.callRaw("mcp/status", { sessionId })
+  expect(mcpStatus).toMatchObject({ servers: expect.any(Array) })
+})

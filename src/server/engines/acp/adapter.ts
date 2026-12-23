@@ -623,7 +623,7 @@ export class AcpEngine implements EngineAdapter {
           resources.lifetime.signal,
           this.mcpInteraction(session),
           {
-            includeConfigured: session.antigravity,
+            includeConfigured: true,
             includeCollaboration: !input.openParentHistory,
             readParentHistory,
             supportsHttpMcp,

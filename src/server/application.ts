@@ -762,6 +762,16 @@ export async function createYakitoriApplication(
         })
         return discovered.skills
       },
+      readExternalSessionLocation(sessionId) {
+        const external = engineRegistry.sessionSummary(sessionId)
+        if (external === undefined) return undefined
+        return {
+          workingDirectory: external.cwd,
+          ...(external.projectId === undefined
+            ? {}
+            : { projectId: external.projectId }),
+        }
+      },
       reportOperationalFailure: reporter,
     }
     const coordinator = createSessionEventCoordinator(handlerOptions)
@@ -796,7 +806,8 @@ export async function createYakitoriApplication(
             : undefined
         if (stored === undefined && external === undefined)
           throw new McpServiceError("Session not found.")
-        const cwd = stored?.metadata.workingDirectory ?? external?.cwd ?? workspace
+        const cwd =
+          stored?.metadata.workingDirectory ?? external?.cwd ?? workspace
         const root = await resolveProjectConfigRoot(
           projectStore,
           cwd,
