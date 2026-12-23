@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { answerPermission, HostPermissions, type HostPermission } from "../host-permission.ts"
 import { isJsonObject } from "../../../protocol/json.ts"
 import { isBrowserNavigation } from "../../../protocol/workspace-browser-url.ts"
+import { formatInputContext } from "../../../shared/input-context.ts"
 import { formatPromptMentionContext } from "../../../shared/prompt-mentions.ts"
 import type {
   EngineAdapter,
@@ -1258,20 +1259,11 @@ export class AcpEngine implements EngineAdapter {
     const mentionContext = formatPromptMentionContext(content.text)
     if (mentionContext !== undefined)
       prompt.push({ type: "text", text: mentionContext })
-    for (const reference of content.references ?? []) {
-      if (!capabilities?.embeddedContext)
-        throw new Error("This engine does not accept embedded context.")
+    if (content.references?.length)
       prompt.push({
-        type: "resource",
-        resource: {
-          uri: `yakitori://excerpt/${encodeURIComponent(reference.id)}`,
-          mimeType: "text/plain",
-          text: [reference.comment, reference.text]
-            .filter(Boolean)
-            .join("\n\n"),
-        },
+        type: "text",
+        text: formatInputContext(content.references),
       })
-    }
     if (prompt.length === 0 && !input.sidePromptPrefix)
       throw new Error("The engine prompt is empty.")
     return prompt

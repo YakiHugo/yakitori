@@ -1527,7 +1527,6 @@ export class ExternalSessionService {
       }
       this.#checkAccepting(id)
       let prefix: string | undefined
-      let wireContent = content
       if (this.#require(id).placement === "side") {
         const first = !this.#requests(id).some(
           (request) =>
@@ -1535,29 +1534,18 @@ export class ExternalSessionService {
             request.status !== "rejected" &&
             request.status !== "queued",
         )
-        const capabilities = this.#engine.promptCapabilities
-          ? this.#engine.promptCapabilities(binding)
-          : this.#engine.capabilities.prompt
-        const references = capabilities?.embeddedContext
-          ? []
-          : (content?.references ?? [])
         prefix = sidePromptPrefix(
           input.requestId,
           first ? this.#inheritedContext(id) : undefined,
-          references,
           this.#engine.hasParentHistoryTool?.(binding),
         )
-        if (content && references.length) {
-          const { references: _references, ...authored } = content
-          wireContent = authored
-        }
       }
       dispatched = true
       const result = await this.#engine.send(
         binding,
         {
           ...input,
-          ...(wireContent === undefined ? {} : { content: wireContent }),
+          ...(content === undefined ? {} : { content }),
           ...(prefix === undefined ? {} : { sidePromptPrefix: prefix }),
         },
         queued

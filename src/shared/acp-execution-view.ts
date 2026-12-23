@@ -23,6 +23,10 @@ import {
   projectExecutionView,
 } from "./execution-view.ts"
 import { sidePromptReceipt } from "./acp-side-chat.ts"
+import {
+  INPUT_CONTEXT_HEADER,
+  matchesReplayedInputContext,
+} from "./input-context.ts"
 import { scanModelText } from "./model-text.ts"
 
 type ObservedEvent = EngineSessionSnapshot["events"][number]
@@ -79,6 +83,7 @@ export function createEngineSessionProjection() {
   const textCache = new WeakMap<TextEntry, ExecutionEntry>()
   const base = projectExecutionView(createExecutionViewState())
   const replayMarkers = new Map<Turn, string>()
+  const replayContextTurns = new Set<Turn>()
   const replayInputs = new Map<Turn, UserInput>()
   let previousRequests: EngineSessionSnapshot["requests"] | undefined
   let replayReceipts = new Map<
@@ -102,6 +107,7 @@ export function createEngineSessionProjection() {
       for (const { event } of batch)
         if (event.type === "session.update") applyChrome(event.update)
       replayMarkers.clear()
+      replayContextTurns.clear()
       replayInputs.clear()
       // A repeated prefix still predates prompts sent since the earlier load.
       // Only the newly loaded suffix can overlap those prompts.
@@ -209,34 +215,71 @@ export function createEngineSessionProjection() {
   function view(snapshot: Pick<EngineSessionSnapshot, "session" | "requests">) {
     replayed.settleReplay()
     for (const turn of replayed.dirty) {
-      if (replayInputs.has(turn)) continue
-      const id = turn.input && sidePromptReceipt(turn.input.text)
-      if (id) replayMarkers.set(turn, id)
+      if (replayInputs.has(turn) || !turn.input) continue
+      const id = sidePromptReceipt(turn.input.text)
+      if (id) {
+        replayMarkers.set(turn, id)
+        replayContextTurns.delete(turn)
+      } else if (turn.input.text.includes(INPUT_CONTEXT_HEADER))
+        replayContextTurns.add(turn)
     }
-    if (replayMarkers.size && previousRequests !== snapshot.requests) {
+    if (
+      (replayMarkers.size || replayContextTurns.size) &&
+      previousRequests !== snapshot.requests
+    ) {
       previousRequests = snapshot.requests
       replayReceipts = new Map(
         snapshot.requests.map((request) => [request.requestId, request]),
       )
     }
+    const toReplayInput = (
+      turn: Turn,
+      receipt: EngineSessionSnapshot["requests"][number],
+    ): UserInput => ({
+      kind: "user_input",
+      inputId: receipt.requestId,
+      requestId: receipt.requestId,
+      text: receipt.input.text,
+      content: receipt.input.content ?? createUserInput(receipt.input.text),
+      at: turn.input?.at ?? turn.startedAt,
+      ...(receipt.input.content?.references
+        ? { contextAttachments: receipt.input.content.references }
+        : {}),
+    })
     for (const [turn, id] of replayMarkers) {
       const receipt = replayReceipts.get(id)
       if (!turn.input || !receipt) continue
       // Keep the observed wire input intact so later replay chunks still append
       // to the complete prompt, and reconcile using the authored receipt.
-      replayInputs.set(turn, {
-        kind: "user_input",
-        inputId: receipt.requestId,
-        requestId: receipt.requestId,
-        text: receipt.input.text,
-        content: receipt.input.content ?? createUserInput(receipt.input.text),
-        at: turn.input.at,
-        ...(receipt.input.content?.references
-          ? { contextAttachments: receipt.input.content.references }
-          : {}),
-      })
+      replayInputs.set(turn, toReplayInput(turn, receipt))
       replayMarkers.delete(turn)
       orderChanged = true
+    }
+    if (replayContextTurns.size) {
+      const claimed = new Set(
+        [...replayInputs.values()].flatMap((input) =>
+          input.requestId ? [input.requestId] : [],
+        ),
+      )
+      for (const turn of replayContextTurns) {
+        if (!turn.input) continue
+        const replayedText = turn.input.text
+        const receipt = snapshot.requests.find(
+          (candidate) =>
+            !claimed.has(candidate.requestId) &&
+            candidate.input.content?.references?.length &&
+            matchesReplayedInputContext(
+              replayedText,
+              candidate.input.text,
+              candidate.input.content.references,
+            ),
+        )
+        if (!receipt) continue
+        claimed.add(receipt.requestId)
+        replayInputs.set(turn, toReplayInput(turn, receipt))
+        replayContextTurns.delete(turn)
+        orderChanged = true
+      }
     }
     const dirty = new Set([...observed.dirty, ...replayed.dirty])
     if (orderChanged) {

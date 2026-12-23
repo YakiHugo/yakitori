@@ -4,6 +4,7 @@ import { createUserInput } from "../../src/protocol/user-input.ts"
 import { createSessionStorage } from "../../src/server/session-sidebar-store.ts"
 import { initializeAppStateDatabase } from "../../src/server/session-state-import.ts"
 import { projectEngineSession } from "../../src/shared/acp-execution-view.ts"
+import { formatInputContext } from "../../src/shared/input-context.ts"
 import { openReadOnlySqliteDatabase } from "../../src/kernel/sqlite.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -1229,8 +1230,10 @@ it("shows the authored prompt once in the transcript and search after a promoted
     await service.queue(child.id, { action: "start", queueId: queued.queueId })
     const prefix = external.sends.at(-1)?.sidePromptPrefix
     if (!prefix) throw new Error("Expected side chat context on the wire")
-    expect(prefix).toContain("quoted-context-only")
-    expect(external.sends.at(-1)?.content?.references).toBeUndefined()
+    expect(prefix).not.toContain("quoted-context-only")
+    expect(external.sends.at(-1)?.content?.references).toEqual(
+      content.references,
+    )
     external.emit({
       type: "message.delta",
       turnId: "turn-quoted",
@@ -1255,10 +1258,12 @@ it("shows the authored prompt once in the transcript and search after a promoted
     service.promote(child.id)
     // An ACP load response need not provide stable remote message IDs and may
     // split our context and the authored text across multiple update frames.
+    const serializedContext = formatInputContext(content.references ?? [])
     for (const [channel, text] of [
       ["user_message_chunk", prefix.slice(0, 28)],
       ["user_message_chunk", prefix.slice(28)],
       ["user_message_chunk", content.text],
+      ["user_message_chunk", serializedContext],
       ["agent_message_chunk", "An answer"],
     ]) {
       external.emit({
@@ -1270,7 +1275,7 @@ it("shows the authored prompt once in the transcript and search after a promoted
     }
     external.emit({
       type: "session.update",
-      update: { sessionUpdate: "session_initialized", replayedUpdateCount: 4 },
+      update: { sessionUpdate: "session_initialized", replayedUpdateCount: 5 },
     })
     const indexed = database
       .prepare(`SELECT text FROM external_search_messages
@@ -1306,6 +1311,98 @@ it("shows the authored prompt once in the transcript and search after a promoted
         .filter((entry) => entry.kind === "assistant")
         .map((entry) => entry.text),
     ).toEqual(["An answer"])
+  } finally {
+    await service.close()
+    database.close()
+  }
+})
+
+it("reconciles main-session excerpt replay without duplicating turns or polluting search", async () => {
+  const database = new DatabaseSync(":memory:")
+  initializeExternalSessionTables(database)
+  const external = testEngine()
+  const service = createExternalSessionService({
+    engine: external.engine,
+    database,
+  })
+  try {
+    const session = await service.create({ cwd: "/project" })
+    const content = createUserInput(
+      "Explain this",
+      [],
+      [],
+      [
+        {
+          id: "quote-main",
+          text: "quoted-main-only",
+          comment: "Check edge cases",
+          source: { kind: "file", label: "README.md", path: "README.md" },
+        },
+      ],
+    )
+    const sent = await service.send(session.id, {
+      requestId: "main-quoted",
+      text: content.text,
+      content,
+    })
+    if (sent.status !== "accepted") throw new Error("Expected accepted input")
+    external.emit({
+      type: "message.delta",
+      turnId: sent.turnId,
+      channel: "assistant",
+      text: "Main answer",
+    })
+    external.emit({
+      type: "turn.status",
+      turnId: sent.turnId,
+      status: "completed",
+    })
+    const serializedContext = formatInputContext(content.references ?? [])
+    for (const [channel, text] of [
+      ["user_message_chunk", content.text],
+      ["user_message_chunk", serializedContext],
+      ["agent_message_chunk", "Main answer"],
+    ]) {
+      external.emit({
+        type: "session.update",
+        replayed: true,
+        update: { sessionUpdate: channel, content: { type: "text", text } },
+      })
+      refreshExternalSearch(database)
+    }
+    external.emit({
+      type: "session.update",
+      update: { sessionUpdate: "session_initialized", replayedUpdateCount: 3 },
+    })
+    const indexed = database
+      .prepare(`SELECT text FROM external_search_messages
+      WHERE session_id=? AND role LIKE 'user:%'`)
+      .all(session.id)
+    expect(indexed.map((row) => row.text)).toEqual([
+      "Explain this",
+      "Explain this",
+    ])
+    const saved = service.read(session.id)
+    if (!saved) throw new Error("Missing saved main session")
+    const entries = projectEngineSession({
+      ...saved,
+      session: { ...service.summary(session.id), ...saved.session },
+    }).executionView.entries
+    expect(
+      entries
+        .filter((entry) => entry.kind === "user_input")
+        .map((entry) => ({
+          text: entry.text,
+          content: entry.content,
+          contextAttachments: entry.contextAttachments,
+        })),
+    ).toEqual([
+      {
+        text: "Explain this",
+        content,
+        contextAttachments: content.references,
+      },
+    ])
   } finally {
     await service.close()
     database.close()

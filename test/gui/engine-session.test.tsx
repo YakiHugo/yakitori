@@ -823,7 +823,6 @@ describe("external engine workspace", () => {
         throughSeq: 3,
         summary: "Parent-only content",
       },
-      [],
     )
     const history = snapshot([
       { type: "input.submitted", requestId, turnId: "observed", text },
