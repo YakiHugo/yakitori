@@ -19,7 +19,11 @@ import type {
   EnginePermissionResponse,
   EngineSendResult,
 } from "../engine.ts"
-import { EngineNotReadyError, EngineSessionStateError } from "../engine.ts"
+import {
+  EngineNotReadyError,
+  EngineSessionStateError,
+  EngineTimeoutError,
+} from "../engine.ts"
 import {
   acpElicitationParams,
   antigravityChoiceForm,
@@ -122,7 +126,20 @@ export type AcpEngineOptions = AcpCommand & {
   ) => (catalog: EngineCatalogObservation) => void
   onAuthenticationRequired?: () => void
   initializeTimeoutMs?: number
+  sessionTimeoutMs?: number
+  configureTimeoutMs?: number
   readAttachment?: (source: AssetSource) => Promise<Buffer>
+}
+
+// Bound session startup and configuration so a wedged external engine fails
+// and reaps its child instead of stalling creation indefinitely. 30s matches
+// history.ts's discovery ceiling while covering 10s MCP startup + remote boot;
+// 15s gives live option changes margin above the 5s catalog probe budget.
+const defaultSessionTimeoutMs = 30_000
+const defaultConfigureTimeoutMs = 15_000
+
+function isTimeoutError(error: unknown): error is DOMException {
+  return error instanceof DOMException && error.name === "TimeoutError"
 }
 
 /** Full-agent ACP v1 boundary; never used as a ModelProvider. */
@@ -629,10 +646,14 @@ export class AcpEngine implements EngineAdapter {
             : "session/resume"
         isLoad = method === "session/load"
         result = object(
-          await connection.request(method, {
-            ...params,
-            sessionId: engineSessionId,
-          }),
+          await connection.request(
+            method,
+            {
+              ...params,
+              sessionId: engineSessionId,
+            },
+            this.options.sessionTimeoutMs ?? defaultSessionTimeoutMs,
+          ),
         )
         if (
           result.sessionId !== undefined &&
@@ -643,13 +664,19 @@ export class AcpEngine implements EngineAdapter {
           )
       } else {
         input.recordIntent?.()
+        const sessionTimeoutMs =
+          this.options.sessionTimeoutMs ?? defaultSessionTimeoutMs
         result = object(
           source === undefined
-            ? await connection.request("session/new", params)
-            : await connection.request("session/fork", {
-                ...params,
-                sessionId: source,
-              }),
+            ? await connection.request("session/new", params, sessionTimeoutMs)
+            : await connection.request(
+                "session/fork",
+                {
+                  ...params,
+                  sessionId: source,
+                },
+                sessionTimeoutMs,
+              ),
         )
         if (typeof result.sessionId !== "string" || !result.sessionId)
           throw new Error("ACP session/new returned no session ID")
@@ -813,6 +840,8 @@ export class AcpEngine implements EngineAdapter {
         this.options.onAuthenticationRequired?.()
       if (connection) await this.closeConnection(connection)
       if (!old) this.sessions.delete(input.appSessionId)
+      if (isTimeoutError(error))
+        throw new EngineTimeoutError(error.message, { cause: error })
       throw error
     } finally {
       delete session.bindUpdates
@@ -866,18 +895,22 @@ export class AcpEngine implements EngineAdapter {
       return true
     }
     if (control.value === engineValue) return confirm()
+    const connection = this.requireConnection(session)
+    const configureTimeoutMs =
+      this.options.configureTimeoutMs ?? defaultConfigureTimeoutMs
     session.configuring = true
     const protocolParams = { sessionId: binding.engineSessionId }
     try {
       if (control.kind === "config") {
         const result = object(
-          await this.requireConnection(session).request(
+          await connection.request(
             "session/set_config_option",
             {
               ...protocolParams,
               configId,
               value: engineValue,
             },
+            configureTimeoutMs,
           ),
         )
         const update = {
@@ -893,9 +926,10 @@ export class AcpEngine implements EngineAdapter {
           await delay(80)
       } else {
         const mode = control.kind === "mode"
-        await this.requireConnection(session).request(
+        await connection.request(
           mode ? "session/set_mode" : "session/set_model",
           { ...protocolParams, [mode ? "modeId" : "modelId"]: engineValue },
+          configureTimeoutMs,
         )
         const update = mode
           ? { sessionUpdate: "current_mode_update", currentModeId: engineValue }
@@ -907,6 +941,10 @@ export class AcpEngine implements EngineAdapter {
       }
       return confirm()
     } catch (error) {
+      if (isTimeoutError(error)) {
+        await this.closeConnection(connection)
+        throw new EngineTimeoutError(error.message, { cause: error })
+      }
       if (error instanceof AcpRpcError && error.code === -32000)
         this.options.onAuthenticationRequired?.()
       throw error

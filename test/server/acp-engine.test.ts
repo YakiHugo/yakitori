@@ -9,10 +9,11 @@ import type { UserAttachment } from "../../src/protocol/asset-types.ts"
 import { createUserInput } from "../../src/protocol/user-input.ts"
 import { createAcpEngine } from "../../src/server/engines/acp/adapter.ts"
 import { AcpStdioConnection } from "../../src/server/engines/acp/stdio.ts"
-import type {
-  EngineAdapter,
-  EngineCatalogObservation,
-  EngineEvent,
+import {
+  type EngineAdapter,
+  type EngineCatalogObservation,
+  type EngineEvent,
+  EngineTimeoutError,
 } from "../../src/server/engines/engine.ts"
 import {
   jpegImageBase64,
@@ -598,6 +599,65 @@ describe("external ACP v1 process boundary", () => {
       appSessionId: "retry",
       engineSessionId: "existing",
     })
+  })
+
+  it("times out a stalled session/new, reaps its child process, and releases the binding", async () => {
+    let stderr = ""
+    const adapter = createAcpEngine({
+      id: "fixture",
+      command: process.execPath,
+      args: [fixture, "stall-new"],
+      sessionTimeoutMs: 100,
+      onStderr: (chunk) => {
+        stderr += chunk
+      },
+    })
+    engines.push(adapter)
+    await expect(
+      adapter.bind({ appSessionId: "stalled-new", cwd: "/tmp" }),
+    ).rejects.toThrow(EngineTimeoutError)
+    const child = /child (\d+)\n/.exec(stderr)
+    if (!child) throw new Error("Missing stalled process ID")
+    expect(() => process.kill(Number(child[1]), 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    )
+    await expect(
+      adapter.bind({
+        appSessionId: "stalled-new",
+        engineSessionId: "existing",
+        cwd: "/tmp",
+      }),
+    ).resolves.toMatchObject({
+      appSessionId: "stalled-new",
+      engineSessionId: "existing",
+    })
+  })
+
+  it("times out a stalled configure request and closes the wedged connection", async () => {
+    let stderr = ""
+    const adapter = createAcpEngine({
+      id: "fixture",
+      command: process.execPath,
+      args: [fixture, "stall-config"],
+      configureTimeoutMs: 100,
+      onStderr: (chunk) => {
+        stderr += chunk
+      },
+    })
+    engines.push(adapter)
+    const binding = await adapter.bind({
+      appSessionId: "stalled-config",
+      cwd: "/tmp",
+    })
+    await expect(
+      adapter.configure(binding, "thought_level", "deep"),
+    ).rejects.toThrow(EngineTimeoutError)
+    const child = /child (\d+)\n/.exec(stderr)
+    if (!child) throw new Error("Missing stalled configure process ID")
+    expect(() => process.kill(Number(child[1]), 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    )
+    expect(adapter.isConnected(binding)).toBe(false)
   })
 
   it("closes pending background permissions when their connection disappears", async () => {

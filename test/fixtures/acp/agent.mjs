@@ -159,7 +159,14 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
             : mode.startsWith("close-")
               ? { close: {} }
               : permissionFixture ||
-                  ["history", "resume", "config", "rejected-new"].includes(mode)
+                  [
+                    "history",
+                    "resume",
+                    "config",
+                    "rejected-new",
+                    "stall-new",
+                    "stall-config",
+                  ].includes(mode)
                 ? { resume: {}, list: {} }
                 : mode.startsWith("catalog-")
                   ? { list: {} }
@@ -249,6 +256,10 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       reply(m.id, {})
       return
     }
+    if (mode === "stall-new") {
+      process.stderr.write(`child ${process.pid}\n`)
+      return
+    }
     const sessionId = `external-session-${process.pid}`
     if (m.method === "session/fork") forkedFrom = m.params.sessionId
     if (process.env.ACP_TEST_MCP_SERVERS)
@@ -271,7 +282,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     })
     reply(m.id, {
       sessionId,
-      ...(permissionFixture || ["config", "config-bypass"].includes(mode)
+      ...(permissionFixture ||
+      ["config", "config-bypass", "stall-config"].includes(mode)
         ? { configOptions: configOptions() }
         : mode.startsWith("agy-")
           ? { configOptions: [antigravityModelOption] }
@@ -286,6 +298,10 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     accessMode = m.params.modeId
     reply(m.id, {})
   } else if (m.method === "session/set_config_option") {
+    if (mode === "stall-config") {
+      process.stderr.write(`child ${process.pid}\n`)
+      return
+    }
     if (mode === "config-bypass" && m.params.configId === "access") {
       accessMode = m.params.value
       reply(m.id, { configOptions: configOptions() })
@@ -340,7 +356,14 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     if (m.method === "session/resume") {
       if (
         !permissionFixture &&
-        !["history", "resume", "config", "rejected-new"].includes(mode)
+        [
+          "history",
+          "resume",
+          "config",
+          "rejected-new",
+          "stall-new",
+          "stall-config",
+        ].includes(mode) === false
       )
         process.exit(13)
     } else if (mode === "history") {

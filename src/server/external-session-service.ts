@@ -35,6 +35,7 @@ import {
   EngineConfigUnavailableError,
   EngineNotReadyError,
   EngineSessionStateError,
+  EngineTimeoutError,
 } from "./engines/engine.ts"
 import {
   isAcpModelControl,
@@ -550,7 +551,10 @@ export class ExternalSessionService {
             })
           : await this.#engine.attachSession?.({ ...target, engineSessionId })
     } catch (error) {
-      if (error instanceof EngineNotReadyError)
+      if (
+        error instanceof EngineNotReadyError ||
+        error instanceof EngineTimeoutError
+      )
         this.#creations.clearRejectedIntent(id)
       throw error
     }
@@ -732,9 +736,13 @@ export class ExternalSessionService {
           }
         : saved
     } catch (error) {
-      if (error instanceof EngineConfigUnavailableError) {
+      if (state === "loading" && error instanceof EngineConfigUnavailableError) {
         state = "released"
         await this.#engine.releaseBinding?.(binding, true)
+        this.#creations.clearRejectedIntent(id)
+      } else if (state === "loading" && error instanceof EngineTimeoutError) {
+        state = "released"
+        await this.#engine.releaseBinding?.(binding)
         this.#creations.clearRejectedIntent(id)
       }
       throw error
