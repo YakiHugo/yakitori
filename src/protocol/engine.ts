@@ -19,6 +19,7 @@ export type DirectEngineProtocol =
   | "codex-app-server"
   | "opencode-http"
   | "claude-stream-json"
+  | "pi-rpc"
 
 export type AcpEngineSettings = Readonly<{
   // Existing entries without an explicit protocol always use ACP.

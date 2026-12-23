@@ -115,6 +115,7 @@ export const engineTemplates: readonly EngineTemplate[] = [
   },
   {
     templateId: "pi",
+    direct: { protocol: "pi-rpc", command: "pi", args: ["--mode", "rpc"] },
     registryId: "pi-acp",
     npm: "pi-acp",
     label: "Pi",

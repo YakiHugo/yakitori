@@ -3,17 +3,19 @@ import { AcpChildProcess } from "../acp/child-process.ts"
 import { row, type Row } from "../direct.ts"
 import type { EngineCommand } from "../stdio.ts"
 
-// Claude reserves stdout for JSON lines.
+// Claude and Pi both reserve stdout for JSON lines. Neither uses JSON-RPC.
 // Correlate control replies separately from the unnumbered turn stream.
 export class CliPipe {
   readonly #child: AcpChildProcess
   readonly #pending = new Map<string, PromiseWithResolvers<Row>>()
+  readonly #claude: boolean
   #failure?: Error
   #stderr = ""
   onEvent?: (event: Row) => void
   onEnd?: (error: Error) => void
 
-  constructor(command: EngineCommand) {
+  constructor(command: EngineCommand, claude: boolean) {
+    this.#claude = claude
     this.#child = new AcpChildProcess(command)
     const child = this.#child.process
     let buffer = ""
@@ -69,11 +71,15 @@ export class CliPipe {
       15_000,
     )
     try {
-      this.write({
-        type: "control_request",
-        request_id: id,
-        request: { subtype: type, ...params },
-      })
+      this.write(
+        this.#claude
+          ? {
+              type: "control_request",
+              request_id: id,
+              request: { subtype: type, ...params },
+            }
+          : { type, id, ...params },
+      )
       return await reply.promise
     } finally {
       clearTimeout(timeout)
@@ -82,15 +88,17 @@ export class CliPipe {
   }
 
   #receive(event: Row) {
-    if (event.type !== "control_response") {
+    if (event.type !== (this.#claude ? "control_response" : "response")) {
       this.onEvent?.(event)
       return
     }
-    const payload = row(event.response)
-    const pending = this.#pending.get(String(payload.request_id))
+    const payload = this.#claude ? row(event.response) : event
+    const pending = this.#pending.get(
+      String(this.#claude ? payload.request_id : payload.id),
+    )
     if (!pending) return
-    const data = payload.response
-    if (payload.subtype === "success")
+    const data = this.#claude ? payload.response : payload.data
+    if (this.#claude ? payload.subtype === "success" : payload.success === true)
       pending.resolve(data == null ? {} : row(data))
     else
       pending.reject(
