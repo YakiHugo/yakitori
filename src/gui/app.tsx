@@ -38,6 +38,10 @@ import {
   useSidebarStore,
   useUiOverlayStore,
 } from "./store/renderer-stores.ts"
+import {
+  selectWorkspacePresentation,
+  useWorkspaceStore,
+} from "./store/workspace-store.ts"
 
 export function App() {
   const { t } = useTranslation()
@@ -94,6 +98,11 @@ export function App() {
   const settingsOpen = useUiOverlayStore(
     (state) => state.settingsSection !== undefined,
   )
+  const workspaceExpanded = useWorkspaceStore((state) => {
+    const pane = selectWorkspacePresentation(state)
+    return pane.open && pane.expanded
+  })
+  const mainActive = !settingsOpen && !workspaceExpanded
   const showSessionHeader =
     !settingsOpen &&
     externalSession === undefined &&
@@ -112,7 +121,7 @@ export function App() {
   const interrupt = useChatInterrupt({
     sessionId: interruptSessionId,
     turnId:
-      settingsOpen || hydrating || externalSession !== undefined
+      !mainActive || hydrating || externalSession !== undefined
         ? undefined
         : interruptTurnId,
     stopping,
@@ -230,9 +239,10 @@ export function App() {
           {settingsOpen ? (
             <SettingsPage />
           ) : externalSession !== undefined ? (
-            <EngineConversation key={externalThreadId} />
+            <EngineConversation key={externalThreadId} active={mainActive} />
           ) : (
             <Transcript
+              active={mainActive}
               loading={hydrating}
               emptyState={emptySession ? <NewSessionWelcome /> : undefined}
             >

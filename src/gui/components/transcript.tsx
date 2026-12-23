@@ -5,10 +5,12 @@ import { selectCurrentThreadId } from "../store/session-state.ts"
 import { NativeConversationPane } from "./native-conversation-pane.tsx"
 
 export function Transcript({
+  active = true,
   children,
   emptyState,
   loading = false,
 }: Readonly<{
+  active?: boolean
   children?: ReactNode
   emptyState?: ReactNode
   loading?: boolean
@@ -59,6 +61,7 @@ export function Transcript({
   }, [apiBase, sessionId, selectionRevision, historyRevision])
   return (
     <NativeConversationPane
+      active={active}
       sessionTitle={session?.title}
       scope={{
         sessionId,
