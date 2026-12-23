@@ -507,7 +507,7 @@ describe("Turn processor", () => {
     ).toHaveLength(12)
   })
 
-  it("continues polling a silent live command until it exits", async () => {
+  it("continues polling a silent live PTY beyond the repeated-call limit until it exits", async () => {
     let polling = 0
     let root = ""
     const runtime = await createRuntime(async function* (request) {
@@ -526,6 +526,7 @@ describe("Turn processor", () => {
                 name: "exec_command",
                 input: {
                   cmd: "while [ ! -f release ]; do sleep 0.05; done; printf finished",
+                  tty: true,
                   yield_time_ms: 250,
                 },
               },
