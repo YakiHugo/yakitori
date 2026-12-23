@@ -896,6 +896,9 @@ async function executeTurnModelLoop(
             (definition) => definition.name,
           ),
         ),
+        deferredToolNames: new Set(
+          toolPlan.deferredDefinitions.map((tool) => tool.name),
+        ),
         ...(baseModelId(input.context) === undefined
           ? {}
           : { baseModelId: baseModelId(input.context) }),

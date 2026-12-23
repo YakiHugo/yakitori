@@ -187,6 +187,12 @@ export function captureStepContext(
         : { toolPolicy: model.toolPolicy }),
       enabledTrustedTools,
       textOnly: !documentReading.images,
+      shellFirst:
+        target.model === "gpt-6.3-astra" &&
+        toolWireProtocol === "openai_deferred" &&
+        input.configuration.approvalPolicy === "always_approve" &&
+        enabledTrustedTools.has("exec_command") &&
+        input.registry.trustedToolNames().includes("exec_command"),
       ...(input.skillTool ? { skillTool: input.skillTool } : {}),
       ...(input.agentModelOverrides === undefined
         ? {}

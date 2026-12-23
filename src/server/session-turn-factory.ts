@@ -1,4 +1,5 @@
-import { dirname, isAbsolute, resolve } from "node:path"
+import { delimiter, dirname, isAbsolute, resolve } from "node:path"
+import { findExecutable } from "./engines/discovery.ts"
 import type { StoredThread } from "../core/index.ts"
 import type { ThreadStore } from "../core/thread-store.ts"
 import type { SessionTaskRunner } from "../core/session.ts"
@@ -189,6 +190,14 @@ export function createSessionTurnFactory({
           ? {}
           : { shellEnvironmentPolicy }),
       })
+    // Probe the command PATH once per session. The bundled ripgrep used by
+    // grep/glob need not be available to the model's shell.
+    const commandPath =
+      (await sessionShellEnv.commandEnvironment(workingDirectory)).env.PATH ?? ""
+    const shellRipgrep = await findExecutable(
+      [...new Set(commandPath.split(delimiter).filter(isAbsolute))],
+      process.platform === "win32" ? "rg.exe" : "rg",
+    )
     let activeComputerTurn: ComputerUseOwner | undefined
     const toolRegistry = createToolRegistry([
       ...createTrustedTools(sessionShellEnv, !sideConversation).filter(
@@ -205,7 +214,7 @@ export function createSessionTurnFactory({
             createBrowserWaitTool(desktopBrowser),
           ]
         : []),
-    ])
+    ], { shellHasRipgrep: shellRipgrep !== undefined })
     const xSearch = createXSearchPlugin({
       registry: toolRegistry,
       userConfig: sessionUserConfig,
