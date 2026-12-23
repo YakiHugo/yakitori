@@ -138,9 +138,17 @@ export function parseGrepInput(
   ])
   const unsupported = Object.keys(input).find((key) => !allowed.has(key))
   if (unsupported !== undefined) {
+    const suggestion =
+      unsupported === "C"
+        ? ' Use "context": 2 with "output_mode": "content" to see two surrounding lines.'
+        : unsupported === "i"
+          ? ' Use "-i": true for case-insensitive matching.'
+          : allowed.has(`-${unsupported}`)
+            ? ` Use "-${unsupported}" instead.`
+            : ""
     return {
       ok: false,
-      message: `grep does not accept the ${unsupported} argument.`,
+      message: `grep does not accept the ${unsupported} argument.${suggestion}`,
     }
   }
   for (const key of ["path", "glob", "type"] as const) {

@@ -210,7 +210,16 @@ it.each([
       ["apply_patch", "edit_file", "write_file"].includes(tool.name),
   )
   if (route === "xai") {
-    expect(editing).toMatchObject([{ type: "function", name: "edit_file" }])
+    expect(editing).toMatchObject([
+      {
+        type: "function",
+        name: "edit_file",
+        parameters: {
+          required: ["edits"],
+          properties: { edits: { type: "array" } },
+        },
+      },
+    ])
     expect(guidance).toContain("empty oldString")
     expect(guidance).toContain("edits array")
     expect(await readFile(join(root, "nested/second.txt"), "utf8")).toBe(
