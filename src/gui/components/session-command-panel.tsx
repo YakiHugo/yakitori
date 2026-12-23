@@ -4,6 +4,7 @@ import type { ApiSubscriptionProvider } from "../../protocol/application.ts"
 import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
 import { translate, useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
+import { useEngineStore } from "../store/engine-store.ts"
 import {
   useExecutionView,
   useProvidersStore,
@@ -20,11 +21,14 @@ type Subscription = RpcMethodResponses["subscription/read"]["subscription"]
 
 export function SessionCommandPanel() {
   const panel = useUiOverlayStore((state) => state.commandPanel)
-  const selectedId = useSessionStore((state) => state.selection.sessionId)
+  const nativeSelectedId = useSessionStore((state) => state.selection.sessionId)
+  const engineId = useEngineStore((state) => state.engineId)
+  const engineSelectedId = useEngineStore((state) => state.sessionId)
+  const selectedId = engineId !== undefined ? engineSelectedId : nativeSelectedId
   if (!panel || panel.sessionId !== selectedId) return null
   return (
     <CommandPanel
-      key={`${selectedId ?? "draft"}:${panel.kind}`}
+      key={`${engineId ?? "native"}:${selectedId ?? "draft"}:${panel.kind}`}
       kind={panel.kind}
     />
   )
@@ -34,7 +38,12 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
   const { locale, t } = useTranslation()
   const apiBase = useSessionStore((state) => state.apiBase)
   const session = useSessionStore((state) => state.selectedSession)
-  const selectedId = useSessionStore((state) => state.selection.sessionId)
+  const nativeSelectedId = useSessionStore((state) => state.selection.sessionId)
+  const engineId = useEngineStore((state) => state.engineId)
+  const engineSelectedId = useEngineStore((state) => state.sessionId)
+  const selectedId = engineId !== undefined ? engineSelectedId : nativeSelectedId
+  const draftProjectId = useEngineStore((state) => state.draftProjectId)
+  const draftRoot = useEngineStore((state) => state.draftCwd)
   const providers = useProvidersStore((state) => state.accounts)
   const close = useUiOverlayStore((state) => state.closeCommandPanel)
   const view = useExecutionView()
@@ -89,7 +98,14 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
       const refresh = () => {
         const request = ++sequence
         void client
-          .request("mcp/status", selectedId ? { sessionId: selectedId } : {})
+          .request(
+            "mcp/status",
+            selectedId
+              ? { sessionId: selectedId }
+              : engineId && draftProjectId && draftRoot
+                ? { projectId: draftProjectId, root: draftRoot }
+                : {},
+          )
           .then(
             (response) => {
               if (current && request === sequence) {
@@ -146,7 +162,7 @@ function CommandPanel({ kind }: Readonly<{ kind: "status" | "mcp" }>) {
     return () => {
       current = false
     }
-  }, [apiBase, kind, selectedId, subscriptionProvider])
+  }, [apiBase, kind, engineId, draftProjectId, draftRoot, selectedId, subscriptionProvider])
 
   return (
     <section

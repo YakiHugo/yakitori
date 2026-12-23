@@ -494,6 +494,7 @@ it("uses the external parent's frozen observation cursor and its own send route"
         history: "observed",
       }
     if (name === "engineSession/subscribe") return { cursor: 0 }
+    if (name === "session/skills") return { skills: [] }
     if (name === "session/elicitation/list") return { requests: [] }
     if (name === "engineSession/send")
       return { status: "accepted", turnId: "t" }
@@ -590,6 +591,7 @@ it("shows engine context and configures the bound side chat only while idle", as
   const configure = Promise.withResolvers<boolean>()
   rpc.request.mockImplementation(async (method, params) => {
     if (method === "engineSession/subscribe") return { cursor: 2 }
+    if (method === "session/skills") return { skills: [] }
     if (method === "engineSession/read") return snapshot
     if (method === "engineSession/configure")
       return params.configId === "model" ? configure.promise : true

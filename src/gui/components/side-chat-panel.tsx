@@ -225,6 +225,7 @@ export function SideChatPanel({
           draftCommands={pane.draftCommands}
           draftLoading={pane.draftLoading}
           cwd={workspaceRoot}
+          projectId={tab.origin?.projectId}
           composer={composer}
           attachmentTarget={currentChat}
           onSubmit={onSubmit}

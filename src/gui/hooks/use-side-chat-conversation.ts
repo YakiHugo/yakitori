@@ -5,6 +5,7 @@ import {
   resolveDraftControls,
   withClientBypassMode,
 } from "../../protocol/acp-config.ts"
+import type { ApiSkillSummary } from "../../protocol/application.ts"
 import type { EngineConfigChoice } from "../../protocol/engine.ts"
 import { projectEngineSession } from "../../shared/acp-execution-view.ts"
 import type { ModelSelection } from "../../protocol/events.ts"
@@ -39,6 +40,8 @@ import { nativeRouteError, useInputRoutePreview } from "./use-composer-route.ts"
 import { useVisibleSessionRead } from "./use-session-read.ts"
 import { useSideChatSubmission } from "./use-side-chat-submission.ts"
 import { useSideSession } from "./use-side-session.ts"
+
+const emptySkills: readonly ApiSkillSummary[] = []
 
 export function useSideChatConversation({
   tab,
@@ -82,8 +85,8 @@ export function useSideChatConversation({
       defaultProvider,
     })
   })
-  const [sessionSkills] = useState(() =>
-    engineId ? [] : useSessionStore.getState().sessionSkills,
+  const sessionSkills = useSessionStore((state) =>
+    engineId ? emptySkills : state.sessionSkills,
   )
   const selectedModel = selection ?? native?.currentModel
   const preview = useInputRoutePreview(
