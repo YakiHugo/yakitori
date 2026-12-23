@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import type { RuntimeTool, ToolExecutionResult } from "./types.ts"
 import { plainToolName } from "./tool-name.ts"
 import { noToolApprovalRequired } from "./approval-requirements.ts"
@@ -16,6 +17,9 @@ const DEFAULT_ENDPOINT = "https://mcp.exa.ai/mcp"
 const EXA_TOOL_NAME = "web_search_exa"
 const NUM_RESULTS = 8
 const DEFAULT_TIMEOUT_MS = 25_000
+// Registries are per session. A server cooldown also covers other sessions
+// and nested script calls using the same endpoint and credential.
+const retryAtByAccount = new Map<string, number>()
 const MAX_QUERY_CHARACTERS = 2_048
 // Result digests are small JSON; cap the buffered response so a misbehaving
 // endpoint cannot exhaust memory.
@@ -27,6 +31,8 @@ export type WebSearchFailureCode =
   | "search_timeout"
   | "aborted"
   | "network_error"
+  | "search_rate_limited"
+  | "search_access_denied"
   | "search_error"
 
 export type WebSearchOutcome =
@@ -58,8 +64,17 @@ export function createExaMcpSearchProvider(
   )
   const fetchFn = options.fetchFn ?? fetch
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  // The URL contains the credential. Avoid retaining it as a process-wide key.
+  const account = createHash("sha256").update(endpoint).digest("hex")
 
   return async (query, signal) => {
+    if (signal?.aborted)
+      return { ok: false, code: "aborted", message: "web_search was aborted." }
+    const retryAt = retryAtByAccount.get(account)
+    if (retryAt !== undefined) {
+      if (retryAt > Date.now()) return rateLimited(retryAt)
+      retryAtByAccount.delete(account)
+    }
     // One deadline for the whole exchange, including the body read.
     const timeout = new AbortController()
     const timer = setTimeout(() => timeout.abort(), timeoutMs)
@@ -87,9 +102,33 @@ export function createExaMcpSearchProvider(
           },
         }),
       })
-      // Unlike web_fetch, a non-2xx here carries nothing useful for the model.
       if (!response.ok) {
+        if (response.status === 429) {
+          const now = Date.now()
+          const retry = response.headers.get("retry-after")?.trim()
+          const requested =
+            retry && /^\d+$/.test(retry)
+              ? now + Number(retry) * 1000
+              : Date.parse(retry ?? "")
+          // Without server guidance, suppress bursts for one request window.
+          // A concurrent, shorter 429 cannot invalidate a longer deadline.
+          const until = Math.max(
+            retryAtByAccount.get(account) ?? now,
+            Number.isSafeInteger(requested) ? requested : now + timeoutMs,
+          )
+          for (const [key, deadline] of retryAtByAccount)
+            if (deadline <= now) retryAtByAccount.delete(key)
+          if (until > now) retryAtByAccount.set(account, until)
+          await response.body?.cancel()
+          return rateLimited(until)
+        }
         await response.body?.cancel()
+        if (response.status === 401 || response.status === 403)
+          return {
+            ok: false,
+            code: "search_access_denied",
+            message: `web_search access denied (HTTP ${response.status}). Check the search credentials and access permissions.`,
+          }
         return {
           ok: false,
           code: "search_error",
@@ -120,6 +159,15 @@ export function createExaMcpSearchProvider(
     } finally {
       clearTimeout(timer)
     }
+  }
+}
+
+function rateLimited(until: number): WebSearchOutcome {
+  const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000))
+  return {
+    ok: false,
+    code: "search_rate_limited",
+    message: `web_search rate limit reached (HTTP 429). Retry after ${seconds} seconds.`,
   }
 }
 
