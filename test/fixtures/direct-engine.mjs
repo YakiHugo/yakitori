@@ -1,7 +1,7 @@
 import { createServer } from "node:http"
 import { createInterface } from "node:readline"
 
-const [protocol, , id] = process.argv.slice(2)
+const [protocol, flag, id] = process.argv.slice(2)
 const write = (event) => console.log(JSON.stringify(event))
 const prompt = { command: "echo approved" }
 
@@ -111,6 +111,14 @@ if (protocol === "opencode-http") {
 } else {
   for await (const line of createInterface({ input: process.stdin })) {
     const frame = JSON.parse(line)
+    const respond = (data) =>
+      write({
+        type: "response",
+        id: frame.id,
+        command: frame.type,
+        success: true,
+        data,
+      })
     switch (frame.type) {
       case "control_request":
         write({
@@ -157,6 +165,35 @@ if (protocol === "opencode-http") {
         })
         break
       }
+      case "get_state":
+        respond({
+          sessionId: flag === "--session-id" ? id : "unrelated",
+          isStreaming: false,
+        })
+        break
+      case "get_available_models":
+        respond({ models: [] })
+        break
+      case "prompt":
+        respond({ disposition: "started" })
+        write({ type: "agent_end", willRetry: true })
+        write({
+          type: "extension_ui_request",
+          method: "confirm",
+          title: prompt.command,
+          id: "private-permission",
+        })
+        break
+      case "extension_ui_response":
+        write({
+          type: "message_update",
+          assistantMessageEvent: {
+            type: "text_delta",
+            delta: `answer ${frame.confirmed}`,
+          },
+        })
+        write({ type: "agent_settled", aborted: false })
+        break
       default:
         throw new Error("Unexpected frame")
     }
