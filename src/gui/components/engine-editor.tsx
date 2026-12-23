@@ -64,6 +64,7 @@ export function EngineEditor({
           t("Environment variables must be a JSON object with string values."),
         )
       const values = {
+        ...(configuration.protocol && { protocol: configuration.protocol }),
         label: String(fields.get("label")).trim(),
         command: String(fields.get("command")),
         args,
@@ -266,7 +267,12 @@ function ProbeDetails({ result }: Readonly<{ result: AcpProbeResult }>) {
       aria-label={t("Connection details")}
       className="grid min-w-0 gap-2 break-words rounded-md border border-border p-3 text-xs"
     >
-      {result.ok ? (
+      {result.ok && "protocol" in result ? (
+        <p role="status" className="font-medium">
+          {t("Connection test succeeded.")} {result.agentInfo.name}{" "}
+          {result.agentInfo.version}
+        </p>
+      ) : result.ok ? (
         <>
           <p role="status" className="font-medium">
             {t("Connection test succeeded.")}

@@ -2,6 +2,7 @@ import { access, constants, realpath, stat } from "node:fs/promises"
 import { basename, delimiter, isAbsolute, join } from "node:path"
 import type {
   AcpEngineSettings,
+  DirectEngineProtocol,
   EngineDiscovery,
   InstalledEngine,
   LocalEngineCandidate,
@@ -12,7 +13,16 @@ export type EngineTemplate = Pick<
   LocalEngineCandidate,
   "templateId" | "label" | "command" | "args" | "guideUrl"
 > &
-  Readonly<{ cli?: string; registryId: string; npm?: string }>
+  Readonly<{
+    registryId: string
+    cli?: string
+    npm?: string
+    direct?: Readonly<{
+      protocol: DirectEngineProtocol
+      command: string
+      args: readonly string[]
+    }>
+  }>
 
 // Local entry points only, not the ACP Registry's package runner commands.
 // An adapter can be installed independently of the corresponding CLI.
@@ -70,6 +80,11 @@ export const engineTemplates: readonly EngineTemplate[] = [
   },
   {
     templateId: "codex",
+    direct: {
+      protocol: "codex-app-server",
+      command: "codex",
+      args: ["app-server"],
+    },
     registryId: "codex-acp",
     npm: "@agentclientprotocol/codex-acp",
     label: "Codex",

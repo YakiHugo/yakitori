@@ -34,6 +34,7 @@ type Turn = {
   id: string
   startedAt: string
   completedAt?: string
+  completionSeq?: number
   background?: true
   replayed?: boolean
   input?: UserInput
@@ -198,6 +199,9 @@ export function createEngineSessionProjection() {
       ...(turn.completedAt === undefined
         ? {}
         : { completedAt: turn.completedAt }),
+      ...(turn.completionSeq !== undefined && {
+        completionSeq: turn.completionSeq,
+      }),
       ...(input === undefined ? {} : { inputId: input.inputId }),
     }
   }
@@ -844,6 +848,7 @@ function createObservedProjection(replay = false) {
         }
         closeText(turn, at)
         turn.completedAt = at
+        if (event.status === "completed") turn.completionSeq = seq
         settleTurnTools(
           turn,
           event.status === "failed" ? "failed" : "interrupted",

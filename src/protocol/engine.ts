@@ -7,6 +7,7 @@ export type EngineCapabilities = Readonly<{
   load: boolean
   list: boolean
   fork: boolean
+  forkAtTurn?: true
   steer: boolean
   steeringAdvertised?: true
   queue: boolean
@@ -14,7 +15,11 @@ export type EngineCapabilities = Readonly<{
   prompt?: EnginePromptCapabilities
 }>
 
+export type DirectEngineProtocol = "codex-app-server"
+
 export type AcpEngineSettings = Readonly<{
+  // Existing entries without an explicit protocol always use ACP.
+  protocol?: DirectEngineProtocol
   label: string
   command: string
   args?: readonly string[]
@@ -61,6 +66,12 @@ export type AcpRegistryEntry = Readonly<{
 export type AcpProbeResult =
   | Readonly<{
       ok: true
+      protocol: DirectEngineProtocol
+      agentInfo: Readonly<{ name: string; version?: string }>
+      stderr: string
+    }>
+  | Readonly<{
+      ok: true
       protocolVersion: number
       agentInfo?: Readonly<{ name: string; version: string; title?: string }>
       agentCapabilities: Record<string, unknown>
@@ -81,7 +92,7 @@ export type EngineLoginState =
 export type EngineDescriptor = Readonly<{
   id: string
   label: string
-  kind: "native" | "acp"
+  kind: "native" | "acp" | DirectEngineProtocol
   source?: "environment"
   googleSignIn?: true
   requiresSignIn?: true
@@ -148,7 +159,8 @@ export type EngineTurnUsageEvent = Readonly<{
   turnId: string
   requestId: string
   model: string
-  usage: import("./usage.ts").UsageTokenTotals & Readonly<{ reportedCostUsd?: number }>
+  usage: import("./usage.ts").UsageTokenTotals &
+    Readonly<{ reportedCostUsd?: number }>
 }>
 
 export type EngineEvent =
@@ -347,6 +359,11 @@ export type EngineRpcParams = {
     throughSeq?: number
     config?: readonly EngineConfigChoice[]
   }
+  "engineSession/fork": {
+    parentSessionId: string
+    requestId: string
+    throughSeq: number
+  }
   "engineSession/listSideChats": { parentSessionId: string }
   "engineSession/promote": { sessionId: string }
   "engineSession/list": Record<string, never>
@@ -401,6 +418,7 @@ export type EngineRpcResponses = {
   "engineSession/delete": { deleted: boolean }
   "engineSession/create": EngineSessionSnapshot
   "engineSession/createSideChat": EngineSessionSnapshot
+  "engineSession/fork": EngineSessionSnapshot
   "engineSession/listSideChats": { sessions: readonly EngineSessionSummary[] }
   "engineSession/promote": EngineSessionSnapshot
   "engineSession/list": { sessions: readonly EngineSessionSummary[] }

@@ -61,6 +61,7 @@ export function computeFingerprint(
       JSON.stringify([
         id,
         command,
+        ...(settings.protocol ? [settings.protocol] : []),
         settings.args ?? [],
         Object.entries(settings.env ?? {}).sort(),
         binary,
