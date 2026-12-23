@@ -703,6 +703,52 @@ export function createMcpConnectionManager(
   }
 }
 
+function mcpToolPolicy(
+  serverName: string,
+  tool: McpToolDescription,
+  nativeComputer: boolean,
+): Pick<
+  RuntimeTool,
+  | "effect"
+  | "supportsParallelToolCalls"
+  | "describeExecution"
+  | "approvalRequirement"
+> {
+  // A third-party annotation is a scheduling hint, never authority to skip
+  // approval or to treat an identical receipt as proof of no state change.
+  const readOnly =
+    tool.annotations?.readOnlyHint === true &&
+    tool.annotations.destructiveHint !== true
+  const nativeObservation =
+    nativeComputer && tool.name === "observe" && readOnly
+  return {
+    effect: nativeObservation ? "observe" : "opaque",
+    // Even observation replaces the helper's current input ticket.
+    supportsParallelToolCalls: !nativeComputer && readOnly,
+    describeExecution(input) {
+      return {
+        type: "mcp_tool_call",
+        server: serverName,
+        tool: tool.name,
+        arguments: input,
+        ...(tool.annotations?.readOnlyHint === undefined
+          ? {}
+          : { readOnlyHint: readOnly }),
+      }
+    },
+    approvalRequirement: nativeObservation
+      ? { kind: "none" }
+      : {
+          kind: "approval",
+          action: "mcp_tool",
+          subject: `${serverName}/${tool.name}`,
+          ...(tool.annotations?.destructiveHint === true
+            ? { reason: destructiveMcpToolReason }
+            : {}),
+        },
+  }
+}
+
 function runtimeTool(
   serverName: string,
   client: McpClient,
@@ -718,30 +764,7 @@ function runtimeTool(
     search: { source: serverName, searchText: `${serverName} ${tool.name}` },
     description: tool.description ?? `MCP tool ${serverName}/${tool.name}`,
     inputSchema: asJsonObject(tool.inputSchema),
-    effect: tool.annotations?.readOnlyHint === true ? "observe" : "opaque",
-    supportsParallelToolCalls: tool.annotations?.readOnlyHint === true,
-    describeExecution(input) {
-      return {
-        type: "mcp_tool_call",
-        server: serverName,
-        tool: tool.name,
-        arguments: input,
-        ...(tool.annotations?.readOnlyHint === undefined
-          ? {}
-          : { readOnlyHint: tool.annotations.readOnlyHint }),
-      }
-    },
-    approvalRequirement:
-      tool.annotations?.readOnlyHint === true
-        ? { kind: "none" }
-        : {
-            kind: "approval",
-            action: "mcp_tool",
-            subject: `${serverName}/${tool.name}`,
-            ...(tool.annotations?.destructiveHint === true
-              ? { reason: destructiveMcpToolReason }
-              : {}),
-          },
+    ...mcpToolPolicy(serverName, tool, nativeComputer),
     async execute(input, context) {
       markUsed(context)
       return call(asJsonValue(input), context.signal, context).then(
