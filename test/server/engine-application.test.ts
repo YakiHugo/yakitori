@@ -339,8 +339,31 @@ it("limits Codex approval to the pending turn, observes interruption, and never 
     ),
   ).toMatchObject([{ text: "decision accept" }])
   expect(
-    (await view()).executionView.entries.find((row) => row.kind === "tool"),
-  ).toMatchObject({ state: "completed" })
+    (await view()).executionView.entries.filter((row) => row.kind === "tool"),
+  ).toMatchObject([
+    {
+      state: "completed",
+      execution: { type: "command_execution", command: "echo fixture" },
+    },
+    {
+      state: "completed",
+      execution: {
+        type: "file_change",
+        changes: [
+          {
+            kind: "update",
+            path: "src/main.ts",
+            diff: { text: "@@ -1 +1 @@\n-old\n+new\n" },
+          },
+          {
+            kind: "add",
+            path: "new.ts",
+            diff: { text: expect.stringContaining("\n+new file\n") },
+          },
+        ],
+      },
+    },
+  ])
   await send("interrupt")
   await expect.poll(async () => (await view()).permissions.length).toBe(1)
   const running = (await view()).activeTurnId
@@ -408,6 +431,17 @@ args = [${JSON.stringify(resolve("test/fixtures/direct-engine.mjs"))}, "${protoc
   expect(JSON.stringify(snapshot)).not.toMatch(
     /ses_private|private-permission|unrelated/,
   )
+  expect(
+    projectEngineSession(snapshot).executionView.entries.filter(
+      (row) => row.kind === "tool",
+    ),
+  ).toMatchObject([
+    {
+      state: "completed",
+      execution: { type: "command_execution", command: "echo approved" },
+      resultText: "approved",
+    },
+  ])
   expect(
     snapshot.events
       .flatMap(({ event }) =>

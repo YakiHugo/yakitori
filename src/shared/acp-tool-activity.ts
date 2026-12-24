@@ -262,6 +262,31 @@ export function projectAcpTool(
       },
     ]
   })
+  // Direct engines may already supply unified patches, including renames.
+  for (const entry of Array.isArray(wire.fileChanges) ? wire.fileChanges : []) {
+    const { kind, path, movePath, diff } = acpRecord(entry)
+    if (
+      (kind !== "add" && kind !== "delete" && kind !== "update") ||
+      typeof path !== "string" ||
+      !path.trim() ||
+      path.includes("\0")
+    )
+      continue
+    const patch = acpRecord(diff)
+    diffChanges.push({
+      kind,
+      path,
+      ...(kind === "update" && typeof movePath === "string" && { movePath }),
+      ...(patch.format === "unified" &&
+        typeof patch.text === "string" && {
+          diff: {
+            format: "unified",
+            text: patch.text,
+            truncated: patch.truncated === true,
+          },
+        }),
+    })
+  }
   const mcp = parseAcpMcpCall(wire, input)
   let descriptor: ToolExecutionDescriptor = { type: "dynamic_tool_call" }
   if (mcp !== undefined) {

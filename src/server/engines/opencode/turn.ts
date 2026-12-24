@@ -18,12 +18,12 @@ function tool(turn: DirectTurn, part: Row) {
       : state.status === "error"
         ? "failed"
         : "in_progress"
-  turn.tool(
-    required(part.id),
-    String(state.title ?? part.tool),
-    status,
-    state.output ?? state.error,
-  )
+  turn.tool(required(part.id), status, {
+    name: required(part.tool),
+    ...(typeof state.title === "string" && { title: state.title }),
+    input: state.input,
+    output: state.output ?? state.error,
+  })
 }
 
 // Only explicit history imports replay messages. Reconnecting a local

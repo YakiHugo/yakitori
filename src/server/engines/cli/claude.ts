@@ -95,13 +95,15 @@ export function claudeSession(
           output = true
         }
         if (block.type === "tool_use")
-          active.tool(required(block.id), required(block.name), "in_progress")
+          active.tool(required(block.id), "in_progress", {
+            name: required(block.name),
+            input: block.input,
+          })
         if (block.type === "tool_result")
           active.tool(
             required(block.tool_use_id),
-            "",
             block.is_error ? "failed" : "completed",
-            block.content,
+            { output: block.content },
           )
       }
       if (event.type === "assistant") streamed = false
