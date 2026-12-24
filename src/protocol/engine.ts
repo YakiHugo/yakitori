@@ -24,6 +24,7 @@ export type DirectEngineProtocol =
 export type AcpEngineSettings = Readonly<{
   // Existing entries without an explicit protocol always use ACP.
   protocol?: DirectEngineProtocol
+  computer?: "auto" | "always" | "off"
   label: string
   command: string
   args?: readonly string[]

@@ -234,6 +234,7 @@ export class EngineRegistry {
           entry?.settings &&
           config &&
           entry.settings.protocol === config.protocol &&
+          entry.settings.computer === config.computer &&
           entry.settings.command === config.command &&
           (entry.settings.enabled !== false) === (config.enabled !== false) &&
           isDeepStrictEqual(entry.settings.args ?? [], config.args ?? []) &&
@@ -320,6 +321,8 @@ export class EngineRegistry {
           )
         : createAcpEngine({
             id,
+            computer: settings.computer ?? "auto",
+            automaticComputer: supportsAntigravityLogin(settings),
             elicit: (sessionId, params, signal, turn, serverName) =>
               options.elicitations.request(
                 sessionId,
@@ -935,6 +938,21 @@ export class EngineRegistry {
     return [...this.#entries.values()].some(({ service }) =>
       service.hasSession(id),
     )
+  }
+
+  computerOffered(session: EngineSessionSummary): boolean {
+    return (
+      this.#entries
+        .get(session.engineId)
+        ?.adapter.computerOffered?.(session.id) === true
+    )
+  }
+
+  sessionSummary(id: string): EngineSessionSummary | undefined {
+    for (const { service } of this.#entries.values()) {
+      if (service.hasSession(id)) return service.summary(id)
+    }
+    return undefined
   }
 
   catalogChanged(id: string): void {

@@ -222,6 +222,7 @@ export interface EngineAdapter {
     binding: EngineBinding,
   ): EnginePromptCapabilities | undefined
   hasParentHistoryTool?(binding: EngineBinding): boolean
+  computerOffered?(appSessionId: string): boolean
   canSteer?(binding: EngineBinding): boolean
   hasPendingInteractions?(binding: EngineBinding): boolean
   isConnected?(binding: EngineBinding): boolean
