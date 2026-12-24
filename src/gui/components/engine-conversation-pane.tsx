@@ -45,15 +45,12 @@ import { ToolDetailView, ToolFileLocations } from "./cells/tool-detail.tsx"
 import type { ComposerCommand } from "./composer-suggestions.tsx"
 import { ComposerSurface } from "./composer-surface.tsx"
 import { ContextWindowIndicator } from "./context-window-indicator.tsx"
-import { ConversationFind } from "./conversation-find.tsx"
+import { ConversationPane } from "./conversation-pane.tsx"
 import { sweepActivityLabel } from "./activity-motion.ts"
-import { ConversationScopeContext } from "./conversation-scope.tsx"
 import { EngineModeControls } from "./engine-mode-controls.tsx"
 import { ModelSelector } from "./model-selector.tsx"
 import { ComposerNoticeTray, type NoticeItem } from "./notice-primitives.tsx"
 import { QueuedInputsView } from "./queued-inputs.tsx"
-import { SessionElicitation } from "./session-elicitation.tsx"
-import { TranscriptSurface } from "./transcript-surface.tsx"
 
 export type EngineStartingInput = Readonly<{
   content: InputContent
@@ -213,7 +210,6 @@ export function EngineConversationPane({
   const [acknowledging, setAcknowledging] = useState<ReadonlySet<string>>(
     () => new Set(),
   )
-  const containerRef = useRef<HTMLDivElement>(null)
   const prompt = view?.chrome.prompt ?? descriptor?.capabilities.prompt
   const controls =
     view?.chrome.controls ?? (sessionId ? [] : (draftControls ?? []))
@@ -465,8 +461,8 @@ export function EngineConversationPane({
       {...interrupt}
       className="engine-conversation flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <ConversationScopeContext.Provider
-        value={{
+      <ConversationPane
+        scope={{
           sessionId,
           engineId,
           threadId: threadId ?? "",
@@ -587,224 +583,212 @@ export function EngineConversationPane({
             )
           },
         }}
-      >
-        <TranscriptSurface
-          containerRef={containerRef}
-          scroll={scroll}
-          view={startingView ?? view?.executionView}
-          label={t(side ? "Side chat messages" : "Engine conversation")}
-          active={active}
-          loading={loading}
-          overlay={
-            sessionId && view && !loading ? (
-              <ConversationFind
-                key={sessionId}
-                sessionId={sessionId}
-                apiBase={apiBase}
-                scopeId={threadId ?? `${apiBase}:${sessionId}`}
-                side={side}
-                enabled={active}
-                containerRef={containerRef}
-                contentRef={scroll.contentRef}
-                onJump={scroll.jumpToFindMatch}
-                entries={view.executionView.entries}
-              />
-            ) : null
-          }
-          emptyState={showStarting ? undefined : emptyState}
-          emptyTranscript={emptyTranscript}
-          beforeMessages={beforeMessages}
-          afterMessages={
-            <>
-              {showStarting && startingInput && (
-                <EngineStartingStatus
-                  label={descriptor?.label ?? engineId ?? t("Engine")}
-                  startedAt={startingInput.startedAt}
-                />
-              )}
-              {active && sessionId && (
-                <SessionElicitation sessionId={sessionId} apiBase={apiBase} />
-              )}
-            </>
-          }
-        >
-          <div className="conversation-dock-notices">
+        side={side}
+        interactive
+        scroll={scroll}
+        view={startingView ?? view?.executionView}
+        label={t(side ? "Side chat messages" : "Engine conversation")}
+        active={active}
+        loading={loading}
+        find={
+          sessionId && view
+            ? {
+                scopeId: threadId ?? `${apiBase}:${sessionId}`,
+                entries: view.executionView.entries,
+              }
+            : undefined
+        }
+        emptyState={showStarting ? undefined : emptyState}
+        emptyTranscript={emptyTranscript}
+        beforeMessages={beforeMessages}
+        afterMessages={
+          showStarting &&
+          startingInput && (
+            <EngineStartingStatus
+              label={descriptor?.label ?? engineId ?? t("Engine")}
+              startedAt={startingInput.startedAt}
+            />
+          )
+        }
+        footerNotice={
+          <>
             {composerReplacement && composerNotices.length > 0 ? (
               <ComposerNoticeTray items={composerNotices} detached />
             ) : null}
             {footerNotice}
-          </div>
-          {composerReplacement ?? (
-            <ComposerSurface
-              {...composer}
-              notices={composerNotices}
-              queuedTray={
-                queue?.items.length ? (
-                  <QueuedInputsView
-                    key={sessionId}
-                    apiBase={apiBase}
-                    embedded
-                    queued={queue.items.map(({ id, content, text }) => ({
-                      id,
-                      input: { content: content ?? textInputDraft(text) },
-                    }))}
-                    paused={queue.paused}
-                    startDisabled={
-                      inputBlocked ||
-                      sending ||
-                      !!activeTurnId ||
-                      !!view?.permissions.length
-                    }
-                    updateQueuedInput={(queueId, draft) => {
-                      const content = inputContent(
-                        draft,
-                        queue.items.find(({ id }) => id === queueId)?.content
-                          ?.references,
-                      )
-                      return queueAction({
-                        action: "update",
-                        queueId,
-                        text: inputContentText(content),
-                        content,
-                      })
-                    }}
-                    reorderQueuedInputs={(queueIds) =>
-                      queueAction({ action: "reorder", queueIds })
-                    }
-                    cancelQueuedInput={(queueId) =>
-                      queueAction({ action: "cancel", queueId })
-                    }
-                    startQueuedInput={(queueId) =>
-                      queueAction({ action: "start", queueId })
-                    }
-                  />
-                ) : undefined
-              }
-              setPromptDraft={(draft) => {
-                if (draft.text.length || draft.attachments.length) warm()
-                composer.setPromptDraft(draft)
-              }}
-              sessionId={sessionId}
-              parentSessionId={parentSessionId}
-              engineId={engineId}
-              editorKey={threadId}
-              onOpenSideChat={onOpenSideChat}
-              sessionSkills={[]}
-              apiBase={apiBase}
-              inFlightAttachments={startingInput?.content.attachments}
-              historyParts={
-                view?.executionView.entries.flatMap((entry) =>
-                  entry.kind === "user_input" ? [entry.content] : [],
-                ) ?? []
-              }
-              onSubmit={(draft, mode) => {
-                if (inputBlocked || sending || submissionBlocked) return
-                setQueueError(undefined)
-                scroll.jumpToBottom()
-                onSubmit(draft, mode)
-              }}
-              onCancel={cancel}
-              modeControls={
-                <EngineModeControls
-                  controls={
-                    sessionId && descriptor?.clientPermissionModes
-                      ? withClientBypassMode(
-                          controls,
-                          session?.selectedPermissionMode,
-                        )
-                      : controls
+          </>
+        }
+      >
+        {composerReplacement ?? (
+          <ComposerSurface
+            {...composer}
+            notices={composerNotices}
+            queuedTray={
+              queue?.items.length ? (
+                <QueuedInputsView
+                  key={sessionId}
+                  apiBase={apiBase}
+                  embedded
+                  queued={queue.items.map(({ id, content, text }) => ({
+                    id,
+                    input: { content: content ?? textInputDraft(text) },
+                  }))}
+                  paused={queue.paused}
+                  startDisabled={
+                    inputBlocked ||
+                    sending ||
+                    !!activeTurnId ||
+                    !!view?.permissions.length
                   }
-                  clientPermissionModes={descriptor?.clientPermissionModes}
-                  rememberMode={rememberMode}
-                  iconOnly={side}
-                  disabled={configurationDisabled}
-                  onConfigure={configure}
+                  updateQueuedInput={(queueId, draft) => {
+                    const content = inputContent(
+                      draft,
+                      queue.items.find(({ id }) => id === queueId)?.content
+                        ?.references,
+                    )
+                    return queueAction({
+                      action: "update",
+                      queueId,
+                      text: inputContentText(content),
+                      content,
+                    })
+                  }}
+                  reorderQueuedInputs={(queueIds) =>
+                    queueAction({ action: "reorder", queueIds })
+                  }
+                  cancelQueuedInput={(queueId) =>
+                    queueAction({ action: "cancel", queueId })
+                  }
+                  startQueuedInput={(queueId) =>
+                    queueAction({ action: "start", queueId })
+                  }
                 />
-              }
-              modelControls={
-                <>
-                  {view?.chrome.usage && (
-                    <ContextWindowIndicator
-                      usedTokens={view.chrome.usage.used}
-                      capacity={view.chrome.usage.size}
-                    />
-                  )}
-                  {controls.length ? (
-                    <ModelSelector
-                      engine={{
+              ) : undefined
+            }
+            setPromptDraft={(draft) => {
+              if (draft.text.length || draft.attachments.length) warm()
+              composer.setPromptDraft(draft)
+            }}
+            sessionId={sessionId}
+            parentSessionId={parentSessionId}
+            engineId={engineId}
+            editorKey={threadId}
+            onOpenSideChat={onOpenSideChat}
+            sessionSkills={[]}
+            apiBase={apiBase}
+            inFlightAttachments={startingInput?.content.attachments}
+            historyParts={
+              view?.executionView.entries.flatMap((entry) =>
+                entry.kind === "user_input" ? [entry.content] : [],
+              ) ?? []
+            }
+            onSubmit={(draft, mode) => {
+              if (inputBlocked || sending || submissionBlocked) return
+              setQueueError(undefined)
+              scroll.jumpToBottom()
+              onSubmit(draft, mode)
+            }}
+            onCancel={cancel}
+            modeControls={
+              <EngineModeControls
+                controls={
+                  sessionId && descriptor?.clientPermissionModes
+                    ? withClientBypassMode(
                         controls,
-                        selectedModel: session?.selectedModel,
-                        disabled: configurationDisabled,
-                        onConfigure: configure,
-                      }}
-                    />
-                  ) : !sessionId && draftLoading ? (
-                    <span role="status">{t("Loading settings…")}</span>
-                  ) : null}
-                </>
-              }
-              importAttachments={async (prepare, validate) => {
-                if (!prompt?.image && !prompt?.embeddedContext) return
-                setReadingAttachments(true)
-                try {
-                  validate?.()
-                  const prepared = await prepare()
-                  if (!prepared) return
-                  try {
-                    const target = attachmentTarget()
-                    if (!target) return
-                    const attachments = await prepared.collect(target.sessionId)
-                    if (!attachmentTarget()) {
-                      await discardDraftAttachments(attachments, apiBase)
-                      return
-                    }
-                    if (
-                      attachments.some((file) =>
-                        file.mediaType === "application/pdf"
-                          ? !prompt.embeddedContext
-                          : !prompt.image,
+                        session?.selectedPermissionMode,
                       )
-                    ) {
-                      await discardDraftAttachments(attachments, apiBase)
-                      throw new Error(
-                        t("An attachment type is unavailable in this engine."),
-                      )
-                    }
-                    return attachments
-                  } finally {
-                    await prepared.cleanup?.()
-                  }
-                } finally {
-                  setReadingAttachments(false)
+                    : controls
                 }
-              }}
-              readingAttachments={readingAttachments}
-              attachmentError={attachmentError}
-              onAttachmentError={setAttachmentError}
-              commands={commands}
-              fileSearchRoot={cwd}
-              {...(side
-                ? {
-                    label: t("Message side chat"),
-                    sendLabel: "Send side chat message",
-                    stopLabel: "Stop side chat",
+                clientPermissionModes={descriptor?.clientPermissionModes}
+                rememberMode={rememberMode}
+                iconOnly={side}
+                disabled={configurationDisabled}
+                onConfigure={configure}
+              />
+            }
+            modelControls={
+              <>
+                {view?.chrome.usage && (
+                  <ContextWindowIndicator
+                    usedTokens={view.chrome.usage.used}
+                    capacity={view.chrome.usage.size}
+                  />
+                )}
+                {controls.length ? (
+                  <ModelSelector
+                    engine={{
+                      controls,
+                      selectedModel: session?.selectedModel,
+                      disabled: configurationDisabled,
+                      onConfigure: configure,
+                    }}
+                  />
+                ) : !sessionId && draftLoading ? (
+                  <span role="status">{t("Loading settings…")}</span>
+                ) : null}
+              </>
+            }
+            importAttachments={async (prepare, validate) => {
+              if (!prompt?.image && !prompt?.embeddedContext) return
+              setReadingAttachments(true)
+              try {
+                validate?.()
+                const prepared = await prepare()
+                if (!prepared) return
+                try {
+                  const target = attachmentTarget()
+                  if (!target) return
+                  const attachments = await prepared.collect(target.sessionId)
+                  if (!attachmentTarget()) {
+                    await discardDraftAttachments(attachments, apiBase)
+                    return
                   }
-                : {})}
-              canSteer={descriptor?.capabilities.steer === true}
-              allowAttachments={
-                prompt?.image === true || prompt?.embeddedContext === true
+                  if (
+                    attachments.some((file) =>
+                      file.mediaType === "application/pdf"
+                        ? !prompt.embeddedContext
+                        : !prompt.image,
+                    )
+                  ) {
+                    await discardDraftAttachments(attachments, apiBase)
+                    throw new Error(
+                      t("An attachment type is unavailable in this engine."),
+                    )
+                  }
+                  return attachments
+                } finally {
+                  await prepared.cleanup?.()
+                }
+              } finally {
+                setReadingAttachments(false)
               }
-              supportsImages={prompt?.image === true}
-              busy={inputBlocked}
-              submissionBlocked={submissionBlocked}
-              sending={sendingInput}
-              editableWhileSending
-              stopping={stopping}
-              activeTurnId={activeTurnId}
-            />
-          )}
-        </TranscriptSurface>
-      </ConversationScopeContext.Provider>
+            }}
+            readingAttachments={readingAttachments}
+            attachmentError={attachmentError}
+            onAttachmentError={setAttachmentError}
+            commands={commands}
+            fileSearchRoot={cwd}
+            {...(side
+              ? {
+                  label: t("Message side chat"),
+                  sendLabel: "Send side chat message",
+                  stopLabel: "Stop side chat",
+                }
+              : {})}
+            canSteer={descriptor?.capabilities.steer === true}
+            allowAttachments={
+              prompt?.image === true || prompt?.embeddedContext === true
+            }
+            supportsImages={prompt?.image === true}
+            busy={inputBlocked}
+            submissionBlocked={submissionBlocked}
+            sending={sendingInput}
+            editableWhileSending
+            stopping={stopping}
+            activeTurnId={activeTurnId}
+          />
+        )}
+      </ConversationPane>
     </div>
   )
 }
