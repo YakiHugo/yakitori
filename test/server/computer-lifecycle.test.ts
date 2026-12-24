@@ -26,7 +26,9 @@ async function until(check: () => Promise<boolean>) {
   }
 }
 
-async function fixture(waitForFirstAbort = false) {
+async function fixture(
+  mode: "normal" | "wait-for-abort" | "lose-reply" = "normal",
+) {
   const root = await mkdtemp(join(tmpdir(), "yakitori-computer-lifecycle-"))
   const script = join(root, "mcp.mjs")
   const calls = join(root, "calls.txt")
@@ -53,7 +55,9 @@ async function fixture(waitForFirstAbort = false) {
       "appendFileSync(cleanupInputs,JSON.stringify(args)+'\\n');",
       "const finish=()=>{appendFileSync(calls,'turn_ended:done\\n');reply({isError:existsSync(fail),content:[{type:'text',text:'released'}]});};",
       "if(existsSync(release))finish();else{const timer=setInterval(()=>{if(existsSync(release)){clearInterval(timer);finish();}},10);}return;}",
-      "reply({content:[{type:'text',text:'used computer'}]});});",
+      mode === "lose-reply"
+        ? "});"
+        : "reply({content:[{type:'text',text:'used computer'}]});});",
     ].join("\n"),
   )
   await writeFile(
@@ -63,6 +67,7 @@ async function fixture(waitForFirstAbort = false) {
       `command = ${JSON.stringify(process.execPath)}`,
       `args = [${JSON.stringify(script)}]`,
       'enabled_tools = ["input"]',
+      ...(mode === "lose-reply" ? ["tool_timeout_ms = 500"] : []),
       // The first Turn calls control immediately; required keeps the fixture
       // connected before Session creation returns.
       "required = true",
@@ -103,7 +108,7 @@ async function fixture(waitForFirstAbort = false) {
     )
     if (used?.role === "tool") {
       toolResults.push(toolContentText(used.content))
-      if (waitForFirstAbort && label === "first") {
+      if (mode === "wait-for-abort" && label === "first") {
         const signal = request.signal
         if (signal === undefined)
           throw new Error(
@@ -198,6 +203,22 @@ async function idle(application: YakitoriApplication, sessionId: string) {
 }
 
 describe("computer ownership through application turn lifecycle", () => {
+  it("warns the model against replaying input after a lost reply and still finishes cleanup", async () => {
+    const context = await fixture("lose-reply")
+    try {
+      await writeFile(context.release, "")
+      const { session } = body(await context.application.handlers.createSession())
+      await input(context.application, session.id, "first")
+      await idle(context.application, session.id)
+      expect(context.toolResults[0]).toContain("Do not replay")
+      expect(await readFile(context.calls, "utf8")).toBe(
+        "input:first\nturn_ended:start\nturn_ended:done\n",
+      )
+    } finally {
+      await context.close()
+    }
+  })
+
   it.each([
     false,
     true,
@@ -269,7 +290,7 @@ describe("computer ownership through application turn lifecycle", () => {
   })
 
   it("keeps computer ownership separate for equal request IDs in different sessions", async () => {
-    const context = await fixture(true)
+    const context = await fixture("wait-for-abort")
     try {
       const first = body(await context.application.handlers.createSession())
       await input(context.application, first.session.id, "first")
@@ -292,7 +313,7 @@ describe("computer ownership through application turn lifecycle", () => {
   })
 
   it("holds ownership after the cancellation grace period until the old turn releases the computer", async () => {
-    const context = await fixture(true)
+    const context = await fixture("wait-for-abort")
     try {
       const first = body(await context.application.handlers.createSession())
       await input(context.application, first.session.id, "first")
