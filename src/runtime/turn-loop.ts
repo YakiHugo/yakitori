@@ -1,5 +1,3 @@
-import { clippedFileObservations } from "../core/context-manager.ts"
-import { retainDesktopFailureCodes } from "../core/desktop-failures.ts"
 import { ToolResultBatch } from "./tool-result-batch.ts"
 import { isDeepStrictEqual } from "node:util"
 import type { ResponseItemEnvelope, TurnContextItem } from "../core/rollout.ts"
@@ -69,7 +67,6 @@ import {
   type ModelRequest,
   ModelStopReason,
   type ModelToolCallBlock,
-  type ModelToolDefinition,
   type ModelUsage,
   type StreamFn,
 } from "./models/model.ts"
@@ -92,18 +89,13 @@ import {
   SessionConfiguration,
   toolHistoryOutputBudget,
 } from "./session-configuration.ts"
-import {
-  completeToolItem,
-  executeToolCalls,
-  toolFileObservations,
-} from "./tool-execution.ts"
+import { executeToolCalls } from "./tool-execution.ts"
 import {
   createToolExecutionGate,
   type ToolExecutionGate,
 } from "./tool-execution-gate.ts"
 import { resolveWorkspaceRoot } from "./tools/path-policy.ts"
 import type { ToolRegistry } from "./tools/registry.ts"
-import { createToolOutputProjector } from "./tools/result-output.ts"
 import { captureStepContext, type StepContext } from "./tools/spec-plan.ts"
 import { createVisibleFileObservationsFromMessages } from "./tools/visible-file-observations.ts"
 import { waitForTurnReadiness } from "./turn-readiness.ts"
@@ -1371,21 +1363,24 @@ async function executeTurnModelLoop(
           .then(async () => {
             const onScheduled = () => ready.resolve()
             const toolsStartedAt = Date.now()
-            const historyOutputBudget = toolHistoryOutputBudget(
-              executionStep.configuration,
-            )
+            const resultScope = {
+              historyOutputBudget: toolHistoryOutputBudget(
+                executionStep.configuration,
+              ),
+              rolloutId: metadata.rolloutId,
+              rolloutAssets: input.options.rolloutAssets,
+              turnId: input.input.submissionId,
+              workspaceRoot,
+              toolPlan,
+            }
             const results = executeToolCalls({
-              historyOutputBudget,
+              ...resultScope,
               calls,
               startSignal: samplingAbort.signal,
               onScheduled,
               threadId: metadata.id,
-              rolloutId: metadata.rolloutId,
-              turnId: input.input.submissionId,
-              workspaceRoot,
               signal: input.signal,
               documentReading: executionStep.documentReading,
-              toolPlan,
               permissionGate: input.permissionGate,
               recordToolStarted: async (item) => {
                 latency.firstToolMs ??= elapsed()
@@ -1405,7 +1400,6 @@ async function executeTurnModelLoop(
                 input.session.emitPermissionEvent(input.execution, event),
               permissionTimeoutMs: input.runtimeTiming.permissionWaitTimeoutMs,
               approvalPolicy: configuration.approvalPolicy,
-              rolloutAssets: input.options.rolloutAssets,
               visibleFileObservations,
               toolExecutionGate: input.toolExecutionGate,
               reportOperationalFailure: (cause) =>
@@ -1436,117 +1430,25 @@ async function executeTurnModelLoop(
               ...(input.options.threadCollaboration === undefined
                 ? {}
                 : {
-                    threadCollaboration:
-                      input.options.threadCollaboration.bind(
-                        metadata.id,
-                        input.input.submissionId,
-                      ),
+                    threadCollaboration: input.options.threadCollaboration.bind(
+                      metadata.id,
+                      input.input.submissionId,
+                    ),
                   }),
             })
             toolCalls += calls.length
-            for await (const { call, item, result, timing } of results) {
+            for await (const completed of results) {
               await previousResults
-              const projectionContext = {
-                workspaceRoot,
-                rolloutId: metadata.rolloutId,
-                toolCallId: call.id,
-                ...(input.options.rolloutAssets
-                  ? { rolloutAssets: input.options.rolloutAssets }
-                  : {}),
-              }
-              const original = envelope(input.input.submissionId, {
-                role: "tool",
-                toolCallId: call.id,
-                content: [],
-                ...(!result.ok ? { isError: true } : {}),
-                ...(call.toolKind === "tool_search"
-                  ? {
-                      toolSearch: {
-                        tools: result.ok
-                          ? (
-                              result.output as {
-                                tools: readonly ModelToolDefinition[]
-                              }
-                            ).tools
-                          : [],
-                      },
-                    }
-                  : {}),
-              })
-              const desktopFailureCodes = retainDesktopFailureCodes(
-                result.desktopFailureCodes ?? [],
-              )
-              const projectContent = createToolOutputProjector(
-                result,
-                projectionContext,
-                "result.txt",
-                item.name,
-              )
-              const project = async (budget: typeof historyOutputBudget) => {
-                const {
-                  toolContentTruncated,
-                  retainedReadText,
-                  recoveryControls,
-                  recoveryFiles,
-                  toolContentBlockCount,
-                  content,
-                } = await projectContent(budget)
-                const grants = toolFileObservations(result)
-                const fileObservations = toolContentTruncated
-                  ? clippedFileObservations(grants, retainedReadText === true)
-                  : grants
-                return {
-                  // A complete recovery address has no smaller representation.
-                  // Keep later arrivals from rewriting the same disk artifact.
-                  indivisible:
-                    Boolean(recoveryControls?.length) &&
-                    content.every(
-                      (part) =>
-                        part.type !== "text" ||
-                        recoveryControls?.includes(part.text),
-                    ),
-                  envelope: {
-                    ...original,
-                    ...(recoveryFiles?.length
-                      ? { checkpointResources: recoveryFiles }
-                      : {}),
-                    ...(desktopFailureCodes.length
-                      ? { desktopFailureCodes }
-                      : {}),
-                    item: {
-                      ...original.item,
-                      role: "tool" as const,
-                      toolCallId: call.id,
-                      content,
-                      ...(fileObservations.length ? { fileObservations } : {}),
-                    },
-                    ...(toolContentBlockCount === undefined
-                      ? {}
-                      : { toolContentBlockCount }),
-                  },
-                }
-              }
+              const { item, result } = completed
               const resultItem = await resultBatch.record(
-                await project(historyOutputBudget),
-                project,
-                historyOutputBudget,
-                async (current, previous) =>
+                resultScope,
+                completed,
+                modelCallId,
+                (current, completion, previous) =>
                   input.session.recordToolResult(
                     input.execution,
                     current,
-                    await completeToolItem(
-                      toolPlan,
-                      { ...item, modelCallId },
-                      current.id,
-                      result,
-                      { content: current.item.content },
-                      {
-                        historyOutputBudget,
-                        rolloutAssets: input.options.rolloutAssets,
-                        rolloutId: metadata.rolloutId,
-                      },
-                      timing,
-                    ),
+                    completion,
                     previous,
                   ),
               )

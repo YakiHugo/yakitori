@@ -1,9 +1,30 @@
+import { clippedFileObservations } from "../core/context-manager.ts"
+import { retainDesktopFailureCodes } from "../core/desktop-failures.ts"
+import type { RolloutAssets } from "../core/rollout-assets.ts"
 import type {
   HistoryOutputBudget,
   ResponseItemEnvelope,
 } from "../core/rollout.ts"
 import type { ModelToolResultMessage } from "../kernel/index.ts"
+import type { ModelToolDefinition } from "./models/model.ts"
+import { envelope } from "./models/model-history.ts"
 import { toolContentText } from "./models/model-tool-content.ts"
+import {
+  completeToolItem,
+  type ExecutedToolCall,
+  toolFileObservations,
+} from "./tool-execution.ts"
+import { createToolOutputProjector } from "./tools/result-output.ts"
+import type { StepContext } from "./tools/spec-plan.ts"
+
+type ResultScope = Readonly<{
+  workspaceRoot: string
+  rolloutId: string
+  rolloutAssets: RolloutAssets | undefined
+  turnId: string
+  toolPlan: StepContext["toolRouter"]
+  historyOutputBudget: HistoryOutputBudget
+}>
 
 type ToolEnvelope = ResponseItemEnvelope &
   Readonly<{ item: ModelToolResultMessage }>
@@ -13,6 +34,87 @@ type Candidate = {
   bytes: number
   lines: number
   project(budget: HistoryOutputBudget): Promise<ToolProjection>
+}
+
+function createProjection(
+  scope: ResultScope,
+  { call, item, result }: ExecutedToolCall,
+): Candidate["project"] {
+  const projectionContext = {
+    workspaceRoot: scope.workspaceRoot,
+    rolloutId: scope.rolloutId,
+    toolCallId: call.id,
+    ...(scope.rolloutAssets ? { rolloutAssets: scope.rolloutAssets } : {}),
+  }
+  const original = envelope(scope.turnId, {
+    role: "tool",
+    toolCallId: call.id,
+    content: [],
+    ...(!result.ok ? { isError: true } : {}),
+    ...(call.toolKind === "tool_search"
+      ? {
+          toolSearch: {
+            tools: result.ok
+              ? (
+                  result.output as {
+                    tools: readonly ModelToolDefinition[]
+                  }
+                ).tools
+              : [],
+          },
+        }
+      : {}),
+  })
+  const desktopFailureCodes = retainDesktopFailureCodes(
+    result.desktopFailureCodes ?? [],
+  )
+  const projectContent = createToolOutputProjector(
+    result,
+    projectionContext,
+    "result.txt",
+    item.name,
+  )
+  const grants = toolFileObservations(result)
+  return async (budget) => {
+    const {
+      toolContentTruncated,
+      retainedReadText,
+      recoveryControls,
+      recoveryFiles,
+      toolContentBlockCount,
+      content,
+    } = await projectContent(budget)
+    const fileObservations = toolContentTruncated
+      ? clippedFileObservations(grants, retainedReadText === true)
+      : grants
+    return {
+      // A complete recovery address has no smaller representation.
+      // Keep later arrivals from rewriting the same disk artifact.
+      indivisible:
+        Boolean(recoveryControls?.length) &&
+        content.every(
+          (part) =>
+            part.type !== "text" || recoveryControls?.includes(part.text),
+        ),
+      envelope: {
+        ...original,
+        ...(recoveryFiles?.length
+          ? { checkpointResources: recoveryFiles }
+          : {}),
+        ...(desktopFailureCodes.length ? { desktopFailureCodes } : {}),
+        item: {
+          ...original.item,
+          role: "tool" as const,
+          toolCallId: call.id,
+          content,
+          ...(fileObservations.length ? { fileObservations } : {}),
+        },
+        ...(toolContentBlockCount === undefined
+          ? {}
+          : { toolContentBlockCount }),
+      },
+    }
+  }
 }
 
 function textSize(item: ToolEnvelope) {
@@ -32,14 +134,18 @@ export class ToolResultBatch {
   #lines = 0
 
   async record(
-    original: ToolProjection,
-    project: Candidate["project"],
-    budget: HistoryOutputBudget,
+    scope: ResultScope,
+    completed: ExecutedToolCall,
+    modelCallId: string,
     persist: (
       current: ToolEnvelope,
+      completion: Awaited<ReturnType<typeof completeToolItem>>,
       previous: readonly ResponseItemEnvelope[],
     ) => Promise<void>,
   ): Promise<ToolEnvelope> {
+    const budget = scope.historyOutputBudget
+    const project = createProjection(scope, completed)
+    const original = await project(budget)
     const incoming = {
       ...textSize(original.envelope),
       indivisible: original.indivisible,
@@ -122,7 +228,16 @@ export class ToolResultBatch {
         })
       }
     }
-    await persist(current, [...previous.values()])
+    const completion = await completeToolItem(
+      scope.toolPlan,
+      { ...completed.item, modelCallId },
+      current.id,
+      completed.result,
+      { content: current.item.content },
+      scope,
+      completed.timing,
+    )
+    await persist(current, completion, [...previous.values()])
     for (const [candidate, size] of changes) Object.assign(candidate, size)
     this.#candidates.push(incoming)
     this.#bytes = bytes
