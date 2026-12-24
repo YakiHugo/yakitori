@@ -15,6 +15,12 @@ Propose updates when repeated work establishes a durable convention. Edit
   For a diagnosis, review or plan alone, leave the implementation untouched.
 - Check plans and handoffs against the current checkout. Raise concrete
   objections before building. Respect decisions the user has already made.
+- Own engineering and architecture proposals instead of handing open-ended
+  trade-offs back to the user to decide. Research mature implementations
+  (local `.references/` and authoritative online sources), choose a concrete
+  plan, and justify each decision with the reasoning and implementation
+  evidence behind it. Escalate only genuine product requirements or
+  preferences that evidence cannot resolve.
 - When asked to implement, finish the requested stages and verify each as
   you go. Before reporting completion, check each agreed requirement and
   acceptance criterion against the result. Close unintended gaps. Explain
