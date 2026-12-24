@@ -1,4 +1,3 @@
-import { ToolResultBatch } from "./tool-result-batch.ts"
 import { isDeepStrictEqual } from "node:util"
 import type { ResponseItemEnvelope, TurnContextItem } from "../core/rollout.ts"
 import type {
@@ -86,7 +85,7 @@ import {
   SessionConfiguration,
   toolHistoryOutputBudget,
 } from "./session-configuration.ts"
-import { executeToolCalls } from "./tool-execution.ts"
+import { createModelStepTools } from "./model-step-tools.ts"
 import {
   createToolExecutionGate,
   type ToolExecutionGate,
@@ -726,14 +725,18 @@ async function executeTurnModelLoop(
   for (;;) {
     let activeStep: StepContext | undefined
     let pendingRequest: CompactionRunInput | undefined
-    const pendingTools: Promise<PromiseSettledResult<void>>[] = []
-    let resultBatch = new ToolResultBatch()
-    let pendingToolBatches = 0
+    const tools = createModelStepTools({
+      session: input.session,
+      execution: input.execution,
+      repeatedTools,
+      onToolStart: () => {
+        latency.firstToolMs ??= elapsed()
+      },
+    })
     let warmupStartedAt: number | undefined
     let warmupEndedAt: number | undefined
     let warmupController: AbortController | undefined
     let warmupWork: Promise<PromiseSettledResult<void>> | undefined
-    const samplingAbort = new AbortController()
     let stopObservingSteering: (() => void) | undefined
     try {
       throwIfAborted(input.signal)
@@ -1216,11 +1219,7 @@ async function executeTurnModelLoop(
         async rebuildMessagesAfterOutput() {
           // Codex rebuilds retry input from history after draining in-flight
           // tools. Replaying the original prompt would hide completed effects.
-          const outcomes = await Promise.all(pendingTools)
-          for (const outcome of outcomes) {
-            if (outcome.status === "rejected") throw outcome.reason
-          }
-          resultBatch = new ToolResultBatch()
+          await tools.prepareRetry()
           await checkRepeatedTools()
           throwIfAborted(input.signal)
           const currentHistory = input.session.executionSnapshot(
@@ -1330,151 +1329,58 @@ async function executeTurnModelLoop(
         executionStep.target,
         wireApi,
       )
-      let scheduled = Promise.resolve()
-      let drained = Promise.resolve()
-      const dispatchedCallIds = new Set<string>()
-      const startCalls = (calls: readonly ModelToolCallBlock[]) => {
-        if (calls.length === 0) return
-        throwIfAborted(samplingAbort.signal)
-        const modelCallId = attempt.origin.callId
-        for (const call of calls) {
-          if (dispatchedCallIds.has(call.id))
-            throw new Error("Model repeated an executed tool call id.")
-          dispatchedCallIds.add(call.id)
-        }
-        let resolveScheduled!: () => void
-        const ready = {
-          promise: new Promise<void>((resolve) => {
-            resolveScheduled = resolve
-          }),
-          resolve: () => resolveScheduled(),
-        }
-        const previousSchedule = scheduled
-        const previousResults = drained
-        scheduled = ready.promise
-        pendingToolBatches += 1
-        const work = previousSchedule
-          .then(async () => {
-            const onScheduled = () => ready.resolve()
-            const toolsStartedAt = Date.now()
-            const resultScope = {
-              historyOutputBudget: toolHistoryOutputBudget(
-                executionStep.configuration,
-              ),
-              rolloutId: metadata.rolloutId,
-              rolloutAssets: input.options.rolloutAssets,
-              turnId: input.input.submissionId,
-              workspaceRoot,
-              toolPlan,
-            }
-            const results = executeToolCalls({
-              ...resultScope,
-              calls,
-              startSignal: samplingAbort.signal,
-              onScheduled,
-              threadId: metadata.id,
-              signal: input.signal,
-              documentReading: executionStep.documentReading,
-              permissionGate: input.permissionGate,
-              recordToolStarted: async (item) => {
-                latency.firstToolMs ??= elapsed()
-                await input.session.recordToolStarted(input.execution, {
-                  ...item,
-                  modelCallId,
-                })
-              },
-              publishToolOutput: (itemId, delta) =>
-                input.session.emitToolOutput(input.execution, itemId, delta),
-              recordNestedToolResult: (completion) =>
-                input.session.recordNestedToolResult(input.execution, {
-                  ...completion,
-                  modelCallId,
-                }),
-              publishPermissionEvent: (event) =>
-                input.session.emitPermissionEvent(input.execution, event),
-              permissionTimeoutMs: input.runtimeTiming.permissionWaitTimeoutMs,
-              approvalPolicy: configuration.approvalPolicy,
-              visibleFileObservations,
-              toolExecutionGate: input.toolExecutionGate,
-              reportOperationalFailure: (cause) =>
-                reportOperationalFailure(input.options.onOperationalFailure, {
-                  operation: "execute-tool",
-                  cause,
-                }),
-              ...(input.options.hookRunner === undefined
-                ? {}
-                : { hookRunner: input.options.hookRunner }),
-              ...(input.options.agentControl === undefined
-                ? {}
-                : {
-                    agentControl: input.options.agentControl.bind(
-                      metadata.id,
-                      executionStep.target,
-                      async () => {
-                        const agents =
-                          input.options.readAgentConfiguration === undefined
-                            ? preparedContext.agents
-                            : await input.options.readAgentConfiguration()
-                        return agents?.exposeModelOverrides === true
-                          ? readModelCatalog(executionStep.target)
-                          : undefined
-                      },
-                    ),
-                  }),
-              ...(input.options.threadCollaboration === undefined
-                ? {}
-                : {
-                    threadCollaboration: input.options.threadCollaboration.bind(
-                      metadata.id,
-                      input.input.submissionId,
-                    ),
-                  }),
-            })
-            toolCalls += calls.length
-            for await (const completed of results) {
-              await previousResults
-              const { item, result } = completed
-              const resultItem = await resultBatch.record(
-                resultScope,
-                completed,
-                modelCallId,
-                (current, completion, previous) =>
-                  input.session.recordToolResult(
-                    input.execution,
-                    current,
-                    completion,
-                    previous,
-                  ),
-              ).catch((error: unknown) => {
-                // Stop sampling and queued starts before the iterator drains
-                // other in-flight effects. The turn still owns their cleanup.
-                samplingAbort.abort()
-                throw error
-              })
-              repeatedTools.observe(
-                item.name,
-                item.input,
-                toolPlan.get(item.name)?.effect,
-                result,
-                resultItem.item,
-              )
-            }
-            toolDurationMs += Date.now() - toolsStartedAt
-          })
-          .finally(() => {
-            pendingToolBatches -= 1
-            ready.resolve()
-          })
-        const outcome = work.then(
-          () => ({ status: "fulfilled" as const, value: undefined }),
-          (reason: unknown) => {
-            samplingAbort.abort()
-            return { status: "rejected" as const, reason }
-          },
-        )
-        pendingTools.push(outcome)
-        drained = outcome.then(() => {})
-      }
+      const startCalls = (calls: readonly ModelToolCallBlock[]) =>
+        tools.start(calls, attempt.origin.callId, () => ({
+          historyOutputBudget: toolHistoryOutputBudget(
+            executionStep.configuration,
+          ),
+          rolloutId: metadata.rolloutId,
+          rolloutAssets: input.options.rolloutAssets,
+          turnId: input.input.submissionId,
+          workspaceRoot,
+          toolPlan,
+          threadId: metadata.id,
+          signal: input.signal,
+          documentReading: executionStep.documentReading,
+          permissionGate: input.permissionGate,
+          permissionTimeoutMs: input.runtimeTiming.permissionWaitTimeoutMs,
+          approvalPolicy: configuration.approvalPolicy,
+          visibleFileObservations,
+          toolExecutionGate: input.toolExecutionGate,
+          reportOperationalFailure: (cause) =>
+            reportOperationalFailure(input.options.onOperationalFailure, {
+              operation: "execute-tool",
+              cause,
+            }),
+          ...(input.options.hookRunner === undefined
+            ? {}
+            : { hookRunner: input.options.hookRunner }),
+          ...(input.options.agentControl === undefined
+            ? {}
+            : {
+                agentControl: input.options.agentControl.bind(
+                  metadata.id,
+                  executionStep.target,
+                  async () => {
+                    const agents =
+                      input.options.readAgentConfiguration === undefined
+                        ? preparedContext.agents
+                        : await input.options.readAgentConfiguration()
+                    return agents?.exposeModelOverrides === true
+                      ? readModelCatalog(executionStep.target)
+                      : undefined
+                  },
+                ),
+              }),
+          ...(input.options.threadCollaboration === undefined
+            ? {}
+            : {
+                threadCollaboration: input.options.threadCollaboration.bind(
+                  metadata.id,
+                  input.input.submissionId,
+                ),
+              }),
+        }))
       if (!continuingAnswer) answerItemIds.length = 0
       const output = createModelStepOutput({
         session: input.session,
@@ -1496,11 +1402,11 @@ async function executeTurnModelLoop(
       // Completed streamed calls retain matching tool results before resampling.
       stopObservingSteering = input.session.observeSteering(
         input.execution,
-        () => samplingAbort.abort(),
+        tools.stopSampling,
       )
       const samplingSignal = AbortSignal.any([
         input.signal,
-        samplingAbort.signal,
+        tools.signal,
       ])
       throwIfAborted(samplingSignal)
       modelCalls += 1
@@ -1655,7 +1561,7 @@ async function executeTurnModelLoop(
       )
       if (
         calls.length > 0 &&
-        pendingToolBatches > 0 &&
+        tools.pending &&
         !preparedThisCycle &&
         background.current === undefined &&
         compactionStrategy === undefined &&
@@ -1830,7 +1736,7 @@ async function executeTurnModelLoop(
       }
       if (
         calls.length > 0 &&
-        pendingToolBatches > 0 &&
+        tools.pending &&
         background.current === undefined &&
         !warmupStarted &&
         modelSession?.warmup !== undefined
@@ -1862,10 +1768,7 @@ async function executeTurnModelLoop(
             (reason: unknown) => ({ status: "rejected" as const, reason }),
           )
       }
-      const outcomes = await Promise.all(pendingTools)
-      for (const outcome of outcomes) {
-        if (outcome.status === "rejected") throw outcome.reason
-      }
+      await tools.drain()
       const toolsDrainedAt = Date.now()
       if (background.current && pressure.shouldCompact)
         background.current.toolsDrainedAt ??= toolsDrainedAt
@@ -1993,8 +1896,8 @@ async function executeTurnModelLoop(
       if (
         pendingRequest &&
         !input.signal.aborted &&
-        !samplingAbort.signal.aborted &&
-        pendingTools.length === 0
+        !tools.signal.aborted &&
+        !tools.dispatched
       ) {
         if (isMediaBudgetFailure(error)) {
           if (await checkpointMedia(pendingRequest.history, false)) continue
@@ -2030,15 +1933,12 @@ async function executeTurnModelLoop(
         }
       }
       if (
-        samplingAbort.signal.aborted &&
+        tools.signal.aborted &&
         !input.signal.aborted &&
         isAbortError(error)
       ) {
         // Already-started side effects must settle once with their real result.
-        const outcomes = await Promise.all(pendingTools)
-        for (const outcome of outcomes) {
-          if (outcome.status === "rejected") throw outcome.reason
-        }
+        await tools.drain()
         continuingAnswer = false
         continuationNeedsCompaction = false
         continue
@@ -2068,16 +1968,9 @@ async function executeTurnModelLoop(
       stopObservingSteering?.()
       warmupController?.abort()
       await warmupWork
-      const stoppedTools = await Promise.all(pendingTools)
-      await settleTaskResources(async () => {
-        await activeStep?.toolRouter.release()
-        const failedStop = stoppedTools.find(
-          (result) =>
-            result.status === "rejected" &&
-            result.reason instanceof TaskCleanupError,
-        )
-        if (failedStop?.status === "rejected") throw failedStop.reason
-      })
+      const metrics = await tools.release(activeStep?.toolRouter)
+      toolCalls += metrics.calls
+      toolDurationMs += metrics.durationMs
     }
   }
 }
