@@ -59,6 +59,10 @@ import { createCodexEngine } from "./engines/codex/adapter.ts"
 import { createCliEngine } from "./engines/cli/adapter.ts"
 import { createOpenCodeEngine } from "./engines/opencode/adapter.ts"
 import type { Launch } from "./engines/direct.ts"
+import {
+  directComputerOpener,
+  type OpenDirectComputer,
+} from "./engines/direct-computer.ts"
 import { probeCodexConnection } from "./engines/codex/protocol.ts"
 import { EngineStdioConnection } from "./engines/stdio.ts"
 import { ConfigurationError } from "./config-errors.ts"
@@ -96,11 +100,13 @@ function directAdapter(
   id: string,
   protocol: DirectEngineProtocol,
   launch: Launch,
+  computer?: OpenDirectComputer,
 ) {
-  if (protocol === "opencode-http") return createOpenCodeEngine(id, launch)
+  if (protocol === "opencode-http")
+    return createOpenCodeEngine(id, launch, computer)
   if (protocol === "codex-app-server")
-    return createCodexEngine(id, () => launch())
-  return createCliEngine(id, protocol, launch)
+    return createCodexEngine(id, () => launch(), computer)
+  return createCliEngine(id, protocol, launch, computer)
 }
 
 const unavailableCapabilities = {
@@ -318,6 +324,9 @@ export class EngineRegistry {
               args: engineLaunchArgs(settings),
               env: await this.#environment(cwd, settings),
             }),
+            settings.computer === "always"
+              ? directComputerOpener(options.openSessionMcp)
+              : undefined,
           )
         : createAcpEngine({
             id,

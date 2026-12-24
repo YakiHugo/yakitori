@@ -80,6 +80,141 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
   return { folder, command, servers, trace, agy }
 }
 
+it.each([
+  "codex-app-server",
+  "claude-stream-json",
+  "pi-rpc",
+  "opencode-http",
+] as const)("isolates the %s desktop relay from engine approvals and rejects use after the turn", async (protocol) => {
+  const { folder, command, servers, trace } = await computerFixture()
+  const app = await createYakitoriApplication({
+    rootDir: folder,
+    workspace: folder,
+    provider: "faux",
+    acpEngines: [
+      {
+        id: "direct",
+        label: "Direct",
+        protocol,
+        computer: "always",
+        command: process.execPath,
+        args:
+          protocol === "codex-app-server"
+            ? [resolve("test/fixtures/codex-app-server.mjs")]
+            : [resolve("test/fixtures/direct-engine.mjs"), protocol],
+        env: { TEST_COMPUTER_RELAY: servers },
+      },
+    ],
+  })
+  const server = app.createHttpServer()
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
+  const address = server.address()
+  if (!address || typeof address === "string") throw new Error("Missing port")
+  const rpc = createAppRpcClient({
+    apiBase: `http://127.0.0.1:${address.port}`,
+  })
+  const client = new Client({ name: "engine", version: "1" })
+  try {
+    const { session } = await rpc.request("engineSession/create", {
+      engineId: "direct",
+      cwd: folder,
+    })
+    const sessionId = session.id
+    const descriptor = JSON.parse(await readFile(servers, "utf8"))
+    expect(descriptor.command).not.toBe(command)
+    await client.connect(new StdioClientTransport(descriptor))
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([
+      "observe",
+      "input",
+      "app",
+    ])
+    const observe = () =>
+      client.callTool({ name: "observe", arguments: { action: "list" } })
+    const read = () => rpc.request("engineSession/read", { sessionId })
+    const result = await rpc.request("engineSession/send", {
+      sessionId,
+      requestId: crypto.randomUUID(),
+      text: "run",
+    })
+    if (result.status !== "accepted") throw new Error("Missing turn")
+    const observed = observe()
+    const permissions = await vi.waitFor(async () => {
+      const view = projectEngineSession(await read())
+      expect(view.permissions).toHaveLength(2)
+      return view.permissions
+    })
+    const host = permissions.find((p) =>
+      p.options.some((o) => o.id === "allow_once"),
+    )
+    const engine = permissions.find((p) => p !== host)
+    if (!host || !engine) throw new Error("Missing permission")
+    if (protocol === "opencode-http") {
+      // A workspace daemon normally shares its MCP registry. Even with a
+      // prompt pending in this directory, the second binding must be idle.
+      const second = await rpc.request("engineSession/create", {
+        engineId: "direct",
+        cwd: folder,
+      })
+      expect(
+        await rpc.request("engineSession/respondPermission", {
+          sessionId: second.session.id,
+          requestId: host.requestId,
+          optionId: "allow_once",
+        }),
+      ).toBe(false)
+      const other = new Client({ name: "other", version: "1" })
+      try {
+        const relay = JSON.parse(await readFile(servers, "utf8"))
+        await other.connect(new StdioClientTransport(relay))
+        const idle = await other.callTool({
+          name: "observe",
+          arguments: { action: "list" },
+        })
+        expect(idle.structuredContent).toMatchObject({
+          code: "computer_inactive",
+        })
+      } finally {
+        await other.close()
+      }
+    }
+    const respond = (
+      requestId: string,
+      optionId: string,
+      turnId = result.turnId,
+    ) =>
+      rpc.request("engineSession/respondPermission", {
+        sessionId,
+        requestId,
+        turnId,
+        optionId,
+      })
+    expect(await respond(host.requestId, "accept")).toBe(false)
+    expect(await respond(host.requestId, "allow_once", "other")).toBe(false)
+    expect(await readFile(trace, "utf8")).toBe("")
+    expect(await respond(host.requestId, "allow_once")).toBe(true)
+    expect((await observed).content).toEqual([
+      { type: "text", text: "observed" },
+    ])
+    expect(await respond(engine.requestId, "accept")).toBe(true)
+    await vi.waitFor(async () =>
+      expect((await read()).requests[0]?.status).toBe("terminal"),
+    )
+    expect(await readFile(trace, "utf8")).toBe(
+      "observe/list\ninternal/turn_ended\n",
+    )
+    expect((await observe()).structuredContent).toMatchObject({
+      code: "computer_inactive",
+    })
+  } finally {
+    await client.close()
+    rpc.close()
+    await new Promise<void>((done) => server.close(() => done()))
+    await app.close()
+    vi.unstubAllEnvs()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
 it("keeps ACP computer use behind host approval and retires input on takeover even after a lost reply", async () => {
   const { folder, command, servers, trace, agy } = await computerFixture()
   const engine = {
