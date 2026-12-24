@@ -674,6 +674,16 @@ function isInitializationBody(body: unknown): boolean {
   }
 }
 
+export function isMcpReplyUnconfirmed(error: unknown): boolean {
+  return (
+    error instanceof McpOutputSchemaError ||
+    isDisconnected(error) ||
+    (error instanceof SdkError &&
+      (error.code === SdkErrorCode.RequestTimeout ||
+        error.code === SdkErrorCode.InvalidResult))
+  )
+}
+
 function isDisconnected(error: unknown): boolean {
   if (error instanceof SdkHttpError)
     return (
