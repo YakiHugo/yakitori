@@ -206,9 +206,7 @@ process.on("message", message => {
     log: () => readFile(join(root, "worker.log"), "utf8"),
     ready: async () => {
       try {
-        await expect
-          .poll(() => messages, { timeout: 5000 })
-          .toContain("update-installer-ready")
+        await expect.poll(() => messages).toContain("update-installer-ready")
       } catch (error) {
         throw new Error(await readFile(join(root, "worker.log"), "utf8"), {
           cause: error,
