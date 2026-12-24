@@ -362,8 +362,8 @@ function tool(
       name === "create_thread" || name === "send_message_to_thread"
         ? (input) => ({
             kind: "approval",
-            action: "mcp_tool",
-            subject: `${name} ${JSON.stringify(input)}`,
+            action: name,
+            subject: JSON.stringify(input),
           })
         : noToolApprovalRequired,
     effect: isObserve ? "observe" : "opaque",

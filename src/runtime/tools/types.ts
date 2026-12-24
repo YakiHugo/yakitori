@@ -28,6 +28,8 @@ export type ToolApprovalAction =
   | "browser_action"
   | "browser_file_upload"
   | "model_source_change"
+  | "create_thread"
+  | "send_message_to_thread"
   | "computer_control"
   | "mcp_tool"
 
