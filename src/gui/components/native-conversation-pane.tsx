@@ -20,22 +20,15 @@ import { useProvidersStore } from "../store/renderer-stores.ts"
 import { ApprovalRequests } from "./approval-bar.tsx"
 import { ComposerSurface } from "./composer-surface.tsx"
 import { ContextWindowIndicator } from "./context-window-indicator.tsx"
-import {
-  ConversationFind,
-  type ConversationFindHistory,
-} from "./conversation-find.tsx"
-import {
-  type ConversationScope,
-  ConversationScopeContext,
-} from "./conversation-scope.tsx"
+import type { ConversationFindHistory } from "./conversation-find.tsx"
+import { ConversationPane } from "./conversation-pane.tsx"
+import type { ConversationScope } from "./conversation-scope.tsx"
 import {
   type ContextSourceNavigation,
   findContextSource,
   revealContextSourceEvent,
 } from "./excerpt-source.tsx"
 import { ModelSelector } from "./model-selector.tsx"
-import { SessionElicitation } from "./session-elicitation.tsx"
-import { TranscriptSurface } from "./transcript-surface.tsx"
 
 function containsMessageSource(
   entries: readonly ExecutionEntry[],
@@ -106,7 +99,6 @@ export function NativeConversationPane({
 }>) {
   const { t } = useTranslation()
   const { sessionId, threadId } = scope
-  const containerRef = useRef<HTMLDivElement>(null)
   const scroll = usePinnedScroll(threadId, historyRevision, {
     ...scrollPosition,
     active: active && (!sessionId || view !== undefined),
@@ -393,8 +385,8 @@ export function NativeConversationPane({
     requestEarlierHistory,
   ])
   return (
-    <ConversationScopeContext.Provider
-      value={{
+    <ConversationPane
+      scope={{
         ...scope,
         ...(onResolve &&
           isResolving && {
@@ -410,93 +402,68 @@ export function NativeConversationPane({
             ),
           }),
       }}
+      side={side}
+      scroll={scroll}
+      view={view}
+      {...(side ? { label: t("Side chat messages") } : {})}
+      active={active}
+      historyRevision={historyRevision}
+      loading={loading}
+      emptyState={emptyState}
+      emptyTranscript={emptyTranscript}
+      interactive={children !== undefined || onResolve !== undefined}
+      footerNotice={footerNotice}
+      beforeMessages={
+        side &&
+        historyBefore !== undefined && (
+          <button
+            type="button"
+            className="side-chat-history-toggle"
+            disabled={historyLoading}
+            onClick={() => requestEarlierHistory(true)}
+          >
+            {t("Load earlier messages")}
+          </button>
+        )
+      }
+      find={{
+        scopeId: side ? threadId : `${scope.apiBase}:${threadId}`,
+        entries: view?.entries,
+        history: findHistory,
+      }}
+      scrollEvents={{
+        onScroll: updateScroll,
+        onWheel: (event) => {
+          if (event.deltaY < 0) requestEarlierHistory()
+        },
+        onTouchStart: (event) => {
+          previousTouchY.current = event.touches[0]?.clientY
+        },
+        onTouchMove: (event) => {
+          const y = event.touches[0]?.clientY
+          if (
+            y !== undefined &&
+            previousTouchY.current !== undefined &&
+            y > previousTouchY.current
+          )
+            requestEarlierHistory()
+          previousTouchY.current = y
+        },
+        onKeyDown: (event) => {
+          if (
+            event.defaultPrevented ||
+            (event.target instanceof HTMLElement &&
+              (event.target.isContentEditable ||
+                event.target.closest("input, textarea, select")))
+          )
+            return
+          if (["ArrowUp", "PageUp", "Home"].includes(event.key))
+            requestEarlierHistory()
+        },
+      }}
     >
-      <TranscriptSurface
-        containerRef={containerRef}
-        scroll={scroll}
-        view={view}
-        {...(side ? { label: t("Side chat messages") } : {})}
-        active={active}
-        historyRevision={historyRevision}
-        loading={loading}
-        emptyState={emptyState}
-        emptyTranscript={emptyTranscript}
-        afterMessages={
-          active &&
-          sessionId &&
-          (children !== undefined || onResolve) && (
-            <SessionElicitation sessionId={sessionId} apiBase={scope.apiBase} />
-          )
-        }
-        beforeMessages={
-          side &&
-          historyBefore !== undefined && (
-            <button
-              type="button"
-              className="side-chat-history-toggle"
-              disabled={historyLoading}
-              onClick={() => requestEarlierHistory(true)}
-            >
-              {t("Load earlier messages")}
-            </button>
-          )
-        }
-        overlay={
-          sessionId && !loading ? (
-            <ConversationFind
-              key={sessionId}
-              sessionId={sessionId}
-              apiBase={scope.apiBase}
-              scopeId={side ? threadId : `${scope.apiBase}:${threadId}`}
-              side={side}
-              enabled={active}
-              containerRef={containerRef}
-              contentRef={scroll.contentRef}
-              onJump={scroll.jumpToFindMatch}
-              entries={view?.entries}
-              history={findHistory}
-            />
-          ) : null
-        }
-        scrollEvents={{
-          onScroll: updateScroll,
-          onWheel: (event) => {
-            if (event.deltaY < 0) requestEarlierHistory()
-          },
-          onTouchStart: (event) => {
-            previousTouchY.current = event.touches[0]?.clientY
-          },
-          onTouchMove: (event) => {
-            const y = event.touches[0]?.clientY
-            if (
-              y !== undefined &&
-              previousTouchY.current !== undefined &&
-              y > previousTouchY.current
-            )
-              requestEarlierHistory()
-            previousTouchY.current = y
-          },
-          onKeyDown: (event) => {
-            if (
-              event.defaultPrevented ||
-              (event.target instanceof HTMLElement &&
-                (event.target.isContentEditable ||
-                  event.target.closest("input, textarea, select")))
-            )
-              return
-            if (["ArrowUp", "PageUp", "Home"].includes(event.key))
-              requestEarlierHistory()
-          },
-        }}
-      >
-        {children === undefined && onResolve === undefined ? null : (
-          <>
-            <div className="conversation-dock-notices">{footerNotice}</div>
-            {children}
-          </>
-        )}
-      </TranscriptSurface>
-    </ConversationScopeContext.Provider>
+      {children}
+    </ConversationPane>
   )
 }
 
