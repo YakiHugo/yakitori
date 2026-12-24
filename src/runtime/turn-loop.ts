@@ -28,7 +28,6 @@ import {
   type TokenUsage,
   type TurnLatency,
 } from "../kernel/index.ts"
-import { answerTextParts } from "../protocol/model-output.ts"
 import type { AgentModelOverrides } from "./agent-model-selection.ts"
 import { readAssetSource } from "./models/asset-media.ts"
 import {
@@ -64,8 +63,6 @@ import {
   type RunnerTimingPolicy,
 } from "./limits.ts"
 import {
-  type ModelContentBlock,
-  type ModelNativeItem,
   type ModelRequest,
   ModelStopReason,
   type ModelToolCallBlock,
@@ -113,11 +110,8 @@ import {
   type TurnLoopOptions,
   reportOperationalFailure,
 } from "./turn-loop-options.ts"
-import {
-  consumeModelStream,
-  completedResponseItems,
-  throwIfAborted,
-} from "./model-stream-consumer.ts"
+import { createModelStepOutput } from "./model-step-output.ts"
+import { consumeModelStream, throwIfAborted } from "./model-stream-consumer.ts"
 import {
   assessModelRequest,
   estimateCheckpointTokens,
@@ -1297,7 +1291,6 @@ async function executeTurnModelLoop(
             : { compactionHash: step.modelInfo.compactionHash }),
         })
       }
-      let responseItemId = `message_${globalThis.crypto.randomUUID()}`
       const estimatedInputTokens = plan.budget.estimatedInputTokens
       // Recovery must also fit newly injected instructions and tool schemas.
       // Fresh user requests retain provider admission; a continuation must not
@@ -1571,105 +1564,23 @@ async function executeTurnModelLoop(
         pendingTools.push(outcome)
         drained = outcome.then(() => {})
       }
-      const committedContent: ModelContentBlock[] = []
-      const committedNative: ModelNativeItem[] = []
-      const committedCallIds = new Set<string>()
-      const reasoningTimes = new Map<
-        string,
-        { startedAt: string; monotonicStart: number }
-      >()
       if (!continuingAnswer) answerItemIds.length = 0
-      let answerStartIndex = answerItemIds.length
-      let explicitAnswer = false
-      const recordOutput = async (
-        content: readonly ModelContentBlock[],
-        itemId: string,
-        providerRequestId?: string,
-        native?: readonly ModelNativeItem[],
-      ) => {
-        if (
-          content.some(
-            (block) =>
-              block.type === "tool_call" ||
-              block.type === "image_output" ||
-              (block.type === "text" && block.text.trim().length > 0),
-          )
-        )
+      const output = createModelStepOutput({
+        session: input.session,
+        execution: input.execution,
+        rolloutAssets: input.options.rolloutAssets,
+        rolloutId: metadata.rolloutId,
+        target: executionStep.target,
+        attempt,
+        callIndex,
+        answerItemIds,
+        onUsefulOutput() {
           latency.firstUsefulOutputMs ??= elapsed()
-        const portable = content.some((block) => block.type === "image_output")
-          ? await Promise.all(
-              content.map(async (block, index): Promise<ModelContentBlock> => {
-                if (
-                  block.type !== "image_output" ||
-                  block.image.data === undefined
-                )
-                  return block
-                const assets = input.options.rolloutAssets
-                if (assets === undefined)
-                  throw new Error(
-                    "Provider image output requires rollout asset storage.",
-                  )
-                const bytes = Buffer.from(block.image.data, "base64")
-                const { reference } = await assets.saveToolFile(
-                  metadata.rolloutId,
-                  itemId,
-                  `generated-image-${index + 1}.${block.image.mediaType.split("/")[1]}`,
-                  bytes,
-                )
-                return {
-                  type: "image_output",
-                  image: {
-                    type: "image",
-                    mediaType: block.image.mediaType,
-                    file: reference,
-                    sizeBytes: bytes.length,
-                  },
-                }
-              }),
-            )
-          : content
-        const item = envelope(
-          input.input.submissionId,
-          {
-            role: "assistant",
-            content: portable,
-            response: attempt.origin,
-            ...(native === undefined ? {} : { native }),
-          },
-          {
-            provider: executionStep.target.provider,
-            model: executionStep.target.model,
-            callIndex,
-            ...(providerRequestId === undefined
-              ? {}
-              : { requestId: providerRequestId }),
-          },
-          itemId,
-        )
-        await input.session.recordConversationItems(input.execution, [item])
-        await input.session.recordItemCompletions(
-          input.execution,
-          completedResponseItems(item, responseItemId, reasoningTimes),
-        )
-        if (content.some((block) => block.type === "tool_call")) {
-          answerItemIds.length = 0
-          answerStartIndex = 0
+        },
+        onToolCall() {
           continuationReminderNeeded = true
-        } else {
-          const text = content
-            .filter((block) => block.type === "text")
-            .filter((block) => block.text.length > 0)
-          const hasFinal = text.some(
-            (block) => block.purpose === "final_answer",
-          )
-          if (hasFinal && !explicitAnswer) {
-            answerItemIds.length = answerStartIndex
-            explicitAnswer = true
-          }
-          if (answerTextParts(text).length > 0 && (!explicitAnswer || hasFinal))
-            answerItemIds.push(item.id)
-        }
-      }
+        },
+      })
       // Steering cancels this sampling attempt, not the Turn or tool effects.
       // Completed streamed calls retain matching tool results before resampling.
       stopObservingSteering = input.session.observeSteering(
@@ -1685,71 +1596,29 @@ async function executeTurnModelLoop(
       pendingRequest = { ...compactionRun, history: stablePrefix }
       const response = await consumeModelStream({
         request: { ...request, signal: samplingSignal },
-        discardOutput: (itemIds) => {
-          for (const itemId of itemIds) reasoningTimes.delete(itemId)
-          // Steering replaces provisional output in the same Turn. Explicit
-          // interruption retains its partial prefix for the stopped transcript.
-          if (!input.signal.aborted)
-            input.session.discardModelOutput(input.execution, itemIds)
-        },
+        discardOutput: output.discard,
         stream,
         attempt,
         async onOutputItem(content, itemId, native) {
           pendingRequest = undefined
           throwIfAborted(samplingSignal)
-          for (const block of content) {
-            if (block.type !== "tool_call") continue
-            if (committedCallIds.has(block.id))
-              throw new Error("Model repeated a committed tool call id.")
-            committedCallIds.add(block.id)
-          }
-          await recordOutput(content, itemId, undefined, native)
-          committedContent.push(...content)
-          committedNative.push(...(native ?? []))
-          startCalls(
-            content.filter(
-              (block): block is ModelToolCallBlock =>
-                block.type === "tool_call",
-            ),
-          )
+          startCalls(await output.commit(content, itemId, native))
         },
         get itemId() {
-          return responseItemId
+          return output.itemId
         },
         emitHostedTool: (item) => {
           pendingRequest = undefined
           input.session.emitItemStarted(input.execution, item)
         },
-        emitModelStream: (event) => {
-          if (event.kind === "assistant" && event.delta.trim().length > 0)
-            latency.firstUsefulOutputMs ??= elapsed()
-          if (event.kind === "reasoning" && !reasoningTimes.has(event.itemId))
-            reasoningTimes.set(event.itemId, {
-              startedAt: new Date().toISOString(),
-              monotonicStart: performance.now(),
-            })
-          input.session.emitModelStream(input.execution, event)
-        },
+        emitModelStream: output.emit,
         emitWarning: (message, diagnostic) =>
           input.session.emitWarning(input.execution, message, diagnostic),
         onOperationalFailure: input.options.onOperationalFailure,
         onRetry(committed) {
           if (committed) pendingRequest = undefined
-          reasoningTimes.clear()
-          input.session.invalidateRequestStartedAt(input.execution)
-          if (committed) {
-            // A transport retry starts another attempt, not a Length answer
-            // fragment. Earlier Length continuations still belong to the answer.
-            answerItemIds.length = Math.min(
-              answerItemIds.length,
-              answerStartIndex,
-            )
-            committedContent.length = 0
-            committedNative.length = 0
-            sampledContext = undefined
-            explicitAnswer = false
-            responseItemId = `message_${globalThis.crypto.randomUUID()}`
-          }
+          if (committed) sampledContext = undefined
+          output.retry(committed)
         },
         onFirstToken: () => {
           pendingRequest = undefined
@@ -1783,70 +1652,12 @@ async function executeTurnModelLoop(
       pendingRequest = undefined
       throwIfAborted(samplingSignal)
 
-      const calls = response.content.filter(
-        (block): block is ModelToolCallBlock => block.type === "tool_call",
-      )
-      if (new Set(calls.map((call) => call.id)).size !== calls.length) {
-        throw new Error("Model repeated a tool call id.")
-      }
-      if (
-        response.stopReason === ModelStopReason.ToolUse &&
-        calls.length === 0
-      ) {
-        throw new Error(
-          "tool_use stop reason requires at least one complete tool call.",
-        )
-      }
-      if (
-        response.stopReason !== ModelStopReason.ToolUse &&
-        response.stopReason !== ModelStopReason.Length &&
-        calls.length > 0
-      ) {
-        throw new Error("Non-tool_use responses must not include tool calls.")
-      }
-      if (
-        response.stopReason !== ModelStopReason.EndTurn &&
-        response.stopReason !== ModelStopReason.ToolUse &&
-        response.stopReason !== ModelStopReason.Length &&
-        response.stopReason !== ModelStopReason.ContentFilter &&
-        response.stopReason !== ModelStopReason.PauseTurn
-      ) {
-        throw new Error("Model response has an unsupported stop reason.")
-      }
-      // Terminal output includes completed items; never record or execute them twice.
-      if (
-        !isDeepStrictEqual(
-          response.content.slice(0, committedContent.length),
-          committedContent,
-        )
-      ) {
-        throw new Error("Terminal model output disagrees with committed items.")
-      }
-      const remaining = response.content.slice(committedContent.length)
-      const remainingNative = response.native?.slice(committedNative.length)
-      if (
-        !isDeepStrictEqual(
-          response.native?.slice(0, committedNative.length) ?? [],
-          committedNative,
-        )
-      )
-        throw new Error(
-          "Terminal native output disagrees with committed items.",
-        )
-      if (remaining.length > 0 || (remainingNative?.length ?? 0) > 0)
-        await recordOutput(
-          remaining,
-          responseItemId,
-          response.providerRequestId,
-          remainingNative,
-        )
+      const { calls, streamedTools, remainingCalls } =
+        await output.complete(response)
       // GUI shows the model's full usage sample. Streaming tools can interleave
       // unseen results in history: budget calibration instead anchors input
       // tokens at the exact request prefix, then estimates the appended tail.
       if (sampledContext !== undefined) {
-        const streamedTools = committedContent.some(
-          (block) => block.type === "tool_call",
-        )
         const historyAnchorItemId = streamedTools
           ? requestHistoryAnchorItemId
           : input.session.executionHistoryTailId(input.execution)
@@ -1897,11 +1708,7 @@ async function executeTurnModelLoop(
         preserveBatchAtModelCall = modelCalls
       lengthToolStreak =
         lengthStopped && calls.length > 0 ? lengthToolStreak + 1 : 0
-      startCalls(
-        remaining.filter(
-          (block): block is ModelToolCallBlock => block.type === "tool_call",
-        ),
-      )
+      startCalls(remainingCalls)
       // Predict one more step of similar growth. A prediction never admits a
       // checkpoint. Only the next real preflight can do that.
       const afterResponse = input.session.executionSnapshot(
