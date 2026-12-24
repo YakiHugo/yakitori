@@ -1,3 +1,8 @@
+import {
+  compareSectionSessions,
+  compareRecentSessions,
+  type SessionOrderKey,
+} from "../shared/session-order.ts"
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { parseThreadCursor, snippetForMatch } from "../core/thread-search.ts"
 import type {
@@ -8,7 +13,6 @@ import {
   externalWorkbenchSession,
   type WorkbenchListResponse,
   type WorkbenchSearchResponse,
-  type WorkbenchSession,
 } from "../protocol/workbench.ts"
 import type { SessionListParams } from "../protocol/rpc-methods.ts"
 import { literalMatches } from "../shared/literal-matches.ts"
@@ -17,10 +21,7 @@ import {
   externalCatalogSummary,
 } from "./external-session-catalog.ts"
 import { refreshExternalSearch } from "./external-session-search.ts"
-import {
-  compareSectionSessions,
-  sectionSessionCursor,
-} from "./session-sidebar.ts"
+import { sectionSessionCursor } from "./session-sidebar.ts"
 import {
   decodeSearchCursor,
   decodeSessionListCursor,
@@ -30,12 +31,6 @@ import {
   type requireSearchSessionsRequest,
 } from "./session-request-validation.ts"
 
-type Anchor = Readonly<{
-  id: string
-  updatedAt: string
-  sectionPosition?: number
-}>
-
 function readExternalRows(
   db: DatabaseSync,
   filter: Omit<SessionListParams, "sectionId"> & {
@@ -43,7 +38,7 @@ function readExternalRows(
     searchTerm?: string
     toolActivity?: boolean
   },
-  anchor: Anchor | undefined,
+  anchor: SessionOrderKey | undefined,
   limit: number,
 ) {
   const values: Record<string, SQLInputValue> = {
@@ -124,9 +119,6 @@ function readExternalRows(
   })
 }
 
-const compareRecent = (a: WorkbenchSession, b: WorkbenchSession) =>
-  b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id)
-
 export function listWorkbench(
   db: DatabaseSync,
   native: ApiListSessionsResponse,
@@ -143,7 +135,8 @@ export function listWorkbench(
     request.cursor === undefined
       ? undefined
       : decodeSessionListCursor(request.cursor, ...key)
-  const anchor = raw === undefined ? undefined : (JSON.parse(raw) as Anchor)
+  const anchor =
+    raw === undefined ? undefined : (JSON.parse(raw) as SessionOrderKey)
   const external = readExternalRows(db, request, anchor, request.limit + 1)
   const items = [
     ...native.sessions,
@@ -151,7 +144,7 @@ export function listWorkbench(
   ].sort(
     typeof request.sectionId === "string"
       ? compareSectionSessions
-      : compareRecent,
+      : compareRecentSessions,
   )
   const sessions = items.slice(0, request.limit)
   const last = sessions.at(-1)
@@ -186,7 +179,7 @@ export function searchWorkbench(
   const items = [
     ...native.data,
     ...readExternalRows(db, request, anchor, request.limit + 1),
-  ].sort((a, b) => compareRecent(a.session, b.session))
+  ].sort((a, b) => compareRecentSessions(a.session, b.session))
   const data = items.slice(0, request.limit)
   const last = data.at(-1)?.session
   return {

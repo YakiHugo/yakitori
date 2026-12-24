@@ -1,3 +1,8 @@
+import {
+  compareRecentSessions,
+  compareSectionSessions,
+  type SessionOrderKey,
+} from "../../shared/session-order.ts"
 import { create } from "zustand"
 import type {
   ApiProject,
@@ -402,28 +407,12 @@ function sessionMatchesList(session: WorkbenchSession, key: string): boolean {
 
 function compareSidebarSessions(
   key: string,
-  left: Pick<ApiSessionSummary, "id" | "sectionPosition" | "updatedAt">,
-  right: Pick<ApiSessionSummary, "id" | "sectionPosition" | "updatedAt">,
+  left: SessionOrderKey,
+  right: SessionOrderKey,
 ): number {
-  if (key.startsWith("sidebar:section:")) {
-    const position =
-      (left.sectionPosition ?? Number.MAX_SAFE_INTEGER) -
-      (right.sectionPosition ?? Number.MAX_SAFE_INTEGER)
-    if (position !== 0) return position
-    if (
-      left.sectionPosition !== undefined &&
-      right.sectionPosition !== undefined
-    )
-      return left.id.localeCompare(right.id)
-    return (
-      right.updatedAt.localeCompare(left.updatedAt) ||
-      right.id.localeCompare(left.id)
-    )
-  }
-  return (
-    right.updatedAt.localeCompare(left.updatedAt) ||
-    right.id.localeCompare(left.id)
-  )
+  return key.startsWith("sidebar:section:")
+    ? compareSectionSessions(left, right)
+    : compareRecentSessions(left, right)
 }
 
 export function findSessionSummary(
