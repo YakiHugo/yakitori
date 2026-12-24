@@ -17,7 +17,6 @@ import { rememberGoalReviewer } from "../lib/goal-reviewer.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
 import type { SessionContext } from "./session-context.ts"
 import {
-  errorMessage,
   firstInputDraftSessionId,
   resolveEffectiveModel,
   type SessionStoreActions,
@@ -50,7 +49,7 @@ export function createSessionTurnActions(
     applyGoal,
     authoritativeTurnRevisions,
     authoritativeTurns,
-    confirmAdmissionRequest,
+    applyQueue,
     currentSelection,
     dismissSessionQuestions,
     get,
@@ -61,10 +60,9 @@ export function createSessionTurnActions(
     isCurrentSelection,
     pendingCancellations,
     pendingCreateIntents,
-    projectQueuedInputs,
+    refreshQueue,
     providersStore,
     queueReads,
-    reconcileRecoveredInput,
     recordPromotedContent,
     rejectedAdmissions,
     releaseUnsentSession,
@@ -89,28 +87,6 @@ export function createSessionTurnActions(
     return queueReads.notification === previous
       ? get().refreshQueuedInputs()
       : queueReads.notification
-  }
-
-  function applyQueue(
-    selection: SessionSelection,
-    items: RpcMethodResponses["session/queue/list"]["items"],
-    revision: number,
-  ): void {
-    projectQueuedInputs(items, revision)
-    for (const item of items) {
-      confirmAdmissionRequest(item.input.submissionId)
-      const admission = inputRecoveryMemory.readAdmissionByRequestId(
-        selection.apiBase,
-        selection.sessionId,
-        item.input.submissionId,
-      )
-      if (admission === undefined) continue
-      recordPromotedContent(admission.content, item.input.content)
-      if (admission.restored)
-        reconcileRecoveredInput(selection.sessionId, admission.content)
-      inputRecoveryMemory.acknowledgeAdmission(admission)
-    }
-    syncInputRecoveryNotice(selection.sessionId)
   }
 
   return {
@@ -534,26 +510,7 @@ export function createSessionTurnActions(
 
     refreshQueuedInputs: async () => {
       const selection = currentSelection()
-      if (!selection) return
-      const revision = ++queueReads.revision
-      try {
-        const { items } = await getAppRpcClient(get().apiBase).request(
-          "session/queue/list",
-          { sessionId: selection.sessionId },
-        )
-        if (!isCurrentSelection(selection) || revision !== queueReads.revision)
-          return
-        applyQueue(selection, items, revision)
-      } catch (error) {
-        if (
-          isCurrentSelection(selection) &&
-          revision === queueReads.revision &&
-          get().message !== UNCONFIRMED_INPUT_NOTICE
-        )
-          set({
-            message: errorMessage(error, "Could not load queued inputs."),
-          })
-      }
+      if (selection) await refreshQueue(selection, "live")
     },
 
     updateQueuedInput: async (inputId, parts) => {
