@@ -16,6 +16,7 @@ import type { ModelOutputPresentation } from "../protocol/model-output.ts"
 import { answerTextParts } from "../protocol/model-output.ts"
 import { canResumeTurn } from "../protocol/turn-recovery.ts"
 import { ContextManager, type ContextSnapshot } from "./context-manager.ts"
+import { SessionJournal } from "./session-journal.ts"
 import type {
   ModelAttemptRecord,
   ModelContextSettings,
@@ -164,13 +165,6 @@ type AcceptedThreadMessage = {
   append?: RolloutAppend
 }
 
-type PendingTurnStart = {
-  readonly input: TurnInput
-  readonly inputItem: ResponseItemEnvelope | undefined
-  readonly items: readonly RolloutItem[]
-  append?: RolloutAppend
-}
-
 export class Session {
   readonly id: string
   readonly endpoints: SessionEndpoints
@@ -194,7 +188,8 @@ export class Session {
     }>
   >()
   readonly #threadMessages = new Map<string, AcceptedThreadMessage>()
-  #pendingTurnStart: PendingTurnStart | undefined
+  #pendingTurnStart: TurnInput | undefined
+  readonly #journal: SessionJournal
   readonly #store: SessionRolloutStore
   readonly #processor: SessionTaskRunner
   readonly #submissions = new BoundedQueue<SessionCommand>(submissionCapacity)
@@ -297,6 +292,17 @@ export class Session {
       }
     }
     this.#store = input.store
+    this.#journal = new SessionJournal(
+      this.id,
+      input.store,
+      (append) =>
+        this.#events.send({
+          type: "rollout.appended",
+          threadId: this.id,
+          ...append,
+        }),
+      (error) => this.#reportPersistenceError(error),
+    )
     this.#processor = input.processor
     this.#onPersistenceError = input.onPersistenceError
     this.#submissionLoop = this.#runSubmissionLoop()
@@ -683,7 +689,10 @@ export class Session {
     return { type: "steered", turnId: active.input.submissionId }
   }
 
-  async #acceptSteering(active: ActiveTurn, input: TurnInput): Promise<boolean> {
+  async #acceptSteering(
+    active: ActiveTurn,
+    input: TurnInput,
+  ): Promise<boolean> {
     const configuration =
       input.modelSelection === undefined
         ? undefined
@@ -714,18 +723,24 @@ export class Session {
     if (selection === undefined) {
       throw new Error("Steering configuration requires a model selection.")
     }
-    await this.#appendRollout([
-      {
-        type: "turn_context",
-        context: {
-          turnId: input.submissionId,
-          configuration,
-          selection,
-          ...(this.#metadata.placement === "side" ? { placement: "side" } : {}),
+    await this.#journal.commit(
+      [
+        {
+          type: "turn_context",
+          context: {
+            turnId: input.submissionId,
+            configuration,
+            selection,
+            ...(this.#metadata.placement === "side"
+              ? { placement: "side" }
+              : {}),
+          },
         },
+      ],
+      () => {
+        this.#configuration = structuredClone(configuration)
       },
-    ])
-    this.#configuration = structuredClone(configuration)
+    )
     // The processor can finish while the model selection is being committed.
     if (!active.acceptingSteering || active.finishing) return false
     active.steering.push(input)
@@ -878,10 +893,11 @@ export class Session {
       throw new Error("Task prepared a mismatched or duplicate Turn context.")
     active.executionStarted = true
     const input = active.input
-    const pending: PendingTurnStart = {
-      input,
-      inputItem: active.inputItem,
-      items: [
+    this.#pendingTurnStart = input
+    await this.#journal.startTurn(
+      input.submissionId,
+      active.inputItem?.id,
+      [
         {
           type: "turn_started",
           turnId: input.submissionId,
@@ -903,10 +919,11 @@ export class Session {
               : context,
         },
       ],
-    }
-    this.#pendingTurnStart = pending
-    await this.#recordTurnStart(pending)
-    this.#configuration = structuredClone(context.configuration)
+      () => {
+        this.#pendingTurnStart = undefined
+        this.#configuration = structuredClone(context.configuration)
+      },
+    )
     const message = this.#threadMessages.get(input.submissionId)
     if (message !== undefined) {
       await this.#withContextMutation(() => this.#persistThreadMessage(message))
@@ -915,94 +932,28 @@ export class Session {
     this.#requireExecution(execution)
   }
 
-  async #recordTurnStart(pending: PendingTurnStart): Promise<void> {
-    const input = pending.input
-    try {
-      pending.append = await this.#store.appendItems(this.id, pending.items)
-    } catch {
-      // A rejected append may already have queued or written the batch. Drain
-      // and inspect it before deciding whether to append again.
-      try {
-        await this.#store.flushThread(this.id)
-        const rollout = (await this.#store.readThread(this.id))?.rollout ?? []
-        const start = rollout.find(
-          (entry) =>
-            entry.threadId === this.id &&
-            entry.item.type === "turn_started" &&
-            entry.item.turnId === input.submissionId &&
-            entry.item.inputItemId === pending.inputItem?.id,
-        )
-        if (start !== undefined) {
-          const inputRecord = rollout.find(
-            (entry) =>
-              entry.threadId === this.id &&
-              entry.item.type === "response_item" &&
-              entry.item.item.id === pending.inputItem?.id,
-          )
-          const contextRecord = rollout.find(
-            (entry) =>
-              entry.threadId === this.id &&
-              entry.item.type === "turn_context" &&
-              entry.item.context.turnId === input.submissionId,
-          )
-          if (inputRecord !== undefined || contextRecord?.seq !== start.seq + 1)
-            throw new Error("The pending Turn has incomplete stored start.")
-          pending.append = {
-            throughSeq: contextRecord.seq + 1,
-            records: [start, contextRecord],
-          }
-        } else {
-          const inputPresent = rollout.some(
-            (entry) =>
-              entry.threadId === this.id &&
-              entry.item.type === "response_item" &&
-              entry.item.item.id === pending.inputItem?.id,
-          )
-          const contextPresent = rollout.some(
-            (entry) =>
-              entry.threadId === this.id &&
-              entry.item.type === "turn_context" &&
-              entry.item.context.turnId === input.submissionId,
-          )
-          const partial = inputPresent || contextPresent
-          if (partial)
-            throw new Error("The pending Turn has incomplete stored start.")
-          pending.append = await this.#store.appendItems(this.id, pending.items)
-        }
-      } catch (error) {
-        this.#reportPersistenceError(error)
-        throw error
-      }
-    }
-    if (this.#pendingTurnStart === pending) this.#pendingTurnStart = undefined
-    if (pending.append === undefined)
-      throw new Error("A persisted Turn has no rollout sequence.")
-    this.#events.send({
-      type: "rollout.appended",
-      threadId: this.id,
-      ...pending.append,
-    })
-  }
-
   async #finishTurn(active: ActiveTurn, outcome: TaskOutcome): Promise<void> {
     if (this.#activeTurn !== active) return
     active.finishing = true
     active.acceptingSteering = false
-    if (this.#pendingTurnStart?.input === active.input) {
+    if (this.#pendingTurnStart === active.input) {
       this.#pendingTurnStart = undefined
       await this.#contextMutationTail
+      await this.#journal.flushBestEffort()
+      const error = kernelErrorFromUnknown(
+        outcome.type === "failed"
+          ? outcome.error
+          : new Error("Turn persistence failed."),
+      )
       try {
-        await this.#store.flushThread(this.id)
-      } catch (error) {
-        this.#reportPersistenceError(error)
-      }
-      try {
-        await this.#recordAgentFailure(
-          outcome.type === "failed" && outcome.error instanceof Error
-            ? outcome.error.message
-            : "Turn persistence failed.",
-        )
+        await this.#recordAgentFailure(error.message)
       } finally {
+        this.#events.send({
+          type: "turn.failed",
+          threadId: this.id,
+          input: active.input,
+          error,
+        })
         this.#releaseTurn(active, "failed")
       }
       return
@@ -1026,17 +977,21 @@ export class Session {
           ],
         },
       }
-      const recorded = await this.#appendTerminal([
-        { type: "response_item", item: interruption },
-        {
-          type: "turn_completed",
-          turnId: active.input.submissionId,
-          outcome: "interrupted",
-          ...(active.usage === undefined ? {} : { usage: active.usage }),
-          ...(active.metrics === undefined ? {} : { metrics: active.metrics }),
-        },
-      ])
-      if (recorded) this.#contextManager.record([interruption])
+      await this.#journal.terminal(
+        [
+          { type: "response_item", item: interruption },
+          {
+            type: "turn_completed",
+            turnId: active.input.submissionId,
+            outcome: "interrupted",
+            ...(active.usage === undefined ? {} : { usage: active.usage }),
+            ...(active.metrics === undefined
+              ? {}
+              : { metrics: active.metrics }),
+          },
+        ],
+        () => this.#contextManager.record([interruption]),
+      )
       this.#events.send({
         type: "turn.interrupted",
         threadId: this.id,
@@ -1053,7 +1008,7 @@ export class Session {
     if (outcome.type === "failed") {
       const error = kernelErrorFromUnknown(outcome.error)
       const message = error.message
-      await this.#appendTerminal([
+      await this.#journal.terminal([
         {
           type: "turn_completed",
           turnId: active.input.submissionId,
@@ -1087,7 +1042,7 @@ export class Session {
       active.input.submissionId,
       outcome.completion?.answerItemIds,
     )
-    await this.#appendTerminal([
+    await this.#journal.terminal([
       {
         type: "turn_completed",
         turnId: active.input.submissionId,
@@ -1240,49 +1195,9 @@ export class Session {
     await this.#withContextMutation(async () => {
       this.#requireExecution(execution)
       if (active.inputRecorded) return
-      const items: readonly RolloutItem[] = [
-        { type: "response_item", item: inputItem },
-      ]
-      let append: RolloutAppend
-      try {
-        append = await this.#store.appendItems(this.id, items)
-      } catch (error) {
-        this.#reportPersistenceError(error)
-        try {
-          await this.#store.flushThread(this.id)
-          const stored = await this.#store.readThread(this.id)
-          const existing = stored?.rollout.find(
-            ({ item }) =>
-              item.type === "response_item" && item.item.id === inputItem.id,
-          )
-          append =
-            existing === undefined
-              ? await this.#store.appendItems(this.id, items)
-              : { throughSeq: existing.seq + 1, records: [existing] }
-        } catch (recoveryError) {
-          this.#reportPersistenceError(recoveryError)
-          throw recoveryError
-        }
-      }
-      try {
-        await this.#store.persistThread(this.id, PersistContext.TurnStart)
-      } catch (error) {
-        this.#reportPersistenceError(error)
-        // Publishing a staged thread is idempotent. Retry publication once
-        // without appending a second copy of the accepted input.
-        try {
-          await this.#store.persistThread(this.id, PersistContext.TurnStart)
-        } catch (recoveryError) {
-          this.#reportPersistenceError(recoveryError)
-          throw recoveryError
-        }
-      }
-      this.#contextManager.record([inputItem])
-      active.inputRecorded = true
-      this.#events.send({
-        type: "rollout.appended",
-        threadId: this.id,
-        ...append,
+      await this.#journal.initialInput(inputItem, () => {
+        this.#contextManager.record([inputItem])
+        active.inputRecorded = true
       })
     })
   }
@@ -1293,8 +1208,9 @@ export class Session {
   ): Promise<void> {
     this.#requireExecution(execution)
 
-    await this.#appendRollout([{ type: "model_context", settings }])
-    this.#contextManager.setPreviousModel(settings)
+    await this.#journal.commit([{ type: "model_context", settings }], () =>
+      this.#contextManager.setPreviousModel(settings),
+    )
   }
 
   async recordModelAttempt(
@@ -1302,7 +1218,7 @@ export class Session {
     attempt: ModelAttemptRecord,
   ): Promise<void> {
     const active = this.#requireExecution(execution, true)
-    await this.#appendRollout([
+    await this.#journal.commit([
       { type: "model_attempt", turnId: active.input.submissionId, attempt },
     ])
   }
@@ -1347,18 +1263,7 @@ export class Session {
           usage: snapshot,
         },
       ]
-      try {
-        const append = await this.#store.appendItems(this.id, items)
-        await this.#store.flushThread(this.id)
-        this.#events.send({
-          type: "rollout.appended",
-          threadId: this.id,
-          ...append,
-        })
-      } catch (error) {
-        this.#reportPersistenceError(error)
-        throw error
-      }
+      await this.#journal.commit(items, undefined, "flush")
     })
     this.#notifyExecution(execution, { type: "usage", usage: snapshot })
   }
@@ -1414,17 +1319,19 @@ export class Session {
       throw new Error("Active context tokens must be a non-negative integer.")
     }
     const next = this.#contextManager.contextTokensAfterUpdate(input)
-    await this.#appendRollout([
-      {
-        type: "token_count",
-        turnId: active.input.submissionId,
-        ...next,
-        ...(input.capacityTokens === undefined
-          ? {}
-          : { capacityTokens: input.capacityTokens }),
-      },
-    ])
-    this.#contextManager.setContextTokens(next)
+    await this.#journal.commit(
+      [
+        {
+          type: "token_count",
+          turnId: active.input.submissionId,
+          ...next,
+          ...(input.capacityTokens === undefined
+            ? {}
+            : { capacityTokens: input.capacityTokens }),
+        },
+      ],
+      () => this.#contextManager.setContextTokens(next),
+    )
   }
 
   // itemId already identifies the display part, including its reasoning/part suffix.
@@ -1487,7 +1394,7 @@ export class Session {
 
     // Tool starts must survive a GUI reconnect while the model stream is
     // still active. Use the same durable item id for start and completion.
-    await this.#appendRollout([
+    await this.#journal.commit([
       {
         type: "item_started",
         turnId: active.input.submissionId,
@@ -1555,12 +1462,14 @@ export class Session {
     if (items.length === 0) return
     await this.#withContextMutation(async () => {
       this.#requireExecution(execution)
-      await this.#appendRollout(
+      await this.#journal.commit(
         items.map((item): RolloutItem => ({ type: "response_item", item })),
+        () => {
+          for (const item of items)
+            this.#rememberRecordedInput(item, active.input.submissionId)
+          this.#contextManager.record(items)
+        },
       )
-      for (const item of items)
-        this.#rememberRecordedInput(item, active.input.submissionId)
-      this.#contextManager.record(items)
       this.#notifyExecution(execution, { type: "conversation", items })
       active.assistantItems.push(
         ...items.filter((item) => item.item.role === "assistant"),
@@ -1575,7 +1484,7 @@ export class Session {
     const active = this.#requireExecution(execution)
 
     if (items.length === 0) return
-    await this.#appendRollout(
+    await this.#journal.commit(
       items.map(
         (item): RolloutItem => ({
           type: "item_completed",
@@ -1609,26 +1518,30 @@ export class Session {
     await this.#withContextMutation(async () => {
       // Publish older preview reductions in the same storage transaction as
       // the new receipt. A reopened session never sees an oversized prefix.
-      await this.#appendRollout([
-        ...(previousProjections.length
-          ? [
-              {
-                type: "tool_result_projections" as const,
-                turnId: active.input.submissionId,
-                items: previousProjections,
-              },
-            ]
-          : []),
-        { type: "response_item", item: response },
-        {
-          type: "item_completed",
-          turnId: active.input.submissionId,
-          item: completion,
+      await this.#journal.commit(
+        [
+          ...(previousProjections.length
+            ? [
+                {
+                  type: "tool_result_projections" as const,
+                  turnId: active.input.submissionId,
+                  items: previousProjections,
+                },
+              ]
+            : []),
+          { type: "response_item", item: response },
+          {
+            type: "item_completed",
+            turnId: active.input.submissionId,
+            item: completion,
+          },
+        ],
+        () => {
+          if (previousProjections.length)
+            this.#contextManager.replaceToolProjections(previousProjections)
+          this.#contextManager.record([response])
         },
-      ])
-      if (previousProjections.length)
-        this.#contextManager.replaceToolProjections(previousProjections)
-      this.#contextManager.record([response])
+      )
       this.#notifyExecution(execution, { type: "tool_result", completion })
     })
   }
@@ -1646,7 +1559,7 @@ export class Session {
     // Nested effects belong to the trace, not the model's tool-call protocol.
     // In particular, recovery must not invent assistant calls for these IDs.
     await this.#withContextMutation(async () => {
-      await this.#appendRollout([
+      await this.#journal.commit([
         {
           type: "item_completed",
           turnId: active.input.submissionId,
@@ -1670,17 +1583,23 @@ export class Session {
 
     await this.#withContextMutation(async () => {
       this.#requireExecution(execution)
-      await this.#appendRollout([
-        ...items.map((item): RolloutItem => ({ type: "response_item", item })),
-        {
-          type: "world_state",
-          turnId: active.input.submissionId,
-          full: update.full,
-          state: update.state,
+      await this.#journal.commit(
+        [
+          ...items.map(
+            (item): RolloutItem => ({ type: "response_item", item }),
+          ),
+          {
+            type: "world_state",
+            turnId: active.input.submissionId,
+            full: update.full,
+            state: update.state,
+          },
+        ],
+        () => {
+          if (items.length > 0) this.#contextManager.record(items)
+          this.#contextManager.setWorldStateBaseline(update.snapshot)
         },
-      ])
-      if (items.length > 0) this.#contextManager.record(items)
-      this.#contextManager.setWorldStateBaseline(update.snapshot)
+      )
       this.#notifyExecution(execution, {
         type: "world_state",
         snapshot: update.snapshot,
@@ -1738,23 +1657,15 @@ export class Session {
               },
             ]),
       ]
-      let append: RolloutAppend
-      try {
-        append = await this.#store.appendItems(this.id, items)
-        await this.#store.flushThread(this.id)
-      } catch (error) {
-        this.#reportPersistenceError(error)
-        throw error
-      }
-      this.#contextManager.replace(replacement)
-      if (worldState !== undefined) {
-        this.#contextManager.setWorldStateBaseline(worldState)
-      }
-      this.#events.send({
-        type: "rollout.appended",
-        threadId: this.id,
-        ...append,
-      })
+      await this.#journal.commit(
+        items,
+        () => {
+          this.#contextManager.replace(replacement)
+          if (worldState !== undefined)
+            this.#contextManager.setWorldStateBaseline(worldState)
+        },
+        "flush",
+      )
       return true
     })
   }
@@ -1774,59 +1685,8 @@ export class Session {
     }
   }
 
-  async #appendRollout(items: readonly RolloutItem[]): Promise<void> {
-    let append: RolloutAppend
-    try {
-      append = await this.#store.appendItems(this.id, items)
-    } catch (error) {
-      this.#reportPersistenceError(error)
-      if (
-        items.some(
-          (entry) =>
-            entry.type === "item_completed" && "toolCallId" in entry.item,
-        )
-      )
-        throw new Error(
-          "Could not save the tool result. The action may already have taken effect. Check its state before retrying.",
-          { cause: error },
-        )
-      throw error
-    }
-    this.#events.send({
-      type: "rollout.appended",
-      threadId: this.id,
-      ...append,
-    })
-  }
-
-  // The live terminal must release the turn even when its journal is unavailable.
-  async #appendTerminal(items: readonly RolloutItem[]): Promise<boolean> {
-    let append: RolloutAppend | undefined
-    try {
-      append = await this.#store.appendItems(this.id, items)
-    } catch (error) {
-      this.#reportPersistenceError(error)
-    }
-    if (append)
-      this.#events.send({
-        type: "rollout.appended",
-        threadId: this.id,
-        ...append,
-      })
-    try {
-      await this.#store.flushThread(this.id)
-    } catch (error) {
-      this.#reportPersistenceError(error)
-    }
-    return append !== undefined
-  }
-
   async #shutdownPersistence(): Promise<void> {
-    try {
-      await this.#store.flushThread(this.id)
-    } catch (error) {
-      this.#reportPersistenceError(error)
-    }
+    await this.#journal.flushBestEffort()
     try {
       await this.#store.shutdownThread(this.id)
     } catch (error) {
@@ -1887,19 +1747,11 @@ export class Session {
     const items: readonly RolloutItem[] = [
       { type: "agent_status", status: "errored", error: message },
     ]
-    try {
-      const append = await this.#store.appendItems(this.id, items)
-      await this.#store.flushThread(this.id)
-      this.#events.send({
-        type: "rollout.appended",
-        threadId: this.id,
-        ...append,
-      })
-    } catch (error) {
-      this.#reportPersistenceError(error)
-      throw error
-    }
-    this.#setAgentStatus({ errored: message })
+    await this.#journal.commit(
+      items,
+      () => this.#setAgentStatus({ errored: message }),
+      "flush",
+    )
   }
 
   async #recordAgentMessage(messageId: string, text: string): Promise<void> {

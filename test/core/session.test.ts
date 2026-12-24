@@ -1118,6 +1118,10 @@ describe("live Session actor", () => {
         }),
       ).toEqual({ type: "not_submitted", reason: "not_idle" })
       releaseFailure.resolve()
+      expect(await nextEventOfType(thread, "turn.failed")).toMatchObject({
+        input: { submissionId: "turn_start_failed" },
+        error: { message: "start could not be stored" },
+      })
       await waitForValue(() =>
         thread.status === SessionStatus.Idle ? true : undefined,
       )
