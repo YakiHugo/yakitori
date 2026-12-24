@@ -957,6 +957,10 @@ export class AcpEngine implements EngineAdapter {
     return this.requireSession(binding).controls
   }
 
+  supportsClientBypass(binding: EngineBinding): boolean {
+    return this.requireSession(binding).antigravity
+  }
+
   isConnected(binding: EngineBinding): boolean {
     return this.sessions.get(binding.appSessionId)?.connected === true
   }

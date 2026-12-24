@@ -180,6 +180,7 @@ export interface EngineAdapter {
     options?: Readonly<{ sweepModels?: boolean; cwd?: string }>,
   ): Promise<EngineCatalogProbeResult>
   configControls?(binding: EngineBinding): readonly AcpConfigControl[]
+  supportsClientBypass?(binding: EngineBinding): boolean
   listSessions?(
     input: Readonly<{ cwd?: string; cursor?: string; pageLimit?: number }>,
   ): Promise<EngineHistoryPage>
