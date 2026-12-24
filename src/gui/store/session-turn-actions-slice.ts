@@ -15,6 +15,11 @@ import {
 } from "../input-recovery-memory.ts"
 import { rememberGoalReviewer } from "../lib/goal-reviewer.ts"
 import { ApiRequestError, getAppRpcClient } from "../lib/rpc-client.ts"
+import {
+  answerNativePermission,
+  cancelConversationTurn,
+  nativeQueue,
+} from "../lib/conversation-actions.ts"
 import type { SessionContext } from "./session-context.ts"
 import {
   errorMessage,
@@ -507,13 +512,11 @@ export function createSessionTurnActions(
       const acknowledged = await runTask(
         async () => {
           try {
-            await getAppRpcClient(get().apiBase).request(
-              "session/turn/cancel",
-              {
-                sessionId: selection.sessionId,
-                turnId,
-                reason: "user_cancel",
-              },
+            await cancelConversationTurn(
+              getAppRpcClient(selection.apiBase),
+              "native",
+              selection.sessionId,
+              turnId,
             )
           } catch (error) {
             if (
@@ -561,19 +564,13 @@ export function createSessionTurnActions(
       if (!selection) return false
       const item = get().queuedItems.find((entry) => entry.id === inputId)
       if (item === undefined) return false
-      const requestId = createRequestId()
       return runTask(
         async () => {
           const notification = queueReads.notification
-          await getAppRpcClient(get().apiBase).request("session/queue/update", {
-            sessionId: selection.sessionId,
-            inputId,
-            requestId,
-            content: inputContent(parts, item.input.content.references),
-            ...(item.input.modelSelection === undefined
-              ? {}
-              : { modelSelection: item.input.modelSelection }),
-          })
+          await nativeQueue(
+            getAppRpcClient(selection.apiBase),
+            selection.sessionId,
+          ).update(item, parts)
           await refreshAfterQueueWrite(selection, notification)
         },
         () => isCurrentSelection(selection),
@@ -587,13 +584,10 @@ export function createSessionTurnActions(
       const revision = ++queueReads.revision
       const completed = await runTask(
         async () => {
-          const { items } = await getAppRpcClient(selection.apiBase).request(
-            "session/queue/reorder",
-            {
-              sessionId: selection.sessionId,
-              inputIds,
-            },
-          )
+          const { items } = await nativeQueue(
+            getAppRpcClient(selection.apiBase),
+            selection.sessionId,
+          ).reorder(inputIds)
           // A notification read may already be in flight. Use this result
           // immediately unless a newer snapshot has actually been applied.
           if (isCurrentSelection(selection) && queueReads.applied < revision)
@@ -616,10 +610,10 @@ export function createSessionTurnActions(
       await runTask(
         async () => {
           const notification = queueReads.notification
-          await getAppRpcClient(get().apiBase).request("session/queue/start", {
-            sessionId: selection.sessionId,
-            inputId,
-          })
+          await nativeQueue(
+            getAppRpcClient(selection.apiBase),
+            selection.sessionId,
+          ).start(inputId)
           await refreshAfterQueueWrite(selection, notification)
         },
         () => isCurrentSelection(selection),
@@ -638,14 +632,10 @@ export function createSessionTurnActions(
         async () => {
           try {
             const notification = queueReads.notification
-            await getAppRpcClient(get().apiBase).request(
-              "session/input/cancel",
-              {
-                sessionId: selection.sessionId,
-                inputId,
-                reason: "user_cancel",
-              },
-            )
+            await nativeQueue(
+              getAppRpcClient(selection.apiBase),
+              selection.sessionId,
+            ).cancel(inputId)
             await refreshAfterQueueWrite(selection, notification)
           } catch (error) {
             if (
@@ -681,14 +671,11 @@ export function createSessionTurnActions(
       }))
       const completed = await runTask(
         async () => {
-          // Answering the server→client request replaces the old resolve
-          // POST; the confirmation still arrives through the event stream.
-          getAppRpcClient(get().apiBase).answerPermission(permissionRequestId, {
+          answerNativePermission(
+            getAppRpcClient(selection.apiBase),
+            permissionRequestId,
             behavior,
-            reason: {
-              kind: behavior === "allow" ? "user_allowed" : "user_denied",
-            },
-          })
+          )
         },
         () => isCurrentSelection(selection),
       )

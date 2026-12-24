@@ -407,7 +407,7 @@ it("answers and interrupts the side turn while the main conversation stays selec
   })
   await user.click(screen.getByRole("button", { name: "Stop side chat" }))
   expect(calls("session/turn/cancel")).toEqual([
-    { sessionId: child, turnId: "own" },
+    { sessionId: child, turnId: "own", reason: "user_cancel" },
   ])
   expect(useSessionStore.getState().selection.sessionId).toBe("parent")
 })
