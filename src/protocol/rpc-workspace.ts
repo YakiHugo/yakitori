@@ -1,6 +1,5 @@
 import type {
   GitDiffResponse,
-  GitPullRequestsResponse,
   GitStatusResponse,
   WorkspaceFindFilesResponse,
   WorkspaceListResponse,
@@ -29,7 +28,6 @@ export type WorkspaceRpcParams = {
   }
   "workspace/findFiles": { cwd: string; query: string; limit?: number }
   "git/status": { cwd: string }
-  "git/pullRequests": { cwd: string; branch: string }
   "git/diff": { cwd: string; path: string; staged: boolean }
   "git/stage": { cwd: string; path: string }
   "git/unstage": { cwd: string; path: string }
@@ -44,7 +42,6 @@ export type WorkspaceRpcResponses = {
   "workspace/write": WorkspaceWriteResponse
   "workspace/findFiles": WorkspaceFindFilesResponse
   "git/status": GitStatusResponse
-  "git/pullRequests": GitPullRequestsResponse
   "git/diff": GitDiffResponse
   "git/stage": Record<string, never>
   "git/unstage": Record<string, never>

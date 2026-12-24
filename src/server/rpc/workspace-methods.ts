@@ -15,7 +15,6 @@ import {
   readWorkspaceGitStatus,
   readWorkspaceMediaFile,
   readWorkspaceOfficeFile,
-  readWorkspacePullRequests,
   WorkspaceError,
   writeWorkspaceFile,
 } from "../workspace.ts"
@@ -31,9 +30,8 @@ function method(
   return {
     method: name,
     // Keep index reads consistent with user-initiated stage/unstage operations.
-    // PR discovery is a remote lookup and does not touch the workspace index.
     scope: () =>
-      name.startsWith("git/") && name !== "git/pullRequests"
+      name.startsWith("git/")
         ? { kind: "global", name: "workspace-git" }
         : undefined,
     async invoke(params) {
@@ -145,14 +143,6 @@ export const workspaceRpcMethods: readonly RpcMethodDefinition[] = [
     })
   }),
   method("git/status", (params) => readWorkspaceGitStatus({ cwd: params.cwd })),
-  method("git/pullRequests", (params) => {
-    if (typeof params.branch !== "string")
-      throw new WorkspaceError("branch is required.")
-    return readWorkspacePullRequests({
-      cwd: params.cwd,
-      branch: params.branch,
-    })
-  }),
   method("git/diff", (params) => {
     if (typeof params.staged !== "boolean")
       throw new WorkspaceError("staged must be a boolean.")
