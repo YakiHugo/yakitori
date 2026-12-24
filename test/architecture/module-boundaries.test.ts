@@ -12,6 +12,7 @@ const layers: Record<string, readonly string[]> = {
   mates: ["protocol", "kernel"],
   runtime: ["protocol", "shared", "kernel", "core"],
   server: ["protocol", "shared", "kernel", "core", "mates", "runtime"],
+  cli: ["protocol", "shared", "kernel", "server"],
   gui: ["protocol", "shared"],
   desktop: ["protocol", "kernel"],
 }
