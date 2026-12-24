@@ -21,6 +21,7 @@ import {
   resolveDraftControls,
 } from "../../protocol/acp-config.ts"
 import { ApiErrorCode } from "../../protocol/application.ts"
+import { submitEngineInput } from "../conversation-submission.ts"
 import { isJsonObject } from "../../protocol/json.ts"
 import {
   inputContent,
@@ -1437,7 +1438,7 @@ export async function sendEngineInput(
       useEngineStore.setState({ pendingRequestId: requestId })
     let result: EngineSendResult
     try {
-      result = await rpc.request("engineSession/send", {
+      result = await submitEngineInput(rpc, {
         sessionId: activeSessionId,
         ...submission,
       })
@@ -1456,13 +1457,7 @@ export async function sendEngineInput(
         useEngineStore.getState().pendingRequestId === requestId
       )
         useEngineStore.setState({ pendingRequestId: undefined })
-      throw new Error(
-        result.reason === "first_input_conflict"
-          ? translate(
-              "This session already has messages. Start a new session to send this draft.",
-            )
-          : result.reason,
-      )
+      throw new Error(result.reason)
     }
     if (!sameApiBase()) return
     // A successful send consumes only its snapshot, even after navigation.

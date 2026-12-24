@@ -12,6 +12,11 @@ import {
   inputContent,
   inputContentText,
 } from "../../protocol/user-input.ts"
+import {
+  nativeInputRoute,
+  submitEngineInput,
+  submitNativeInput,
+} from "../conversation-submission.ts"
 import { translate } from "../i18n/use-translation.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
 import {
@@ -296,11 +301,11 @@ export function useSideChatSubmission({
         useWorkspaceStore.getState().bindSideChat(tab.id, id)
       }
       if (engineId) {
-        const result = await client.request("engineSession/send", {
+        const result = await submitEngineInput(client, {
           sessionId: id,
           requestId: request.requestId,
-          text: inputContentText(content),
-          content,
+          text: inputContentText(request.content),
+          content: request.content,
           ...(mode === undefined ? {} : { mode }),
         })
         if (result.status === "rejected") {
@@ -311,22 +316,12 @@ export function useSideChatSubmission({
           return
         }
       } else {
-        const params = {
-          sessionId: id,
-          requestId: request.requestId,
-          content,
-          ...(selectedModel ? { modelSelection: selectedModel } : {}),
-        }
-        const accepted = activeTurnId
-          ? mode === "queue"
-            ? await client.request("session/input/queue", params)
-            : await client.request("session/input/steer", {
-                ...params,
-                expectedTurnId: activeTurnId,
-              })
-          : await client.request("session/input", params)
-        if (accepted.requestId !== request.requestId)
-          throw new Error("Side chat input acknowledgement did not match.")
+        const accepted = await submitNativeInput(
+          client,
+          id,
+          request,
+          nativeInputRoute(mode, activeTurnId, "current"),
+        )
         if (!("inputId" in accepted)) {
           // Routing alone does not transfer ownership of draft attachments.
           if (attempt.current === request && mounted.current)
