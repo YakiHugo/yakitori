@@ -119,6 +119,12 @@ export const zhCNTranscript = {
   "Model source": "模型来源",
   "Changes a model connection or uses credentials to contact a model source.":
     "修改模型连接，或使用凭据访问模型来源。",
+  "Create a conversation": "创建会话",
+  "Starts an independent conversation with this message.":
+    "用这条消息启动一个独立会话。",
+  "Send to another conversation": "发送到其他会话",
+  "The receiving conversation may start work on this message.":
+    "收到消息的会话可能会开始执行任务。",
   "MCP tool": "MCP 工具",
   "The MCP server marks this tool as potentially destructive.":
     "该 MCP 服务已将此工具标记为可能具有破坏性。",

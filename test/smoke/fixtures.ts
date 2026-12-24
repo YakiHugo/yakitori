@@ -403,7 +403,9 @@ export async function runIndependentSessionFlow(
       .getByRole("textbox", { name: "Message the Mate" })
       .fill("Send a task to the independent worker")
     await page.getByRole("button", { name: "Send", exact: true }).click()
-    const approval = page.getByRole("group", { name: /send_message_to_thread/ })
+    const approval = page.getByRole("group", {
+      name: /Send to another conversation/,
+    })
     await expect(approval).toContainText(workerId)
     await expect(approval).toContainText("Work in a fresh session")
     const delegatedRequests = () =>
