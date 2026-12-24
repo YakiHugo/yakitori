@@ -23,9 +23,11 @@ type ComputerMethod =
 export function ComputerPanel({
   apiBase,
   active = true,
+  externalSession,
 }: {
   apiBase: string
   active?: boolean
+  externalSession?: string | null
 }) {
   const { t } = useTranslation()
   const [status, setStatus] = useState<ComputerUseStatus>()
@@ -46,7 +48,34 @@ export function ComputerPanel({
     status.permissions.screenRecording
   const [error, setError] = useState<string>()
   const [preview, setPreview] = useState(false)
+  const [offered, setOffered] = useState<boolean>()
+  useEffect(() => {
+    if (!active || !externalSession || !status?.connected) return
+    let current = true
+    setOffered(undefined)
+    void getAppRpcClient(apiBase)
+      .request("mcp/status", { sessionId: externalSession })
+      .then(
+        ({ servers }) => {
+          if (current)
+            setOffered(
+              servers.some(
+                (server) =>
+                  server.name === computerUseServerName && server.enabled,
+              ),
+            )
+        },
+        (cause: unknown) => {
+          if (current)
+            setError(cause instanceof Error ? cause.message : String(cause))
+        },
+      )
+    return () => {
+      current = false
+    }
+  }, [active, apiBase, externalSession, status])
   const screenshot = useSessionStore((state) => {
+    if (externalSession !== undefined) return
     for (
       let index = executionEntries(state.execution).length - 1;
       index >= 0;
@@ -155,7 +184,24 @@ export function ComputerPanel({
             </p>
           </div>
         </div>
-        {ready && !takingOver && (
+        {externalSession !== undefined && status?.connected && !takingOver && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {externalSession === null
+              ? t(
+                  "Computer tools are negotiated when the engine session starts.",
+                )
+              : offered === undefined
+                ? t("Checking engine access…")
+                : offered
+                  ? t(
+                      "Computer tools offered to this engine. Desktop access requires approval.",
+                    )
+                  : t(
+                      "Computer tools unavailable in this session. Check the engine settings and start a new session after connecting.",
+                    )}
+          </p>
+        )}
+        {externalSession === undefined && ready && !takingOver && (
           <p className="text-xs leading-relaxed text-muted-foreground">
             {t(
               "Let Yakitori inspect apps, click, type, and verify what happens on screen. Describe the app and task in your conversation to get started.",
@@ -216,23 +262,25 @@ export function ComputerPanel({
             )}
           </p>
         )}
-        {status?.connected && !takingOver && (
-          <div className="space-y-3 border-t pt-4">
-            <p className="flex items-center gap-2 text-xs">
-              {ready && <Check size={14} />}
-              {ready
-                ? t("Ready for your next message")
-                : t("Connected · macOS access required")}
-            </p>
-            {!ready && !status.message && (
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {t(
-                  "If macOS requests access, enable Screen Recording and Accessibility for Yakitori Computer in System Settings.",
-                )}
+        {status?.connected &&
+          !takingOver &&
+          (externalSession === undefined || !ready) && (
+            <div className="space-y-3 border-t pt-4">
+              <p className="flex items-center gap-2 text-xs">
+                {ready && <Check size={14} />}
+                {ready
+                  ? t("Ready for your next message")
+                  : t("Connected · macOS access required")}
               </p>
-            )}
-          </div>
-        )}
+              {!ready && !status.message && (
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {t(
+                    "If macOS requests access, enable Screen Recording and Accessibility for Yakitori Computer in System Settings.",
+                  )}
+                </p>
+              )}
+            </div>
+          )}
         {status?.connected && !takingOver && (
           <ComputerLivePreview
             apiBase={apiBase}
@@ -241,29 +289,31 @@ export function ComputerPanel({
           />
         )}
       </div>
-      <div className="mt-auto border-t p-4">
-        <p className="mb-3 text-[11px] font-medium text-muted-foreground">
-          {t("LATEST CAPTURE · THIS CONVERSATION")}
-        </p>
-        {image ? (
-          <button
-            type="button"
-            aria-label={t("Enlarge computer screenshot")}
-            onClick={() => setPreview(true)}
-            className="block w-full rounded-lg border bg-muted/30 p-1"
-          >
-            <img
-              src={attachmentUrl(image, apiBase)}
-              alt={image.name}
-              className="max-h-72 w-full rounded object-contain"
-            />
-          </button>
-        ) : (
-          <div className="rounded-lg border border-dashed px-5 py-9 text-center text-xs leading-relaxed text-muted-foreground">
-            {t("Screenshots from computer actions will appear here.")}
-          </div>
-        )}
-      </div>
+      {externalSession === undefined && (
+        <div className="mt-auto border-t p-4">
+          <p className="mb-3 text-[11px] font-medium text-muted-foreground">
+            {t("LATEST CAPTURE · THIS CONVERSATION")}
+          </p>
+          {image ? (
+            <button
+              type="button"
+              aria-label={t("Enlarge computer screenshot")}
+              onClick={() => setPreview(true)}
+              className="block w-full rounded-lg border bg-muted/30 p-1"
+            >
+              <img
+                src={attachmentUrl(image, apiBase)}
+                alt={image.name}
+                className="max-h-72 w-full rounded object-contain"
+              />
+            </button>
+          ) : (
+            <div className="rounded-lg border border-dashed px-5 py-9 text-center text-xs leading-relaxed text-muted-foreground">
+              {t("Screenshots from computer actions will appear here.")}
+            </div>
+          )}
+        </div>
+      )}
       {preview && image && (
         <ImageLightbox
           src={attachmentUrl(image, apiBase)}

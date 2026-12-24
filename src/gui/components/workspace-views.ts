@@ -54,7 +54,7 @@ export function useDeveloperPlugins() {
 export const workspaceViews = {
   ...developerPlugins,
   browser: { label: "Browser", icon: Globe },
-  computer: { label: "Computer", icon: Monitor, nativeOnly: true },
+  computer: { label: "Computer", icon: Monitor },
   chat: { label: "Side chat", icon: MessageCirclePlus },
   agents: { label: "Subagents", icon: Users, nativeOnly: true },
 } satisfies Record<

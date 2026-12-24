@@ -1,4 +1,14 @@
 export const zhCNWorkspace = {
+  "Computer tools are negotiated when the engine session starts.":
+    "启动引擎会话时会确认是否提供电脑工具。",
+  "Checking engine access…": "正在检查引擎权限…",
+  "Computer tools offered to this engine. Desktop access requires approval.":
+    "已向该引擎提供电脑工具。访问桌面需要批准。",
+  "Computer tools unavailable in this session. Check the engine settings and start a new session after connecting.":
+    "当前会话无法使用电脑工具。请检查引擎设置，连接电脑后新建会话。",
+  "Allow and remember this engine": "允许并记住此引擎",
+  "Allow this action. Until you disconnect or take over, this engine can observe your desktop across sessions. Further input and app actions require approval unless you enable bypass.":
+    "允许本次操作。断开或接管电脑前，此引擎的所有会话都能查看桌面。除非你开启了跳过审批，后续输入和应用操作仍需批准。",
   "Developer tools are off. Save or discard your edits to return to the preview.":
     "开发工具已关闭。保存或放弃修改后，将返回预览。",
   "Open excerpt {0} in {1}": "在「{1}」中打开摘录 {0}",

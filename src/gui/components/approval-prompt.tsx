@@ -1,5 +1,6 @@
 import { Ellipsis, Folder, Shield } from "lucide-react"
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { computerGrantLabel } from "../../protocol/connections.ts"
 import type { ExecutionEntry } from "../execution-view.ts"
 import type { Translate } from "../i18n/messages.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
@@ -18,6 +19,7 @@ export function approvalOptionLabel(label: string, t: Translate): string {
   switch (label) {
     case "Allow this":
     case "Allow once":
+    case computerGrantLabel:
     case "Allow forever":
     case "Always allow":
     case "Reject":
@@ -123,9 +125,17 @@ export function ApprovalPrompt<OptionId extends string>({
       {children}
       {confirming && (
         <p role="status" className="text-detail text-muted-foreground">
-          {t(
-            "The engine may remember this decision for similar requests. It determines which requests are covered.",
-          )}
+          {persistent.some(
+            (option) =>
+              option.id === "allow_engine" &&
+              option.label === computerGrantLabel,
+          )
+            ? t(
+                "Allow this action. Until you disconnect or take over, this engine can observe your desktop across sessions. Further input and app actions require approval unless you enable bypass.",
+              )
+            : t(
+                "The engine may remember this decision for similar requests. It determines which requests are covered.",
+              )}
         </p>
       )}
       <div className="interaction-actions">
