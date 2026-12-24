@@ -1182,7 +1182,7 @@ describe("live Session actor", () => {
     ).toBe(true)
   })
 
-  it("continues sampling when accepted input materialization fails", async () => {
+  it("recovers a transient input publication failure before sampling", async () => {
     const store = new MemoryThreadStore()
     let preparations = 0
     let starts = 0
@@ -1212,8 +1212,7 @@ describe("live Session actor", () => {
     }
     store.failNextFlush = true
 
-    // The accepted input is already in model history. A failed materialization
-    // reports a warning while the Turn continues and completion retries flush.
+    // Retrying publication must not append the accepted input twice.
     expect(await thread.startIfIdle(input)).toEqual({
       type: "started",
       turnId: input.submissionId,

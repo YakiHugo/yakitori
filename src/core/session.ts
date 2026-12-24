@@ -151,7 +151,7 @@ type SessionCommand =
   | Readonly<{ type: "shutdown_if_idle"; resolve: (closed: boolean) => void }>
 
 type AcceptedAgentMessage = {
-  readonly items: readonly RolloutItem[]
+  readonly envelope: ResponseItemEnvelope
   append?: RolloutAppend
 }
 
@@ -675,14 +675,15 @@ export class Session {
         ? { type: "steered", turnId: active.input.submissionId }
         : notSubmitted(Reason.RequestConflict)
     }
-    await this.#acceptSteering(active, input)
+    if (!(await this.#acceptSteering(active, input)))
+      return notSubmitted(Reason.TurnFinishing)
     active.steeringFingerprints.set(input.submissionId, fingerprint)
     if (preemptsStep(input))
       for (const listener of active.steeringListeners) listener()
     return { type: "steered", turnId: active.input.submissionId }
   }
 
-  async #acceptSteering(active: ActiveTurn, input: TurnInput): Promise<void> {
+  async #acceptSteering(active: ActiveTurn, input: TurnInput): Promise<boolean> {
     const configuration =
       input.modelSelection === undefined
         ? undefined
@@ -703,14 +704,16 @@ export class Session {
         this.#persistThreadMessage(accepted),
       )
     }
-    active.steering.push(input)
-    await receipt
-    if (configuration === undefined) return
+    if (configuration === undefined) {
+      active.steering.push(input)
+      await receipt
+      return true
+    }
+    if (receipt) await receipt
     const selection = input.modelSelection
     if (selection === undefined) {
       throw new Error("Steering configuration requires a model selection.")
     }
-    this.#configuration = structuredClone(configuration)
     await this.#appendRollout([
       {
         type: "turn_context",
@@ -722,6 +725,11 @@ export class Session {
         },
       },
     ])
+    this.#configuration = structuredClone(configuration)
+    // The processor can finish while the model selection is being committed.
+    if (!active.acceptingSteering || active.finishing) return false
+    active.steering.push(input)
+    return true
   }
 
   async #startTurn(input: TurnInput): Promise<TurnInputSubmission> {
@@ -869,7 +877,6 @@ export class Session {
     if (context.turnId !== active.input.submissionId || active.executionStarted)
       throw new Error("Task prepared a mismatched or duplicate Turn context.")
     active.executionStarted = true
-    this.#configuration = structuredClone(context.configuration)
     const input = active.input
     const pending: PendingTurnStart = {
       input,
@@ -899,6 +906,7 @@ export class Session {
     }
     this.#pendingTurnStart = pending
     await this.#recordTurnStart(pending)
+    this.#configuration = structuredClone(context.configuration)
     const message = this.#threadMessages.get(input.submissionId)
     if (message !== undefined) {
       await this.#withContextMutation(() => this.#persistThreadMessage(message))
@@ -1018,7 +1026,7 @@ export class Session {
           ],
         },
       }
-      await this.#appendRollout([
+      const recorded = await this.#appendTerminal([
         { type: "response_item", item: interruption },
         {
           type: "turn_completed",
@@ -1028,8 +1036,7 @@ export class Session {
           ...(active.metrics === undefined ? {} : { metrics: active.metrics }),
         },
       ])
-      this.#contextManager.record([interruption])
-      await this.#flushRollout()
+      if (recorded) this.#contextManager.record([interruption])
       this.#events.send({
         type: "turn.interrupted",
         threadId: this.id,
@@ -1046,7 +1053,7 @@ export class Session {
     if (outcome.type === "failed") {
       const error = kernelErrorFromUnknown(outcome.error)
       const message = error.message
-      await this.#appendRollout([
+      await this.#appendTerminal([
         {
           type: "turn_completed",
           turnId: active.input.submissionId,
@@ -1056,7 +1063,6 @@ export class Session {
           error,
         },
       ])
-      await this.#flushRollout()
       this.#events.send({
         type: "session.error",
         threadId: this.id,
@@ -1081,7 +1087,7 @@ export class Session {
       active.input.submissionId,
       outcome.completion?.answerItemIds,
     )
-    await this.#appendRollout([
+    await this.#appendTerminal([
       {
         type: "turn_completed",
         turnId: active.input.submissionId,
@@ -1096,7 +1102,6 @@ export class Session {
         ...(active.metrics === undefined ? {} : { metrics: active.metrics }),
       },
     ])
-    await this.#flushRollout()
     this.#events.send({
       type: "turn.completed",
       threadId: this.id,
@@ -1218,8 +1223,6 @@ export class Session {
     return { type: "complete" }
   }
 
-  // Ordinary records update history and publish append sequences. Save errors
-  // are observable diagnostics; these operations do not promise a durable flush.
   async recordInitialInput(execution: ExecutionContext): Promise<void> {
     const active = this.#requireExecution(execution)
 
@@ -1240,8 +1243,6 @@ export class Session {
       const items: readonly RolloutItem[] = [
         { type: "response_item", item: inputItem },
       ]
-      this.#contextManager.record([inputItem])
-      active.inputRecorded = true
       let append: RolloutAppend
       try {
         append = await this.#store.appendItems(this.id, items)
@@ -1260,26 +1261,24 @@ export class Session {
               : { throughSeq: existing.seq + 1, records: [existing] }
         } catch (recoveryError) {
           this.#reportPersistenceError(recoveryError)
-          this.#events.send({
-            type: "runtime.warning",
-            threadId: this.id,
-            turnId: active.input.submissionId,
-            message: "Failed to save the accepted user input.",
-          })
-          return
+          throw recoveryError
         }
       }
       try {
         await this.#store.persistThread(this.id, PersistContext.TurnStart)
       } catch (error) {
         this.#reportPersistenceError(error)
-        this.#events.send({
-          type: "runtime.warning",
-          threadId: this.id,
-          turnId: active.input.submissionId,
-          message: "Failed to save the accepted user input.",
-        })
+        // Publishing a staged thread is idempotent. Retry publication once
+        // without appending a second copy of the accepted input.
+        try {
+          await this.#store.persistThread(this.id, PersistContext.TurnStart)
+        } catch (recoveryError) {
+          this.#reportPersistenceError(recoveryError)
+          throw recoveryError
+        }
       }
+      this.#contextManager.record([inputItem])
+      active.inputRecorded = true
       this.#events.send({
         type: "rollout.appended",
         threadId: this.id,
@@ -1671,10 +1670,6 @@ export class Session {
 
     await this.#withContextMutation(async () => {
       this.#requireExecution(execution)
-      if (items.length > 0) {
-        this.#contextManager.record(items)
-      }
-      this.#contextManager.setWorldStateBaseline(update.snapshot)
       await this.#appendRollout([
         ...items.map((item): RolloutItem => ({ type: "response_item", item })),
         {
@@ -1684,6 +1679,8 @@ export class Session {
           state: update.state,
         },
       ])
+      if (items.length > 0) this.#contextManager.record(items)
+      this.#contextManager.setWorldStateBaseline(update.snapshot)
       this.#notifyExecution(execution, {
         type: "world_state",
         snapshot: update.snapshot,
@@ -1778,24 +1775,50 @@ export class Session {
   }
 
   async #appendRollout(items: readonly RolloutItem[]): Promise<void> {
+    let append: RolloutAppend
     try {
-      const append = await this.#store.appendItems(this.id, items)
+      append = await this.#store.appendItems(this.id, items)
+    } catch (error) {
+      this.#reportPersistenceError(error)
+      if (
+        items.some(
+          (entry) =>
+            entry.type === "item_completed" && "toolCallId" in entry.item,
+        )
+      )
+        throw new Error(
+          "Could not save the tool result. The action may already have taken effect. Check its state before retrying.",
+          { cause: error },
+        )
+      throw error
+    }
+    this.#events.send({
+      type: "rollout.appended",
+      threadId: this.id,
+      ...append,
+    })
+  }
+
+  // The live terminal must release the turn even when its journal is unavailable.
+  async #appendTerminal(items: readonly RolloutItem[]): Promise<boolean> {
+    let append: RolloutAppend | undefined
+    try {
+      append = await this.#store.appendItems(this.id, items)
+    } catch (error) {
+      this.#reportPersistenceError(error)
+    }
+    if (append)
       this.#events.send({
         type: "rollout.appended",
         threadId: this.id,
         ...append,
       })
-    } catch (error) {
-      this.#reportPersistenceError(error)
-    }
-  }
-
-  async #flushRollout(): Promise<void> {
     try {
       await this.#store.flushThread(this.id)
     } catch (error) {
       this.#reportPersistenceError(error)
     }
+    return append !== undefined
   }
 
   async #shutdownPersistence(): Promise<void> {
@@ -1892,22 +1915,21 @@ export class Session {
             submissionMetadata: { source: "agent", purpose: "message" },
             item: { role: "user", content: [{ type: "text", text }] },
           }
-          const items: readonly RolloutItem[] = [
-            { type: "agent_message", messageId, item: envelope },
-          ]
-          const append = this.#store.appendItems(this.id, items)
-          accepted = { items }
+          accepted = { envelope }
           this.#acceptedAgentMessages.set(messageId, accepted)
-          this.#contextManager.record([envelope])
           try {
-            accepted.append = await append
+            accepted.append = await this.#store.appendItems(this.id, [
+              { type: "agent_message", messageId, item: envelope },
+            ])
           } catch {
             // The batch may already be in the writer's retry buffer. Persist
             // it before acknowledging an out-of-band agent message.
             await this.#store.persistThread(this.id, PersistContext.TurnStart)
           }
+          // A committed append must survive compaction even when the delivery
+          // fence fails and the sender retries the same ID.
+          if (accepted.append) this.#contextManager.record([envelope])
         }
-        await this.#store.flushThread(this.id)
         if (accepted.append === undefined) {
           await this.#store.persistThread(this.id, PersistContext.TurnStart)
           const stored = await this.#store.readThread(this.id)
@@ -1919,26 +1941,24 @@ export class Session {
           if (record !== undefined)
             accepted.append = { throughSeq: record.seq + 1, records: [record] }
           else {
-            accepted.append = await this.#store.appendItems(
-              this.id,
-              accepted.items,
-            )
-            await this.#store.flushThread(this.id)
+            accepted.append = await this.#store.appendItems(this.id, [
+              { type: "agent_message", messageId, item: accepted.envelope },
+            ])
           }
+          this.#contextManager.record([accepted.envelope])
         }
+        await this.#store.flushThread(this.id)
       } catch (error) {
         this.#reportPersistenceError(error)
         throw error
       }
       this.#acceptedAgentMessages.delete(messageId)
       this.#receivedAgentMessageIds.add(messageId)
-      if (accepted.append !== undefined) {
-        this.#events.send({
-          type: "rollout.appended",
-          threadId: this.id,
-          ...accepted.append,
-        })
-      }
+      this.#events.send({
+        type: "rollout.appended",
+        threadId: this.id,
+        ...accepted.append,
+      })
     })
   }
 

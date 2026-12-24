@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process"
 import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AgentThread } from "../../src/core/agent-thread.ts"
 import { createRolloutAssets } from "../../src/core/rollout-assets.ts"
@@ -52,6 +53,52 @@ afterEach(async () => {
 })
 
 describe("durable Turn execution contracts", () => {
+  it.each([
+    "assistant",
+    "tool",
+  ] as const)("stops at a rejected %s journal entry without dispatching or repeating an unrecorded action", async (role) => {
+    const provider = createFauxProvider([
+      {
+        stopReason: ModelStopReason.ToolUse,
+        content: [{ type: "tool_call", id: "change", name: "save", input: {} }],
+      },
+      { content: [{ type: "text", text: "unexpected continuation" }] },
+    ])
+    const effects: string[] = []
+    const runtime = await createRuntime(provider.stream, [
+      {
+        ...tool("save"),
+        effect: "mutate",
+        async execute() {
+          effects.push("saved")
+          return { ok: true, content: "saved", output: "saved" }
+        },
+      },
+    ])
+    using db = new DatabaseSync(join(runtime.root, "sessions.sqlite"))
+    db.exec(`CREATE TRIGGER fail_record BEFORE INSERT ON session_events
+        WHEN NEW.event_type = 'response_item' AND json_extract(NEW.payload, '$.item.item.role') = '${role}'
+        BEGIN SELECT RAISE(ABORT, 'journal write failed'); END`)
+    const thread = await runtime.createThread()
+    await thread.startIfIdle(input("apply", "write_failure"))
+    const events = await throughTerminal(thread)
+    expect(events.at(-1)?.type).toBe("turn.failed")
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "session.error",
+        operation: "persistence",
+      }),
+    )
+    expect(provider.callCount).toBe(1)
+    const history = thread.snapshot().context.history
+    expect(history.some((item) => item.item.role === role)).toBe(false)
+    await runtime.manager.shutdown()
+    const reopened = await createRuntime(provider.stream)
+    const resumed = await reopened.manager.resumeThread(thread.id)
+    expect(resumed?.snapshot().context.history).toEqual(history)
+    expect(effects).toEqual(role === "tool" ? ["saved"] : [])
+  })
+
   it("appends screenshots without rewriting any previous model input or losing the originals", async () => {
     const screenshotCalls = [
       "first",
