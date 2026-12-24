@@ -1,13 +1,11 @@
 import type {
   GitDiffResponse,
-  GitPullRequestsResponse,
   GitStatusResponse,
   WorkspaceFindFilesResponse,
   WorkspaceGitEntry,
   WorkspaceGitInfo,
   WorkspaceGitStats,
   WorkspaceListResponse,
-  WorkspacePullRequest,
   WorkspaceReadForEditResponse,
   WorkspaceReadMediaResponse,
   WorkspaceReadResponse,
@@ -16,14 +14,12 @@ import type {
 
 export type {
   GitDiffResponse,
-  GitPullRequestsResponse,
   GitStatusResponse,
   WorkspaceFindFilesResponse,
   WorkspaceGitEntry,
   WorkspaceGitInfo,
   WorkspaceGitStats,
   WorkspaceListResponse,
-  WorkspacePullRequest,
   WorkspaceReadForEditResponse,
   WorkspaceReadMediaResponse,
   WorkspaceReadResponse,
@@ -622,102 +618,6 @@ export async function readWorkspaceGitInfo(input: {
     ...(origin.code === 0 ? { originUrl: origin.text.trimEnd() } : {}),
   }
   return Object.keys(info).length === 0 ? undefined : info
-}
-
-export async function readWorkspacePullRequests(input: {
-  cwd: string
-  branch: string
-}): Promise<GitPullRequestsResponse> {
-  const cwd = await workspaceRoot(input.cwd)
-  if (input.branch.length === 0 || input.branch.includes("\0")) {
-    throw new WorkspaceError("branch is required.")
-  }
-  const environment = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
-  )
-  try {
-    const result = await executeFile(
-      "gh",
-      [
-        "pr",
-        "list",
-        "--state",
-        "all",
-        "--head",
-        input.branch,
-        "--limit",
-        "50",
-        "--json",
-        "number,title,state,isDraft,url,headRefName,updatedAt",
-      ],
-      {
-        cwd,
-        encoding: "utf8",
-        maxBuffer: MAX_GIT_BYTES,
-        timeout: 10_000,
-        env: {
-          ...environment,
-          GH_PROMPT_DISABLED: "1",
-          GIT_TERMINAL_PROMPT: "0",
-        },
-      },
-    )
-    return {
-      available: true,
-      pullRequests: parsePullRequests(result.stdout),
-    }
-  } catch {
-    return { available: false, reason: "unavailable" }
-  }
-}
-
-function parsePullRequests(value: string): readonly WorkspacePullRequest[] {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(value)
-  } catch {
-    throw new WorkspaceError("GitHub CLI returned invalid PR data.", "conflict")
-  }
-  if (!Array.isArray(parsed)) {
-    throw new WorkspaceError("GitHub CLI returned invalid PR data.", "conflict")
-  }
-  return parsed.map((entry) => {
-    if (
-      typeof entry !== "object" ||
-      entry === null ||
-      !("number" in entry) ||
-      typeof entry.number !== "number" ||
-      !Number.isSafeInteger(entry.number) ||
-      !("title" in entry) ||
-      typeof entry.title !== "string" ||
-      !("state" in entry) ||
-      (entry.state !== "OPEN" &&
-        entry.state !== "CLOSED" &&
-        entry.state !== "MERGED") ||
-      !("isDraft" in entry) ||
-      typeof entry.isDraft !== "boolean" ||
-      !("url" in entry) ||
-      typeof entry.url !== "string" ||
-      !("headRefName" in entry) ||
-      typeof entry.headRefName !== "string" ||
-      !("updatedAt" in entry) ||
-      typeof entry.updatedAt !== "string"
-    ) {
-      throw new WorkspaceError(
-        "GitHub CLI returned invalid PR data.",
-        "conflict",
-      )
-    }
-    return {
-      number: entry.number,
-      title: entry.title,
-      state: entry.state,
-      isDraft: entry.isDraft,
-      url: entry.url,
-      headRefName: entry.headRefName,
-      updatedAt: entry.updatedAt,
-    }
-  })
 }
 
 export async function readWorkspaceGitDiff(input: {
