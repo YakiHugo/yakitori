@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util"
-import { createAppRpcClient } from "../src/gui/lib/rpc-client.ts"
 import type { ApiServerDiagnostics } from "../src/protocol/application.ts"
+import { createAppRpcClient } from "../src/shared/rpc-client.ts"
 import { rpcReport } from "../src/shared/rpc-report.ts"
 
 function display({ gauges, rpc }: ApiServerDiagnostics) {
@@ -54,6 +54,8 @@ const client = createAppRpcClient({
   apiBase,
   clientName: "yakitori-rpc-stats",
   experimentalApi: true,
+  reconnect: false,
+  unrefTimers: true,
 })
 try {
   const diagnostics = await client.request("server/diagnostics", {})
