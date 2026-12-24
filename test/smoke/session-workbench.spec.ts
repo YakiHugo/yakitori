@@ -618,9 +618,6 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
       .click()
     const side = page.locator("[data-side-chat-id]")
     await expect(side.getByText("The ACP fixture is ready.")).toBeVisible()
-    await expect(
-      side.getByRole("navigation", { name: "Conversation messages" }),
-    ).toHaveCount(0)
     await side.getByText("The ACP fixture is ready.").click()
     await page.keyboard.press("ControlOrMeta+f")
     const sideFind = side.getByRole("searchbox", {
@@ -653,6 +650,27 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
     await expect(
       parentRow.getByRole("status", { name: "Unread result" }),
     ).toHaveCount(0)
+    await client.request("engineSession/send", {
+      sessionId: child.id,
+      requestId: "workbench-side-followup",
+      text: "follow-up navigation check",
+    })
+    await expect(side.getByText("follow-up navigation check")).toBeVisible()
+    const sideNavigation = side.getByRole("navigation", {
+      name: "Conversation messages",
+    })
+    // Narrow docked side chats stay clear of the rail until there is room.
+    await expect(sideNavigation).toHaveCount(0)
+    await page
+      .getByRole("button", { name: "Expand workspace", exact: true })
+      .click()
+    await expect(sideNavigation).toBeVisible()
+    await expect(sideNavigation.locator(".conversation-marker")).toHaveCount(2)
+    await sideNavigation.locator(".conversation-marker").first().click()
+    await page
+      .getByRole("button", { name: "Restore workspace size", exact: true })
+      .click()
+    await expect(sideNavigation).toHaveCount(0)
     await page
       .getByRole("tablist", { name: "Workspace views" })
       .getByRole("tab", { selected: true })
@@ -663,8 +681,16 @@ test("updates a visible ACP parent when a side chat completes and promotes the c
 
     await expect(childRow).toHaveCount(1)
     await expect(
-      page.getByRole("main").getByText("The ACP fixture is ready."),
+      page
+        .getByRole("main")
+        .getByRole("region", { name: "Engine conversation" })
+        .getByText("The ACP fixture is ready."),
     ).toBeVisible()
+    const mainNavigation = page
+      .getByRole("main")
+      .getByRole("navigation", { name: "Conversation messages" })
+    await expect(mainNavigation).toBeVisible()
+    await expect(mainNavigation.locator(".conversation-marker")).toHaveCount(2)
     expect(
       (
         await client.request("workbench/list", { projectId: project.id })
