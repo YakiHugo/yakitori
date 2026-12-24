@@ -1350,6 +1350,7 @@ async function executeTurnModelLoop(
       const dispatchedCallIds = new Set<string>()
       const startCalls = (calls: readonly ModelToolCallBlock[]) => {
         if (calls.length === 0) return
+        throwIfAborted(samplingAbort.signal)
         const modelCallId = attempt.origin.callId
         for (const call of calls) {
           if (dispatchedCallIds.has(call.id))
@@ -1549,7 +1550,12 @@ async function executeTurnModelLoop(
                     ),
                     previous,
                   ),
-              )
+              ).catch((error: unknown) => {
+                // Stop sampling and queued starts before the iterator drains
+                // other in-flight effects. The turn still owns their cleanup.
+                samplingAbort.abort()
+                throw error
+              })
               repeatedTools.observe(
                 item.name,
                 item.input,
@@ -1566,7 +1572,10 @@ async function executeTurnModelLoop(
           })
         const outcome = work.then(
           () => ({ status: "fulfilled" as const, value: undefined }),
-          (reason: unknown) => ({ status: "rejected" as const, reason }),
+          (reason: unknown) => {
+            samplingAbort.abort()
+            return { status: "rejected" as const, reason }
+          },
         )
         pendingTools.push(outcome)
         drained = outcome.then(() => {})
