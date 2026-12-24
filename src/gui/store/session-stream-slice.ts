@@ -55,7 +55,7 @@ export function createSessionStream(context: SessionContext) {
     isCurrentHistory,
     isCurrentSelection,
     pendingCancellations,
-    projectQueuedInputs,
+    refreshQueue,
     queueReads,
     reconcileRecoveredInput,
     reconcileRecoveryRollout,
@@ -485,42 +485,22 @@ export function createSessionStream(context: SessionContext) {
                   checkedRequestIds,
                 )
               }
-              let queuedRequestIds = new Set<string>()
-              try {
-                const revision = ++queueReads.revision
-                const queue = await getAppRpcClient(get().apiBase).request(
-                  "session/queue/list",
-                  { sessionId: selection.sessionId },
-                )
-                if (!isCurrentSelection(selection)) return
-                if (revision === queueReads.revision)
-                  projectQueuedInputs(queue.items)
-                queuedRequestIds = new Set(
-                  queue.items.map((item) => item.input.submissionId),
-                )
-                for (const item of queue.items) {
-                  const pending = inputRecoveryMemory.readAdmissionByRequestId(
-                    get().apiBase,
-                    selection.sessionId,
-                    item.input.submissionId,
-                  )
-                  if (pending)
-                    recordPromotedContent(pending.content, item.input.content)
-                }
-              } catch {
-                // A failed queue lookup leaves the in-memory snapshot available
-                // for retry. Restoring it favors recovery over deduplication.
+              // Queue notifications can supersede replay. Only decide which
+              // drafts remain unconfirmed after the newest read has settled.
+              let read = refreshQueue(selection, "replay")
+              for (;;) {
+                await read
+                if (!isCurrentSelection(selection) || get().stream !== source)
+                  return
+                if (!queueReads.latest || queueReads.latest === read) break
+                read = queueReads.latest
               }
-              if (!isCurrentSelection(selection)) return
               const execution = get().execution
               for (const admission of inputRecoveryMemory.listAdmissionsForSession(
                 get().apiBase,
                 selection.sessionId,
               )) {
-                if (
-                  execution.admittedRequestIds[admission.requestId] ||
-                  queuedRequestIds.has(admission.requestId)
-                ) {
+                if (execution.admittedRequestIds[admission.requestId]) {
                   confirmAdmissionRequest(admission.requestId)
                   if (admission.restored)
                     reconcileRecoveredInput(
