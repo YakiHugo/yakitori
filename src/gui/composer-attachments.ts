@@ -185,12 +185,8 @@ export async function discardDraftAttachments(
   // owns those staging files until the server confirms or rejects delivery.
   const pendingFiles = new Set(
     inputRecoveryMemory
-      .listAdmissionsForApiBase(apiBase)
-      .flatMap((admission) =>
-        admission.content.attachments.map((attachment) =>
-          assetSourceKey(attachment.file),
-        ),
-      ),
+      .pendingAttachments(apiBase)
+      .map((attachment) => assetSourceKey(attachment.file)),
   )
   const discarded = attachments.filter(
     (attachment) => !pendingFiles.has(assetSourceKey(attachment.file)),

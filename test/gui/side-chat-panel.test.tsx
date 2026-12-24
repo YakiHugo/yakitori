@@ -12,6 +12,7 @@ import { StrictMode } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SideChatPanel } from "../../src/gui/components/side-chat-panel.tsx"
 import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
+import { inputRecoveryMemory } from "../../src/gui/input-recovery-memory.ts"
 import {
   ApiRequestError,
   type SessionStreamHandlers,
@@ -234,6 +235,9 @@ it("keeps the side draft on overload and protects a prior lost send across retri
   expect(await screen.findByText(/server is busy/)).toBeTruthy()
   await send()
   expect(await screen.findByText(/Connection lost/)).toBeTruthy()
+  expect(
+    inputRecoveryMemory.listAdmissionsForApiBase("http://api.test"),
+  ).toEqual([])
   await send()
   expect(await screen.findByText(/server is busy/)).toBeTruthy()
   await send()

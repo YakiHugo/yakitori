@@ -124,6 +124,10 @@ export function useSideChatSubmission({
     if (!anchor.current && !observedAnchor.current) captureAnchor()
     return () => {
       mounted.current = false
+      if (!submitting.current && attempt.current) {
+        inputRecoveryMemory.acknowledgeAdmission(attempt.current)
+        attempt.current = undefined
+      }
     }
   }, [captureAnchor])
   const finish = (request: PendingAdmission) => {
@@ -225,6 +229,7 @@ export function useSideChatSubmission({
         inputRecoveryMemory.acknowledgeAdmission(attempt.current)
       attempt.current = inputRecoveryMemory.reserveAdmission({
         apiBase,
+        sideTabId: tab.id,
         sessionId: sessionId ?? draftId.current,
         content,
         ...(selectedModel ? { modelSelection: selectedModel } : {}),
@@ -377,6 +382,8 @@ export function useSideChatSubmission({
     } finally {
       submitting.current = false
       if (mounted.current) setPending(false)
+      else if (attempt.current === request)
+        inputRecoveryMemory.acknowledgeAdmission(request)
     }
   }
   const autoSubmit = useEffectEvent(() => {
