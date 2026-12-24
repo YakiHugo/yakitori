@@ -1,7 +1,5 @@
 import type { ApiSessionDetail } from "../../protocol/application.ts"
 import type { AppSessionEventEnvelope } from "../../protocol/events.ts"
-import type { ContextTokens } from "../../protocol/execution-view.ts"
-import type { LiveSessionSnapshot } from "../../protocol/rpc-methods.ts"
 import type {
   SessionTurnSummary,
   SessionTurnsResponse,
@@ -15,14 +13,9 @@ import {
   prependExecutionState,
   reduceExecutionView,
 } from "../../shared/execution-view.ts"
+import type { SessionStreamSnapshot } from "../../shared/rpc-client.ts"
 
-export type SessionStreamSnapshot = Readonly<{
-  session: ApiSessionDetail
-  completedTurns: readonly SessionTurnSummary[]
-  activeTurn?: NonNullable<LiveSessionSnapshot["activeTurn"]>
-  historyBefore?: number
-  contextTokens?: ContextTokens
-}>
+export type { SessionStreamSnapshot }
 
 export function applyDurableSessionDetail(
   session: ApiSessionDetail,

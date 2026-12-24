@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   ApiRequestError,
   createAppRpcClient,
+  type RpcTransport,
+  rpcUrl,
   type SessionStreamHandlers,
 } from "../../src/gui/lib/rpc-client.ts"
 
@@ -813,5 +815,85 @@ it.each([
   expect(
     socket.sentFrames().filter((frame) => frame.method === method),
   ).toHaveLength(1)
+  client.close()
+})
+
+it("preserves wss:// and rejects unsupported protocols in rpcUrl", () => {
+  expect(rpcUrl("http://127.0.0.1:4141")).toBe("ws://127.0.0.1:4141/rpc")
+  expect(rpcUrl("ws://127.0.0.1:4141")).toBe("ws://127.0.0.1:4141/rpc")
+  expect(rpcUrl("https://example.test")).toBe("wss://example.test/rpc")
+  expect(rpcUrl("wss://example.test")).toBe("wss://example.test/rpc")
+  expect(() => rpcUrl("ftp://example.test")).toThrow(ApiRequestError)
+})
+
+it("stops reconnecting and terminates streams when reconnect is disabled", async () => {
+  vi.useFakeTimers()
+  const client = createAppRpcClient({
+    apiBase: "http://api.test",
+    reconnect: false,
+    requestTimeoutMs: 500,
+  })
+  const onError = vi.fn()
+  const onDisconnected = vi.fn()
+  client.openSessionStream("session_1", 0, {
+    onSnapshot: vi.fn(),
+    onEvent: vi.fn(),
+    onTransient: vi.fn(),
+    onReady: vi.fn(),
+    onDisconnected,
+    onError,
+  })
+  const socket = completeHandshake(FakeWebSocket.instances[0])
+  await flushMicrotasks()
+  await replyLiveView(socket, 1, 1)
+  socket.emitClose()
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(FakeWebSocket.instances).toHaveLength(1)
+  expect(onDisconnected).toHaveBeenCalledOnce()
+  expect(onError).toHaveBeenCalledOnce()
+  client.close()
+})
+
+it("supports injected non-WebSocket transports and validates initialize responses", async () => {
+  let onMessageListener: ((text: string) => void) | undefined
+  const sent: string[] = []
+  const transport: RpcTransport = {
+    isOpen: true,
+    send(text) {
+      sent.push(text)
+      const frame = JSON.parse(text) as { id: number; method: string }
+      if (frame.method === "initialize") {
+        onMessageListener?.(
+          JSON.stringify({
+            id: frame.id,
+            result: {
+              userAgent: "yakitori/0.0.0",
+              platformFamily: "unix",
+              platformOs: "darwin",
+            },
+          }),
+        )
+      } else if (frame.method === "server/ping") {
+        onMessageListener?.(JSON.stringify({ id: frame.id, result: {} }))
+      }
+    },
+    close: vi.fn(),
+    onOpen: vi.fn(),
+    onMessage(listener) {
+      onMessageListener = listener
+    },
+    onError: vi.fn(),
+    onClose: vi.fn(),
+  }
+  const client = createAppRpcClient({
+    openTransport: () => transport,
+    reconnect: false,
+    heartbeat: false,
+  })
+  const info = await client.connect()
+  expect(info.platformOs).toBe("darwin")
+  expect(client.serverInfo?.platformOs).toBe("darwin")
+  await expect(client.request("server/ping", {})).resolves.toEqual({})
+  expect(sent).toHaveLength(2)
   client.close()
 })
