@@ -93,36 +93,33 @@ extension Computer {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         var baseline: Data?
         var monitor: AXChanges?
-        var latest: [String: Any]?
         while true {
             try Task.checkCancellation()
-            do { latest = try await observe(target) }
+            let sample: (data: [String: Any], jpeg: Data?, changes: [String: Any]?)
+            do { sample = try await sampleObservation(target) }
             catch let error as ComputerFailure where error.code == "stale_snapshot" {
                 if ProcessInfo.processInfo.systemUptime >= deadline { throw error }
                 try await Task.sleep(nanoseconds: 30_000_000)
                 continue
             }
-            guard let current = lastObservation, var data = latest?["structuredContent"] as? [String: Any] else { preconditionFailure("Observation must store its snapshot") }
+            guard let current = lastObservation else { preconditionFailure("Observation must store its snapshot") }
             let matched: Bool
             if change {
                 // Notifications catch short-lived AX transitions; sampled AX and
                 // pixels cover providers/canvases that emit no AX notifications.
                 var fingerprint = try JSONSerialization.data(withJSONObject: current.rows, options: [.sortedKeys])
-                if let image = (latest?["content"] as? [[String: Any]])?.first(where: { $0["type"] as? String == "image" })?["data"] as? String {
-                    fingerprint.append(contentsOf: SHA256.hash(data: Data(image.utf8)))
+                if let jpeg = sample.jpeg {
+                    fingerprint.append(contentsOf: SHA256.hash(data: jpeg))
                 }
                 matched = monitor?.changed == true || baseline.map { $0 != fingerprint } == true
                 if baseline == nil { baseline = fingerprint; monitor = AXChanges(snapshot: current) }
             } else { matched = expectation!.satisfied(by: current) }
             let expired = ProcessInfo.processInfo.systemUptime >= deadline
             if matched || expired {
+                var data = sample.data
                 data[change ? "changed" : "matched"] = matched
                 data["timed_out"] = !matched
-                var result = latest!
-                result["structuredContent"] = data
-                let text = try self.result(data)["content"] as! [[String: Any]]
-                result["content"] = text + ((latest?["content"] as? [[String: Any]]) ?? []).filter { $0["type"] as? String == "image" }
-                return result
+                return try result(data, screenshotJPEG: sample.jpeg)
             }
             try await Task.sleep(nanoseconds: 50_000_000)
         }
