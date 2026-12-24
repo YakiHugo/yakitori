@@ -7,7 +7,6 @@ import {
   isTurnCompletedEvent,
 } from "../../protocol/event-validation.ts"
 import type { AppSessionEventEnvelope } from "../../protocol/events.ts"
-import type { LiveSessionEvent } from "../../protocol/live-events.ts"
 import {
   appendTurnActivityPage,
   createExecutionViewState,
@@ -19,18 +18,14 @@ import {
   inputRecoveryMemory,
   UNCONFIRMED_INPUT_NOTICE,
 } from "../input-recovery-memory.ts"
+import { getAppRpcClient, type SessionStream } from "../lib/rpc-client.ts"
 import {
-  ApiRequestError,
-  getAppRpcClient,
-  type SessionStream,
-} from "../lib/rpc-client.ts"
-import {
-  applyDurableSessionDetail,
   hydrateSessionExecution,
   prependSessionTurns,
-  reduceSessionExecution,
+  reduceSessionStream,
   sessionDisplayEvents,
-  turnHistoryPage,
+  readEarlierTurns,
+  readTurnActivity,
 } from "../lib/session-turn-history.ts"
 import type { RetainedSessionStream } from "./background-session-streams.ts"
 import { persistModelSelections } from "./session-composer-slice.ts"
@@ -81,18 +76,11 @@ export function createSessionStream(context: SessionContext) {
     if (!selection || before === undefined || rolloutId === undefined) return
     const cached = get().streamCache.earlierHistoryPage
     if (cached && isCurrentEarlierPage(cached)) return cached
-    const response = getAppRpcClient(selection.apiBase)
-      .request("session/turns/list", {
-        sessionId: selection.sessionId,
-        rolloutId,
-        before,
-        view: "summary",
-      })
-      .then((history) => {
-        if (history.view !== "summary")
-          throw new ApiRequestError("Expected a Turn summary page.")
-        return turnHistoryPage(history)
-      })
+    const response = readEarlierTurns(getAppRpcClient(selection.apiBase), {
+      sessionId: selection.sessionId,
+      rolloutId,
+      before,
+    })
     const page = {
       selection,
       rolloutId,
@@ -531,18 +519,15 @@ export function createSessionStream(context: SessionContext) {
               if (parked === undefined || event.seq <= parked.execution.lastSeq)
                 return
               reconcileAdmissionEvent(event)
-              const execution = reduceSessionExecution(parked.execution, {
-                type: "durable",
-                event,
-              })
-              const session = applyDurableSessionDetail(
-                parked.selectedSession,
-                event,
-              )
+              const { session: selectedSession, execution } =
+                reduceSessionStream(parked.selectedSession, parked.execution, {
+                  type: "durable",
+                  event,
+                })
               get().streamCache.executionViews.set(viewKey, {
                 ...parked,
                 execution,
-                selectedSession: session,
+                selectedSession,
               })
               if (isTurnCompletedEvent(event)) {
                 authoritativeTurns.set(
@@ -565,7 +550,7 @@ export function createSessionStream(context: SessionContext) {
               sidebarStore.setState((sidebar) => ({
                 sessionsByProject: updateSessionSummaryInLists(
                   sidebar.sessionsByProject,
-                  session,
+                  selectedSession,
                 ),
               }))
               return
@@ -574,23 +559,18 @@ export function createSessionStream(context: SessionContext) {
             reconcileAdmissionEvent(event)
             const questionsBeforeEvent = get().execution
             set((state) => {
-              const selectedSession = applyDurableSessionDetail(
-                state.selectedSession,
-                event,
-              )
+              const { session: selectedSession, execution } =
+                reduceSessionStream(state.selectedSession, state.execution, {
+                  type: "durable",
+                  event,
+                })
               sidebarStore.setState({
                 sessionsByProject: updateSessionSummaryInLists(
                   sidebarStore.getState().sessionsByProject,
                   selectedSession,
                 ),
               })
-              return {
-                selectedSession,
-                execution: reduceSessionExecution(state.execution, {
-                  type: "durable",
-                  event,
-                }),
-              }
+              return { selectedSession, execution }
             })
             if (isTurnCompletedEvent(event)) {
               authoritativeTurns.set(
@@ -615,14 +595,11 @@ export function createSessionStream(context: SessionContext) {
             if (get().stream !== source || !isCurrentSelection(selection)) {
               const parked = parkedView(source)
               if (parked === undefined) return
-              const execution = reduceExecutionView(parked.execution, {
-                type: "transient",
-                event,
-              })
-              const selectedSession = applyTransientSessionDetail(
-                parked.selectedSession,
-                event,
-              )
+              const { session: selectedSession, execution } =
+                reduceSessionStream(parked.selectedSession, parked.execution, {
+                  type: "transient",
+                  event,
+                })
               get().streamCache.executionViews.set(viewKey, {
                 ...parked,
                 execution,
@@ -634,23 +611,24 @@ export function createSessionStream(context: SessionContext) {
               return
             }
             const questionsBeforeEvent = get().execution
-            set((state) => ({
-              selectedSession: applyTransientSessionDetail(
-                state.selectedSession,
-                event,
-              ),
-              execution: reduceExecutionView(state.execution, {
-                type: "transient",
-                event,
-              }),
-              ...(event.type === "runtime.warning" &&
-              event.code !== "model.retry"
-                ? { message: event.message, messageKind: "warning" as const }
-                : event.type === "session.error" &&
-                    event.operation !== "turn_input"
-                  ? { message: event.message, messageKind: "error" as const }
-                  : {}),
-            }))
+            set((state) => {
+              const { session: selectedSession, execution } =
+                reduceSessionStream(state.selectedSession, state.execution, {
+                  type: "transient",
+                  event,
+                })
+              return {
+                selectedSession,
+                execution,
+                ...(event.type === "runtime.warning" &&
+                event.code !== "model.retry"
+                  ? { message: event.message, messageKind: "warning" as const }
+                  : event.type === "session.error" &&
+                      event.operation !== "turn_input"
+                    ? { message: event.message, messageKind: "error" as const }
+                    : {}),
+              }
+            })
             if (event.type === "turn.finished")
               restoreQuestionDrafts(selection.sessionId, questionsBeforeEvent)
           },
@@ -794,13 +772,12 @@ export function createSessionStream(context: SessionContext) {
       const key = JSON.stringify([selection.revision, rolloutId, turnId])
       const ongoing = activityLoads.get(key)
       if (ongoing) return ongoing
-      const request = getAppRpcClient(selection.apiBase)
-        .request("session/turn/activity", {
-          sessionId: selection.sessionId,
-          rolloutId,
-          turnId,
-          ...(before === "unloaded" ? {} : { before }),
-        })
+      const request = readTurnActivity(getAppRpcClient(selection.apiBase), {
+        sessionId: selection.sessionId,
+        rolloutId,
+        turnId,
+        before,
+      })
         .then((page) => {
           if (
             !isCurrentSelection(selection) ||
@@ -808,12 +785,6 @@ export function createSessionStream(context: SessionContext) {
             get().execution.deferredTurnActivity[turnId] !== before
           )
             return
-          if (
-            before !== "unloaded" &&
-            page.nextBefore !== undefined &&
-            page.nextBefore >= before
-          )
-            throw new ApiRequestError("Earlier activity did not advance.")
           set((current) => ({
             execution: appendTurnActivityPage(
               current.execution,
@@ -833,7 +804,7 @@ export function createSessionStream(context: SessionContext) {
     loadEarlierHistory: async (options) => {
       const page = readEarlierHistory()
       if (!page) return false
-      const { selection, before } = page
+      const { selection } = page
       const sessionId = selection.sessionId
       const key = `history:${sessionId}`
       const loading = get().streamCache.earlierHistoryLoads.get(sessionId)
@@ -845,12 +816,6 @@ export function createSessionStream(context: SessionContext) {
       try {
         const response = await page.response
         if (!isCurrentEarlierPage(page)) return false
-        if (
-          response.historyBefore !== undefined &&
-          response.historyBefore >= before
-        ) {
-          throw new ApiRequestError("Earlier history did not advance.")
-        }
         options?.beforePrepend?.()
         if (!isCurrentEarlierPage(page)) return false
         if (get().streamCache.earlierHistoryPage === page)
@@ -919,17 +884,6 @@ export function createSessionStream(context: SessionContext) {
       runningSessionIds = active
     },
   }
-}
-function applyTransientSessionDetail(
-  session: ApiSessionDetail | undefined,
-  event: LiveSessionEvent,
-): ApiSessionDetail | undefined {
-  if (session === undefined || event.sessionId !== session.id) return session
-  if (event.type === "turn.finished" && event.turnId === session.activeTurnId) {
-    const { activeTurnId: _, ...withoutActiveTurn } = session
-    return { ...withoutActiveTurn, active: false }
-  }
-  return session
 }
 
 // Both sides are Object.is-stable when no summary field would change, so

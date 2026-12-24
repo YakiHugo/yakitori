@@ -26,7 +26,8 @@ import {
   hydrateSessionExecution,
   prependSessionTurns,
   reduceSessionExecution,
-  turnHistoryPage,
+  readEarlierTurns,
+  readTurnActivity,
 } from "../lib/session-turn-history.ts"
 import { openUrlTarget } from "../lib/open-resource.ts"
 import { type AppRpcClient, createAppRpcClient } from "../lib/rpc-client.ts"
@@ -190,16 +191,12 @@ function ChildTrace({
     setLoadingEarlier(true)
     setHistoryError(undefined)
     try {
-      const history = await client.request("session/turns/list", {
+      const page = await readEarlierTurns(client, {
         sessionId,
         rolloutId,
         before: historyBefore,
-        view: "summary",
       })
       if (!isCurrent()) return
-      if (history.view !== "summary")
-        throw new Error("Expected a Turn summary page.")
-      const page = turnHistoryPage(history)
       executionRef.current = prependSessionTurns(
         executionRef.current,
         page.turns,
@@ -228,13 +225,17 @@ function ChildTrace({
       clientRef.current === client && historyEpoch.current === epoch
     setHistoryError(undefined)
     try {
-      const page = await client.request("session/turn/activity", {
+      const page = await readTurnActivity(client, {
         sessionId,
         rolloutId,
         turnId,
-        ...(typeof before === "number" ? { before } : {}),
+        before,
       })
-      if (!isCurrent()) return
+      if (
+        !isCurrent() ||
+        executionRef.current.deferredTurnActivity[turnId] !== before
+      )
+        return
       executionRef.current = appendTurnActivityPage(
         executionRef.current,
         turnId,
