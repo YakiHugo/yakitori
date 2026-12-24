@@ -4,6 +4,7 @@ import { createRequestId } from "../../protocol/request-id.ts"
 import type { RpcMethodResponses } from "../../protocol/rpc-methods.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
 import { inputContent, inputContentText } from "../../protocol/user-input.ts"
+import { nativeInputRoute, submitNativeInput } from "../conversation-submission.ts"
 import { reduceExecutionView } from "../execution-view.ts"
 import { translate } from "../i18n/use-translation.ts"
 import { trimInputDraft } from "../input-draft.ts"
@@ -96,11 +97,11 @@ export function createSessionTurnActions(
       const clearsSubmittedDraft =
         submittedDraft !== undefined &&
         sameResolvedDraft(trimInputDraft(submittedDraft), parts)
-      const queueAdmission =
-        mode === "queue" && get().execution.activeTurnId !== undefined
+      const route = nativeInputRoute(mode, get().execution.activeTurnId, "auto")
+      const queueAdmission = route === "queue"
       const content: InputContent = inputContent(
         parts,
-        { ...(excerpts.length ? { references: excerpts } : {}) }.references,
+        excerpts.length ? excerpts : undefined,
       )
       const text = inputContentText(content)
       if (text === COMPACT_DIRECTIVE && excerpts.length > 0) return
@@ -278,20 +279,12 @@ export function createSessionTurnActions(
             let response: RpcMethodResponses["session/input"]
             try {
               // Every explicit send is a new input; old IDs remain for history checks.
-              response = await getAppRpcClient(selection.apiBase).request(
-                queueAdmission ? "session/input/queue" : "session/input",
-                {
-                  sessionId: selection.sessionId,
-                  requestId: pendingAdmission.requestId,
-                  content: pendingAdmission.content,
-                  ...(pendingAdmission.modelSelection === undefined
-                    ? {}
-                    : { modelSelection: pendingAdmission.modelSelection }),
-                },
+              response = await submitNativeInput(
+                getAppRpcClient(selection.apiBase),
+                selection.sessionId,
+                pendingAdmission,
+                route,
               )
-              if (response.requestId !== pendingAdmission.requestId) {
-                throw new Error("Admission response did not match the request.")
-              }
             } catch (error) {
               // The rollout event can arrive before the RPC fails and before
               // navigation. It remains authoritative after the view changes.
