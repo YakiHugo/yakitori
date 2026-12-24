@@ -50,6 +50,7 @@ import { textInputDraft, trimInputDraft } from "../input-draft.ts"
 import { isUnmodifiedEscape } from "../lib/escape-key.ts"
 import { usePreferencesStore } from "../store/preferences-store.ts"
 import {
+  composerScopeKey,
   registerThreadScopeDisposer,
   useThreadScopeState,
 } from "../store/thread-scope-store.ts"
@@ -251,7 +252,7 @@ export function ComposerSurface({
           : t("Ask anything")
   const draft = promptPartsText(parts)
   const attachments = inputContentAttachments(parts)
-  const composerScopeId = `${apiBase}:${editorKey ?? sessionId}`
+  const composerScopeId = composerScopeKey(apiBase, editorKey ?? sessionId)
   const editorRef = useRef<PromptEditorHandle | null>(null)
   const importTail = useRef(Promise.resolve())
   const importCount = useRef(0)

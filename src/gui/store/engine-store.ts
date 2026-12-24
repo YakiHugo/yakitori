@@ -63,7 +63,7 @@ import {
 } from "./engine-first-input.ts"
 import { useSessionStore, useSidebarStore } from "./renderer-stores.ts"
 import { createDraftThreadId } from "./session-state.ts"
-import { removeThreadScope } from "./thread-scope-store.ts"
+import { removeConversationScopes } from "./thread-scope-store.ts"
 import { useWorkspaceStore } from "./workspace-store.ts"
 
 const pendingKey = (sessionId: string) => `enginePending:${sessionId}`
@@ -944,8 +944,7 @@ export function forgetEngineSession(
     const threadId = sessionThreadIds[session.id] ?? session.id
     delete drafts[draftKey(session.engineId, session.id)]
     delete sessionThreadIds[session.id]
-    removeThreadScope(threadId)
-    removeThreadScope(`${useSessionStore.getState().apiBase}:${threadId}`)
+    removeConversationScopes(apiBase, threadId)
     return {
       drafts,
       sessionThreadIds,
