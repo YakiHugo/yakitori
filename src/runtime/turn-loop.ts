@@ -32,17 +32,14 @@ import {
   type BackgroundCompaction,
   CompactionPreparation,
   canCompactPrefix,
-  createBackgroundCompaction,
 } from "./background-compaction.ts"
 import {
-  buildCompactionRequest,
   isContextOverflowError,
   isRejectedContextInput,
 } from "./compaction.ts"
 import {
   isMediaBudgetFailure,
   mediaBudgetCheckpoint,
-  withCheckpointResources,
 } from "./compaction-media.ts"
 import {
   type CompactionRunInput,
@@ -53,7 +50,7 @@ import {
 } from "./compaction-runner.ts"
 import { ModelNotConfiguredError } from "./models/configured-models-manager.ts"
 import { observeEnvironment } from "./environment-context.ts"
-import { isAbortError, ModelFailureError } from "./errors.ts"
+import { isAbortError } from "./errors.ts"
 import { HookEvent } from "./extensions/hooks.ts"
 import {
   createRunnerTimingPolicy,
@@ -68,7 +65,6 @@ import {
   type StreamFn,
 } from "./models/model.ts"
 import { createModelAttemptTracker } from "./models/model-attempt.ts"
-import { createCompactionReplacementHistory } from "./models/model-context.ts"
 import {
   completeToolCallHistory,
   envelope,
@@ -600,18 +596,12 @@ async function executeTurnModelLoop(
     const job = background.current
     if (!job) return
     delete background.current
-    const stop = discard
-      ? undefined
-      : input.session.observeSteering(input.execution, () =>
-          job.controller.abort(),
-        )
     const startedAt = Date.now()
     let candidate: BackgroundCompaction | undefined
     try {
       candidate = await job.settle(discard)
       return candidate
     } finally {
-      stop?.()
       const end = job.finishedAt ?? Date.now()
       latency.backgroundCompactionMs += Math.max(0, end - job.startedAt)
       latency.backgroundCompactionOverlapMs += Math.max(
@@ -930,13 +920,13 @@ async function executeTurnModelLoop(
       const stale =
         job &&
         (pendingSteering.length > 0 ||
-          job.controller.signal.aborted ||
+          job.cancelled ||
           job.epoch !== compactionEpoch() ||
           !isDeepStrictEqual(
             compactionHistory.slice(0, job.prefix.length),
             job.prefix,
           ))
-      if (job && (stale || due || job.failure)) {
+      if (job && (stale || due || job.failed)) {
         const candidate = await settlePreparation(Boolean(stale))
         throwIfAborted(input.signal)
         if (candidate && due) {
@@ -1665,168 +1655,19 @@ async function executeTurnModelLoop(
           (!budget?.limited && pressure.remainingTokens <= growth)) &&
         canCompactPrefix(stablePrefix)
       ) {
-        const prefix = stablePrefix
         preparedThisCycle = true
-        background.current = new CompactionPreparation(
-          compactionEpoch(),
-          prefix,
-          async (preparation) => {
-            const signal = AbortSignal.any([
-              input.signal,
-              preparation.controller.signal,
-            ])
-            let firstTokenAt: number | undefined
-            let requestStartedAt: number | undefined
-            let channel: ModelClientSession | undefined
-            let closing: Promise<void> | undefined
-            let closeStream: (() => Promise<void>) | undefined
-            const closeChannel = () =>
-              (closing ??= settleTaskResources(() =>
-                channel === modelSession ? undefined : channel?.close(),
-              ))
-            const interrupt = () => {
-              // Some providers release pending reads only when the transport
-              // closes. Both cleanup promises are joined by their owners below.
-              void Promise.allSettled([closeStream?.(), closeChannel()])
-            }
-            const stop = input.session.observeSteering(input.execution, () =>
-              preparation.controller.abort(),
-            )
-            try {
-              throwIfAborted(signal)
-              // Never share the foreground iterator, socket or retry state.
-              channel = input.options.modelClient?.startTurn(
-                executionStep.target.provider,
-                resolveModelRequestPolicy(
-                  input.context.configuration.modelTransport,
-                  executionStep.target.provider,
-                ),
-              )
-              if (
-                channel &&
-                (channel === modelSession ||
-                  channel.continuationScope !==
-                    modelSession?.continuationScope ||
-                  channel.wireApi !== wireApi ||
-                  channel.serviceId !== modelSession?.serviceId ||
-                  channel.compactionStrategy !== undefined)
-              )
-                return
-              signal.addEventListener("abort", interrupt, { once: true })
-              requestStartedAt = Date.now()
-              const result = await consumeModelStream({
-                toolPolicy: executionStep.modelInfo.toolPolicy,
-                request: buildCompactionRequest({
-                  assets: {
-                    read: (source, signal) =>
-                      readAssetSource(
-                        source,
-                        input.options.rolloutAssets,
-                        signal,
-                      ),
-                    ...(input.options.assetUrl === undefined
-                      ? {}
-                      : { url: input.options.assetUrl }),
-                  },
-                  source: [{ messages: rawRequest.messages }],
-                  target: executionStep.target,
-                  baseInstructions: configuration.baseInstructions,
-                  cacheKey: configuration.promptCacheKey,
-                  ...(configuration.maxOutputTokens === undefined
-                    ? {}
-                    : { maxOutputTokens: configuration.maxOutputTokens }),
-                  signal,
-                }),
-                stream: channel?.stream ?? stream,
-                recordModelAttempt: (attempt) =>
-                  input.session.recordModelAttempt(input.execution, attempt),
-                ...(wireApi === undefined ? {} : { wireApi }),
-                emitWarning: (message, diagnostic) =>
-                  input.session.emitWarning(
-                    input.execution,
-                    message,
-                    diagnostic,
-                  ),
-                onOperationalFailure: input.options.onOperationalFailure,
-                onFirstToken() {
-                  firstTokenAt ??= Date.now()
-                },
-                onUsage(usage) {
-                  preparation.usage.push(usage)
-                  return recordUsage(usage)
-                },
-                setStreamCleanup(close) {
-                  closeStream = close
-                },
-              })
-              if (
-                result.stopReason !== ModelStopReason.EndTurn ||
-                result.incompleteToolCalls ||
-                result.content.some(
-                  (block) =>
-                    block.type !== "text" && block.type !== "reasoning",
-                )
-              )
-                return
-              const text = result.content
-                .flatMap((block) => (block.type === "text" ? [block.text] : []))
-                .join("")
-                .trim()
-              if (text.length === 0 || signal.aborted) return
-              const { summary, resources } = withCheckpointResources(
-                text,
-                prefix,
-                input.options.rolloutAssets,
-                metadata.rolloutId,
-                toolHistoryOutputBudget(configuration).maxBytes,
-              )
-              const checkpoint = createCompactionReplacementHistory({
-                summary,
-              })[0]
-              if (checkpoint === undefined) return
-              return createBackgroundCompaction({
-                prefix,
-                summary,
-                checkpoint: {
-                  ...envelope(input.input.submissionId, checkpoint),
-                  ...(resources ? { checkpointResources: resources } : {}),
-                },
-              })
-            } catch (error) {
-              if (error instanceof TaskCleanupError) throw error
-              if (!signal.aborted && !isAbortError(error)) {
-                if (
-                  error instanceof ModelFailureError ||
-                  error instanceof ModelNotConfiguredError ||
-                  isContextOverflowError(error)
-                ) {
-                  // Operational provider failures leave the source untouched;
-                  // ordinary foreground compaction can retry at the checkpoint.
-                  reportOperationalFailure(input.options.onOperationalFailure, {
-                    operation: "compact",
-                    cause: error,
-                  })
-                } else {
-                  // Persistence and invariant failures must not be hidden by the
-                  // optimization. Capture immediately to avoid an unhandled
-                  // rejection while tools drain, then fail at the safe boundary.
-                  throw error
-                }
-              }
-            } finally {
-              stop()
-              signal.removeEventListener("abort", interrupt)
-              if (requestStartedAt !== undefined)
-                onCompactionModelTiming(
-                  Date.now() - requestStartedAt,
-                  firstTokenAt === undefined
-                    ? undefined
-                    : firstTokenAt - requestStartedAt,
-                )
-              await closeChannel()
-            }
-          },
-        )
+        background.current = new CompactionPreparation(compactionEpoch(), stablePrefix, {
+          session: input.session,
+          execution: input.execution,
+          options: input.options,
+          transport: input.context.configuration.modelTransport,
+          step: executionStep,
+          modelSession,
+          stream,
+          messages: rawRequest.messages,
+          recordUsage,
+          onTiming: onCompactionModelTiming,
+        })
       }
       if (
         calls.length > 0 &&
