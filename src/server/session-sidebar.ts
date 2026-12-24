@@ -1,3 +1,7 @@
+import {
+  compareSectionSessions,
+  type SessionOrderKey,
+} from "../shared/session-order.ts"
 import { randomUUID } from "node:crypto"
 import { createYakitoriError, YakitoriErrorCode } from "../kernel/errors.ts"
 import type {
@@ -278,27 +282,7 @@ export function sessionInView(
   )
 }
 
-type OrderedSession = Readonly<{
-  id: string
-  updatedAt: string
-  sectionPosition?: number
-}>
-export function compareSectionSessions(
-  left: OrderedSession,
-  right: OrderedSession,
-): number {
-  const position =
-    (left.sectionPosition ?? Number.MAX_SAFE_INTEGER) -
-    (right.sectionPosition ?? Number.MAX_SAFE_INTEGER)
-  if (position) return position
-  if (left.sectionPosition !== undefined && right.sectionPosition !== undefined)
-    return left.id.localeCompare(right.id)
-  return (
-    right.updatedAt.localeCompare(left.updatedAt) ||
-    right.id.localeCompare(left.id)
-  )
-}
-export function sectionSessionCursor(session: OrderedSession): string {
+export function sectionSessionCursor(session: SessionOrderKey): string {
   return JSON.stringify({
     id: session.id,
     updatedAt: session.updatedAt,
@@ -308,7 +292,7 @@ export function sectionSessionCursor(session: OrderedSession): string {
   })
 }
 export function startAfterSectionCursor(
-  sessions: readonly OrderedSession[],
+  sessions: readonly SessionOrderKey[],
   cursor: string | undefined,
 ): number {
   if (cursor === undefined) return 0
@@ -325,7 +309,7 @@ export function startAfterSectionCursor(
         !Number.isSafeInteger(value.sectionPosition)))
   )
     invalid("Invalid section cursor.")
-  const anchor = value as OrderedSession
+  const anchor = value as SessionOrderKey
   const index = sessions.findIndex(
     (session) => compareSectionSessions(session, anchor) > 0,
   )

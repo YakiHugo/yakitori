@@ -1,12 +1,12 @@
+import {
+  compareSectionSessions,
+  compareRecentSessions,
+} from "../shared/session-order.ts"
 import { conflict } from "./thread-handler-errors.ts"
 import type { DatabaseSync, StatementSync } from "node:sqlite"
 import type { SessionDatabase } from "../core/session-database.ts"
 import { SqliteThreadStore } from "../core/sqlite-thread-store.ts"
-import {
-  compareThreadSummaries,
-  startAfterThreadCursor,
-  threadCursor,
-} from "../core/thread-search.ts"
+import { startAfterThreadCursor, threadCursor } from "../core/thread-search.ts"
 import type {
   ThreadStore,
   ThreadStoreListInput,
@@ -20,7 +20,6 @@ import type {
 import { sessionEntries } from "./session-navigation.ts"
 import {
   changeSessionSidebar,
-  compareSectionSessions,
   emptySessionSidebar,
   presentSession,
   sectionSessionCursor,
@@ -301,7 +300,7 @@ export class SessionSidebarStore {
           (input.projectId === undefined ||
             thread.projectId === input.projectId),
       )
-      .sort(ordered ? compareSectionSessions : compareThreadSummaries)
+      .sort(ordered ? compareSectionSessions : compareRecentSessions)
     const start = ordered
       ? startAfterSectionCursor(matching, input.cursor)
       : startAfterThreadCursor(matching, input.cursor)

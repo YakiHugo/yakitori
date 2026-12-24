@@ -1,3 +1,4 @@
+import { compareRecentSessions } from "../../src/shared/session-order.ts"
 import { DatabaseSync } from "node:sqlite"
 import { SessionSidebarStore } from "../../src/server/session-sidebar-store.ts"
 import { modelContextAt } from "../../src/core/thread-history.ts"
@@ -19,7 +20,6 @@ import { SqliteThreadHistoryProjection } from "../../src/core/sqlite-thread-hist
 import { SqliteThreadSearchProjection } from "../../src/core/sqlite-thread-search-projection.ts"
 import { SqliteThreadUsageProjection } from "../../src/core/sqlite-thread-usage-projection.ts"
 import {
-  compareThreadSummaries,
   startAfterThreadCursor,
   threadCursor,
 } from "../../src/core/thread-search.ts"
@@ -523,7 +523,7 @@ export class MemoryThreadStore implements ThreadStore {
         ),
         seq: thread.rollout.length,
       }))
-      .sort(compareThreadSummaries)
+      .sort(compareRecentSessions)
     const threads = summaries
     const start = startAfterThreadCursor(threads, input.cursor)
     const page = threads.slice(start, start + limit)

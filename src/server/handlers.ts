@@ -1,4 +1,4 @@
-import { listWorkbench, searchWorkbench } from "./session-workbench.ts"
+import { listSessions, searchSessions } from "./session-workbench.ts"
 import {
   inputContentAttachments,
   replaceInputAttachments,
@@ -36,9 +36,7 @@ import { createQueueHandlers } from "./session-queue-handlers.ts"
 import {
   applySessionCreateDefaults,
   decodeSearchCursor,
-  decodeSessionListCursor,
   encodeSearchCursor,
-  encodeSessionListCursor,
   fail,
   internalError,
   notFound,
@@ -51,7 +49,6 @@ import {
   requireCompactSessionRequest,
   requireCreateSessionRequest,
   requireDeleteSessionRequest,
-  requireListSessionsRequest,
   requireOptionalSequence,
   requireReadSessionRequest,
   requireRecord,
@@ -59,7 +56,6 @@ import {
   requireResolvePermissionRequest,
   requireRevertSessionRequest,
   requireSearchSessionOccurrencesRequest,
-  requireSearchSessionsRequest,
   requireSessionId,
   requireSteerInputRequest,
   requireString,
@@ -200,157 +196,28 @@ export function createThreadServerHandlers(
     },
     async listWorkbench(input = {}) {
       try {
-        const native = await handlers.listSessions(input)
-        if (!native.ok || !options.workbenchDatabase) return native
-        const request = requireListSessionsRequest(input)
-        return ok(
-          listWorkbench(options.workbenchDatabase, native.value, request),
-        )
+        return ok(await listSessions(options, input, "workbench"))
       } catch (error) {
         return fail(error, reporter, "list-workbench")
       }
     },
     async searchWorkbench(input = {}) {
       try {
-        const native = await handlers.searchSessions(input)
-        if (!native.ok || !options.workbenchDatabase) return native
-        return ok(
-          searchWorkbench(
-            options.workbenchDatabase,
-            native.value,
-            requireSearchSessionsRequest(input),
-          ),
-        )
+        return ok(await searchSessions(options, input, "workbench"))
       } catch (error) {
         return fail(error, reporter, "search-workbench")
       }
     },
     async listSessions(input = {}) {
       try {
-        const request = requireListSessionsRequest(input)
-        if (request.projectId !== undefined) {
-          const project = await options.projectStore?.readProject(
-            request.projectId,
-          )
-          if (project === undefined) {
-            // Orphan-on-delete at the read path: a filter naming a deleted (or
-            // never known) project matches nothing, since orphaned Sessions
-            // read as having no project.
-            return ok({ sessions: [] })
-          }
-        }
-        const result = await options.sidebar.listSessions({
-          archived: request.archived,
-          ...(request.sectionId === undefined
-            ? {}
-            : { sectionId: request.sectionId }),
-          limit: request.limit,
-          ...(request.workingDirectory === undefined
-            ? {}
-            : { workingDirectory: request.workingDirectory }),
-          ...(request.projectId === undefined
-            ? {}
-            : { projectId: request.projectId }),
-          ...(request.cursor === undefined
-            ? {}
-            : {
-                cursor: decodeSessionListCursor(
-                  request.cursor,
-                  request.limit,
-                  request.workingDirectory,
-                  request.projectId,
-                  request.archived,
-                  request.sectionId,
-                ),
-              }),
-        })
-        const sideChats = await sideChatsByParent(
-          options,
-          result.threads.map((thread) => thread.id),
-        )
-        const liveProjects = await liveProjectIds(options, result.threads)
-        return ok({
-          sessions: result.threads.map((thread) =>
-            mapThreadSummary(
-              thread,
-              liveProjects,
-              options,
-              sideChats.get(thread.id),
-            ),
-          ),
-          ...(result.nextCursor === undefined
-            ? {}
-            : {
-                nextCursor: encodeSessionListCursor(
-                  result.nextCursor,
-                  request.limit,
-                  request.workingDirectory,
-                  request.projectId,
-                  request.archived,
-                  request.sectionId,
-                ),
-              }),
-        })
+        return ok(await listSessions(options, input, "native"))
       } catch (error) {
         return fail(error, reporter, "list-sessions")
       }
     },
-
     async searchSessions(input = {}) {
       try {
-        const request = requireSearchSessionsRequest(input)
-        const resource = JSON.stringify([
-          "sessions",
-          request.archived,
-          request.toolActivity,
-        ])
-        const storeCursor =
-          request.cursor === undefined
-            ? undefined
-            : decodeSearchCursor(
-                request.cursor,
-                resource,
-                request.searchTerm,
-                request.limit,
-              )
-        const result = await options.sidebar.searchSessions({
-          archived: request.archived,
-          searchTerm: request.searchTerm,
-          ...(request.toolActivity ? { toolActivity: true } : {}),
-          limit: request.limit,
-          ...(storeCursor === undefined ? {} : { cursor: storeCursor }),
-        })
-        const summaries = result.matches.map(({ summary }) => summary)
-        const liveProjects = await liveProjectIds(options, summaries)
-        const sideChats = await sideChatsByParent(
-          options,
-          summaries.map(({ id }) => id),
-        )
-        return ok({
-          data: result.matches.map(({ summary, snippet, location }) => ({
-            session: mapThreadSummary(
-              summary,
-              liveProjects,
-              options,
-              sideChats.get(summary.id),
-            ),
-            snippet,
-            ...(location === undefined ? {} : { location }),
-          })),
-          ...(result.unavailableThreadCount === undefined
-            ? {}
-            : { unavailableSessionCount: result.unavailableThreadCount }),
-          ...(result.nextCursor === undefined
-            ? {}
-            : {
-                nextCursor: encodeSearchCursor(
-                  resource,
-                  request.searchTerm,
-                  request.limit,
-                  result.nextCursor,
-                ),
-              }),
-        })
+        return ok(await searchSessions(options, input, "native"))
       } catch (error) {
         return fail(error, reporter, "search-sessions")
       }

@@ -1,3 +1,4 @@
+import { compareSectionSessions } from "../../shared/session-order.ts"
 import type { WorkbenchSession } from "../../protocol/workbench.ts"
 import {
   attentionReadEntries,
@@ -130,17 +131,10 @@ function comparePinned(
   left: WorkbenchSession,
   right: WorkbenchSession,
 ): number {
-  const position =
-    (left.sectionPosition ?? Number.MAX_SAFE_INTEGER) -
-    (right.sectionPosition ?? Number.MAX_SAFE_INTEGER)
-  if (position !== 0) return position
-  if (
-    left.sectionPosition !== undefined &&
-    right.sectionPosition !== undefined
-  ) {
-    return left.id.localeCompare(right.id)
-  }
-  return compareByUpdatedDesc(left, right)
+  return left.sectionPosition === undefined &&
+    right.sectionPosition === undefined
+    ? compareByUpdatedDesc(left, right)
+    : compareSectionSessions(left, right)
 }
 
 function* cachedActivityRows(
