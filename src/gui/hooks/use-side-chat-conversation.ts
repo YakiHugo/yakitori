@@ -15,6 +15,7 @@ import {
   configureEngineSession,
   nativeQueue,
   respondToEnginePermission,
+  revertNativeInput,
 } from "../lib/conversation-actions.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
@@ -207,15 +208,14 @@ export function useSideChatConversation({
     setReverting(true)
     setError(undefined)
     try {
-      const response = await client.request("session/revert", {
+      const revised = await revertNativeInput(client, {
         sessionId,
         atInputId,
         reason: "edit",
         content,
-        ...(selectedModel ? { modelSelection: selectedModel } : {}),
+        modelSelection: selectedModel,
       })
-      if (session.latestRolloutId() !== response.session.rolloutId)
-        session.resync()
+      if (session.latestRolloutId() !== revised.rolloutId) session.resync()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {

@@ -1,7 +1,12 @@
+import type { ModelSelection, RevertReason } from "../../protocol/events.ts"
 import type { QueuedInput } from "../../protocol/input-queue.ts"
 import { createRequestId } from "../../protocol/request-id.ts"
 import type { RpcMethodParams } from "../../protocol/rpc-methods.ts"
-import { inputContent, type InputDraft } from "../../protocol/user-input.ts"
+import {
+  inputContent,
+  type InputContent,
+  type InputDraft,
+} from "../../protocol/user-input.ts"
 import type { AppRpcClient } from "./rpc-client.ts"
 
 export function nativeQueue(client: AppRpcClient, sessionId: string) {
@@ -32,6 +37,29 @@ export function nativeQueue(client: AppRpcClient, sessionId: string) {
       })
     },
   }
+}
+
+export async function revertNativeInput(
+  client: AppRpcClient,
+  input: Readonly<{
+    sessionId: string
+    atInputId: string
+    reason: RevertReason
+    content: InputContent | undefined
+    modelSelection: ModelSelection | undefined
+  }>,
+) {
+  const { sessionId, atInputId, reason, content, modelSelection } = input
+  const response = await client.request("session/revert", {
+    sessionId,
+    atInputId,
+    reason,
+    ...(content === undefined ? {} : { content }),
+    ...(reason === "edit" && modelSelection ? { modelSelection } : {}),
+  })
+  if (response.session.id !== sessionId)
+    throw new Error("Reverted history belongs to a different session.")
+  return response.session
 }
 
 export function cancelConversationTurn(

@@ -9,6 +9,7 @@ import {
 } from "../execution-view.ts"
 import { inputAttachmentOwnership } from "../input-attachment-ownership.ts"
 import { inputRecoveryMemory } from "../input-recovery-memory.ts"
+import { revertNativeInput } from "../lib/conversation-actions.ts"
 import {
   ApiRequestError,
   type AppRpcClient,
@@ -763,29 +764,21 @@ export function createSessionStores(
 
         const completed = await runTask(
           async () => {
-            const response = await getAppRpcClient(current.apiBase).request(
-              "session/revert",
+            const revised = await revertNativeInput(
+              getAppRpcClient(current.apiBase),
               {
                 sessionId: sourceSelection.sessionId,
                 atInputId,
                 reason,
-                ...(content === undefined
-                  ? {}
-                  : {
-                      content,
-                    }),
-                ...(reason !== "edit" || sourceModelSelection === undefined
-                  ? {}
-                  : { modelSelection: sourceModelSelection }),
+                content,
+                modelSelection: sourceModelSelection,
               },
             )
             if (get().apiBase !== current.apiBase) return
             invalidateSessionHistory(current.apiBase, current.sessionId)
             const goal = goalSnapshots.get(current.sessionId)
             const session =
-              goal === undefined
-                ? response.session
-                : withGoal(response.session, goal.goal)
+              goal === undefined ? revised : withGoal(revised, goal.goal)
             summarySnapshots.set(current.sessionId, session)
             sidebarStore.setState((sidebar) => ({
               sessionsByProject: replaceSessionSummaryInLists(
