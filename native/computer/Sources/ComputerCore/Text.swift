@@ -48,11 +48,9 @@ func confirmSelection(_ range: CFRange, element: AXUIElement) async throws {
 }
 
 func insertTextValue(_ text: String, element: AXUIElement, replace: Bool, checkpoint: () throws -> Void) async throws -> [String: Any] {
-    AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-    guard attribute(element, kAXFocusedAttribute) as? Bool == true else {
-        throw ComputerFailure("focus_unconfirmed", "The addressed text control did not confirm focus; no text was sent.")
-    }
-    guard let value = attribute(element, kAXValueAttribute) as? String else {
+    // An inactive Chromium window may never acquire keyboard focus. All
+    // operations here address the verified element, including the caret.
+    guard readableTextControl(element), let value = attribute(element, kAXValueAttribute) as? String else {
         throw ComputerFailure("selection_unconfirmed", "Addressed text insertion requires readable text; no text was sent.")
     }
     if replace { try await confirmSelection(CFRange(location: 0, length: value.utf16.count), element: element) }

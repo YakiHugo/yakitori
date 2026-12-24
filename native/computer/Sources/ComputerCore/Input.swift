@@ -209,7 +209,9 @@ extension Computer {
         } else if addressedText, let element, let text, let window {
             evidence = try await insertTextValue(text, element: element, replace: args["replace"] as? Bool == true) {
                 try Task.checkCancellation()
-                guard try windows().contains(window) else {
+                try requireUnlockedScreen(screenLocked())
+                guard try windows().contains(window),
+                      elementAttribute(element, kAXWindowAttribute).flatMap(accessibilityWindowID) == window.windowID else {
                     throw ComputerFailure("stale_snapshot", "The target changed during text insertion; observe before another action.")
                 }
             }
