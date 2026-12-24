@@ -14,6 +14,9 @@ import type {
 import { BrowserPanel } from "../../src/gui/components/browser-panel.tsx"
 
 const capturedPage = "data:image/png;base64,captured-page"
+const openUrl = vi.fn<(input: { url: string }) => Promise<void>>()
+const navigate =
+  vi.fn<(input: { tabId: string; url: string }) => Promise<void>>()
 const viewport =
   vi.fn<(input: WorkspaceBrowserViewport) => Promise<string | undefined>>()
 const bridge: WorkspaceBrowserBridge = {
@@ -26,7 +29,7 @@ const bridge: WorkspaceBrowserBridge = {
     canGoForward: false,
   })),
   viewport,
-  navigate: vi.fn(async () => {}),
+  navigate,
   action: vi.fn(async () => {}),
   setContextMenuLabels: vi.fn(async () => {}),
   close: vi.fn(async () => {}),
@@ -60,6 +63,10 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  openUrl.mockReset()
+  openUrl.mockResolvedValue(undefined)
+  navigate.mockReset()
+  navigate.mockResolvedValue(undefined)
   viewport.mockReset()
   viewport.mockImplementation(async (input) =>
     input.visible && input.occluded ? capturedPage : undefined,
@@ -69,7 +76,7 @@ beforeEach(() => {
   )
   Object.defineProperty(window, "yakitoriDesktop", {
     configurable: true,
-    value: { browser: bridge },
+    value: { browser: bridge, openUrl },
   })
 })
 
@@ -186,5 +193,22 @@ describe("native browser viewport coordination", () => {
     )
     await act(async () => capture.resolve(capturedPage))
     expect(view.container.querySelector("img")).toBeNull()
+  })
+
+  it("opens the loaded page externally without navigating to unsubmitted input", async () => {
+    const view = render(<BrowserPanel tabId="browser-tab" active />)
+    const input = await view.findByLabelText("Browser address")
+    const externalButton = view.getByRole("button", { name: "Open in browser" })
+    await waitFor(() =>
+      expect(externalButton.hasAttribute("disabled")).toBe(false),
+    )
+
+    fireEvent.change(input, { target: { value: "https://draft.example" } })
+    fireEvent.click(externalButton)
+
+    await waitFor(() =>
+      expect(openUrl).toHaveBeenCalledWith({ url: "https://example.com" }),
+    )
+    expect(navigate).not.toHaveBeenCalled()
   })
 })

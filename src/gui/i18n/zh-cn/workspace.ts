@@ -167,7 +167,6 @@ export const zhCNWorkspace = {
   "Find files…": "查找文件…",
   "Finding windows…": "正在查找窗口…",
   Forward: "前进",
-  "Go to address": "前往此网址",
   "Go to source for excerpt {0}": "跳至摘录 {0} 的来源",
   Goal: "目标",
   "Goal editor": "目标编辑器",

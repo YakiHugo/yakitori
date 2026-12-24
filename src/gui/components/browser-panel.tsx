@@ -13,8 +13,12 @@ import type {
   WorkspaceBrowserSelection,
   WorkspaceBrowserState,
 } from "../../protocol/workspace-browser.ts"
-import { normalizeBrowserUrl } from "../../protocol/workspace-browser-url.ts"
+import {
+  isBrowserNavigation,
+  normalizeBrowserUrl,
+} from "../../protocol/workspace-browser-url.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
+import { openUrlTarget } from "../lib/open-resource.ts"
 import { getAppRpcClient } from "../lib/rpc-client.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
 import { spinActivityIcon } from "./activity-motion.ts"
@@ -240,6 +244,8 @@ export function BrowserPanel({
     }
   }
 
+  const canOpenExternal = isBrowserNavigation(state.url)
+
   return (
     <section aria-label={t("Browser")} className="flex min-h-0 flex-1 flex-col">
       <form
@@ -276,25 +282,36 @@ export function BrowserPanel({
         >
           {state.loading ? <X size={14} /> : <RotateCw size={14} />}
         </button>
-        <input
-          aria-label={t("Browser address")}
-          className="h-8 min-w-0 flex-1 rounded-md border bg-muted/30 px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
-          placeholder={t("Enter a URL")}
-          value={address}
-          onChange={(event) => setAddress(event.target.value)}
-          onFocus={(event) => event.currentTarget.select()}
-        />
-        <button
-          type="submit"
-          className="sidebar-icon"
-          aria-label={t("Go to address")}
-          disabled={!address.trim()}
-        >
-          {state.loading ? (
-            <LoaderCircle ref={spinActivityIcon} size={14} />
-          ) : (
-            <ArrowRight size={14} />
+        <div className="relative flex min-w-0 flex-1 items-center">
+          <input
+            aria-label={t("Browser address")}
+            className={`h-8 min-w-0 flex-1 rounded-md border bg-muted/30 pl-2 text-xs outline-none focus:ring-1 focus:ring-ring ${state.loading ? "pr-7" : "pr-2"}`}
+            placeholder={t("Enter a URL")}
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          {state.loading && (
+            <LoaderCircle
+              ref={spinActivityIcon}
+              size={13}
+              aria-hidden="true"
+              className="pointer-events-none absolute right-2 text-muted-foreground"
+            />
           )}
+        </div>
+        <button
+          type="button"
+          className="sidebar-icon"
+          aria-label={t("Open in browser")}
+          title={t("Open in browser")}
+          disabled={!canOpenExternal}
+          onClick={() => {
+            if (!canOpenExternal) return
+            void perform(() => openUrlTarget({ kind: "url", url: state.url }))
+          }}
+        >
+          <ExternalLink size={14} />
         </button>
         {bridge && (owner || takingOver) && (
           <button
