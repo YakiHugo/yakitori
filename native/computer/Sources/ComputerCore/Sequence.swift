@@ -17,8 +17,18 @@ extension Computer {
                   step["element"] == nil, step["x"] == nil, step["y"] == nil else {
                 throw ComputerFailure("invalid_arguments", "Sequence steps cannot switch targets or reuse element/pixel indices; use exact selectors.")
             }
-            if action == "wait_for" { _ = try AXExpectation(step["expect"]); _ = try waitTimeout(step) }
-            else {
+            if action == "wait_for" {
+                guard Set(step.keys).isSubset(of: ["action", "expect", "timeout", "mode"]),
+                      step["mode"] == nil || ["ax", "both"].contains(step["mode"] as? String ?? "") else {
+                    throw ComputerFailure("invalid_arguments", "A wait_for step accepts expect, timeout and mode=ax or both.")
+                }
+                _ = try AXExpectation(step["expect"])
+                _ = try waitTimeout(step)
+            } else {
+                guard step["steps"] == nil, step["launch_time"] == nil, step["display_id"] == nil,
+                      step["root_element"] == nil, step["to_x"] == nil, step["to_y"] == nil else {
+                    throw ComputerFailure("invalid_arguments", "Nested sequences and target overrides are not allowed.")
+                }
                 guard try AXExpectation(step["selector"]).exists else { throw ComputerFailure("invalid_arguments", "An input selector must identify an existing element.") }
                 try validateInput(action, step)
             }
