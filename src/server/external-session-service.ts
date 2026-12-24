@@ -26,7 +26,11 @@ import {
 } from "./external-side-context.ts"
 import { normalizeSessionTitle } from "./session-title.ts"
 import type { ApiSideChatSummary } from "../protocol/application.ts"
-import { initializeExternalSessionTables } from "./external-session-schema.ts"
+import {
+  initializeExternalSessionTables,
+  resolveApprovalProjectId,
+  saveProjectApprovalIntent,
+} from "./external-session-schema.ts"
 import {
   ExternalSessionCreation,
   type ExternalSessionCreate,
@@ -38,9 +42,13 @@ import {
   EngineTimeoutError,
 } from "./engines/engine.ts"
 import {
+  type ApprovalIntent,
+  approvalIntentForModeOption,
+  clientBypassMode,
   isAcpModelControl,
   isAcpEffortControl,
   isAcpModeControl,
+  resolveApprovalIntentChoice,
 } from "../protocol/acp-config.ts"
 import { AcpRpcError } from "./engines/acp/stdio.ts"
 import type { DatabaseSync } from "node:sqlite"
@@ -338,6 +346,7 @@ export class ExternalSessionService {
           input.projectId,
           input.title,
           ...(input.selection ? [input.selection] : []),
+          ...(input.approvalIntent ? [input.approvalIntent] : []),
         ]),
         (id) => this.#session(id),
         (id, recordIntent) => this.#create(id, input, { recordIntent }),
@@ -632,7 +641,7 @@ export class ExternalSessionService {
         : engineSessionId === undefined
           ? await this.#engine.bind({
               ...target,
-              ...(input.config?.length || input.selection
+              ...(input.config?.length || input.selection || input.approvalIntent
                 ? { expectConfig: true }
                 : {}),
               ...(side
@@ -692,6 +701,7 @@ export class ExternalSessionService {
       const modelId = controls.find(isAcpModelControl)?.id ?? "model"
       let selectedModel: string | undefined
       let selectedPermissionMode: string | undefined
+      let cachedApprovalIntent: ApprovalIntent | undefined
       const choices = input.config ?? []
       // A model change can replace the effort control, including its ID.
       // Never let an agent supply a config ID or select a permission mode.
@@ -739,6 +749,7 @@ export class ExternalSessionService {
         } else if (explicit) {
           throw new EngineConfigUnavailableError(configId, value)
         }
+        return accepted
       }
       if (selection) {
         await apply(selectedControl(true, selection.model))
@@ -759,8 +770,47 @@ export class ExternalSessionService {
         for (const choice of [
           ...choices.filter((choice) => choice.configId === modelId),
           ...choices.filter((choice) => choice.configId !== modelId),
-        ])
-          await apply(choice)
+        ]) {
+          const control = (this.#engine.configControls?.(binding) ?? []).find(
+            (item) => item.id === choice.configId,
+          )
+          const accepted = await apply(choice)
+          if (accepted && control && isAcpModeControl(control)) {
+            const intent = approvalIntentForModeOption(choice.value)
+            if (intent) cachedApprovalIntent = intent
+          }
+        }
+      }
+      // Apply host-resolved approval intent without overwriting the user's
+      // cached project preference when stepping down to a narrower engine.
+      if (input.approvalIntent !== undefined) {
+        const current = this.#engine.configControls?.(binding) ?? []
+        const targetChoice = resolveApprovalIntentChoice(
+          current,
+          input.approvalIntent,
+          {
+            includeClientBypass:
+              this.#engine.supportsClientBypass?.(binding) === true,
+          },
+        )
+        if (targetChoice) {
+          await apply({
+            configId: targetChoice.control.id,
+            value: targetChoice.value,
+            explicit: true,
+          })
+          const confirmed =
+            targetChoice.value === clientBypassMode
+              ? selectedPermissionMode === clientBypassMode
+              : (this.#engine.configControls?.(binding) ?? []).find(
+                  (item) => item.id === targetChoice.control.id,
+                )?.value === targetChoice.value
+          if (!confirmed)
+            throw new EngineConfigUnavailableError(
+              targetChoice.control.id,
+              targetChoice.value,
+            )
+        }
       }
       this.#checkAccepting()
       let catalog: EngineSessionChange
@@ -816,6 +866,19 @@ export class ExternalSessionService {
             "INSERT INTO external_sessions (id,engine_id,data) VALUES(?,?,?)",
           )
           .run(id, this.#engine.id, JSON.stringify(session))
+        if (cachedApprovalIntent !== undefined) {
+          const approvalProjectId = resolveApprovalProjectId(
+            this.#database,
+            input.cwd,
+            input.projectId,
+          )
+          if (approvalProjectId)
+            saveProjectApprovalIntent(
+              this.#database,
+              approvalProjectId,
+              cachedApprovalIntent,
+            )
+        }
         if (inheritedContext)
           this.#database
             .prepare("INSERT INTO external_side_contexts VALUES(?,?)")
@@ -1615,14 +1678,30 @@ export class ExternalSessionService {
     return this.#run(async () => {
       const binding = await this.#bind(id)
       this.#checkAccepting(id)
-      return (
+      const control = this.#engine
+        .configControls?.(binding)
+        ?.find((option) => option.id === configId)
+      const accepted =
         (await this.#engine.configure?.(
           binding,
           configId,
           value,
           (field, selected) => this.#saveSelection(id, field, selected),
         )) ?? false
-      )
+      if (accepted && control && isAcpModeControl(control)) {
+        const intent = approvalIntentForModeOption(value)
+        if (intent) {
+          const session = this.#session(id)
+          const projectId = resolveApprovalProjectId(
+            this.#database,
+            session?.binding.cwd,
+            session?.projectId,
+          )
+          if (projectId)
+            saveProjectApprovalIntent(this.#database, projectId, intent)
+        }
+      }
+      return accepted
     }, id)
   }
 

@@ -505,6 +505,7 @@ export async function createYakitoriApplication(
       database,
       engines: engineRegistry,
       router: modelRouter,
+      approvalPolicy,
       getHandlers: () => handlers,
       notifyCreated: (sessionId) =>
         broadcastNotification(sidebarChangedMethod, { sessionId }),

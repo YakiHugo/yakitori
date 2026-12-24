@@ -65,7 +65,7 @@ let resumedId
 let pendingPermission
 let steeringPrompt
 let effort = "fast"
-let accessMode = "default"
+let accessMode = process.env.ACP_TEST_INITIAL_ACCESS_MODE ?? "default"
 let executionMode = "auto"
 let parentHistory
 let forkedFrom
@@ -83,7 +83,9 @@ const antigravityModelOption = {
   options: [{ value: "fixture-model", name: "Fixture Model" }],
 }
 const configOptions = () => [
-  ...(permissionFixture ? [antigravityModelOption] : []),
+  ...(permissionFixture || process.env.ACP_TEST_INCLUDE_MODEL
+    ? [antigravityModelOption]
+    : []),
   ...(mode === "config-bypass"
     ? [
         {

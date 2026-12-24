@@ -777,6 +777,7 @@ export class EngineRegistry {
   async create(
     input: EngineRpcParams["engineSession/create"],
     selection?: ExternalSessionCreate["selection"],
+    approvalIntent?: ExternalSessionCreate["approvalIntent"],
   ): Promise<EngineSessionSnapshot> {
     if (input.projectId !== undefined && !isGeneratedProjectId(input.projectId))
       throw new EngineRegistryError("projectId must name an existing project.")
@@ -806,6 +807,7 @@ export class EngineRegistry {
     const session = await entry.service.create({
       cwd,
       ...(selection && { selection }),
+      ...(approvalIntent && { approvalIntent }),
       ...(input.config === undefined ? {} : { config: input.config }),
       ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
       ...(input.title === undefined ? {} : { title: input.title }),

@@ -1,11 +1,21 @@
 import type { DatabaseSync } from "node:sqlite"
 import { PersistContext } from "../core/thread-store.ts"
-import type { JsonValue, ModelSelection } from "../kernel/index.ts"
+import type {
+  ApprovalPolicy,
+  JsonValue,
+  ModelSelection,
+} from "../kernel/index.ts"
 import { createSessionId } from "../kernel/ids.ts"
 import { fingerprintOperation } from "../kernel/operation.ts"
 import {
+  type AcpConfigControl,
+  type ApprovalIntent,
+  applyAcpConfig,
+  approvalIntentForModeOption,
+  approvalIntentRank,
   isAcpEffortControl,
   isAcpModelControl,
+  resolveApprovalIntentFromControls,
 } from "../protocol/acp-config.ts"
 import type { EngineDescriptor } from "../protocol/engine.ts"
 import type { WorkbenchSession } from "../protocol/workbench.ts"
@@ -21,6 +31,10 @@ import { ConfigurationError } from "./config-errors.ts"
 import { EngineRegistryError, type EngineRegistry } from "./engine-registry.ts"
 import { AcpRpcError } from "./engines/acp/stdio.ts"
 import { EngineSessionStateError } from "./engines/engine.ts"
+import {
+  readProjectApprovalIntent,
+  resolveApprovalProjectId,
+} from "./external-session-schema.ts"
 import {
   externalRequestResult,
   readExternalThread,
@@ -180,6 +194,7 @@ export function createSessionCollaboration(
     readThreadDefaults?(
       workspace: Readonly<{ cwd?: string; projectId?: string }>,
     ): Promise<ThreadDefaultsConfiguration | undefined>
+    approvalPolicy?: ApprovalPolicy
   },
 ): ThreadCollaboration {
   const { engines, database, router, store } = input
@@ -212,6 +227,40 @@ export function createSessionCollaboration(
     }
   }
 
+  function sourceApprovalIntent(
+    source: string,
+    cwd: string | undefined,
+    projectId: string | undefined,
+  ): ApprovalIntent | undefined {
+    const resolvedProjectId = resolveApprovalProjectId(database, cwd, projectId)
+    const cached = resolvedProjectId
+      ? readProjectApprovalIntent(database, resolvedProjectId)
+      : undefined
+    if (engines.hasSession(source)) {
+      const snapshot = engines.read(source)
+      if (snapshot.session.selectedPermissionMode !== undefined) {
+        const selected = approvalIntentForModeOption(
+          snapshot.session.selectedPermissionMode,
+        )
+        if (selected !== undefined) return selected
+      }
+      let controls: readonly AcpConfigControl[] = []
+      for (const { event } of snapshot.events) {
+        if (event.type === "session.update")
+          controls = applyAcpConfig(controls, event.update)
+      }
+      return resolveApprovalIntentFromControls(controls) ?? cached
+    }
+    if (!cached) return undefined
+    const ceiling: ApprovalIntent =
+      input.approvalPolicy === "auto_file_tools"
+        ? "auto-accept-edits"
+        : "full-access"
+    return approvalIntentRank(cached) <= approvalIntentRank(ceiling)
+      ? cached
+      : ceiling
+  }
+
   async function sourceWorkspace(source: string, turnId?: string) {
     if (engines.hasSession(source)) {
       const { session, requests } = engines.read(source)
@@ -222,7 +271,15 @@ export function createSessionCollaboration(
             r.turnId === turnId && r.requestId.startsWith("thread-message:"),
         )
       )
-        return { cwd: session.cwd, projectId: session.projectId }
+        return {
+          cwd: session.cwd,
+          projectId: session.projectId,
+          approvalIntent: sourceApprovalIntent(
+            source,
+            session.cwd,
+            session.projectId,
+          ),
+        }
     } else {
       const thread = await store.readThread(source)
       if (
@@ -238,6 +295,11 @@ export function createSessionCollaboration(
         return {
           cwd: thread.metadata.workingDirectory,
           projectId: thread.metadata.projectId,
+          approvalIntent: sourceApprovalIntent(
+            source,
+            thread.metadata.workingDirectory,
+            thread.metadata.projectId,
+          ),
         }
     }
     throw new ThreadCollaborationError(
@@ -255,7 +317,10 @@ export function createSessionCollaboration(
         signal?: AbortSignal,
       ) {
         const { engine, model, title, requestId, message } = request
-        const { cwd, projectId } = await sourceWorkspace(source, turnId)
+        const { cwd, projectId, approvalIntent } = await sourceWorkspace(
+          source,
+          turnId,
+        )
         if (!cwd)
           throw new ThreadCollaborationError(
             "invalid_source",
@@ -321,6 +386,7 @@ export function createSessionCollaboration(
                 requestId: `thread:${key}`,
               },
               { model, ...(reasoningEffort && { reasoningEffort }) },
+              approvalIntent,
             )
             threadId = target.session.id
           }
