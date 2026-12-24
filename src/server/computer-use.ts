@@ -13,7 +13,8 @@ import type {
 } from "../runtime/tools/types.ts"
 import type { ComputerControl, ComputerUseOwner } from "./computer-control.ts"
 import { constants } from "node:fs"
-import { access } from "node:fs/promises"
+import { access, readFile } from "node:fs/promises"
+import { specTypeSchemas } from "@modelcontextprotocol/client"
 import { dirname, isAbsolute, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
@@ -137,7 +138,7 @@ export function textOnlyComputerDefinition(
 
 // Show the operation and native target without echoing typed text, clipboard
 // contents or the field selectors that can contain private values.
-function computerSubject(name: string, input: unknown): string {
+export function computerSubject(name: string, input: unknown): string {
   const prefix = `computer/${name}`
   if (!isJsonObject(input) || !input.action) return prefix
   const label = (value: JsonValue | undefined) =>
@@ -379,6 +380,55 @@ export function isNativeComputerUseConfig(config: McpServerConfig): boolean {
     config.args?.length === 1 &&
     config.args[0] === "--mcp"
   )
+}
+
+export function enabledNativeComputer(
+  config?: McpServerConfig,
+): config is McpServerConfig {
+  return (
+    !!config &&
+    config.enabled !== false &&
+    isNativeComputerUseConfig(config) &&
+    computerToolsEnabled(config)
+  )
+}
+
+export async function bundledComputerTools(
+  name: string,
+  config: McpServerConfig,
+) {
+  if (
+    name !== computerUseServerName ||
+    !isNativeComputerUseConfig(config) ||
+    !("command" in config)
+  )
+    return
+  const manifest = resolve(
+    dirname(config.command),
+    "../Resources/mcp-tools.json",
+  )
+  try {
+    await access(config.command, constants.X_OK)
+    const result = await specTypeSchemas.ListToolsResult["~standard"].validate(
+      JSON.parse(await readFile(manifest, "utf8")),
+    )
+    if (
+      !result.issues &&
+      [...computerModelTools, computerInternalTool].every((expected) =>
+        result.value.tools.some((tool) => tool.name === expected),
+      )
+    )
+      return result.value.tools
+  } catch (error) {
+    // Older helpers have no bundled catalog. Fall back to live discovery.
+    if (
+      !(
+        error instanceof SyntaxError ||
+        (error instanceof Error && "code" in error)
+      )
+    )
+      throw error
+  }
 }
 
 export async function discoverComputerUse(
