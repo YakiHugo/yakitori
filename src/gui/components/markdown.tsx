@@ -1,4 +1,3 @@
-import { defaultSchema, type Schema } from "hast-util-sanitize"
 import { Globe } from "lucide-react"
 import type { MouseEvent, ReactNode } from "react"
 import {
@@ -17,7 +16,10 @@ import type { Components, ExtraProps } from "react-markdown"
 import Markdown, { defaultUrlTransform } from "react-markdown"
 import rehypeKatex from "rehype-katex"
 import rehypeRaw from "rehype-raw"
-import rehypeSanitize from "rehype-sanitize"
+import rehypeSanitize, {
+  defaultSchema,
+  type Options as SanitizeOptions,
+} from "rehype-sanitize"
 import type { HighlighterCore } from "shiki/core"
 import type { SimpleIcon } from "simple-icons"
 import {
@@ -68,7 +70,7 @@ import { TranscriptVisibilityContext } from "./transcript-disclosure.tsx"
 // Model streams commonly deliver several deltas within one animation window;
 // this brief quiet period coalesces them while keeping completed blocks prompt.
 const highlightSettleMs = 120
-const trustedHtmlSchema: Schema = {
+const trustedHtmlSchema: SanitizeOptions = {
   ...defaultSchema,
   attributes: {
     ...defaultSchema.attributes,
