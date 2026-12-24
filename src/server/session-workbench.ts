@@ -23,12 +23,18 @@ import {
 import { refreshExternalSearch } from "./external-session-search.ts"
 import { sectionSessionCursor } from "./session-sidebar.ts"
 import {
+  liveProjectIds,
+  mapThreadSummary,
+  sideChatsByParent,
+} from "./session-dto.ts"
+import type { ThreadServerHandlerOptions } from "./session-handler-contract.ts"
+import {
   decodeSearchCursor,
   decodeSessionListCursor,
   encodeSearchCursor,
   encodeSessionListCursor,
-  type requireListSessionsRequest,
-  type requireSearchSessionsRequest,
+  requireListSessionsRequest,
+  requireSearchSessionsRequest,
 } from "./session-request-validation.ts"
 
 function readExternalRows(
@@ -119,30 +125,74 @@ function readExternalRows(
   })
 }
 
-export function listWorkbench(
-  db: DatabaseSync,
-  native: ApiListSessionsResponse,
-  request: ReturnType<typeof requireListSessionsRequest>,
-): WorkbenchListResponse {
+async function summaryMapper(
+  options: ThreadServerHandlerOptions,
+  threads: readonly Parameters<typeof mapThreadSummary>[0][],
+) {
+  const sideChats = await sideChatsByParent(
+    options,
+    threads.map((thread) => thread.id),
+  )
+  const liveProjects = await liveProjectIds(options, threads)
+  return (thread: Parameters<typeof mapThreadSummary>[0]) =>
+    mapThreadSummary(thread, liveProjects, options, sideChats.get(thread.id))
+}
+
+export function listSessions(
+  options: ThreadServerHandlerOptions,
+  input: unknown,
+  scope: "native",
+): Promise<ApiListSessionsResponse>
+export function listSessions(
+  options: ThreadServerHandlerOptions,
+  input: unknown,
+  scope: "workbench",
+): Promise<WorkbenchListResponse>
+export async function listSessions(
+  options: ThreadServerHandlerOptions,
+  input: unknown,
+  scope: "native" | "workbench",
+): Promise<WorkbenchListResponse> {
+  const request = requireListSessionsRequest(input)
+  // Deleted and unknown projects cannot own either kind of session.
+  if (
+    request.projectId !== undefined &&
+    !(await options.projectStore?.readProject(request.projectId))
+  )
+    return { sessions: [] }
+  const { cursor, sectionId, ...filters } = request
   const key = [
     request.limit,
     request.workingDirectory,
     request.projectId,
     request.archived,
-    request.sectionId,
+    sectionId,
   ] as const
-  const raw =
-    request.cursor === undefined
-      ? undefined
-      : decodeSessionListCursor(request.cursor, ...key)
   const anchor =
-    raw === undefined ? undefined : (JSON.parse(raw) as SessionOrderKey)
-  const external = readExternalRows(db, request, anchor, request.limit + 1)
-  const items = [
-    ...native.sessions,
-    ...external.map((row) => row.session),
-  ].sort(
-    typeof request.sectionId === "string"
+    cursor === undefined ? undefined : decodeSessionListCursor(cursor, ...key)
+  const result = await options.sidebar.listSessions({
+    ...filters,
+    ...(sectionId === undefined ? {} : { sectionId }),
+    ...(anchor === undefined ? {} : { cursor: anchor }),
+  })
+  const present = await summaryMapper(options, result.threads)
+  const native = result.threads.map(present)
+  const db = options.workbenchDatabase
+  if (scope === "native" || !db)
+    return {
+      sessions: native,
+      ...(result.nextCursor === undefined
+        ? {}
+        : { nextCursor: encodeSessionListCursor(result.nextCursor, ...key) }),
+    }
+  const external = readExternalRows(
+    db,
+    request,
+    anchor === undefined ? undefined : (JSON.parse(anchor) as SessionOrderKey),
+    request.limit + 1,
+  )
+  const items = [...native, ...external.map((row) => row.session)].sort(
+    typeof sectionId === "string"
       ? compareSectionSessions
       : compareRecentSessions,
   )
@@ -150,7 +200,7 @@ export function listWorkbench(
   const last = sessions.at(-1)
   return {
     sessions,
-    ...(last && (native.nextCursor || items.length > request.limit)
+    ...(last && (result.nextCursor || items.length > request.limit)
       ? {
           nextCursor: encodeSessionListCursor(
             sectionSessionCursor(last),
@@ -161,11 +211,23 @@ export function listWorkbench(
   }
 }
 
-export function searchWorkbench(
-  db: DatabaseSync,
-  native: ApiSearchSessionsResponse,
-  request: ReturnType<typeof requireSearchSessionsRequest>,
-): WorkbenchSearchResponse {
+export function searchSessions(
+  options: ThreadServerHandlerOptions,
+  input: unknown,
+  scope: "native",
+): Promise<ApiSearchSessionsResponse>
+export function searchSessions(
+  options: ThreadServerHandlerOptions,
+  input: unknown,
+  scope: "workbench",
+): Promise<WorkbenchSearchResponse>
+export async function searchSessions(
+  options: ThreadServerHandlerOptions,
+  input: unknown,
+  scope: "native" | "workbench",
+): Promise<WorkbenchSearchResponse> {
+  const request = requireSearchSessionsRequest(input)
+  const { cursor, ...filters } = request
   const resource = JSON.stringify([
     "sessions",
     request.archived,
@@ -173,21 +235,48 @@ export function searchWorkbench(
   ])
   const key = [resource, request.searchTerm, request.limit] as const
   const anchor =
-    request.cursor === undefined
-      ? undefined
-      : parseThreadCursor(decodeSearchCursor(request.cursor, ...key))
-  const items = [
-    ...native.data,
-    ...readExternalRows(db, request, anchor, request.limit + 1),
-  ].sort((a, b) => compareRecentSessions(a.session, b.session))
+    cursor === undefined ? undefined : decodeSearchCursor(cursor, ...key)
+  const result = await options.sidebar.searchSessions({
+    ...filters,
+    ...(anchor === undefined ? {} : { cursor: anchor }),
+  })
+  const present = await summaryMapper(
+    options,
+    result.matches.map((match) => match.summary),
+  )
+  const native = result.matches.map(({ summary, snippet, location }) => ({
+    session: present(summary),
+    snippet,
+    ...(location === undefined ? {} : { location }),
+  }))
+  const unavailable =
+    result.unavailableThreadCount === undefined
+      ? {}
+      : { unavailableSessionCount: result.unavailableThreadCount }
+  const db = options.workbenchDatabase
+  if (scope === "native" || !db)
+    return {
+      data: native,
+      ...unavailable,
+      ...(result.nextCursor === undefined
+        ? {}
+        : { nextCursor: encodeSearchCursor(...key, result.nextCursor) }),
+    }
+  const external = readExternalRows(
+    db,
+    request,
+    anchor === undefined ? undefined : parseThreadCursor(anchor),
+    request.limit + 1,
+  )
+  const items = [...native, ...external].sort((a, b) =>
+    compareRecentSessions(a.session, b.session),
+  )
   const data = items.slice(0, request.limit)
   const last = data.at(-1)?.session
   return {
     data,
-    ...(native.unavailableSessionCount === undefined
-      ? {}
-      : { unavailableSessionCount: native.unavailableSessionCount }),
-    ...(last && (native.nextCursor || items.length > request.limit)
+    ...unavailable,
+    ...(last && (result.nextCursor || items.length > request.limit)
       ? { nextCursor: encodeSearchCursor(...key, sectionSessionCursor(last)) }
       : {}),
   }
