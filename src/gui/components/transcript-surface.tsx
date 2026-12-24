@@ -28,7 +28,6 @@ export function TranscriptSurface({
   loading,
   emptyState,
   emptyTranscript,
-  hasNavigation = true,
   active = true,
   containerRef,
   overlay,
@@ -44,7 +43,6 @@ export function TranscriptSurface({
   loading?: boolean
   emptyState?: ReactNode
   emptyTranscript?: ReactNode
-  hasNavigation?: boolean
   active?: boolean
   containerRef?: RefObject<HTMLDivElement | null>
   overlay?: ReactNode
@@ -65,7 +63,7 @@ export function TranscriptSurface({
     new Set(),
   )
   const entries = view?.entries
-  const inputIds = (hasNavigation ? entries : undefined)
+  const inputIds = entries
     ?.flatMap((entry) => (isConversationRequest(entry) ? [entry.inputId] : []))
     .join("\0")
   const updateVisibleInputs = useCallback(() => {
@@ -100,7 +98,7 @@ export function TranscriptSurface({
   useLayoutEffect(() => {
     const content = scroll.contentRef.current
     const viewport = scroll.viewportRef.current
-    if (!active || !hasNavigation || !content || !viewport) return
+    if (!active || loading || !content || !viewport) return
     updateVisibleInputs()
     const observer = new ResizeObserver(updateVisibleInputs)
     observer.observe(content)
@@ -108,7 +106,7 @@ export function TranscriptSurface({
     return () => observer.disconnect()
   }, [
     active,
-    hasNavigation,
+    loading,
     scroll.contentRef,
     scroll.viewportRef,
     updateVisibleInputs,
@@ -156,7 +154,7 @@ export function TranscriptSurface({
           onScroll={(event) => {
             if (!active) return
             scroll.onScroll()
-            if (hasNavigation) updateVisibleInputs()
+            updateVisibleInputs()
             scrollEvents?.onScroll?.(event)
           }}
         >
@@ -183,13 +181,13 @@ export function TranscriptSurface({
               <ConversationMessages
                 view={view}
                 historyRevision={historyRevision}
-                {...(hasNavigation && { onInputRef })}
+                onInputRef={onInputRef}
               />
             )}
             {!loading && afterMessages}
           </div>
         </ScrollArea>
-        {!hasNavigation || loading || !entries ? null : (
+        {loading || !entries ? null : (
           <ConversationNavigation
             entries={entries}
             visibleInputs={visibleInputs}

@@ -415,9 +415,7 @@ export function NativeConversationPane({
         containerRef={containerRef}
         scroll={scroll}
         view={view}
-        {...(side
-          ? { label: t("Side chat messages"), hasNavigation: false }
-          : {})}
+        {...(side ? { label: t("Side chat messages") } : {})}
         active={active}
         historyRevision={historyRevision}
         loading={loading}

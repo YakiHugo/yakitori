@@ -594,7 +594,6 @@ export function EngineConversationPane({
           view={startingView ?? view?.executionView}
           label={t(side ? "Side chat messages" : "Engine conversation")}
           active={active}
-          hasNavigation={!side}
           loading={loading}
           overlay={
             sessionId && view && !loading ? (
