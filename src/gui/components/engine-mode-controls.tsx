@@ -31,6 +31,13 @@ function translateModeLabel(label: string, t: Translate): string {
   return message === undefined ? label : t(message)
 }
 
+function modeToneClass(value: string, antigravity: boolean) {
+  if (isAcpBypassOption(value)) return "text-destructive"
+  if (antigravity && value === "auto")
+    return "text-amber-700 dark:text-amber-400"
+  return undefined
+}
+
 function modePresentation(value: string, antigravity: boolean) {
   if (isAcpBypassOption(value))
     return {
@@ -113,10 +120,7 @@ export function EngineModeControls({
       return (
         <Icon
           aria-hidden="true"
-          className={cn(
-            "size-3.5 shrink-0",
-            isAcpBypassOption(value) && "text-amber-800 dark:text-amber-400",
-          )}
+          className={cn("size-3.5 shrink-0", modeToneClass(value, antigravity))}
         />
       )
     }
@@ -130,8 +134,7 @@ export function EngineModeControls({
         className={cn(
           "gap-1.5",
           iconOnly && "size-7 justify-center rounded-full p-0",
-          isAcpBypassOption(control.value) &&
-            "text-amber-800 dark:text-amber-400",
+          modeToneClass(control.value, antigravity),
         )}
         triggerContent={
           <>
