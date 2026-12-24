@@ -319,6 +319,11 @@ it("limits Codex approval to the pending turn, observes interruption, and never 
   await expect.poll(async () => (await view()).permissions.length).toBe(1)
   const permission = (await view()).permissions[0]
   if (!permission) throw new Error("Missing command approval.")
+  expect(permission.tool?.execution).toMatchObject({
+    type: "command_execution",
+    command: "echo fixture",
+    requiresPermission: true,
+  })
   const { requestId, turnId } = permission
   const approve = (optionId: string, target = turnId) =>
     rpc.call("engineSession/respondPermission", {
@@ -414,6 +419,16 @@ args = [${JSON.stringify(resolve("test/fixtures/direct-engine.mjs"))}, "${protoc
   await expect.poll(async () => (await view()).permissions.length).toBe(1)
   const permission = (await view()).permissions[0]
   if (!permission) throw new Error("Missing approval.")
+  if (protocol === "pi-rpc") {
+    // An extension confirmation has no tool identity, even if its title matches.
+    expect(permission.tool).toBeUndefined()
+  } else {
+    expect(permission.tool?.execution).toMatchObject({
+      type: "command_execution",
+      command: "echo approved",
+      requiresPermission: true,
+    })
+  }
   const approve = (turnId: string) =>
     rpc.call("engineSession/respondPermission", {
       sessionId,

@@ -10,7 +10,11 @@ import {
   EngineSessionStateError,
 } from "./engine.ts"
 import type { EngineCommand } from "./stdio.ts"
-import { toolActivityEvent, type EngineToolActivity } from "./tool-activity.ts"
+import {
+  toolActivityEvent,
+  toolCall,
+  type EngineToolActivity,
+} from "./tool-activity.ts"
 
 export type Launch = (cwd?: string) => Promise<EngineCommand>
 export type Bind = Parameters<EngineAdapter["bind"]>[0]
@@ -108,7 +112,12 @@ export class DirectTurn {
     return this.#approvals.size > 0
   }
 
-  ask(key: string, description: string, answer: Answer) {
+  ask(
+    key: string,
+    description: string,
+    answer: Answer,
+    tool?: EngineToolActivity & { key: string },
+  ) {
     if (
       this.ended ||
       [...this.#approvals.values()].some((item) => item.key === key)
@@ -121,6 +130,7 @@ export class DirectTurn {
       requestId,
       description,
       turnId: this.id,
+      ...(tool && { toolCall: toolCall(this.id, tool.key, tool) }),
       options: [
         { id: "accept", kind: "allow_once", label: "Allow once" },
         { id: "decline", kind: "reject_once", label: "Decline" },

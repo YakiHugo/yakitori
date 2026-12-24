@@ -53,6 +53,27 @@ function outputText(output: unknown) {
     .join("\n")
 }
 
+// An approval can precede the first update. Give it the same identity and
+// input without assigning a status.
+export function toolCall(
+  turnId: string,
+  key: string,
+  {
+    name,
+    title = name,
+    input,
+    kind = name ? toolKind(name) : undefined,
+  }: EngineToolActivity,
+) {
+  return {
+    toolCallId: `${turnId}:${key}`,
+    ...(name && { name }),
+    ...(title && { title }),
+    ...(kind && { kind }),
+    ...(isJsonValue(input) && { rawInput: input }),
+  }
+}
+
 // Keep updates sparse: result-only events must not erase the initial input.
 export function toolActivityEvent(
   turnId: string,
@@ -61,20 +82,15 @@ export function toolActivityEvent(
   status: "in_progress" | "completed" | "failed",
   activity: EngineToolActivity,
 ): Extract<EngineEvent, { type: "session.update" }> {
-  const { name, title = name, input, output, changes } = activity
-  const kind = activity.kind ?? (name && toolKind(name))
+  const { output, changes } = activity
   const text = outputText(output)
   return {
     type: "session.update",
     turnId,
     update: {
       sessionUpdate: started ? "tool_call_update" : "tool_call",
-      toolCallId: `${turnId}:${key}`,
+      ...toolCall(turnId, key, activity),
       status,
-      ...(name && { name }),
-      ...(title && { title }),
-      ...(kind && { kind }),
-      ...(isJsonValue(input) && { rawInput: input }),
       ...(changes?.length && {
         locations: changes.map(({ path }) => ({ path })),
         fileChanges: changes,

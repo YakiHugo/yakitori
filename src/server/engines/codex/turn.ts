@@ -3,7 +3,11 @@ import { createTwoFilesPatch } from "diff"
 import type { FileChange } from "../../../protocol/events.ts"
 import type { EngineEvent, EnginePermissionResponse } from "../engine.ts"
 import { EngineRpcError } from "../stdio.ts"
-import { toolActivityEvent, type EngineToolActivity } from "../tool-activity.ts"
+import {
+  toolActivityEvent,
+  toolCall,
+  type EngineToolActivity,
+} from "../tool-activity.ts"
 import {
   identifier,
   record,
@@ -274,6 +278,19 @@ export class CodexTurn {
       type: "permission.requested",
       requestId,
       turnId: this.turnId,
+      toolCall: toolCall(
+        this.turnId,
+        itemId,
+        command
+          ? {
+              kind: "execute",
+              input: {
+                command: target,
+                ...(typeof params.cwd === "string" && { cwd: params.cwd }),
+              },
+            }
+          : { kind: "edit" },
+      ),
       description: [
         `${command ? (params.kind === "writeStdin" ? "Terminal input" : "Command") : "File changes"}: ${target}`,
         params.cwd,

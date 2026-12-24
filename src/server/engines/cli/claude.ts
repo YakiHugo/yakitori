@@ -59,12 +59,16 @@ export function claudeSession(
     )
       return reply(deny)
     const input = row(request.input)
+    const name = required(request.tool_name)
     active.ask(
       key,
-      `${required(request.tool_name)}\n${JSON.stringify(input, null, 2)}`,
+      `${name}\n${JSON.stringify(input, null, 2)}`,
       async (allow) => {
         reply(allow ? { behavior: "allow", updatedInput: input } : deny)
       },
+      typeof request.tool_use_id === "string" && request.tool_use_id.trim()
+        ? { key: request.tool_use_id, name, input }
+        : undefined,
     )
   }
 
