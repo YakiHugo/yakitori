@@ -52,7 +52,7 @@ import {
   sessionListKey,
   withGoal,
 } from "./sidebar-store.ts"
-import { removeThreadScope } from "./thread-scope-store.ts"
+import { removeConversationScopes } from "./thread-scope-store.ts"
 import type { createUiOverlayStore } from "./ui-overlay-store.ts"
 import { useWorkspaceStore } from "./workspace-store.ts"
 export function createSessionStores(
@@ -848,8 +848,7 @@ export function createSessionStores(
               const removedThreadId =
                 get().sessionThreadIds[sessionId] ?? sessionId
               useWorkspaceStore.getState().removeSession(removedThreadId)
-              removeThreadScope(removedThreadId)
-              removeThreadScope(`${get().apiBase}:${removedThreadId}`)
+              removeConversationScopes(get().apiBase, removedThreadId)
               const viewKey = executionViewKey(get().apiBase, sessionId)
               get().streamCache.backgroundStreams.drop(viewKey)
               get().streamCache.executionViews.delete(viewKey)

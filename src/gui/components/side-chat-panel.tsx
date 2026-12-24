@@ -7,7 +7,7 @@ import { useSideChatConversation } from "../hooks/use-side-chat-conversation.ts"
 import { useTranslation } from "../i18n/use-translation.ts"
 import { sameInputDraft } from "../input-draft.ts"
 import { useSessionStore } from "../store/renderer-stores.ts"
-import { removeThreadScope } from "../store/thread-scope-store.ts"
+import { removeConversationScopes } from "../store/thread-scope-store.ts"
 import {
   getClientState,
   setClientState,
@@ -62,7 +62,6 @@ export function SideChatPanel({
 }>) {
   const { t } = useTranslation()
   const { id: tabId, sessionId } = tab
-  const threadId = `${apiBase}:${tabId}`
   const storageKey = `sideReading:${sessionId ?? tabId}`
   const [initialPosition] = useState(() => readPosition(storageKey))
   const position = useRef(initialPosition)
@@ -107,7 +106,7 @@ export function SideChatPanel({
           .tabs.some((current) => current.id === tabId)
       )
         return
-      removeThreadScope(threadId)
+      removeConversationScopes(apiBase, tabId)
       if (lastDraft.current.attachments.length)
         void discardDraftAttachments(
           lastDraft.current.attachments,
@@ -116,7 +115,7 @@ export function SideChatPanel({
           console.error("Could not release the closed side chat draft.", cause),
         )
     },
-    [apiBase, tabId, threadId],
+    [apiBase, tabId],
   )
   const currentChat = useCallback(() => {
     if (useSessionStore.getState().apiBase !== apiBase) return
@@ -217,7 +216,7 @@ export function SideChatPanel({
           rememberMode={
             !!tab.origin?.projectId && !tab.sourceSessionId && !sessionId
           }
-          threadId={threadId}
+          threadId={tabId}
           session={pane.session}
           descriptor={pane.descriptor}
           view={pane.view}
@@ -246,7 +245,7 @@ export function SideChatPanel({
           historyRevision={pane.historyRevision}
           scope={{
             sessionId,
-            threadId,
+            threadId: tabId,
             apiBase,
             workspaceRoot,
             loadTurnActivity: pane.loadTurnActivity,
@@ -274,7 +273,7 @@ export function SideChatPanel({
             attachmentTarget={currentChat}
             sessionId={sessionId}
             parentSessionId={tab.sourceSessionId ?? tab.workspaceSessionId}
-            editorKey={threadId}
+            editorKey={tabId}
             sessionSkills={pane.sessionSkills}
             apiBase={apiBase}
             sending={pending}
