@@ -145,19 +145,30 @@ describe("websocket RPC transport", () => {
     }
   })
 
-  it("accepts loopback and missing Origins, rejecting a foreign Origin before upgrade", async () => {
-    const server = createYakitoriHttpServer({ handlers: createFakeHandlers() })
+  it("accepts same-origin, explicit allowedOrigins, and missing Origins, rejecting cross-port and foreign Origins before upgrade", async () => {
+    const server = createYakitoriHttpServer({
+      handlers: createFakeHandlers(),
+      allowedOrigins: ["http://localhost:5173"],
+    })
     const port = await listen(server)
     try {
-      const loopback = connect(port, "http://localhost:5173")
-      await loopback.open
-      loopback.ws.close()
-      await loopback.closed
+      const sameOrigin = connect(port, `http://127.0.0.1:${port}`)
+      await sameOrigin.open
+      sameOrigin.ws.close()
+      await sameOrigin.closed
+
+      const allowed = connect(port, "http://localhost:5173")
+      await allowed.open
+      allowed.ws.close()
+      await allowed.closed
 
       const anonymous = connect(port)
       await anonymous.open
       anonymous.ws.close()
       await anonymous.closed
+
+      const crossPort = connect(port, "http://localhost:3000")
+      await expect(crossPort.open).rejects.toThrow("403")
 
       const foreign = connect(port, "https://example.com")
       await expect(foreign.open).rejects.toThrow("403")

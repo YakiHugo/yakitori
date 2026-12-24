@@ -1,11 +1,13 @@
-import type { DesktopBrowser } from "../protocol/desktop-browser.ts"
+import type { RuntimeLockMode } from "../kernel/runtime-lock.ts"
 import type { DesktopActivity } from "../protocol/desktop-activity.ts"
+import type { DesktopBrowser } from "../protocol/desktop-browser.ts"
+import type { SkillsSource } from "../runtime/extensions/skills.ts"
 import type {
+  ApprovalPolicy,
   ShellEnvironmentPolicy,
   StreamFn,
   UserShellEnv,
 } from "../runtime/index.ts"
-import type { SkillsSource } from "../runtime/extensions/skills.ts"
 import type { AcpEngineConfiguration } from "./engine-configuration.ts"
 import type { ModelDirectory } from "./model-directory.ts"
 import type { OperationalFailureReporter } from "./operational-errors.ts"
@@ -23,6 +25,7 @@ export type YakitoriApplicationOptions = Readonly<{
   assetBaseUrl?: string
   activeMateId?: string
   guiStaticDir?: string
+  allowedOrigins?: readonly string[]
   attachmentUploadOrigins?: readonly string[]
   // Optional locations of pre-consolidation stores for the one-time import.
   mateDatabasePath?: string
@@ -31,6 +34,10 @@ export type YakitoriApplicationOptions = Readonly<{
   sessionStoreRoot?: string
   onProjectionProgress?: (processed: number) => void
   workspace?: string
+  registerWorkspaceProject?: boolean
+  lockMode?: RuntimeLockMode
+  approvalPolicy?: ApprovalPolicy
+  log?: (message: string) => void
   stream?: StreamFn
   providerStreams?: Readonly<Record<string, StreamFn>>
   providerPlugins?: readonly ModelProviderPlugin[]

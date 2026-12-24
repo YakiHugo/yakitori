@@ -115,6 +115,7 @@ export function createSessionTurnFactory({
   sessionConfigurationPublishers: Map<string, () => Promise<void>>
   sessionTitle: ReturnType<typeof createSessionTitleGenerator> | undefined
 }) {
+  const log = options.log ?? ((message: string) => console.error(message))
   const createTrustedTools = (
     userShellEnv: UserShellEnv,
     includeMultiAgent = true,
@@ -122,7 +123,7 @@ export function createSessionTurnFactory({
     ...createDefaultTools({
       userShellEnv,
       includeMultiAgent,
-      execCommandLog: (message) => console.log(message),
+      execCommandLog: log,
     }),
     createModelSourceTool(providerConfiguration),
   ]
@@ -185,6 +186,7 @@ export function createSessionTurnFactory({
     const sessionShellEnv =
       options.userShellEnv ??
       createUserShellEnv({
+        log,
         ...(shellEnvironmentPolicy === undefined
           ? {}
           : { shellEnvironmentPolicy }),

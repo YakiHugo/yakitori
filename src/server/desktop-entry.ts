@@ -18,6 +18,8 @@ await runYakitoriServerProcess({
   host,
   port,
   desktopBrowserIpc: process.env.YAKITORI_DESKTOP_BROWSER === "1",
+  desktopControlIpc: true,
+  owner: "desktop",
   application: {
     rootDir,
     ...(guiStaticDir === undefined ? {} : { guiStaticDir }),

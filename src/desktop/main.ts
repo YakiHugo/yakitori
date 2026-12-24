@@ -280,6 +280,12 @@ async function start(): Promise<void> {
           YAKITORI_DESKTOP_BROWSER: "1",
           YAKITORI_HOME: yakitoriHome,
           YAKITORI_WORKSPACE: workspace,
+          ...(process.env.ELECTRON_RENDERER_URL === undefined
+            ? {}
+            : {
+                YAKITORI_GUI_ORIGIN: new URL(process.env.ELECTRON_RENDERER_URL)
+                  .origin,
+              }),
         },
       })
   serverProcess = child
