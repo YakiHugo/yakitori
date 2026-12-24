@@ -31,6 +31,18 @@ export type InputPurpose =
   | "continuation"
 export type InputSource = "human" | "agent" | "runtime"
 
+export type NonInteractiveApprovalMode =
+  | "noninteractive-deny"
+  | "noninteractive-auto"
+
+// Node schedules delays beyond the signed 32-bit range after just 1 ms.
+export const MAX_EXEC_TIMEOUT_MS = 2_147_483_647
+
+export type TurnExecutionPolicy = Readonly<{
+  approvalMode?: NonInteractiveApprovalMode
+  timeoutMs?: number
+}>
+
 export type TurnInput = Readonly<{
   purpose?: InputPurpose
   source?: InputSource
@@ -43,6 +55,8 @@ export type TurnInput = Readonly<{
   provenance?: ThreadMessageProvenance
   // Host-generated continuation, not a user message or user authorization.
   goalId?: string
+  // Per-execution runtime policy (never persisted into SessionConfiguration).
+  executionPolicy?: TurnExecutionPolicy
 }>
 
 export type QueuedInput = Readonly<{

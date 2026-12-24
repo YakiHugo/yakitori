@@ -11,6 +11,7 @@ import {
   isRequestId,
 } from "../kernel/index.ts"
 import { assetSourceKey } from "../protocol/asset-types.ts"
+import { MAX_EXEC_TIMEOUT_MS } from "../protocol/input-queue.ts"
 import {
   liveProjectIds,
   mapStoredThread,
@@ -60,7 +61,9 @@ import {
   requireSteerInputRequest,
   requireString,
 } from "./session-request-validation.ts"
+import { isUserSession } from "./session-navigation.ts"
 import { parseSidebarChange } from "./session-sidebar.ts"
+import { resolveContainingProjectId } from "./session-workspace.ts"
 import { conflict, invalidInput } from "./thread-handler-errors.ts"
 import { readWorkspaceGitInfo } from "./workspace.ts"
 import { parseUsageRead } from "./usage/read-params.ts"
@@ -96,15 +99,24 @@ export function createThreadServerHandlers(
           requireCreateSessionRequest(input),
           options.sessionDefaults,
         )
-        if (request.projectId !== undefined) {
+        let resolvedProjectId = request.projectId
+        if (resolvedProjectId !== undefined) {
           const project = await options.projectStore?.readProject(
-            request.projectId,
+            resolvedProjectId,
           )
           if (project === undefined) {
             throw invalidInput("projectId must name an existing project.", {
               field: "projectId",
             })
           }
+        } else if (
+          request.workingDirectory !== undefined &&
+          options.projectStore !== undefined
+        ) {
+          resolvedProjectId = await resolveContainingProjectId(
+            options.projectStore,
+            request.workingDirectory,
+          )
         }
         const gitInfo =
           request.workingDirectory === undefined
@@ -114,6 +126,9 @@ export function createThreadServerHandlers(
               }).catch(() => undefined)
         const thread = await options.manager.createThread({
           ...request,
+          ...(resolvedProjectId === undefined
+            ? {}
+            : { projectId: resolvedProjectId }),
           ...(reservedThreadId && { threadId: reservedThreadId }),
           ...(gitInfo === undefined ? {} : { gitInfo }),
           ...(request.parentSessionId === undefined
@@ -543,6 +558,137 @@ export function createThreadServerHandlers(
         )
       } catch (error) {
         return fail(error, reporter, "admit-input")
+      }
+    },
+
+    async execSession(input) {
+      try {
+        await options.prepareModelRouting?.()
+        const record = requireRecord(input, "session/exec")
+        const sessionId = requireSessionId(record.sessionId, "sessionId")
+        if (options.hasExternalSession?.(sessionId)) {
+          throw invalidInput(
+            `Session ${sessionId} belongs to an external engine and is not supported by native session/exec.`,
+            { field: "sessionId", reason: "unsupported_engine" },
+          )
+        }
+        const request = requireAdmitInputRequest(
+          input,
+          options.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES,
+        )
+        const approvalMode = record.approvalMode
+        if (
+          approvalMode !== "noninteractive-deny" &&
+          approvalMode !== "noninteractive-auto"
+        ) {
+          throw invalidInput(
+            'approvalMode must be "noninteractive-deny" or "noninteractive-auto".',
+            { field: "approvalMode" },
+          )
+        }
+        const timeoutMs = record.timeoutMs
+        if (
+          timeoutMs !== undefined &&
+          (typeof timeoutMs !== "number" ||
+            !Number.isInteger(timeoutMs) ||
+            timeoutMs <= 0 ||
+            timeoutMs > MAX_EXEC_TIMEOUT_MS)
+        ) {
+          throw invalidInput(
+            `timeoutMs must be an integer between 1 and ${MAX_EXEC_TIMEOUT_MS}.`,
+            { field: "timeoutMs" },
+          )
+        }
+        const metadata = await options.store.readThreadMetadata(sessionId)
+        if (metadata === undefined) {
+          throw notFound(`Session ${sessionId} was not found.`, { sessionId })
+        }
+        if (!isUserSession(metadata)) {
+          throw invalidInput(
+            `Session ${sessionId} is not a root user session.`,
+            { field: "sessionId" },
+          )
+        }
+        if ((await options.sidebar.presentation(sessionId)).archived) {
+          throw conflict(`Session ${sessionId} is archived.`, {
+            sessionId,
+            reason: "session_archived",
+          })
+        }
+        if (request.modelSelection !== undefined) {
+          requireAvailableProvider(
+            request.modelSelection.provider,
+            options.availableProviders,
+          )
+        }
+        return await queuedItems.withLock(sessionId, async () => {
+          if (queuedItems.list(sessionId).length > 0) {
+            throw conflict(`Session ${sessionId} has queued inputs waiting.`, {
+              sessionId,
+              reason: "session_busy",
+            })
+          }
+          const unsuppressGoal = options.goals?.suppress(sessionId)
+          try {
+            const thread = await resumeRequired(sessionId)
+            const snapshot = thread.snapshot()
+            const resolvedModelSelection =
+              request.modelSelection ??
+              (snapshot.configuration === undefined &&
+              snapshot.inheritedModelChoice === undefined
+                ? await options.readDefaultModelSelection?.()
+                : undefined)
+            const submitted = await thread.startIfIdle({
+              submissionId: request.requestId,
+              content: request.content,
+              ...(resolvedModelSelection === undefined
+                ? {}
+                : { modelSelection: resolvedModelSelection }),
+              ...(request.metadata === undefined
+                ? {}
+                : { metadata: request.metadata }),
+              executionPolicy: {
+                approvalMode,
+                ...(timeoutMs === undefined ? {} : { timeoutMs }),
+              },
+            })
+            if (
+              submitted.type !== "started" &&
+              submitted.type !== "replayed"
+            ) {
+              if (
+                submitted.type === "not_submitted" &&
+                submitted.reason === "not_idle"
+              ) {
+                throw conflict(`Session ${sessionId} is busy.`, {
+                  sessionId,
+                  reason: "session_busy",
+                })
+              }
+              throw conflict(
+                `Session ${sessionId} could not accept non-interactive execution.`,
+                {
+                  sessionId,
+                  reason:
+                    submitted.type === "not_submitted"
+                      ? submitted.reason
+                      : "unexpected_steering",
+                },
+              )
+            }
+            const refreshed = thread.snapshot()
+            return ok({
+              sessionId,
+              rolloutId: refreshed.metadata.rolloutId,
+              turnId: submitted.turnId,
+              requestId: request.requestId,
+            })
+          } finally {
+            unsuppressGoal?.()
+          }
+        })
+      } catch (error) {
+        return fail(error, reporter, "exec-session")
       }
     },
 

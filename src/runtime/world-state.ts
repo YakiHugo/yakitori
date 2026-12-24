@@ -13,6 +13,7 @@ import {
   type EnvironmentSnapshot,
   renderEnvironmentContext,
 } from "./environment-context.ts"
+import type { NonInteractiveApprovalMode } from "../protocol/input-queue.ts"
 import type { ResolvedStepConfiguration } from "./session-configuration.ts"
 import { getDelegationInstructions } from "./prompt-registry.ts"
 
@@ -51,6 +52,7 @@ export type WorldStateSection = Readonly<{
 
 export function buildWorldState(input: {
   readonly configuration: ResolvedStepConfiguration
+  readonly nonInteractiveApprovalMode?: NonInteractiveApprovalMode
   readonly enabledToolNames?: ReadonlySet<string>
   readonly deferredToolNames?: ReadonlySet<string>
   readonly baseModelId?: string | undefined
@@ -78,7 +80,9 @@ export function buildWorldState(input: {
               input.configuration,
             ),
           ]),
-      permissionSection(input.configuration.approvalPolicy),
+      permissionSection(
+        input.nonInteractiveApprovalMode ?? input.configuration.approvalPolicy,
+      ),
       toolInstructionsSection(
         input.enabledToolNames ?? new Set(input.configuration.enabledTools),
         input.configuration.modelInstructions.revision,
@@ -92,7 +96,9 @@ export function buildWorldState(input: {
 }
 
 function permissionSection(
-  policy: ResolvedStepConfiguration["approvalPolicy"],
+  policy:
+    | ResolvedStepConfiguration["approvalPolicy"]
+    | NonInteractiveApprovalMode,
 ): WorldStateSection {
   return createWorldStateSection({
     id: WorldStateSectionId.Permissions,
@@ -101,9 +107,13 @@ function permissionSection(
     render(previous) {
       if (previous.type === "known" && previous.snapshot === policy) return []
       const text =
-        policy === "always_approve"
-          ? "Tool approval requests are automatically approved. Commands run with the host user's authority and are not sandboxed. Follow the user's authorization and task scope."
-          : "File changes and web_fetch are automatically approved. Running shell commands, operating browser tabs (including file uploads), controlling desktop apps, or calling MCP tools without a read-only hint requires approval. Submit the tool call to request approval; do not claim it ran before the result. Commands are not sandboxed."
+        policy === "noninteractive-deny"
+          ? "Non-interactive read-only run: there is no user present to approve actions or answer questions. File modifications, shell commands, network fetches, browser actions, desktop control, and non-read-only MCP tools are denied. Complete what you can with read-only tools and state any blocker clearly."
+          : policy === "noninteractive-auto"
+            ? "Non-interactive automated run: there is no user present to answer questions. File changes, web_fetch, and shell commands are automatically approved (subject to safety guards); desktop control, browser actions, model source changes, and non-read-only MCP tools are denied. Do not ask the user questions; make reasonable assumptions and state them."
+            : policy === "always_approve"
+              ? "Tool approval requests are automatically approved. Commands run with the host user's authority and are not sandboxed. Follow the user's authorization and task scope."
+              : "File changes and web_fetch are automatically approved. Running shell commands, operating browser tabs (including file uploads), controlling desktop apps, or calling MCP tools without a read-only hint requires approval. Submit the tool call to request approval; do not claim it ran before the result. Commands are not sandboxed."
       return [
         createWorldStateFragment(
           WorldStateSectionId.Permissions,

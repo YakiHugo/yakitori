@@ -9,6 +9,7 @@ import type {
   ProjectMoveParams,
   ProjectUpdateParams,
   SessionActivityResponse,
+  SessionExecResponse,
   SessionInputStatusResponse,
   SessionOpenParams,
   SessionUnsubscribeParams,
@@ -699,6 +700,23 @@ export const applicationMethods: readonly RpcMethodDefinition[] = [
     "session/input",
     sessionScope,
     (handlers, params) => handlers.admitInput(params),
+  ),
+  handlerEntry<SessionExecResponse>(
+    "session/exec",
+    sessionScope,
+    (handlers, params) => {
+      if (handlers.execSession === undefined) {
+        return Promise.resolve({
+          ok: false,
+          status: 501,
+          error: {
+            code: ApiErrorCode.InternalError,
+            message: "session/exec is not available on this server.",
+          },
+        })
+      }
+      return handlers.execSession(params)
+    },
   ),
   handlerEntry<ApiAdmitInputResponse>(
     "session/input/queue",

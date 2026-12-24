@@ -13,6 +13,7 @@ import type {
   LiveSessionSnapshot,
   SessionActivityResponse,
   SessionCompletedNotification,
+  SessionExecResponse,
   SessionInputStatusResponse,
 } from "../protocol/rpc-methods.ts"
 import type { SessionTurnsResponse } from "../protocol/session-turns.ts"
@@ -118,6 +119,10 @@ export type ThreadServerHandlerOptions = Readonly<{
   onRootTurnCompleted?: (event: SessionCompletedNotification) => void
   notifySidebarChanged?: (sessionId: string) => void
   notifySessionHistoryReset?: (sessionId: string) => void
+  hasExternalSession?: (sessionId: string) => boolean
+  readDefaultModelSelection?: () => Promise<
+    import("../kernel/events.ts").ModelSelection | undefined
+  >
 }>
 
 export type ServerHandlers = {
@@ -180,6 +185,7 @@ export type ServerHandlers = {
   admitInput(
     input: unknown,
   ): Promise<ApplicationResult<ApiAdmitInputResponse | ApiSteerInputResponse>>
+  execSession?(input: unknown): Promise<ApplicationResult<SessionExecResponse>>
   admitQuestionAnswer(
     input: ApiAdmitInputRequest & { readonly questionOrigin: QuestionOrigin },
   ): Promise<ApplicationResult<ApiAdmitInputResponse | ApiSteerInputResponse>>

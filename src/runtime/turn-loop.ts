@@ -786,17 +786,31 @@ async function executeTurnModelLoop(
           },
         }
       }
+      const nonInteractiveMode = input.input.executionPolicy?.approvalMode
       const multiAgent = input.options.agentControl?.runtimeContext(metadata.id)
       // Depth is fixed for this agent. Temporary slot pressure is checked at spawn.
-      const settings =
+      let stepEnabledTools =
         multiAgent !== undefined && multiAgent.depth >= multiAgent.maxDepth
-          ? {
-              ...turn.requestSettings,
-              enabledTools: turn.requestSettings.enabledTools.filter(
-                (name) => name !== "spawn_agent",
-              ),
-            }
-          : turn.requestSettings
+          ? turn.requestSettings.enabledTools.filter(
+              (name) => name !== "spawn_agent",
+            )
+          : turn.requestSettings.enabledTools
+      if (nonInteractiveMode !== undefined) {
+        stepEnabledTools = stepEnabledTools.filter(
+          (name) =>
+            name !== "request_user_input_async" &&
+            name !== "configure_model_sources",
+        )
+      }
+      const settings = {
+        ...turn.requestSettings,
+        enabledTools: stepEnabledTools,
+        // Disable shellFirst under noninteractive-deny so read-only runs
+        // keep grep/glob eager rather than steering the model into denied shell calls.
+        ...(nonInteractiveMode === "noninteractive-deny"
+          ? { approvalPolicy: "auto_file_tools" as const }
+          : {}),
+      }
       const modelCatalog =
         multiAgent !== undefined &&
         preparedContext.agents?.exposeModelOverrides === true &&
@@ -891,6 +905,9 @@ async function executeTurnModelLoop(
       )
       const worldState = buildWorldState({
         configuration,
+        ...(nonInteractiveMode === undefined
+          ? {}
+          : { nonInteractiveApprovalMode: nonInteractiveMode }),
         enabledToolNames: new Set(
           [...toolPlan.definitions, ...toolPlan.deferredDefinitions].map(
             (definition) => definition.name,
@@ -1198,6 +1215,7 @@ async function executeTurnModelLoop(
       let requestHistoryAnchorItemId = stablePrefix.at(-1)?.id
       const rawRequest: ModelRequest = {
         waitForConnection:
+          nonInteractiveMode === undefined &&
           input.options.waitForConnection === true &&
           (inputSource(input.input) === "human" ||
             input.input.purpose === "continuation"),
@@ -1338,6 +1356,9 @@ async function executeTurnModelLoop(
           permissionGate: input.permissionGate,
           permissionTimeoutMs: input.runtimeTiming.permissionWaitTimeoutMs,
           approvalPolicy: configuration.approvalPolicy,
+          ...(nonInteractiveMode === undefined
+            ? {}
+            : { nonInteractiveApprovalMode: nonInteractiveMode }),
           visibleFileObservations,
           toolExecutionGate: input.toolExecutionGate,
           reportOperationalFailure: (cause) =>
@@ -1363,6 +1384,7 @@ async function executeTurnModelLoop(
                       ? readModelCatalog(executionStep.target)
                       : undefined
                   },
+                  input.input.executionPolicy,
                 ),
               }),
           ...(input.options.threadCollaboration === undefined

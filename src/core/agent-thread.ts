@@ -209,6 +209,9 @@ export class AgentThread {
       ...(input.parentInputId === undefined
         ? {}
         : { parentInputId: input.parentInputId }),
+      ...(input.executionPolicy === undefined
+        ? {}
+        : { executionPolicy: input.executionPolicy }),
     }
     return new Promise((resolve, reject) => {
       void this.#endpoints
