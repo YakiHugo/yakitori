@@ -81,11 +81,6 @@ export class McpClient {
   #running = false
   #stdio?: StdioClientTransport
   #startupMs = 0
-  #catalogExpiresAt = 0
-
-  get catalogExpiresAt() {
-    return this.#catalogExpiresAt
-  }
 
   get diagnostics() {
     return {
@@ -473,10 +468,6 @@ export class McpClient {
   ): Promise<readonly Tool[]> {
     if (!this.#client.getServerCapabilities()?.tools) return []
     const tools: Tool[] = []
-    // Legacy catalogs are hints for this application lifetime. A modern
-    // server must opt into reuse. The least cacheable page wins.
-    const legacy = this.#client.getProtocolEra() === "legacy"
-    let expiresAt = Infinity
     const cursors = new Set<string>()
     let cursor: string | undefined
     for (let page = 0; page < MAX_CATALOG_PAGES; page++) {
@@ -494,16 +485,8 @@ export class McpClient {
           { code: "catalog_invalid" },
         )
       tools.push(...result.tools)
-      if (!legacy)
-        expiresAt = Math.min(
-          expiresAt,
-          Date.now() + (typeof result.ttlMs === "number" ? result.ttlMs : 0),
-        )
       cursor = result.nextCursor
-      if (cursor === undefined) {
-        this.#catalogExpiresAt = expiresAt
-        return tools
-      }
+      if (cursor === undefined) return tools
       if (Buffer.byteLength(cursor) > MAX_CURSOR_BYTES || cursors.has(cursor))
         throw new McpConnectionError(
           "MCP catalog returned an oversized or repeated cursor.",
