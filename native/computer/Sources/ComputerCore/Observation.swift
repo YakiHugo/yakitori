@@ -373,12 +373,27 @@ extension Computer {
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
         if let sourceRect { configuration.sourceRect = sourceRect }
-        return try await nativeRequest { done in
+        return try await captureFrame { done in
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, error in
                 if let error { done(.failure(error)) }
                 else if let image { done(.success(image)) }
                 else { done(.failure(ComputerFailure("capture_failed", "macOS returned no screenshot."))) }
             }
+        }
+    }
+
+    func captureFrame(_ start: (@escaping (Result<CGImage, Error>) -> Void) -> Void) async throws -> CGImage {
+        // A newly published window can fail stream startup. Retry only that
+        // read, using the same filter and the remainder of the original budget.
+        let deadline = ProcessInfo.processInfo.systemUptime + nativeRequestTimeout
+        do { return try await nativeRequest(start: start) }
+        catch let error as NSError where error.domain == SCStreamError.errorDomain &&
+            [SCStreamError.Code.failedToStart.rawValue, SCStreamError.Code.internalError.rawValue].contains(error.code) {
+            try Task.checkCancellation()
+            try requireUnlockedScreen(screenLocked())
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { throw error }
+            return try await nativeRequest(timeout: remaining, start: start)
         }
     }
 }

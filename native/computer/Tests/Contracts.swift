@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import ScreenCaptureKit
 
 // The macOS Command Line Tools ship no XCTest/Testing runtime. Compile these
 // process-failing contracts with the core sources so CI needs no full Xcode.
@@ -170,6 +171,23 @@ import Foundation
     }
 
     @MainActor static func advancedContracts() async throws {
+        // A capture startup error can be retried once. A user stop, permission
+        // denial or unrelated framework error must never restart capture.
+        let capture = Computer(screenLocked: { false })
+        for (domain, code, expected) in [(SCStreamError.errorDomain, -3802, 2), (SCStreamError.errorDomain, -3811, 2),
+                                         (SCStreamError.errorDomain, -3817, 1), (SCStreamError.errorDomain, -3801, 1), ("other", -3811, 1)] {
+            var attempts = 0
+            do {
+                _ = try await capture.captureFrame { done in
+                    attempts += 1
+                    precondition(attempts <= expected)
+                    done(.failure(NSError(domain: domain, code: code)))
+                }
+                fatalError("A failed capture must not produce an image")
+            } catch let error as NSError {
+                precondition(error.code == code && attempts == expected)
+            }
+        }
         let range = try selectedRange(in: "a😀猫猫b", text: "猫", prefix: nil, suffix: "b", kind: .text)
         precondition(range.location == 4 && range.length == 1)
         let cursor = try selectedRange(in: "a😀猫猫b", text: "猫", prefix: "a😀", suffix: nil, kind: .cursorAfter)
