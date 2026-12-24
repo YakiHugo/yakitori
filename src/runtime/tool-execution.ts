@@ -46,7 +46,7 @@ import {
 } from "./tools/visible-file-observations.ts"
 import { waitForTurnReadiness } from "./turn-readiness.ts"
 
-type ToolExecutionScope = Readonly<{
+export type ToolExecutionScope = Readonly<{
   historyOutputBudget: ToolOutputBudget
   documentReading: { nativePdf: boolean; images: boolean }
   threadId: string
