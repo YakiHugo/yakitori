@@ -1,10 +1,12 @@
 import type { EventMetadata, ModelSelection } from "../../protocol/events.ts"
 import type {
   DirectEngineProtocol,
+  EngineCapabilities,
   EngineCatalog,
+  EngineEvent,
   EngineHistoryAccess,
   EnginePromptCapabilities,
-  EngineTurnUsageEvent,
+  EngineSendResult as SessionSendResult,
 } from "../../protocol/engine.ts"
 import type { InputContent } from "../../protocol/user-input.ts"
 import type { UserAttachment } from "../../protocol/asset-types.ts"
@@ -60,18 +62,7 @@ export type EngineHistoryPage = Readonly<{
   nextCursor?: string
 }>
 
-export type EngineCapabilities = Readonly<{
-  resume: boolean
-  load: boolean
-  list: boolean
-  fork: boolean
-  forkAtTurn?: true
-  steer: boolean
-  steeringAdvertised?: true
-  queue: boolean
-  subagents: boolean
-  prompt?: EnginePromptCapabilities
-}>
+export type { EngineCapabilities, EngineEvent }
 
 export type EngineInput = Readonly<{
   // Host-owned context sent to the engine separately from the authored input.
@@ -85,68 +76,8 @@ export type EngineInput = Readonly<{
   parentInputId?: string
 }>
 
-export type EngineSendResult =
-  | Readonly<{
-      status: "accepted"
-      turnId: string
-      inputId?: string
-      replayed?: boolean
-      steered?: true
-    }>
-  | Readonly<{ status: "rejected"; reason: string }>
-
-export type EngineEvent =
-  | EngineTurnUsageEvent
-  | Readonly<{
-      type: "input.submitted"
-      turnId: string
-      requestId: string
-      text: string
-      content?: InputContent
-      steered?: true
-    }>
-  | Readonly<{ type: "observation.ended" }>
-  | Readonly<{ type: "interaction.settled" }>
-  | Readonly<{ type: "turn.background"; turnId: string }>
-  | Readonly<{
-      type: "turn.status"
-      turnId: string
-      status:
-        | "accepted"
-        | "running"
-        | "completed"
-        | "failed"
-        | "cancelled"
-        | "disconnected"
-      message?: string
-      stopReason?: string
-    }>
-  | Readonly<{
-      type: "message.delta"
-      turnId: string
-      text: string
-      channel: "assistant" | "reasoning"
-    }>
-  | Readonly<{
-      type: "permission.resolved"
-      requestId: string
-      turnId?: string
-      optionId: string
-    }>
-  | Readonly<{
-      type: "permission.requested"
-      turnId: string
-      requestId: string
-      description: string
-      toolCall?: Record<string, unknown>
-      options: readonly Readonly<{ id: string; label: string; kind?: string }>[]
-    }>
-  | Readonly<{
-      type: "session.update"
-      replayed?: boolean
-      update: Record<string, unknown>
-      turnId?: string
-    }>
+// The host owns the queue. A direct send cannot return a queued receipt.
+export type EngineSendResult = Exclude<SessionSendResult, { status: "queued" }>
 
 export type EnginePermissionResponse = Readonly<{
   requestId: string
