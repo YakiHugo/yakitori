@@ -3,6 +3,7 @@ import {
   act,
   cleanup,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -10,11 +11,13 @@ import {
 import { userEvent } from "@testing-library/user-event"
 import { StrictMode } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { useSideSession } from "../../src/gui/hooks/use-side-session.ts"
 import { SideChatPanel } from "../../src/gui/components/side-chat-panel.tsx"
 import { TooltipProvider } from "../../src/gui/components/ui/tooltip.tsx"
 import { inputRecoveryMemory } from "../../src/gui/input-recovery-memory.ts"
 import {
   ApiRequestError,
+  getAppRpcClient,
   type SessionStreamHandlers,
 } from "../../src/gui/lib/rpc-client.ts"
 import { useSessionStore } from "../../src/gui/store/renderer-stores.ts"
@@ -125,6 +128,54 @@ beforeEach(() => {
   store.updateChatDraft(id, inputParts("Explain"), [])
 })
 afterEach(cleanup)
+
+it("lets a replacement side history load without waiting for failures from the old history", async () => {
+  const oldPage = Promise.withResolvers<unknown>()
+  const newPage = Promise.withResolvers<unknown>()
+  rpc.request
+    .mockReturnValueOnce(oldPage.promise)
+    .mockReturnValueOnce(newPage.promise)
+  const { result } = renderHook(() =>
+    useSideSession(getAppRpcClient("http://api.test"), child, undefined),
+  )
+  const stream = rpc.openSessionStream.mock.calls.at(-1)?.[2]
+  if (!stream) throw new Error("Expected a side stream")
+  act(() =>
+    stream.onSnapshot({
+      session: detail,
+      completedTurns: [],
+      historyBefore: 8,
+    }),
+  )
+  let prior: Promise<boolean> | undefined
+  act(() => {
+    prior = result.current.history?.loadEarlierHistory()
+  })
+  act(() => {
+    stream.onHistoryReset?.()
+    stream.onSnapshot({
+      session: { ...detail, rolloutId: "replacement" },
+      completedTurns: [],
+      historyBefore: 8,
+    })
+  })
+  expect(result.current.history?.historyLoading).toBe(false)
+  let current: Promise<boolean> | undefined
+  act(() => {
+    current = result.current.history?.loadEarlierHistory()
+  })
+  await act(async () => {
+    oldPage.reject(new Error("The old rollout no longer exists"))
+    await prior
+  })
+  expect(result.current.error).toBeUndefined()
+  expect(result.current.history?.historyLoading).toBe(true)
+  await act(async () => {
+    newPage.resolve({ view: "summary", turns: [], nextBefore: 4 })
+    await current
+  })
+  expect(result.current.history?.historyBefore).toBe(4)
+})
 
 it("searches the side conversation's workspace without offering main workbench commands", async () => {
   render(<Panel />)
