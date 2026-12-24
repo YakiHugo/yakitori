@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { ConfigurationError } from "./config-errors.ts"
 import {
@@ -13,7 +13,40 @@ import {
 // An undo is applicable only while this connection still matches its result;
 // another UI/model/file edit must not be overwritten by an old undo token.
 export function createProviderConfigurationHistory(directory: string) {
+  const readRecord = async (token: string) => {
+    const raw = await readFile(join(directory, `${token}.json`), "utf8")
+    const record: unknown = JSON.parse(raw)
+    if (
+      typeof record !== "object" ||
+      record === null ||
+      !("id" in record) ||
+      !("before" in record) ||
+      !("after" in record)
+    )
+      throw new ConfigurationError("Invalid provider history.")
+    const id = requireProviderId(record.id)
+    const before =
+      record.before === null
+        ? undefined
+        : providersFromConfig({ [id]: record.before })[id]
+    const after =
+      record.after === null
+        ? undefined
+        : providersFromConfig({ [id]: record.after })[id]
+    return { id, before, after }
+  }
   return {
+    async credentialReferences() {
+      // A currently unavailable undo can become applicable after another undo.
+      const references = new Set<string>()
+      for (const name of await readdir(directory)) {
+        if (!/^undo_[a-f0-9-]{36}\.json$/.test(name)) continue
+        const { before, after } = await readRecord(name.slice(0, -5))
+        if (before?.credentialRef) references.add(before.credentialRef)
+        if (after?.credentialRef) references.add(after.credentialRef)
+      }
+      return references
+    },
     async record(
       id: string,
       before: StoredProviderConfiguration | undefined,
@@ -38,37 +71,18 @@ export function createProviderConfigurationHistory(directory: string) {
     ) {
       if (!/^undo_[a-f0-9-]{36}$/.test(token))
         throw new ConfigurationError("Invalid undo token.")
-      let raw: string
-      try {
-        raw = await readFile(join(directory, `${token}.json`), "utf8")
-      } catch (error) {
-        if (
-          typeof error === "object" &&
-          error !== null &&
-          "code" in error &&
-          error.code === "ENOENT"
-        )
-          throw new ConfigurationError("This undo token is unavailable.")
-        throw error
-      }
-      const record: unknown = JSON.parse(raw)
-      if (
-        typeof record !== "object" ||
-        record === null ||
-        !("id" in record) ||
-        !("before" in record) ||
-        !("after" in record)
+      const { id, before, after } = await readRecord(token).catch(
+        (error: unknown) => {
+          if (
+            typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
+            error.code === "ENOENT"
+          )
+            throw new ConfigurationError("This undo token is unavailable.")
+          throw error
+        },
       )
-        throw new ConfigurationError("Invalid provider history.")
-      const id = requireProviderId(record.id)
-      const before =
-        record.before === null
-          ? undefined
-          : providersFromConfig({ [id]: record.before })[id]
-      const after =
-        record.after === null
-          ? undefined
-          : providersFromConfig({ [id]: record.after })[id]
       if (
         JSON.stringify(
           current[id] ? providerConfigValue(current[id]) : null,

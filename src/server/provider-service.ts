@@ -49,7 +49,7 @@ import type {
   SubscriptionConnections,
 } from "./subscription-connections.ts"
 import { createSubscriptionProvider } from "./subscription-provider.ts"
-import type { UserConfigStore } from "./user-config.ts"
+import { withConfigWriteLock, type UserConfigStore } from "./user-config.ts"
 
 type ProviderDraftContext = Readonly<{
   signal?: AbortSignal | undefined
@@ -224,12 +224,42 @@ export function createProviderService(
   const readConfigurations = async () => {
     return (await input.userConfig.readConfiguration()).modelProviders ?? {}
   }
+  const collectUnusedCredentials = async () => {
+    // Only consider files already present before reading the immutable history.
+    // Writers record their references before publishing a new key file.
+    const candidates = await credentials.ownedReferences()
+    if (!candidates.length) return
+    const snapshot = await input.userConfig.readSnapshot()
+    const user = snapshot.layers.find((layer) => layer.source === "user")
+    if (!user) return
+    const active = new Set(
+      Object.values(snapshot.configuration.modelProviders ?? {}).map(
+        (provider) => provider.credentialRef,
+      ),
+    )
+    if (candidates.every((ref) => active.has(ref))) return
+    await withConfigWriteLock(user.path, async () => {
+      const current = await readConfigurations()
+      const retained = await history.credentialReferences()
+      for (const provider of Object.values(current))
+        if (provider.credentialRef) retained.add(provider.credentialRef)
+      for (const ref of candidates)
+        if (!retained.has(ref)) await credentials.delete(ref)
+    })
+  }
   const reload = async (signal?: AbortSignal) => {
     signal?.throwIfAborted()
     const generation = ++reloadGeneration
     // A host reload protects an authoritative configuration change immediately.
     // A cancellable refresh only supersedes earlier work once it can publish.
     if (!signal) supersedingReload = generation
+    if (generation === 1 && !signal) {
+      // Keep all keys if the history is incomplete or unreadable. A failed
+      // maintenance pass must not prevent the configured providers loading.
+      await collectUnusedCredentials().catch(() =>
+        console.warn("Provider credential cleanup skipped or incomplete."),
+      )
+    }
     const configurations = await readConfigurations()
     const entries = await Promise.all(
       Object.entries(configurations).map(async ([id, configuration]) => {
@@ -804,7 +834,7 @@ export function createProviderService(
       const id = validated.id ?? `account_${randomUUID()}`
       checkDraftSource(context, previous[id])
       const newReference =
-        apiKey === undefined ? undefined : await credentials.write(apiKey)
+        apiKey === undefined ? undefined : `key_${randomUUID()}`
       const credentialRef =
         configuration.authentication === "stored"
           ? (newReference ?? previous[id]?.credentialRef)
@@ -817,6 +847,8 @@ export function createProviderService(
       let undoId: string
       try {
         undoId = await history.record(id, previous[id], stored)
+        if (newReference !== undefined && apiKey !== undefined)
+          await credentials.write(newReference, apiKey)
         if (discovered) {
           const key = apiKey ?? (await resolveKey(stored))
           if (key) await catalogFor(id, configuration, key).seed(discovered)
@@ -835,7 +867,18 @@ export function createProviderService(
             "",
         })
       } catch (error) {
-        if (newReference !== undefined) await credentials.delete(newReference)
+        // Unlocking can fail after a successful rename. Do not erase a key
+        // the published configuration now uses.
+        if (newReference !== undefined) {
+          const current = await readConfigurations().catch(() => undefined)
+          if (
+            current &&
+            !Object.values(current).some(
+              (provider) => provider.credentialRef === newReference,
+            )
+          )
+            await credentials.delete(newReference)
+        }
         throw error
       }
       await reload()
