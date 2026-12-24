@@ -136,6 +136,25 @@ for await (const line of createInterface({ input: process.stdin })) {
         },
       })
       send({
+        method: "item/completed",
+        params: {
+          ...active,
+          item: {
+            type: "fileChange",
+            id: "change",
+            status: "completed",
+            changes: [
+              {
+                path: "src/main.ts",
+                kind: { type: "update" },
+                diff: "@@ -1 +1 @@\n-old\n+new\n",
+              },
+              { path: "new.ts", kind: { type: "add" }, diff: "new file\n" },
+            ],
+          },
+        },
+      })
+      send({
         method: "item/agentMessage/delta",
         params: { ...active, itemId: "message", delta: text },
       })

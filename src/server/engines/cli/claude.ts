@@ -59,12 +59,16 @@ export function claudeSession(
     )
       return reply(deny)
     const input = row(request.input)
+    const name = required(request.tool_name)
     active.ask(
       key,
-      `${required(request.tool_name)}\n${JSON.stringify(input, null, 2)}`,
+      `${name}\n${JSON.stringify(input, null, 2)}`,
       async (allow) => {
         reply(allow ? { behavior: "allow", updatedInput: input } : deny)
       },
+      typeof request.tool_use_id === "string" && request.tool_use_id.trim()
+        ? { key: request.tool_use_id, name, input }
+        : undefined,
     )
   }
 
@@ -95,13 +99,15 @@ export function claudeSession(
           output = true
         }
         if (block.type === "tool_use")
-          active.tool(required(block.id), required(block.name), "in_progress")
+          active.tool(required(block.id), "in_progress", {
+            name: required(block.name),
+            input: block.input,
+          })
         if (block.type === "tool_result")
           active.tool(
             required(block.tool_use_id),
-            "",
             block.is_error ? "failed" : "completed",
-            block.content,
+            { output: block.content },
           )
       }
       if (event.type === "assistant") streamed = false

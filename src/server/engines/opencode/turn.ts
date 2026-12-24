@@ -10,6 +10,11 @@ function messageId() {
   return `msg_${time.toString(16).padStart(12, "0")}${randomBytes(14).toString("hex")}`
 }
 
+function toolKey(part: Row): string | undefined {
+  if (typeof part.callID !== "string" || !part.callID.trim()) return
+  return `${required(part.messageID)}:${part.callID}`
+}
+
 function tool(turn: DirectTurn, part: Row) {
   const state = row(part.state)
   const status =
@@ -18,12 +23,12 @@ function tool(turn: DirectTurn, part: Row) {
       : state.status === "error"
         ? "failed"
         : "in_progress"
-  turn.tool(
-    required(part.id),
-    String(state.title ?? part.tool),
-    status,
-    state.output ?? state.error,
-  )
+  turn.tool(toolKey(part) ?? required(part.id), status, {
+    name: required(part.tool),
+    ...(typeof state.title === "string" && { title: state.title }),
+    input: state.input,
+    output: state.output ?? state.error,
+  })
 }
 
 // Only explicit history imports replay messages. Reconnecting a local
@@ -238,17 +243,23 @@ export class OpenCodeTurn {
       const tool = props.tool ? row(props.tool) : undefined
       if (tool && !this.#assistants.has(String(tool.messageID))) return
       if (!tool && !this.#assistants.size) return
+      const call = tool && toolKey(tool)
       const description = `${required(props.permission)}\n${JSON.stringify(props.patterns)}\n${JSON.stringify(props.metadata)}`
-      this.#turn.ask(key, description, async (allow) => {
-        try {
-          await this.#server.json(this.#cwd, path, {
-            reply: allow ? "once" : "reject",
-          })
-        } catch (cause) {
-          this.#stream.abort(cause)
-          throw cause
-        }
-      })
+      this.#turn.ask(
+        key,
+        description,
+        async (allow) => {
+          try {
+            await this.#server.json(this.#cwd, path, {
+              reply: allow ? "once" : "reject",
+            })
+          } catch (cause) {
+            this.#stream.abort(cause)
+            throw cause
+          }
+        },
+        call ? { key: call } : undefined,
+      )
     } else if (event.type === "permission.replied") {
       this.#turn.expire(required(props.requestID))
     } else if (event.type === "question.asked") {
