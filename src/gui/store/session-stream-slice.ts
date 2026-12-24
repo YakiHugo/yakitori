@@ -7,7 +7,6 @@ import {
   isTurnCompletedEvent,
 } from "../../protocol/event-validation.ts"
 import type { AppSessionEventEnvelope } from "../../protocol/events.ts"
-import type { LiveSessionEvent } from "../../protocol/live-events.ts"
 import {
   appendTurnActivityPage,
   createExecutionViewState,
@@ -21,10 +20,9 @@ import {
 } from "../input-recovery-memory.ts"
 import { getAppRpcClient, type SessionStream } from "../lib/rpc-client.ts"
 import {
-  applyDurableSessionDetail,
   hydrateSessionExecution,
   prependSessionTurns,
-  reduceSessionExecution,
+  reduceSessionStream,
   sessionDisplayEvents,
   readEarlierTurns,
   readTurnActivity,
@@ -541,18 +539,15 @@ export function createSessionStream(context: SessionContext) {
               if (parked === undefined || event.seq <= parked.execution.lastSeq)
                 return
               reconcileAdmissionEvent(event)
-              const execution = reduceSessionExecution(parked.execution, {
-                type: "durable",
-                event,
-              })
-              const session = applyDurableSessionDetail(
-                parked.selectedSession,
-                event,
-              )
+              const { session: selectedSession, execution } =
+                reduceSessionStream(parked.selectedSession, parked.execution, {
+                  type: "durable",
+                  event,
+                })
               get().streamCache.executionViews.set(viewKey, {
                 ...parked,
                 execution,
-                selectedSession: session,
+                selectedSession,
               })
               if (isTurnCompletedEvent(event)) {
                 authoritativeTurns.set(
@@ -575,7 +570,7 @@ export function createSessionStream(context: SessionContext) {
               sidebarStore.setState((sidebar) => ({
                 sessionsByProject: updateSessionSummaryInLists(
                   sidebar.sessionsByProject,
-                  session,
+                  selectedSession,
                 ),
               }))
               return
@@ -584,23 +579,18 @@ export function createSessionStream(context: SessionContext) {
             reconcileAdmissionEvent(event)
             const questionsBeforeEvent = get().execution
             set((state) => {
-              const selectedSession = applyDurableSessionDetail(
-                state.selectedSession,
-                event,
-              )
+              const { session: selectedSession, execution } =
+                reduceSessionStream(state.selectedSession, state.execution, {
+                  type: "durable",
+                  event,
+                })
               sidebarStore.setState({
                 sessionsByProject: updateSessionSummaryInLists(
                   sidebarStore.getState().sessionsByProject,
                   selectedSession,
                 ),
               })
-              return {
-                selectedSession,
-                execution: reduceSessionExecution(state.execution, {
-                  type: "durable",
-                  event,
-                }),
-              }
+              return { selectedSession, execution }
             })
             if (isTurnCompletedEvent(event)) {
               authoritativeTurns.set(
@@ -625,14 +615,11 @@ export function createSessionStream(context: SessionContext) {
             if (get().stream !== source || !isCurrentSelection(selection)) {
               const parked = parkedView(source)
               if (parked === undefined) return
-              const execution = reduceExecutionView(parked.execution, {
-                type: "transient",
-                event,
-              })
-              const selectedSession = applyTransientSessionDetail(
-                parked.selectedSession,
-                event,
-              )
+              const { session: selectedSession, execution } =
+                reduceSessionStream(parked.selectedSession, parked.execution, {
+                  type: "transient",
+                  event,
+                })
               get().streamCache.executionViews.set(viewKey, {
                 ...parked,
                 execution,
@@ -644,23 +631,24 @@ export function createSessionStream(context: SessionContext) {
               return
             }
             const questionsBeforeEvent = get().execution
-            set((state) => ({
-              selectedSession: applyTransientSessionDetail(
-                state.selectedSession,
-                event,
-              ),
-              execution: reduceExecutionView(state.execution, {
-                type: "transient",
-                event,
-              }),
-              ...(event.type === "runtime.warning" &&
-              event.code !== "model.retry"
-                ? { message: event.message, messageKind: "warning" as const }
-                : event.type === "session.error" &&
-                    event.operation !== "turn_input"
-                  ? { message: event.message, messageKind: "error" as const }
-                  : {}),
-            }))
+            set((state) => {
+              const { session: selectedSession, execution } =
+                reduceSessionStream(state.selectedSession, state.execution, {
+                  type: "transient",
+                  event,
+                })
+              return {
+                selectedSession,
+                execution,
+                ...(event.type === "runtime.warning" &&
+                event.code !== "model.retry"
+                  ? { message: event.message, messageKind: "warning" as const }
+                  : event.type === "session.error" &&
+                      event.operation !== "turn_input"
+                    ? { message: event.message, messageKind: "error" as const }
+                    : {}),
+              }
+            })
             if (event.type === "turn.finished")
               restoreQuestionDrafts(selection.sessionId, questionsBeforeEvent)
           },
@@ -916,17 +904,6 @@ export function createSessionStream(context: SessionContext) {
       runningSessionIds = active
     },
   }
-}
-function applyTransientSessionDetail(
-  session: ApiSessionDetail | undefined,
-  event: LiveSessionEvent,
-): ApiSessionDetail | undefined {
-  if (session === undefined || event.sessionId !== session.id) return session
-  if (event.type === "turn.finished" && event.turnId === session.activeTurnId) {
-    const { activeTurnId: _, ...withoutActiveTurn } = session
-    return { ...withoutActiveTurn, active: false }
-  }
-  return session
 }
 
 // Both sides are Object.is-stable when no summary field would change, so

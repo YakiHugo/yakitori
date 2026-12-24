@@ -18,24 +18,57 @@ import {
 
 export type { SessionStreamSnapshot }
 
-export function applyDurableSessionDetail(
+type StreamAction = Extract<
+  ExecutionViewAction,
+  { type: "durable" | "transient" }
+>
+type SessionView = Readonly<{
+  session: ApiSessionDetail | undefined
+  execution: ExecutionViewState
+}>
+
+// The live terminal can precede a durable completion or be the only terminal
+// delivered after a storage failure. Retire only the turn that actually ended.
+export function reduceSessionStream(
+  session: ApiSessionDetail,
+  execution: ExecutionViewState,
+  action: StreamAction,
+): SessionView & { session: ApiSessionDetail }
+export function reduceSessionStream(
+  session: ApiSessionDetail | undefined,
+  execution: ExecutionViewState,
+  action: StreamAction,
+): SessionView
+export function reduceSessionStream(
+  session: ApiSessionDetail | undefined,
+  execution: ExecutionViewState,
+  action: StreamAction,
+): SessionView {
+  if (
+    (session && action.event.sessionId !== session.id) ||
+    (action.type === "durable" && action.event.seq <= execution.lastSeq)
+  )
+    return { session, execution }
+  const next = reduceSessionExecution(execution, action)
+  if (session === undefined) return { session, execution: next }
+  if (action.type === "durable")
+    return {
+      session: applyDurableSessionDetail(session, action.event),
+      execution: next,
+    }
+  const { event } = action
+  if (event.type === "turn.finished" && event.turnId === session.activeTurnId) {
+    const { activeTurnId: _, ...withoutActiveTurn } = session
+    return { session: { ...withoutActiveTurn, active: false }, execution: next }
+  }
+  return { session, execution: next }
+}
+
+function applyDurableSessionDetail(
   session: ApiSessionDetail,
   event: AppSessionEventEnvelope,
-): ApiSessionDetail
-export function applyDurableSessionDetail(
-  session: ApiSessionDetail | undefined,
-  event: AppSessionEventEnvelope,
-): ApiSessionDetail | undefined
-export function applyDurableSessionDetail(
-  session: ApiSessionDetail | undefined,
-  event: AppSessionEventEnvelope,
-): ApiSessionDetail | undefined {
-  if (
-    session === undefined ||
-    event.sessionId !== session.id ||
-    event.seq <= session.seq ||
-    event.type === "session.cursor"
-  ) {
+): ApiSessionDetail {
+  if (event.seq <= session.seq || event.type === "session.cursor") {
     return session
   }
 

@@ -8,16 +8,14 @@ import {
   appendTurnActivityPage,
   type ExecutionViewState,
   projectExecutionView,
-  reduceExecutionView,
 } from "../../shared/execution-view.ts"
 import type { AppRpcClient } from "../lib/rpc-client.ts"
 import {
-  applyDurableSessionDetail,
   hydrateSessionExecution,
   prependSessionTurns,
   readEarlierTurns,
   readTurnActivity,
-  reduceSessionExecution,
+  reduceSessionStream,
 } from "../lib/session-turn-history.ts"
 import { openEngineSessionStream } from "../store/engine-session-stream.ts"
 
@@ -120,6 +118,16 @@ export function useSideSession(
     const unsubscribe = client.subscribeToQueueChanges((changed) => {
       if (changed === id) void refreshQueue()
     })
+    const updateView = (action: Parameters<typeof reduceSessionStream>[2]) => {
+      if (!current) return
+      setNative(
+        (state) =>
+          state && {
+            ...state,
+            ...reduceSessionStream(state.session, state.execution, action),
+          },
+      )
+    }
     const stream = client.openSessionStream(id, 0, {
       onSnapshot(snapshot) {
         if (!current) return
@@ -145,33 +153,8 @@ export function useSideSession(
         })
         setError(undefined)
       },
-      onEvent(event) {
-        if (!current) return
-        setNative(
-          (state) =>
-            state && {
-              ...state,
-              session: applyDurableSessionDetail(state.session, event),
-              execution: reduceSessionExecution(state.execution, {
-                type: "durable",
-                event,
-              }),
-            },
-        )
-      },
-      onTransient(event) {
-        if (current)
-          setNative(
-            (state) =>
-              state && {
-                ...state,
-                execution: reduceExecutionView(state.execution, {
-                  type: "transient",
-                  event,
-                }),
-              },
-          )
-      },
+      onEvent: (event) => updateView({ type: "durable", event }),
+      onTransient: (event) => updateView({ type: "transient", event }),
       onHistoryReset() {
         if (!current) return
         queueRevision++
